@@ -3,7 +3,8 @@
 Borrow results inside their scopes. Each prepared operator owns one mask,
 capacity vector and time step. A new load never changes its factors.
 """
-from collections import defaultdict
+from collections.abc import Sequence
+import operator
 from contextlib import ExitStack, contextmanager
 from io import BytesIO
 import math
@@ -278,72 +279,352 @@ class _WindowedCSC:
             den += subtotal
 
 
-def _topology(a,mask,stack,cancel):
-    ef = np.flatnonzero(a.first!=a.last)
-    size = 6*len(ef)
-    index = np.full(len(mask),-1,np.int64 if size>_INDEX32_MAX else np.int32)
-    # Permute solver coordinates only. _transfer still visits physical faces.
-    index[ef[region_order(a,cancel)]] = np.arange(len(ef))
-    neighbours = [[] for _ in ef]
-    shared = defaultdict(list)
-    blocks = []
-    cursor = _KCursor(a.K_store) if hasattr(a, 'K_store') and not a.K_store.is_ram else None
-    for i,cell in enumerate(a.cells):
+class _Table(Sequence):
+    def __getitem__(self, key):
+        if isinstance(key, slice):
+            return [self._item(i) for i in range(*key.indices(len(self)))]
+        i = operator.index(key)
+        if i < 0:
+            i += len(self)
+        if not 0 <= i < len(self):
+            raise IndexError(key)
+        return self._item(i)
+
+
+def _ro(arr):
+    arr.flags.writeable = False
+    return arr
+
+
+class _BlockTpl:
+    __slots__ = ("deg", "W", "E", "L", "free", "inner", "outer", "first", "e_pos",
+                 "local_n", "l_len", "e_len", "w_len")
+
+    def __init__(self, interior, mask_local, first_local):
+        deg = len(interior)
+        idx_dtype = np.int32 if 10 + 6 * deg <= _INDEX32_MAX else np.int64
+        w_pos = np.flatnonzero(mask_local)
+        e_pos = np.flatnonzero(interior)
+        l_pos = np.flatnonzero(~(interior | mask_local))
+        ew_pos = np.flatnonzero(interior | mask_local)
+        W = _ro((10 + modes(w_pos)).astype(idx_dtype, copy=False))
+        E = _ro((10 + modes(e_pos)).astype(idx_dtype, copy=False))
+        L = _ro(np.r_[np.arange(10, dtype=idx_dtype), (10 + modes(l_pos)).astype(idx_dtype, copy=False)])
+        free = _ro(np.r_[L, E])
+        inner = _ro(np.r_[L[1:], (10 + 6 * ew_pos).astype(idx_dtype, copy=False)])
+        outer = _ro(E.reshape(-1, 6)[:, 1:].flatten())
+        first = _ro(np.asarray(first_local, dtype=bool).copy())
+        self.deg = deg
+        self.W, self.E, self.L = W, E, L
+        self.free, self.inner, self.outer = free, inner, outer
+        self.first = first
+        self.e_pos = _ro(((E[::6] - 10) // 6).astype(np.int32, copy=False))
+        self.local_n = 10 + 6 * deg
+        self.l_len = len(L)
+        self.e_len = len(E)
+        self.w_len = len(W)
+
+    @staticmethod
+    def price(interior, fixed):
+        # Eight owning arrays, slots, scalar fields and tuple entry.
+        deg = len(interior)
+        e = int(np.count_nonzero(interior))
+        w = int(np.count_nonzero(fixed))
+        width = 4 if 10 + 6*deg <= _INDEX32_MAX else 8
+        local = 10 + 6*(deg-e-w)
+        indices = 6*w + 6*e + local + (local+6*e) + (local-1+e+w) + 5*e
+        return 1536 + width*indices + deg + 4*e
+
+
+class _BlockView:
+    """Borrow a single cell outside the assembly and solve loops."""
+    __slots__ = ('table', 'i')
+
+    def __init__(self, table, i):
+        self.table, self.i = table, i
+
+    def __getattr__(self, name):
+        if name in ('ids', 'm', 'K', '_K_store', '_K_off', '_K_n'):
+            return getattr(self.table.a_cells[self.i], name)
+        return getattr(self.table.template(self.i), name)
+
+    faces = property(lambda b: b.table.faces_view(b.i))
+    eg = property(lambda b: b.table.eg_view(b.i))
+    fixed = property(lambda b: b.table.fixed_view(b.i))
+    cd = property(lambda b: b.table.cd[b.i])
+    d = property(lambda b: b.table.d_view(b.i))
+    ff = property(lambda b: b.table.ff_view(b.i))
+    c0 = property(lambda b: _border(b.K)[0])
+    r0 = property(lambda b: _border(b.K)[1])
+
+
+class _BlockTable(_Table):
+    def __init__(self, a, templates, tpl_id, faces_ptr, faces_data, fixed_ptr, fixed_data,
+                 l_ptr, lu_ptr, template_bytes):
+        self.a_cells = a.cells
+        self.templates = tuple(templates)
+        self.template_bytes = template_bytes
+        self.tpl_id = tpl_id
+        self.faces_ptr, self.faces_data = faces_ptr, faces_data
+        self.fixed_ptr, self.fixed_data = fixed_ptr, fixed_data
+        self.cd = np.empty(len(tpl_id))
+        self.l_ptr, self.lu_ptr = l_ptr, lu_ptr
+        self.total_l, self.total_lu = int(l_ptr[-1]), int(lu_ptr[-1])
+
+    def allocate(self):
+        self.d_data = np.empty(self.total_l)
+        self.piv_data = np.empty(self.total_l, np.int32)
+        self.lu_data = np.empty(self.total_lu)
+
+    def __len__(self):
+        return len(self.tpl_id)
+
+    def _item(self, i):
+        return _BlockView(self, i)
+
+    def template(self, i):
+        return self.templates[self.tpl_id[i]]
+
+    def block_K(self, i, cursor):
+        cell = self.a_cells[i]
+        return cell.K if cursor is None else cursor.block(cell)
+
+    def faces_view(self, i):
+        s, e = int(self.faces_ptr[i]), int(self.faces_ptr[i + 1])
+        return self.faces_data[s:e]
+
+    def eg_view(self, i):
+        return modes(self.faces_view(i))
+
+    def fixed_view(self, i):
+        s, e = int(self.fixed_ptr[i]), int(self.fixed_ptr[i + 1])
+        return self.fixed_data[s:e]
+
+    def d_view(self, i):
+        s, e = int(self.l_ptr[i]), int(self.l_ptr[i + 1])
+        return self.d_data[s:e]
+
+    def ff_view(self, i):
+        s, e = int(self.l_ptr[i]), int(self.l_ptr[i + 1])
+        ls, le = int(self.lu_ptr[i]), int(self.lu_ptr[i + 1])
+        l = e - s
+        return self.lu_data[ls:le].reshape((l, l), order="F"), self.piv_data[s:e]
+
+
+class _OverlapTable(_Table):
+    __slots__ = ("left", "right", "group_ptr", "group_faces", "dof_ptr", "sq_ptr", "corr_data", "corr_seen")
+
+    def __init__(self, left, right, group_ptr, group_faces):
+        self.left = left
+        self.right = right
+        self.group_ptr = group_ptr
+        self.group_faces = group_faces
+        self.dof_ptr = 6 * group_ptr.astype(np.int64, copy=False)
+        sizes = np.diff(self.dof_ptr)
+        sq = np.zeros(len(left) + 1, np.int64)
+        np.cumsum(sizes * sizes, out=sq[1:])
+        self.sq_ptr = sq
+
+    def allocate_correction(self):
+        self.corr_data = np.empty(int(self.sq_ptr[-1]))
+        self.corr_seen = np.zeros(len(self), bool)
+
+    def __len__(self):
+        return len(self.left)
+
+    def eg_view(self, j):
+        s, e = int(self.group_ptr[j]), int(self.group_ptr[j + 1])
+        f = self.group_faces[s:e]
+        if len(f) == 1:
+            start = 6*int(f[0])
+            return np.arange(start, start+6, dtype=f.dtype)
+        return modes(f)
+
+    def corr_view(self, j):
+        g = int(self.dof_ptr[j + 1] - self.dof_ptr[j])
+        s, e = int(self.sq_ptr[j]), int(self.sq_ptr[j + 1])
+        return self.corr_data[s:e].reshape(g, g)
+
+    def _item(self, j):
+        j = int(j)
+        return (int(self.left[j]), int(self.right[j]), self.eg_view(j))
+
+
+class _FactorBlocks(_Table):
+    __slots__ = ("overlap", "k_offsets", "lu_data", "piv_data", "P_data", "p_ptr")
+
+    def __init__(self, overlap, k_offsets, lu_data, piv_data, P_data, p_ptr):
+        self.overlap = overlap
+        self.k_offsets = k_offsets
+        self.lu_data = lu_data
+        self.piv_data = piv_data
+        self.P_data = P_data
+        self.p_ptr = p_ptr
+
+    def __len__(self):
+        return len(self.overlap)
+
+    def basis(self, j):
+        start, end = self.p_ptr[j], self.p_ptr[j+1]
+        return self.P_data[start:end].reshape(-1, self.k_offsets[j+1]-self.k_offsets[j])
+
+    def factor(self, j):
+        ov = self.overlap
+        d0, d1 = int(ov.dof_ptr[j]), int(ov.dof_ptr[j + 1])
+        s0, s1 = int(ov.sq_ptr[j]), int(ov.sq_ptr[j + 1])
+        g_dim = d1 - d0
+        lu = self.lu_data[s0:s1].reshape((g_dim, g_dim), order="F")
+        piv = self.piv_data[d0:d1]
+        return lu, piv
+
+    def _item(self, j):
+        return self.overlap.eg_view(j), *self.factor(j), self.basis(j)
+
+
+def _topology(a, mask, stack, cancel, op_lease):
+    ef = np.flatnonzero(a.first != a.last)
+    size = 6 * len(ef)
+    index = np.full(len(mask), -1, np.int64 if size > _INDEX32_MAX else np.int32)
+    perm = region_order(a, cancel)
+    ef_ord = ef[perm]
+    del perm
+    index[ef_ord] = np.arange(len(ef), dtype=index.dtype)
+
+    nc = len(a.cells)
+    tpl_map = {}
+    templates = []
+    tpl_id = np.empty(nc, np.int32)
+    l_len = np.empty(nc, np.int64)
+    base = op_lease.count
+    template_bytes = 0
+    cursor = _KCursor(a.K_store) if hasattr(a, "K_store") and not a.K_store.is_ram else None
+
+    faces_data = np.empty(2*len(ef), index.dtype)
+    fixed_data = np.empty(np.count_nonzero(mask), np.int32)
+    faces_ptr = np.zeros(nc+1, np.int64)
+    fixed_ptr = np.zeros(nc+1, np.int64)
+    for i, cell in enumerate(a.cells):
         _check(cancel)
         ids = cell.ids
-        interior = index[ids]>=0
-        block = NS if cursor is None else _FileCell
-        storage = (dict(K=cell.K) if cursor is None else
-                   dict(_K_store=a.K_store, _K_off=cell._K_off, _K_n=cell._K_n))
-        b = block(**storage, ids=ids,m=cell.m,first=a.first[ids]==i,
-               W=10+modes(np.flatnonzero(mask[ids])),fixed=ids[mask[ids]],
-               E=10+modes(np.flatnonzero(interior)),faces=index[ids[interior]])
-        b.eg = modes(b.faces)
-        b.L = np.r_[np.arange(10),10+modes(np.flatnonzero(~(interior|mask[ids])))]
-        b.free = np.r_[b.L,b.E]
-        # The anchor row includes all face constants, prescribed or free.
-        b.inner = np.r_[b.L[1:],10+modes(np.flatnonzero(interior|mask[ids]))[::6]]
-        b.outer = b.E.reshape(-1,6)[:,1:].ravel()
-        blocks.append(b)
-        for j in b.faces:
-            neighbours[j].append(b.faces)
-    for j in ef:
-        _check(cancel)
-        shared[a.first[j],a.last[j]].append(index[j])
-    overlap = []
-    ptr = np.zeros(size+1,np.int64)
-    for (i,k),faces in shared.items():
-        _check(cancel)
-        eg = modes(np.asarray(faces,dtype=index.dtype))
-        overlap.append((i,k,eg))
-        # Parallel faces may name opposite first owners. Size the union
-        # without retaining a second copy of every column.
-        common = len(eg)+6*len(shared.get((k,i),()))
-        ptr[eg+1] = len(blocks[i].eg)+len(blocks[k].eg)-common
-    np.cumsum(ptr,out=ptr)
-    if size<=_INDEX32_MAX and ptr[-1]<=_INDEX32_MAX:
+        interior = index[ids] >= 0
+        mask_local = mask[ids]
+        first_local = a.first[ids] == i
+        key = (len(ids), interior.tobytes(), mask_local.tobytes(), first_local.tobytes())
+        tid = tpl_map.get(key)
+        if tid is None:
+            template_bytes += _BlockTpl.price(interior, mask_local)
+            op_lease.resize(base + template_bytes)
+            tid = len(templates)
+            tpl_map[key] = tid
+            templates.append(_BlockTpl(interior, mask_local, first_local))
+        tpl = templates[tid]
+        tpl_id[i] = tid
+        l_len[i] = tpl.l_len
+        faces_ptr[i+1] = faces_ptr[i] + tpl.e_len//6
+        fixed_ptr[i+1] = fixed_ptr[i] + tpl.w_len//6
+        faces_data[faces_ptr[i]:faces_ptr[i+1]] = index[ids[tpl.e_pos]]
+        if tpl.w_len:
+            fixed_data[fixed_ptr[i]:fixed_ptr[i+1]] = ids[mask_local]
+    del tpl_map
+
+    l_ptr = np.zeros(nc + 1, np.int64)
+    np.cumsum(l_len, out=l_ptr[1:])
+    lu_ptr = np.zeros(nc + 1, np.int64)
+    np.cumsum(l_len * l_len, out=lu_ptr[1:])
+    del l_len
+
+    blocks = _BlockTable(a, templates, tpl_id, faces_ptr, faces_data, fixed_ptr, fixed_data, l_ptr, lu_ptr, template_bytes)
+
+    # Build directed-pair overlap matching exact first-encounter order in shared[(first[j], last[j])]
+    if len(ef):
+        f0 = a.first[ef].astype(np.uint64)
+        f1 = a.last[ef].astype(np.uint64)
+        keys = (f0 << 32) | f1
+        del f0, f1
+        u_keys, first_idx, inv, counts = np.unique(keys, return_index=True, return_inverse=True, return_counts=True)
+        del keys
+        pair_ord = np.argsort(first_idx)
+        del first_idx
+        inv_rank = np.empty_like(pair_ord)
+        inv_rank[pair_ord] = np.arange(len(pair_ord))
+        pair_id = inv_rank[inv]
+        del inv
+        u_ins = u_keys[pair_ord]
+        counts_ins = counts[pair_ord]
+        del pair_ord
+
+        ov_left = (u_ins >> 32).astype(np.int32)
+        ov_right = (u_ins & np.uint64(0xFFFFFFFF)).astype(np.int32)
+        del u_ins
+
+        rev_keys = (ov_right.astype(np.uint64) << 32) | ov_left.astype(np.uint64)
+        pos = np.searchsorted(u_keys, rev_keys)
+        pos_safe = np.minimum(pos, len(u_keys) - 1)
+        has_rev = (pos < len(u_keys)) & (u_keys[pos_safe] == rev_keys)
+        rev_counts = np.where(has_rev, counts[pos_safe], 0)
+        reverse = np.where(has_rev, inv_rank[pos_safe], -1).astype(np.int32)
+        del inv_rank
+        del u_keys, counts, rev_keys, pos, pos_safe, has_rev
+
+        group_ptr = np.zeros(len(ov_left) + 1, np.int32 if len(ef) <= _INDEX32_MAX else np.int64)
+        np.cumsum(counts_ins, out=group_ptr[1:])
+        ef_pair_order = np.argsort(pair_id, kind="stable")
+        group_faces = index[ef][ef_pair_order]
+        del pair_id, ef_pair_order
+
+        # Size ptr[eg + 1] = 6 * (nf_left + nf_right - counts_ins - rev_counts)
+        degrees = np.diff(faces_ptr)
+        c_deg = (degrees[ov_left] + degrees[ov_right] - counts_ins - rev_counts) * 6
+        eg_all = modes(group_faces)
+        ptr = np.zeros(size + 1, np.int64)
+        ptr[eg_all + 1] = np.repeat(np.repeat(c_deg, counts_ins), 6)
+        del counts_ins, rev_counts, c_deg, eg_all, degrees
+        np.cumsum(ptr, out=ptr)
+    else:
+        reverse = None
+        ov_left = np.empty(0, np.int32)
+        ov_right = np.empty(0, np.int32)
+        group_ptr = np.zeros(1, np.int32)
+        group_faces = np.empty(0, index.dtype)
+        ptr = np.zeros(1, np.int64)
+
+    overlap = _OverlapTable(ov_left, ov_right, group_ptr, group_faces)
+    if size <= _INDEX32_MAX and ptr[-1] <= _INDEX32_MAX:
         ptr = ptr.astype(np.int32)
-    idx = _sparse_store(stack,ptr[-1],ptr.dtype,a.budget)
-    diagonal = np.empty(size,ptr.dtype)
+    idx = _sparse_store(stack, ptr[-1], ptr.dtype, a.budget)
+    diagonal = np.empty(size, ptr.dtype)
+
     with ExitStack() as writing:
-        target = _SparseCursor(writing,idx,True)
-        with METER.burst(a.budget,idx.nbytes if idx.is_ram else 0):
-            for j,parts in enumerate(neighbours):
+        target = _SparseCursor(writing, idx, True)
+        with METER.burst(a.budget, idx.nbytes if idx.is_ram else 0):
+            prev_pair = (-1, -1)
+            ids = None
+            for j in range(len(ef)):
                 _check(cancel)
-                ids = modes(np.unique(np.concatenate(parts))).astype(ptr.dtype,copy=False)
-                col = 6*j
-                diagonal[col:col+6] = ptr[col:col+6]+np.searchsorted(ids,col)+np.arange(6)
-                start,stop = int(ptr[col]),int(ptr[col+6])
-                if stop-start != 6*len(ids):
-                    raise Refused(('row union size',j))
+                phys = int(ef_ord[j])
+                c0, c1 = int(a.first[phys]), int(a.last[phys])
+                pair_key = (c0, c1) if c0 <= c1 else (c1, c0)
+                if pair_key != prev_pair:
+                    prev_pair = pair_key
+                    ids = modes(np.unique(np.concatenate((
+                        blocks.faces_view(c0), blocks.faces_view(c1)
+                    )))).astype(ptr.dtype, copy=False)
+                col = 6 * j
+                diagonal[col:col + 6] = ptr[col:col + 6] + np.searchsorted(ids, col) + np.arange(6, dtype=ptr.dtype)
+                start, stop = int(ptr[col]), int(ptr[col + 6])
+                if stop - start != 6 * len(ids):
+                    raise Refused(("row union size", j))
                 target.seek(start)
                 if stop <= target.stop:
-                    target.window.array[start-target.start:stop-target.start].reshape(6,-1)[:] = ids
+                    target.window.array[start - target.start:stop - target.start].reshape(6, -1)[:] = ids
                 else:
-                    for pos in ptr[col:col+6]:
-                        target.transfer(int(pos),ids)
-    return NS(ptr=ptr,cursor=cursor,idx=idx,n=size,overlap=overlap,blocks=blocks,ef=ef,
-              diagonal=diagonal,correction=[None]*len(overlap))
+                    for pos in ptr[col:col + 6]:
+                        target.transfer(int(pos), ids)
+    del ef_ord
+    return NS(
+        ptr=ptr, cursor=cursor, idx=idx, n=size, overlap=overlap, blocks=blocks,
+        ef=ef, diagonal=diagonal, reverse=reverse,
+    )
 
 
 def ratio(num,den):
@@ -689,16 +970,20 @@ def schur_back(S,x,b):
     return float(quotient(abs(residual).max(),den.max())),residual
 
 
-def _local(b,rhs):
-    d = b.d if rhs.ndim==1 else b.d[:,None]
-    return d*lu_solve(b.ff,d*rhs)
+def _local(d,ff,rhs):
+    if rhs.ndim == 2:
+        d = d[:,None]
+    return d*lu_solve(ff,d*rhs)
 
 
-def _operator(b,K):
-    A = K[np.ix_(b.free,b.free)]
-    A[:,0] = b.c0[b.free]
-    A[0] = b.r0[b.free]
-    A[:10,:10] += b.cd*np.outer(b.m,b.m)
+def _operator(blocks, i, free, cursor):
+    K = blocks.block_K(i, cursor)
+    c0, r0 = _border(K)
+    A = K[np.ix_(free,free)]
+    A[:,0] = c0[free]
+    A[0] = r0[free]
+    m = blocks.a_cells[i].m
+    A[:10,:10] += blocks.cd[i]*np.outer(m,m)
     return A
 
 
@@ -784,140 +1069,163 @@ def _fill(top,cap,dt,values,cancel,acc):
     return S,1/np.sqrt(diag)
 
 
-def _fill_cells(top,cap,dt,data,scatter,rows_ram,reader,cancel,acc):
-    for i,b in enumerate(top.blocks):
+def _fill_cells(top, cap, dt, data, scatter, rows_ram, reader, cancel, acc):
+    blocks = top.blocks
+    for i in range(len(blocks)):
         _check(cancel)
-        b.cd = cap[i]/dt
-        K = b.K if top.cursor is None else top.cursor.block(b)
-        b.c0,b.r0 = _border(K)
-        A = _operator(b,K)
-        del K
-        l = len(b.L)
-        ll = A[:l,:l]
+        tpl = blocks.template(i)
+        blocks.cd[i] = cap[i] / dt
+        A = _operator(blocks, i, tpl.free, top.cursor)
+        l = tpl.l_len
+        ll = A[:l, :l]
         diag = ll.diagonal()
-        if not np.all(diag>0):
-            raise Refused(('local diagonal',i))
-        b.d = 1/np.sqrt(diag)
-        b.ff = lu_factor(b.d[:,None]*ll*b.d[None,:])
-        if not len(b.E):
+        if not np.all(diag > 0):
+            raise Refused(("local diagonal", i))
+        d_val = 1 / np.sqrt(diag)
+        lu_val, piv_val = lu_factor(d_val[:, None] * ll * d_val[None, :], overwrite_a=True)
+        lu, piv = blocks.ff_view(i)
+        blocks.d_view(i)[:] = d_val
+        piv[:] = piv_val
+        lu[:] = lu_val
+        if not tpl.e_len:
             continue
-        R = A[:l,l:]
-        X = _local(b,R)
-        err = ratio(abs(ll@X-R).max(axis=0),(abs(ll)@abs(X)+abs(R)).max(axis=0))
-        if err.max()>TOL:
-            raise Refused(('unscaled local elimination',i,err.max()))
-        S = A[l:,l:]-A[l:,:l]@X
-        _accumulate_pairs(acc,i,b,S,A[l:,l:],cancel)
-        # Scatter columns in cell order. Only the support is symmetric.
-        for pos,j in enumerate(b.faces):
-            col = 6*int(j)
-            start,stop = int(top.ptr[col]),int(top.ptr[col+1])
+        R = A[:l, l:]
+        X = _local(d_val, (lu_val, piv_val), R)
+        err = ratio(abs(ll @ X - R).max(axis=0), (abs(ll) @ abs(X) + abs(R)).max(axis=0))
+        if err.max() > TOL:
+            raise Refused(("unscaled local elimination", i, err.max()))
+        S = A[l:, l:] - A[l:, :l] @ X
+        faces_i = blocks.faces_view(i)
+        eg_i = modes(faces_i)
+        _accumulate_pairs(acc, i, eg_i, S, A[l:, l:], cancel)
+        for pos, j in enumerate(faces_i):
+            col = 6 * int(j)
+            start, stop = int(top.ptr[col]), int(top.ptr[col + 1])
             if reader is None:
                 rows = rows_ram[start:stop]
             else:
-                rows = np.empty(stop-start,top.ptr.dtype)
-                reader.transfer(start,rows)
-            offsets = np.searchsorted(rows,b.eg)
+                rows = np.empty(stop - start, top.ptr.dtype)
+                reader.transfer(start, rows)
+            offsets = np.searchsorted(rows, eg_i)
             if scatter is None:
-                dst = data[start:top.ptr[col+6]].reshape(6,-1)
-                dst[:,offsets] += S[:,6*pos:6*pos+6].T
+                dst = data[start:top.ptr[col + 6]].reshape(6, -1)
+                dst[:, offsets] += S[:, 6 * pos:6 * pos + 6].T
             else:
                 for mode in range(6):
-                    scatter.add(int(top.ptr[col+mode]),offsets,S[:,6*pos+mode])
+                    scatter.add(int(top.ptr[col + mode]), offsets, S[:, 6 * pos + mode])
 
 
-def _accumulate_pairs(acc, i, b, S, face_block, cancel):
-    # Free the other incident faces before estimating soft modes on this pair.
-    sym = .5*(S+S.T)
+def _accumulate_pairs(acc, i, eg_i, S, face_block, cancel):
+    sym = .5 * (S + S.T)
     inverse = acc.inverse
-    inverse[b.eg] = np.arange(len(b.eg))
-    for j in acc.incident[i]:
+    inverse[eg_i] = np.arange(len(eg_i), dtype=inverse.dtype)
+    ov = acc.top.overlap
+    ip0, ip1 = int(acc.inc_ptr[i]), int(acc.inc_ptr[i + 1])
+    for j in acc.inc_pairs[ip0:ip1]:
+        j = int(j)
         _check(cancel)
-        p = inverse[acc.groups[j]]
-        other = np.ones(len(b.eg), bool)
+        p = inverse[ov.eg_view(j)]
+        other = np.ones(len(eg_i), bool)
         other[p] = False
-        pp = np.ix_(p,p)
-        # The face-face submatrix is unchanged by the border and mass updates.
-        # Keep physical first/last order even if traversal reached last first.
+        pp = np.ix_(p, p)
         block = face_block[pp]
-        prior = acc.top.correction[j]
-        if prior is None:
-            acc.top.correction[j] = block
+        sq0, sq1 = int(ov.sq_ptr[j]), int(ov.sq_ptr[j + 1])
+        g_dim = len(p)
+        if not ov.corr_seen[j]:
+            ov.corr_seen[j] = True
+            ov.corr_data[sq0:sq1].reshape(g_dim, g_dim)[:] = block
         else:
-            left,right = (block,prior) if i == acc.top.overlap[j][0] else (prior,block)
-            acc.top.correction[j] = abs(left+right)-abs(left)-abs(right)
-        acc.raw[j] += S[pp]
+            prior = ov.corr_data[sq0:sq1].reshape(g_dim, g_dim)
+            left, right = (block, prior) if i == int(ov.left[j]) else (prior, block)
+            prior[:] = abs(left + right) - abs(left) - abs(right)
+        acc.raw_data[sq0:sq1].reshape((g_dim, g_dim), order="F")[:] += S[pp]
         N = sym[pp]
         if other.any():
-            oo = sym[np.ix_(other,other)]
-            op = sym[np.ix_(other,p)]
+            oo = sym[np.ix_(other, other)]
+            op = sym[np.ix_(other, p)]
             try:
-                X = cho_solve(cho_factor(oo),op)
-            except (ValueError,np.linalg.LinAlgError):
+                X = cho_solve(cho_factor(oo), op)
+            except (ValueError, np.linalg.LinAlgError):
                 try:
                     ff = lu_factor(oo)
-                    if np.any(ff[0].diagonal()==0):
-                        raise Refused(('singular complement', i, j))
-                    X = lu_solve(ff,op)
-                except (ValueError,np.linalg.LinAlgError) as err:
-                    raise Refused(('local complement', i, j)) from err
-            N -= op.T@X
-        acc.neumann[j] += N
+                    if np.any(ff[0].diagonal() == 0):
+                        raise Refused(("singular complement", i, j))
+                    X = lu_solve(ff, op)
+                except (ValueError, np.linalg.LinAlgError) as err:
+                    raise Refused(("local complement", i, j)) from err
+            N -= op.T @ X
+        acc.neumann_data[sq0:sq1].reshape(g_dim, g_dim)[:] += N
 
 
-def _pair_modes(acc,d,cancel,candidate=None):
+def _pair_modes(acc, d, cancel, candidate=None):
+    ov = acc.top.overlap
+    m = len(ov)
+    dof_ptr = ov.dof_ptr
+    sq_ptr = ov.sq_ptr
+    piv_data = np.empty(int(dof_ptr[-1]), np.int32)
+    k_offsets = np.zeros(m+1, np.int64)
+    P_chunks = []
     start = 0
-    packed = []
-    for j,eg in enumerate(acc.groups):
+    for j in range(m):
         _check(cancel)
+        d0, d1 = int(dof_ptr[j]), int(dof_ptr[j + 1])
+        sq0, sq1 = int(sq_ptr[j]), int(sq_ptr[j + 1])
+        g_dim = d1 - d0
+        eg = ov.eg_view(j)
         scale = d[eg]
-        B,N = acc.raw[j],acc.neumann[j]
-        for matrix in (B,N):
-            matrix *= scale[:,None]
-            matrix *= scale[None,:]
-        # Symmetrise only for mode selection. The smoother uses the actual block.
+        B = acc.raw_data[sq0:sq1].reshape((g_dim, g_dim), order="F")
+        N = acc.neumann_data[sq0:sq1].reshape(g_dim, g_dim)
+        for matrix in (B, N):
+            matrix *= scale[:, None]
+            matrix *= scale[None, :]
         try:
-            lam,V = eigh(.5*(N+N.T),.5*(B+B.T))
-        except (ValueError,np.linalg.LinAlgError) as err:
-            raise Refused(('coarse_geneo',j)) from err
-        acc.neumann[j] = None
+            lam, V = eigh(.5 * (N + N.T), .5 * (B + B.T))
+        except (ValueError, np.linalg.LinAlgError) as err:
+            raise Refused(("coarse_geneo", j)) from err
         if not np.isfinite(lam).all():
-            raise Refused(('spectrum',j))
-        k = max(1,int(np.searchsorted(lam,_TAU,side='right')))
-        if k>_K_MAX:
-            raise Refused(('coarse dimension',j,k))
-        P = V[:,:k].copy()
+            raise Refused(("spectrum", j))
+        k = max(1, int(np.searchsorted(lam, _TAU, side="right")))
+        if k > _K_MAX:
+            raise Refused(("coarse dimension", j, k))
+        P = V[:, :k].copy()
         if not np.isfinite(P).all():
-            raise Refused(('basis',j))
+            raise Refused(("basis", j))
         if candidate is not None:
-            constant = np.zeros(len(eg))
-            constant[::6] = 1./scale[::6]
-            candidate[start:start+k] = P.T @ (.5*(B+B.T) @ constant)
+            constant = np.zeros(g_dim)
+            constant[::6] = 1. / scale[::6]
+            candidate[start:start + k] = P.T @ (.5 * (B + B.T) @ constant)
             start += k
-        lu,piv = lu_factor(B,overwrite_a=True)
-        if not np.isfinite(lu).all() or np.any(lu.diagonal()==0):
-            raise Refused(('pair_block',j))
-        packed.append((eg,lu,piv,P))
-    return packed
+        lu, piv = lu_factor(B, overwrite_a=True)
+        if not np.isfinite(lu).all() or np.any(lu.diagonal() == 0):
+            raise Refused(("pair_block", j))
+        if not np.shares_memory(lu, B):
+            B[:] = lu
+        piv_data[d0:d1] = piv
+        P_chunks.append(P)
+        k_offsets[j+1] = k_offsets[j] + k
+    return k_offsets, piv_data, P_chunks
 
 
-def _coarse_matrix(S,d,packed,neighbours,offset,heights,nz,cancel):
+def _coarse_matrix(S,d,packed,inc_ptr,inc_pairs,offset,heights,widths,nz,cancel):
     # _topology gives every mode of a pair the same sorted union of both cells' modes.
     data = np.empty(nz)
     idx = np.empty(nz,np.int32)
     ptr = np.zeros(offset[-1]+1,np.int32)
-    widths = np.diff(np.asarray(offset,dtype=np.int64))
-    prefix = np.cumsum(np.asarray(heights,dtype=np.int64)*widths)
+    ov = packed.overlap
+    prefix = np.cumsum(heights*widths)
+    single = len(ov.group_faces) == len(ov) == offset[-1]
+    if single:
+        bases = packed.P_data.reshape(len(ov), 6, 1)
     windowed = isinstance(S,_WindowedCSC)
     order = range(len(packed))
     if windowed:
-        order = sorted(order,key=lambda j: int(packed[j][0][0]))
+        order = np.argsort(ov.group_faces[ov.group_ptr[:-1]])
     with ExitStack() as reading:
         if windowed:
             indices = _SparseCursor(reading,S.idx)
             values = _SparseCursor(reading,S.values)
         for j in order:
-            eg,_,_,P = packed[j]
+            eg, P = ov.eg_view(j), packed.basis(j)
             _check(cancel)
             col = int(eg[0])
             start,end = map(int,S.indptr[col:col+2])
@@ -946,8 +1254,20 @@ def _coarse_matrix(S,d,packed,neighbours,offset,heights,nz,cancel):
             slab = data[cursor:stop].reshape(k,height).T
             ids = idx[cursor:stop].reshape(k,height)
             pos = 0
-            for q in neighbours[j]:
-                other,_,_,Q = packed[q]
+            left, right = ov.left[j], ov.right[j]
+            links = np.union1d(inc_pairs[inc_ptr[left]:inc_ptr[left+1]],
+                               inc_pairs[inc_ptr[right]:inc_ptr[right+1]])
+            if single:
+                # The six consecutive modes occupy contiguous sorted rows.
+                starts = np.searchsorted(rows, 6*ov.group_faces[links])
+                ids[0] = links
+                for pos, q in enumerate(links):
+                    lo = starts[pos]
+                    slab[pos:pos+1] = bases[q].T @ W[lo:lo+6]
+                ptr[j+1] = stop
+                continue
+            for q in links:
+                other, Q = ov.eg_view(q), packed.basis(q)
                 sub = slice(pos,pos+Q.shape[1])
                 slab[sub] = Q.T @ W[np.searchsorted(rows,other)]
                 ids[:,sub] = np.arange(offset[q],offset[q+1])
@@ -956,51 +1276,80 @@ def _coarse_matrix(S,d,packed,neighbours,offset,heights,nz,cancel):
     return sparse.csc_matrix((data,idx,ptr),shape=(len(ptr)-1,)*2)
 
 
-def _factors(top,cap,dt,stack,cancel,budget,policy,op_lease):
-    data = _sparse_store(stack,top.ptr[-1],np.float64,budget)
+def _factors(top, cap, dt, stack, cancel, budget, policy, op_lease):
+    data = _sparse_store(stack, top.ptr[-1], np.float64, budget)
     if data.is_ram:
-        with METER.burst(budget,data.nbytes), data.open_window(0,data.shape[0],write=True) as win:
+        with METER.burst(budget, data.nbytes), data.open_window(0, data.shape[0], write=True) as win:
             win.array.fill(0.)
     if not top.n:
-        S,d = _fill(top,cap,dt,data,cancel,None)
-        return S,d,None
-    groups = [item[-1] for item in top.overlap]
-    n,m = top.n,len(groups)
-    size = 8*sum(len(g)**2 for g in groups)
-    op_lease.resize(op_lease.count+size+128*m)
-    retained = 2*size+4*n+8*n*_K_MAX+2048*m+65536
-    stack.enter_context(budget.reserve(retained,category='heat-hho-twolevel-pairs'))
-    # Neumann blocks and the largest local complement or eigensolve.
-    width = max(len(b.eg) for b in top.blocks)
-    scratch = size+max(16<<20,64*width**2)+16*n+2048*m
+        S, d = _fill(top, cap, dt, data, cancel, None)
+        return S, d, None
+    ov = top.overlap
+    n, m = top.n, len(ov)
+    size = 8 * int(ov.sq_ptr[-1])
+    op_lease.resize(op_lease.count + size + m)
+    ov.allocate_correction()
+    retained = size + 4 * n + 8 * n * _K_MAX + 128 * m + 65536
+    stack.enter_context(budget.reserve(retained, category="heat-hho-twolevel-pairs"))
+    width = max(t.e_len for t in top.blocks.templates)
+    scratch = size + max(16 << 20, 64 * width ** 2) + 8 * n + 128 * m
     root = L2._root_max_bytes(budget)
-    with _workspace(budget,scratch,'heat-hho-pair-build') as pair_work:
-        null_lease = pair_work.enter_context(_ResizableLease(budget,category='heat-hho-coarse-bnull'))
+    with _workspace(budget, scratch, "heat-hho-pair-build") as pair_work:
+        null_lease = pair_work.enter_context(_ResizableLease(budget, category="heat-hho-coarse-bnull"))
         candidate = None
-        if root is not None or (policy and policy['force_l2']):
-            null_lease.resize(8*min(n,m*_K_MAX))
-            candidate = np.empty(null_lease.count//8)
-        with METER.burst(budget,retained+scratch):
-            incident = [[] for b in top.blocks]
-            for j,(left,right,*_) in enumerate(top.overlap):
-                incident[left].append(j)
-                incident[right].append(j)
-            acc = NS(top=top,groups=groups,incident=incident,inverse=np.empty(n,groups[0].dtype),
-                     raw=[np.zeros((len(g),len(g)),order='F') for g in groups],
-                     neumann=[np.zeros((len(g),len(g))) for g in groups])
-            S,d = _fill(top,cap,dt,data,cancel,acc)
-            packed = _pair_modes(acc,d,cancel,candidate)
-            del acc
-        offsets = [0]
-        neighbours = []
-        for (left,right,*_),(_,_,_,P) in zip(top.overlap,packed,strict=True):
-            offsets.append(offsets[-1]+P.shape[1])
-            neighbours.append(sorted(set(incident[left]).union(incident[right])))
-        nc = offsets[-1]
-        heights = [sum(packed[q][3].shape[1] for q in links) for links in neighbours]
-        nz = sum(height*block[3].shape[1] for height,block in zip(heights,packed,strict=True))
-        if nc>_INDEX32_MAX or nz>_INDEX32_MAX:
-            raise Refused(('coarse SuperLU index range',nc,nz))
+        if root is not None or (policy and policy["force_l2"]):
+            null_lease.resize(8 * min(n, m * _K_MAX))
+            candidate = np.empty(null_lease.count // 8)
+        nc_cells = len(top.blocks)
+        incidence = pair_work.enter_context(_ResizableLease(budget, category="heat-hho-coarse-work"))
+        incidence.resize(8*(nc_cells+1) + 16*m)
+        with METER.burst(budget, retained + scratch):
+            all_cells = np.empty(2 * m, np.int32)
+            all_cells[0::2] = ov.left
+            all_cells[1::2] = ov.right
+            c_ord = np.argsort(all_cells, kind="stable")
+            inc_pairs = (c_ord//2).astype(np.int32)
+            inc_ptr = np.zeros(nc_cells + 1, np.int64)
+            np.cumsum(np.bincount(all_cells, minlength=nc_cells), out=inc_ptr[1:])
+            del all_cells, c_ord
+            raw_data = np.zeros(int(ov.sq_ptr[-1]), np.float64)
+            neumann_data = np.zeros(int(ov.sq_ptr[-1]), np.float64)
+            acc = NS(
+                top=top, inc_ptr=inc_ptr, inc_pairs=inc_pairs,
+                inverse=np.empty(n, ov.group_faces.dtype),
+                raw_data=raw_data, neumann_data=neumann_data,
+            )
+            S, d = _fill(top, cap, dt, data, cancel, acc)
+            del ov.corr_seen
+            op_lease.resize(op_lease.count - m)
+            offsets, piv_data, P_chunks = _pair_modes(acc, d, cancel, candidate)
+            del acc, neumann_data
+            nc = int(offsets[-1])
+            if nc > _INDEX32_MAX:
+                raise Refused(("coarse SuperLU index range", nc))
+            widths = np.diff(offsets)
+            p_ptr = np.zeros(m+1, np.int64)
+            np.cumsum(np.diff(ov.dof_ptr)*widths, out=p_ptr[1:])
+            P_data = np.empty(int(p_ptr[-1]))
+            for j in range(m):
+                if j % 4096 == 0:
+                    _check(cancel)
+                P_data[p_ptr[j]:p_ptr[j+1]] = P_chunks[j].ravel()
+                P_chunks[j] = None
+            del P_chunks
+            packed = _FactorBlocks(ov, offsets, raw_data, piv_data, P_data, p_ptr)
+        # Only the current directed pair and its reverse touch both cells.
+        totals = np.zeros(nc_cells, np.int64)
+        np.add.at(totals, ov.left, widths)
+        np.add.at(totals, ov.right, widths)
+        heights = totals[ov.left] + totals[ov.right] - widths
+        has_reverse = top.reverse >= 0
+        heights[has_reverse] -= widths[top.reverse[has_reverse]]
+        del top.reverse, has_reverse, totals
+        nz = int(heights @ widths)
+        if nz > _INDEX32_MAX:
+            raise Refused(("coarse SuperLU index range", nc, nz))
+        _check(cancel)
         pred = max(4*nz,int(2.*1.58*nc**1.39))
         route = L2.select_coarse_route(nc,nz,pred,root,policy)
         direct = route == 'splu'
@@ -1014,7 +1363,9 @@ def _factors(top,cap,dt,stack,cancel,budget,policy,op_lease):
         matrix_lease = stack.enter_context(_ResizableLease(budget,category='heat-hho-twolevel-coarse'))
         matrix_lease.resize(amount)
         with _workspace(budget,32*nz,'heat-hho-coarse-work'), METER.burst(budget,amount+32*nz):
-            C = _coarse_matrix(S,d,packed,neighbours,offsets,heights,nz,cancel)
+            C = _coarse_matrix(S,d,packed,inc_ptr,inc_pairs,offsets,heights,widths,nz,cancel)
+            del inc_ptr, inc_pairs, heights, widths
+            incidence.resize(0)
             if not np.isfinite(C.data).all():
                 raise Refused('coarse product')
             _check(cancel)
@@ -1046,6 +1397,8 @@ def prepare(assembled,capacity,dt,boundary_kinds,*,cancel=None,coarse_policy=Non
     policy = L2.direct_coarse_policy(**(coarse_policy if coarse_policy is not None else {}))
     a = assembled
     nc,nf = len(a.cells),_face_count(a.first)
+    if nc > _INDEX32_MAX:
+        raise Refused('cell index range')
     dt = float(dt)
     if not math.isfinite(dt) or dt<=0:
         raise Refused('invalid duration')
@@ -1060,7 +1413,7 @@ def prepare(assembled,capacity,dt,boundary_kinds,*,cancel=None,coarse_policy=Non
     base = 65536+16*(nf+nc)+512*len(a.walls)
     with _workspace(a.budget,base,'heat-hho-operator') as stack:
         op_lease = stack.enter_context(_ResizableLease(a.budget,category='heat-hho-operator'))
-        op_lease.resize(2816*nc+160*inc_total+448*pairs+80*nf+16*(10*nc+6*inc_total))
+        op_lease.resize(128*nc+32*inc_total+96*pairs+48*nf)
         cap = _positive(capacity,nc)
         kinds = {a.face_ids[j]:boundary_kinds.get(a.face_ids[j],'power') for j in a.walls}
         if boundary_kinds.keys()-kinds.keys() or set(kinds.values())-{'power','temperature'}:
@@ -1071,11 +1424,11 @@ def prepare(assembled,capacity,dt,boundary_kinds,*,cancel=None,coarse_policy=Non
             fixed = kinds[a.face_ids[j]]=='temperature'
             mask[j] = fixed
             n_dir += fixed
-        with _workspace(a.budget,512*nc+1536*nf+65536,'heat-hho-condense'):
-            top = _topology(a,mask,stack,cancel)
+        with _workspace(a.budget,512*nc+512*nf+256*pairs+65536,'heat-hho-condense'):
+            top = _topology(a,mask,stack,cancel,op_lease)
         # Only eliminated modes need local LU, diagonal and pivots.
-        lengths = (len(b.L) for b in top.blocks)
-        op_lease.resize(op_lease.count+sum(8*k*k+12*k for k in lengths))
+        op_lease.resize(op_lease.count+12*top.blocks.total_l+8*top.blocks.total_lu)
+        top.blocks.allocate()
         local_stage = 0 if not hasattr(a, 'K_store') or a.K_store.is_ram else 8*width**2
         # Row unions are streamed, resident arrays and live mappings pay
         # their own leases. Scatter and projection staging do not overlap.
@@ -1093,7 +1446,7 @@ def prepare(assembled,capacity,dt,boundary_kinds,*,cancel=None,coarse_policy=Non
         else:
             stencils = {}
         _check(cancel)
-        owner = NS(assembly=a,cap=cap,dt=dt,kinds=kinds,mask=mask,stencils=stencils,
+        owner = NS(assembly=a,width=width,cap=cap,dt=dt,kinds=kinds,mask=mask,stencils=stencils,
                    top=top,S=S,d=d,factors=factors,policy=policy)
         try:
             yield owner
@@ -1128,26 +1481,28 @@ def _load(p,old_energy,source_power,wall_values,cancel):
     return NS(ref=ref,off=off,wdd=wdd,routes=routes)
 
 
-def _rhs(p,job,cancel):
+def _rhs(p, job, cancel):
     rhs = np.zeros(p.top.n)
+    blocks = p.top.blocks
     loads = []
-    for i,b in enumerate(p.top.blocks):
+    for i in range(len(blocks)):
         _check(cancel)
-        K = (b.K if p.top.cursor is None else p.top.cursor.block(b)) if len(b.W) or len(b.E) else None
-        r = np.zeros(len(b.free))
-        r[:10] = b.m*job.off[i]
-        if len(b.W):
-            cols = K[np.ix_(b.free,b.W)]
-            cols[0] = -K[10::6][:,b.W].sum(axis=0)
-            r -= cols@job.wdd[b.fixed,:,0].ravel()
+        tpl = blocks.template(i)
+        K = blocks.block_K(i, p.top.cursor) if tpl.w_len or tpl.e_len else None
+        r = np.zeros(tpl.l_len + tpl.e_len)
+        r[:10] = blocks.a_cells[i].m * job.off[i]
+        if tpl.w_len:
+            cols = K[np.ix_(tpl.free, tpl.W)]
+            cols[0] = -K[10::6][:, tpl.W].sum(axis=0)
+            r -= cols @ job.wdd[blocks.fixed_view(i), :, 0].ravel()
         loads.append(r)
-        if len(b.E):
-            l = len(b.L)
-            coupling = K[np.ix_(b.E,b.L)]
-            coupling[:,0] = -K[:,10::6][b.E].sum(axis=1)
-            rhs[b.eg] += r[l:]-coupling@_local(b,r[:l])
+        if tpl.e_len:
+            l = tpl.l_len
+            coupling = K[np.ix_(tpl.E, tpl.L)]
+            coupling[:, 0] = -K[:, 10::6][tpl.E].sum(axis=1)
+            rhs[blocks.eg_view(i)] += r[l:] - coupling @ _local(blocks.d_view(i), blocks.ff_view(i), r[:l])
         del K
-    return rhs,loads
+    return rhs, loads
 
 
 def _solve_schur(p,rhs,cancel):
@@ -1157,18 +1512,21 @@ def _solve_schur(p,rhs,cancel):
     # Residual, denominator, absolute inputs, subtotal/stamps, rebased
     # pointers and a single absolute data window during reference replay.
     extra = 64*len(rhs)+8*p.S.step if isinstance(p.S,_WindowedCSC) else 0
+    ov = p.factors.blocks.overlap
+    # Mixed groups share one expanded index across both passes and all iterations.
+    mode_bytes = 0 if len(ov.group_faces) == len(ov) else 6 * ov.group_faces.nbytes
     if p.factors.record['route'] == 'l2-sa-fgmres':
         h = p.factors.coarse
-        nc = p.factors.offsets[-1]
+        nc = int(p.factors.offsets[-1])
         work = 8*(16*len(rhs)+4*h.total+8*nc+2*h.inner*nc)+1048576
         if h.is_multivec:
             work += 8*(4*h.total+4*nc)
         if isinstance(p.S,_WindowedCSC):
             work += 8*p.S.step
         with _workspace(p.assembly.budget,8*81*len(rhs),'heat-hho-krylov-basis'):
-            with _workspace(p.assembly.budget,work,'heat-hho-krylov'):
+            with _workspace(p.assembly.budget,work+mode_bytes,'heat-hho-krylov'):
                 return _krylov(p,rhs,cancel,flexible=True)
-    with _workspace(p.assembly.budget,8*(41+40)*len(rhs)+1048576+extra,'heat-hho-krylov'):
+    with _workspace(p.assembly.budget,8*(41+40)*len(rhs)+1048576+extra+mode_bytes,'heat-hho-krylov'):
         return _krylov(p,rhs,cancel)
 
 
@@ -1176,19 +1534,51 @@ def _krylov(p,rhs,cancel,flexible=False):
     S,d,h = p.S,p.d,p.factors
     iterations = 0
 
+    blocks = h.blocks
+    ov = blocks.overlap
+    m = len(ov)
+    offsets = h.offsets
+    faces = ov.group_faces
+    single = len(faces) == m
+    eg_modes = None if single else modes(faces)
+    dof_ptr = ov.dof_ptr
+    uniform = single and offsets[-1] == m
+    if uniform:
+        bases = blocks.P_data.reshape(m, 6, 1)
+        factors = blocks.lu_data.reshape(m, 6, 6).transpose(0, 2, 1)
+        pivots = blocks.piv_data.reshape(m, 6)
+
+    def selector(j):
+        if single:
+            face = faces[j]
+        else:
+            start, stop = dof_ptr[j], dof_ptr[j+1]
+            if stop-start != 6:
+                return eg_modes[start:stop]
+            face = faces[ov.group_ptr[j]]
+        lo = 6*int(face)
+        return slice(lo, lo+6)
+
     def precondition(v):
-        q = np.empty(h.offsets[-1])
-        for j,(eg,_,_,P) in enumerate(h.blocks):
-            if j%128==0:
+        q = np.empty(offsets[-1])
+        for j in range(m):
+            if j % 128 == 0:
                 _check(cancel)
-            q[h.offsets[j]:h.offsets[j+1]] = P.T@v[eg]
+            P = bases[j] if uniform else blocks.basis(j)
+            q[offsets[j]:offsets[j+1]] = P.T @ v[selector(j)]
         c = L2.correction(h.coarse,q,cancel) if flexible else h.coarse.solve(q)
         z = np.empty_like(v)
-        for j,(eg,lu,piv,P) in enumerate(h.blocks):
-            if j%128==0:
+        for j in range(m):
+            if j % 128 == 0:
                 _check(cancel)
-            local = lu_solve((lu,piv),v[eg],overwrite_b=True,check_finite=False)
-            z[eg] = local + P@c[h.offsets[j]:h.offsets[j+1]]
+            sl = selector(j)
+            if uniform:
+                lu, piv, P = factors[j], pivots[j], bases[j]
+            else:
+                lu, piv = blocks.factor(j)
+                P = blocks.basis(j)
+            local = lu_solve((lu,piv), v[sl], overwrite_b=not isinstance(sl, slice), check_finite=False)
+            z[sl] = local + P @ c[offsets[j]:offsets[j+1]]
         if not np.isfinite(z).all():
             raise Refused('nonfinite preconditioner')
         return z
@@ -1234,57 +1624,71 @@ def _krylov(p,rhs,cancel,flexible=False):
     raise Refused(('unscaled Schur',bw,info,iterations,step))
 
 
-def _original(top,x,loads,cancel):
-    """Unscaled residual before refinement, including shared block cancellation."""
-    residual,denom,rhs = np.zeros((3,len(x)))
+def _original(top, x, loads, cancel):
+    residual, denom, rhs = np.zeros((3, len(x)))
     num = den = 0.
-    for i,(b,r) in enumerate(zip(top.blocks,loads,strict=True)):
+    blocks = top.blocks
+    for i in range(len(blocks)):
         _check(cancel)
-        A = _operator(b,b.K if top.cursor is None else top.cursor.block(b))
-        l = len(b.L)
-        ue = x[b.eg]
-        base = r[:l]-A[:l,l:]@ue
-        ul = _local(b,base)
-        ll = A[:l,:l]
-        if ratio(abs(ll@ul-base).max(),(abs(ll)@abs(ul)+abs(base)).max())>TOL:
-            raise Refused(('recovered local block',i))
-        u = np.concatenate((ul,ue))
-        ax,w = A@u,abs(A)@abs(u)
-        num = max(num,abs(ax[:l]-r[:l]).max())
-        den = max(den,(w[:l]+abs(r[:l])).max())
-        residual[b.eg] += ax[l:]
-        rhs[b.eg] += r[l:]
-        denom[b.eg] += w[l:]
-    for (_,_,eg),correction in zip(top.overlap,top.correction,strict=True):
-        denom[eg] += correction@abs(x[eg])
-    bw = float(quotient(max(num,abs(residual-rhs).max(initial=0.)),
-                        max(den,(denom+abs(rhs)).max(initial=0.))))
-    if not bw<=TOL:
-        raise Refused(('original backward error',bw))
+        tpl = blocks.template(i)
+        A = _operator(blocks, i, tpl.free, top.cursor)
+        l = tpl.l_len
+        eg = blocks.eg_view(i)
+        r = loads[i]
+        ue = x[eg]
+        base = r[:l] - A[:l, l:] @ ue
+        d_i = blocks.d_view(i)
+        ff_i = blocks.ff_view(i)
+        ul = _local(d_i, ff_i, base)
+        ll = A[:l, :l]
+        if ratio(abs(ll @ ul - base).max(), (abs(ll) @ abs(ul) + abs(base)).max()) > TOL:
+            raise Refused(("recovered local block", i))
+        u = np.concatenate((ul, ue))
+        ax, w = A @ u, abs(A) @ abs(u)
+        num = max(num, abs(ax[:l] - r[:l]).max())
+        den = max(den, (w[:l] + abs(r[:l])).max())
+        residual[eg] += ax[l:]
+        rhs[eg] += r[l:]
+        denom[eg] += w[l:]
+    ov = top.overlap
+    for j in range(len(ov)):
+        if j % 4096 == 0:
+            _check(cancel)
+        eg = ov.eg_view(j)
+        denom[eg] += ov.corr_view(j) @ abs(x[eg])
+    bw = float(quotient(max(num, abs(residual - rhs).max(initial=0.)),
+                             max(den, (denom + abs(rhs)).max(initial=0.))))
+    if not bw <= TOL:
+        raise Refused(("original backward error", bw))
     return bw
 
 
 def local_recover(b,xe,job,i,cancel,K=None):
     if K is None:
         K = b.K
+    return _recover(b, xe, job, i, cancel, K, _border(K), b.m, b.cd, b.d, b.ff, b.fixed)
+
+
+def _recover(b, xe, job, i, cancel, K, border, m, cd, d, ff, fixed):
+    c0, r0 = border
     L = b.L
     full = np.zeros((len(K),2))
     full[b.E] = xe
     if len(b.W):
-        full[b.W] = job.wdd[b.fixed].reshape(-1,2)
+        full[b.W] = job.wdd[fixed].reshape(-1,2)
 
     HL = K[L]
-    HL[:,0] = b.c0[L]
-    HL[0] = b.r0
+    HL[:,0] = c0[L]
+    HL[0] = r0
     init = -HL@full[:,0]
-    init[:10] += b.m*job.off[i]
+    init[:10] += m*job.off[i]
     _check(cancel)
-    full[L,0] = _local(b,init)
+    full[L,0] = _local(d,ff,init)
     # A column-only gather would change the layout of the residual product.
     den = HL[np.ix_(np.arange(len(L)),L)]
     del HL
     np.abs(den,out=den)
-    den[:10,:10] += b.cd*np.outer(abs(b.m),abs(b.m))
+    den[:10,:10] += cd*np.outer(abs(m),abs(m))
     rows_K = K[b.inner]
     counts = getattr(job, '_action_counts', None)
     y = np.zeros_like(full)
@@ -1293,9 +1697,9 @@ def local_recover(b,xe,job,i,cancel,K=None):
         v = centre(full)
         y[b.inner] = action(rows_K,v,_counts=counts and counts['inner'])
         y[0] = anchor(y[10::6])
-        mean = action(b.m[None,:],full[:10],_counts=counts and counts['mean'])
-        scalar = dd_rows(*prod(-b.cd,mean),np.array([job.off[i]]))
-        mass = dd_rows(*prod(b.m,scalar))
+        mean = action(m[None,:],full[:10],_counts=counts and counts['mean'])
+        scalar = dd_rows(*prod(-cd,mean),np.array([job.off[i]]))
+        mass = dd_rows(*prod(m,scalar))
         res = -y[L]
         res[:10] = dd_rows(res[:10],mass)
         bw = float(quotient(abs(res[:,0]).max(),(den@abs(full[L,0])+abs(init)).max()))
@@ -1303,7 +1707,7 @@ def local_recover(b,xe,job,i,cancel,K=None):
             break
         prev_bw=bw
         _check(cancel)
-        dx = _local(b,res[:,0])
+        dx = _local(d,ff,res[:,0])
         full[L,0],full[L,1] = dd_add(full[L,0],full[L,1],dx)
     if not bw<=1e-30: raise Refused(('local_dd_bw',i,bw))
     if len(b.outer):
@@ -1317,21 +1721,28 @@ def _sweep(p,job,x,cancel):
     actions = np.zeros((2,len(p.mask),2))
     linear = np.empty(len(p.cap))
     local_bw = 0.
-    for i,b in enumerate(p.top.blocks):
-        K = b.K if p.top.cursor is None else p.top.cursor.block(b)
-        full,mean,bw,y = local_recover(b,x[b.eg],job,i,cancel,K)
+    blocks = p.top.blocks
+    for i in range(len(blocks)):
+        _check(cancel)
+        b = blocks.template(i)
+        K = blocks.block_K(i, p.top.cursor)
+        border = _border(K)
+        eg = blocks.eg_view(i)
+        cell = blocks.a_cells[i]
+        full,mean,bw,y = _recover(b,x[eg],job,i,cancel,K,border,cell.m,blocks.cd[i],
+                                  blocks.d_view(i),blocks.ff_view(i),blocks.fixed_view(i))
         local_bw = max(local_bw,bw)
         linear[i] = math.fsum([job.ref,*mean])
         side = (~b.first).astype(int)
-        pos = (b.E[::6]-10)//6
-        sides[np.repeat(side[pos],6),b.eg] = -y[b.E]
+        pos = b.e_pos
+        sides[np.repeat(side[pos],6),eg] = -y[b.E]
         E = K[b.E]
         del K
-        E[:,0] = b.c0[b.E]
+        E[:,0] = border[0][b.E]
         np.abs(E,out=E)
-        scale_e[b.eg] += E@abs(full[:,0]+full[:,1])
+        scale_e[eg] += E@abs(full[:,0]+full[:,1])
         del E
-        actions[side,b.ids] = -y[10::6]
+        actions[side,cell.ids] = -y[10::6]
     r = dd_rows(*sides)
     pair = p.dt*abs(r[::6,0]).max(initial=0.)
     bw = quotient(abs(r[:,0]).max(initial=0.),scale_e.max(initial=0.))
@@ -1360,7 +1771,7 @@ def solve(prepared,old_energy,source_power,wall_values,*,cancel=None):
     """Borrow raw signed joules (out of first owner) and linear temperatures."""
     _check(cancel)
     p = prepared
-    width = max(10+6*len(b.ids) for b in p.top.blocks)
+    width = p.width
     work = 2048*len(p.mask)+128*width**2+128*p.top.n
     with _workspace(p.assembly.budget,work,'heat-hho-solve') as scratch:
         if p.top.cursor is not None:

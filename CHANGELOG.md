@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev367 - 2026-12-17
+
+### Tectonics
+
+- Store heat operator factors and face groups in flat arrays. Share
+  local index layouts across cells and stream coarse neighbours while
+  preserving directional face order and file-backed stiffness access.
+
 ## 0.1.0.dev366 - 2026-12-17
 
 ### Tectonics

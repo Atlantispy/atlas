@@ -891,6 +891,60 @@ class DirectHeat(unittest.TestCase):
             frontier.trim(0)
             self.assertEqual(budget.reserved_bytes,0)
 
+    def test_flat_interleaved_pairs(self):
+        from contextlib import ExitStack
+
+        # Two disjoint components. The first has three forward faces and one reversed.
+        first = np.array([0,2,0,1,0])
+        last = np.array([1,3,1,0,1])
+        order = np.array([2,4,1,0,3])
+        budget = WorkBudget(256 << 20)
+        cells = []
+        for i in range(4):
+            ids = np.flatnonzero((first == i) | (last == i))
+            cells.append(core.NS(ids=ids, K=np.eye(10+6*len(ids)), m=np.eye(10)[0]))
+        a = core.NS(cells=cells, first=first, last=last, walls={}, budget=budget)
+        cap = np.array([16.-len(c.ids) for c in cells])
+        groups = [set(pair) for pair in zip(first[order], last[order], strict=True)]
+        supports = [core.modes(np.array([k for k,g in enumerate(groups) if g & pair]))
+                    for pair in groups]
+        fill = core._fill
+
+        def check_fill(top, *args):
+            rows = top.idx.ram_view(0, int(top.ptr[-1]))
+            for col, position in enumerate(top.diagonal):
+                np.testing.assert_array_equal(rows[top.ptr[col]:top.ptr[col+1]], supports[col//6])
+                self.assertEqual(rows[position], col)
+            return fill(top, *args)
+
+        with ExitStack() as stack:
+            with ExitStack() as hot:
+                hot.enter_context(patch.object(core, 'region_order', return_value=order))
+                hot.enter_context(patch.object(core, '_fill', check_fill))
+                for cls, name in ((core._BlockView, '__init__'), (core._OverlapTable, '__getitem__'),
+                                  (core._FactorBlocks, '__getitem__')):
+                    hot.enter_context(patch.object(cls, name, side_effect=AssertionError('hot view')))
+                p = stack.enter_context(core.prepare(a, cap, 1., {}))
+                # Each owner eliminates one mean with diagonal 16 and coupling -1.
+                expected = 2.*np.eye(30)
+                for j, support in enumerate(supports):
+                    expected[support[::6], 6*j] -= 2./16
+                np.testing.assert_array_equal(p.S.toarray(), expected)
+                with core.solve(p, 300.*cap, np.zeros(4), {}) as result:
+                    np.testing.assert_array_equal(result.F, np.zeros(5))
+                    np.testing.assert_array_equal(result.linear_T, np.full(4, 300.))
+            np.testing.assert_array_equal(p.top.overlap[0][2], core.modes(np.array([3,0,1])))
+            for table in (p.top.blocks, p.top.overlap, p.factors.blocks):
+                with self.assertRaises(IndexError):
+                    table[len(table)]
+                with self.assertRaises(IndexError):
+                    table[-len(table)-1]
+                self.assertEqual(len(list(table)), len(table))
+                self.assertEqual(len(table[::-1]), len(table))
+            np.testing.assert_array_equal(p.top.blocks[-1].ids, cells[-1].ids)
+            np.testing.assert_array_equal(p.factors.blocks[-1][0], p.top.overlap[-1][2])
+        self.assertEqual(budget.reserved_bytes, 0)
+
     def test_staged_workspace_unwind(self):
         _,geo,cap,walls,budget = uniform._fixture(2,Q(1,4))
         entry = budget.reserved_bytes
@@ -1124,7 +1178,7 @@ class DirectHeat(unittest.TestCase):
                 refuse(core.Refused,wall={next(iter(walls)):1.})
                 polls = iter((False,True))
                 refuse(CancelledError,cancel=lambda:next(polls,True))
-                with patch.object(core,'_local',side_effect=lambda b,r:np.zeros_like(r)):
+                with patch.object(core,'_local',side_effect=lambda d,ff,r:np.zeros_like(r)):
                     # Exercise the actual DD refusal apart from the initial Schur solve.
                     block = p.top.blocks[0]
                     job = core.NS(off=np.ones(len(cap)))

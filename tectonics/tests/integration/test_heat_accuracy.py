@@ -377,8 +377,8 @@ class HeatAccuracyTests(unittest.TestCase):
         # Twelve interior faces, six modes each, five coupled faces per row.
         rows = 12*6
         nnz = rows*5*6
-        # Raw, Neumann and cancellation blocks plus pivots, basis, work vectors and overhead.
-        pairs = 3*12*6**2*8 + (4+8*12+16)*rows + 2*2048*12 + 65536 + (16 << 20)
+        # In-place raw/LU and Neumann blocks plus pivots, basis, work vectors and overhead.
+        pairs = 2*12*6**2*8 + (4+8*12+8)*rows + 2*128*12 + 65536 + (16 << 20)
         coarse = factor.call_args.args[0]
         self.assertEqual(charges, [4*nnz, 8*nnz, pairs,
                                    128*coarse.nnz+1024*coarse.shape[0], 384*8**2+65536*8])
