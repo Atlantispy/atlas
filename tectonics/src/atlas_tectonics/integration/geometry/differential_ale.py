@@ -34,6 +34,7 @@ from atlas_tectonics.integration.coupling.regional_inventory import _width
 from atlas_tectonics.integration.coupling.routing_views import RoutingArena, SupportRoutingRows
 from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.integration.resources import canonical_json
+from atlas_tectonics._validation import strip_effort as _strip
 
 
 def _pair(record, name):
@@ -978,6 +979,7 @@ def _enclose(partition, interval, funding, collar, source_flow_stage, *, native_
         ident = D._effort_id(measure, row) if type(measure) is D.DifferentialMeasure else measure.measure_id
         if ident not in receipts:
             keep(row)
+            keep(ident)
             receipts[ident] = row
         return ident, row
 
@@ -1113,6 +1115,7 @@ def _enclose(partition, interval, funding, collar, source_flow_stage, *, native_
                 with budget.reserve(65536+8*len(polynomial._json), category='component-normal-decode'):
                     polynomial_record = polynomial.record()
                     keep(polynomial_record)
+                    keep(polynomial_id)
                     receipts[polynomial_id] = polynomial_record
             add(key, port(flat, axis, end, True), _pair(measured, 'outward_volume_bounds_m3'),
                 dict(contact=key, native=face['face_id'], inward=True), physical_certificate_id=ident)
@@ -1147,9 +1150,9 @@ def _enclose(partition, interval, funding, collar, source_flow_stage, *, native_
     if interface_saves is not None:
         interface_saves.flush()
 
-    # receipts stored without their counts; booked as the rows are (shared parts counted again).
-    stripped_receipts = {k: D._without(r, D.DifferentialMeasure._EFFORT[1]) for k, r in receipts.items()}
-    keep(stripped_receipts)
+    # Each receipt is this call's own decode, booked when kept, and every reader of its counts has finished.
+    for receipt in receipts.values():
+        _strip(receipt, D.DifferentialMeasure._EFFORT[1])
     result = dict(schema='atlas.source-bound-spatial-ale-bounds.v1',
         physical_geometry_family='differential-plate-component-partition-v1',
         funding_id=funding.funding_id, source=p['source'], collar_plan_id=collar.plan_id,
@@ -1164,7 +1167,7 @@ def _enclose(partition, interval, funding, collar, source_flow_stage, *, native_
             'start_support_id', 'end_support_id', 'trajectory', 'trajectory_id', 'prior_trajectory_id',
             'grid_id', 'grid_lines', 'grid_origin_m', 'grid_basis', 'support_ids', 'identity_start_cells')},
         cells=sorted(cells.values(), key=lambda r: r['cell_id']), face_intervals=sorted(faces, key=lambda r: r['face_id']),
-        finite_exchange_intervals=sorted(exchanges, key=lambda r: r['face_id']), physical_measure_receipts=stripped_receipts,
+        finite_exchange_intervals=sorted(exchanges, key=lambda r: r['face_id']), physical_measure_receipts=receipts,
         coincident_fixed_face_ownership=ownership,
         max_volume_error_m3=D._qtext(width), max_stream_error_m3=D._qtext(stream_width), max_leaves=max_leaves,
         physical_outer_boundary='actual finite ridge/trench/basal exchanges; no implicit refill or volume repair',

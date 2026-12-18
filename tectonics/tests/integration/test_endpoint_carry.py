@@ -321,6 +321,16 @@ class EndpointCarry(unittest.TestCase):
                 _bounds(self.funding, self.new, self.budget, store, leaves=129)
                 self.assertEqual([c.kwargs['endpoint'] for c in measured.call_args_list], ['start', 'end'])
 
+    def test_strip_effort_matches_the_copying_form(self):
+        from atlas_tectonics._validation import strip_effort, without_effort
+        listed = D.DifferentialMeasure._EFFORT[1]
+        row = dict(met=True, work_units=3, leaves=2, segments=[dict(leaves=1, kept=[1]), dict(kept=2)],
+                   moving_interface_moments=dict(attempt_leaves=4, kept=1))
+        want, mine = without_effort(row, listed), deepcopy(row)
+        strip_effort(mine, listed)
+        self.assertEqual(mine, want)
+        self.assertEqual(row['segments'][0]['leaves'], 1)
+
     def test_refusals(self):
         with self.store() as store:
             support = D._issue(D.DifferentialSupport, self.new, self.budget)
