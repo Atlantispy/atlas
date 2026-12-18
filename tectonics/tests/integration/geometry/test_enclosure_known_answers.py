@@ -403,6 +403,41 @@ class OffsetWall(unittest.TestCase):
         with self.assertRaisesRegex(V.VolumeError, 'opposite sides'):
             D.enclose_component_interface(one, key, 'edge', other_support=one, **dict(ask, other_logical_cell_id=key))
 
+    def test_a_boundary_both_sides_share_is_cut_once(self):
+        from unittest.mock import patch
+
+        budget = WorkBudget(256 << 20, max_predicate_work_units=1 << 40)
+        layer = V.RadialLayer(10, 0, 3, budget=budget)
+        box = V.CartesianCell((0, 0, 0), (11, 11, 11), budget=budget)
+        rays = [dict(direction=D._store_vec(ray), angular_velocity_rad_s=D._store_vec((0, 0, Q(1, 40))))
+                for ray in ((1, 1, 0), (0, 0, 1))]
+        planes = {'edge': dict(kind='moving-ray-edge', rays=rays), 'side': _plane((1, 1, -1), Q(1, 10)),
+                  'other': _plane((1, 1, -2), Q(1, 10))}
+        support, key = _support(box, layer, planes, (1, 1, 1), budget, duration=Q(1, 2), spin=Q(1, 10))
+        row = support.record()
+        row['components'][0]['constraints'] = [['edge', 1], ['side', 1]]
+        measured = {}
+        real = D._moving_interface_leaf
+        for case, far in (('shared', [['edge', -1], ['side', 1]]), ('alone', [['edge', -1]]),
+                          ('different', [['edge', -1], ['other', 1]])):
+            pair = dict(row, components=[row['components'][0], dict(row['components'][0], logical_cell_id=W._hash(case),
+                                                                    constraints=far)], max_components=2, interval_id=None)
+            pair['interval_id'] = W._hash(pair)
+            one = D._issue(D.DifferentialSupport, pair, budget)
+            seen, held = set(), budget.reserved_bytes
+            with patch.object(D, '_moving_interface_leaf',
+                              lambda *args, **kwargs: seen.add(tuple(args[7])) or real(*args, **kwargs)):
+                record = D.enclose_component_interface(one, key, 'edge', other_support=one, other_logical_cell_id=W._hash(case),
+                                                       max_width_m3=100, max_leaves=64, budget=budget).record()
+            measured[case] = seen, {name: record[name] for name in (
+                'inward_volume_bounds_m3', 'outward_volume_bounds_m3', 'leaves', 'met')}
+            self.assertTrue(record['met'])
+            self.assertEqual(budget.reserved_bytes, held)
+        # The neighbour's copy of the shared side is the same cut; a different boundary stays.
+        self.assertEqual(measured['shared'][0], {(('side', 1),)})
+        self.assertEqual(measured['shared'], measured['alone'])
+        self.assertEqual(measured['different'][0], {(('side', 1), ('neighbour:other', 1))})
+
     def test_query(self):
         from concurrent.futures import CancelledError
         from unittest.mock import patch

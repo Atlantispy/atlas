@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev398 - 2026-12-18
+
+### Tectonics
+
+- A boundary that both sides of a paired moving interface share is cut
+  once by the geometric leaf, not once for each side.
+
 ## 0.1.0.dev397 - 2026-12-18
 
 ### Tectonics

@@ -5608,6 +5608,12 @@ def enclose_component_interface(support, logical_cell_id, constraint_name, *,
                     bounds = ((Q(0), 3*layer.top_radius_m*sum(map(abs, directions[1]))/lower),
                               (Q(0), 3*layer.top_radius_m*sum(map(abs, directions[0]))/lower))
                     from . import moving_interface_moments as IM
+                    # Equal actual literals are one physical cut, as in IM.integrate: a boundary both sides
+                    # share is clipped once by the geometric leaf. Everything else keeps the full list.
+                    leaf_literals = []
+                    for name, s in literals:
+                        if not any(s == t and constraints[name] == constraints[kept] for kept, t in leaf_literals):
+                            leaf_literals.append((name, s))
                     root_key = (bounds, Q(0), duration, 0)
                     root_leaf_memo = None
                     def physical_leaf(box, t0, t1, level):
@@ -5619,7 +5625,7 @@ def enclose_component_interface(support, logical_cell_id, constraint_name, *,
                             return result
                         target_arena = W._Charges(arena) if is_root else arena
                         result = _moving_interface_leaf(
-                            layer, cell, first, second, -sign, omega, constraints, literals,
+                            layer, cell, first, second, -sign, omega, constraints, leaf_literals,
                             box, t0, t1, level, target_arena,
                             root_posed_rays=root_posed_rays if is_root else None,
                             root_ray_charges=root_ray_counts if is_root else (), _voxel_planes=planes)
