@@ -1258,18 +1258,20 @@ def _factors(top, cap, dt, stack, cancel, budget, policy, op_lease):
     op_lease.resize(op_lease.count + size + m)
     ov.allocate_correction()
     retained = size + 4 * n + 8 * n * _K_MAX + 128 * m + 65536
-    stack.enter_context(budget.reserve(retained, category="heat-hho-twolevel-pairs"))
+    pair_ret = stack.enter_context(_ResizableLease(budget, category="heat-hho-twolevel-pairs"))
+    pair_ret.resize(retained)
     width = max(t.e_len for t in top.blocks.templates)
     scratch = size + max(16 << 20, 64 * width ** 2) + 8 * n + 128 * m
     root = L2._root_max_bytes(budget)
-    with _workspace(budget, scratch, "heat-hho-pair-build") as pair_work:
-        null_lease = pair_work.enter_context(_ResizableLease(budget, category="heat-hho-coarse-bnull"))
+    null_lease = stack.enter_context(_ResizableLease(budget, category="heat-hho-coarse-bnull"))
+    incidence = stack.enter_context(_ResizableLease(budget, category="heat-hho-coarse-work"))
+    coarse_meta = stack.enter_context(_ResizableLease(budget, category="heat-hho-coarse-work"))
+    with _workspace(budget, scratch, "heat-hho-pair-build"):
         candidate = None
         if root is not None or (policy and policy["force_l2"]):
             null_lease.resize(8 * min(n, m * _K_MAX))
             candidate = np.empty(null_lease.count // 8)
         nc_cells = len(top.blocks)
-        incidence = pair_work.enter_context(_ResizableLease(budget, category="heat-hho-coarse-work"))
         incidence.resize(8*(nc_cells+1) + 16*m)
         with METER.burst(budget, retained + scratch):
             all_cells = np.empty(2 * m, np.int32)
@@ -1295,6 +1297,7 @@ def _factors(top, cap, dt, stack, cancel, budget, policy, op_lease):
             nc = int(offsets[-1])
             if nc > _INDEX32_MAX:
                 raise Refused(("coarse SuperLU index range", nc))
+            coarse_meta.resize(8*m + 4096)
             widths = np.diff(offsets)
             p_ptr = np.zeros(m+1, np.int64)
             np.cumsum(np.diff(ov.dof_ptr)*widths, out=p_ptr[1:])
@@ -1306,51 +1309,57 @@ def _factors(top, cap, dt, stack, cancel, budget, policy, op_lease):
                 P_chunks[j] = None
             del P_chunks
             packed = _FactorBlocks(ov, offsets, raw_data, piv_data, P_data, p_ptr)
-        # Only the current directed pair and its reverse touch both cells.
-        totals = np.zeros(nc_cells, np.int64)
-        np.add.at(totals, ov.left, widths)
-        np.add.at(totals, ov.right, widths)
-        heights = totals[ov.left] + totals[ov.right] - widths
-        has_reverse = top.reverse >= 0
-        heights[has_reverse] -= widths[top.reverse[has_reverse]]
-        del top.reverse, has_reverse, totals
-        nz = int(heights @ widths)
-        if nz > _INDEX32_MAX:
-            raise Refused(("coarse SuperLU index range", nc, nz))
+            # Each basis has at most g columns for g rows. The freed Neumann
+            # square funds the packed copy until the chunks are gone.
+            pair_ret.resize(size + 4*n + P_data.nbytes + 16*m + 65536)
+    coarse_meta.resize(8*nc_cells + 48*m + 4096)
+    # Only the current directed pair and its reverse touch both cells.
+    totals = np.zeros(nc_cells, np.int64)
+    np.add.at(totals, ov.left, widths)
+    np.add.at(totals, ov.right, widths)
+    heights = totals[ov.left] + totals[ov.right] - widths
+    has_reverse = top.reverse >= 0
+    heights[has_reverse] -= widths[top.reverse[has_reverse]]
+    del top.reverse, has_reverse, totals
+    nz = int(heights @ widths)
+    coarse_meta.resize(16*m + 4096)
+    if nz > _INDEX32_MAX:
+        raise Refused(("coarse SuperLU index range", nc, nz))
+    _check(cancel)
+    pred = max(4*nz,int(2.*1.58*nc**1.39))
+    route = L2.select_coarse_route(nc,nz,pred,root,policy)
+    direct = route == 'splu'
+    if direct:
+        del candidate
+        null_lease.resize(0)
+    else:
+        candidate.resize(nc,refcheck=False)
+        null_lease.resize(8*nc)
+    amount = 96*nz+1024*nc if direct else L2._bytes(nc,nz)
+    matrix_lease = stack.enter_context(_ResizableLease(budget,category='heat-hho-twolevel-coarse'))
+    matrix_lease.resize(amount)
+    with _workspace(budget,32*nz,'heat-hho-coarse-work'), METER.burst(budget,amount+32*nz):
+        C = _coarse_matrix(S,d,packed,inc_ptr,inc_pairs,offsets,heights,widths,nz,cancel)
+        del inc_ptr, inc_pairs, heights, widths
+        incidence.resize(0)
+        coarse_meta.resize(0)
+        if not np.isfinite(C.data).all():
+            raise Refused('coarse product')
         _check(cancel)
-        pred = max(4*nz,int(2.*1.58*nc**1.39))
-        route = L2.select_coarse_route(nc,nz,pred,root,policy)
-        direct = route == 'splu'
         if direct:
-            del candidate
-            null_lease.resize(0)
-        else:
-            candidate.resize(nc,refcheck=False)
-            null_lease.resize(8*nc)
-        amount = 96*nz+1024*nc if direct else L2._bytes(nc,nz)
-        matrix_lease = stack.enter_context(_ResizableLease(budget,category='heat-hho-twolevel-coarse'))
-        matrix_lease.resize(amount)
-        with _workspace(budget,32*nz,'heat-hho-coarse-work'), METER.burst(budget,amount+32*nz):
-            C = _coarse_matrix(S,d,packed,inc_ptr,inc_pairs,offsets,heights,widths,nz,cancel)
-            del inc_ptr, inc_pairs, heights, widths
-            incidence.resize(0)
-            if not np.isfinite(C.data).all():
-                raise Refused('coarse product')
-            _check(cancel)
-            if direct:
-                try:
-                    coarse = splu(C,permc_spec='MMD_AT_PLUS_A',diag_pivot_thresh=.001,
-                                  options=dict(SymmetricMode=True))
-                except RuntimeError as err:
-                    raise Refused('coarse factor') from err
-                extra = 24*(int(coarse.nnz)-4*nz)
-                if extra>0:
-                    matrix_lease.resize(amount+extra)
-                del C
-        if not direct:
-            inputs = [candidate,C]
-            del candidate,C
-            coarse = L2.build(inputs,offsets,policy,budget,stack,cancel,matrix_lease,null_lease)
+            try:
+                coarse = splu(C,permc_spec='MMD_AT_PLUS_A',diag_pivot_thresh=.001,
+                              options=dict(SymmetricMode=True))
+            except RuntimeError as err:
+                raise Refused('coarse factor') from err
+            extra = 24*(int(coarse.nnz)-4*nz)
+            if extra>0:
+                matrix_lease.resize(amount+extra)
+            del C
+    if not direct:
+        inputs = [candidate,C]
+        del candidate,C
+        coarse = L2.build(inputs,offsets,policy,budget,stack,cancel,matrix_lease,null_lease)
     record = dict(route=route,nc=nc,nz=nz,pred_nnz=pred,policy=policy)
     if not direct:
         record.update(n_pairs=coarse.n_pairs,is_multivec=coarse.is_multivec,effective_inner=coarse.inner)
@@ -1412,6 +1421,7 @@ def prepare(assembled,capacity,dt,boundary_kinds,*,cancel=None,coarse_policy=Non
         _check(cancel)
         owner = NS(assembly=a,width=width,cap=cap,dt=dt,kinds=kinds,mask=mask,stencils=stencils,
                    top=top,S=S,d=d,factors=factors,policy=policy)
+        owner.solve_bytes = _solve_bytes(owner)
         try:
             yield owner
         finally:
@@ -1756,14 +1766,27 @@ def _transfer(p,actions):
     return F
 
 
+def _solve_bytes(p):
+    nf, nc, n = len(p.mask), len(p.cap), p.top.n
+    blocks = p.top.blocks
+    loads = 8*(blocks.total_l + 6*len(blocks.faces_data)) + 128*nc + 64
+    walls = len(p.stencils)
+    support = max((max(len(s.ids), len(s.D), 0 if s.support is None else len(s.support))
+                   for s in p.stencils.values() if s is not None), default=0)
+    job = 96*nf + (160*walls + 1024 if walls else 128) + 8*nc
+    cell = 128*p.width**2 + 65536
+    # Loads die before refinement. Krylov storage has its own reservation.
+    return job + max(16*nf + 64*nc + 48*support + 65536,  # wall projection
+                     loads + 48*n + cell,                # original residual
+                     40*nf + 8*nc + 104*n + cell)        # sweep and transfer
+
+
 @contextmanager
 def solve(prepared,old_energy,source_power,wall_values,*,cancel=None):
     """Borrow raw signed joules (out of first owner) and linear temperatures."""
     _check(cancel)
     p = prepared
-    width = p.width
-    work = 2048*len(p.mask)+128*width**2+128*p.top.n
-    with _workspace(p.assembly.budget,work,'heat-hho-solve') as scratch:
+    with _workspace(p.assembly.budget,p.solve_bytes,'heat-hho-solve') as scratch:
         if p.top.cursor is not None:
             scratch.callback(p.top.cursor.close)
         job = _load(p,old_energy,source_power,wall_values,cancel)
@@ -1771,17 +1794,24 @@ def solve(prepared,old_energy,source_power,wall_values,*,cancel=None):
                               for site in ('inner','mean','outer')}
         rhs,loads = _rhs(p,job,cancel)
         initial,bw = _solve_schur(p,rhs,cancel)
+        del rhs
         original = _original(p.top,initial,loads,cancel)
+        del loads
         x = np.column_stack((initial,np.zeros(p.top.n)))
+        del initial
         for k in range(5):
             state = _sweep(p,job,x,cancel)
             if k and state.max_pair_J<=1e-14 and state.g2_bw<=TOL and state.local_dd_bw<=1e-18:
                 break
             if k==4:
                 raise Refused(('pair convergence',state.max_pair_J,state.g2_bw))
-            dx,err = _solve_schur(p,state.r[:,0],cancel)
+            r0 = state.r[:,0]  # Preserve the strided input without retaining the actions.
+            state = None
+            dx,err = _solve_schur(p,r0,cancel)
+            del r0
             bw = max(bw,err)
             x[:,0],x[:,1] = dd_add(x[:,0],x[:,1],dx)
+            del dx
         _check(cancel)
         if p.top.cursor is not None:
             p.top.cursor.close()
@@ -1793,6 +1823,7 @@ def solve(prepared,old_energy,source_power,wall_values,*,cancel=None):
                     _action_route=_ACTION_ROUTE,schur_route=_SCHUR_ROUTE,_action_counts=job._action_counts,
                     local_dd_bw=state.local_dd_bw,max_pair_J=state.max_pair_J,
                     g2_bw=state.g2_bw,schur_back=bw,original_bw=original)
+        del state, job, x
         try:
             yield result
         finally:

@@ -457,17 +457,31 @@ class DirectHeat(unittest.TestCase):
         budget = WorkBudget(1 << 20)
         c = core.sparse.csc_matrix([[3., -.25, 0.], [-.5, 3., -.5], [0., -.5, 3.]])
         v = np.arange(1., 4.)
-        for cap, inner in ((3, 4), (2, 0), (2, 4)):
+        combine = l2._combine
+        for cap, inner in ((3, 4), (3, 0), (2, 0), (2, 4)):
             with core._workspace(budget, 0, 'test') as stack:
                 matrix = stack.enter_context(core._ResizableLease(budget, category='input'))
                 null = stack.enter_context(core._ResizableLease(budget, category='candidate'))
                 policy = l2.direct_coarse_policy(force_l2=True, leaf_cap=cap, inner_maxiter=inner)
-                h = l2.build([v, c], [0, 3], policy, budget, stack, None, matrix, null)
+                matrix.resize(l2._bytes(3, c.nnz))
+                discard = cap < 3 or not inner
+
+                def check_release(*args, matrix=matrix, discard=discard):
+                    self.assertEqual(matrix.count, 0 if discard else l2._bytes(3, c.nnz))
+                    return combine(*args)
+
+                with patch.object(l2, '_combine', check_release), patch.object(
+                        matrix, 'resize', wraps=matrix.resize) as resize:
+                    h = l2.build([v, c], [0, 3], policy, budget, stack, None, matrix, null)
+                if discard:
+                    resize.assert_called_once_with(0)
+                else:
+                    resize.assert_not_called()
                 self.assertEqual(h.is_multivec, cap < 3)
-                self.assertIs(h.matrix, None if cap < 3 else c)
+                self.assertIs(h.matrix, None if discard else c)
                 x = l2.correction(h, v, None)
                 self.assertLess(np.linalg.norm(v-c@x), np.linalg.norm(v))
-                if not inner:
+                if not inner and h.is_multivec:
                     with patch.object(l2, '_sgs_route', return_value=(None, 'reference:disabled')):
                         np.testing.assert_array_equal(x, l2._kcycle(h.levels, 0, v))
                 matrix_ref = ref(h.levels[0].c)
@@ -1008,16 +1022,69 @@ class DirectHeat(unittest.TestCase):
             np.testing.assert_array_equal(p.factors.blocks[-1][0], p.top.overlap[-1][2])
         self.assertEqual(budget.reserved_bytes, 0)
 
+        # Force seven columns in the wide group and exercise the reverse gather.
+        charges = {}
+        resize = core._ResizableLease.resize
+
+        def track(lease, count):
+            resize(lease, count)
+            if lease.category in ('heat-hho-twolevel-pairs', 'heat-hho-coarse-work'):
+                charges.setdefault(lease, []).append(count)
+
+        def spectrum(a, b):
+            return (np.arange(len(a)) >= 7).astype(float), np.eye(len(a))
+
+        with (patch.object(core, 'eigh', spectrum), patch.object(core._ResizableLease, 'resize', track),
+              patch.object(core, 'region_order', return_value=order), core.prepare(a, cap, 1., {}) as p):
+            packed = p.factors.blocks
+            self.assertEqual(max(np.diff(packed.k_offsets)), 7)
+            retained, = (v for lease, v in charges.items() if lease.category == 'heat-hho-twolevel-pairs')
+            self.assertGreater(retained[0], retained[1])
+            self.assertEqual(retained[1], packed.lu_data.nbytes + packed.piv_data.nbytes
+                             + packed.P_data.nbytes + 16*len(packed) + 65536)
+            m = len(packed)
+            self.assertIn([8*m+4096, 8*len(cells)+48*m+4096, 16*m+4096, 0], charges.values())
+        self.assertEqual(budget.reserved_bytes, 0)
+
+    def test_mixed_solve_workspace(self):
+        # Ten isolated insulated cubes and two neighbours sharing one face.
+        blocks = core.NS(total_l=12*46-12, faces_data=range(2))
+        p = core.NS(mask=range(71), cap=range(12), width=46, stencils={},
+                    top=core.NS(n=6, blocks=blocks))
+        common = 96*71 + 128 + 8*12
+        loads = 8*12*46 + 128*12 + 64
+        self.assertEqual(core._solve_bytes(p), common + loads + 48*6 + 128*46**2 + 65536)
+
+    def test_solve_workspace_unwind(self):
+        from atlas_tectonics.regional import multigrid3d
+        _, geo, cap, walls, budget = uniform._fixture(2, Q(1, 4))
+        wall = {k: v for k, (_, v) in walls.items()}
+        entry = budget.reserved_bytes
+        with (core.assemble(geo, 1., budget=budget) as a,
+              core.prepare(a, cap, DT, _kinds(walls), coarse_policy=dict(force_l2=True)) as p):
+            before = budget.reserved_bytes
+            for module, name in ((core.closure, 'wall_modes'), (core, '_original'),
+                                 (core, '_sweep'), (multigrid3d, 'fgmres_dr')):
+                for error in (MemoryLimitError, CancelledError):
+                    with self.subTest(stage=name, error=error), patch.object(module, name, side_effect=error):
+                        with self.assertRaises(error) as caught:
+                            with core.solve(p, np.arange(len(cap), dtype=float), np.zeros(len(cap)), wall):
+                                self.fail('missing solve failure')
+                        _drop_preserved_workspaces(caught.exception)
+                        self.assertEqual(budget.reserved_bytes, before)
+        self.assertEqual(budget.reserved_bytes, entry)
+
     def test_staged_workspace_unwind(self):
         _,geo,cap,walls,budget = uniform._fixture(2,Q(1,4))
         entry = budget.reserved_bytes
         for module,name in ((core.closure,'_cell'),(core,'_topology'),
-                            (core,'_fill'),(core.closure,'stencils')):
+                            (core,'_fill'),(core,'_pair_modes'),(core,'_coarse_matrix'),
+                            (core.L2,'_combine'),(core.closure,'stencils')):
             for error in (MemoryLimitError,CancelledError):
                 with self.subTest(stage=name,error=error), patch.object(module,name,side_effect=error):
                     try:
                         with core.assemble(geo,1.,budget=budget) as a:
-                            with core.prepare(a,cap,DT,_kinds(walls)):
+                            with core.prepare(a,cap,DT,_kinds(walls),coarse_policy=dict(force_l2=True)):
                                 self.fail('missing stage failure')
                     except error as exc:
                         self.assertGreater(budget.reserved_bytes,entry)

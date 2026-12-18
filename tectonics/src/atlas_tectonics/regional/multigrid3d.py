@@ -766,7 +766,6 @@ def fgmres_dr(apply, precondition, b, rtol, restart, deflation, maxiter,
     strip = None if z_store is None else np.empty(restart*min(_Z_CHUNK, n))
     H = np.zeros((restart+1, restart)); c = np.zeros(restart+1)
     total, start = 0, 0
-    r = b.copy()
     beta = bnorm
     inner = target
     floor = 64*np.finfo(float).eps*bnorm
@@ -777,7 +776,7 @@ def fgmres_dr(apply, precondition, b, rtol, restart, deflation, maxiter,
         H[:] = 0.; c[:] = 0.; c[0] = beta
         return 0
 
-    start = plain(r, beta)
+    start = plain(b, beta)
     while total < maxiter:
         j = start
         breakdown = claimed = False

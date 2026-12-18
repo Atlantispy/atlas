@@ -3,6 +3,16 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev371 - 2026-12-18
+
+### Tectonics
+
+- Size heat solve workspace from prepared cell and wall tables. Release
+  temporary pair storage before coarse assembly and retain the original
+  coarse matrix only when inner iterations need it.
+- Release spent heat loads and corrections earlier and start flexible
+  GMRES directly from its input without copying the initial residual.
+
 ## 0.1.0.dev370 - 2026-12-18
 
 ### Tectonics

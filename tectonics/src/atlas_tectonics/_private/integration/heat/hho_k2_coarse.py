@@ -653,12 +653,13 @@ def build(inputs, offsets, policy, budget, stack, cancel, matrix_lease, null_lea
     keep = stack.enter_context(_ResizableLease(budget, category=_KEEP))
     with _workspace(budget, 2*_bytes(n, matrix.nnz)+16*n, _WORK):
         a = matrix.tocsr()
+        # The coarse producer hands off a CSC matrix. Only scalar inner solves reuse it.
+        if not inner or multi:
+            matrix = None
+            matrix_lease.resize(0)
         b = a.T.tocsr()
         c = _combine(a, b, True, budget, cancel, keep)
         del a, b
-    if not inner or multi:
-        matrix = None
-        matrix_lease.resize(0)
     levels = []
     total = 0
     while True:
