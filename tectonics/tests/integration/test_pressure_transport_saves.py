@@ -465,11 +465,37 @@ class PressureAndTransportSaves(unittest.TestCase):
                     # Whole pressure blob save & restore under different build identity.
                     pressure_dir = self.directory / 'pressure'
                     pressure_dir.mkdir()
-                    expected_force = P.differential_pressure_forcing(
-                        sphere, sphere.network, current, funding, collar, state, spatial_state, prototype,
-                        datum, reservoir, source_moving=moving, supports=uninterrupted_part.supports,
-                        exterior_parent_state_id=sphere.state_id, max_torque_width_n_m=torque_width,
-                        max_operator_error=Q(1, 10**20), max_leaves=2**15, budget=budget)
+                    seen, ordinary_regions = [], P._current_regions
+                    with mock.patch.object(P, '_current_regions', side_effect=lambda *a: seen.append(
+                            (a, ordinary_regions(*a))) or seen[-1][1]):
+                        expected_force = P.differential_pressure_forcing(
+                            sphere, sphere.network, current, funding, collar, state, spatial_state, prototype,
+                            datum, reservoir, source_moving=moving, supports=uninterrupted_part.supports,
+                            exterior_parent_state_id=sphere.state_id, max_torque_width_n_m=torque_width,
+                            max_operator_error=Q(1, 10**20), max_leaves=2**15, budget=budget)
+
+                    # The indexed route on the same inputs, packed: it poses only the supports the cells name.
+                    from atlas_tectonics._private.codecs import mesh_tables, partition_tables
+                    from atlas_tectonics._private.integration.coupling import pressure_indexed_patch as PI
+                    from atlas_tectonics._private.integration.geometry import partition_native_patch as PN
+                    (region_args, (_, ordinary_densities, _)), = seen
+                    body, blobs = region_args[4], {}
+                    packed = mesh_tables.pack_mesh(body['thermal_mesh'], support_writer=blobs.__setitem__, budget=budget)
+                    mesh_view = mesh_tables.CompactMesh(
+                        *packed, support_reader=lambda h, size: blobs[h],
+                        expected_geometry_id=body['thermal_mesh']['current_geometry_id'], budget=budget)
+                    packed = partition_tables.pack_partition(
+                        uninterrupted_part.record(), [s.record() for s in uninterrupted_part.supports],
+                        expected_partition_id=uninterrupted_part.partition_id, budget=budget)
+                    part_view = partition_tables.CompactPartition(
+                        *packed, expected_partition_id=uninterrupted_part.partition_id, budget=budget)
+                    with mock.patch.object(G, '_posed_support_data', wraps=G._posed_support_data) as posed:
+                        _, indexed_densities, _ = PI.current_regions(
+                            *region_args[:3], dict(body, thermal_mesh=mesh_view), PN._Supports(part_view), *region_args[6:])
+                    self.assertEqual(indexed_densities, ordinary_densities)
+                    self.assertLess(0, posed.call_count)
+                    self.assertLess(posed.call_count, part_view.support_count)
+                    del mesh_view, part_view, packed
                     with EC.EndpointCheckpoints(
                         pressure_dir,
                         context=SimpleNamespace(identity='a' * 64, backend='serial', _runtime={'versions': {}, 'binaries': {}}),

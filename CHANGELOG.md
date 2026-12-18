@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev389 - 2026-12-18
+
+### Tectonics
+
+- Pose only the supports the current cells name when the indexed pressure
+  route builds its regions, instead of every support supplied.
+
 ## 0.1.0.dev388 - 2026-12-18
 
 ### Tectonics

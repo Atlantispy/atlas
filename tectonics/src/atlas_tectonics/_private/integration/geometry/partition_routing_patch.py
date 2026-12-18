@@ -127,16 +127,10 @@ def retain_compact_by_id(view, support_id):
         ref = view.support(index)
         encoded_size = view._index.value[2][index].canonical_bytes
     else:
-        a, b = 0, view.support_count
-        while a < b:
-            m = (a+b)//2
-            if view.support_id(int(view._arrays['support.lookup'][m])) < support_id:
-                a = m+1
-            else:
-                b = m
-        if a >= view.support_count or view.support_id(int(view._arrays['support.lookup'][a])) != support_id:
+        index = view.support_index(support_id)
+        if index is None:
             raise KeyError(support_id)
-        ref = view.support(int(view._arrays['support.lookup'][a]))
+        ref = view.support(index)
         encoded_size = P._size(view, ref, P.MAX_NATIVE_SUPPORT_BYTES)
     try:
         return retain_compact_ref(ref, support_id, view.budget, encoded_size=encoded_size)

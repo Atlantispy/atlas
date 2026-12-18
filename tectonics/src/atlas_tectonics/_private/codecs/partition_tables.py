@@ -400,15 +400,29 @@ class CompactPartition:
     def support_id(self, i):
         return self._arrays['id.bytes'][int(self._arrays['support.id'][i])].tobytes().hex()
 
-    def support_by_id(self, ident):
+    def _support_slot(self, ident):
+        """Lower bound of ident in the id-sorted support.lookup order."""
+        lookup = self._arrays['support.lookup']
         a, b = 0, self.support_count
         while a < b:
             m = (a+b)//2
-            if self.support_id(int(self._arrays['support.lookup'][m])) < ident:
+            if self.support_id(int(lookup[m])) < ident:
                 a = m+1
             else:
                 b = m
-        return self.support(int(self._arrays['support.lookup'][a]))
+        return a
+
+    def support_index(self, ident):
+        """Partition index of the support with this id, or None."""
+        a = self._support_slot(ident)
+        if a < self.support_count:
+            index = int(self._arrays['support.lookup'][a])
+            if self.support_id(index) == ident:
+                return index
+        return None
+
+    def support_by_id(self, ident):
+        return self.support(int(self._arrays['support.lookup'][self._support_slot(ident)]))
 
     def component(self, support_index, component_index):
         return self.support(support_index).field('components').at(component_index)

@@ -4,7 +4,7 @@ transform() adds three exact dispatch seams to the frozen differential pressure
 source. Ordinary dictionary states execute the original statements unchanged.
 An indexed spatial state is read through its owned small logical body, sealed
 CompactMesh rows/support blobs and compact partition handles: no whole mesh or
-partition record is exported. Each supplied support is posed exactly once and
+partition record is exported. Each referenced supplied support is posed once and
 only one decoded posed view is live at a time. Exact constraint records that
 escape into regions['_physical_planes'] are decoded once per DAG node under a
 separately charged owner, alive while any region, region copy or retained
@@ -313,6 +313,22 @@ def _blob_identity(view, ident):
     return view.ident(int(view._arrays['s.blob'][view._support_position('differential_supports', ident)]))
 
 
+def _cell_ids(cells):
+    """Each state cell's id without exporting its row."""
+    from atlas_tectonics._private.integration.geometry.spatial_indexed_patch import CELL_ROW_BYTES, is_compact_cells
+    if not is_compact_cells(cells):
+        for row in cells:
+            yield row['cell_id']
+        return
+    with cells.iter_rows(max_rows=1, max_owned_bytes=CELL_ROW_BYTES) as blocks:
+        for block in blocks:
+            with block:
+                for row in block.value:
+                    with row, row.field('cell_id') as ref, ref.scalar(max_owned_bytes=CELL_ROW_BYTES) as owned:
+                        cell_id = owned.value
+                    yield cell_id
+
+
 def current_regions(sphere, collar, state, current, supports, endpoint,
                     radius, support_radius, budget):
     """Native _current_regions contract and order for an indexed spatial state."""
@@ -322,6 +338,7 @@ def current_regions(sphere, collar, state, current, supports, endpoint,
     from atlas_tectonics.integration.geometry import volume as V
     from atlas_tectonics.integration.geometry import wall_measures as W
     from atlas_tectonics.integration import support as U
+    from atlas_tectonics._private.codecs.mesh_tables import SUPPORT_KEYS
     from atlas_tectonics._private.codecs.record_views import RecordRef
     from atlas_tectonics._private.integration.geometry import partition_native_patch as PN
     from atlas_tectonics._private.integration.geometry import partition_routing_patch as PRP
@@ -350,30 +367,55 @@ def current_regions(sphere, collar, state, current, supports, endpoint,
     posed = {}
     if type(supports) is PN._Supports:
         part_view = supports.view
-        is_v2 = PN._is_v2(part_view)
-        for index in range(len(supports)):
-            support_id = part_view.support_id(index)
-            ref = part_view.support(index)
-            handle = None
-            try:
-                if is_v2:
-                    part_view.support_entry(support_id)
-                encoded_size = PN._size(part_view, ref, PN.MAX_NATIVE_SUPPORT_BYTES)
-                owned = (ref.export(max_logical_bytes=PN.MAX_NATIVE_SUPPORT_BYTES, max_owned_bytes=256 << 20)
-                         if isinstance(ref, RecordRef) else part_view.legacy_record(ref))
-                handle = PRP.retain_compact_ref(ref, support_id, part_view.budget,
-                                                encoded_size=encoded_size, decoded_capacity=None,
-                                                header_values=owned.value)
-            except BaseException:
-                if handle is None and isinstance(ref, RecordRef):
-                    ref.__exit__(*sys.exc_info())
-                raise
-            posed_view = G._posed_support_data(owned.value, support_id, endpoint=endpoint, budget=budget)
-            duration_s = owned.value.get('duration_s', _ABSENT)
-            del owned
-            posed[support_id] = _posed_entry(handle, posed_view, endpoint, budget,
-                                             handle=handle, duration_s=duration_s)
-            del posed_view, handle, ref
+        offered = len(supports)
+        # One paid byte per support marks those a state cell names; the rest are never opened.
+        flags_lease = _Lease(budget, 64+offered, ENTRIES) if offered else None
+        flags = bytearray(offered)
+        try:
+            if PN._is_v2(part_view):
+                part_view.identity()
+                find = part_view._index.value[1].get
+            else:
+                find = part_view.support_index
+            marked = 0
+            for cell_id in _cell_ids(current['cells']):
+                if marked == offered:
+                    break
+                mesh_index = thermal.get(cell_id)
+                ident = None if mesh_index is None else view.cell_support_id(
+                    mesh_index, SUPPORT_KEYS.index('differential_support_id'))
+                index = None if ident is None else find(_blob_identity(view, ident))
+                if index is not None and not flags[index]:
+                    flags[index] = 1
+                    marked += 1
+            if marked == offered:
+                flags = flags_lease = None
+            for index in range(offered):
+                if flags_lease is not None and not flags[index]:
+                    continue
+                support_id = part_view.support_id(index)
+                ref = part_view.support(index)
+                handle = None
+                try:
+                    encoded_size = PN._size(part_view, ref, PN.MAX_NATIVE_SUPPORT_BYTES)
+                    owned = (ref.export(max_logical_bytes=PN.MAX_NATIVE_SUPPORT_BYTES, max_owned_bytes=256 << 20)
+                             if isinstance(ref, RecordRef) else part_view.legacy_record(ref))
+                    handle = PRP.retain_compact_ref(ref, support_id, part_view.budget,
+                                                    encoded_size=encoded_size, decoded_capacity=None,
+                                                    header_values=owned.value)
+                except BaseException:
+                    if handle is None and isinstance(ref, RecordRef):
+                        ref.__exit__(*sys.exc_info())
+                    raise
+                posed_view = G._posed_support_data(owned.value, support_id, endpoint=endpoint, budget=budget)
+                duration_s = owned.value.get('duration_s', _ABSENT)
+                del owned
+                posed[support_id] = _posed_entry(handle, posed_view, endpoint, budget,
+                                                 handle=handle, duration_s=duration_s)
+                del posed_view, handle, ref
+        finally:
+            flags = None
+            flags_lease = None
     else:
         for support in supports:
             if type(support) is PRP.CompactSupport:
