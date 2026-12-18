@@ -7340,9 +7340,11 @@ def _component_volume_bounds_decoded(support, logical_cell_id, record, arena, *,
         # The queue carries depth for pose precision; side lengths select the axis.
         # A leaf at depth d is posed at level d+offset.
         queue, serial, offset = [], 0, poses[-1]
-        storage.push(queue, (low-high, 0, cell, 0, low, high, mask))
-        while queue and (high-low > width or positive_witness and not witness and high > 0 or
+        # serial is 0 only on the first turn: a root that already stops is never queued or charged.
+        while (not serial or queue) and (high-low > width or positive_witness and not witness and high > 0 or
                 relative_error is not None and high > 0 and (not low or high-low > relative_error*low)) and leaves < max_leaves:
+            if not serial:
+                storage.push(queue, (low-high, 0, cell, 0, low, high, mask))
             if leaves == 16 and positive_witness and relative_error is None and not witness and not low and high:
                 try:
                     proved = (_wp20_corotating_zero(component['constraints'], record['constraints'], arena) is not None or
