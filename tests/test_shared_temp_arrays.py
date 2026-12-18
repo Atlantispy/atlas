@@ -109,6 +109,72 @@ class TempArrays(unittest.TestCase):
         self.assertTrue(a._handle.closed)
         self.assertEqual(budget.reserved_bytes, 0)
 
+    def test_transfer_coherence(self):
+        for source in (None, BytesIO(bytes(8192)), TemporaryFile(), TemporaryFile(mode='a+b')):
+            with ExitStack() as stack:
+                if source is None:
+                    a = tmp.BoundedMappedArray(stack, 8192, np.uint8, threshold_bytes=1)
+                else:
+                    if not isinstance(source, BytesIO):
+                        source.write(bytes(8192))
+                    a = tmp.BoundedMappedArray.from_stream(stack, source, 8192, np.uint8, threshold_bytes=1)
+                direct = source is None or isinstance(source, BytesIO)
+                data = np.full(100, 7, dtype=np.uint8)
+                a.read_slice(4096, 4896)
+                with a.open_window(5000, 5100, write=True) as win:
+                    win.array[:] = 4
+                    with self.assertRaises(RuntimeError):
+                        a.write_slice(0, data)
+                    a.write_slice(0, data[:0])
+                with patch.object(tmp.mmap, 'mmap', side_effect=AssertionError) if direct else nullcontext():
+                    np.testing.assert_array_equal(a.read_slice(5000, 5100), 4)
+                    a.write_slice(5000, data)
+                with a.open_window(5000, 5100) as win:
+                    np.testing.assert_array_equal(win.array, data)
+            self.assertIsNone(a._raw)
+
+    def test_transfer_limits_and_fallback(self):
+        with ExitStack() as stack:
+            for threshold in (1, 100):
+                a = tmp.BoundedMappedArray(stack, (2, 3), threshold_bytes=threshold, window_bytes=16)
+                a.write_slice(0, np.empty((0, 3)))
+                with self.assertRaises(ValueError):
+                    a.write_slice(0, np.zeros((1, 3)))
+            for dtype in (float, 'datetime64[D]'):
+                a = tmp.BoundedMappedArray(stack, 8, dtype, threshold_bytes=1)
+                data = np.arange(16).astype(dtype)
+                with patch.object(a, 'open_window', wraps=a.open_window) as opened:
+                    a.write_slice(0, data[::2])
+                    self.assertTrue(opened.called)
+                    opened.reset_mock()
+                    np.testing.assert_array_equal(a.read_slice(0, 8), data[::2])
+                    self.assertEqual(opened.called, dtype != float)
+            ro = tmp.BoundedMappedArray(stack, (2, 0), readonly=True)
+            with self.assertRaises(ValueError):
+                ro.write_slice(0, np.empty((0, 0)))
+            self.assertEqual(ro.read_slice(0, 2).shape, (2, 0))
+
+    def test_short_transfers(self):
+        class Partial(BytesIO):
+            def write(self, data):
+                return super().write(data[:3])
+
+            def readinto(self, dest):
+                return super().readinto(dest[:2])
+
+        with ExitStack() as stack:
+            raw = Partial()
+            with patch.object(tmp, 'TemporaryFile', return_value=raw):
+                a = tmp.BoundedMappedArray.from_stream(stack, BytesIO(b'abcdefg'), 7, np.uint8, threshold_bytes=1)
+            self.assertEqual(raw.getvalue(), b'abcdefg')
+            a._raw = raw
+            self.assertEqual(a.read_slice(0, 7).tobytes(), b'abcdefg')
+            raw.truncate(6)
+            with self.assertRaises(EOFError):
+                a.read_slice(0, 7)
+            with patch.object(raw, 'write', return_value=0), self.assertRaises(OSError):
+                a.write_slice(0, np.ones(1, dtype=np.uint8))
+
     def test_promotion(self):
         data = np.arange(8, dtype=float)
         budget = WorkBudget(120)

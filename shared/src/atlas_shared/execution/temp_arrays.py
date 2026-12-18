@@ -1,6 +1,6 @@
 """Numeric scratch space owned by a caller's ExitStack."""
 from contextlib import ExitStack
-from io import BytesIO
+from io import BytesIO, RawIOBase
 from math import prod
 import mmap
 import weakref
@@ -111,6 +111,19 @@ def _release_mapping(leases, handle):
     leases.close()
 
 
+def _transfer_raw(raw, offset, view, step, write, on_chunk=None):
+    raw.seek(offset)
+    pos, total = 0, len(view)
+    while pos < total:
+        if on_chunk is not None:
+            on_chunk()
+        with view[pos:min(total, pos+step)] as chunk:
+            done = raw.write(chunk) if write else raw.readinto(chunk)
+        if not done:
+            raise OSError('short write on temporary store') if write else EOFError('unexpected end of temporary store')
+        pos += done
+
+
 class BoundedMappedArray:
     """Axis-zero scratch. The caller funds owned copies and borrows RAM only in scope."""
 
@@ -124,7 +137,7 @@ class BoundedMappedArray:
         self.budget, self.category, self.readonly = budget, category, readonly
         self._stride = prod(self.shape[1:])*self.dtype.itemsize
         self.nbytes = self.shape[0]*self._stride
-        self._active = self._handle = self._ram = None
+        self._active = self._raw = self._handle = self._ram = None
         self._closed = False
         if _stream is not None and not isinstance(_stream, BytesIO):
             stack.callback(self.close)
@@ -143,7 +156,11 @@ class BoundedMappedArray:
         if ram:
             self._ram = np.empty(self.shape, self.dtype)
         else:
-            self._handle = TemporaryFile()
+            # Only owned files guarantee positional writes without buffered read-ahead.
+            self._handle = TemporaryFile(buffering=0)
+            inner = getattr(self._handle, 'file', self._handle)  # Windows wrapper
+            if isinstance(inner, RawIOBase):
+                self._raw = inner
             self._handle.truncate(self.nbytes)
         if _stream is not None:
             with _stream.getbuffer() as buf:
@@ -152,10 +169,7 @@ class BoundedMappedArray:
                 if ram:
                     self._ram.reshape(-1).view(np.uint8)[:] = buf
                 else:
-                    step = min(self.window_bytes, 16 << 20)
-                    for pos in range(0, self.nbytes, step):
-                        self._handle.write(buf[pos:pos+step])
-                    self._handle.flush()
+                    _transfer_raw(self._handle, 0, buf, min(self.window_bytes, 16 << 20), True)
         if ram and readonly:
             self._ram.flags.writeable = False
 
@@ -178,7 +192,7 @@ class BoundedMappedArray:
             return False
         if self._handle is not None:
             self._handle.close()
-        self._ram = None
+        self._raw = self._ram = None
         return True
 
     def _range(self, start, stop):
@@ -212,12 +226,34 @@ class BoundedMappedArray:
         with self.open_window(start, stop, write=write) as win:
             return fn(win.array)
 
-    def _transfer(self, start, array, write):
+    def _transfer(self, start, array, write, *, _on_chunk=None):
         start, stop = self._range(start, start+len(array))
         if array.dtype != self.dtype or array.shape[1:] != self.shape[1:]:
             raise ValueError('incompatible slice')
         if write and self.readonly:
             raise ValueError('read-only array')
+        if start == stop:
+            return
+        if self._stride > self.window_bytes:
+            raise ValueError('window too large')
+        if self._active is not None and (self._active._array is not None or not self._active.close()):
+            raise RuntimeError('previous window still borrowed')
+        if self.is_ram:
+            if _on_chunk is not None:
+                _on_chunk()
+            if write:
+                self._ram[start:stop] = array
+            else:
+                array[:] = self._ram[start:stop]
+            return
+        if array.nbytes == 0:
+            return
+        if self._raw is not None and array.flags.c_contiguous and array.dtype.kind in 'biufc':
+            if not write and not array.flags.writeable:
+                raise ValueError('assignment destination is read-only')
+            _transfer_raw(self._raw, start*self._stride, memoryview(array).cast('B'),
+                          min(self.window_bytes, 16 << 20), write, on_chunk=_on_chunk)
+            return
         step = max(1, self.window_bytes // max(1, self._stride))
         for pos in range(start, stop, step):
             end = min(stop, pos+step)

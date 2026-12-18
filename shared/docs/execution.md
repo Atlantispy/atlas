@@ -23,7 +23,11 @@ remapping. Release all aliases and retry close before reusing the budget.
 Use `map_window` for a callback, `ram_view` for a read-only RAM borrow or
 `read_slice` for an owned copy. Callers fund copy space including any larger
 explicit `max_copy_bytes`. Use `copy_into` and `write_slice` for transfers
-across windows. Closing a mapping provides no durability guarantee.
+across windows. For contiguous numeric arrays, owned scratch files (including
+spilled BytesIO data) transfer directly in chunks bounded by the smaller of
+16 MiB and the window limit. The destination remains caller-funded. Adopted
+files, strided arrays and other dtypes use mapped windows. A borrowed window
+must be released before either transfer. Closing provides no durability guarantee.
 
 [`run_settings.py`](../src/atlas_shared/execution/run_settings.py) supplies `load_settings`, `read_settings` (the values with the file's digest), `validate_settings` and `resolve_run_settings` to the runtime dispatcher, `settings_receipt` to the runtime for its record, and `settings_differences` to a reader for its final record. The dispatcher uses these only when given a settings file. The resolver prepares arguments and a child environment in memory. Heavy tickets retain their resource policy. See the [settings format](../../docs/DEVELOPMENT_TOOLS.md#one-settings-file-per-run-atlasrun-settingsv1).
 

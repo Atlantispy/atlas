@@ -155,6 +155,21 @@ class MultigridOperatorTests(unittest.TestCase):
             self.assertEqual([call.args[0] for call in writes.call_args_list], [0, n, 2*n]*2+[0, n])
             self.assertEqual(actual[1:], (False, 8))
             assert_allclose(actual[0], expected[0], rtol=1e-12, atol=1e-14)
+            v = BoundedMappedArray(stack, (3*n,), window_bytes=8*3*5, threshold_bytes=1)
+            for z in (None, store):
+                for scale in (1., 1e-200, 1e200):
+                    x, ok, count = multigrid3d.fgmres_dr(*args[:2], scale*args[2], *args[3:], v_store=v, z_store=z)
+                    self.assertEqual((ok, count), expected[1:])
+                    assert_allclose(x/scale, expected[0], rtol=1e-12, atol=1e-14)
+            for invalid in (dict(v_store=v, z_store=v), dict(v_store=np.empty(n))):
+                with self.assertRaises(ValueError):
+                    multigrid3d.fgmres_dr(*args, **invalid)
+            with self.assertRaises(ValueError):
+                multigrid3d.fgmres_dr(*args[:5], 1, 8, v_store=v)
+            tiny = BoundedMappedArray(stack, 3)
+            with self.assertRaises(multigrid3d._NonFiniteNormError):
+                multigrid3d.fgmres_dr(lambda x: np.array([0., 1.4e308, 1.4e308]), lambda x: x,
+                                       np.array([1., 0., 0.]), 1e-8, 1, 0, 1, v_store=tiny)
             for restart, keep, basis in ((3, 1, store), (0, 0, store), (3, 0, np.empty((3, n))),
                                          (3, 0, np.empty(3*n, dtype=np.float32))):
                 with self.assertRaises(ValueError):

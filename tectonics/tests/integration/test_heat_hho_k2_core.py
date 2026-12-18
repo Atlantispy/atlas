@@ -544,8 +544,8 @@ class DirectHeat(unittest.TestCase):
         files = []
         temporary = temp_arrays.TemporaryFile
 
-        def opened():
-            files.append(temporary())
+        def opened(*args, **kwargs):
+            files.append(temporary(*args, **kwargs))
             return files[-1]
 
         with (core.assemble(geo, 1., budget=budget) as a,
@@ -584,6 +584,23 @@ class DirectHeat(unittest.TestCase):
                 with budget.reserve(budget.available_bytes-8*81*n):
                     refused(MemoryLimitError)
             self.assertEqual(budget.reserved_bytes, entry)
+
+    def test_krylov_chunk_cancellation(self):
+        from contextlib import ExitStack
+
+        budget = WorkBudget(64 << 20)
+        with ExitStack() as stack:
+            n = (16 << 20)+1
+            store = core._ZStore(stack, (1, n), np.uint8, budget=budget, threshold_bytes=1)
+            store.cancel = iter((False, True)).__next__
+            with self.assertRaises(CancelledError):
+                store.write_slice(0, np.ones((1, n), np.uint8))
+            self.assertEqual(store._handle.tell(), 16 << 20)
+            store.cancel = lambda: True
+            with self.assertRaises(CancelledError):
+                store.open_window(0, 1)
+        self.assertTrue(store._handle.closed)
+        self.assertEqual(budget.reserved_bytes, 0)
 
     def test_panel_target_identity(self):
         H = core.closure

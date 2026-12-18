@@ -3,6 +3,20 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev372 - 2026-12-18
+
+### Tectonics
+
+- Allow heat flexible GMRES to spill the Arnoldi basis when the remaining
+  budget cannot cover the resident solve. Share one strip with preconditioned
+  vector replay. Chunked reductions can change rounding within solver
+  tolerances. Forward diagnostics report each basis in `krylov_basis`.
+
+### Shared 0.1.47
+
+- Transfer contiguous numeric slices directly on owned scratch files.
+  Keep mapped access for adopted files and strided transfers.
+
 ## 0.1.0.dev371 - 2026-12-18
 
 ### Tectonics

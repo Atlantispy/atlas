@@ -1480,21 +1480,26 @@ def _rhs(p, job, cancel):
 
 
 _KRYLOV_RESTART = 40
+_V_THRESHOLD = None
+_V_WINDOW = 64 << 20
 _Z_THRESHOLD = None
 _Z_WINDOW = 64 << 20
 
 
 class _ZStore(BoundedMappedArray):
-    """Poll cancellation on each row of a replay strip."""
+    """Poll cancellation per raw transfer chunk or mapped window."""
 
     cancel = None
 
-    def copy_into(self, start, dest):
+    def open_window(self, start, stop, *, write=False):
         _check(self.cancel)
-        super().copy_into(start, dest)
+        return super().open_window(start, stop, write=write)
+
+    def _transfer(self, start, array, write):
+        super()._transfer(start, array, write, _on_chunk=lambda: _check(self.cancel))
 
 
-def _solve_schur(p,rhs,cancel):
+def _solve_schur(p,rhs,cancel,basis_info=None):
     if not np.any(rhs):
         return np.zeros_like(rhs),0.
     # Restart basis plus vectors held by GMRES, preconditioning and residual checks.
@@ -1515,22 +1520,45 @@ def _solve_schur(p,rhs,cancel):
         from atlas_tectonics.regional import multigrid3d
         budget = p.assembly.budget
         n, r = len(rhs), _KRYLOV_RESTART
-        on_disk = 8*r*n > effective_threshold(budget, threshold_bytes=_Z_THRESHOLD)
-        width = min(multigrid3d._Z_CHUNK, n) if on_disk else n
-        basis = 8*((r+1)*n + r*width)
+        z_disk = 8*r*n > effective_threshold(budget, threshold_bytes=_Z_THRESHOLD)
+        z_width = min(multigrid3d._Z_CHUNK, n) if z_disk else 0
+        dense_z = 0 if z_disk else 8*r*n
+        ram_v = 8*(r+1)*n
+        if _V_THRESHOLD is None:
+            METER.tick(budget)
+            ram_need = ram_v + dense_z + 8*r*z_width + work + mode_bytes
+            v_disk = ram_need > budget.available_bytes
+        else:
+            v_disk = ram_v > effective_threshold(budget, threshold_bytes=_V_THRESHOLD)
+        v_width = 0
+        if v_disk:
+            try:
+                v_width = min(multigrid3d._v_chunk(r, _V_WINDOW), n)
+            except ValueError as exc:
+                raise Refused(str(exc)) from exc
+        basis = (8*n if v_disk else ram_v) + dense_z + 8*r*max(v_width, z_width)
+        if basis_info is not None:
+            for key, disk in (('v', v_disk), ('z', z_disk)):
+                if basis_info[key] != 'disk':
+                    basis_info[key] = 'disk' if disk else 'ram'
         with _workspace(budget, basis, 'heat-hho-krylov-basis') as stack:
-            store = None
-            if on_disk:
+            def stored(window):
                 store = _ZStore(stack, (r*n,), budget=budget, category='heat-hho-krylov-basis',
-                                window_bytes=_Z_WINDOW, threshold_bytes=1)
+                                window_bytes=window, threshold_bytes=1)
                 store.cancel = cancel
+                return store
+
+            z_store = stored(_Z_WINDOW) if z_disk else None
+            v_store = stored(_V_WINDOW) if v_disk else None
             with _workspace(budget, work+mode_bytes, 'heat-hho-krylov'):
-                return _krylov(p,rhs,cancel,flexible=True,z_store=store)
+                return _krylov(p,rhs,cancel,flexible=True,z_store=z_store,v_store=v_store)
+    if basis_info is not None:
+        basis_info['v'] = 'ram'
     with _workspace(p.assembly.budget,8*(41+40)*len(rhs)+1048576+extra+mode_bytes,'heat-hho-krylov'):
         return _krylov(p,rhs,cancel)
 
 
-def _krylov(p,rhs,cancel,flexible=False,z_store=None):
+def _krylov(p,rhs,cancel,flexible=False,z_store=None,v_store=None):
     S,d,h = p.S,p.d,p.factors
     iterations = 0
 
@@ -1597,7 +1625,7 @@ def _krylov(p,rhs,cancel,flexible=False,z_store=None):
             raise Refused(('Krylov callback',iterations,float(value)))
 
     if flexible:
-        from atlas_tectonics.regional.multigrid3d import fgmres_dr
+        from atlas_tectonics.regional.multigrid3d import _NonFiniteNormError, fgmres_dr
     else:
         operator = LinearOperator(S.shape,matvec=apply,dtype=np.float64)
     x = np.zeros_like(rhs)
@@ -1609,8 +1637,11 @@ def _krylov(p,rhs,cancel,flexible=False,z_store=None):
         if not scale or not math.isfinite(scale):
             raise Refused('invalid scaled RHS')
         if flexible:
-            dx,info,_ = fgmres_dr(apply,precondition,b,rtol=1.e-8,restart=_KRYLOV_RESTART,deflation=0,
-                                  maxiter=300-iterations,callback=count,z_store=z_store)
+            try:
+                dx,info,_ = fgmres_dr(apply,precondition,b,rtol=1.e-8,restart=_KRYLOV_RESTART,deflation=0,
+                                      maxiter=300-iterations,callback=count,z_store=z_store,v_store=v_store)
+            except _NonFiniteNormError as exc:
+                raise Refused(('Krylov norm', str(exc))) from exc
             x += d*dx
         else:
             y,info = gmres(operator,b/scale,restart=40,maxiter=300-iterations,rtol=1.e-8,atol=0.,
@@ -1793,7 +1824,8 @@ def solve(prepared,old_energy,source_power,wall_values,*,cancel=None):
         job._action_counts = {site: dict(compiled_calls=0, fallback_calls=0, status_fallbacks=0)
                               for site in ('inner','mean','outer')}
         rhs,loads = _rhs(p,job,cancel)
-        initial,bw = _solve_schur(p,rhs,cancel)
+        basis_info = dict(v='none', z='none')
+        initial,bw = _solve_schur(p,rhs,cancel,basis_info)
         del rhs
         original = _original(p.top,initial,loads,cancel)
         del loads
@@ -1807,7 +1839,7 @@ def solve(prepared,old_energy,source_power,wall_values,*,cancel=None):
                 raise Refused(('pair convergence',state.max_pair_J,state.g2_bw))
             r0 = state.r[:,0]  # Preserve the strided input without retaining the actions.
             state = None
-            dx,err = _solve_schur(p,r0,cancel)
+            dx,err = _solve_schur(p,r0,cancel,basis_info)
             del r0
             bw = max(bw,err)
             x[:,0],x[:,1] = dd_add(x[:,0],x[:,1],dx)
@@ -1818,7 +1850,7 @@ def solve(prepared,old_energy,source_power,wall_values,*,cancel=None):
         F = _transfer(p,state.actions)
         record = (p.factors.record if p.top.n else
                   dict(route='empty',nc=0,nz=0,pred_nnz=0,policy=p.policy))
-        result = NS(F=F,linear_T=state.linear_T,k_used=k,routes=job.routes,
+        result = NS(F=F,linear_T=state.linear_T,krylov_basis=basis_info,k_used=k,routes=job.routes,
                     direct_coarse_solver=record,actual_lu_nnz=p.factors.actual_lu_nnz if p.top.n else None,
                     _action_route=_ACTION_ROUTE,schur_route=_SCHUR_ROUTE,_action_counts=job._action_counts,
                     local_dd_bw=state.local_dd_bw,max_pair_J=state.max_pair_J,

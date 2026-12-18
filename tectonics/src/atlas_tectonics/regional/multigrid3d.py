@@ -34,7 +34,7 @@ from __future__ import annotations
 import numpy as np
 from numba import njit
 from scipy import sparse
-from scipy.linalg import eig, lstsq
+from scipy.linalg import eig, lstsq, norm as scipy_norm
 from scipy.sparse.linalg import splu
 
 from atlas_tectonics.integration.resources import check_event_or_callable
@@ -720,8 +720,47 @@ def _add_stored(x, store, y, j, n, strip):
         x[a:a+m] += block.T @ y
 
 
+class _NonFiniteNormError(FloatingPointError):
+    """A stored Arnoldi column cannot enter the least-squares solve."""
+
+
+def _v_chunk(restart, window_bytes):
+    width = min(_Z_CHUNK, window_bytes // (8*restart))
+    if width < 1:
+        raise ValueError('window cannot hold one basis column')
+    return width//64*64 if width >= 64 else width
+
+
+def _orthog_stored(store, w, cols, restart, width, strip):
+    """Twice classical Gram-Schmidt, fusing the first update and second projection."""
+    n = w.size
+
+    def blocks():
+        for a in range(0, n, width):
+            m = min(width, n-a)
+            part = strip[:cols*m]
+            store.copy_into(a*restart, part)
+            yield part.reshape(cols, m), w[a:a+m]
+
+    h = np.zeros(cols)
+    correction = np.zeros(cols)
+    for block, v in blocks():
+        h += block @ v
+    for block, v in blocks():
+        v -= block.T @ h
+        correction += block @ v
+    if np.any(correction):
+        for block, v in blocks():
+            v -= block.T @ correction
+        h += correction
+    norm = float(scipy_norm(w, check_finite=False)) if n else 0.
+    if not np.isfinite(norm) or not np.isfinite(h).all():
+        raise _NonFiniteNormError('non-finite Arnoldi column')
+    return h, norm
+
+
 def fgmres_dr(apply, precondition, b, rtol, restart, deflation, maxiter,
-              callback=None, accept=None, z_store=None):
+              callback=None, accept=None, z_store=None, v_store=None):
     """Flexible GMRES with deflated restarting; returns (x, converged, iterations).
 
     Right preconditioning keeps ``A Z_j = V_{j+1} Hbar_j`` (Saad 1993), so a
@@ -742,16 +781,21 @@ def fgmres_dr(apply, precondition, b, rtol, restart, deflation, maxiter,
     ``accept ||b||_2`` (default ``rtol``). ``b`` is scaled internally, so no
     norm under- or overflows.
 
-    With positive restart and no deflation, z_store may supply flat float64
-    storage of restart*n elements via write_slice and copy_into. In that mode
+    With positive restart and no deflation, independent z_store and v_store
+    may supply flat float64 storage of restart*n elements via write_slice
+    and copy_into. V uses chunk-major order sized by window_bytes. In that mode
     precondition must return a full (n,) float64 vector. Both operators must
     preserve their inputs and apply must produce independent writable output.
     """
     n = b.size
-    if z_store is not None:
+    if v_store is not None and v_store is z_store:
+        raise ValueError('independent basis stores required')
+    for store in (v_store, z_store):
+        if store is None:
+            continue
         if restart < 1 or deflation:
             raise ValueError('a stored basis needs restart >= 1 and deflation == 0')
-        if z_store.shape != (restart*n,) or z_store.dtype != np.float64:
+        if store.shape != (restart*n,) or store.dtype != np.float64:
             raise ValueError('stored basis shape or dtype')
     x = np.zeros(n)
     size = float(np.max(np.abs(b))) if n else 0.
@@ -761,9 +805,12 @@ def fgmres_dr(apply, precondition, b, rtol, restart, deflation, maxiter,
     bnorm = float(np.linalg.norm(b))
     target = rtol*bnorm
     acceptable = (rtol if accept is None else max(rtol, accept))*bnorm
-    V = np.empty((restart+1, n))
+    width = 0 if v_store is None else min(n, _v_chunk(restart, v_store.window_bytes))
+    V = np.empty((restart+1, n)) if v_store is None else None
+    v_row = np.empty(n) if v_store is not None else None
     Z = np.empty((restart, n)) if z_store is None else None
-    strip = None if z_store is None else np.empty(restart*min(_Z_CHUNK, n))
+    span = max(width, min(_Z_CHUNK, n) if z_store is not None else 0)
+    strip = np.empty(restart*span) if span else None
     H = np.zeros((restart+1, restart)); c = np.zeros(restart+1)
     total, start = 0, 0
     beta = bnorm
@@ -771,8 +818,17 @@ def fgmres_dr(apply, precondition, b, rtol, restart, deflation, maxiter,
     floor = 64*np.finfo(float).eps*bnorm
     claimed_before = None
 
+    def put_row(j, vector, scale):
+        if V is not None:
+            V[j] = vector/scale
+        else:
+            np.divide(vector, scale, out=v_row)
+            for a in range(0, n, width):
+                chunk = v_row[a:a+width]
+                v_store.write_slice(a*restart+j*chunk.size, chunk)
+
     def plain(r, beta):
-        V[0] = r/beta
+        put_row(0, r, beta)
         H[:] = 0.; c[:] = 0.; c[0] = beta
         return 0
 
@@ -782,20 +838,24 @@ def fgmres_dr(apply, precondition, b, rtol, restart, deflation, maxiter,
         breakdown = claimed = False
         estimate = np.inf
         while j < restart and total < maxiter:
+            row = V[j] if V is not None else v_row
             if Z is None:
-                z = np.asarray(precondition(V[j]), dtype=np.float64)
+                z = np.asarray(precondition(row), dtype=np.float64)
                 z_store.write_slice(j*n, z)
                 w = apply(z)
                 del z
             else:
-                Z[j] = precondition(V[j])
+                Z[j] = precondition(row)
                 w = apply(Z[j])
-            h = V[:j+1]@w
-            w -= V[:j+1].T@h
-            correction = V[:j+1]@w                                     # classical Gram-Schmidt, twice
-            w -= V[:j+1].T@correction
-            h += correction
-            norm = float(np.linalg.norm(w))
+            if V is None:
+                h, norm = _orthog_stored(v_store, w, j+1, restart, width, strip)
+            else:
+                h = V[:j+1]@w
+                w -= V[:j+1].T@h
+                correction = V[:j+1]@w                                     # classical Gram-Schmidt, twice
+                w -= V[:j+1].T@correction
+                h += correction
+                norm = float(np.linalg.norm(w))
             H[:j+1, j] = h; H[j+1, j] = norm
             total += 1
             j += 1
@@ -804,7 +864,8 @@ def fgmres_dr(apply, precondition, b, rtol, restart, deflation, maxiter,
             if callback is not None:
                 callback(estimate/bnorm)
             if norm > 0.:
-                V[j] = w/norm
+                if V is not None or (j < restart and total < maxiter and estimate > inner):
+                    put_row(j, w, norm)
             else:
                 breakdown = True
             if estimate <= inner or breakdown:

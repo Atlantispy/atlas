@@ -278,6 +278,7 @@ def _direct(geometry, old, capacity, dt, source, boundary, k, target, budget, ch
                 iterations = solved.k_used
                 solver = dict(solved.direct_coarse_solver)
                 fill = solved.actual_lu_nnz
+                krylov_basis = dict(solved.krylov_basis)
 
     stage('prepare-issued-metric-low')
     prepared = keep(GEOMETRY.prepare_low(geometry, k, boundary, budget=budget, cancel=check)).value
@@ -292,7 +293,7 @@ def _direct(geometry, old, capacity, dt, source, boundary, k, target, budget, ch
                                 cancel=check, _sealed_output=sealed_output)
     result = keep(issue).value
     info.update(route='direct_hho_k2', workers=1, k_used=iterations, direct_coarse_solver=solver,
-                actual_lu_nnz=fill)
+                actual_lu_nnz=fill, krylov_basis=krylov_basis)
     if counts is not None:
         counts.update(route=info['route'], workers=info['workers'], actual_lu_nnz=fill)
     return SPARSE.P.OwnedSolve((result, info), work)
