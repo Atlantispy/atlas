@@ -2022,13 +2022,15 @@ def _variable_cone_inside_inner_ball(record, component, face, layer, duration, a
     if len(basis) != 3:
         return False
     with V._work((offset, inner2, *(q for row in basis for pair in row for q in pair)), arena.resource, convert_values=False):
-        determinant = G._dot_bounds(basis[0], G._cross_bounds(basis[1], basis[2]))
+        generator = G._cross_bounds(basis[1], basis[2])  # the determinant's cross product is also the first generator
+        determinant = G._dot_bounds(basis[0], generator)
         if determinant[0] <= 0 <= determinant[1]:
             return False
         orientation = 1 if determinant[0] > 0 else -1
         generators = []
         for j in range(3):
-            generator = G._cross_bounds(basis[(j+1) % 3], basis[(j+2) % 3])
+            if j:
+                generator = G._cross_bounds(basis[(j+1) % 3], basis[(j+2) % 3])
             if orientation < 0:
                 generator = tuple((-hi, -lo) for lo, hi in generator)
             generators.append(generator)
@@ -2087,10 +2089,12 @@ def _cone_inside_inner_ball(record, component, face, layer, duration, arena, *, 
         arena.work(256)
         with V._work((duration, offset, inner2, *theta, *omega,
                       *(q for row in basis for q in row)), arena.resource, convert_values=False):
-            determinant = O._dot(basis[0], O._cross(basis[1], basis[2]))
+            first = O._cross(basis[1], basis[2])  # the determinant's cross product is also the first generator
+            determinant = O._dot(basis[0], first)
             orientation = 1 if determinant > 0 else -1
-            generators = tuple(tuple(orientation*q for q in O._cross(basis[(j+1) % 3],
-                basis[(j+2) % 3])) for j in range(3))
+            generators = tuple(tuple(orientation*q for q in (O._cross(basis[(j+1) % 3],
+                basis[(j+2) % 3]) if j else first)) for j in range(3))
+            first = None
         proved = True
         for generator in generators:
             posed = tuple((q, q) for q in generator)

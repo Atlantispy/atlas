@@ -1182,9 +1182,9 @@ def _projective_reexpression(rings, next_rings, turn):
         ratio = Fraction(eta)
         if ratio >= 1 or ratio/(1-ratio) > Fraction(E.REEXPRESSION_ROUNDING):
             raise SupportError('internal-cut event re-expression exceeds the existing four-epsilon angular bound')
-        determinant = T._dot(source[0], T._cross(source[1], source[2]))
         cofactors = (T._cross(source[1], source[2]), T._cross(source[2], source[0]),
                      T._cross(source[0], source[1]))
+        determinant = T._dot(source[0], cofactors[0])
         prepared.append((triangle, target, cofactors, T._sign(determinant)))
         mapped.append(_canonical(target))
     own = cells_of_rings(next_rings)

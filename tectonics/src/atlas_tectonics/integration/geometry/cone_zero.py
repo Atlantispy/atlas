@@ -353,11 +353,13 @@ def certificate(cell, literals, constraints, time, arena, *, detail=None, bounds
                 generators = identity = None
                 with G.V._work((*theta, *(x for row in normals for x in row)), arena.resource, convert_values=False):
                     arena.work(128)
-                    delta = _dot(normals[0], _cross(normals[1], normals[2]))
+                    first = _cross(normals[1], normals[2])  # the determinant's cross product is also the first generator
+                    delta = _dot(normals[0], first)
                     if delta:
                         sign = 1 if delta > 0 else -1
-                        generators = tuple(tuple(sign*x for x in _cross(normals[(i+1) % 3], normals[(i+2) % 3]))
+                        generators = tuple(tuple(sign*x for x in (_cross(normals[(i+1) % 3], normals[(i+2) % 3]) if i else first))
                                            for i in range(3))
+                    first = None
                 if delta:
                     with G.V._work((delta, *(x for row in (*normals, *generators) for x in row)), arena.resource, convert_values=False):
                         arena.work(128)
