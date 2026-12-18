@@ -3,8 +3,6 @@
 Borrow results inside their scopes. Each prepared operator owns one mask,
 capacity vector and time step. A new load never changes its factors.
 """
-from collections.abc import Sequence
-import operator
 from contextlib import ExitStack, contextmanager
 from io import BytesIO
 import math
@@ -21,7 +19,7 @@ from atlas_shared.execution import process_meter as METER
 from atlas_shared.execution.budgets import _ResizableLease, _workspace
 from atlas_shared.execution.temp_arrays import BoundedMappedArray, effective_threshold
 from . import geometry_inventory, hho_k2_closure as closure
-from .hho_k2_closure import Refused
+from .hho_k2_closure import Refused, _Table, _ro
 from . import hho_k2_coarse as L2
 from .hho_k2_order import region_order
 from .low_geometry_kernel import _check
@@ -38,14 +36,6 @@ _K_WINDOW = 64 << 20
 _INDEX32_MAX = np.iinfo(np.int32).max
 
 
-class _FileCell(NS):
-    @property
-    def K(self):
-        n = self._K_n
-        return self._K_store.read_slice(self._K_off, self._K_off+n*n,
-                                        max_copy_bytes=8*n*n).reshape(n,n)
-
-
 class _KCursor:
     """One sequential mapping per pass. Gather split blocks in admitted scratch."""
 
@@ -59,18 +49,18 @@ class _KCursor:
             self.window.close()
             self.window = None
 
-    def block(self, b):
-        n, start = b._K_n, b._K_off
+    def block(self, start, n):
         stop = start+n*n
+        split = lambda: self.store.read_slice(start, stop, max_copy_bytes=8*n*n).reshape(n,n)
         if self.window is None or not self.start <= start <= stop <= self.stop:
             self.close()
             count = self.store.window_bytes//8
             if n*n > count:
-                return b.K
+                return split()
             # Nearby pairs often revisit an earlier cell in the same window.
             self.start = start - start%count
             if stop > self.start+count:
-                return b.K
+                return split()
             self.stop = min(self.start+count, self.store.shape[0])
             self.window = self.store.open_window(self.start, self.stop)
         return self.window.array[start-self.start:stop-self.start].reshape(n,n)
@@ -109,9 +99,11 @@ def assemble(geometry,conductivity,*,budget,cancel=None):
         width = max(width,10+6*degree)
         inc_total += degree
     pairs,nw = _face_counts(nf,inc_total)
-    retained = 2048*nc + 256*pairs + 32*nf + 16*inc_total + 12288*nw
+    # Cell table, owner arrays and wall records. Stiffness blocks have their own lease.
+    retained = 4096 + 256*nc + 32*nf + 8*inc_total + 12288*nw
     with _workspace(budget,retained,'heat-hho-blocks') as stack:
         k = _positive(conductivity,nc)
+        cells = closure._CellTable(nc,inc_total,(width-10)//6 if nc else 0)
         blocks = stack.enter_context(_ResizableLease(budget,category='heat-hho-blocks'))
         pending = stack.enter_context(ExitStack())
         stream = BytesIO()
@@ -146,25 +138,17 @@ def assemble(geometry,conductivity,*,budget,cancel=None):
         with _workspace(budget,work,'heat-hho-quadrature') as scratch:
             keys = scratch.enter_context(_ResizableLease(budget,category='heat-hho-templates'))
             quad_live = scratch.enter_context(_ResizableLease(budget,category='heat-hho-quadrature'))
-            cells,walls,neighbours = closure.build(geometry,k,append,keys,budget,cancel,
-                                                   quad_live,walls_excess)
+            walls = closure.build(geometry,k,append,keys,budget,cancel,quad_live,walls_excess,cells)
         store = BoundedMappedArray.from_stream(
             stack, stream, stream.tell()//8, budget=budget, category='heat-hho-mapped-window',
             threshold_bytes=limit, window_bytes=_K_WINDOW, readonly=True)
         pending.pop_all()
         blocks.resize(0)
-        for i,cell in enumerate(cells):
-            _check(cancel)
-            n = 10+6*len(cell.ids)
-            start = cell.K
-            if store.is_ram:
-                cell.K = store.ram_view(start, start+n*n).reshape(n,n)
-            else:
-                del cell.K
-                cells[i] = _FileCell(**vars(cell), _K_store=store, _K_off=start, _K_n=n)
+        _check(cancel)
+        cells.bind(store)
         first = np.array([linked[0][0] for linked in geometry._incidence])
         last = np.array([linked[-1][0] for linked in geometry._incidence])
-        owner = NS(cells=cells,K_store=store,walls=walls,neighbours=neighbours,first=first,last=last,
+        owner = NS(cells=cells,K_store=store,walls=walls,first=first,last=last,
                    face_ids=geometry._face_ids,budget=budget,conductivity=k)
         try:
             yield owner
@@ -279,23 +263,6 @@ class _WindowedCSC:
             den += subtotal
 
 
-class _Table(Sequence):
-    def __getitem__(self, key):
-        if isinstance(key, slice):
-            return [self._item(i) for i in range(*key.indices(len(self)))]
-        i = operator.index(key)
-        if i < 0:
-            i += len(self)
-        if not 0 <= i < len(self):
-            raise IndexError(key)
-        return self._item(i)
-
-
-def _ro(arr):
-    arr.flags.writeable = False
-    return arr
-
-
 class _BlockTpl:
     __slots__ = ("deg", "W", "E", "L", "free", "inner", "outer", "first", "e_pos",
                  "local_n", "l_len", "e_len", "w_len")
@@ -344,9 +311,11 @@ class _BlockView:
         self.table, self.i = table, i
 
     def __getattr__(self, name):
-        if name in ('ids', 'm', 'K', '_K_store', '_K_off', '_K_n'):
-            return getattr(self.table.a_cells[self.i], name)
         return getattr(self.table.template(self.i), name)
+
+    ids = property(lambda b: b.table.a_cells.ids_view(b.i))
+    m = property(lambda b: b.table.a_cells.m[b.i])
+    K = property(lambda b: b.table.a_cells.K_view(b.i))
 
     faces = property(lambda b: b.table.faces_view(b.i))
     eg = property(lambda b: b.table.eg_view(b.i))
@@ -386,8 +355,7 @@ class _BlockTable(_Table):
         return self.templates[self.tpl_id[i]]
 
     def block_K(self, i, cursor):
-        cell = self.a_cells[i]
-        return cell.K if cursor is None else cursor.block(cell)
+        return self.a_cells.K_view(i, cursor)
 
     def faces_view(self, i):
         s, e = int(self.faces_ptr[i]), int(self.faces_ptr[i + 1])
@@ -503,9 +471,9 @@ def _topology(a, mask, stack, cancel, op_lease):
     fixed_data = np.empty(np.count_nonzero(mask), np.int32)
     faces_ptr = np.zeros(nc+1, np.int64)
     fixed_ptr = np.zeros(nc+1, np.int64)
-    for i, cell in enumerate(a.cells):
+    for i in range(nc):
         _check(cancel)
-        ids = cell.ids
+        ids = a.cells.ids_view(i)
         interior = index[ids] >= 0
         mask_local = mask[ids]
         first_local = a.first[ids] == i
@@ -982,7 +950,7 @@ def _operator(blocks, i, free, cursor):
     A = K[np.ix_(free,free)]
     A[:,0] = c0[free]
     A[0] = r0[free]
-    m = blocks.a_cells[i].m
+    m = blocks.a_cells.m[i]
     A[:10,:10] += blocks.cd[i]*np.outer(m,m)
     return A
 
@@ -1402,13 +1370,9 @@ def prepare(assembled,capacity,dt,boundary_kinds,*,cancel=None,coarse_policy=Non
     dt = float(dt)
     if not math.isfinite(dt) or dt<=0:
         raise Refused('invalid duration')
-    inc_total = slab = width = 0
-    for b in a.cells:
-        degree = len(b.ids)
-        inc_total += degree
-        n = 10+6*degree
-        width = max(width,n)
-        slab = max(slab,8*degree*n)
+    inc_total,degree = a.cells.inc_total,a.cells.max_degree
+    width = 10+6*degree if nc else 0
+    slab = 8*degree*width
     pairs,_ = _face_counts(nf,inc_total)
     base = 65536+16*(nf+nc)+512*len(a.walls)
     with _workspace(a.budget,base,'heat-hho-operator') as stack:
@@ -1490,7 +1454,7 @@ def _rhs(p, job, cancel):
         tpl = blocks.template(i)
         K = blocks.block_K(i, p.top.cursor) if tpl.w_len or tpl.e_len else None
         r = np.zeros(tpl.l_len + tpl.e_len)
-        r[:10] = blocks.a_cells[i].m * job.off[i]
+        r[:10] = blocks.a_cells.m[i] * job.off[i]
         if tpl.w_len:
             cols = K[np.ix_(tpl.free, tpl.W)]
             cols[0] = -K[10::6][:, tpl.W].sum(axis=0)
@@ -1728,8 +1692,8 @@ def _sweep(p,job,x,cancel):
         K = blocks.block_K(i, p.top.cursor)
         border = _border(K)
         eg = blocks.eg_view(i)
-        cell = blocks.a_cells[i]
-        full,mean,bw,y = _recover(b,x[eg],job,i,cancel,K,border,cell.m,blocks.cd[i],
+        cells = blocks.a_cells
+        full,mean,bw,y = _recover(b,x[eg],job,i,cancel,K,border,cells.m[i],blocks.cd[i],
                                   blocks.d_view(i),blocks.ff_view(i),blocks.fixed_view(i))
         local_bw = max(local_bw,bw)
         linear[i] = math.fsum([job.ref,*mean])
@@ -1742,7 +1706,7 @@ def _sweep(p,job,x,cancel):
         np.abs(E,out=E)
         scale_e[eg] += E@abs(full[:,0]+full[:,1])
         del E
-        actions[side,cell.ids] = -y[10::6]
+        actions[side,cells.ids_view(i)] = -y[10::6]
     r = dd_rows(*sides)
     pair = p.dt*abs(r[::6,0]).max(initial=0.)
     bw = quotient(abs(r[:,0]).max(initial=0.),scale_e.max(initial=0.))

@@ -4,8 +4,10 @@ The cell space is P2, the reconstruction is P3 and each face has six P2
 coefficients. All offsets are formed before converting to floating point.
 """
 from collections import defaultdict
+from collections.abc import Sequence
 from itertools import combinations_with_replacement, pairwise
 import math
+import operator
 from struct import pack
 import sys
 from types import SimpleNamespace as NS
@@ -532,12 +534,83 @@ class _FrontierLease:
             self.lease.resize(live)
 
 
-def build(geometry,conductivity,append,keys,budget,cancel,quad_live,wall_lease):
+class _Table(Sequence):
+    def __getitem__(self, key):
+        if isinstance(key, slice):
+            return [self._item(i) for i in range(*key.indices(len(self)))]
+        i = operator.index(key)
+        if i < 0:
+            i += len(self)
+        if not 0 <= i < len(self):
+            raise IndexError(key)
+        return self._item(i)
+
+
+def _ro(arr):
+    arr.flags.writeable = False
+    return arr
+
+
+class _CellView:
+    """Borrow a single cell outside the assembly and solve loops."""
+    __slots__ = ('table', 'i')
+
+    def __init__(self, table, i):
+        self.table, self.i = table, i
+
+    ids = property(lambda b: b.table.ids_view(b.i))
+    m = property(lambda b: b.table.m[b.i])
+    c = property(lambda b: b.table.c[b.i])
+    lo = property(lambda b: b.table.lo[b.i])
+    mu = property(lambda b: b.table.mu[b.i])
+    hp = property(lambda b: bool(b.table.hp[b.i]))
+    K = property(lambda b: b.table.K_view(b.i))
+
+
+class _CellTable(_Table):
+    """Flat per-cell arrays. Stiffness blocks stay in the bound store."""
+
+    def __init__(self, nc, inc_total, max_degree):
+        self.inc_total, self.max_degree = inc_total, max_degree
+        self.ids_ptr = np.zeros(nc+1, np.int64)
+        self.ids_data = np.empty(inc_total, np.int32)
+        self.m = np.empty((nc, 10))
+        self.c, self.lo, self.mu = np.empty((nc, 3)), np.empty((nc, 3)), np.empty((nc, 6))
+        self.hp = np.empty(nc, bool)
+        self.k_off = np.empty(nc, np.int64)
+        self.store = self.ram = None
+
+    def bind(self, store):
+        for arr in (self.ids_ptr, self.ids_data, self.m, self.c, self.lo, self.mu, self.hp, self.k_off):
+            _ro(arr)
+        self.store = store
+        self.ram = store.ram_view(0, store.shape[0]) if store.is_ram else None
+
+    def __len__(self):
+        return len(self.hp)
+
+    def _item(self, i):
+        return _CellView(self, i)
+
+    def ids_view(self, i):
+        return self.ids_data[self.ids_ptr[i]:self.ids_ptr[i+1]]
+
+    def K_view(self, i, cursor=None):
+        start = int(self.k_off[i])
+        n = 10+6*int(self.ids_ptr[i+1]-self.ids_ptr[i])
+        if self.ram is not None:
+            return self.ram[start:start+n*n].reshape(n, n)
+        if cursor is not None:
+            return cursor.block(start, n)
+        return self.store.read_slice(start, start+n*n, max_copy_bytes=8*n*n).reshape(n, n)
+
+
+def build(geometry,conductivity,append,keys,budget,cancel,quad_live,wall_lease,cells):
     """Decode once. Adjacent owners share panels only at matching precision."""
     view = getattr(geometry,'_indexed',None)
     record = None if view is not None else geometry.record()
     faces = {}
-    cells, walls, neighbours = [], {}, [set() for _ in geometry._cells]
+    walls = {}
     frontier = _FrontierLease(quad_live)
     live = 0
     arms = {}
@@ -564,10 +637,6 @@ def build(geometry,conductivity,append,keys,budget,cancel,quad_live,wall_lease):
             if view is not None:
                 del owned,raw
             faces[j].remaining = len(linked)
-            if len(linked)==2:
-                a,b = linked[0][0],linked[1][0]
-                neighbours[a].add(b)
-                neighbours[b].add(a)
         hi,lo,S,links,frame,hp = _cell(cell,faces,I,cancel)
         # The template key itself can populate a second precision panel.
         if hp:
@@ -614,8 +683,11 @@ def build(geometry,conductivity,append,keys,budget,cancel,quad_live,wall_lease):
             start,m = hit
             for j in cell[2]:
                 faces[j].remaining -= 1
-        cells.append(NS(ids=np.asarray(cell[2],np.int32),m=m,c=hi,lo=lo,
-                        mu=S[[0,1,2,0,0,1],[0,1,2,1,2,2]],hp=hp,K=start))
+        end = cells.ids_ptr[i]+len(cell[2])
+        cells.ids_ptr[i+1] = end
+        cells.ids_data[cells.ids_ptr[i]:end] = cell[2]
+        cells.m[i],cells.c[i],cells.lo[i],cells.hp[i],cells.k_off[i] = m,hi,lo,hp,start
+        cells.mu[i] = S[[0,1,2,0,0,1],[0,1,2,1,2,2]]
         del key,links
         for j in cell[2]:
             if not faces[j].remaining:
@@ -625,7 +697,7 @@ def build(geometry,conductivity,append,keys,budget,cancel,quad_live,wall_lease):
                     arm.faces.pop(j,None)
         frontier.trim(live)
     assert live == 0
-    return cells,walls,neighbours
+    return walls
 
 
 def phi(x):
@@ -647,7 +719,7 @@ def derivative_null(f,h,V):
     tangent=grad-(grad*N).sum(-1,keepdims=True)*N
     return np.linalg.norm(tangent,axis=2).max()
 
-def _stencil(j,face,adj,centres,low,mu,first,neighbours,nfaces):
+def _stencil(j,face,adj,centres,low,mu,first,last,cells,nfaces):
     # Neighbour order is canonical. A detector may look one or more rings
     # further out but may never replace the chosen polynomial.
     seen,front = {j},{j}
@@ -724,9 +796,15 @@ def _stencil(j,face,adj,centres,low,mu,first,neighbours,nfaces):
     if v is None:
         limit = 4
         if face.role[0]=='cartesian':
-            donors = {first[j]}
+            # A face has at most two owners, so its ends are the cells across it.
+            donors = ring = {int(first[j])}
             for _ in range(2):
-                donors.update(set().union(*(neighbours[i] for i in donors)))
+                reached = set()
+                for i in ring:
+                    ids = cells.ids_view(i)
+                    reached.update(first[ids].tolist(),last[ids].tolist())
+                ring = reached-donors
+                donors = donors|ring
             ids = next((r.ids for r in reversed(rings[:4]) if r is not None),())
             r = design(np.asarray([*ids,*(nfaces+i for i in sorted(donors))],int))
             if r is None:
@@ -763,12 +841,12 @@ def stencils(assembly,fixed,cancel):
             vertices[f.role,v].add(j)
     adj = {j:set().union(*(vertices[assembly.walls[j].role,v] for v in assembly.walls[j].ring))-{j}
            for j in fixed}
-    for i,b in enumerate(assembly.cells,nfaces):
-        c[i],low[i],mu[i] = b.c,b.lo,b.mu
+    cells = assembly.cells
+    c[nfaces:],low[nfaces:],mu[nfaces:] = cells.c,cells.lo,cells.mu
     result = {}
     for j in fixed:
         _check(cancel)
-        result[j] = _stencil(j,assembly.walls[j],adj,c,low,mu,assembly.first,assembly.neighbours,nfaces)
+        result[j] = _stencil(j,assembly.walls[j],adj,c,low,mu,assembly.first,assembly.last,cells,nfaces)
     return result
 
 

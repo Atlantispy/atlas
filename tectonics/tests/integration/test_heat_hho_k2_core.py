@@ -899,12 +899,19 @@ class DirectHeat(unittest.TestCase):
         last = np.array([1,3,1,0,1])
         order = np.array([2,4,1,0,3])
         budget = WorkBudget(256 << 20)
-        cells = []
-        for i in range(4):
-            ids = np.flatnonzero((first == i) | (last == i))
-            cells.append(core.NS(ids=ids, K=np.eye(10+6*len(ids)), m=np.eye(10)[0]))
+        owned = [np.flatnonzero((first == i) | (last == i)) for i in range(4)]
+        cells = core.closure._CellTable(4, sum(map(len, owned)), max(map(len, owned)))
+        data = np.concatenate([np.eye(10+6*len(ids)).ravel() for ids in owned])
+        for i, ids in enumerate(owned):
+            start = cells.ids_ptr[i]
+            cells.ids_ptr[i+1] = start+len(ids)
+            cells.ids_data[start:start+len(ids)] = ids
+            cells.k_off[i] = sum((10+6*len(v))**2 for v in owned[:i])
+        cells.m[:] = np.eye(10)[0]
+        data.flags.writeable = False
+        cells.bind(core.NS(is_ram=True, shape=data.shape, ram_view=lambda lo, hi: data[lo:hi]))
         a = core.NS(cells=cells, first=first, last=last, walls={}, budget=budget)
-        cap = np.array([16.-len(c.ids) for c in cells])
+        cap = np.array([16.-len(ids) for ids in owned])
         groups = [set(pair) for pair in zip(first[order], last[order], strict=True)]
         supports = [core.modes(np.array([k for k,g in enumerate(groups) if g & pair]))
                     for pair in groups]
@@ -921,7 +928,8 @@ class DirectHeat(unittest.TestCase):
             with ExitStack() as hot:
                 hot.enter_context(patch.object(core, 'region_order', return_value=order))
                 hot.enter_context(patch.object(core, '_fill', check_fill))
-                for cls, name in ((core._BlockView, '__init__'), (core._OverlapTable, '__getitem__'),
+                for cls, name in ((core._BlockView, '__init__'), (core.closure._CellView, '__init__'),
+                                  (core._OverlapTable, '__getitem__'),
                                   (core._FactorBlocks, '__getitem__')):
                     hot.enter_context(patch.object(cls, name, side_effect=AssertionError('hot view')))
                 p = stack.enter_context(core.prepare(a, cap, 1., {}))
@@ -942,6 +950,10 @@ class DirectHeat(unittest.TestCase):
                 self.assertEqual(len(list(table)), len(table))
                 self.assertEqual(len(table[::-1]), len(table))
             np.testing.assert_array_equal(p.top.blocks[-1].ids, cells[-1].ids)
+            self.assertFalse(cells[-1].K.flags.writeable)
+            self.assertEqual(len(cells[1:3]), 2)
+            with self.assertRaises(IndexError):
+                cells[len(cells)]
             np.testing.assert_array_equal(p.factors.blocks[-1][0], p.top.overlap[-1][2])
         self.assertEqual(budget.reserved_bytes, 0)
 
@@ -988,6 +1000,21 @@ class DirectHeat(unittest.TestCase):
                     self.assertTrue(np.all(r.F==0.))
                     self.assertAlmostEqual(r.linear_T[0],301.,places=12)
 
+    def test_lone_cell_cartesian_wall(self):
+        # The owner is the only donor, so the fallback finds no stencil.
+        grid = _sheared_grid(1,indexed=True)
+        grid['faces'][0].update(geometry_kind='cartesian',boundary_role='separate')
+        budget = WorkBudget(1<<28)
+        geo = MH.MimeticGeometry(grid,budget=budget)
+        entry = budget.reserved_bytes
+        with core.assemble(geo,1.,budget=budget) as a:
+            wall = {a.face_ids[j]:300. for j in a.walls}
+            with core.prepare(a,[1.],DT,_kinds(wall)) as p:
+                self.assertIsNone(p.stencils[0])
+                with core.solve(p,[300.],[0.],wall) as result:
+                    self.assertEqual(result.routes[0],'mean')
+        self.assertEqual(budget.reserved_bytes,entry)
+
     def test_role_isolation_and_load_jump(self):
         grid = _sheared_grid(4,indexed=True)
         # One distinct planar face has no same-role wall neighbours.
@@ -1000,6 +1027,17 @@ class DirectHeat(unittest.TestCase):
                 v = p.stencils[0]
                 self.assertEqual(v.route,'fcell2')
                 self.assertTrue(np.all(v.ids>=len(a.first)))
+                # Donors are the owner and every cell within two faces of it.
+                self.assertFalse(hasattr(a,'neighbours'))
+                across = [set() for _ in a.cells]
+                for left,right in zip(a.first.tolist(),a.last.tolist(),strict=True):
+                    across[left].add(right)
+                    across[right].add(left)
+                donors = {int(a.first[0])}
+                for _ in range(2):
+                    donors |= set().union(*(across[i] for i in donors))
+                self.assertGreater(len(donors),len(across[int(a.first[0])])+1)
+                np.testing.assert_array_equal(v.ids-len(a.first),sorted(donors))
                 self.assertFalse(any(0 in s.ids for j,s in p.stencils.items() if j and s))
                 old = np.full(len(a.cells),300.)
                 with core.solve(p,old,np.zeros_like(old),wall) as result:

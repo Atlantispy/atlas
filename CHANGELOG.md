@@ -3,6 +3,15 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev368 - 2026-12-18
+
+### Tectonics
+
+- Keep assembled heat cells in one flat table bound to the stiffness
+  store, and find the cells within two faces of a fixed Cartesian wall
+  only when its fallback stencil needs them. The assembly reservation
+  no longer counts per-cell objects or neighbour sets.
+
 ## 0.1.0.dev367 - 2026-12-17
 
 ### Tectonics
