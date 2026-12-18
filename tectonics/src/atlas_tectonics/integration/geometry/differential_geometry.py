@@ -5220,7 +5220,7 @@ def _moving_interface_chain_leaf(layer, voxel, first, second, outward_sign, omeg
     relative = tuple(tuple(p-q for p, q in zip(omega, _load_vec(ray['angular_velocity_rad_s']))) for ray in (first, second))
     coefficients = []
     for w, box in zip(relative, (ia, ib)):
-        velocity = _cross_bounds(tuple((q, q) for q in w), box)
+        velocity = _wp23_cross_fixed(w, box)
         pair = _dot_bounds(velocity, area_interval)
         coefficients.append(tuple(outward_sign*q for q in pair) if outward_sign > 0 else tuple(outward_sign*q for q in reversed(pair)))
     face = ((Q(0),)*3, a, b, O._cross(a, b), bounds)
