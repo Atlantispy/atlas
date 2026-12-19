@@ -259,7 +259,7 @@ Use [`report interval export` or `read`](INTERVAL_RESULTS.md) for a portable sum
 | Stage a diagnostic chain restart, clean IV(n) continuation or mechanical package-change record | [`stage_restart`, `stage_continuation`, `prepare_package_change`](../tools/runs/chain_restart.py); a package change keeps every completed-work family the keeps leave out (`KEPT_BY_DEFAULT`, #91 Slice 2c), `false` is the explicit discard. See [restart command](../tools/runs/chain_restart.py#L1156). |
 | Select the optional moving-interface kernel | [`selected`](../tectonics/src/atlas_tectonics/_private/integration/geometry/mi_native_loader.py#L383) supplies the [compiled leaf factory](../tectonics/src/atlas_tectonics/_private/integration/geometry/compiled_leaf_jets.py#L2622). See [availability and failure modes](../tectonics/docs/OPTIMISATION_REFERENCE.md#language-and-native-call-boundary). |
 | Receive the sampled diagnostic report | [`receive_check3`](../tools/runs/iv1_chain.py#L1948) invokes the configured reader’s `evaluate` function. The [r6 diagnostic reader](../tools/runs/check3_receiving_diagnostic_r6.py#L69) records the sample. Retain the issuing attempt’s selection when reusing an earlier step. |
-| Select a tracked worker and admit a queue ticket | [`worker_ticket`, `cmd_run`](../tools/runs/runq.py). See [`cmd_run` call](../tools/runs/runq.py#L1271). |
+| Select a tracked worker and admit a queue ticket | [`worker_ticket`, `cmd_run`](../tools/runs/runq.py). See [`cmd_run` call](../tools/runs/runq.py#L1285). |
 
 ## End-to-end exact-rational hot paths (`gmpy2.mpq`)
 

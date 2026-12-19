@@ -496,9 +496,7 @@ def record_peak(key, peak, who, tracker):
     peaks = load_peaks()
     peaks[key] = (peaks.get(key) or [])[-(PEAK_HISTORY - 1):] + [dict(peak=round(peak, 2), who=who, when=now(),
                                                                        tracker=tracker)]
-    tmp = PEAKS.with_suffix('.tmp')
-    tmp.write_text(json.dumps(peaks, indent=1), encoding='utf8')
-    os.replace(tmp, PEAKS)
+    _write_json_atomic(PEAKS, peaks)
 
 
 def tree_rss_gib(proc):
@@ -681,10 +679,26 @@ def load():
     return json.loads(QUEUE.read_text(encoding='utf8'))
 
 
+def _write_json_atomic(path, payload):
+    """Replace path with flushed JSON from a temporary file of this call's own."""
+    tmp = path.with_name(f'.{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp')
+    stream = tmp.open('x', encoding='utf8')    # a name collision raises here: that file is not ours to remove
+    try:
+        with stream:
+            stream.write(json.dumps(payload, indent=1))
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
 def save(q):
-    tmp = QUEUE.with_suffix('.tmp')
-    tmp.write_text(json.dumps(q, indent=1), encoding='utf8')
-    os.replace(tmp, QUEUE)
+    _write_json_atomic(QUEUE, q)
 
 
 def find(q, tid):

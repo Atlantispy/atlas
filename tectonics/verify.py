@@ -252,15 +252,9 @@ def _acceptance_suite(gates, label):
     suite = unittest.TestSuite()
     selected = {}
     seen = set()
-    def leaves(group):
-        for item in group:
-            if isinstance(item, unittest.TestSuite):
-                yield from leaves(item)
-            else:
-                yield item
     for gate, names in gates.items():
         group = unittest.defaultTestLoader.loadTestsFromNames(names)
-        tests = list(leaves(group))
+        tests = list(_test_leaves(group))
         ids = [t.id() for t in tests]
         if not ids or seen.intersection(ids) or len(ids) != len(set(ids)):
             raise ValueError('empty or duplicated ' + label + ' acceptance selection')
@@ -323,14 +317,7 @@ def focused_suite(name, quick=False):
     if loader.errors:
         raise ValueError('focused verification discovery failed: ' + '\n'.join(loader.errors))
 
-    def leaves(group):
-        for item in group:
-            if isinstance(item, unittest.TestSuite):
-                yield from leaves(item)
-            else:
-                yield item
-
-    tests = list(leaves(discovered))
+    tests = list(_test_leaves(discovered))
     discovered_tests = tests
     ids = [test.id() for test in tests]
     if not ids or len(ids) != len(set(ids)):
@@ -393,15 +380,17 @@ def run_status(passed, quick=False):
     return 'PASS_QUICK_SELECTION_ONLY' if quick else 'PASS_MATHEMATICAL_TESTS_ONLY'
 
 
+_ALLOWED_OPTIONS = ('--core', '--native', '--acceptance', '--w01', '--w04', '--w05', '--w06',
+                    *('--' + name for name in FOCUSED_PATTERNS))
+
+
 def parse_options(argv):
     """(option, quick) for one selection plus an optional --ci (alias --quick), or None for a usage error.
     The CI selection combines only with the full suite or a focused profile."""
-    allowed = ('--core', '--native', '--acceptance', '--w01', '--w04', '--w05', '--w06',
-               *('--' + name for name in FOCUSED_PATTERNS))
     ci_flags = ('--ci', '--quick')
     rest = [arg for arg in argv if arg not in ci_flags]
     quick = len(argv) - len(rest)
-    if quick > 1 or len(rest) > 1 or (rest and rest[0] not in allowed):
+    if quick > 1 or len(rest) > 1 or (rest and rest[0] not in _ALLOWED_OPTIONS):
         return None
     option = rest[0] if rest else ''
     if quick and option and option[2:] not in FOCUSED_PATTERNS:
@@ -490,23 +479,22 @@ class Measurements(unittest.TextTestResult):
 
 
 def main() -> int:
-    allowed = ('--core', '--native', '--acceptance', '--w01', '--w04', '--w05', '--w06',
-               *('--' + name for name in FOCUSED_PATTERNS))
     parsed = parse_options(sys.argv[1:])
     if parsed is None:
-        print('Usage: python -I -B tectonics/verify.py [' + ' | '.join(allowed) + ']'
+        print('Usage: python -I -B tectonics/verify.py [' + ' | '.join(_ALLOWED_OPTIONS) + ']'
               ' (or [--ci] alone or with one of: ' + ' '.join('--' + n for n in FOCUSED_PATTERNS)
               + '; --quick is an alias for --ci)',
               file=sys.stderr)
         return 2
     option, quick = parsed
     focused = option[2:] if option.startswith('--') and option[2:] in FOCUSED_PATTERNS else None
-    w01 = sys.argv[1:] == ['--w01']
-    w04 = sys.argv[1:] == ['--w04']
-    w05 = sys.argv[1:] == ['--w05']
-    w06 = sys.argv[1:] == ['--w06']
-    acceptance = sys.argv[1:] == ['--acceptance']
-    core_only = sys.argv[1:] == ['--core']
+    # parse_options admits --ci only alone or with a focused profile, so the option alone decides these.
+    w01 = option == '--w01'
+    w04 = option == '--w04'
+    w05 = option == '--w05'
+    w06 = option == '--w06'
+    acceptance = option == '--acceptance'
+    core_only = option == '--core'
     # Focused test modules initialise their own required backends. Do not build
     # unrelated native kernels merely to fill the full-suite telemetry fields.
     native = not (core_only or w06 or focused)
@@ -514,10 +502,6 @@ def main() -> int:
         import importlib.util
         if any(importlib.util.find_spec(p) is None for p in ('scipy', 'numba', 'blosc2', 'threadpoolctl', 'shapely')):
             raise ImportError('Full verification needs scipy, numba and the storage extra; --core explicitly tests reference foundations only')
-    if native:
-        import importlib.util
-        if importlib.util.find_spec('numba') is None:
-            raise ImportError('Default transport verification requires numba==0.65.1')
     sys.dont_write_bytecode = True
     source = source_inventory(ROOT)
     sys.path[:0] = [str(ROOT / 'src'), str(ROOT.parent / 'shared' / 'src'), str(ROOT.parent)]

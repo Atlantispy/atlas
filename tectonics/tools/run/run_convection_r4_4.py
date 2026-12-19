@@ -247,18 +247,23 @@ def main(args):
         print(json.dumps({'schedule_feasibility': schedule_feasibility(config, specification)}), flush=True)
     # The lock remains after a hard kill; never remove another process's claim.
     lock = output/'RUNNING.lock'
-    fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-    with os.fdopen(fd, 'w') as stream:
-        json.dump({'pid': os.getpid(), 'config_id': config_id}, stream)
-        stream.flush(); os.fsync(stream.fileno())
-    budget = WorkBudget(args.budget_mib << 20)
-    cancel = Cancellation(args.seconds)
-    old_handlers = {sig: signal.signal(sig, cancel.signal) for sig in (signal.SIGINT, signal.SIGTERM)}
+    budget = None; old_handlers = {}
     start = time.perf_counter()
     state = None; parent = None; pending = []; last_saved = -1; stage_iterations = []
     outcome = dict(status='STARTED', config_id=config_id, benchmark_accepted=False)
     invocation = uuid.uuid4().hex
+    # A foreign lock raises here, before the block whose clean-up removes the lock.
+    fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     try:
+        try:
+            with os.fdopen(fd, 'w', closefd=False) as stream:
+                json.dump({'pid': os.getpid(), 'config_id': config_id}, stream)
+                stream.flush(); os.fsync(stream.fileno())
+        finally:
+            os.close(fd)
+        budget = WorkBudget(args.budget_mib << 20)
+        cancel = Cancellation(args.seconds)
+        for sig in (signal.SIGINT, signal.SIGTERM): old_handlers[sig] = signal.signal(sig, cancel.signal)
         case = atlas.TosiCase(**config['case'])
         problem = case.problem(config['cells'])
         pol = atlas.NonlinearStokesPolicy(**config['nonlinear_policy'])
@@ -345,24 +350,29 @@ def main(args):
                     save()
                     outcome.update(status=('FINITE_SCHEDULE_COMPLETE' if state.step_index == config['maximum_steps']
                                            else 'SEGMENT_COMPLETE'))
-                except CancelledError:
+                except CancelledError as exc:
+                    outcome.update(first_error=str(exc))    # kept if the save below fails
                     save(); outcome.update(status='CANCELLED_ACCEPTED_STATE_SAVED')
                 except Exception as exc:
+                    outcome.update(first_error=str(exc))
                     save(); outcome.update(status='FAILED_ACCEPTED_STATE_SAVED', error=str(exc),
                                             traceback=traceback.format_exc())
     except Exception as exc:
         outcome.update(status='FAILED_BEFORE_ACCEPTED_SAVE', error=str(exc), traceback=traceback.format_exc())
     finally:
-        outcome.update(elapsed_s=time.perf_counter()-start,
-            last_step=None if state is None else state.step_index,
-            last_time=None if state is None else state.time_s,
-            last_state_id=None if state is None else state.state_id,
-            last_saved_step=last_saved, budget_after_close=budget.statistics())
         try:
+            outcome.update(elapsed_s=time.perf_counter()-start,
+                last_step=None if state is None else state.step_index,
+                last_time=None if state is None else state.time_s,
+                last_state_id=None if state is None else state.state_id,
+                last_saved_step=last_saved,
+                budget_after_close=None if budget is None else budget.statistics())
             atomic_new(output/('invocation_'+invocation+'.json'), outcome)
         finally:
-            lock.unlink(missing_ok=True)
-            for sig, handler in old_handlers.items(): signal.signal(sig, handler)
+            try:
+                lock.unlink(missing_ok=True)
+            finally:
+                for sig, handler in old_handlers.items(): signal.signal(sig, handler)
     print(json.dumps(outcome), flush=True)
     return 1 if outcome['status'].startswith('FAILED') else 0
 

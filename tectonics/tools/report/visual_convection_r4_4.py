@@ -12,6 +12,7 @@ if __name__ == '__main__' and not __package__:
 import argparse
 import json
 from pathlib import Path
+import shutil
 import sys
 ROOT=Path(__file__).resolve().parents[2]
 sys.dont_write_bytecode=True
@@ -36,37 +37,41 @@ def render(run,output,*,raw_only=False):
             raise ValueError('Plotting requires the optional visual dependencies; use --raw-only to export numerical data without them') from exc
     config,records,samples,steps,states,head=audit.read_run(run)
     output.mkdir(parents=False,exist_ok=False)
-    budget=WorkBudget(512<<20)
-    limits=StoreLimits(chunk_bytes=65536,max_store_bytes=2<<30,max_array_bytes=32<<20)
-    with ArrayStore(run/'states.sqlite',limits,budget=budget) as store:
-        state=atlas.load_thermochemical_state(store,records[-1]['state_id'],budget=budget)
-    with atlas.PreparedVariableStokes2D(state.problem.box,state.problem.scales,
-            policy=atlas.NonlinearStokesPolicy(**config['nonlinear_policy']),
-            adaptive_inner_policy=None if 'adaptive_inner_policy' not in config else atlas.AdaptiveInnerPolicy(**config['adaptive_inner_policy']),
-            anderson_policy=None if 'anderson_policy' not in config else atlas.AndersonPolicy(**config['anderson_policy']),
-            preconditioner_reuse_policy=None if 'preconditioner_reuse_policy' not in config else atlas.PreconditionerReusePolicy(**config['preconditioner_reuse_policy']),budget=budget) as mechanics:
-        flow=atlas.tosi_endpoint_flow(state,mechanics,budget=budget)
-        diagnostic=atlas.tosi_state_diagnostics(state,flow,budget=budget)
-    arrays={key:flow.array(key) for key in ('u_m_s','w_m_s','pressure_pa','viscosity_cell_pa_s','viscosity_vertex_pa_s')}
-    arrays['temperature']=state.array('temperature_k')-1
-    arrays['composition']=state.array('composition')
-    arrays['sample_times']=np.array([s['time'] for s in samples])
-    for key in audit._METRICS:arrays['history_'+key]=np.array([s['diagnostics'][key] for s in samples])
-    np.savez_compressed(output/'raw_fields_and_history.npz',**arrays)
-    if not raw_only:_plots(plt,arrays,config,state.time_s,diagnostic,output)
-    metadata=dict(schema='atlas.convection-visual-r4-4.v1',source=input_identities(config['identities']),
-        receipt_head=head,configuration=config,diagnostic=diagnostic,
-        state_id=state.state_id,flow_id=flow.result_id,time=state.time_s,step=state.step_index,
-        units='All plotted quantities dimensionless; stored SI-named flow arrays equal unit-box nondimensional values in this numerical embedding',
-        output_kind='RAW_DATA_ONLY' if raw_only else 'RAW_DATA_AND_PLOTS',
-        sampling=dict(images='NOT_RENDERED' if raw_only else 'original cell arrays displayed with nearest-neighbour interpolation; no smoothing',
-            arrows='NOT_RENDERED' if raw_only else f'centred face averages at every {max(1,(config["cells"]+31)//32)} cell, linear arrow lengths, no unit-vector normalisation; automatic within-plot vector scale, not a common scale across figures',
-            viscosity='cell support only; exact-wall diagnostic extrema are reported separately'),
-        assistant_visual_inspection='NOT_RECORDED_BY_RENDERER',user_visual_approval='NOT_RECORDED',
-        full_benchmark_accepted=False,budget_after_close=budget.statistics(),
-        files={p.name:digest(p.read_bytes()) for p in sorted(output.iterdir()) if p.is_file()})
-    atomic_new(output/'metadata.json',metadata)
-    return metadata
+    try:    # this call made the folder: a failed export removes it
+        budget=WorkBudget(512<<20)
+        limits=StoreLimits(chunk_bytes=65536,max_store_bytes=2<<30,max_array_bytes=32<<20)
+        with ArrayStore(run/'states.sqlite',limits,budget=budget) as store:
+            state=atlas.load_thermochemical_state(store,records[-1]['state_id'],budget=budget)
+        with atlas.PreparedVariableStokes2D(state.problem.box,state.problem.scales,
+                policy=atlas.NonlinearStokesPolicy(**config['nonlinear_policy']),
+                adaptive_inner_policy=None if 'adaptive_inner_policy' not in config else atlas.AdaptiveInnerPolicy(**config['adaptive_inner_policy']),
+                anderson_policy=None if 'anderson_policy' not in config else atlas.AndersonPolicy(**config['anderson_policy']),
+                preconditioner_reuse_policy=None if 'preconditioner_reuse_policy' not in config else atlas.PreconditionerReusePolicy(**config['preconditioner_reuse_policy']),budget=budget) as mechanics:
+            flow=atlas.tosi_endpoint_flow(state,mechanics,budget=budget)
+            diagnostic=atlas.tosi_state_diagnostics(state,flow,budget=budget)
+        arrays={key:flow.array(key) for key in ('u_m_s','w_m_s','pressure_pa','viscosity_cell_pa_s','viscosity_vertex_pa_s')}
+        arrays['temperature']=state.array('temperature_k')-1
+        arrays['composition']=state.array('composition')
+        arrays['sample_times']=np.array([s['time'] for s in samples])
+        for key in audit._METRICS:arrays['history_'+key]=np.array([s['diagnostics'][key] for s in samples])
+        np.savez_compressed(output/'raw_fields_and_history.npz',**arrays)
+        if not raw_only:_plots(plt,arrays,config,state.time_s,diagnostic,output)
+        metadata=dict(schema='atlas.convection-visual-r4-4.v1',source=input_identities(config['identities']),
+            receipt_head=head,configuration=config,diagnostic=diagnostic,
+            state_id=state.state_id,flow_id=flow.result_id,time=state.time_s,step=state.step_index,
+            units='All plotted quantities dimensionless; stored SI-named flow arrays equal unit-box nondimensional values in this numerical embedding',
+            output_kind='RAW_DATA_ONLY' if raw_only else 'RAW_DATA_AND_PLOTS',
+            sampling=dict(images='NOT_RENDERED' if raw_only else 'original cell arrays displayed with nearest-neighbour interpolation; no smoothing',
+                arrows='NOT_RENDERED' if raw_only else f'centred face averages at every {max(1,(config["cells"]+31)//32)} cell, linear arrow lengths, no unit-vector normalisation; automatic within-plot vector scale, not a common scale across figures',
+                viscosity='cell support only; exact-wall diagnostic extrema are reported separately'),
+            assistant_visual_inspection='NOT_RECORDED_BY_RENDERER',user_visual_approval='NOT_RECORDED',
+            full_benchmark_accepted=False,budget_after_close=budget.statistics(),
+            files={p.name:digest(p.read_bytes()) for p in sorted(output.iterdir()) if p.is_file()})
+        atomic_new(output/'metadata.json',metadata)
+        return metadata
+    except BaseException:
+        shutil.rmtree(output,ignore_errors=True)
+        raise
 
 
 def _plots(plt,arrays,config,time_s,diagnostic,output):

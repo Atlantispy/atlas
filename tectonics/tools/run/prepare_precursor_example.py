@@ -60,7 +60,7 @@ def build_example(*,budget=None,cancel=None):
 
 
 def main(argv=None):
-    from atlas_tectonics import PreparedPrecursor, InitialSamplingCell, save_precursor_state,save_initial_samples
+    from atlas_tectonics import PreparedPrecursor, InitialSamplingCell, save_initial_samples
     from atlas_shared.execution.budgets import WorkBudget
     from atlas_tectonics.codecs.storage import ArrayStore,StoreLimits
     parser=argparse.ArgumentParser(description=__doc__)

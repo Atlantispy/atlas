@@ -22,8 +22,11 @@ import json
 from pathlib import Path
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import read_tectonics as bridge  # noqa: E402  the W12 bridge's path, JSON and error handling
+if __package__:
+    from . import read_tectonics as bridge  # noqa: E402  the W12 bridge's path, JSON and error handling
+else:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import read_tectonics as bridge  # noqa: E402  the W12 bridge's path, JSON and error handling
 
 SCHEMA = 'atlas.interval-result-summary.v1'
 MAX_SUMMARY = 64 << 10

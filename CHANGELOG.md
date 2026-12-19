@@ -3,6 +3,40 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev410 - 2026-12-19
+
+### Tool reliability: a run lock that is always released, flushed queue files
+
+- The R4.4 convection runner releases its `RUNNING.lock` and restores
+  the signal handlers when set-up fails after the lock is taken (for
+  example a refused budget). Such a failure is now recorded as
+  `FAILED_BEFORE_ACCEPTED_SAVE` in an invocation file and returns 1,
+  where it raised and left a lock that blocked every later run. A lock
+  held by another process is still never touched.
+- When a run is cancelled or fails, the runner records the message as
+  `first_error` before it saves, so a save that then fails does not
+  replace it. This preserves the message only: it is present (often
+  empty) on a clean cancel too, and `FAILED_BEFORE_ACCEPTED_SAVE` by
+  itself does not show that no checkpoint exists.
+- The run queue writes its queue and peak files through one helper that
+  flushes and syncs a temporary file of its own before replacing the
+  target. Stale-lock reclaim in the queue mutex and retries on a
+  refused replace are not changed here and remain open.
+- The convection visual export removes the output folder it created
+  when the export fails part-way (best effort; not an atomic publish).
+  The precursor example still leaves its store behind on failure; that
+  remains open.
+- `interval_result` imported as a package module uses the package's
+  `read_tectonics`, where it loaded a second copy under a bare name.
+  Running it as a script is unchanged.
+- `verify.py` keeps one list of options and one test-flattening helper,
+  and drops a dependency check that could not be reached. Selections
+  and results are unchanged. Slow-test lookup for nested test packages
+  is not changed and remains open.
+- No change under `tectonics/src`. The version change alone alters the
+  package identity that saved jobs record, so a job saved under an
+  earlier version can refuse to resume, as with every release.
+
 ## 0.1.0.dev409 - 2026-12-19
 
 ### Repeated work and dead statements removed; six leases use the shared helper
