@@ -3,6 +3,32 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev419 - 2026-12-19
+
+### Tests: two changes intended to fix intermittent Quick Tests failures
+
+- `test_heat_low_beside.py` counted leftover worker processes by
+  listing the test's children and then reading each one's command
+  line. A child that exited between the two steps raised an error. A
+  child that has gone is now skipped. One that is still running but
+  cannot be read still raises.
+- `test_heat_worker_inner_loop.py` compares the reserved-bits peak of
+  a fast and a slow basis. The basis reserves by the allocated size of
+  each exact rational it is handed, and a rational can reuse a larger
+  freed allocation, so equal values could reserve different amounts.
+  The two bases now start from the same peak, and the multiply
+  comparison hands both the same factor object.
+- The second failure was not reproduced locally: 270 runs of the
+  unchanged tests with freed wide rationals of varied number and size,
+  and 144 with them freed just before the multiply comparison, all
+  passed. This change is therefore intended to fix it, not shown to.
+  The reservation rule itself is package source and is unchanged.
+- No package source, shared package or tool changes, and no new tests.
+  The version is part of the execution identity, which therefore
+  differs from 0.1.0.dev418; a new-world job saved by an earlier
+  version can refuse to resume. Nothing is claimed for saved motions,
+  managed tectonics jobs or the W12 cache.
+
 ## 0.1.0.dev418 - 2026-12-19
 
 ### Tests: the sheared heat grid, the compact heat fixture and the small new-world plans and worlds become shared fixtures

@@ -36,6 +36,14 @@ def _mpfr_key(value):
     return mpfr_key(value, include_rc=True)
 
 
+def _sync_peak_bits(a, b):
+    # Basis.q reserves by allocated size, so two bases built from separate equal values can start apart.
+    if a.arena.peak_bits != b.arena.peak_bits:
+        floor = max(a.arena.peak_bits, b.arena.peak_bits)
+        a.arena.reserve(floor)
+        b.arena.reserve(floor)
+
+
 class RationalDecimalKernelTests(unittest.TestCase):
     def test_small_bits_shared_and_dec_parity_across_thresholds(self):
         self.assertEqual(RDK.SMALL_BITS, 1800)
@@ -170,6 +178,7 @@ class ExactGrowthAndBasisFastPathTests(unittest.TestCase):
         b_fast, b_slow = WorkBudget(1 << 36), WorkBudget(1 << 36)
         with SBR.basis(centre, samples, budget=b_fast) as o1, SBR.basis(centre, samples, budget=b_slow) as o2:
             bf, bs = o1.value, o2.value
+            _sync_peak_bits(bf, bs)
             for pt in (samples[0], (G.mpq(1, 7), G.mpq(-2, 9), G.mpq(4, 11)), (Q(1, 900), Q(2), Q(-3)),
                        (G.mpq(1, (1 << 900) + 1), G.mpq(1, 3), G.mpq(1, 5))):
                 got = bf.point(pt)
@@ -187,8 +196,9 @@ class ExactGrowthAndBasisFastPathTests(unittest.TestCase):
                 self.assertEqual(got_f, FK.integrated_flux_basis(samples[2], normal, moment, bf.origin, bf.scale, cond))
                 self.assertEqual(bf.arena.operations, bs.arena.operations)
 
-            got_m = bf.multiply(got_f, G.mpq(-3, 8))
-            want_m = [bs.op('multiply', bs.q(G.mpq(-3, 8)), v) for v in want_f]
+            factor = G.mpq(-3, 8)
+            got_m = bf.multiply(got_f, factor)
+            want_m = [bs.op('multiply', bs.q(factor), v) for v in want_f]
             bs._vector()
             self.assertEqual(got_m, want_m)
             self.assertEqual(bf.arena.operations, bs.arena.operations)
@@ -242,6 +252,7 @@ class ExactGrowthAndBasisFastPathTests(unittest.TestCase):
         b_fast, b_slow = WorkBudget(1 << 32), WorkBudget(1 << 32)
         with SBR.basis(centre, samples, budget=b_fast) as o1, SBR.basis(centre, samples, budget=b_slow) as o2:
             bf, bs = o1.value, o2.value
+            _sync_peak_bits(bf, bs)
             pt = (recycled, G.mpq(1, 3), G.mpq(1, 5))
             got = bf.point(pt)
             want = bs._point_slow(pt)

@@ -27,8 +27,19 @@ OLD, DT = [50.]+[37.5]*7, 2.**-12
 
 
 def _children():
-    return [child.pid for child in psutil.Process().children(recursive=True)
-            if 'low-worker' in ' '.join(child.cmdline())]
+    pids = []
+    for child in psutil.Process().children(recursive=True):
+        try:
+            cmdline = child.cmdline()
+        except psutil.NoSuchProcess:        # it exited after the listing: nothing is left over
+            continue
+        except psutil.AccessDenied:
+            if not child.is_running():
+                continue
+            raise
+        if 'low-worker' in ' '.join(cmdline):
+            pids.append(child.pid)
+    return pids
 
 
 def _folders():
