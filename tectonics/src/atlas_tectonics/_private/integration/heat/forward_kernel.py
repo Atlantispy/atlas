@@ -264,38 +264,55 @@ def _direct(geometry, old, capacity, dt, source, boundary, k, target, budget, ch
     from . import hho_k2_solver as high, hho_k2_finish as inward
 
     keep = work.stack.enter_context
-    stage('heat-hho-assemble')
-    with high.assemble(geometry, k, budget=budget, cancel=check) as assembly:
-        kinds = {fid: kind for fid, (kind, _) in boundary.items()}
-        values = {fid: val for fid, (_, val) in boundary.items()}
-        stage('heat-hho-prepare')
-        with high.prepare(assembly, capacity, dt, kinds, cancel=check, coarse_policy=coarse_policy) as operator:
-            stage('heat-hho-solve')
-            with high.solve(operator, old, source, values, cancel=check) as solved:
-                # Only first-owner transfers survive the operator and its factor.
-                keep(budget.reserve(solved.F.nbytes + 256, category='heat-high-transfers'))
-                transfers = solved.F.copy()
-                iterations = solved.k_used
-                solver = dict(solved.direct_coarse_solver)
-                fill = solved.actual_lu_nnz
-                krylov_basis = dict(solved.krylov_basis)
+    # LOW reads nothing the high operator produces: where the call can use a worker, one child computes it
+    # while this process assembles, and is ended before the prepare and solve stages.
+    with FUNCTIONS.PARALLEL.low_beside(geometry, k, boundary, old, capacity, dt, source, target, budget,
+                                       check) as beside:
+        stage('heat-hho-assemble')
+        with high.assemble(geometry, k, budget=budget, cancel=beside.check(check)) as assembly:
+            beside.join(check)
+            kinds = {fid: kind for fid, (kind, _) in boundary.items()}
+            values = {fid: val for fid, (_, val) in boundary.items()}
+            stage('heat-hho-prepare')
+            with high.prepare(assembly, capacity, dt, kinds, cancel=check, coarse_policy=coarse_policy) as operator:
+                stage('heat-hho-solve')
+                with high.solve(operator, old, source, values, cancel=check) as solved:
+                    # Only first-owner transfers survive the operator and its factor.
+                    keep(budget.reserve(solved.F.nbytes + 256, category='heat-high-transfers'))
+                    transfers = solved.F.copy()
+                    iterations = solved.k_used
+                    solver = dict(solved.direct_coarse_solver)
+                    fill = solved.actual_lu_nnz
+                    krylov_basis = dict(solved.krylov_basis)
 
-    stage('prepare-issued-metric-low')
-    prepared = keep(GEOMETRY.prepare_low(geometry, k, boundary, budget=budget, cancel=check)).value
-    stage('heat-low-predictor')
-    low = keep(LOW.solve(prepared, old, capacity, dt, source, target=target,
-                         budget=budget, cancel=check)).value
+        # Beside, these two stages are the reading of the child's result.
+        stage('prepare-issued-metric-low')
+        low = beside.take(budget, keep, check)
+        if low is None:
+            prepared = keep(GEOMETRY.prepare_low(geometry, k, boundary, budget=budget, cancel=check)).value
+            stage('heat-low-predictor')
+            low = keep(LOW.solve(prepared, old, capacity, dt, source, target=target,
+                                 budget=budget, cancel=check)).value
+            walls, weights, face_ids = (prepared['boundary'], [r['conductance'] for r in prepared['rows']],
+                                        prepared['face_ids'])
+            temperature = low['temperature']
+        else:
+            stage('heat-low-predictor')
+            for at, count in enumerate(low['report'][0].values()):
+                LOW._solves[at] += count
+            walls, weights, face_ids = dict(low['boundary']), low['conductances'], list(geometry._face_ids)
+            temperature, = low['temperature']
     stage('finish-conservative-ledger')
-    issue, info = inward.finish(old, capacity, dt, source, prepared['boundary'],
-                                low['energy'], low['faces'], [r['conductance'] for r in prepared['rows']],
-                                low['temperature'], transfers, prepared['face_ids'],
+    issue, info = inward.finish(old, capacity, dt, source, walls,
+                                low['energy'], low['faces'], weights,
+                                temperature, transfers, face_ids,
                                 low_residual=low['residual_exact'], target=target, budget=budget,
                                 cancel=check, _sealed_output=sealed_output)
     result = keep(issue).value
     info.update(route='direct_hho_k2', workers=1, k_used=iterations, direct_coarse_solver=solver,
-                actual_lu_nnz=fill, krylov_basis=krylov_basis)
+                actual_lu_nnz=fill, krylov_basis=krylov_basis, low_beside=beside.record)
     if counts is not None:
-        counts.update(route=info['route'], workers=info['workers'], actual_lu_nnz=fill)
+        counts.update(route=info['route'], workers=info['workers'], actual_lu_nnz=fill, low_beside=beside.record)
     return SPARSE.P.OwnedSolve((result, info), work)
 
 

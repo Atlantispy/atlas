@@ -145,7 +145,7 @@ What this does NOT guarantee:
 No arithmetic, order of rows, support, precision or reservation formula of the
 kernel is changed or repeated here, and no physical value is read.
 """
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from copy import deepcopy
 from hashlib import sha256
 import json
@@ -871,7 +871,7 @@ class _Pool:
             rows.append(fresh)
             worker.ready, worker.index, worker.sharding, worker.began, worker.watched, worker.still = False, None, False, perf_counter(), None, 0
 
-    def start(self, count):
+    def start(self, count, role='worker'):
         """Charge ``count`` workers, then start them. Returns why one could not be started, or None."""
         self.meter.expect_workers(count)
         self.allowances = count
@@ -889,7 +889,7 @@ class _Pool:
             cache = f'pycache_prefix={sys.pycache_prefix}'
             if cache not in options:
                 options.extend(('-X', cache))
-        command = [sys.executable, *options, str(Path(__file__).resolve()), 'worker']
+        command = [sys.executable, *options, str(Path(__file__).resolve()), role]
         for slot in range(count):
             worker = _Worker(slot)
             self.workers.append(worker)        # known to stop() before anything of it exists
@@ -900,8 +900,9 @@ class _Pool:
                 return 'a worker could not be started: %s' % error
         return None
 
-    def admit(self, worker, facts):
-        """A worker says it is ready. Returns why it cannot be used, or None once the meter reads it."""
+    def admit(self, worker, facts, settings=None):
+        """A worker says it is ready. Returns why it cannot be used, or None once the meter reads it. ``settings``
+        are those sent to a worker that was given the caller's own Decimal context, not the shared one."""
         if worker.admitted:
             # H4: a kept worker, ready for another call. Its process, native handle, start allowance and meter
             # entry are those of its first admission; what it has loaded and how it is set are checked again.
@@ -928,9 +929,7 @@ class _Pool:
         except self.psutil.Error:
             # It has ended since it spoke, or was never there: a worker problem, not a failure of the call.
             return 'a worker ended before it could be read'
-        import decimal
-        expected_context = decimal.Context(prec=decimal.getcontext().prec, rounding=decimal.ROUND_HALF_EVEN)
-        if facts.get('settings') != _settings(expected_context):
+        if facts.get('settings') != (_settings(_shared_context()) if settings is None else settings):
             return 'a worker is not set as this process is'
         if max(info.private, info.rss) > METER.CHILD_START-START_SLACK:
             return 'a worker was ready above its starting allowance'
@@ -960,18 +959,22 @@ class _Pool:
         for worker in self.workers:
             if not worker.ready or (worker.index is None and not worker.sharding):
                 continue
-            try:
-                times = worker.real.cpu_times()
-            except self.psutil.Error:
-                continue                           # it has ended: its reader says so
-            now = worker.index, worker.sharding, times.user+times.system
-            if now != worker.watched:
-                worker.watched, worker.still = now, 0
-                continue
-            worker.still += 1
-            if worker.still >= STALL_LOOKS:
+            if self.still(worker, (worker.index, worker.sharding)):
                 return worker
         return None
+
+    def still(self, worker, work):
+        """Whether a ready worker has used no processor time over STALL_LOOKS looks in a row at the same ``work``."""
+        try:
+            times = worker.real.cpu_times()
+        except self.psutil.Error:
+            return False                           # it has ended: its reader says so
+        now = *work, times.user+times.system
+        if now != worker.watched:
+            worker.watched, worker.still = now, 0
+            return False
+        worker.still += 1
+        return worker.still >= STALL_LOOKS
 
     def stop(self, wait, *, quiet):
         """End every worker, wait for it and give its charge back through the meter.
@@ -2459,7 +2462,337 @@ def _worker():
         _clear_held(held_moments)
 
 
+# ------------------------------------------------ LOW beside the direct high assembly
+# The direct heat route's LOW predictor reads nothing the high operator produces, so one child process computes it
+# while the caller assembles that operator. The start, ready, go, stop and meter steps are _Pool's, with one worker;
+# only what is sent and returned is LOW's. The child is ended before the caller prepares and solves, so it never
+# stands beside their memory peak.
+# Provisional: below both a child's start (1.3 s here) is taken to cost more than LOW saves. No crossover is measured.
+LOW_MIN_CELLS, LOW_MIN_FACES = 2048, 8192
+LOW_LOOK_SECONDS = .02                      # how often the assembling caller looks for the child's messages
+LOW_CHILD_BYTES = 160 << 20                 # a ready child's interpreter and libraries, in the admission estimate
+LOW_ITEM_BYTES = 16384                      # and what LOW holds a cell or face, in the same estimate
+LOW_CALLER_BYTES = 256 << 20                # the assembling caller's own growth beside its tables, in that estimate
+LOW_FRAME_ITEMS, LOW_FRAME_BYTES = 8192, 4 << 20    # most rows in one frame of the two files, and most bytes
+LOW_FILE_ERRORS = (OSError, EOFError, pickle.PickleError, struct.error)     # a file that cannot be written or read
+
+
+class _LowFile(Exception):
+    """One of the two files could not be made, written, read or decoded: a worker problem, never the caller's own."""
+
+
+def _filed(call, *inputs, **options):
+    """One file or codec step. Only these are worker problems: the caller's check, budget and meter run outside."""
+    try:
+        return call(*inputs, **options)
+    except LOW_FILE_ERRORS as error:
+        raise _LowFile('%s: %s' % (type(error).__name__, error)) from error
+
+
+def _put_rows(stream, name, rows, check):
+    """Write ``rows`` under ``name`` in frames of at most LOW_FRAME_ITEMS rows and, unless one row alone is larger,
+    LOW_FRAME_BYTES bytes, each behind its length. The caller's check runs between frames."""
+    first, step = 0, LOW_FRAME_ITEMS
+    while first < len(rows):
+        check()
+        step = min(step, len(rows)-first)
+        data = _filed(_dump, (name, rows[first:first+step]))
+        if len(data) > LOW_FRAME_BYTES and step > 1:
+            step = max(1, step//2)
+            continue
+        _filed(stream.write, struct.pack('>Q', len(data)))
+        _filed(stream.write, data)
+        first += step
+
+
+def _rows(path, check, budget=None):
+    """Read a file of such frames into {name: rows}. Each frame's bytes are held on a metered budget from its
+    length, before it is read."""
+    values = {}
+    with _filed(open, path, 'rb') as stream:
+        while True:
+            check()
+            size = _filed(stream.read, 8)
+            if not size:
+                return values
+            size = _filed(struct.unpack, '>Q', size)[0]
+            # A child has no meter, and as a script not the module either.
+            with METER.burst(budget, RESULT_SCALE*size) if budget is not None else nullcontext():
+                name, part = _filed(lambda: pickle.loads(stream.read(size)))
+            values.setdefault(name, []).extend(part)
+            part = None
+
+
+def _low_failure(error):
+    """How a child names what stopped it: its memory and a cancellation end the caller's call, anything else does not."""
+    from concurrent.futures import CancelledError
+    from atlas_shared.execution.budgets import MemoryLimitError
+    return ('memory' if isinstance(error, (MemoryError, MemoryLimitError)) else
+            'cancelled' if isinstance(error, CancelledError) else 'error')
+
+
+class _LowBeside:
+    """One child that computes LOW while the caller assembles. ``record`` says what happened, for the call's record."""
+    def __init__(self):
+        self.record = dict(mode='inline', admitted=False, consumed=False, reason=None, child_ready_seconds=None,
+                           child_seconds=None, parent_wait_seconds=0., pending_at_join=False)
+        self.pool = self.worker = self.folder = None
+        self.done, self.looked = False, 0.
+
+    def start(self, geometry, k, boundary, old, capacity, dt, source, target, budget, check):
+        """Start the child if the call can use one. Returns why not, or None."""
+        import decimal
+        import tempfile
+        from atlas_shared.execution.temp_arrays import effective_threshold
+        from atlas_shared.machine import resources_gate, resources_monitor
+        meter = METER.active(budget, METER_POLICY)
+        if meter is None or meter.categories is not None or meter.failed:
+            return 'not a metered forward call'
+        cells, face_ids, incidence = geometry._cells, geometry._face_ids, geometry._incidence
+        if len(cells) < LOW_MIN_CELLS and len(face_ids) < LOW_MIN_FACES:
+            return 'small mesh'
+        if _observer_bound():
+            return 'an assembly observer is bound'      # its native admission is the reconstruction workers' own
+        if starting() < 2 or (os.cpu_count() or 1) < 2:
+            return 'one worker or one core'
+
+        def room(caller):
+            # The child beside the assembling caller: both on the ledger, and both under the machine's memory guard.
+            if budget.available_bytes < caller+child+LEDGER_HEADROOM:
+                return 'no room on the ledger'
+            if not resources_gate.under_guard(1, child, resources_monitor.free_memory()-caller):
+                return 'no free memory'
+
+        child = max(METER.CHILD_START, LOW_CHILD_BYTES+LOW_ITEM_BYTES*(len(cells)+len(face_ids)))+METER.CHILD_MARGIN
+        problem = room(LOW_CALLER_BYTES)            # the least the caller can need, before the mesh is read
+        if problem is not None:
+            return problem
+        picked, width, linked, blocks = [], 0, 0, 0
+        for cell in cells:
+            check()
+            # All LOW reads of a cell: its faces, their normals and its distances to them.
+            picked.append((cell[2], cell[5], cell[6]))
+            side = 10+6*len(cell[2])                # the caller's block of this cell, as its assembly sizes it
+            width, linked, blocks = max(width, side), linked+len(cell[2]), blocks+side*side
+        # The caller's assembly: its block store while in memory, one cell's workspace and its tables.
+        problem = room(min(8*blocks, effective_threshold(budget))+384*width**2+256*len(cells)+12320*len(face_ids)
+                       +8*linked+LOW_CALLER_BYTES)
+        if problem is not None:
+            return problem
+        self.settings = _settings()
+        try:
+            self.folder = _filed(tempfile.TemporaryDirectory, prefix='atlas-heat-low-')
+            inputs, self.result = (os.path.join(self.folder.name, name) for name in ('inputs', 'result'))
+            with _filed(open, inputs, 'wb') as stream:
+                # The step's own vectors go whole, as the objects they are: one number a cell.
+                _put_rows(stream, 'head', [dict(k=k, old=old, capacity=capacity, dt=dt, source=source, target=target,
+                                                geometry_id=geometry.geometry_id)], check)
+                for name, rows in (('boundary', list(boundary.items())), ('face_ids', face_ids),
+                                   ('incidence', incidence), ('cells', picked)):
+                    _put_rows(stream, name, rows, check)
+                _filed(stream.close)
+        except _LowFile as error:
+            return self._fail('its inputs could not be written: %s' % error)
+        picked = None
+        self.pool = _Pool(meter)
+        problem = self.pool.start(1, 'low-worker')
+        self.worker = self.pool.workers[0] if self.pool.workers else None
+        if problem is not None:
+            return self._fail(problem)
+        self.worker.outbox.put(_pack(('hello', dict(clone=_clone(), shared=_shared_root(), caller=os.getpid(),
+            context=decimal.getcontext().copy(), settings=self.settings, ledger=WORKER_LEDGER, inputs=inputs,
+            result=self.result))))
+        self.record['mode'] = 'beside_process'
+        return None
+
+    def _stop(self, wait=0.):
+        pool, self.pool = self.pool, None
+        if pool is not None:
+            pool.stop(wait, quiet=False)
+
+    def _fail(self, reason):
+        """A worker problem: end the child and give its charge back; then the caller computes LOW, or strict raises.
+        Returns the recorded reason."""
+        self._stop()
+        tail = self.worker.row.get('stderr_tail') if self.worker is not None else None
+        reason = 'worker failed: %s%s' % (reason, '' if not tail else ' | '+tail[-400:])
+        self.done = False
+        self.record.update(mode='inline', reason=reason)
+        if strict():
+            raise RuntimeError('heat low-beside worker required (strict): '+reason)
+        return reason
+
+    def _look(self, wait):
+        """Take one message of the child, waiting at most ``wait`` seconds for it."""
+        late = not self.worker.ready and perf_counter()-self.worker.began > START_SECONDS
+        try:
+            _, data = self.pool.results.get(timeout=wait) if wait else self.pool.results.get_nowait()
+        except queue.Empty:
+            data = False
+        if late:
+            self._fail('it was not ready in time')       # whether or not it has said so since
+        elif data is None:
+            if not self.done:
+                self._fail('it ended before it had finished')
+        elif data:
+            try:
+                head = _unpack(data)[0]
+                kind = head[0]
+            except Exception:
+                return self._fail('it sent an unreadable message')
+            if kind == 'ready':
+                problem = self.pool.admit(self.worker, head[1], self.settings)
+                if problem is not None:
+                    return self._fail(problem)
+                self.record.update(admitted=True, child_ready_seconds=self.worker.row['ready_seconds'])
+                self.worker.outbox.put(_pack(('go',)))       # only now does it open its inputs
+            elif kind == 'done':
+                self.done, self.record['child_seconds'] = True, head[1]
+            elif kind in ('memory', 'cancelled'):
+                # The child's own memory or cancellation refusal ends the call, as the caller's would.
+                from concurrent.futures import CancelledError
+                from atlas_shared.execution.budgets import MemoryLimitError
+                self._stop()
+                raise (MemoryLimitError if kind == 'memory' else CancelledError)('heat low-beside child: %s' % head[1])
+            else:
+                self._fail(str(head[1]) if len(head) > 1 else kind)
+
+    def check(self, check):
+        """The caller's check for its assembly, which also looks at the child; the check itself when there is none."""
+        if self.pool is None:
+            return check
+
+        def both():
+            now = perf_counter()
+            if self.pool is not None and not self.done and now-self.looked >= LOW_LOOK_SECONDS:
+                self.looked = now
+                self._look(0.)
+            return check()
+        return both
+
+    def join(self, check):
+        """Wait for the child and end it, before the caller's own largest stages. The caller's checks go on."""
+        began = looked = perf_counter()
+        self.record['pending_at_join'] = self.pool is not None and not self.done    # its 'done' had not been taken
+        while self.pool is not None and not self.done:
+            check()
+            self._look(POLL)
+            now = perf_counter()
+            if self.pool is not None and self.worker.ready and now-looked >= STALL_LOOK_SECONDS:
+                looked = now
+                if self.pool.still(self.worker, ()):
+                    self._fail('it stopped using processor time')
+        if self.pool is not None:
+            self._stop(GRACE_SECONDS)
+            if self.worker.process.returncode:
+                self._fail('it left with exit code %d' % self.worker.process.returncode)
+        self.record['parent_wait_seconds'] = round(perf_counter()-began, 3)
+
+    def take(self, budget, keep, check):
+        """What the child computed, as {name: rows}, or None when the caller must compute LOW itself."""
+        if not self.done:
+            return None
+        try:
+            with ExitStack() as held:
+                held.enter_context(budget.reserve(RESULT_BYTES+RESULT_SCALE*_filed(os.path.getsize, self.result),
+                                                  category='heat-low-beside-result'))
+                values = _rows(self.result, check, budget)
+                keep(held.pop_all())
+        except _LowFile as error:
+            self._fail('its result could not be read: %s' % error)
+            return None
+        values.setdefault('boundary', [])            # a mesh with no exposed face writes no boundary frame
+        self.record['consumed'] = True
+        return values
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, kind, error, trace):
+        try:
+            if self.pool is not None:
+                pool, self.pool = self.pool, None
+                pool.stop(0., quiet=kind is not None)
+        finally:
+            if self.folder is not None:
+                self.folder.cleanup()
+        return False
+
+
+def low_beside(*inputs):
+    """LOW for the direct heat route beside its high assembly: see _LowBeside. Always returns one; it may be idle."""
+    side = _LowBeside()
+    try:
+        side.record['reason'] = side.start(*inputs)
+    except BaseException:
+        side.__exit__(*sys.exc_info())       # the inputs folder, and a child if one was started
+        raise
+    return side
+
+
+def _low_worker():
+    import traceback
+    stdin, stdout = sys.stdin.buffer, sys.stdout.buffer
+    sys.stdout = sys.stderr                      # nothing but messages may reach the pipe
+
+    def send(*head):
+        stdout.write(_pack(head))
+        stdout.flush()
+
+    try:
+        hello = _unpack(_receive(stdin))[0][1]
+    except EOFError:
+        return 0
+    try:
+        import psutil
+        own = psutil.Process()
+        threading.Thread(target=_watch, args=(psutil, psutil.Process(hello['caller'])), daemon=True).start()
+        for path in (hello['shared'], hello['clone']):
+            while path in sys.path:
+                sys.path.remove(path)
+            sys.path.insert(0, path)
+        from types import SimpleNamespace
+        from atlas_shared.execution.budgets import WorkBudget
+        from atlas_tectonics._private.integration.heat import low_geometry_kernel, low_solver_kernel
+        _set(hello['context'], hello['settings'])
+        info = own.memory_info()
+        send('ready', dict(pid=os.getpid(), settings=_settings(), private=info.private, working_set=info.rss))
+        if _unpack(_receive(stdin))[0][0] != 'go':
+            return 0
+        began = perf_counter()
+        given = _rows(hello['inputs'], lambda: None)
+        head, = given.pop('head')
+        geometry = SimpleNamespace(_face_ids=given.pop('face_ids'), _incidence=given.pop('incidence'),
+                                   geometry_id=head['geometry_id'], _cells=[
+                                       (None, None, faces, None, None, normals, distances)
+                                       for faces, normals, distances in given.pop('cells')])
+        prepared = low_geometry_kernel.prepare_geometry(geometry, head['k'], dict(given.pop('boundary', ())))
+        geometry = None
+        with low_solver_kernel.solve(prepared, head['old'], head['capacity'], head['dt'], head['source'],
+                                     target=head['target'], budget=WorkBudget(hello['ledger'])) as solved:
+            low = solved.value
+            with open(hello['result']+'.part', 'wb') as stream:
+                # All the caller's finish reads of LOW, and LOW's own count of its solves. The temperature goes whole:
+                # one binary64 a cell.
+                for name, rows in (('boundary', list(prepared['boundary'].items())),
+                                   ('residual_exact', low['residual_exact']), ('temperature', [low['temperature']]),
+                                   ('report', [low_solver_kernel.report()]),
+                                   ('conductances', [row['conductance'] for row in prepared['rows']]),
+                                   ('energy', low['energy']), ('faces', low['faces'])):
+                    _put_rows(stream, name, rows, lambda: None)
+        os.replace(hello['result']+'.part', hello['result'])
+        send('done', round(perf_counter()-began, 3))
+        return 0
+    except EOFError:
+        return 0
+    except BaseException as error:
+        send(_low_failure(error), '%s: %s' % (type(error).__name__, error), traceback.format_exc()[-6000:])
+        return 1
+
+
 if __name__ == '__main__':
+    if sys.argv[1:] == ['low-worker']:
+        raise SystemExit(_low_worker())
     if sys.argv[1:] != ['worker']:
         raise SystemExit('This file is a module; it runs as a script only as a worker of its own caller')
     raise SystemExit(_worker())

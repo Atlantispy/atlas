@@ -3,6 +3,54 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev405 - 2026-12-19
+
+### Heat: the low-order predictor beside the high-order assembly
+
+- The direct heat step's low-order predictor reads nothing the
+  high-order operator produces. One child process now computes it while
+  the caller assembles that operator, and is ended before the caller
+  prepares and solves. It applies to a metered call with more than one
+  heat worker set, on a mesh of at least 2,048 cells or 8,192 faces,
+  when the ledger and free memory hold the child beside the assembly and
+  no assembly observer is bound. Otherwise the caller computes the
+  predictor as before and the step records why; that is not an error,
+  strict heat workers or not. The two size cutoffs are provisional: no
+  crossover is measured.
+- Results are equal. On an indexed cube mesh of 9,261 cells and 29,106
+  faces, two runs each way gave the same result digest, and the step
+  took 37.72 and 37.14 s beside against 40.23 and 40.43 s before (7.19%
+  less in total). These figures and the peaks below were measured on
+  the first build of the file transfer, before its frames, check
+  cadence and memory estimate were revised; they are not re-measured.
+  The predictor (6.9 s) left the caller's path, but the assembly took
+  16.0 to 16.4 s beside the child against 11.8 to 11.9 s alone. The cause of
+  that 4.4 s is not established: contention between the two processes,
+  the caller's looks at the child and the meter's extra process
+  readings all remain possible. The largest sampled figure for caller
+  and child together rose from 945 MB to 1,015 MB and the largest
+  reserved figure from 1,214 MB to 1,471 MB. A child costs 1.3 s to start, which is why
+  smaller meshes are left alone; at 4,096 cells and 13,056 faces the
+  step took 16.36 and 16.40 s beside against 16.75 and 17.13 s before.
+- Nothing is measured on an Interval 2 mesh. Its cells have about 46
+  faces each and larger rationals than the cube's six; the saving there
+  and the child's memory rise are unknown. The child's rise between two
+  meter readings was 59 MB on the cube against the 128 MiB allowed, and
+  a rise above that ends the call.
+- A worker problem (the child does not start, is not set as the caller
+  is, stops using processor time, leaves with an error, or one of the
+  two files cannot be written or read) is recorded and the caller
+  computes the predictor itself, without repeating the high-order
+  work; with `ATLAS_HEAT_WORKERS_STRICT=1` it is an error. A
+  cancellation, a memory refusal in the caller or in the child, or a
+  child that cannot be confirmed ended always ends the call.
+- The step still records `workers` 1. A new `low_beside` record on the
+  step's diagnostics and on the guard's `f13_paths` row says whether a
+  child was admitted and used, why not, and its start, run and wait
+  times. When the child is used, the `prepare-issued-metric-low` and
+  `heat-low-predictor` stage rows time the reading of its result, not
+  the computation.
+
 ## 0.1.0.dev404 - 2026-12-19
 
 ### Development tools and tests

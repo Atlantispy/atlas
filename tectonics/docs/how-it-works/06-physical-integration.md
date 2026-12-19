@@ -1892,8 +1892,23 @@ The [forward kernel](../../src/atlas_tectonics/_private/integration/heat/forward
 first looks for a complete issue, then a predictor pair, then a low-order
 predictor in the selected restart folder. These saves retain their original
 method. Nonzero prescribed outward power also uses the earlier reconstruction
-below. Fresh insulated and prescribed-temperature steps use one process and
-keep the issued cell and face order.
+below. Fresh insulated and prescribed-temperature steps keep the issued cell
+and face order.
+
+The low-order predictor reads nothing the high-order operator produces. On a
+mesh of at least 2,048 cells or 8,192 faces (provisional cutoffs, not a
+measured crossover), when the call is metered, more
+than one heat worker is set and memory allows, one child process computes
+the predictor while the caller assembles the high-order operator. The child
+receives the cell faces, normals, distances and the step inputs in a file,
+returns the predictor in another, and is ended before the caller prepares
+and solves. The values are the ones the caller would have computed. A call
+that is not eligible computes the predictor itself and records why, also
+with strict heat workers set. If a started child fails, the caller computes
+the predictor itself and records why; with strict heat workers set, that is
+an error instead. A cancellation or a memory refusal, the caller's or the
+child's, ends the call. The step still records an effective
+width of one, with a separate `low_beside` record of what the child did.
 
 1. The [degree-two hybrid high-order method](../../src/atlas_tectonics/_private/integration/heat/hho_k2_solver.py)
    builds local cell and face operators. It bounds polygon and cell moments
@@ -2525,7 +2540,8 @@ at every issue, and older views without a proof slot hash every time.
 ### Choose heat reconstruction workers and prepare exact geometry proofs
 
 The configured launch width describes the reconstruction pool. A direct heat
-step records an effective width of one and makes no pool calls. The chain
+step records an effective width of one and makes no pool calls; its one
+low-order child is not a pool call. The chain
 distinguishes that record from a restored pair or complete issue. A live
 legacy reconstruction still requires the strict worker evidence below.
 
