@@ -40,11 +40,11 @@ def campaign(julia, project, depot):
         p, t = 8e8, 1673.15
         solid = provider.equilibrate(mass, p, 1073.15)
         hot = provider.equilibrate(mass, p, t)
-        assert all(s.key != 'liq' for s in solid.phases)
+        if not all(s.key != 'liq' for s in solid.phases): raise AssertionError()
         liquid = next(s for s in hot.phases if s.key == 'liq')
-        assert 0 < math.fsum(liquid.component_mass_kg) < math.fsum(mass)
+        if not (0 < math.fsum(liquid.component_mass_kg) < math.fsum(mass)): raise AssertionError()
         scaled = provider.equilibrate(tuple(4*x for x in mass), p, t)
-        assert scaled.enthalpy_j == 4*hot.enthalpy_j
+        if not (scaled.enthalpy_j == 4*hot.enthalpy_j): raise AssertionError()
         # Halving the stencil is a numerical discrepancy check, not a formal
         # convergence order or proof of an unsampled smooth branch.
         fine_provider = Provider(backend, replace(Controls(), temperature_step_k=.5,
@@ -54,15 +54,15 @@ def campaign(julia, project, depot):
         def compare_phases(a, b):
             by_name = {s.key: s for s in b.phases}
             rows = []
-            assert set(by_name) == {s.key for s in a.phases}
+            if not (set(by_name) == {s.key for s in a.phases}): raise AssertionError()
             for s in a.phases:
                 other = by_name[s.key]
                 ma, mb = math.fsum(s.component_mass_kg), math.fsum(other.component_mass_kg)
                 sa, sb = s.entropy_j_k/ma, other.entropy_j_k/mb
                 va, vb = s.volume_m3/ma, other.volume_m3/mb
                 ds, dv = abs(sa-sb), abs(va-vb)
-                assert ds <= .1+1e-3*max(abs(sa),abs(sb))
-                assert dv <= 1e-8+1e-3*max(abs(va),abs(vb))
+                if not (ds <= .1+1e-3*max(abs(sa),abs(sb))): raise AssertionError()
+                if not (dv <= 1e-8+1e-3*max(abs(va),abs(vb))): raise AssertionError()
                 rows.append(dict(phase=s.key, entropy_difference_j_kg_k=ds,
                                  volume_difference_m3_kg=dv))
             return rows
@@ -79,9 +79,9 @@ def campaign(julia, project, depot):
         # not a certified error bound and not a law/coefficient fit.
         delta_h = residue.enthalpy_j+parcel.enthalpy_j-hot.enthalpy_j
         allowance_h = t*(hot.entropy_discrepancy_j_k+residue.entropy_discrepancy_j_k)+1.
-        assert abs(delta_h) <= allowance_h
+        if not (abs(delta_h) <= allowance_h): raise AssertionError()
         for a, b, c in zip(left.component_mass_kg, parcel.component_mass_kg, mass):
-            assert abs(a+b-c) <= 1e-15
+            if not (abs(a+b-c) <= 1e-15): raise AssertionError()
         # Recombine the extracted liquid at the same P without inventing a new
         # caloric law. This small bracket stays within the tested thermal branch.
         joined_mass = tuple(a+b for a, b in zip(residue.component_mass_kg, parcel.component_mass_kg))
@@ -94,22 +94,22 @@ def campaign(julia, project, depot):
             phase_keys=phase_keys, support=branch_support)
         joined = provider.receive(residue, parcel, (t-2., t+2.),
                                   branch=receiver_branch, tolerance_j=100.)
-        assert abs(joined.temperature_k-t) < .1
-        assert abs(joined.enthalpy_j-residue.enthalpy_j-parcel.enthalpy_j) < 100.
+        if not (abs(joined.temperature_k-t) < .1): raise AssertionError()
+        if not (abs(joined.enthalpy_j-residue.enthalpy_j-parcel.enthalpy_j) < 100.): raise AssertionError()
         entropy_recovery = provider.flash(mass, p, hot.entropy_j_k, (t-2.,t+2.),
                                           branch=entropy_branch, constraint='entropy_j_k', tolerance=.1)
-        assert abs(entropy_recovery.temperature_k-t) < .01
+        if not (abs(entropy_recovery.temperature_k-t) < .01): raise AssertionError()
         # Deliberate coarse stencil crosses phase appearance: must refuse.
         refused = False
         try:
             Provider(backend, replace(Controls(), temperature_step_k=500.)).equilibrate(mass,p,1500.)
         except ValueError as exc:
             refused = 'phase boundary' in str(exc)
-        assert refused
+        if not refused: raise AssertionError()
         provider.cache.clear()
         fresh = provider.equilibrate(mass,p,t)
         reused = provider.equilibrate(mass,p,t)
-        assert fresh == reused
+        if not (fresh == reused): raise AssertionError()
         result = dict(scientific_acceptance=False,
             status='PASS_BOUNDED_G25_COMMON_GIBBS_CONNECTION_ONLY',
             python=platform.python_version(), system=platform.system(),
@@ -150,7 +150,7 @@ def main():
         stream.flush()
         before = {p: hashlib.sha256((ROOT/p).read_bytes()).hexdigest() for p in paths}
         result = campaign(args.julia,args.project,args.depot)
-        assert before == {p: hashlib.sha256((ROOT/p).read_bytes()).hexdigest() for p in paths}
+        if not (before == {p: hashlib.sha256((ROOT/p).read_bytes()).hexdigest() for p in paths}): raise AssertionError()
         result['source_bindings'] = before
         stream.seek(0)
         json.dump(result,stream,indent=2,allow_nan=False)

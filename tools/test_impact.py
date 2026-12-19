@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Map what each test unit executes and opens, and select the tests a change can affect (conservatively).
 
-WORKING NON-CANON development tool (docs/DEVELOPMENT_TOOLS.md). Standard library only; recording, the environment
+Development tool (docs/DEVELOPMENT_TOOLS.md). Standard library only; recording, the environment
 fingerprint and the compile check use the tested interpreter given by ``--python``. Keep the map outside tracked files.
 
 ``record`` runs every test unit of the recorded suite (``tectonics/tests``: a class, or a whole module where module

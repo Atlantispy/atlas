@@ -473,7 +473,7 @@ benchmark or approval gate, and changes no hold or retained 256-step ceiling.
 
 ### Coupled-model precedents and fidelity choices
 
-**Recorded 20 October 2026; WORKING NON-CANON, planning evidence only.** Real
+**Recorded 20 October 2026; planning evidence only.** Real
 equations do not imply complete physics or an exact numerical solution. Keep
 model assumptions, forcing, resolution, time integration and coupling errors
 separate from implementation defects and lossless engineering optimisations.

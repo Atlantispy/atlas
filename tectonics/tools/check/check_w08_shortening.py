@@ -74,7 +74,7 @@ def run_frames(n, prepared):
                 state = motion.evaluate(t)
                 values.append(signature(state, support.solve(state)))
             peak = budget.peak_reserved_bytes
-        assert budget.reserved_bytes == 0
+        if not (budget.reserved_bytes == 0): raise AssertionError()
     else:
         for t in (.25, .5, 1.):
             with ExitStack() as stack:
@@ -82,7 +82,7 @@ def run_frames(n, prepared):
                 state = motion.evaluate(t)
                 values.append(signature(state, support.solve(state)))
                 peak = max(peak, budget.peak_reserved_bytes)
-            assert budget.reserved_bytes == 0
+            if not (budget.reserved_bytes == 0): raise AssertionError()
     return values, peak
 
 
@@ -105,8 +105,8 @@ def reference_check():
                              rms_error_m=float(np.sqrt(np.mean(error**2)))))
     # Fixed engineering targets before the first run: <1 m absolute error at
     # 256 cells and decreasing RMS over these three meshes. No geological fit.
-    assert rows[-1]['max_abs_error_m'] < 1.
-    assert rows[2]['rms_error_m'] < rows[1]['rms_error_m'] < rows[0]['rms_error_m']
+    if not (rows[-1]['max_abs_error_m'] < 1.): raise AssertionError()
+    if not (rows[2]['rms_error_m'] < rows[1]['rms_error_m'] < rows[0]['rms_error_m']): raise AssertionError()
     return dict(status='PASS', fixed_target_max_error_m=1., coordinates_m=x.tolist(),
                 exact_load_boundaries_m=[0., 98000., 100000.], refinements=rows)
 
@@ -117,7 +117,7 @@ def main():
     args = parser.parse_args()
     if args.output.exists(): raise FileExistsError('new evidence file required')
     before = sources()
-    assert before['docs/W08_REGIMES.md'] == FROZEN_SHA
+    if not (before['docs/W08_REGIMES.md'] == FROZEN_SHA): raise AssertionError()
     started = time.perf_counter()
     with threadpool_limits(limits=1):
         reference = reference_check()
@@ -132,10 +132,10 @@ def main():
                 rows[key].append(time.perf_counter()-start)
                 peaks[key] = max(peaks.get(key, 0), peak)
                 if signatures is None: signatures = outputs
-                assert outputs == signatures, 'timed physical outputs/identities differ'
+                if not (outputs == signatures): raise AssertionError('timed physical outputs/identities differ')
     medians = {key: statistics.median(value) for key, value in rows.items()}
     saved = medians['fresh_each_output']-medians['prepared_three_outputs']
-    assert sources() == before, 'source/case/script changed during measurement'
+    if not (sources() == before): raise AssertionError('source/case/script changed during measurement')
     report = dict(schema='atlas.w08-shortening-check.v1', source_status='WORKING NON-CANON',
         status='PASS', reference=reference, source_sha256=before,
         runtime=dict(python=platform.python_version(), numpy=np.__version__, scipy=scipy.__version__,

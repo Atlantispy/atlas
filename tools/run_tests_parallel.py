@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run a tree's unittest suites in parallel worker processes, with per-test outcomes and durations.
 
-WORKING NON-CANON development tool (docs/DEVELOPMENT_TOOLS.md). Standard library only in the driver; the workers use
+Development tool (docs/DEVELOPMENT_TOOLS.md). Standard library only in the driver; the workers use
 the interpreter given by ``--python`` (the tested environment), so no private path is recorded here.
 
 * Without ``--pattern`` the selection is the tree's full verify.py discovery (its ``FULL_PATTERNS``, read without

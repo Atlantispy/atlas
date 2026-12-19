@@ -3,6 +3,38 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev407 - 2026-12-19
+
+### Tools, desktop build and documents; no package source change
+
+- Nothing under `tectonics/src` or `shared/src` changes, and
+  `tectonics/tools/run/new_world_job.py` is byte-identical. The version
+  number itself is part of the execution identity and of the desktop
+  payload, so those change with this release as with any other.
+- Desktop build: `--output` given with `..` in it could pass the check
+  that the output does not overlap a copied source tree, because the
+  path was compared uncollapsed. `desktop/build.py` now uses the path
+  check and file hash of `desktop/prepare_python.py` instead of its own
+  copies; the path is collapsed before the comparison, and a link or
+  junction at any ancestor is refused whether it is named before or
+  after a `..`. The refusal message for a linked build path is now
+  `Linked input/output is unsupported: NAME`.
+- A freshly downloaded Electron archive is hashed once, not twice.
+- `runq small` rewrites the queue file while it waits only when a
+  ticket's runner was found dead, as `runq status` already did.
+- Opening a bundle parses each staged job prefix once. Inspection still
+  parses every staged output twice. Requesting a result parses only the
+  selected output a third time.
+- The checks in `check_i01_gibbs_provider.py`, `check_w07_workflow.py`
+  and `check_w08_shortening.py` no longer use `assert`, which Python
+  drops under `-O`. No supported command runs them that way.
+- Documents and three tool headers no longer carry the worldbuilding
+  label `WORKING NON-CANON`; frozen method documents and saved formats
+  keep it. Two `.gitattributes` rules for paths with no tracked file
+  are removed. `docs/SHARED_ENGINEERING.md` lists `effort_paths`,
+  `_replay_fsum` and the shared desktop path check, and one link in
+  `docs/DIAGNOSTIC_RESTART.md` now points at its function.
+
 ## 0.1.0.dev406 - 2026-12-19
 
 ### Repeated work removed; one worker-stop routine

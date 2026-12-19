@@ -13,6 +13,5 @@ if (!bytes) {
   bytes = Buffer.from(await response.arrayBuffer());
   if (createHash('sha256').update(bytes).digest('hex') !== digest) throw new Error('Electron archive checksum mismatch.');
   await writeFile(path, bytes, { flag: 'wx' });
-}
-if (createHash('sha256').update(bytes).digest('hex') !== digest) throw new Error('Cached Electron checksum mismatch.');
+} else if (createHash('sha256').update(bytes).digest('hex') !== digest) throw new Error('Cached Electron checksum mismatch.');
 console.log(JSON.stringify({ version, sha256: digest, bytes: bytes.length, file: path }));

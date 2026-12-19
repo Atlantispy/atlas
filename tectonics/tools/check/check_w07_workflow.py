@@ -85,15 +85,15 @@ def thermal_reference(nz, steps):
             heat = output.descriptor()['heat']
             max_velocity = max(float(np.max(np.abs(output.mechanics.array(k))))
                                for k in ('u_m_s', 'w_m_s'))
-            assert error < .01, ('temperature relative RMS', error)
-            assert max_velocity < 1e-10, ('hydrostatic velocity', max_velocity)
-            assert float(output.state.array('reference_mass_kg').sum()) == 4.
-            assert abs(heat['source_energy_j']-4.*duration) < 1e-9
-            assert heat['balance_relative'] <= 1e-9
+            if not (error < .01): raise AssertionError(('temperature relative RMS', error))
+            if not (max_velocity < 1e-10): raise AssertionError(('hydrostatic velocity', max_velocity))
+            if not (float(output.state.array('reference_mass_kg').sum()) == 4.): raise AssertionError()
+            if not (abs(heat['source_energy_j']-4.*duration) < 1e-9): raise AssertionError()
+            if not (heat['balance_relative'] <= 1e-9): raise AssertionError()
             result = dict(grid=[4, nz], accepted_steps=steps, duration_s=duration,
                 relative_rms_error_100k=error, max_velocity_m_s=max_velocity,
                 heat=heat, output_id=output.output_id, statistics=plan.statistics())
-    assert owner.reserved_bytes == 0, owner.statistics()
+    if not (owner.reserved_bytes == 0): raise AssertionError(owner.statistics())
     result['released_budget'] = owner.statistics()
     return result
 
@@ -124,13 +124,14 @@ def recovery_timing():
                             dedup = (None if store is None else
                                      store.metadata(output.checkpoint_id)['payload']['resources'])
                 elapsed = time.perf_counter()-started
-                assert owner.reserved_bytes == 0, owner.statistics()
+                if not (owner.reserved_bytes == 0): raise AssertionError(owner.statistics())
                 if identity is None:
                     identity = signature
-                assert signature == identity, 'requested final state differs between execution modes'
+                if not (signature == identity):
+                    raise AssertionError('requested final state differs between execution modes')
                 expected = (0, 1) if mode == 'restore' else (3, 0)
-                assert (stats['computed_outputs'], stats['restored_outputs']) == expected, stats
-                assert all(p['num_threads'] == 1 for p in threadpool_info())
+                if not ((stats['computed_outputs'], stats['restored_outputs']) == expected): raise AssertionError(stats)
+                if not all(p['num_threads'] == 1 for p in threadpool_info()): raise AssertionError()
                 rows.append(dict(mode=mode, repeat=repeat, seconds=elapsed, statistics=stats,
                     storage=storage, dedup=dedup, released_budget=owner.statistics()))
                 if mode == 'save':
@@ -167,11 +168,12 @@ def main():
             from threadpoolctl import threadpool_info
             report['environment'] = dict(platform=platform.platform(), python=sys.version,
                 numpy=np.__version__, scipy=scipy.__version__)
-            assert report['sources']['docs/W07_REGIONAL_MECHANICS.md'] == FROZEN_DESIGN_SHA256
-            assert report['sources']['cases/w07_mechanics.json'] == '07954c94de0099bea8a7d188907a715ddcac2265e4d4a51ce7488505d89c32b9'
+            if not (report['sources']['docs/W07_REGIONAL_MECHANICS.md'] == FROZEN_DESIGN_SHA256): raise AssertionError()
+            if not (report['sources']['cases/w07_mechanics.json'] == '07954c94de0099bea8a7d188907a715ddcac2265e4d4a51ce7488505d89c32b9'):
+                raise AssertionError()
             with _native_lease():
                 report['native_pools'] = threadpool_info()
-                assert all(p['num_threads'] == 1 for p in report['native_pools'])
+                if not all(p['num_threads'] == 1 for p in report['native_pools']): raise AssertionError()
                 if args.mode != 'timing':
                     rows = [recorder.call('assembled/closed-heat/%d' % nz,
                             lambda n=nz, s=steps: thermal_reference(n, s))

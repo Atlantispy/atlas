@@ -1,6 +1,6 @@
 # Repository layout and retirement rules
 
-Where code lives, how it moves and how old code leaves the tree. Status is **WORKING NON-CANON**: this is
+Where code lives, how it moves and how old code leaves the tree. Status is **planned**: this is
 the target, reached in steps; most of it does not exist yet. Read it with [AGENTS.md](../AGENTS.md) and the
 [coding-safety map](CODING_SAFETY.md), which keep authority over the active route.
 

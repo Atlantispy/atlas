@@ -419,8 +419,7 @@ def _read_into(raw_path, staged):
         for item in manifest['jobs']:
             directory = staged/'jobs'/item['job_id']
             states.append(_validate_job(directory, world, world_entry, sources))
-            prefix = job._control_json(directory/'prefix.json')
-            if len(item['files']) != 4 + len(prefix['outputs']):
+            if len(item['files']) != 4 + states[-1]['completed_outputs']:   # the outputs _validate_job read in the prefix
                 _fail()
         if job._sources(job._backend()) != sources:
             _fail('SOURCE_MISMATCH')

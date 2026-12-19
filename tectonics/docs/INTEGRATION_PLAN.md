@@ -1527,7 +1527,7 @@ those closures with a graphics recipe.
 
 ### Coupled-simulation research carried into the remaining stages (20 October 2026)
 
-**Planning evidence, WORKING NON-CANON.** The research reviewed primary methods
+**Planning evidence only.** The research reviewed primary methods
 and official documentation, not external executables. It establishes applicable
 precedents, not an Atlas benchmark, implementation decision or scientific pass.
 Scientific equations still require declared constitutive assumptions, forcing,

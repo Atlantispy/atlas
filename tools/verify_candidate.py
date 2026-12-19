@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Verify a candidate patch set in a scratch clone: one command for the coordinator's and Codex's checks.
 
-WORKING NON-CANON development tool (docs/DEVELOPMENT_TOOLS.md). Standard library only; tests run with the tested
+Development tool (docs/DEVELOPMENT_TOOLS.md). Standard library only; tests run with the tested
 interpreter given by ``--python`` (no private path is recorded in the tree). Nothing is written to the source
 repository: it is only cloned from, without hard links.
 

@@ -1597,8 +1597,8 @@ def cmd_small(cores, command, gib=None, *, local_ci=False, ci_attempt=None, ci_s
     while True:
         with Mutex():
             q = load()
-            reap(q)
-            save(q)
+            if reap(q):
+                save(q)
             running = [t for t in q['tickets'] if t['status'] == 'running']
             held = lock_holder()
             why = None

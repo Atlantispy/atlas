@@ -184,7 +184,7 @@ Cite Atlas as software, naming the release tag or commit you used, since results
 
 ```text
 Atlan. Atlas: a world generator for physically informed worldbuilding (version VERSION,
-WORKING NON-CANON). Source code, https://github.com/Atlantispy/atlas, 2026.
+experimental software). Source code, https://github.com/Atlantispy/atlas, 2026.
 ```
 
 Atlas is experimental and not independently validated; cite it as software, not as an accepted scientific result. Cite the papers and datasets Atlas relies on directly from their own references in [how it works](tectonics/docs/how-it-works/).

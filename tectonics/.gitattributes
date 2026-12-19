@@ -5,8 +5,6 @@
 *.toml text eol=lf
 *.jl text eol=lf
 *.txt text eol=lf
-# Retained test logs are already stored with LF and bound by recorded digests.
-*.log text eol=lf
 
 # Preserve pinned reference bytes; Git must not normalise their line endings.
 reference_data/** -text

@@ -30,9 +30,12 @@ def canonical(name):
 
 
 def checked_path(path):
-    """Reject links/junctions before resolving, including existing ancestors."""
-    path = Path(os.path.abspath(path))
-    for part in (path, *path.parents):
+    """Reject links/junctions before resolving, including existing ancestors, and collapse ``..``."""
+    given = Path(path).absolute()
+    path = Path(os.path.abspath(given))
+    # A link named before a ``..`` is refused too, though the collapsed path no longer passes through it.
+    parts = (path, *path.parents) if path == given else dict.fromkeys((given, *given.parents, path, *path.parents))
+    for part in parts:
         if part.is_symlink() or part.is_junction():
             raise ValueError(f"Linked input/output is unsupported: {part.name}")
     return path

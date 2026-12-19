@@ -8,6 +8,8 @@ import stat
 import subprocess
 import zipfile
 
+import prepare_python
+
 ELECTRON_SHA256 = '11c395820a5aaa8ebcc0686b476d0ac98a730274ebfbdc8cf5538a7c2815cb5d'
 _ELECTRON_VERSION = '44.4.5'
 ROOT = Path(__file__).resolve().parents[1]
@@ -58,17 +60,8 @@ def _is_clean_rel_posix(rel):
             and '..' not in posix.parts)
 
 
-def digest(path):
-    with path.open('rb') as stream:
-        return hashlib.file_digest(stream, 'sha256').hexdigest()
-
-
-def plain_path(path):
-    path = path.absolute()
-    for part in (path, *path.parents):
-        if part.is_symlink() or part.is_junction():
-            raise ValueError('Linked build paths are unsupported.')
-    return path
+digest = prepare_python.digest
+plain_path = prepare_python.checked_path      # absolute, ``..`` collapsed, no link or junction on the way
 
 
 def _read_bounded_json(path, *, limit=1 << 20, label='JSON file', missing_error=None):
@@ -557,8 +550,7 @@ def main(argv=None):
         if type(prior_inputs) is dict:
             prior_electron_sha = prior_inputs.get('electron_sha256')
     reuse_electron = _resolve_electron(args.electron, prior, groups, prior_electron_sha)
-    from prepare_python import requirements
-    pins = requirements([ROOT / 'tectonics/requirements/windows-amd64-cp312-core.txt'])
+    pins = prepare_python.requirements([ROOT / 'tectonics/requirements/windows-amd64-cp312-core.txt'])
     reuse_python, python_receipt, payload_sha256 = _resolve_python(args.python, prior, prior_files, groups, pins)
     pin_files, ui_pin_sha256 = load_ui_pin(UI_PIN)
     pinned_ui = _resolve_ui(args.ui, prior, prior_files, groups, pin_files)
