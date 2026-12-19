@@ -185,6 +185,40 @@ class NewWorldProjectTests(unittest.TestCase):
             identity = structure_api.save_structure(restored.structure, store)
         self.assertEqual(identity, manifest['structure_id'])
         self.assertEqual(path.read_bytes(), self.structured_bytes)
+        # A structure and a motion made by another build (their bindings differ) are saved and continued as they are.
+        theirs = dict(structure_api._source_binding(), structure_sha256='1'*64)
+        with mock.patch.object(structure_api, '_source_binding', return_value=theirs):
+            other = structure_api.generate_structure(self.plan)
+        their_motion = dict(motion_api._source_binding(), motion_sha256='2'*64)
+        with mock.patch.object(motion_api, '_source_binding', return_value=their_motion):
+            old_motion = motion_api.generate_motion(self.plan, self.candidate, other)
+        new_motion = motion_api.generate_motion(self.plan, self.candidate, other)
+        self.assertNotEqual(old_motion.motion_id, new_motion.motion_id)
+        advanced = project.save_project(self.root / 'advanced.atlas', self.plan, self.candidate, title='Continued',
+                                        structure=other, motion=new_motion)
+        self.assertEqual((advanced['structure_id'], advanced['motion_id']), (other.structure_id, new_motion.motion_id))
+        reopened = project.load_project(self.root / 'advanced.atlas')
+        self.assertEqual(reopened.structure.report['binding'], theirs)
+        self.assertEqual(reopened.motion.descriptor()['binding'], motion_api._source_binding())
+        first = project.save_project(self.root / 'theirs-1.atlas', self.plan, self.candidate, title='Theirs',
+                                     structure=other, motion=old_motion)
+        again = project.save_project(self.root / 'theirs-2.atlas', self.plan, self.candidate, title='Theirs',
+                                     structure=other, motion=old_motion)
+        retitled = project.save_project(self.root / 'theirs-3.atlas', self.plan, self.candidate, title='Renamed',
+                                        structure=other, motion=old_motion)
+        self.assertEqual(again, first)
+        self.assertEqual({k: v for k, v in retitled.items() if k not in ('title', 'project_id')},
+                         {k: v for k, v in first.items() if k not in ('title', 'project_id')})
+        self.assertNotEqual(retitled['project_id'], first['project_id'])
+        self.assertNotEqual(advanced['project_id'], first['project_id'])
+        self.assertEqual(project.load_project(self.root / 'theirs-1.atlas').motion.descriptor()['binding'], their_motion)
+        # Code that changes while a save runs is still refused, and nothing is written.
+        for module in (structure_api, motion_api):
+            with mock.patch.object(module, '_LOADED_HASH', '0'*64), self.assertRaises(contract.ContractError) as caught:
+                project.save_project(self.root / 'drift.atlas', self.plan, self.candidate, title='Drift',
+                                     structure=other, motion=old_motion)
+            self.assertEqual(caught.exception.code, 'SOURCE_MISMATCH')
+            self.assertFalse((self.root / 'drift.atlas').exists())
 
     def test_structure_from_another_plan_refuses_without_publication(self):
         target = self.root / 'mismatched-structure.atlas'
@@ -258,6 +292,14 @@ class NewWorldProjectTests(unittest.TestCase):
             restored = project.load_project(path)
         self.assertEqual(restored.manifest, manifest)
         self.assertEqual(restored.motion.descriptor(), self.motion.descriptor())
+        # Saved again with its full report, the inline world becomes the receipt-backed one: same store and
+        # component identities, another manifest and so another project identity.
+        resaved = project.save_project(self.root / 'resaved.atlas', self.plan,
+                                       layout.LayoutCandidate(restored.atlas, manifest['report']),
+                                       title=manifest['title'], structure=restored.structure, motion=restored.motion)
+        self.assertEqual(resaved, self.motion_manifest)
+        self.assertEqual(resaved['store_sha256'], manifest['store_sha256'])
+        self.assertNotEqual(resaved['project_id'], manifest['project_id'])
 
     def test_v3_report_receipt_bound_and_dependency_integrity_refuse(self):
         report = copy.deepcopy(self.candidate.report)

@@ -541,8 +541,12 @@ motion_view(motion) -> JSON object
 
 `WorldMotion` owns immutable canonical bytes; `descriptor()` returns a detached
 object. Full source hashes, native execution identity and every upstream ID are
-part of its content identity. Saving checks current compatibility; historical
-read-only restoration preserves recorded bindings and does not repin them.
+part of its content identity. Fitting motion to a saved structure and saving a
+world check that each saved binding is the two-digest record and agrees with the
+records beside it; they do not require it to be the loaded build's, and they
+keep it as saved. Each still reads the loaded adapter code once on entry and
+refuses with `SOURCE_MISMATCH` if it changed while loaded. Restoration
+preserves recorded bindings and does not repin them.
 
 Project v3 extends v2 with `motion_id` and requires its matching structure.
 New v3 saves place the **complete** layout report in a content-addressed native

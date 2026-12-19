@@ -19,7 +19,8 @@ import math
 from pathlib import Path
 import time
 
-from tectonics.tools.run.new_world_contract import ContractError, canonical_bytes, parse_json, validate_plan
+from tectonics.tools.run.new_world_contract import (ContractError, canonical_bytes, parse_json, validate_hex_map,
+                                                    validate_plan)
 
 METHOD = 'atlas.initial-lithosphere.v1'
 SOURCE = 'initial-lithosphere-scenario'
@@ -301,7 +302,9 @@ def generate_structure(plan):
         raise ContractError('MEMORY_LIMIT', 'Initial structure exceeds the requested work budget.') from exc
 
 
-def check_structure(plan, structure, *, current=False):
+def check_structure(plan, structure, *, current=False, check_binding_shape=False):
+    """``current``: the saved binding must be the loaded build's. ``check_binding_shape``: it must at least be the
+    two-digest record, for a caller that accepts another build's structure."""
     from atlas_tectonics import PrecursorState
     if type(structure) is not WorldStructure or type(structure.state) is not PrecursorState:
         _fail('A native precursor and initial-structure receipt are required.')
@@ -311,6 +314,13 @@ def check_structure(plan, structure, *, current=False):
             or r.get('case_id') != s.case.definition_id
             or r.get('feature_geometry_ids') != {g.key:g.geometry.geometry_id for g in s.case.geometries}):
         _fail('Initial structure, configuration and saved native state disagree.')
+    if 'binding' not in r:
+        _fail('Initial structure source binding differs from its retained input recipe.')
+    if check_binding_shape:
+        try:
+            validate_hex_map(r['binding'], 'Initial-structure source binding', ('structure_sha256', 'thermal_sha256'))
+        except ContractError as exc:
+            _fail(str(exc))
     sources = {x.source_id: x for x in s.case.sources}
     if sources[SOURCE].content_sha256 != _hash(dict(inputs=r['inputs'], binding=r['binding'], method=METHOD)):
         _fail('Initial structure source binding differs from its retained input recipe.')

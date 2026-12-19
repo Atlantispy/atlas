@@ -243,11 +243,14 @@ def save_project(raw_path, plan, candidate, *, title='Untitled world', structure
     report = json.loads(report_body)
     _check_pair(plan, report, candidate.atlas)
     if structure is not None:
-        from tectonics.tools.run.new_world_structure import check_structure, save_structure
-        check_structure(plan, structure, current=True)
+        from tectonics.tools.run.new_world_structure import (_source_binding as _structure_binding, check_structure,
+                                                             save_structure)
+        check_structure(plan, structure, check_binding_shape=True)   # another build's structure is saved as it is
+        _structure_binding()                                         # the loaded structure code is still unchanged
     if motion is not None:
-        from tectonics.tools.run.new_world_motion import check_motion, save_motion
-        check_motion(plan, candidate.atlas, structure, motion, current=True)
+        from tectonics.tools.run.new_world_motion import _source_binding as _motion_binding, check_motion, save_motion
+        check_motion(plan, candidate.atlas, structure, motion, check_binding_shape=True)
+        _motion_binding()
     path, parents = _checked_path(os.fspath(raw_path))
     with _Directory(path.parent, parents) as directory:
         try:

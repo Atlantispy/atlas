@@ -460,10 +460,13 @@ storage contract.
   preparation.
 - Saved worlds with initial structure and motion keep the bindings they were
   made with: starting an evolution job from them no longer requires those to
-  be the loaded build's. Generating motion from a saved structure and saving
-  a world again with its structure and motion are not part of this change and
-  still refuse with `SOURCE_MISMATCH` when those records carry another
-  execution identity. Results are those of the loaded build's code; no
+  be the loaded build's. Since `0.1.0.dev426` the same holds for fitting
+  motion to a saved structure (`generate_motion`) and for saving a world
+  again with its structure and motion (`save_project`): the saved bindings
+  are kept, and a new motion carries the loaded build's. `SOURCE_MISMATCH`
+  now means only that adapter code changed while loaded, checked on entry to
+  each call and once more before `generate_motion` returns; a save is not
+  watched while it writes. Results are those of the loaded build's code; no
   equality of figures with the saving build is claimed
   ([I02 workflow](I02_WORKFLOW.md#8-evidence-effects)).
 - Strict member allowlists, record/total limits, duplicate/linked/encrypted/

@@ -3,6 +3,48 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev426 - 2026-12-19
+
+### A saved world's structure and motion made by an earlier version continue on this one
+
+- Changed behaviour. `generate_motion` refused to fit initial motion to
+  a saved structure made by another build, and `save_project` refused
+  to save a world whose structure or motion another build made
+  (`SOURCE_MISMATCH`). Both now accept them. A new motion over an
+  earlier structure carries this build's binding and execution
+  identity and the structure's own `structure_id`; a world saved again
+  keeps its structure and motion exactly as they were. Nothing is
+  rebound and no earlier code is run.
+- What is checked instead. At these three places the saved binding
+  must be the two-digest record (`STRUCTURE_REFUSED`, `MOTION_REFUSED`
+  otherwise), and every existing agreement check between plan, layout,
+  structure and motion is unchanged. A structure record with no
+  binding at all is now a controlled refusal everywhere; it was a raw
+  `KeyError`.
+- Still refused, `SOURCE_MISMATCH`: adapter code that changed while it
+  was loaded. Each of the three places reads the loaded code once on
+  entry, and `generate_motion` again before it returns. A save is not
+  watched while it writes.
+- Unchanged: opening a saved world, bundles, evolution jobs and the
+  assessors, which accepted earlier bindings already and accept
+  exactly what they did. No record gains a field; a world made and
+  saved by one build is byte-for-byte what it was.
+- Limits. Direct Python calls only: the desktop session has no command
+  that fits motion to an opened structure. Saving a world that has
+  motion needs its full layout report, as before; opening such a
+  world returns only the report's receipt, so saving an opened one
+  again needs the report from elsewhere (a save of the same world
+  made before its motion carries it). Which build made a part is
+  read from that part's own binding. A world saved again with the same
+  parts and title has the same `project_id`; another title, or an
+  inline report saved again as a receipt, gives another one. Results
+  of a new motion are this version's.
+- `docs/SHARED_ENGINEERING.md` records the rule, and corrects one
+  line of the `0.1.0.dev425` fixture row (`ledger_plan` uses
+  `merged_face` only).
+- No package source or shared package changes, and no new tests:
+  existing tests were extended in place.
+
 ## 0.1.0.dev425 - 2026-12-19
 
 ### Check inventory, shared test fixtures and test hygiene

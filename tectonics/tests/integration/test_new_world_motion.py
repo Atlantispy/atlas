@@ -16,6 +16,7 @@ sys.path[:0] = [str(ROOT/'tools'), str(ROOT/'src')]
 from tests.fixtures.new_world_fixtures import plan
 from tectonics.tools.run.new_world_layout import generate_layout_candidate
 from tectonics.tools.run.new_world_structure import generate_structure
+import tectonics.tools.run.new_world_structure as structure_api
 from tectonics.tools.run.new_world_contract import ContractError
 from tectonics.tools.run.new_world_arcs import crust_intervals
 import tectonics.tools.run.new_world_motion as motion
@@ -122,6 +123,28 @@ class InitialMotionTests(unittest.TestCase):
             self.assertEqual(caught.exception.code, 'SOURCE_MISMATCH')
         with self.assertRaises(ContractError):
             motion.check_motion(plan(seed=42), self.atlas, self.structure, self.motion)
+        # A structure made by another build (its binding differs, its own records agree) is continued, not refused.
+        theirs = dict(structure_api._source_binding(), structure_sha256='1'*64)
+        with patch.object(structure_api, '_source_binding', return_value=theirs):
+            other = generate_structure(self.plan)
+        self.assertEqual(other.report['binding'], theirs)
+        self.assertNotEqual(other.structure_id, self.structure.structure_id)
+        with self.assertRaises(ContractError) as caught:
+            structure_api.check_structure(self.plan, other, current=True)
+        self.assertEqual(caught.exception.code, 'SOURCE_MISMATCH')
+        continued = motion.generate_motion(self.plan, self.candidate, other)
+        record = continued.descriptor()
+        self.assertEqual(record['structure_id'], other.structure_id)
+        self.assertEqual((record['binding'], record['execution_id']), (self.r['binding'], self.r['execution_id']))
+        motion.check_motion(self.plan, self.atlas, other, continued, current=True)
+        # Code that changes while the call runs is still refused: the structure code on entry, the motion code
+        # on entry and again before the result is returned.
+        mine = motion._source_binding()
+        for patched in (patch.object(structure_api, '_LOADED_HASH', '0'*64), patch.object(motion, '_LOADED_HASH', '0'*64),
+                        patch.object(motion, '_source_binding', side_effect=[mine, dict(mine, arcs_sha256='2'*64)])):
+            with patched, self.assertRaises(ContractError) as caught:
+                motion.generate_motion(self.plan, self.candidate, other)
+            self.assertEqual(caught.exception.code, 'SOURCE_MISMATCH')
         # Exercise this adapter's reservation after contract admission; mocking
         # the native budget class itself correctly trips native source protection.
         tiny = copy.deepcopy(self.plan)
@@ -138,6 +161,17 @@ class InitialMotionTests(unittest.TestCase):
         r = self.motion.descriptor(); r['event']['column_age_context'] = []
         with self.assertRaises(ContractError):
             motion.check_motion(self.plan,self.atlas,self.structure,motion.WorldMotion(motion._encode(r)))
+        motion.check_motion(self.plan, self.atlas, self.structure, self.motion, check_binding_shape=True)
+        for wrong, why in ((None, 'supported names'), ({'motion_sha256': '0'*64}, 'supported names'),
+                           (dict(self.r['binding'], arcs_sha256='bad'), 'lowercase hexadecimal')):
+            r = self.motion.descriptor()
+            if wrong is None:
+                del r['binding']
+            else:
+                r['binding'] = wrong
+            with self.assertRaisesRegex(ContractError, why):
+                motion.check_motion(self.plan, self.atlas, self.structure, motion.WorldMotion(motion._encode(r)),
+                                    check_binding_shape=True)
 
 
 class AnalyticalArcTests(unittest.TestCase):

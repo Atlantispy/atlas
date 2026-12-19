@@ -20,7 +20,7 @@ import math
 from pathlib import Path
 import time
 
-from tectonics.tools.run.new_world_contract import ContractError, validate_plan
+from tectonics.tools.run.new_world_contract import ContractError, validate_hex_map, validate_plan
 
 METHOD = 'atlas.initial-motion.v1'
 YEAR = 365.25*86400.
@@ -363,7 +363,7 @@ def generate_motion(plan, candidate, structure, *, cancel=None):
     started = time.perf_counter()
     plan = validate_plan(plan)
     from tectonics.tools.run.new_world_project import _check_pair
-    from tectonics.tools.run.new_world_structure import check_structure
+    from tectonics.tools.run.new_world_structure import _source_binding as _structure_binding, check_structure
     from tectonics.tools.run.new_world_arcs import crust_intervals
     from atlas_tectonics.plates.layout import evaluate_plate_kinematics
     from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
@@ -373,7 +373,8 @@ def generate_motion(plan, candidate, structure, *, cancel=None):
     if atlas is None:
         _fail('An admitted native layout candidate is required.')
     _check_pair(plan, candidate.report, atlas)
-    check_structure(plan, structure, current=True)
+    check_structure(plan, structure, check_binding_shape=True)   # another build's structure is accepted as saved
+    _structure_binding()                                         # the loaded structure code is still unchanged
     if (atlas.sphere.frame_id != structure.state.case.topology.frame_id
             or atlas.sphere.radius_m != structure.state.case.topology.sphere.radius_m):
         _fail('Motion and geological frame or radius disagree.')
@@ -452,8 +453,9 @@ def generate_motion(plan, candidate, structure, *, cancel=None):
         raise
 
 
-def check_motion(plan, atlas, structure, motion, *, current=False):
-    """Validate saved dependency edges; restoration does not rerun a generator."""
+def check_motion(plan, atlas, structure, motion, *, current=False, check_binding_shape=False):
+    """Validate saved dependency edges; restoration does not rerun a generator. ``current``: the saved binding must
+    be the loaded build's. ``check_binding_shape``: it must at least be the two-digest record."""
     if type(motion) is not WorldMotion or structure is None:
         _fail('An initial motion and its geological state are required.')
     r = motion.descriptor()
@@ -464,6 +466,11 @@ def check_motion(plan, atlas, structure, motion, *, current=False):
             or r.get('status') != 'WORKING NON-CANON' or r.get('scientific_status') != 'INITIAL_KINEMATIC_CANDIDATE'
             or set(r.get('angular_velocities_rad_s', {})) != set(atlas.plate_ids)):
         _fail('Motion, layout, geology and configuration disagree.')
+    if check_binding_shape:
+        try:
+            validate_hex_map(r.get('binding'), 'Saved initial-motion binding', ('motion_sha256', 'arcs_sha256'))
+        except ContractError as exc:
+            _fail(str(exc))
     _check_saved_records(atlas, structure, r)
     if current:
         if r['binding'] != _source_binding():
