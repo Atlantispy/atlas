@@ -20,7 +20,7 @@ from atlas_tectonics._private.integration.heat import functionals_parallel as FP
 from atlas_tectonics._private.integration.heat import heat_interval_spec as HIS
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[3]/'tools'), str(Path(__file__).resolve().parents[2])]
-from tests.integration.test_heat_accuracy import _fixture  # noqa: E402
+from tests.fixtures.heat_fixtures import heat_fixture as _fixture  # noqa: E402
 from runs import iv1_chain  # noqa: E402
 
 OLD, DT = [50.]+[37.5]*7, 2.**-12

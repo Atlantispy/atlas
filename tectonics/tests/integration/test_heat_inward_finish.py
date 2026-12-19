@@ -13,7 +13,10 @@ from atlas_tectonics._private.integration.heat import (
     heat_interval_spec, hho_k2_finish as inward, low_geometry_kernel,
     meter_policy, native_projection, public_float)
 from atlas_tectonics.integration.heat.mimetic_heat import MimeticGeometry
-from .test_mpq_hot_paths import _sheared_grid
+if __package__ == 'integration':
+    from fixtures.heat_fixtures import sheared_grid as _sheared_grid
+else:
+    from ..fixtures.heat_fixtures import sheared_grid as _sheared_grid
 
 TARGET = heat_interval_spec.TARGET
 

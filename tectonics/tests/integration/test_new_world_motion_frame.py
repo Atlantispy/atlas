@@ -12,7 +12,7 @@ from tectonics.tools.run.new_world_arcs import crust_intervals
 from tectonics.tools.run.new_world_contract import ContractError
 from tectonics.tools.run.new_world_layout import generate_layout_candidate
 from tectonics.tools.run.new_world_structure import generate_structure
-from tests.integration.test_new_world_structure import plan
+from tests.fixtures.new_world_fixtures import plan
 
 
 class PriorMetricTests(unittest.TestCase):

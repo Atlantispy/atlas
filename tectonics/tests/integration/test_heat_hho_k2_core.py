@@ -12,10 +12,15 @@ import numpy as np
 
 from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError, _drop_preserved_workspaces
 from atlas_shared.execution.temp_arrays import temp_array
+from atlas_tectonics._private.integration.heat import forward_kernel, heat_interval_spec
 from atlas_tectonics._private.integration.heat import hho_k2_solver as core
 from atlas_tectonics.integration.heat import mimetic_heat as MH
-from . import test_heat_accuracy as uniform, test_heat_curved_sliver_accuracy as shell
-from .test_mpq_hot_paths import _sheared_grid
+from . import test_heat_curved_sliver_accuracy as shell
+from .test_heat_accuracy import _reference
+if __package__ == 'integration':
+    from fixtures.heat_fixtures import heat_fixture, sheared_grid as _sheared_grid
+else:
+    from ..fixtures.heat_fixtures import heat_fixture, sheared_grid as _sheared_grid
 
 DT = 1/3300
 
@@ -38,9 +43,9 @@ def _rms(v,w):
 
 
 def _direct_fixture():
-    grid, _, cap, walls, budget = uniform._fixture(2, Q(1, 4))
+    grid, _, cap, walls, budget = heat_fixture(2, Q(1, 4))
     geo = MH.MimeticGeometry(grid, budget=budget)
-    target = uniform.heat_interval_spec.TARGET
+    target = heat_interval_spec.TARGET
     from atlas_tectonics._private.integration.heat import native_issuer as issuer
     meta = dict(schema='atlas.private.composed-owner-call.r1', state_id='state-0',
                 duration_s=DT, cell_ids=[c['cell_id'] for c in grid['cells']],
@@ -95,7 +100,7 @@ class DirectHeat(unittest.TestCase):
                 else:
                     self.fail('changed direct policy accepted')
                 lookup.assert_not_called()
-        self.assertFalse(uniform.forward_kernel._direct_boundary({'wall': ('power', 1.)}))
+        self.assertFalse(forward_kernel._direct_boundary({'wall': ('power', 1.)}))
 
     def test_auto_coarse_policy(self):
         l2 = core.L2
@@ -554,16 +559,16 @@ class DirectHeat(unittest.TestCase):
             l2._tentative(core.sparse.csr_matrix([[2., -1.], [-1., 2.]]), range(3), np.zeros(2), None)
 
     def test_direct_policy_finish(self):
-        _, geo, cap, walls, budget = uniform._fixture(2, Q(1, 4))
-        with uniform.forward_kernel.advance(
+        _, geo, cap, walls, budget = heat_fixture(2, Q(1, 4))
+        with forward_kernel.advance(
                 geo, [v*300. for v in cap], cap, DT, [0.]*len(cap), walls,
-                conductivity=1., absolute_residual_target=uniform.heat_interval_spec.TARGET,
+                conductivity=1., absolute_residual_target=heat_interval_spec.TARGET,
                 budget=budget, coarse_policy=dict(force_l2=True)) as output:
             _, diagnostics = output.value
             self.assertEqual(diagnostics['direct_coarse_solver']['route'], 'l2-sa-fgmres')
 
     def test_forced_flexible_heat(self):
-        _, geo, cap, _, budget = uniform._fixture(2, Q(1, 4))
+        _, geo, cap, _, budget = heat_fixture(2, Q(1, 4))
         entry = budget.reserved_bytes
         old = np.arange(len(cap), dtype=float)
         with patch.object(core, '_MAP_BYTES', 1), patch.object(core, '_K_THRESHOLD', 1):
@@ -616,7 +621,7 @@ class DirectHeat(unittest.TestCase):
                 np.testing.assert_allclose(q[coarse], P.T@v[rows], rtol=1e-13, atol=1e-13)
                 np.testing.assert_allclose(z[rows], lu_solve(factors[j], v[rows])+P@c[coarse], rtol=1e-11, atol=1e-11)
         # A solve through the compiled passes issues what the per-pair loops issue, with six modes per face too.
-        _, geo, cap, _, budget = uniform._fixture(2, Q(1, 4))
+        _, geo, cap, _, budget = heat_fixture(2, Q(1, 4))
         old = np.arange(len(cap), dtype=float)
         with core.assemble(geo, 1., budget=budget) as a:
             for tau, policy in ((core._TAU, None), (math.inf, None), (math.inf, dict(force_l2=True))):
@@ -636,7 +641,7 @@ class DirectHeat(unittest.TestCase):
     def test_stored_krylov_windows_and_unwind(self):
         from atlas_shared.execution import temp_arrays
 
-        _, geo, cap, _, budget = uniform._fixture(2, Q(1, 4))
+        _, geo, cap, _, budget = heat_fixture(2, Q(1, 4))
         old = np.arange(len(cap), dtype=float)
         files = []
         temporary = temp_arrays.TemporaryFile
@@ -714,7 +719,7 @@ class DirectHeat(unittest.TestCase):
 
     def test_last_owner_exact_panel(self):
         H = core.closure
-        grid,geo,_,_,_ = uniform._fixture(2,Q(1,4))
+        grid,geo,_,_,_ = heat_fixture(2,Q(1,4))
         j = next(j for j,row in enumerate(geo._incidence)
                  if len(row)==2 and H._point(grid['faces'][j]['area_vector_m2'])[2])
         raw = grid['faces'][j]
@@ -741,7 +746,7 @@ class DirectHeat(unittest.TestCase):
 
     def test_dyadic_box_and_forced_recovery(self):
         H = core.closure
-        _,geo,_,_,budget = uniform._fixture(2,Q(0))
+        _,geo,_,_,budget = heat_fixture(2,Q(0))
         def collect():
             with core.assemble(geo,1.,budget=budget) as a:
                 return [(b.hp,*(v.tobytes() for v in (b.K,b.m,b.c,b.lo,b.mu))) for b in a.cells]
@@ -1024,9 +1029,9 @@ class DirectHeat(unittest.TestCase):
     def test_sheared_reuse_and_oriented_transfers(self):
         shear = Q(1,4)
         for n in (2,4):
-            grid,compact,cap,walls,budget = uniform._fixture(n,shear)
+            grid,compact,cap,walls,budget = heat_fixture(n,shear)
             grid['faces'][0]['vertices_m'].reverse()
-            initial,end,faces,_ = uniform._reference(grid,n,shear,DT)
+            initial,end,faces,_ = _reference(grid,n,shear,DT)
             wall = {fid:value for fid,(_,value) in walls.items()}
             source = np.zeros(len(cap))
             gradient = np.asarray(initial,float)-300.
@@ -1245,7 +1250,7 @@ class DirectHeat(unittest.TestCase):
 
     def test_solve_workspace_unwind(self):
         from atlas_tectonics.regional import multigrid3d
-        _, geo, cap, walls, budget = uniform._fixture(2, Q(1, 4))
+        _, geo, cap, walls, budget = heat_fixture(2, Q(1, 4))
         wall = {k: v for k, (_, v) in walls.items()}
         entry = budget.reserved_bytes
         with (core.assemble(geo, 1., budget=budget) as a,
@@ -1263,7 +1268,7 @@ class DirectHeat(unittest.TestCase):
         self.assertEqual(budget.reserved_bytes, entry)
 
     def test_staged_workspace_unwind(self):
-        _,geo,cap,walls,budget = uniform._fixture(2,Q(1,4))
+        _,geo,cap,walls,budget = heat_fixture(2,Q(1,4))
         entry = budget.reserved_bytes
         for module,name in ((core.closure,'_cell'),(core,'_topology'),
                             (core,'_fill'),(core,'_pair_modes'),(core,'_coarse_matrix'),
@@ -1438,7 +1443,7 @@ class DirectHeat(unittest.TestCase):
                         self.assertEqual(result.routes[j],'mean')
 
     def test_planar_fallback_and_overshoot(self):
-        grid,geo,cap,_,budget = uniform._fixture(2,Q(1,4))
+        grid,geo,cap,_,budget = heat_fixture(2,Q(1,4))
         # Three untagged faces on the lower z plane give a determined
         # tangential slope with no extra faces to use for a residual test.
         keys = [c['faces'][4][0] for c in grid['cells'] if c['index'][2]==0][:3]
@@ -1465,7 +1470,7 @@ class DirectHeat(unittest.TestCase):
                     self.assertEqual(r.routes[j],'mean')
 
     def test_mapped_assembly_escape(self):
-        _,geo,cap,_,budget = uniform._fixture(2,Q(1,4))
+        _,geo,cap,_,budget = heat_fixture(2,Q(1,4))
         entry = budget.reserved_bytes
         files = []
         temporary = core.TemporaryFile
@@ -1536,7 +1541,7 @@ class DirectHeat(unittest.TestCase):
         self.assertEqual(budget.reserved_bytes, 0)
 
     def test_split_stiffness_blocks(self):
-        _,geo,cap,_,budget = uniform._fixture(2,Q(1,4))
+        _,geo,cap,_,budget = heat_fixture(2,Q(1,4))
         entry = budget.reserved_bytes
         def solve(limit,window,stage=512):
             from contextlib import ExitStack
@@ -1586,7 +1591,7 @@ class DirectHeat(unittest.TestCase):
         self.assertEqual(budget.reserved_bytes,entry)
 
     def test_leases_masks_and_refusals(self):
-        _,geo,cap,walls,budget = uniform._fixture(2,Q(1,4))
+        _,geo,cap,walls,budget = heat_fixture(2,Q(1,4))
         self.check_face_counts(geo)
         entry = budget.reserved_bytes
         with core.assemble(geo,1.,budget=budget) as a:

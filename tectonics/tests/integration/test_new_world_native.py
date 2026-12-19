@@ -18,14 +18,13 @@ from tectonics.tools.run.new_world_structure import generate_structure
 from tectonics.tools.run.new_world_motion import generate_motion
 from tectonics.tools.run.new_world_project import SavedProject
 from atlas_shared.execution.budgets import WorkBudget
-from tests.integration.test_new_world_project import small_plan
-from tests.integration.test_new_world_arcs import world, point
+from tests.fixtures.new_world_fixtures import plan as world_plan, point, world
 
 
 class NativeInputTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        plan = small_plan()
+        plan = world_plan(seed=41)
         candidate = generate_layout_candidate(plan)
         if candidate.atlas is None:
             raise AssertionError('Fixed existing small fixture refused: '+repr(candidate.report['rejection']))
@@ -66,7 +65,7 @@ class NativeInputTests(unittest.TestCase):
         replay = bridge.assemble_input(self.project, {})
         self.assertEqual(bridge._payload_bytes(replay), bridge._payload_bytes(self.result))
         refined = bridge.assemble_input(self.project, dict(edge_index=self.result['metadata']['edge_index'], cells_across=8))
-        for coarse, fine in zip(self.result['volume_m3'], refined['volume_m3']):
+        for coarse, fine in zip(self.result['volume_m3'], refined['volume_m3'], strict=True):
             self.assertLess(abs(math.fsum(coarse)-math.fsum(fine))/math.fsum(coarse), 2e-11)
         self.assertEqual(self.result['gradient_s'], refined['gradient_s'])
 
@@ -126,12 +125,8 @@ class ColumnEnvelopeTests(unittest.TestCase):
     """R1: regional evolution published crust thicker than its own lithosphere."""
     @classmethod
     def setUpClass(cls):
-        import tectonics.tools.run.new_world_contract as contract
         # The reviewer's seed-42 world (s17 verifier probe v6), not a new fixture.
-        settings = {k: dict(mode='fixed', value=v) for k, v in dict(radius_m=6371000., gravity_m_s2=9.81,
-            plate_count=6, continental_fraction=.3).items()}
-        plan = contract.resolve_request(contract.new_request(f'{42:032x}', settings=settings,
-            support_cells=192, resources=dict(max_wall_seconds=120., max_work_bytes=256 << 20)))
+        plan = world_plan(seed=42, memory=256 << 20, seconds=120.)
         candidate = generate_layout_candidate(plan)
         structure = generate_structure(plan)
         cls.project = SavedProject(dict(plan=plan, report=candidate.report, atlas_id=candidate.atlas.atlas_id),

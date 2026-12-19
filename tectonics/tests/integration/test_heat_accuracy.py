@@ -10,27 +10,14 @@ from unittest import mock
 
 import gmpy2 as gmp
 
-from atlas_shared.execution.budgets import WorkBudget, _drop_preserved_workspaces
-from atlas_tectonics._private.codecs import mesh_tables
+from atlas_shared.execution.budgets import _drop_preserved_workspaces
 from atlas_tectonics._private.integration.heat import forward_kernel, heat_interval_spec
 from atlas_tectonics.integration.coupling.regional_inventory import _q
-from atlas_tectonics.integration.heat import mimetic_heat as MH
 
-from .test_mpq_hot_paths import _sheared_grid
-
-
-def _fixture(n, shear):
-    budget = WorkBudget(1 << 30)
-    grid = _sheared_grid(n, shear, indexed=True)
-    grid['support_tables'] = {}
-    meta, arrays = mesh_tables.pack_mesh(grid, support_writer=None, budget=budget)
-    view = mesh_tables.CompactMesh(meta, arrays, support_reader=None,
-                                   expected_geometry_id=meta['geometry_id'], budget=budget)
-    geometry = MH.MimeticGeometry.from_compact(view, budget=budget)
-    capacity = [float(MH._q(c['volume_m3'])) for c in grid['cells']]
-    walls = {f['face_id']: ('temperature', 300.+float(MH._q(f['centroid_m'][1])))
-             for f in grid['faces'] if shear and len(f['owners']) == 1}
-    return grid, geometry, capacity, walls, budget
+if __package__ == 'integration':
+    from fixtures.heat_fixtures import heat_fixture as _fixture, sheared_grid as _sheared_grid
+else:
+    from ..fixtures.heat_fixtures import heat_fixture as _fixture, sheared_grid as _sheared_grid
 
 
 def _flags(info):

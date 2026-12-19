@@ -1,6 +1,7 @@
 """Bounded analytical and native initial-motion checks; no time campaign."""
 from concurrent.futures import CancelledError
 import copy
+from itertools import pairwise
 import math
 from pathlib import Path
 import sys
@@ -12,7 +13,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT/'tools'), str(ROOT/'src')]
-from tests.integration.test_new_world_structure import plan
+from tests.fixtures.new_world_fixtures import plan
 from tectonics.tools.run.new_world_layout import generate_layout_candidate
 from tectonics.tools.run.new_world_structure import generate_structure
 from tectonics.tools.run.new_world_contract import ContractError
@@ -73,7 +74,7 @@ class InitialMotionTests(unittest.TestCase):
             spans.sort(key=lambda s:s['start_fraction'])
             self.assertAlmostEqual(spans[0]['start_fraction'], 0., places=14)
             self.assertAlmostEqual(spans[-1]['end_fraction'], 1., places=14)
-            for s,t in zip(spans,spans[1:]):
+            for s, t in pairwise(spans):
                 self.assertAlmostEqual(s['end_fraction'], t['start_fraction'], places=14)
         self.assertLess(max(map(abs, r['diagnostics']['own_area_rate_sr_s'].values())), 1e-25)
 
@@ -183,7 +184,7 @@ class AnalyticalArcTests(unittest.TestCase):
         x,w = np.polynomial.legendre.leggauss(24)
         s = .5*(hi+lo)+.5*(hi-lo)*x
         r = np.cos(s)[:,None]*a+np.sin(s)[:,None]*u
-        numerical = sum(weight*.5*(hi-lo)*(np.eye(3)-np.outer(point,point)) for point,weight in zip(r,w))
+        numerical = sum(weight*.5*(hi-lo)*(np.eye(3)-np.outer(point,point)) for point,weight in zip(r,w,strict=True))
         np.testing.assert_allclose(G,numerical,atol=4e-16)
         from atlas_tectonics.kinematics import Rotation
         Q=Rotation.from_axis_angle((1.,2.,3.),.9).matrix

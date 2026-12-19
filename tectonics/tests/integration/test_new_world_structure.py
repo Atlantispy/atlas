@@ -1,5 +1,4 @@
 """Focused native structure checks; no plate campaign or time evolution."""
-import copy
 import math
 from pathlib import Path
 import sys
@@ -10,16 +9,13 @@ import numpy as np
 
 TECTONICS = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(TECTONICS/'tools'), str(TECTONICS/'src')]
-from tectonics.tools.run.new_world_contract import new_request, resolve_request, ContractError
+from tectonics.tools.run.new_world_contract import ContractError
 import tectonics.tools.run.new_world_structure as structure
-from atlas_tectonics import PreparedPrecursor, InitialSamplingCell, SphericalChart, SphericalGeometry
-
-
-def plan(seed=0, fraction=.3, support=192, plates=6, radius=6371000., memory=128 << 20):
-    settings = {k: dict(mode='fixed', value=v) for k,v in
-        dict(radius_m=radius, gravity_m_s2=9.81, plate_count=plates, continental_fraction=fraction).items()}
-    return resolve_request(new_request(f'{seed:032x}', settings=settings, support_cells=support,
-        resources=dict(max_wall_seconds=30., max_work_bytes=memory)))
+from atlas_tectonics import PreparedPrecursor, InitialSamplingCell, SphericalGeometry
+if __package__ == 'tests.integration':
+    from tests.fixtures.new_world_fixtures import plan
+else:
+    from tectonics.tests.fixtures.new_world_fixtures import plan
 
 
 class InitialStructureTests(unittest.TestCase):

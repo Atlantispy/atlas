@@ -27,24 +27,16 @@ import tectonics.tools.run.new_world_structure as structure_api
 import tectonics.tools.run.new_world_motion as motion_api
 import atlas_tectonics.planet.planetary_generation as planetary
 import atlas_tectonics.plates.layout as native_layout
-
-
-def small_plan():
-    settings = dict(
-        radius_m=dict(mode='fixed', value=6371000.),
-        gravity_m_s2=dict(mode='fixed', value=9.81),
-        plate_count=dict(mode='fixed', value=6),
-        continental_fraction=dict(mode='fixed', value=.3),
-    )
-    return contract.resolve_request(contract.new_request(
-        f'{41:032x}', settings=settings, support_cells=192,
-        resources=dict(max_work_bytes=128 << 20, max_wall_seconds=30.)))
+if __package__ == 'tests.integration':
+    from tests.fixtures.new_world_fixtures import plan as world_plan
+else:
+    from tectonics.tests.fixtures.new_world_fixtures import plan as world_plan
 
 
 class NewWorldProjectTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.plan = small_plan()
+        cls.plan = world_plan(seed=41)
         cls.candidate = layout.generate_layout_candidate(cls.plan)
         if cls.candidate.atlas is None:
             raise AssertionError('The fixed N6/support192/seed41 candidate refused: '
@@ -563,7 +555,7 @@ class NewWorldProjectTests(unittest.TestCase):
 
 class LargeReportProjectTests(unittest.TestCase):
     def test_native_1024_cell_report_roundtrip_preserves_complete_receipt(self):
-        request = copy.deepcopy(small_plan()['request'])
+        request = copy.deepcopy(world_plan(seed=41)['request'])
         request['resolution']['support_cells'] = 1024
         request['settings']['plate_count']['value'] = 12
         request['resources'] = dict(max_work_bytes=256 << 20, max_wall_seconds=120.)

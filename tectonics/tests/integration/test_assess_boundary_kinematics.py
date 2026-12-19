@@ -120,7 +120,7 @@ class KinematicsTests(unittest.TestCase):
         forward = measure([line(coordinates)], (1e-15, 2e-15, 1e-15), (100e3, 250e3))
         backward = measure([line(coordinates[::-1], left='south', right='north')],
                            (1e-15, 2e-15, 1e-15), (100e3, 250e3))
-        for a, b in zip([forward['native']] + forward['scales'], [backward['native']] + backward['scales']):
+        for a, b in zip([forward['native']] + forward['scales'], [backward['native']] + backward['scales'], strict=True):
             self.assertEqual(a['sign_changes'], b['sign_changes'])
             for key, value in a['length_share'].items():
                 self.assertAlmostEqual(value, b['length_share'][key], places=12)
@@ -365,7 +365,7 @@ class SavedWorldTests(unittest.TestCase):
     """One small generated world, saved and reopened like any user project."""
     @classmethod
     def setUpClass(cls):
-        from tests.integration.test_new_world_structure import plan
+        from tests.fixtures.new_world_fixtures import plan
         from tectonics.tools.run.new_world_layout import generate_layout_candidate
         from tectonics.tools.run.new_world_structure import generate_structure
         from tectonics.tools.run.new_world_motion import generate_motion

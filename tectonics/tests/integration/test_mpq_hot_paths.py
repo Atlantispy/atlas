@@ -28,49 +28,17 @@ from atlas_tectonics.integration.coupling import regional_inventory as RI
 from atlas_tectonics.integration.coupling import spatial_owner as SO
 from atlas_tectonics.integration.coupling import spatial_transport as ST
 from atlas_tectonics.integration.heat import mimetic_heat as MH
-from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
+
+if not __package__ or __package__ == 'integration':
+    if not __package__:
+        _tests_root = str(Path(__file__).resolve().parents[1])
+        if _tests_root not in sys.path:
+            sys.path.insert(0, _tests_root)
+    from fixtures.heat_fixtures import sheared_grid as _sheared_grid
+else:
+    from ..fixtures.heat_fixtures import sheared_grid as _sheared_grid
 
 PRIMES = (3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59)
-
-
-def _sheared_grid(n=2, shear=Q(1, 4), *, indexed=False):
-    """Valid MimeticGeometry record with non-dyadic rationals."""
-    h = Q(1, n)
-    faces, cells = {}, []
-    point = lambda x: (x[0]+shear*x[1], x[1], x[2])
-    def ident(label):
-        return hashlib.sha256(label.encode()).hexdigest() if indexed else label
-
-    for index in np.ndindex((n, n, n)):
-        cid = ident('cell:'+','.join(map(str, index)))
-        linked = []
-        for axis in range(3):
-            for end in (0, 1):
-                fi = tuple(i+end if j == axis else i for j, i in enumerate(index))
-                fid = ident(f'face:{axis}:'+','.join(map(str, fi)))
-                if fid not in faces:
-                    area = h*h
-                    normal = ((area, -shear*area, Q(0)), (Q(0), area, Q(0)), (Q(0), Q(0), area))[axis]
-                    centre = point(tuple((i if j == axis else i+Q(1, 2))*h for j, i in enumerate(fi)))
-                    faces[fid] = dict(face_id=fid, centroid_m=list(map(MH._enc, centre)),
-                                      area_vector_m2=list(map(MH._enc, normal)))
-                    if indexed:
-                        vertices = []
-                        for a, b in ((0, 0), (1, 0), (1, 1), (0, 1)):
-                            v = list(fi)
-                            v[(axis+1) % 3] += a
-                            v[(axis+2) % 3] += b
-                            vertices.append(list(map(MH._enc, point([i*h for i in v]))))
-                        faces[fid].update(vertices_m=vertices, owners=[])
-                if indexed:
-                    faces[fid]['owners'].append(cid)
-                linked.append([fid, -1 if end == 0 else 1])
-        centre = point(tuple((i+Q(1, 2))*h for i in index))
-        cells.append(dict(cell_id=cid, volume_m3=MH._enc(h**3), centroid_m=list(map(MH._enc, centre)), faces=linked))
-        if indexed:
-            cells[-1].update(kind='collar', index=list(index), physical_cell_id=cid,
-                             physical_support={'voxel_id': cid})
-    return dict(schema='test.mimetic-metric.v1', cells=cells, faces=list(faces.values()))
 
 
 def _transport_case():

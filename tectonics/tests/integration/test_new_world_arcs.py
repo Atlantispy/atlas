@@ -14,60 +14,9 @@ TECTONICS = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(TECTONICS/'src'), str(TECTONICS/'tools')]
 import tectonics.tools.run.new_world_arcs as arcs
 from tectonics.tools.run.new_world_contract import ContractError
-from tectonics.tools.run.new_world_structure import WorldStructure
-from atlas_tectonics import (SphericalFrame, SphericalChart, SphericalGeometry,
-    build_spherical_atlas, FeatureGeometry, GeologicalProvince, SurfaceSelector,
-    FeaturePrecedence)
+from atlas_tectonics import SphericalFrame
 from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
-from tests.planet.test_w01_spherical_atlas import octants
-import tests.fixtures.precursor_fixtures as native
-
-SPHERE = SphericalFrame(6371000., 'arc-control')
-
-
-def point(longitude, latitude=0.):
-    lon, lat = map(math.radians, (longitude, latitude))
-    return np.array([math.cos(lat)*math.cos(lon), math.cos(lat)*math.sin(lon), math.sin(lat)])
-
-
-def world(ring, *, rotation=None, subdivide=False, sphere=SPHERE, second=None):
-    rotation = np.eye(3) if rotation is None else rotation
-    vertices, patches = octants(sphere=sphere)
-    vertices = {name: rotation@value for name, value in vertices.items()}
-    patches = tuple(replace(p, plate_id=p.patch_id, region_id=p.patch_id,
-        chart=SphericalChart(sphere, tuple(rotation@np.asarray(p.chart.centre)))) for p in patches)
-    if subdivide:
-        vertices['middle'] = rotation@point(45.)
-        refined = []
-        for p in patches:
-            ids = []
-            for first, last in zip(p.vertex_ids, p.vertex_ids[1:]+p.vertex_ids[:1]):
-                ids.append(first)
-                if {first, last} == {'px', 'py'}:
-                    ids.append('middle')
-            refined.append(replace(p, vertex_ids=tuple(ids)))
-        patches = tuple(refined)
-    atlas = build_spherical_atlas(sphere, vertices, patches)
-    def polygon(values):
-        points = np.asarray([rotation@point(*value) for value in values])
-        # An equatorial chart retains exactly zero z for the exact-touch and
-        # coincident-edge controls; a tilted chart can introduce a real ULP gap.
-        centre = point(0.) if (0.,0.) in values else point(45.)
-        return SphericalGeometry.polygon(points, chart=SphericalChart(sphere, tuple(rotation@centre)))
-    geometries = [FeatureGeometry('crust', polygon(ring), 'fixture')]
-    provinces = [GeologicalProvince('background', 'continent', SurfaceSelector('domain'), 'fixture'),
-                 GeologicalProvince('feature', 'ocean', SurfaceSelector('geometry', ('crust',)), 'fixture')]
-    columns = [native.column(), native.column('ocean', crust_type='oceanic')]
-    order = ('feature', 'background')
-    if second:
-        geometries.append(FeatureGeometry('priority', polygon(second), 'fixture'))
-        provinces.append(GeologicalProvince('priority', 'priority', SurfaceSelector('geometry', ('priority',)), 'fixture'))
-        columns.append(native.column('priority'))
-        order = ('priority', 'feature', 'background')
-    case = native.case(sphere, columns=tuple(columns), geometries=tuple(geometries),
-                       provinces=tuple(provinces), precedence=FeaturePrecedence(order))
-    return atlas, WorldStructure(native.state(case), {})
-
+from tests.fixtures.new_world_fixtures import SPHERE, point, world
 
 def edge_rows(atlas, rows, pair=('px', 'py')):
     ident = next(i for i, (a, b) in enumerate(atlas.edge_vertices)

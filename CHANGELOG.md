@@ -3,6 +3,36 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev418 - 2026-12-19
+
+### Tests: the sheared heat grid, the compact heat fixture and the small new-world plans and worlds become shared fixtures
+
+- The sheared grid and the compact heat fixture built on it move from
+  two test modules into `tests/fixtures/heat_fixtures.py` as
+  `sheared_grid` and `heat_fixture`. Six heat test files import them
+  from there. The grids, capacities, walls and geometry identity they
+  produce are unchanged.
+- The small new-world plan, written three times with seeds 0, 41 and
+  42, and the arc-control sphere, point and world helpers move into
+  `tests/fixtures/new_world_fixtures.py`. Seven new-world test files
+  import them from there. The resolved plans, the atlas identity and
+  the structure state identity are unchanged. The world helper loads
+  the planet octants and the precursor fixtures only when it is
+  called, so a test that needs only a plan no longer loads them.
+- Test modules no longer import these helpers from one another, apart
+  from the scoring helpers that stay in `test_heat_accuracy.py`.
+- Four pairings now reject unequal lengths. The motion test uses
+  `itertools.pairwise` to compare adjacent spans without copying a
+  slice. Imports left unused by the moves are removed, with three
+  that were unused before.
+- `docs/SHARED_ENGINEERING.md` lists both fixtures, and its link to the
+  cosine convergence study points at the current line.
+- No package source, shared package or tool changes, and no new tests.
+  The version is part of the execution identity, which therefore
+  differs from 0.1.0.dev417; a new-world job saved by an earlier
+  version can refuse to resume. Nothing is claimed for saved motions,
+  managed tectonics jobs or the W12 cache.
+
 ## 0.1.0.dev417 - 2026-12-19
 
 ### One shared record hash in the drained-column workflow, an example store that appears only when complete, less repeated work in the convection audit
