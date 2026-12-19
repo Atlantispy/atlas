@@ -3,8 +3,9 @@
 Every command runs the real layered column through the package: the case is prepared by the package alone, advances
 commit whole steps through the accepted clock, and continuation after save/load or in a fresh process reaches the
 uninterrupted result within the retained parity. Cancellation between steps keeps the accepted prefix; inspection and
-status run no physics and read only the root and the requested commit; a changed source or runtime identity refuses
-continuation but not inspection; invalid requests change nothing.
+status run no physics and read only the root and the requested commit; a project made under another source or runtime
+identity is continued and the later builds are recorded by step, while altered records refuse; invalid requests
+change nothing.
 SPDX-License-Identifier: AGPL-3.0-only
 """
 from contextlib import closing, contextmanager
@@ -217,22 +218,222 @@ print(json.dumps(dict(history=status['project']['history'], reads=reads, streams
         self.assertEqual(set(out['reads']), {record['root_key'], out['head']})
         self.assertEqual(out['streams'], [])
 
-    def test_a_changed_identity_refuses_continuation_but_not_inspection(self):
-        cli('create', '--root', self.root, '--project', P)
-        cli('advance', '--root', self.root, '--project', P, '--steps', 2)
-        cli('save', '--root', self.root, '--project', P, '--to', self.folder/'saved')
-        changed = ('0'*64, '1'*64)
-        with mock.patch.object(W, 'identities', return_value=changed):
+    def test_a_changed_identity_continues_verified_history_and_tracks_builds(self):
+        V2, V3 = ('0'*64, '1'*64), ('2'*64, '3'*64)
+        R, S, T, U = '1'*32, '2'*32, '3'*32, '4'*32
+        saved = self.folder/'saved'
+        who = threading.local()                     # each thread is its own build; V2 unless it says otherwise
+
+        def at(step, build):
+            return dict(from_step=step, source_id=build[0], runtime_id=build[1])
+
+        def read(path):
+            return json.loads(Path(path).read_text(encoding='utf-8'))
+
+        def record(project):
+            return read(self.root/project/'project.json')
+
+        def run(project):
+            return read(self.root/project/'status.json')['run']
+
+        def write(path, value):
+            Path(path).write_text(json.dumps(value), encoding='utf-8')
+
+        def code(call, *args, **kwargs):
             with self.assertRaises(W.JobError) as caught:
-                W.advance(self.root, P, steps=1)
-            self.assertEqual(caught.exception.code, 'SOURCE_MISMATCH')
-            with self.assertRaises(W.JobError) as caught:
-                W.load(self.root, Q, self.folder/'saved')
-            self.assertEqual(caught.exception.code, 'SOURCE_MISMATCH')
-            status = W.status(self.root, P)['project']
-            self.assertFalse(status['identity_matches_current'] or status['capabilities']['advance'])
-            self.assertEqual(W.inspect(self.root, P)['commit']['accepted_steps'], 2)
-        self.assertFalse((self.root/Q).exists())
+                call(*args, **kwargs)
+            return caught.exception.code
+
+        def tree(folder):
+            return {path.name: path.read_bytes() for path in sorted(folder.iterdir())}
+
+        W.create(self.root, P)
+        W.advance(self.root, P, steps=2)
+        W.save(self.root, P, saved)
+        original, origin = tree(saved), record(P)
+        self.assertNotIn('continuations', origin)
+        self.assertNotIn('continuations', read(saved/'project.json'))
+        with mock.patch.object(W, 'identities', lambda: getattr(who, 'build', V2)):
+            with self.subTest('inspecting and loading record nothing; a run that keeps no step records nothing'):
+                status = W.status(self.root, P)['project']
+                self.assertEqual((status['identity_matches_current'], status['capabilities']['advance'],
+                                  status['continuations']), (False, True, []))
+                self.assertEqual(W.inspect(self.root, P)['commit']['accepted_steps'], 2)
+                W.load(self.root, Q, saved)
+                self.assertEqual({k: v for k, v in record(Q).items() if k not in ('project_id', 'loaded_head')},
+                                 {k: v for k, v in origin.items() if k != 'project_id'})
+                nothing = W.advance(self.root, Q, steps=1, max_seconds=1e-9)['project']
+                self.assertEqual((nothing['run']['outcome'], nothing['run']['accepted_steps'], nothing['continuations']),
+                                 ('REFUSED_DEADLINE', 0, []))
+                self.assertNotIn('continuations', record(Q))
+                self.assertNotIn('pending_identity', run(Q))
+
+            with self.subTest('a kept step records its build once, from the step the run began at'):
+                first = W.advance(self.root, Q, steps=1)['project']
+                self.assertEqual(first['continuations'], [at(2, V2)])
+                self.assertEqual(record(Q), dict(origin, project_id=Q, loaded_head=record(Q)['loaded_head'],
+                                                 continuations=[at(2, V2)]))       # the creating identities stay
+                self.assertNotIn('pending_identity', run(Q))
+                self.assertEqual(W.advance(self.root, Q, steps=1)['project']['continuations'], [at(2, V2)])
+                W.save(self.root, Q, self.folder/'saved2')
+                self.assertEqual(read(self.folder/'saved2'/'project.json')['continuations'], [at(2, V2)])
+
+            with self.subTest('a third build after save and load; a project record that cannot be written'):
+                who.build = V3
+                W.load(self.root, R, self.folder/'saved2')
+                self.assertEqual(W.status(self.root, R)['project']['continuations'], [at(2, V2)])
+                with mock.patch.object(W, '_write_project', side_effect=W.JobError('PROJECT_UNWRITTEN', 'no')):
+                    self.assertEqual(code(W.advance, self.root, R, steps=1), 'PROJECT_UNWRITTEN')
+                left = run(R)                           # the outcome and the note are both kept
+                self.assertEqual((left['state'], len(left['commits']), left['pending_identity']),
+                                 ('completed', 1, dict(source_id=V3[0], runtime_id=V3[1])))
+                behind = W.status(self.root, R)['project']      # until settled, the history is one build short
+                self.assertEqual((behind['continuations'], behind['head']['accepted_steps']), ([at(2, V2)], 5))
+                after = W.advance(self.root, R, steps=1)['project']
+                self.assertEqual(after['continuations'], [at(2, V2), at(4, V3)])
+                self.assertEqual(record(R)['continuations'], [at(2, V2), at(4, V3)])
+                self.assertNotIn('pending_identity', run(R))
+                self.assertEqual(W.inspect(self.root, R)['commit']['accepted_steps'], 6)
+
+            with self.subTest('the project record written and the status not: settled once, never added twice'):
+                real = W._write_patiently
+
+                def outcome_unwritten(path, value, tries=10):
+                    if path.name == 'status.json' and value['run']['state'] != 'running':
+                        raise PermissionError('held')
+                    return real(path, value, tries)
+                with mock.patch.object(W, '_write_patiently', outcome_unwritten):
+                    self.assertEqual(code(W.advance, self.root, Q, steps=1), 'STATUS_UNWRITTEN')
+                self.assertEqual(record(Q)['continuations'], [at(2, V2), at(4, V3)])
+                self.assertEqual((run(Q)['state'], run(Q)['pending_identity']),
+                                 ('running', dict(source_id=V3[0], runtime_id=V3[1])))
+                W.save(self.root, Q, self.folder/'saved3')
+                self.assertEqual(record(Q)['continuations'], [at(2, V2), at(4, V3)])
+                self.assertEqual(read(self.folder/'saved3'/'project.json')['continuations'], [at(2, V2), at(4, V3)])
+                self.assertNotIn('pending_identity', run(Q))
+                who.build = V2
+
+            with self.subTest('a run stopped after its commits is settled by the next save'):
+                poll, polls = W._Watch.__call__, []
+
+                def stop(watch):
+                    polls.append(1)
+                    if len(polls) == 3:
+                        raise KeyboardInterrupt
+                    return poll(watch)
+                with mock.patch.object(W._Watch, '__call__', stop), self.assertRaises(KeyboardInterrupt):
+                    W.advance(self.root, P, steps=6)
+                self.assertEqual((run(P)['state'], run(P)['pending_identity']),
+                                 ('interrupted', dict(source_id=V2[0], runtime_id=V2[1])))
+                self.assertNotIn('continuations', record(P))
+                stopped = W.status(self.root, P)['project']
+                self.assertEqual((stopped['continuations'], stopped['head']['accepted_steps']), ([], 4))
+                files = [(self.root/P/name).read_bytes() for name in ('project.json', 'status.json')]
+                self.assertEqual(code(W.advance, self.root, P, steps=STEPS), 'INVALID_REQUEST')
+                self.assertEqual([(self.root/P/name).read_bytes() for name in ('project.json', 'status.json')],
+                                 files)                     # an invalid request settles nothing
+                W.save(self.root, P, self.folder/'saved4')
+                self.assertEqual(record(P)['continuations'], [at(2, V2)])
+                self.assertEqual(read(self.folder/'saved4'/'project.json')['continuations'], [at(2, V2)])
+                self.assertNotIn('pending_identity', run(P))
+
+            with self.subTest('a run overtaken before a step of its own is credited with nothing'):
+                W.load(self.root, T, saved)
+                poll, polls = W._Watch.__call__, []
+
+                def overtake(watch):
+                    polls.append(1)
+                    if len(polls) == 2:                 # another writer, bypassing the lock, commits one step
+                        s = W.store(W._ledger_path(self.root/T))
+                        try:
+                            outside = L.Ledger.open(s, origin['ledger_id'], source_id=origin['source_id'],
+                                                    runtime_id=origin['runtime_id'])
+                            K.Clock(outside).advance(steps=1)
+                        finally:
+                            s.close()
+                    return poll(watch)
+                with mock.patch.object(W._Watch, '__call__', overtake):
+                    answer = W.advance(self.root, T, steps=3)
+                self.assertEqual((answer['project']['run']['outcome'], answer['project']['run']['commits'],
+                                  answer['project']['continuations']), ('REFUSED_STALE_PARENT', [], []))
+                self.assertNotIn('continuations', record(T))
+                self.assertNotIn('pending_identity', run(T))
+
+            with self.subTest('two builds waiting on one project, and a save between them, keep every entry'):
+                W.load(self.root, S, saved)
+                poll, begun, answers = W._Watch.__call__, threading.Event(), {}
+                patient = W._lock_patiently
+
+                def first_poll(watch):
+                    begun.set()
+                    return poll(watch)
+
+                def worker(name, build, call, *args, **kwargs):
+                    who.build = build
+                    try:
+                        answers[name] = call(*args, **kwargs)
+                    except BaseException as exc:
+                        answers[name] = exc
+                with mock.patch.object(W._Watch, '__call__', first_poll), \
+                        mock.patch.object(W, '_lock_patiently', lambda path, seconds=2.: patient(path, 120.)):
+                    threads = [threading.Thread(target=worker, args=('V2', V2, W.advance, self.root, S),
+                                                kwargs=dict(steps=1))]
+                    threads[0].start()
+                    self.assertTrue(begun.wait(120))
+                    threads += [threading.Thread(target=worker, args=('V3', V3, W.advance, self.root, S),
+                                                 kwargs=dict(steps=1)),
+                                threading.Thread(target=worker, args=('save', V3, W.save, self.root, S,
+                                                                      self.folder/'saved5'))]
+                    for thread in threads[1:]:
+                        thread.start()
+                    for thread in threads:
+                        thread.join(300)
+                self.assertEqual([type(answers[name]) for name in ('V2', 'V3', 'save')], [dict]*3, answers)
+                self.assertEqual(record(S)['continuations'], [at(2, V2), at(3, V3)])    # neither overwrote the other
+                kept = read(self.folder/'saved5'/'project.json')['continuations']
+                self.assertIn(kept, ([at(2, V2)], [at(2, V2), at(3, V3)]))              # whichever it followed
+                W.load(self.root, U, self.folder/'saved5')                               # and it loads
+
+            with self.subTest('altered records refuse'):
+                good = record(S)
+                for label, change in (
+                        ('another creating build, well formed', lambda r: r.update(source_id='5'*64)),
+                        ('a 64-digit number for a digest', lambda r: r.update(root_key=int('1'*64))),
+                        ('an empty history', lambda r: r.update(continuations=[])),
+                        ('a truth value for a step', lambda r: r['continuations'][0].update(from_step=True)),
+                        ('the same build twice running',
+                         lambda r: r['continuations'].append(dict(r['continuations'][-1], from_step=4))),
+                        ('a history beyond the head', lambda r: r['continuations'][-1].update(from_step=4)),
+                        ('a history out of order', lambda r: r['continuations'].reverse())):
+                    with self.subTest(record=label):
+                        altered = json.loads(json.dumps(good))
+                        change(altered)
+                        write(self.root/S/'project.json', altered)
+                        self.assertEqual(code(W.status, self.root, S), 'INVALID_STATE')
+                        self.assertEqual(code(W.advance, self.root, S, steps=1), 'INVALID_STATE')
+                        self.assertEqual(code(W.save, self.root, S, self.folder/'never'), 'INVALID_STATE')
+                write(self.root/S/'project.json', good)
+                status = read(self.root/S/'status.json')
+                self.assertTrue(status['run']['commits'])
+                for label, note, start in (('not a build', dict(source_id='x', runtime_id=V3[1]), 3),
+                                           ('a run that began beyond the head', dict(source_id=V3[0], runtime_id=V3[1]), 9),
+                                           ('steps kept from the head itself', dict(source_id=V2[0], runtime_id=V2[1]), 4)):
+                    with self.subTest(status=label):
+                        altered = dict(status, run=dict(status['run'], state='running', start_step=start,
+                                                        pending_identity=note))
+                        write(self.root/S/'status.json', altered)
+                        self.assertEqual(code(W.advance, self.root, S, steps=1), 'INVALID_STATE')
+                        self.assertEqual(code(W.save, self.root, S, self.folder/'never'), 'INVALID_STATE')
+                        self.assertEqual((record(S), read(self.root/S/'status.json')), (good, altered))
+                write(self.root/S/'status.json', status)
+                wrong = self.folder/'wrong-origin'
+                shutil.copytree(saved, wrong)
+                write(wrong/'project.json', dict(read(saved/'project.json'), source_id='5'*64))
+                self.assertEqual(code(W.load, self.root, '5'*32, wrong), 'INVALID_STATE')
+                self.assertFalse((self.root/('5'*32)).exists())
+                self.assertEqual(W.advance(self.root, S, steps=1)['project']['continuations'],
+                                 [at(2, V2), at(3, V3), at(4, V2)])
+        self.assertEqual(tree(saved), original)                  # the first save was only ever read
 
     def test_invalid_requests_change_nothing(self):
         cli('create', '--root', self.root, '--project', P)

@@ -3,6 +3,48 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev424 - 2026-12-19
+
+### I02 column projects made by an earlier version continue on this one
+
+- Changed behaviour. `tools/run/i02_column_workflow.py` refused to
+  `load` or `advance` a project made under another source or runtime
+  identity (`SOURCE_MISMATCH`). It now loads it and continues it from
+  its committed head with the build now loaded. Completed steps, the
+  saved folder and the creating identities in the project record and
+  ledger are unchanged; nothing is rebound and no earlier code is run.
+- What is recorded. The project record gains `continuations`, one
+  `{from_step, source_id, runtime_id}` entry for each later build, by
+  the step its own commits begin at. It is added only after that build
+  has kept a step, is carried through `save` and `load`, and is absent
+  from a project no other build has continued, whose files are
+  unchanged. `status` answers carry `continuations` (empty when none).
+  `capabilities.advance` no longer depends on the identity;
+  `identity_matches_current` still reports it.
+- Visible while a run by another build is active or stopped: its
+  status holds `run.pending_identity`. After a stopped run the entry is
+  added by the next `advance` or `save`, so `save` may first complete
+  the project's own record, and until then `status` shows the history
+  one build short while the steps exist.
+- New error code `PROJECT_UNWRITTEN`: the steps are committed but the
+  project record could not be updated; the next `advance` or `save`
+  completes it.
+- Still refused, `INVALID_STATE`: a project record whose identities
+  are not those of its ledger root, a malformed history or one beyond
+  the committed head, a malformed pending note. Digests in project and
+  status records must now be strings; a 64-digit number is refused.
+- Limits. The case must be the same (`case_id`). State labels in the
+  ledger are the creating build's; `continuations` is the account of
+  later builds. A run is credited by its own commits; after a hard
+  stop, by the head having moved, so steps from a writer outside the
+  worker lock are not attributed reliably. Results after the change
+  are this version's; agreement with the earlier version holds only
+  while the column physics is unchanged. A W12 run or managed W12 job
+  saved by an earlier version still refuses.
+- `docs/SHARED_ENGINEERING.md` lists `_open_ledger` and the helpers.
+- No package source or shared package changes, and no new tests: one
+  existing test was renamed and rewritten in place.
+
 ## 0.1.0.dev423 - 2026-12-19
 
 ### New-world work saved by an earlier version continues on this one

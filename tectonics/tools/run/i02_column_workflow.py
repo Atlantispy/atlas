@@ -9,7 +9,9 @@ polls between steps, and every accepted step is kept. ``status`` and ``inspect``
 snapshot of the ledger and never run physics or write the project. ``save`` is a consistent online backup of the
 ledger store; ``load`` checks that every commit of a saved project restores consistently (ranges, step relations and
 identities; a saved project is trusted input, so this is not a check of who wrote it) and restores it into a new
-project, which ``advance`` continues only under the same source and runtime identity. The managed-job seams of
+project. A project made by another build of Atlas is continued by the build now loaded: its record and ledger keep
+the identities of the build that created it, and the project record gains ``continuations``, one entry for each
+later build, by the step from which that build's own commits begin. The managed-job seams of
 tectonics_job.py (process lock, atomic JSON files, error codes) are reused. Operational timings stay in status files
 and are never recorded in a state; but where a deadline or a separate request ends a process, the next request
 re-solves its starting stage cold, so the continued history agrees with an unsplit one within the retained parity,
@@ -65,6 +67,11 @@ SOURCES = ('tools/run/i02_column_workflow.py', 'tools/run/tectonics_job.py', 'to
 RUN_STATES = ('running', 'completed', 'partial', 'cancelled', 'refused', 'failed', 'interrupted')
 MAX_JSON = 64 << 10
 JobError = jobs.JobError
+_HEX64 = re.compile(r'[0-9a-f]{64}')
+
+
+def _is_sha256(value):
+    return type(value) is str and bool(_HEX64.fullmatch(value))
 
 
 # ----------------------------------------------------------------------------- identities, case and store
@@ -193,14 +200,45 @@ def _directory(root, project_id, *, existing=True):
     return root, directory
 
 
+def _active(project):
+    """(source_id, runtime_id) of the build whose commits end the project's history: the latest continuation's, else
+    the creating build's."""
+    last = project['continuations'][-1] if 'continuations' in project else project
+    return last['source_id'], last['runtime_id']
+
+
+def _valid_continuations(items, project, steps):
+    """``continuations`` as this tool writes it: a non-empty list of {from_step, source_id, runtime_id}, the steps
+    increasing within the schedule and each build differing from the one before it (the creating build first)."""
+    previous, pair = -1, (project['source_id'], project['runtime_id'])
+    ok = type(items) is list and bool(items) and type(steps) is int
+    for entry in items if ok else ():
+        ok = (type(entry) is dict and set(entry) == {'from_step', 'source_id', 'runtime_id'}
+              and type(entry['from_step']) is int and previous < entry['from_step'] < steps
+              and _is_sha256(entry['source_id']) and _is_sha256(entry['runtime_id'])
+              and (entry['source_id'], entry['runtime_id']) != pair)
+        if not ok:
+            break
+        previous, pair = entry['from_step'], (entry['source_id'], entry['runtime_id'])
+    if not ok:
+        raise JobError('INVALID_STATE', 'The project continuation history is invalid.')
+
+
+def _within(project, accepted_steps):
+    """Every continuation begins below the committed head: a build is recorded only once its own step is kept."""
+    if 'continuations' in project and project['continuations'][-1]['from_step'] >= accepted_steps:
+        raise JobError('INVALID_STATE', 'The project continuation history exceeds its committed head.')
+
+
 def _record(value, *, extra):
-    """A project record exactly as this tool writes it: the fixed keys (plus ``extra``), the supported case and the
-    root key of its ledger. Anything else is refused rather than copied along."""
+    """A project record exactly as this tool writes it: the fixed keys (plus ``extra`` and, once another build has
+    continued it, ``continuations``), the supported case and the root key of its ledger. Anything else is refused
+    rather than copied along."""
     from atlas_tectonics.integration import ledger as L
-    if type(value) is not dict or set(value) != PROJECT_KEYS | set(extra):
+    if type(value) is not dict or set(value) - {'continuations'} != PROJECT_KEYS | set(extra):
         raise JobError('INVALID_STATE', 'The project record is not one this workflow writes.')
     for key in ('ledger_id', 'source_id', 'runtime_id', 'root_key', *extra):
-        if not re.fullmatch('[0-9a-f]{64}', str(value[key])):
+        if not _is_sha256(value[key]):
             raise JobError('INVALID_STATE', 'The project record is invalid.')
     spec = reader._read_json(reader._path(ROOT/CASE, maximum=MAX_JSON), MAX_JSON)
     if (value['schema'] != PROJECT_SCHEMA or value['case'] != CASE or type(spec) is not dict
@@ -208,6 +246,9 @@ def _record(value, *, extra):
             or value['root_key'] != L.root_key(value['ledger_id']) or value['status'] != 'WORKING NON-CANON'
             or value['scope'] != SCOPE):
         raise JobError('INVALID_STATE', 'The project record does not describe this supported case and ledger.')
+    if 'continuations' in value:
+        schedule = spec.get('schedule')
+        _valid_continuations(value['continuations'], value, schedule.get('steps') if type(schedule) is dict else None)
     return value
 
 
@@ -234,11 +275,58 @@ def _status(directory):
     value = _json_file(directory/'status.json')
     if (type(value) is not dict or value.get('schema') != STATUS_SCHEMA or value.get('project_id') != directory.name
             or type(value.get('attempt')) is not int or not 0 <= value['attempt'] <= MAX_ATTEMPTS
-            or not all(re.fullmatch('[0-9a-f]{64}', str(value.get(key))) for key in ('head', 'head_state'))
+            or not all(_is_sha256(value.get(key)) for key in ('head', 'head_state'))
             or value.get('run') is not None and (type(value['run']) is not dict
                                                  or value['run'].get('state') not in RUN_STATES)):
         raise JobError('INVALID_STATE', 'The saved project status is invalid.')
+    run = value.get('run')
+    if run is not None and 'pending_identity' in run:      # written only while another build's run is unsettled
+        pending, start = run['pending_identity'], run.get('start_step')
+        if (type(pending) is not dict or set(pending) != {'source_id', 'runtime_id'}
+                or not all(_is_sha256(item) for item in pending.values()) or type(start) is not int or start < 0
+                or 'commits' in run and type(run['commits']) is not list):
+            raise JobError('INVALID_STATE', 'The saved project status is invalid.')
     return value
+
+
+def _write_project(directory, project):
+    try:
+        _write_patiently(directory/'project.json', project)
+    except OSError as exc:
+        raise JobError('PROJECT_UNWRITTEN', 'Every accepted step is committed, but the project record could not be '
+                                            'updated with the build that computed them; the next advance or save '
+                                            'completes it.') from exc
+
+
+def _settle_pending(directory, project, state, accepted_steps):
+    """Complete the record of a run by another build that ended before it could: under the worker lock, the project
+    record gains that build from the run's first step when the run kept a step, and the marker is cleared.
+
+    A run records ``pending_identity`` in its status before its first step. Where its own commits are recorded they
+    decide; for a run that stopped without recording them, the head having moved past its start does (so steps an
+    outside writer added, which this tool does not support, would be credited to it). The project record is written
+    before the marker is cleared, and a build already at the end of the history is not added twice. The history, as
+    it is and as it would become, is checked against the head before either file is written.
+    """
+    run = state.get('run')
+    if run is None or 'pending_identity' not in run:
+        return project
+    start, pending = run['start_step'], run['pending_identity']
+    _within(project, accepted_steps)
+    if start > accepted_steps:
+        raise JobError('INVALID_STATE', 'The project status records a run that began beyond the committed head.')
+    kept = bool(run['commits']) if 'commits' in run else accepted_steps > start
+    if kept and (pending['source_id'], pending['runtime_id']) != _active(project):
+        _within(project, start)
+        project = dict(project, continuations=[*project.get('continuations', ()), dict(from_step=start, **pending)])
+        _within(project, accepted_steps)
+        _write_project(directory, project)
+    state['run'] = {key: value for key, value in run.items() if key != 'pending_identity'}
+    try:
+        _write_patiently(directory/'status.json', state)
+    except OSError:                 # the marker stays; settling it again changes nothing
+        pass
+    return project
 
 
 def _recorded(state, chain):
@@ -373,13 +461,24 @@ def _publish(root, project_id, build):
         raise
 
 
-def _live(directory, project, current):
-    """The project's own ledger store, for work that commits or backs it up; a missing store is never created."""
+def _open_ledger(store_, project):
+    """The project's ledger, whose root state must carry the creating identities its project record names: the
+    record is not taken on trust. The root is the state the ledger rebuilt on opening; no array is read again."""
     from atlas_tectonics.integration import ledger as L
+    ledger = L.Ledger.open(store_, project['ledger_id'], source_id=project['source_id'],
+                           runtime_id=project['runtime_id'])
+    root = ledger.state(ledger.root)
+    if (root.source_id, root.runtime_id) != (project['source_id'], project['runtime_id']):
+        raise JobError('INVALID_STATE', 'The project record identities disagree with its ledger root.')
+    return ledger
+
+
+def _live(directory, project):
+    """The project's own ledger store, for work that commits or backs it up; a missing store is never created."""
     reader._path(_ledger_path(directory), maximum=MAX_LEDGER)
     s = store(_ledger_path(directory))
     try:
-        return s, L.Ledger.open(s, project['ledger_id'], source_id=current[0], runtime_id=current[1])
+        return s, _open_ledger(s, project)
     except BaseException:
         s.close()
         raise
@@ -408,9 +507,8 @@ def _backup(source, destination, *, recover):
 
 
 @contextmanager
-def _reading(source, project, *, current=None, recover=True):
+def _reading(source, project, *, recover=True):
     """A ledger opened on a consistent read-only snapshot of ``source``: inspection never writes the project."""
-    from atlas_tectonics.integration import ledger as L
     source = reader._path(source, maximum=MAX_LEDGER)
     if source.stat().st_nlink != 1:                 # the same refusal as the native store's
         raise JobError('INVALID_PATH', 'A hard-linked ledger store is not supported.')
@@ -420,8 +518,7 @@ def _reading(source, project, *, current=None, recover=True):
         snapshot = folder/'ledger.sqlite'
         _backup(source, snapshot, recover=recover)
         s = store(snapshot)
-        source_id, runtime_id = (project['source_id'], project['runtime_id']) if current is None else current
-        yield s, L.Ledger.open(s, project['ledger_id'], source_id=source_id, runtime_id=runtime_id)
+        yield s, _open_ledger(s, project)
     finally:
         if s is not None:
             s.close()
@@ -492,35 +589,42 @@ def advance(root, project_id, *, steps=None, until_s=None, savepoint_steps=None,
     cancellation request left over from an earlier moment never applies to a new attempt, and an unreadable or foreign
     request file is ignored rather than stopping the physics. The answer is built before the lock is released, so it
     describes this attempt even when another advance starts at once; a run that failed answers with status "error".
+
+    A project last advanced by another build is continued by this one. The run notes its build in its status before
+    its first step (``pending_identity``); once a step of its own is kept the project record gains the build from the
+    run's first step (``continuations``) and the note is cleared. A run that keeps nothing changes no record.
     """
     from atlas_tectonics.integration import clock as K
     root, directory = _directory(root, project_id)
-    project = _project(directory)
     current = identities()
-    if current != (project['source_id'], project['runtime_id']):
-        raise JobError('SOURCE_MISMATCH', 'The project was produced under another source or runtime identity; it is '
-                                          'not silently rebound or continued.')
     if max_seconds is not None and (type(max_seconds) not in (int, float) or not 0 < max_seconds <= 3600):
         raise JobError('INVALID_REQUEST', 'The time budget is a positive number of seconds up to 3600.')
     with _lock_patiently(directory/'worker.lock'):
+        project = _project(directory)       # under the lock: only its holder writes the record
         state = _status(directory)
         if state['attempt'] >= MAX_ATTEMPTS:
             raise JobError('ATTEMPT_LIMIT', 'This project has reached its advance-attempt limit.')
         attempt = state['attempt']+1
         cancel = _cancel_path(directory, attempt)
-        s, ledger = _live(directory, project, current)
+        s, ledger = _live(directory, project)
         lease = threadpool_limits(limits=1, user_api='blas')   # reproducible single-thread preparation and physics
         started, running = time.perf_counter(), False
+        kept = None         # whether this run kept a step of its own; None while that is not known
         try:
             clock = K.Clock(ledger)
             if not _recorded(state, ledger.chain()):
                 raise JobError('INVALID_STATE', 'The project ledger does not hold the head its status records: it was '
                                                 'replaced or restored from an older copy, and is not continued.')
-            budget = clock.state.settings.maximum_seconds if max_seconds is None else float(max_seconds)
+            start_step = clock.head.accepted_steps
             try:
                 clock.check(steps=steps, until_s=until_s, savepoint_steps=savepoint_steps)
             except K.ClockError as exc:          # an invalid request: nothing ran and nothing was recorded
                 raise JobError('INVALID_REQUEST', str(exc)) from exc
+            project = _settle_pending(directory, project, state, start_step)
+            _within(project, start_step)
+            pending = ({} if current == _active(project) else
+                       dict(pending_identity=dict(source_id=current[0], runtime_id=current[1])))
+            budget = clock.state.settings.maximum_seconds if max_seconds is None else float(max_seconds)
             try:
                 leftover = stat.S_ISREG(cancel.lstat().st_mode)
             except FileNotFoundError:
@@ -532,7 +636,7 @@ def advance(root, project_id, *, steps=None, until_s=None, savepoint_steps=None,
                                                     'removed.')
                 cancel.unlink()
             state.update(attempt=attempt, run=dict(state='running', attempt=attempt, accepted_steps=0,
-                                                   start_step=clock.head.accepted_steps, head=clock.head.key))
+                                                   start_step=start_step, head=clock.head.key, **pending))
             _write_patiently(directory/'status.json', state)
             running = True
 
@@ -560,7 +664,8 @@ def advance(root, project_id, *, steps=None, until_s=None, savepoint_steps=None,
                                 head=outcome.head.key, step=outcome.step, time_s=outcome.time_s,
                                 commits=[c.key for c in outcome.commits],
                                 event=None if outcome.event is None else outcome.event.label,
-                                seconds=time.perf_counter()-started)
+                                seconds=time.perf_counter()-started, **pending)
+            kept = bool(outcome.commits)        # this request's own commits, whatever ended it
             if outcome.status == K.REFUSED_STALE_PARENT:
                 state['run']['error'] = dict(code='INVALID_STATE', message='Another writer advanced the project ledger '
                                              'outside its worker lock; the steps this run computed after its last '
@@ -573,13 +678,14 @@ def advance(root, project_id, *, steps=None, until_s=None, savepoint_steps=None,
             run = state['run']
             state['run'] = dict(state='interrupted' if interrupted else 'failed', attempt=attempt,
                                 start_step=run['start_step'], accepted_steps=run['accepted_steps'], head=run['head'],
-                                error=_safe_error(exc), seconds=time.perf_counter()-started)
+                                error=_safe_error(exc), seconds=time.perf_counter()-started, **pending)
             try:                                     # the committed head is authoritative when it can be read
                 head = ledger.head()
                 state['run'].update(accepted_steps=head.accepted_steps-run['start_step'], head=head.key,
                                     step=head.accepted_steps, time_s=head.time_s)
                 _mark(state, head)
-            except Exception:
+                kept = head.accepted_steps > run['start_step']
+            except Exception:           # unknown: the note stays for the next advance or save to settle
                 pass
             if interrupted:
                 try:
@@ -590,6 +696,20 @@ def advance(root, project_id, *, steps=None, until_s=None, savepoint_steps=None,
         finally:
             lease.restore_original_limits()
             s.close()
+        if pending and kept is not None:
+            if kept:        # the project record first: until it is written the note in the status stands
+                updated = dict(project, continuations=[*project.get('continuations', ()),
+                                                       dict(from_step=start_step, **pending['pending_identity'])])
+                try:
+                    _write_project(directory, updated)
+                except JobError:
+                    try:
+                        _write_patiently(directory/'status.json', state)
+                    except OSError:
+                        pass
+                    raise
+                project = updated
+            del state['run']['pending_identity']
         try:
             _write_patiently(directory/'status.json', state)
         except OSError as exc:
@@ -652,8 +772,9 @@ def _answer(project_id, directory, own=None, project=None):
     that answer describes its own finished attempt, never one that starts once the lock is released, and its
     capabilities are those at the release (an advance waiting for the lock may take it at once). If this answer cannot
     be built, the command reports that error; the recorded outcome stays in the status file. ``project`` is the
-    fixed project record read and checked before advance took the worker lock; the identities are always
-    computed afresh."""
+    project record read under advance's worker lock, with any build it has just added; the identities are always
+    computed afresh. A status call takes no lock: beside a run that is ending it may show the history one build
+    short."""
     current = identities()
     project = _project(directory) if project is None else project
     if own is not None:
@@ -667,6 +788,7 @@ def _answer(project_id, directory, own=None, project=None):
         chain = ledger.chain()
         head = ledger.describe(chain[-1])
         recorded = _recorded(state, chain)
+    _within(project, head['accepted_steps'])
     run = state['run']
     if run is not None and run['state'] == 'running':
         # Progress comes from the committed head; a worker that exited without recording an outcome is interrupted.
@@ -676,7 +798,7 @@ def _answer(project_id, directory, own=None, project=None):
             run['accepted_steps'] = head['accepted_steps']-start
         if not busy:
             run['state'] = 'interrupted'
-    ready = (not busy and continuable and recorded and head['remaining_steps'] > 0 and state['attempt'] < MAX_ATTEMPTS
+    ready = (not busy and recorded and head['remaining_steps'] > 0 and state['attempt'] < MAX_ATTEMPTS
              and _free(_cancel_path(directory, state['attempt']+1)))
     return dict(schema=SCHEMA, status='ok', project=dict(
         id=project_id, case=project['case'], case_id=project['case_id'], ledger_id=project['ledger_id'],
@@ -684,8 +806,11 @@ def _answer(project_id, directory, own=None, project=None):
         worker_active=busy, head=head, history=head['history'], recorded_head_on_ledger=recorded,
         capabilities=dict(advance=ready, cancel=busy and run is not None and run['state'] == 'running', inspect=True,
                           save=not busy),
-        identity_matches_current=continuable,
-        continuation='Whole steps of the fixed global schedule; the same source and runtime identity is required.',
+        identity_matches_current=continuable, continuations=project.get('continuations', []),
+        continuation='Whole steps of the fixed global schedule. The ledger and its states keep the identities of the '
+                     'build that created the project; continuations lists each later build by the step its commits '
+                     'begin at, and gains a build only after a step of its own is kept (after a stopped run, at the '
+                     'next advance or save).',
         source_status='WORKING NON-CANON'))
 
 
@@ -702,9 +827,11 @@ def inspect(root, project_id, *, commit=None, field=None):
 
 
 def save(root, project_id, destination):
-    """A consistent online backup of the project's ledger and its project record, published as a new directory."""
+    """A consistent online backup of the project's ledger and its project record, published as a new directory.
+
+    Where a run by another build stopped before recording itself, the project's own record is completed first, as
+    the next advance would (_settle_pending), so the backup carries the same history."""
     root, directory = _directory(root, project_id)
-    project = _project(directory)
     target = Path(destination).absolute()
     parent = reader._path(target.parent, directory=True)
     _fits(parent, LONGEST_IN_SAVE, 'save destination')
@@ -712,10 +839,16 @@ def save(root, project_id, destination):
     if target.exists() or target.is_symlink():
         raise JobError('REQUEST_CONFLICT', 'The save destination already exists; nothing is overwritten.')
     with _lock_patiently(directory/'worker.lock'):
-        s, ledger = _live(directory, project, (project['source_id'], project['runtime_id']))
+        project = _project(directory)       # under the lock, as advance reads it
+        state = _status(directory)
+        s, ledger = _live(directory, project)
         staging = parent/('.i02-'+uuid.uuid4().hex[:12])    # published with one rename, never half-written
         try:
-            head = ledger.head()
+            chain = ledger.chain()
+            head = chain[-1]
+            if _recorded(state, chain):
+                project = _settle_pending(directory, project, state, head.accepted_steps)
+            _within(project, head.accepted_steps)
             staging.mkdir()
             s.backup_to(staging/'ledger.sqlite')
             saved = {key: value for key, value in project.items() if key != 'loaded_head'}
@@ -731,24 +864,23 @@ def save(root, project_id, destination):
 
 
 def load(root, project_id, source):
-    """Verify a saved project completely and restore it as a new project; continuing it needs the same identity.
+    """Verify a saved project completely and restore it as a new project, whichever build saved it.
 
-    The saved directory is only read. Its record must be exactly what save() writes, its identities must be the ones
-    now in force, and every commit of its ledger must restore and reproduce its identity before anything is created.
-    A saved project is trusted input: these checks establish that it is consistent, not who wrote it.
+    The saved directory is only read. Its record must be exactly what save() writes, its ledger root must carry the
+    creating identities the record names, its continuation history must lie below its head, and every commit of its
+    ledger must restore and reproduce its identity before anything is created. The identities and the history are
+    carried over as saved; the build now loaded is recorded only when it keeps a step. A saved project is trusted
+    input: these checks establish that it is consistent, not who wrote it.
     """
     _fits(Path(source).absolute(), LONGEST_IN_SAVED, 'saved project')
     saved = reader._path(source, directory=True)
     record = _record(_json_file(saved/'project.json'), extra=('saved_head',))
-    current = identities()
-    if current != (record['source_id'], record['runtime_id']):
-        raise JobError('SOURCE_MISMATCH', 'The saved project was produced under another source or runtime '
-                                          'identity; it is not silently rebound or continued.')
     root, directory = _directory(root, project_id, existing=False)
-    with _reading(saved/'ledger.sqlite', record, current=current, recover=False) as (s, ledger):
+    with _reading(saved/'ledger.sqlite', record, recover=False) as (s, ledger):
         head = ledger.head()
         if head.key != record['saved_head']:
             raise JobError('INVALID_STATE', 'The saved ledger head differs from its project record.')
+        _within(record, head.accepted_steps)
         if s.statistics()['snapshots'] != len(ledger.chain()):
             raise JobError('INVALID_STATE', 'The saved store holds records that are not commits of this ledger.')
         ledger.verify_chain()                       # every state and stock restores and reproduces its identity

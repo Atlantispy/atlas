@@ -432,10 +432,11 @@ and its v2 column record's `endpoint_guess_rate`.
 Content-addressed chunks share every unchanged payload. Prepared operators are never
 stored.
 
-`Ledger.open(store, ledger_id, source_id=…, runtime_id=…)` requires the identities its
-caller declares to equal those recorded with the history (a check only as good as that
-declaration: the workflow declares the identities it computes, and `restored()` below
-does not repeat it), then rebuilds the root
+`Ledger.open(store, ledger_id, source_id=…, runtime_id=…)` takes the identities its
+caller declares and does not itself refuse a different pair. The workflow makes the
+check at its own boundary: on every open (`_open_ledger`) the rebuilt root state must
+carry the creating identities the project record names, so an edited record refuses
+with `INVALID_STATE` (`restored()` below does not repeat it). The open then rebuilds the root
 through `ColumnReference`, `ColumnSettings`, the material restorer, the W08
 constructor and `initial_state`, which recompute every fingerprint and cross-check;
 the root's identity must reproduce. A successor is rebuilt by the engine-owned
@@ -515,7 +516,9 @@ exhausted), `cancelled`, `refused`, `failed` or `interrupted`; the history is
   file is held, because the ledger head is authoritative. A reader holding the file for
   longer at the end of a run makes `advance` report `STATUS_UNWRITTEN`: every accepted
   step is committed, but the outcome is not recorded, and status shows the run as
-  `interrupted` at the committed head. Any exception after the run starts is recorded
+  `interrupted` at the committed head. `PROJECT_UNWRITTEN` is the same case for the
+  project record of a run by another build (below): the steps are committed, the
+  build is not yet listed, and the next `advance` or `save` lists it. Any exception after the run starts is recorded
   as `failed` or `interrupted` with the committed head. The answer is built before the
   worker lock is released, so it describes this attempt even when another advance,
   waiting for the lock, starts at once; its capabilities are those at the release. An
@@ -544,8 +547,9 @@ exhausted), `cancelled`, `refused`, `failed` or `interrupted`; the history is
   handle and held on two probes 50 ms apart, so status also works on a read-only
   project. A running run's progress, and a run whose worker exited without reporting
   (shown as `interrupted`), are reported from the committed head. The capabilities
-  offer `advance` only when it can run (identity, remaining steps, attempt limit, a
-  free request path, and a ledger holding the recorded head). Each read copies the
+  offer `advance` only when it can run (remaining steps, attempt limit, a
+  free request path, and a ledger holding the recorded head); the identity of the
+  build that created the project is no longer a condition. Each read copies the
   ledger file, so its cost follows the file's size (for the supported case about 45 KB
   at creation and 140 KB once all 16 steps are saved one by one).
 - **save** is a consistent online backup plus the project record, built in a staging
@@ -607,8 +611,22 @@ type. A ledger commit is none of them, and adding a port for it belongs to the I
 project route, not here. The job seams are process-level and type-free, so they fit.
 
 The source identity binds the workflow's own files and the case inputs; the runtime
-identity is the package's `ExecutionContext` identity. A changed identity refuses
-continuation and load but still allows inspection. Timings stay in status files and
+identity is the package's `ExecutionContext` identity. Since `0.1.0.dev424` a project
+made under another identity loads and is continued by the build now loaded, from its
+committed head. The project record, the ledger and every state keep the identities of
+the build that created the project (a state's labels are inherited from the root, so
+they do not name the build that computed a later step). The project record's
+`continuations` is the account of later builds: one `{from_step, source_id,
+runtime_id}` entry for each change of build, added only after that build has kept a
+step of its own, carried through `save` and `load`, and at most one per step of the
+schedule. A run by another build first notes itself in its status
+(`run.pending_identity`, visible in `status` while the run is active or stopped);
+after a stopped run the entry is added by the next `advance` or `save`, which may
+therefore write the project's own record, and until then `status` shows the history
+one build short. The supported case must be the same (`case_id`), and steps added
+by an outside writer that ignores the worker lock are not attributed reliably.
+Results after the change are the loaded build's; agreement with the earlier build
+holds only while the column physics is unchanged. Timings stay in status files and
 are never recorded in a state, but a deadline stop or a separate request ends a
 process. The canonical route re-solves its starting stage cold; the nondefault
 snapshot uses its carried accepted predictor (sections 4–5). This is not the I10 project/UI route.
@@ -734,8 +752,8 @@ historical [i02 timing receipt r13](https://github.com/Atlantispy/atlas/blob/154
 records the complete package and workflow source bindings at `dcc1fc4`.
 
 **Paused and saved jobs of other routes.** This integration changes what earlier
-W12 and New World jobs recorded, so they refuse to continue, by design (nothing is
-rebound):
+W12 and New World jobs recorded. W12 jobs refuse to continue; New World jobs did until
+`0.1.0.dev423` (nothing is rebound in either case):
 
 - A managed W12 job records its worker sources and the package execution identity; a
   job started before the integration refuses `resume` with `SOURCE_MISMATCH`, and a
