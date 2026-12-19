@@ -6,7 +6,7 @@ import math
 import sys
 from types import SimpleNamespace as NS
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 
@@ -581,6 +581,57 @@ class DirectHeat(unittest.TestCase):
                             self.assertIsNone(result.actual_lu_nnz)
                             self.assertLessEqual(result.schur_back, core.TOL)
         self.assertEqual(budget.reserved_bytes, entry)
+
+    def test_compiled_preconditioner_passes(self):
+        if core._compiled_precondition is None:
+            self.skipTest('requires the compiled preconditioner passes')
+        from scipy.linalg import lu_factor, lu_solve
+        restrict, prolong = core._compiled_precondition
+        rng = np.random.default_rng(7)
+        # Groups of one to three faces with one to seven coarse modes, as the block tables store them.
+        sizes, modes = rng.integers(1, 4, 9), rng.integers(1, 8, 9)
+        group_ptr = np.concatenate(([0], np.cumsum(sizes)))
+        dof_ptr, sq_ptr = 6*group_ptr, np.concatenate(([0], np.cumsum((6*sizes)**2)))
+        offsets = np.concatenate(([0], np.cumsum(modes)))
+        p_ptr = np.concatenate(([0], np.cumsum(6*sizes*modes)))
+        order = rng.permutation(int(group_ptr[-1]))
+        lu_data, piv_data, P_data = np.empty(sq_ptr[-1]), np.empty(dof_ptr[-1], np.int32), rng.normal(size=p_ptr[-1])
+        factors = []
+        for j, size in enumerate(6*sizes):
+            factors.append(lu_factor(rng.normal(size=(size, size))))
+            lu_data[sq_ptr[j]:sq_ptr[j+1]] = factors[-1][0].ravel(order='F')
+            piv_data[dof_ptr[j]:dof_ptr[j+1]] = factors[-1][1]
+        v, c = rng.normal(size=dof_ptr[-1]), rng.normal(size=offsets[-1])
+        v.flags.writeable = False
+        for width in (np.int32, np.int64):
+            faces = order.astype(width)
+            q, z = np.empty(offsets[-1]), np.empty(len(v))
+            restrict(0, 9, faces, dof_ptr, offsets, p_ptr, P_data, v, q)
+            self.assertEqual(prolong(0, 9, faces, dof_ptr, sq_ptr, offsets, p_ptr, lu_data, piv_data, P_data, v, c, z,
+                                     np.empty(18)), 0)
+            for j in range(9):
+                rows = core.modes(faces[group_ptr[j]:group_ptr[j+1]])
+                P = P_data[p_ptr[j]:p_ptr[j+1]].reshape(-1, modes[j])
+                coarse = slice(offsets[j], offsets[j+1])
+                np.testing.assert_allclose(q[coarse], P.T@v[rows], rtol=1e-13, atol=1e-13)
+                np.testing.assert_allclose(z[rows], lu_solve(factors[j], v[rows])+P@c[coarse], rtol=1e-11, atol=1e-11)
+        # A solve through the compiled passes issues what the per-pair loops issue, with six modes per face too.
+        _, geo, cap, _, budget = uniform._fixture(2, Q(1, 4))
+        old = np.arange(len(cap), dtype=float)
+        with core.assemble(geo, 1., budget=budget) as a:
+            for tau, policy in ((core._TAU, None), (math.inf, None), (math.inf, dict(force_l2=True))):
+                with patch.object(core, '_TAU', tau), core.prepare(a, cap, DT, {}, coarse_policy=policy) as p:
+                    self.assertEqual(int(p.factors.offsets[-1]) > len(p.factors.blocks), tau == math.inf)
+                    issued = []
+                    # The compiled passes, the per-pair loops, and the loops replayed after a pass reports a zero pivot.
+                    for second in (Mock(wraps=prolong), None, Mock(return_value=1)):
+                        with (patch.object(core, '_compiled_precondition', second and (restrict, second)),
+                              core.solve(p, old, np.zeros_like(old), {}) as result):
+                            self.assertTrue(second is None or second.called)
+                            issued.append((result.F, result.linear_T))
+                    for other in issued[1:]:
+                        for mine, theirs in zip(issued[0], other, strict=True):
+                            np.testing.assert_allclose(mine, theirs, rtol=1e-12, atol=1e-12)
 
     def test_stored_krylov_windows_and_unwind(self):
         from atlas_shared.execution import temp_arrays

@@ -732,6 +732,8 @@ def _completed(m, a, workflow, record, phase, *, artifacts):
         record['public_temperature_k'] = {'minimum': float(temperatures.min()),
             'maximum': float(temperatures.max()), 'count': int(temperatures.size),
             'array_sha256': sha256(temperatures.tobytes()).hexdigest()}
+        m.prepared_interval_driver._note(record, 'heat_forward_memory',
+            lambda: m.J.I.F.METER.record(a.case['budget'], m.J.I.F.METER_POLICY))
         record['heat_first_pass'] = m.J.I.F.FUNCTIONS.PARALLEL.report()
         record['heat_low_predictor'] = m.J.I.F.LOW.report()
         door = m.J.I.F.DOOR

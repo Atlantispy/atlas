@@ -3,6 +3,19 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev401 - 2026-12-19
+
+### Tectonics
+
+- The direct degree-two heat solver runs the two per-pair passes of its
+  Krylov preconditioner as compiled loops over the stored block tables,
+  on both the direct and the multilevel coarse route. A nonfinite
+  output replays the earlier per-pair loops. The order of floating-point
+  operations differs, so last digits can change; the solver's acceptance
+  criteria are unchanged.
+- The first interval's run record now carries the heat memory meter
+  report, as later intervals' records already do.
+
 ## 0.1.0.dev400 - 2026-12-18
 
 ### Tectonics

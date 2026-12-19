@@ -391,7 +391,7 @@ class _BlockTable(_Table):
 
 
 class _OverlapTable(_Table):
-    __slots__ = ("left", "right", "group_ptr", "group_faces", "dof_ptr", "sq_ptr", "corr_data", "corr_seen")
+    __slots__ = ("left", "right", "group_ptr", "group_faces", "dof_ptr", "sq_ptr", "max_dim", "corr_data", "corr_seen")
 
     def __init__(self, left, right, group_ptr, group_faces):
         self.left = left
@@ -403,6 +403,7 @@ class _OverlapTable(_Table):
         sq = np.zeros(len(left) + 1, np.int64)
         np.cumsum(sizes * sizes, out=sq[1:])
         self.sq_ptr = sq
+        self.max_dim = int(sizes.max()) if sizes.size else 0
 
     def allocate_correction(self):
         self.corr_data = np.empty(int(self.sq_ptr[-1]))
@@ -901,6 +902,90 @@ def _compile_schur_acc():
 _compiled_seeded_action = None
 _compiled_action, _ACTION_ROUTE = L2._compile_route(_compile_action)
 _compiled_schur_acc, _SCHUR_ROUTE = L2._compile_route(_compile_schur_acc)
+_PRECONDITION_CHUNK = 512
+
+
+def _compile_precondition():
+    """Both per-pair passes of the Krylov preconditioner over the block tables _factors built."""
+    import numba
+    from numba import njit, types
+
+    if numba.config.DISABLE_JIT:
+        return None
+
+    @njit(nogil=True, fastmath=False, cache=False)
+    def restrict(j0, j1, faces, dof_ptr, offsets, p_ptr, P_data, v, q):
+        for j in range(j0, j1):
+            first = dof_ptr[j]//6
+            k0 = offsets[j]
+            k = offsets[j+1]-k0
+            row = p_ptr[j]
+            for col in range(k):
+                q[k0+col] = 0.0
+            for step in range(dof_ptr[j+1]//6-first):
+                base = 6*np.int64(faces[first+step])
+                for t in range(6):
+                    x = v[base+t]
+                    for col in range(k):
+                        q[k0+col] += P_data[row+col]*x
+                    row += k
+
+    @njit(nogil=True, fastmath=False, cache=False)
+    def prolong(j0, j1, faces, dof_ptr, sq_ptr, offsets, p_ptr, lu_data, piv_data, P_data, v, c, z, work):
+        for j in range(j0, j1):
+            d0 = dof_ptr[j]
+            n = dof_ptr[j+1]-d0
+            first = d0//6
+            for step in range(n//6):
+                base = 6*np.int64(faces[first+step])
+                for t in range(6):
+                    work[6*step+t] = v[base+t]
+            # LAPACK getrs: row interchanges, unit lower solve, upper solve, on the column-major factor.
+            for i in range(n):
+                other = piv_data[d0+i]
+                work[i], work[other] = work[other], work[i]
+            s0 = sq_ptr[j]
+            for col in range(n):
+                x = work[col]
+                at = s0+col*n
+                for r in range(col+1, n):
+                    work[r] -= lu_data[at+r]*x
+            for col in range(n-1, -1, -1):
+                at = s0+col*n
+                x = work[col]/lu_data[at+col]
+                work[col] = x
+                for r in range(col):
+                    work[r] -= lu_data[at+r]*x
+            k0 = offsets[j]
+            k = offsets[j+1]-k0
+            row = p_ptr[j]
+            for step in range(n//6):
+                base = 6*np.int64(faces[first+step])
+                for t in range(6):
+                    coarse = 0.0
+                    for col in range(k):
+                        coarse += P_data[row+col]*c[k0+col]
+                    row += k
+                    value = work[6*step+t]+coarse
+                    if not math.isfinite(value):
+                        return 1
+                    z[base+t] = value
+        return 0
+
+    reals = types.Array(types.float64, 1, 'C', readonly=True)
+    wide = types.Array(types.int64, 1, 'C', readonly=True)
+    pivots = types.Array(types.int32, 1, 'C', readonly=True)
+    for width in (types.int32, types.int64):
+        faces = types.Array(width, 1, 'C', readonly=True)
+        restrict.compile((types.int64, types.int64, faces, wide, wide, wide, reals, reals, types.float64[::1]))
+        prolong.compile((types.int64, types.int64, faces, wide, wide, wide, wide, reals, pivots, reals, reals, reals,
+                         types.float64[::1], types.float64[::1]))
+    restrict.disable_compile()
+    prolong.disable_compile()
+    return restrict, prolong
+
+
+_compiled_precondition, _PRECONDITION_ROUTE = L2._compile_route(_compile_precondition)
 
 
 def action_build_info():
@@ -1662,8 +1747,17 @@ def _krylov(p,rhs,cancel,flexible=False,z_store=None,v_store=None):
     offsets = h.offsets
     faces = ov.group_faces
     single = len(faces) == m
-    eg_modes = None if single else modes(faces)
     dof_ptr = ov.dof_ptr
+    # The compiled passes read the tables as _factors types them; any other layout keeps the per-pair loops.
+    tables = (dof_ptr, offsets, blocks.p_ptr, ov.sq_ptr, blocks.P_data, blocks.lu_data, blocks.piv_data, faces)
+    kernel = _compiled_precondition
+    if kernel is not None and not (m and all(map(_schur_operand, tables)) and faces.dtype in (np.int32, np.int64)
+            and [a.dtype for a in tables[:-1]] == [np.int64]*4+[np.float64]*2+[np.int32]):
+        kernel = None
+    if kernel is not None:
+        restrict, prolong = kernel
+        work = np.empty(ov.max_dim)
+    eg_modes = None if single or kernel is not None else modes(faces)
     uniform = single and offsets[-1] == m
     if uniform:
         bases = blocks.P_data.reshape(m, 6, 1)
@@ -1682,6 +1776,25 @@ def _krylov(p,rhs,cancel,flexible=False,z_store=None,v_store=None):
         return slice(lo, lo+6)
 
     def precondition(v):
+        if kernel is not None and _compiled_errstate_ok() and _schur_operand(v) and v.dtype == np.float64:
+            q = np.empty(offsets[-1])
+            for j in range(0, m, _PRECONDITION_CHUNK):
+                _check(cancel)
+                restrict(j, min(m, j+_PRECONDITION_CHUNK), faces, dof_ptr, offsets, blocks.p_ptr, blocks.P_data, v, q)
+            c = L2.correction(h.coarse,q,cancel) if flexible else h.coarse.solve(q)
+            z = np.empty_like(v)
+            if _schur_operand(c) and c.dtype == np.float64:
+                for j in range(0, m, _PRECONDITION_CHUNK):
+                    _check(cancel)
+                    if prolong(j, min(m, j+_PRECONDITION_CHUNK), faces, dof_ptr, ov.sq_ptr, offsets, blocks.p_ptr,
+                               blocks.lu_data, blocks.piv_data, blocks.P_data, v, c, z, work):
+                        break
+                else:
+                    return z
+        # Only a nonfinite output reaches here; the per-pair loops then raise NumPy's own warnings and refusals.
+        nonlocal eg_modes
+        if eg_modes is None and not single:
+            eg_modes = modes(faces)
         q = np.empty(offsets[-1])
         for j in range(m):
             if j % 128 == 0:
