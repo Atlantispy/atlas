@@ -3,6 +3,61 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev427 - 2026-12-19
+
+### An interval-chain save is data: it continues on the recipient's own Atlas and Python
+
+- Changed behaviour. `chain_restart.py --source-journal JOURNAL` with no
+  `--config-template` now takes the save as data only. It continues on the
+  Atlas this Python imports (or this checkout's, or `--package-root`) and
+  on this Python, wherever the save is, also where it was written. Nothing
+  the save carries or names is run: not its package, its Python, its
+  delivery materialiser, its layout tool or its CHECK3 reader. The run is
+  branded not scientifically permissible (`data-only-import`), with the
+  delivery and layout checks recorded as not checked.
+- An owner restarting an unmoved, unchanged save with the package and
+  Python it names now passes `--trust-owner-runtime`. That keeps the
+  earlier behaviour. It refuses when the save has moved, when it is run by
+  another Python, or when the package, version or interpreter has changed
+  since the save was written; the message says to rerun without it.
+- An unfinished save made by an earlier version continues from its first
+  unfinished step on the updated build. Completed steps are kept as they
+  are and the change is recorded (`cross_version_upgrade`). Completed-work
+  leftovers are discarded unless `--keeps-json` names them.
+- A save updated more than once in the same folder (a second and a third
+  checkout or Python, or back on the first) keeps its completed steps: the
+  journal records each installation the folder held (`written_before`).
+- The configuration beside the journal is read once and must be the one
+  the journal was written with (its `config_sha256`); another is refused.
+  A journal from before that field existed is taken with the
+  configuration beside it, unbound, as before.
+- A save that carried its own package (workspace = the save) continues on
+  a checkout or a packaged install elsewhere. `relocate_profile` in
+  `atlas_shared.execution.save_points` moves such a profile onto the
+  recipient's package; its query folder and historical inputs stay named
+  in the save. `atlas-shared` stays 0.1.47, so its version number does not
+  tell whether an installed copy has this change.
+- New `--successor-grid PATH` names the issue record's pinned grid on this
+  machine, beside `--issue-record`. A missing grid is refused at staging.
+  The chain checks the grid against its pin before an interval producer.
+- Limit, kept on purpose. A finished save is extended (`--extend-to`) as
+  data only on the package tree it was written with, in a packaged install
+  that holds the resource admission modules. On a changed package, or on a
+  checkout, it is refused unless a reviewed package change is supplied.
+  Redoing an adopted interval on the updated build (`--earliest-affected-step`)
+  is not refused.
+- Limits of layout. The recipient's `atlas_tectonics` must be a checkout's
+  `tectonics/src` or a folder of its own named by one `.pth` file; one in
+  the interpreter's shared `site-packages` is refused. The recipient's
+  Python must be able to import `atlas_shared` from inside its own tree or
+  the package folder. An old profile still names its modules by file path
+  and a fixed set of keys (`run_fresh_interval.py`), so a later move of
+  those source files will refuse old saves at the first step.
+- Not shown. No real older save was continued through a step. On a
+  stripped copy of a real finished save the driver's start checks and the
+  next producer's dry run passed with nothing launched; a step was run
+  only on stand-in steps in the tests.
+
 ## 0.1.0.dev426 - 2026-12-19
 
 ### A saved world's structure and motion made by an earlier version continue on this one

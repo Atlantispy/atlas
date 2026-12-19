@@ -2,9 +2,12 @@
 
 Start with the journal for the attempt you want to use. A journal records which steps completed. A saved calculation inside an unfinished step can still be useful. The chain decides which results it can take when it opens the save.
 
+A save named by its journal alone is taken as data. It continues on the Atlas and the Python that run the command, and nothing the save carries or names is run. The run is branded not scientifically permissible. To restart your own unmoved, unchanged save with the package and Python it names, add `--trust-owner-runtime`.
+
 | Situation | Route |
 | --- | --- |
 | Unfinished diagnostic, same package | Stage a restart from the first unfinished step. The journal and its associated configuration supply the defaults. |
+| Unfinished diagnostic made by an earlier version | The same command on the updated Atlas. Completed steps are kept and the first unfinished step runs on the new build. |
 | Unfinished diagnostic copied to a new folder | Use the journal in the copy. Check the [external inputs and supported layout](DEVELOPMENT_TOOLS.md#moving-a-diagnostic-chain-save-what-the-recipient-must-supply) first. |
 | Changed package | Identify the first affected step and the earlier package. The issue record must name the readers. A rollback into adopted work starts at a producer. |
 | Clean completed chain with more intervals wanted | Use `--extend-to` with the new total and bookings for the additional stages. |
@@ -18,11 +21,22 @@ Run from the checkout with Python 3.12. Replace `JOURNAL` with the path to the s
 python -B tools/runs/chain_restart.py --source-journal JOURNAL --no-launch
 ```
 
-The [command](../tools/runs/chain_restart.py#L1099) can infer the configuration and package from a prepared save. To specify both explicitly, add `--config-template CONFIG --package-root PACKAGE`. Keep the journal, configuration, package and profile together when moving a supported single-folder save. The original records retain their path spellings. The importer maps paths to the new home. A saved CHECK3 result remains tied to the reader selected by the attempt that wrote it.
+The [command](../tools/runs/chain_restart.py) can infer the configuration from a prepared save. The package is the Atlas this Python imports, else this checkout's, or the one `--package-root` names; a package or Python inside the save is refused. `--issue-record` and `--successor-grid` name the issue record and its pinned grid where they are on this machine. To specify both explicitly, add `--config-template CONFIG --package-root PACKAGE`. Keep the journal, configuration, package and profile together when moving a supported single-folder save. The original records retain their path spellings. The importer maps paths to the new home. A saved CHECK3 result remains tied to the reader selected by the attempt that wrote it.
 
-[Restart staging](../tools/runs/chain_restart.py#L716) requires a diagnostic profile and stays within the recorded interval count. It checks the journal or pinned sibling configuration for that count. With neither available, a legacy journal can establish at most its highest recorded interval. A successful stage returns `STAGED`, the new configuration and its digest, the journal destination and `predicted_first_step`. Compare the prediction with `actual_rerun_from` after launch. A refusal returns a reason and exit code 1.
+[Restart staging](../tools/runs/chain_restart.py#L988) requires a diagnostic profile and stays within the recorded interval count. It checks the journal or pinned sibling configuration for that count. With neither available, a legacy journal can establish at most its highest recorded interval. A successful stage returns `STAGED`, the new configuration and its digest, the journal destination and `predicted_first_step`. Compare the prediction with `actual_rerun_from` after launch. A refusal returns a reason and exit code 1.
 
-For a package change, supply `--earliest-affected-step` using the configured step name. Use `--reader` repeatedly or `--readers` with comma-separated names when supplying the reader list. Affected adopted intervals are parked newest first. An unchanged package normally takes the [saved frontier](../tools/runs/chain_restart.py#L371). If the producer exited successfully just before the driver could checkpoint it, the driver can set its outputs aside and repeat the step using eligible saves.
+For a package change, supply `--earliest-affected-step` using the configured step name. Use `--reader` repeatedly or `--readers` with comma-separated names when supplying the reader list. Affected adopted intervals are parked newest first. An unchanged package normally takes the [saved frontier](../tools/runs/chain_restart.py#L377). If the producer exited successfully just before the driver could checkpoint it, the driver can set its outputs aside and repeat the step using eligible saves.
+
+### Data-only continuation and its limits
+
+- The delivery materialiser, layout tool and carried scripts of the save are not used. The CHECK3 reader is this checkout's own; staging refuses when it is absent or differs from its pin.
+- A different package tree, version or interpreter from the earlier run is recorded as `cross_version_upgrade`. Completed-work leftovers are then discarded unless `--keeps-json` names a family with a reason. Kept leftovers are read by the new build's driver; name them only when that is intended.
+- `--trust-owner-runtime` applies without `--config-template`, to a save still where it was written, run by the Python it names. It refuses when the package, version or interpreter has changed since the save was written; rerun without it. An interpreter gains compiled cache files in use, so a save that carries its own Python often counts as changed.
+- The recipient's `atlas_tectonics` is a checkout's `tectonics/src` or a folder of its own named by one `.pth` file. One in the interpreter's shared `site-packages` is refused. The recipient's Python must import `atlas_shared` from inside its own tree or the package folder; `atlas-shared` stays 0.1.47, so the version number does not show whether that copy can rebase a carried profile.
+- A profile whose query folder lies in the save is run with the save's layout: the output's parent folder must hold the `store` and `queries` folders of the same run.
+- An old profile names its modules by file path and a fixed set of keys. A later move of those source files, or a new required key, refuses an old save at its first step.
+- The pinned grid is checked against its pin before an interval producer runs, not by every restart.
+- The configuration beside the journal must be the one the journal was written with (`config_sha256`); a journal that lacks that field (written before it existed) is taken with the configuration beside it, unbound. A journal records the checkout, package and Python each of its folders held (`written_with`, and `written_before` for the ones a folder held earlier), so completed steps stay reusable after several updates in one folder.
 
 ## Extend a completed chain
 
@@ -32,16 +46,16 @@ For example, to continue through IV3 from a clean IV2 journal, provide bookings 
 python -B tools/runs/chain_restart.py --source-journal JOURNAL --extend-to 3 --bookings-json BOOKINGS.json --no-launch
 ```
 
-[Continuation](../tools/runs/chain_restart.py#L902) requires a sequential `PASS` with checkpoints and adoption records for Root and every completed interval. Unfinished steps, recorded items, post-check failures, overlap and stop-after templates block this route. Earlier bookings are preserved. The first new producer takes the previous adoption digest. Across several continuations the driver follows the journal that produced each earlier step, including its CHECK3 selection.
+[Continuation](../tools/runs/chain_restart.py#L1183) requires a sequential `PASS` with checkpoints and adoption records for Root and every completed interval. Unfinished steps, recorded items, post-check failures, overlap and stop-after templates block this route. Earlier bookings are preserved. The first new producer takes the previous adoption digest. Across several continuations the driver follows the journal that produced each earlier step, including its CHECK3 selection.
 
-A changed package on this route requires a diagnostic source profile, a reviewed issue record and a named affected step beyond the adopted prefix. To revisit an adopted interval, use the restart route. The driver accepts positive interval counts. Execution budgets and scientific limits still apply.
+A finished save taken as data is extended only on the package tree it was written with, in a packaged install that holds the resource admission modules; a checkout, or a changed package, is refused. A changed package on this route requires a diagnostic source profile, a reviewed issue record, the earlier package and a named affected step beyond the adopted prefix. To revisit an adopted interval, use the restart route. The driver accepts positive interval counts. Execution budgets and scientific limits still apply.
 
 ## What survives a stop
 
 | Saved work | How the producer uses it |
 | --- | --- |
 | Root measurements | The diagnostic measurement option controls reuse separately. |
-| Completed queries and moving interfaces | Eligible work can survive a failed producer. The [settlement scan](../tools/runs/iv1_chain.py#L816) checks the old boundary and current end of a grown interface log in one pass. A non-empty saved prefix and the new end must each close a batch. Ordinary query logs have no growth exception. |
+| Completed queries and moving interfaces | Eligible work can survive a failed producer. The [settlement scan](../tools/runs/iv1_chain.py#L819) checks the old boundary and current end of a grown interface log in one pass. A non-empty saved prefix and the new end must each close a batch. Ordinary query logs have no growth exception. |
 | Pressure, trace, partition support and transport | Committed units allow the producer to resume within the calculation. Trace and partition support can commit in groups. An unfinished group can require further work. |
 | Enclosure and solution | A saved final trace and exact closure can supply the solution and closed graph. Their reuse follows the enclosure choice. |
 | Thermal mesh | Builds without an endpoint provider can restore the complete mesh. A compact restore counts when the mesh is usable. The qualification END provider has its own route. |
@@ -53,4 +67,4 @@ The direct route uses one worker. A fully restored predictor route can also repo
 a width of one when every advance had a pair or issue and no pool call ran.
 Use the recorded route and restore counts to distinguish the two.
 
-Without a package change, `keep_query_leftovers` covers both queries and completed heat and defaults to true. A changed resume key or torn output can prevent reuse. Across a package change, [family choices](../tools/runs/chain_restart.py#L82) govern retention. Omitted completed-work families default to keep. Receipt fields in `run.json` distinguish write costs, available saves and successful restores. Check the [recorded recovery trials and open comparisons](CURRENT_STATE.md#current-delivery-and-acceptance) before attributing a timing or scientific result to a restart.
+Without a package change, `keep_query_leftovers` covers both queries and completed heat and defaults to true. A changed resume key or torn output can prevent reuse. Across a package change, [family choices](../tools/runs/chain_restart.py#L87) govern retention. Omitted completed-work families default to keep. Receipt fields in `run.json` distinguish write costs, available saves and successful restores. Check the [recorded recovery trials and open comparisons](CURRENT_STATE.md#current-delivery-and-acceptance) before attributing a timing or scientific result to a restart.

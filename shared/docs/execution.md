@@ -55,7 +55,7 @@ must be released before either transfer. Closing provides no durability guarante
 
 [`save_points.py`](../src/atlas_shared/execution/save_points.py)
 
-- [`WriteCost`](../src/atlas_shared/execution/save_points.py#L244) collects bytes and elapsed write time per family. The [checkpoint writer](../../tectonics/src/atlas_tectonics/integration/endpoint_checkpoints.py#L1339) calls `add` after a write. `record()` exposes `written_bytes` and `write_seconds` for reporting.
+- [`WriteCost`](../src/atlas_shared/execution/save_points.py#L276) collects bytes and elapsed write time per family. The [checkpoint writer](../../tectonics/src/atlas_tectonics/integration/endpoint_checkpoints.py#L1339) calls `add` after a write. `record()` exposes `written_bytes` and `write_seconds` for reporting.
 - Use `FramedLog.count_retained` for inactive quota counts and `scan_entries` for verified content. A subsequent `read_entry(verify=False)` requires a verified scan and uninterrupted ownership of the folder lock.
 
 - `producer_save_key`, `prepare_producer_key`: the binding bytes and key of a saved result.

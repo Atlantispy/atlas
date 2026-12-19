@@ -104,6 +104,21 @@ The traced Root-to-IV1 driver and the layout tool it starts used the following i
 configuration pins the five scripts by SHA-256, two of them inside the layout arguments. It specifies the layout
 interpreter by path, and the layout tool checks the payload folder against a manifest digest.
 
+From `0.1.0.dev427` there are two routes. Naming the journal alone takes the save as data: the recipient's own
+Atlas and Python continue it, the five pinned scripts, the layout interpreter and the payload folder are not used,
+and the run is branded. The recipient then supplies:
+
+| The recipient supplies | Notes |
+| --- | --- |
+| A Python 3.12 outside the save, with no user site-packages and at most one `.pth` file | hashed once when it differs from the earlier run's (about 7,900 files, 410 MB: two walks and one read of every file; one listing walk afterwards) |
+| Atlas: a checkout's `tectonics/src`, or a package folder of its own named by that one `.pth` | a package in the shared `site-packages` is refused |
+| `atlas_shared` importable from inside that Python's tree or the package folder | it must hold the 0.1.47 `save_points.py` of this version; the version number does not show that |
+| The issue record and its successor grid | `--issue-record`, `--successor-grid` |
+| The save with its `store` and `queries` folders beside its outputs | the save's own layout |
+
+Naming a configuration (`--config-template`), or `--trust-owner-runtime` on an unmoved save, keeps the earlier
+route described below.
+
 From `0.1.0.dev287` the five pinned scripts travel in the save: whenever a configuration is frozen
 (`run prepare`, or `chain_restart.py` staging a restart or a continuation), each is copied into the attempt's
 `carried-scripts/` folder, checked against its pin, and the configuration names the copy. Every existing check then

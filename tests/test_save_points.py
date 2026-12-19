@@ -1,5 +1,6 @@
 """Focused unit tests for shared atomic writes and replace retries (#98 98-8)."""
 from concurrent.futures import ThreadPoolExecutor
+import os
 import json
 from pathlib import Path
 import tempfile
@@ -135,6 +136,35 @@ class TrustedReadTests(unittest.TestCase):
             path.write_bytes(b'X' + raw[1:])
             with self.assertRaises(SP.SavePointCorrupt):
                 SP.FramedLog.count_retained(path, **self.MARKS)
+
+        # #126, a save that carries its package (its workspace is the save) continued on a package elsewhere: the
+        # profile takes that package's workspace; what lies in the save is named where the save is. No file access.
+        old, new = os.path.abspath('was'), os.path.abspath('now')
+        for tail in ('native', 'pkg'):
+            row = {'workspace': old, 'native_root': tail, 'import_roots': [tail], 'completed_query_directory': 'queries',
+                   'advance_driver': {'path': tail + '/a/driver.py'}, 'modules': {'m': tail + '/a/m.py'},
+                   'historical_inputs': {'path': 'ac/inputs.json', 'sha256': '0' * 64},
+                   'output_directory': os.path.join(old, 'attempt'), 'store_directory': os.path.join(old, 'store')}
+            checkout, site = os.path.abspath('co'), os.path.abspath('site')
+            for package, workspace, named in ((os.path.join(checkout, 'tectonics', 'src'), checkout, 'tectonics/src'),
+                                              (os.path.join(site, tail), site, tail), (os.path.join(site, 'other'), site, 'other')):
+                got = SP.relocate_profile(row, old, new, package)
+                self.assertEqual((got['workspace'], got['native_root'], got['import_roots'], got['modules'],
+                                  got['advance_driver'], got['completed_query_directory'], got['historical_inputs']['path'],
+                                  got['store_directory']),
+                                 (workspace, named, [named], {'m': named + '/a/m.py'}, {'path': named + '/a/driver.py'},
+                                  os.path.join(new, 'queries'), os.path.join(new, 'ac', 'inputs.json'), os.path.join(new, 'store')))
+            # still carried where the save now is, or no package named: as before
+            for package in (os.path.join(new, tail), None):
+                self.assertEqual(SP.relocate_profile(row, old, new, package),
+                                 dict(SP.relocate(row, old, new), workspace=new))
+            # a workspace that is not the save (outside it, or a folder inside it) and a tail leaving the save: no rewrite
+            for change in ({'workspace': os.path.abspath('elsewhere')}, {'workspace': os.path.join(old, 'sub')},
+                           {'native_root': '../outside'}):
+                other = dict(row, **change)
+                got = SP.relocate_profile(other, old, new, os.path.join(checkout, 'tectonics', 'src'))
+                self.assertEqual((got['native_root'], got['import_roots'], got['modules']),
+                                 (other['native_root'], [tail], row['modules']))
 
 
 if __name__ == '__main__':

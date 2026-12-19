@@ -408,6 +408,7 @@ CONTINUE_STOP = 'interval CHECK3 sampled comparison failed'            # K1: the
 CHECK3_MEASURED = {'heat_peak_tree_rss_bytes', 'heat_samples', 'reread_peak_tree_rss_bytes', 'reread_samples',  # K7
                    'reread_bracket_ns', 'sample_interval_ns', 'comparison_decidable', 'heat_peak_below_reread_peak'}
 RETAINED = ('1-root-producer', '2-root-reader', '3-root-finalise', '4-root-adopt', '5-interval-producer')
+UPGRADE = 'cross_version_upgrade'        # a package_change record's mode: an older save on an updated build
 REVIEWED = 'REVIEWED'                                                  # K2: the issue record status F3 accepts
 JOURNAL_SCHEMA = 'atlas.iv1-chain-journal.r6'
 CHAIN_VALIDITY = {'production_acceptance': False, 'scientific_acceptance': False, 'experimental': True}
@@ -415,7 +416,8 @@ EARLIER_SCHEMAS = ('atlas.iv1-chain-journal.r4', 'atlas.iv1-chain-journal.r5', J
 PLACEHOLDER = '0'*64                     # run B's seed in its pre-launch call before run A exists (_seed checks form)
 DRY_STATUS = 'SOURCE_BOUND_COMMAND_ONLY_NOT_ADMISSION'                 # run_fresh_interval.py:1549
 WORKERS_SITE = 'atlas_tectonics/_private/integration/fresh_interval_driver.py'  # width configuration site
-LIMITS_PROBE = ('import json\nfrom atlas_tectonics._private.integration import run_prepared_restart as R\n'
+SELECTED_FIRST = 'import sys; sys.path[:0] = sys.argv[1:]\n'    # a probe's words: selected_pythonpath_roots
+LIMITS_PROBE = (SELECTED_FIRST + 'import json\nfrom atlas_tectonics._private.integration import run_prepared_restart as R\n'
                 'print(json.dumps({k: R.COMPACT_STORE_LIMITS[k] for k in ("max_store_bytes", "max_staging_bytes")}))')
 OWNED = ('adopted-', 'reader-verdict-')  # leftovers of these names are never moved: a person decides
 # Keep in sync with tectonics/src/atlas_tectonics/integration/endpoint_checkpoints.py (INTERFACE_LOG).
@@ -452,6 +454,7 @@ PROBE = ('import json, os, site, sys; u = site.getusersitepackages(); print(json
 
 
 IDENTITY_PROBE = (
+    SELECTED_FIRST +
     'import hashlib, json, atlas_tectonics as a, atlas_tectonics.integration.reuse as r\n'
     'with r.ExecutionContext("scipy") as c:\n'
     '    rt = json.dumps({"schema": "atlas.kernel-execution.v7", "backend": c.backend, '
@@ -751,7 +754,7 @@ def _journal_node(path, sha, doc):
     require(is_sha(exec_id), f'broken lineage: journal {path} lacks a valid execution_identity')
     require(is_sha(pkg_tree), f'broken lineage: journal {path} lacks a valid package tree_sha256')
     branded = _has_valid_brand(doc)
-    if 'recorded' in doc or member(doc, 'resume', 'package_change') is not None:
+    if 'recorded' in doc or member(doc, 'resume', 'package_change') is not None or doc.get('data_only') is True:
         require(branded, f'unbranded lineage: {path} lacks valid not_scientifically_permissible brand')
     return {
         'sha256': sha,
@@ -769,7 +772,7 @@ def _validate_lineage_edge(child, parent):
     has_reused = (any('reused_from' in s for s in child['steps'].values())
                   or bool(member(child['doc'], 'resume', 'reused')))
     pkg_change = member(child['doc'], 'resume', 'package_change') is not None
-    if parent['branded'] or 'recorded' in parent['doc'] or pkg_change or (
+    if parent['branded'] or 'recorded' in parent['doc'] or pkg_change or child['doc'].get('data_only') is True or (
             has_reused and _node_identity(parent) != _node_identity(child)):
         require(child['branded'],
                 f'unbranded lineage: {child["path"]} lacks not_scientifically_permissible brand')
@@ -1031,6 +1034,8 @@ def package_checks(config):
     pool = config['heat_pool']
     require(members.get(pool['member']) == pool['sha256'], f'heat pool {pool["member"]} is not the pinned R6-1-closed pool')
     delivery = config['delivery']
+    if delivery is None:        # data_only: recorded as not checked (Chain: the run is branded)
+        return {'tree_sha256': digest, 'files': count, 'bytes': size, 'delivery_sha256': None, 'delivery_members': None}
     require(inside(delivery['inventory_root'], package['root']),
             f'delivery inventory root is outside the package: {delivery["inventory_root"]}')
     selected = (members if 'atlas_shared' in package['top_level'] and
@@ -1131,9 +1136,18 @@ def probe_check(config, environment):
     return found
 
 
+def selected_pythonpath_roots(package_root):
+    """The selected package root, then a checkout's sibling shared/src (as atlas_tectonics/__init__ adds it): a
+    probe imports from these first, so an installed copy or a missing .pth never decides what it reports."""
+    package = Path(package_root).resolve()
+    shared = package.parent.parent/'shared'/'src'
+    return [str(package)] + ([str(shared)] if package.name == 'src' and shared.is_dir() else [])
+
+
 def identity_check(config, environment):
     """Preflight: probe and journal the staged package's execution identity (a record, compared with nothing)."""
-    done = run_child([config['python'], '-B', '-c', IDENTITY_PROBE], env=environment,
+    done = run_child([config['python'], '-B', '-c', IDENTITY_PROBE,
+                      *selected_pythonpath_roots(config['package']['root'])], env=environment,
                           cwd=config['interpreter']['root'], capture_output=True, text=True, timeout=120)
     require(done.returncode == 0, f'execution identity probe exited {done.returncode}: {done.stderr[-300:]}')
     lines = done.stdout.strip().splitlines()
@@ -1148,7 +1162,8 @@ def identity_check(config, environment):
 
 def store_limits(config, environment):
     """F5: the compact store limits the producer's disk headroom check adds (run_fresh_interval.py:1122)."""
-    done = run_child([config['python'], '-B', '-c', LIMITS_PROBE], env=environment,
+    done = run_child([config['python'], '-B', '-c', LIMITS_PROBE,
+                      *selected_pythonpath_roots(config['package']['root'])], env=environment,
                           cwd=config['interpreter']['root'], capture_output=True, text=True, timeout=120)
     require(done.returncode == 0, f'store limits probe exited {done.returncode}: {done.stderr[-300:]}')
     lines = done.stdout.strip().splitlines()
@@ -1399,11 +1414,14 @@ def newest_before(root, started_utc, label):
     return datetime.fromtimestamp(latest, timezone.utc).isoformat()
 
 
+DEFERRED_TIME = 'deferred_to_package_release'     # cross_version_upgrade: Chain.package_release settles it
+
+
 def _key(text):
     return os.path.normcase(text).replace(chr(92), '/')
 
 
-def release_checks(config, earlier, digest, trees, profile, config_sha, *, copied=False):
+def release_checks(config, earlier, digest, trees, profile, config_sha, *, copied=False, defer_interpreter_time=False):
     """K9 / R-1: a pinned person's release record naming this journal, or (R-1b, diagnostic tree, no capture) none and
     every identity the earlier journal recorded gone; then no live process names its trees, and no file in the
     interpreter tree was written or created at or after the earlier run's start. The package tree's test (or the
@@ -1428,6 +1446,9 @@ def release_checks(config, earlier, digest, trees, profile, config_sha, *, copie
         identities_tested = identities
     names = ([str(Path(config['resume_from']['path']).parent)] + [str(root) for root in trees.values()] +
              [config['package']['root'], config['interpreter']['root']])              # F-14: the home's two roots
+    before = member(earlier, 'pre_checks', 'probe', 'base_prefix')    # an interpreter replaced since: its processes too
+    if type(before) is str and not same_path(before, config['interpreter']['root']):
+        names.append(before)
     keys = {_key(os.path.normpath(candidate)) for name in names for candidate in (name, _long_abspath(name))}
     listed_utc = utc()
     rows = live_processes()
@@ -1436,6 +1457,7 @@ def release_checks(config, earlier, digest, trees, profile, config_sha, *, copie
     require(not alive, f'K9: {len(alive)} live process(es) still name the earlier trees: a person decides')
     release.update(live_processes_naming_trees=0, left_out_own_line=sorted(mine), earlier_started_utc=earlier['started_utc'],
                    newest_file_utc={} if copied else      # #126: copying resets file times; see package_release
+                   {'interpreter': DEFERRED_TIME} if defer_interpreter_time else
                    {'interpreter': newest_before(config['interpreter']['root'], earlier['started_utc'], 'interpreter')})
     if release['written_by'] == 'driver':                       # V-3: written to the journal folder at the start
         release['driver_record'] = {'schema': DRIVER_RELEASE, 'journal_sha256': digest,
@@ -1597,9 +1619,10 @@ def install_checks(config, when, earlier=None):
     package, pins = package_checks(config), None
     check_switches(config)
     interpreter = interpreter_checks(config) if earlier_pth is None else interpreter_checks(config, earlier_pth)
+    as_earlier = (interpreter.get('earlier_pth_tree_sha256') if 'pth_substitution' in config
+                  else interpreter['tree_sha256']) == member(old, 'interpreter', 'tree_sha256')
     if 'pth_substitution' in config:
-        require(is_sha(interpreter.get('earlier_pth_tree_sha256')) and
-                interpreter['earlier_pth_tree_sha256'] == member(old, 'interpreter', 'tree_sha256'),
+        require(as_earlier,
                 'the .pth substitution is not the earlier run\'s interpreter with its one recorded line rewritten')
         pins = {'--pth-sha256': config['pth']['sha256'], '--pi1-tree-sha256': interpreter['tree_sha256']}
     result = {'package': package, 'interpreter': interpreter,
@@ -1892,6 +1915,7 @@ def check_receipt(path, status, *, pin, prior, seeded=False):
 # reconstruction entry, a step whose heat calls all reopened their saved pairs; producer_checks binds that to the pool.
 CHECK3_READER_SHA = '3bd74817addcd673314476b3922ecac46bf3b2bc772d98664deb25eafd6e68b5'
 # #124: earlier accepted readers whose pinned receivings reused steps keep (r5 ae485a7e); new steps need r6
+CHECK3_READER = Path(__file__).resolve().with_name('check3_receiving_diagnostic_r6.py')    # the file of that pin
 CHECK3_HISTORICAL_READER_SHAS = frozenset({'ae485a7e39b8b4093a5d8ef2e2316c861a713b7950c17fa6e0a4b34e6e4c4ddd'})
 CHECK3_CLOCK = 'time.monotonic_ns; same-host system monotonic clock'
 CHECK3_PHASES = (
@@ -2103,8 +2127,12 @@ class Chain:
                     all(type(s) is dict and type(s.get('step')) is str for s in steps) and
                     len({s['step'] for s in steps}) == len(steps), 'resume_from is not a chain journal')
             self.released = earlier.get('status') in ('RUNNING', 'INTERRUPTED')
-            release = (release_checks(config, earlier, digest, self.trees, profile, config_sha, copied=self.copied)
-                       if self.released else None)
+            release = (release_checks(
+                config, earlier, digest, self.trees, profile, config_sha, copied=self.copied,
+                # a diagnostic resume whose record names a build change: the time test follows its checks
+                defer_interpreter_time=not self.copied and diagnostic_profile(profile) and not config['capture']
+                and member(read_json(config['issue_record']['path'], config['issue_record']['sha256'])[0],
+                           'package_change', 'mode') == UPGRADE) if self.released else None)
             self.earlier, self.resume_dir = earlier, Path(resume['path']).parent
             self.reusable = {s['step']: s for s in steps}
             self.journal['resume'] = {'from': {'path': resume['path'], 'sha256': digest}, 'reused': [],
@@ -2168,15 +2196,31 @@ class Chain:
     def note_workspaces(self, earlier):
         """#126: the workspace and interpreter that records written at each root of this save name (a journal's
         ``written_with``), then the ones here: ``moved`` takes a record's paths under either, when outside the save,
-        from the first to the second. A journal from before any move names its interpreter in its probe."""
+        from the first to the second. A journal from before any move names its interpreter in its probe. Names this
+        root held before the ones here (the save continued in place on another checkout or interpreter, any number of
+        times) are kept in order in ``written_before``: the earlier records still carry them."""
         known = earlier.get('written_with') if type(earlier) is dict else None
-        first = {'workspace': self.raw_profile['workspace'],
-                 'interpreter': member(earlier, 'pre_checks', 'probe', 'base_prefix')}
+        before = earlier.get('written_before') if type(earlier) is dict else None
+        before = [names for names in before if type(names) is dict] if type(before) is list else []
+        def named(profile, root, interpreter, package):
+            # a workspace that is the save itself moves with the save; its package folder may now be elsewhere
+            workspace = profile['workspace']
+            return {'workspace': None if same_path(workspace, root) else workspace, 'interpreter': interpreter,
+                    'package': package}
+        raw = self.raw_profile
+        first = named(raw, self.move[1], member(earlier, 'pre_checks', 'probe', 'base_prefix'),
+                      os.path.abspath(os.path.join(raw['workspace'], raw['native_root'])))
+        here = named(self.profile, self.move[2], self.config['interpreter']['root'], self.config['package']['root'])
+        held = {self.move[1]: first, **(known if type(known) is dict else {})}
+        for root, names in held.items():
+            if same_path(root, self.move[2]) and names != here and names not in before:
+                before.append(names)
         self.move[4].clear()
-        self.move[4].update({self.move[1]: first, **(known if type(known) is dict else {}),
-                             self.move[2]: {'workspace': self.profile['workspace'],
-                                            'interpreter': self.config['interpreter']['root']}})
+        self.move[4].update({**held, self.move[2]: here})
         self.journal['written_with'] = dict(self.move[4])
+        if before:
+            self.journal['written_before'] = before
+            self.move[4][None] = before
     def pth_substituted(self, old):
         """#126 (A, Michael): this moved save's interpreter tree, with the earlier journal's .pth hash in place of the
         one line chain_restart rewrote, is the tree ``old`` recorded (interpreter_checks earlier_pth_tree_sha256)."""
@@ -2202,15 +2246,20 @@ class Chain:
                                         member(old, 'execution_identity', 'execution_identity'))}
         change = self.package_change_checks(pre, old)               # RP: None unless the rule applies
         if change is not None:
-            for name in ('profile', 'package tree'):                # P-1, P-2 stand in for these two
+            upgrade = change.get('mode') == UPGRADE
+            for name in ('package tree',) if upgrade else ('profile', 'package tree'):    # P-1, P-2 stand in for these
                 pairs.pop(name)
-            if change.get('execution_identity_matched'):
-                pairs.pop('execution identity')
+            if change.get('execution_identity_matched') or upgrade:     # an upgrade record authorises both differences;
+                pairs.pop('execution identity')                         # P-1 keeps the strict interpreter test
+            if upgrade:
+                pairs.pop('interpreter tree')
         differ = [name for name, (now, then) in pairs.items() if then is None or now != then]
         if 'interpreter tree' in differ and self.pth_substituted(old):
             differ.remove('interpreter tree')
         # #126 (D, Michael): a moved save whose setup differs stops with the reason, never redoing completed work
-        require(self.move is None or not differ, f'the moved save setup differs from its earlier run: {differ}; '
+        # (a save still where it was written, rebased only for its workspace, gets the usual answer below)
+        require(self.move is None or same_path(self.move[1], self.move[2]) or not differ,
+                f'the moved save setup differs from its earlier run: {differ}; '
                 'completed work is not redone: resume it where the recorded setup matches')
         if 'post_check_failure' in self.earlier:
             differ.append('post_check_failure')
@@ -2219,7 +2268,8 @@ class Chain:
             require(change is None, f'package change refuses resume: {differ}')
             self.stop_reuse(f'differs from the earlier journal or is not journaled there: {differ}')
         elif change is not None:
-            admission_changes = changed_admission_steps(
+            # (an upgrade names no files: its admission modules are compared by extension_admission, its record's)
+            admission_changes = set() if change.get('mode') == UPGRADE else changed_admission_steps(
                 change, require_reviewed=not (diagnostic_profile(self.profile) and not self.config['capture']))
             if self.source_intervals is not None:
                 require(not admission_changes,
@@ -2255,13 +2305,36 @@ class Chain:
         """RP P-1, P-2 and the earlier proof for P-4 (integrity checks: any failure stops the chain), or None when the
         trees are equal or the record names no change from the earlier journal's tree (today's rule)."""
         now_tree, then_tree = member(pre, 'package', 'tree_sha256'), member(old, 'package', 'tree_sha256')
-        if then_tree is None or now_tree == then_tree:
+        if then_tree is None:
             return None
         part = self.config['issue_record']
         record, record_sha = read_json(part['path'], part['sha256'])
         change = record.get('package_change')
         if type(change) is not dict or change.get('earlier_tree_sha256') != then_tree:
             return None
+        mode = change.get('mode', 'patch_p1')
+        require(mode in ('patch_p1', UPGRADE), f'package change: unknown mode {mode!r}')
+        upgrade = mode == UPGRADE
+        if not upgrade and now_tree == then_tree:
+            return None
+        earlier_exec, now_exec = member(old, 'execution_identity'), member(pre, 'execution_identity')
+        earlier_identity = member(earlier_exec, 'execution_identity')    # K43: the start value only
+        now_identity = member(now_exec, 'execution_identity')
+        old_rt, now_rt = member(earlier_exec, 'runtime_sha256'), member(now_exec, 'runtime_sha256')
+        old_ver, now_ver = member(earlier_exec, 'version'), member(now_exec, 'version')
+        old_interp, now_interp = member(old, 'interpreter', 'tree_sha256'), member(pre, 'interpreter', 'tree_sha256')
+        if upgrade:
+            # a record staged against another journal (an earlier upgrade's, carried in a later configuration) is no
+            # change from this one: every recorded earlier value must be this journal's
+            anchors = {'earlier_execution_identity': earlier_identity, 'earlier_version': old_ver,
+                       'earlier_runtime_sha256': old_rt, 'earlier_interpreter_tree_sha256': old_interp}
+            if any(change.get(key) != value for key, value in anchors.items()):
+                return None
+            require(all(type(change.get('keeps_'+family)) is bool for family in
+                        ('queries', 'enclosure', 'heat_faces', 'measurements')),
+                    'package change: an upgrade record states each of its four keeps')
+            require(diagnostic_profile(self.profile) and not self.config['capture'],
+                    'package change: an upgrade needs a diagnostic profile and no capture')
         require(self.continuation is not True, 'package change: a continuation is refused')
         files, profile, readers = change.get('files'), change.get('earlier_profile'), record.get('readers')
         only = change.get('reader_files_only', False)                       # RFO
@@ -2316,10 +2389,11 @@ class Chain:
                     (type(row.get('old_copy')) is str or row.get('old_sha256') is None and row.get('old_copy') is None) and
                     type(row.get('diff')) is dict and type(row['diff'].get('path')) is str and
                     is_sha(row['diff'].get('sha256')))
-        require(type(files) is list and files and all(named(row) for row in files) and
+        require(type(files) is list and (files == [] if upgrade else bool(files)) and all(named(row) for row in files) and
                 len({row['path'] for row in files}) == len(files) and type(profile) is dict and
                 type(profile.get('path')) is str and is_sha(profile.get('sha256')) and
-                type(readers) is list and readers, 'package change: the issue record\'s package_change is malformed '
+                (upgrade or type(readers) is list and readers),     # an upgrade has no diff for anyone to have read
+                'package change: the issue record\'s package_change is malformed '
                 '(files with path, old/new hash, old_copy and diff; earlier_profile; readers)')
         root = self.config['package']['root']
         cached = _package_tree.get(root)                                    # 777: hashed once per run
@@ -2334,23 +2408,44 @@ class Chain:
             else:
                 earlier[row['path']] = row['old_sha256']
         put_back = hashlib.sha256(json.dumps(earlier, sort_keys=True, separators=(',', ':')).encode('utf-8')).hexdigest()
-        require(put_back == then_tree, 'package change P-1: with the named files put back the tree is not the earlier '
-                                       'journal\'s: a file differs that the record does not name, or an old hash is wrong')
-        require(profile['sha256'] == self.earlier.get('profile_sha256') and sha_file(profile['path']) == profile['sha256'],
+        require(upgrade or put_back == then_tree,
+                'package change P-1: with the named files put back the tree is not the earlier '
+                'journal\'s: a file differs that the record does not name, or an old hash is wrong')
+        raw = Path(profile['path']).read_bytes()        # read once: checked against the journal's pin, then parsed
+        require(profile['sha256'] == self.earlier.get('profile_sha256') and hashlib.sha256(raw).hexdigest() == profile['sha256'],
                 'package change P-2: the earlier profile file is not the one the earlier journal recorded')
-        earlier_profile, _ = read_json(profile['path'], profile['sha256'])
+        earlier_profile = json.loads(raw, object_pairs_hook=_unique)
         require(type(earlier_profile) is dict and
                 moved(self.move, earlier_profile, profile=True) == self.profile,               # #126
                 'package change P-2: the profiles differ')
-        earlier_exec = member(old, 'execution_identity')
-        now_exec = member(pre, 'execution_identity')
-        earlier_identity = member(earlier_exec, 'execution_identity')    # K43: the start value only
-        now_identity = member(now_exec, 'execution_identity')
         require(is_sha(earlier_identity), 'package change: the earlier journal holds no execution identity')
-        old_rt, now_rt = member(earlier_exec, 'runtime_sha256'), member(now_exec, 'runtime_sha256')
-        old_ver, now_ver = member(earlier_exec, 'version'), member(now_exec, 'version')
         identity_matched = now_identity == earlier_identity
         identity_change = None
+        if upgrade:
+            # the build itself changed: nothing of the old build is put back or compared file by file. What changed is
+            # recorded; the earlier journal's values are the anchors checked above.
+            changed = [axis for axis, differs in (
+                ('package', now_tree != then_tree), ('version', now_ver != old_ver), ('runtime', now_rt != old_rt),
+                ('interpreter', now_interp != old_interp and not self.pth_substituted(old))) if differs]
+            require(changed or not identity_matched, 'package change: the upgrade record names no change from the earlier run')
+            # the admission modules (resources monitor and gate) are compared only where the hashed package holds them
+            # and is the tree the earlier run hashed; a checkout takes them from its sibling shared/src, unrecorded
+            admission = extension_admission(root, self.config['package']['top_level'], members, now_tree != then_tree)
+            return {'record_sha256': record_sha, 'reviewed': record.get('status') == REVIEWED, 'mode': UPGRADE,
+                    'files': files, 'earlier_tree_sha256': then_tree, 'earlier_profile': profile,
+                    'runtime_identity': earlier_identity, 'reader_files_only': only,
+                    'earliest_affected_step': earliest, 'execution_identity_matched': identity_matched,
+                    'interpreter_matched': 'interpreter' not in changed,
+                    'upgrade': {'mode': UPGRADE, 'changed': changed, 'admission_dependencies': admission,
+                                'earlier_tree_sha256': then_tree, 'current_tree_sha256': now_tree,
+                                'earlier_version': old_ver, 'current_version': now_ver,
+                                'earlier_runtime_sha256': old_rt, 'current_runtime_sha256': now_rt,
+                                'earlier_interpreter_tree_sha256': old_interp, 'current_interpreter_tree_sha256': now_interp,
+                                'earlier_execution_identity': earlier_identity, 'current_execution_identity': now_identity},
+                    'keeps_queries': keeps, 'keeps_queries_reason': reason if keeps else None,
+                    'keeps_enclosure': keeps_e, 'keeps_enclosure_reason': reason_e if keeps_e else None,
+                    'keeps_heat_faces': keeps_h, 'keeps_heat_faces_reason': reason_h if keeps_h else None,
+                    'keeps_measurements': keeps_m, 'keeps_measurements_reason': reason_m if keeps_m else None}
         if identity_matched:
             if old_rt is not None:
                 require(is_sha(old_rt) and is_sha(now_rt) and old_rt == now_rt,
@@ -2396,6 +2491,12 @@ class Chain:
             self.journal['resume']['package_change']['earliest_affected_step'] = change['earliest_affected_step']
         if 'execution_identity' in change:
             self.journal['resume']['package_change']['execution_identity'] = change['execution_identity']
+        if 'upgrade' in change:         # each upgrade in its own journal; an existing brand file stays as it is (S-7)
+            brand['upgrade'] = change['upgrade']
+            self.journal['resume']['package_change'].update(
+                mode=UPGRADE, upgrade=change['upgrade'],
+                earlier_execution_identity=change['upgrade']['earlier_execution_identity'],
+                current_execution_identity=change['upgrade']['current_execution_identity'])
         path = self.home()/BRAND_FILE          # r24 D-1 (098861a9 s2): a branded home stays branded, both reasons kept
         if os.path.lexists(path):
             raw = path.read_bytes() if path.is_file() else b''
@@ -2466,15 +2567,16 @@ class Chain:
         """B-2: a PAUSED journal resumes unbranded only when this start check's package and interpreter tree digests
         equal its pause record's (ledger B2-01). A differing tree with a recorded package change is a resume across
         a fix (branded as today); without one it stops."""
-        pause, pre = self.earlier.get('pause'), self.journal['pre_checks']
+        pause, pre, old = self.earlier.get('pause'), self.journal['pre_checks'], self.earlier.get('pre_checks')
         if self.earlier.get('status') == 'STEP_LIMIT_REACHED':      # r32: stop_after is a pause by choice too
-            old = self.earlier.get('pre_checks')
             pause = {'request': None, 'before': self.earlier.get('step_limit'),
                      'package_tree_sha256': member(old, 'package', 'tree_sha256'),
                      'interpreter_tree_sha256': member(old, 'interpreter', 'tree_sha256')}
         require(type(pause) is dict, 'B-2: a PAUSED journal without its pause record: a person decides')
         now = {'package_tree_sha256': member(pre, 'package', 'tree_sha256'),
                'interpreter_tree_sha256': member(pre, 'interpreter', 'tree_sha256')}
+        paused_as_started = (pause.get('package_tree_sha256') == member(old, 'package', 'tree_sha256') and
+                             pause.get('interpreter_tree_sha256') == member(old, 'interpreter', 'tree_sha256'))
         if self.pth_substituted({'interpreter': {'tree_sha256': pause.get('interpreter_tree_sha256')}}):
             pause = dict(pause, interpreter_tree_sha256=now['interpreter_tree_sha256'])   # #126 (A): that one line apart
         equal = all(pause.get(key) == value for key, value in now.items())
@@ -2486,6 +2588,7 @@ class Chain:
             or (self.package_change is not None
                 and pause.get('interpreter_tree_sha256') == now['interpreter_tree_sha256']
                 and pause.get('package_tree_sha256') == self.package_change['earlier_tree_sha256'])
+            or (self.upgrading() and paused_as_started)     # nothing changed between its start and its pause
         )
         require(eligible,
                 'B-2: the earlier pause failed positive eligibility checks (package, interpreter, environment, '
@@ -2560,6 +2663,23 @@ class Chain:
     def home(self):
         return Path(os.path.commonpath([_long_abspath(p) for p in (self.attempt, self.store, self.queries, self.journal_dir)]))
 
+    def data_only_import(self):
+        """A save continued as data on this machine's Atlas (chain_restart's default): diagnostic only, branded in its
+        own journal, with what was not checked named. D1: a finished save is extended this way only where the
+        admission modules are the earlier run's (a reviewed package change, P-1, has its own test)."""
+        package = self.config['package']
+        require(diagnostic_profile(self.profile), 'data_only needs a diagnostic profile')
+        require(self.source_intervals is None or self.package_change is not None and not self.upgrading()
+                or extension_admission(package['root'], package['top_level'], _package_tree[package['root']][1],
+                                       member(self.journal['pre_checks'], 'package', 'tree_sha256') !=
+                                       member(self.earlier.get('pre_checks'), 'package', 'tree_sha256')) == 'matched',
+                'a finished save continued as data is extended only on the package tree it was written with, where '
+                'that tree holds its resource admission modules; on a changed package it needs a reviewed package change')
+        self.journal['data_only'] = True
+        self.brand_recorded('data-only-import')
+        self.journal['not_scientifically_permissible'].update(delivery='not_checked', layout_check='not_checked')
+        self.save()
+
     def carry_brand(self, branded_home):
         """S-5: a resume or continuation from a journal holding recorded items or a brand, or from a home that held the
         brand file before this run, is branded before its first step, whatever its key says."""
@@ -2622,7 +2742,16 @@ class Chain:
         elif self.package_change is None:
             release['newest_file_utc']['package'] = newest_before(self.config['package']['root'],
                                                                   self.earlier['started_utc'], 'package')
+        if release['newest_file_utc'].get('interpreter') == DEFERRED_TIME:
+            # replaced under a checked upgrade: nothing of the earlier run can be writing it; else today's test
+            replaced = 'interpreter' in member(self.package_change, 'upgrade', 'changed') if self.upgrading() else False
+            release['newest_file_utc']['interpreter'] = (
+                'replaced_under_cross_version_upgrade' if replaced else
+                newest_before(self.config['interpreter']['root'], self.earlier['started_utc'], 'interpreter'))
         self.save()
+
+    def upgrading(self):
+        return self.package_change is not None and self.package_change.get('mode') == UPGRADE
 
     def partial_stop_reason(self, name, attempt_files):
         """A stale RUNNING chain can outlive a child that already wrote its failure receipt."""
@@ -3569,7 +3698,10 @@ class Chain:
                     # own text is compared untouched
                     bound = moved(self.move, self._receipt_selection(step, entry, checked_path, pin),
                                   self._check3_written(entry))
-                    if carried_from(bound, checked['selection']['reader'], self.home()):
+                    # (data_only: the reader in use is this Atlas's own, the same bytes at another place)
+                    if carried_from(bound, checked['selection']['reader'], self.home()) or (
+                            self.config.get('data_only') and type(bound) is dict
+                            and bound.get('sha256') == checked['selection']['reader']['sha256']):
                         expected = dict(checked, selection=dict(checked['selection'], reader=bound))
                     require(written == json.dumps(expected, indent=1, sort_keys=True, allow_nan=False),
                             'interval CHECK3 receiving on the reused bytes differs from the journaled record')
@@ -3855,6 +3987,8 @@ class Chain:
                 if self.released:
                     self.package_release()                                    # R-1a: after the package change checks
                 self.carry_brand(branded)                                     # S-5: before the first step
+                if self.config.get('data_only'):
+                    self.data_only_import()
                 if self.earlier.get('status') in ('PAUSED', 'STEP_LIMIT_REACHED'):
                     self.pause_resume()                                       # B-2: before anything is reused
                 if self.continuation is True:
@@ -4019,7 +4153,17 @@ def shared_modules(native, names):
         sys.path[:] = before
 
 
-WRITTEN = ('save_roots', 'written_with', 'written_at', 'check3_written_at')      # #126: where a record was written; never rebased
+ADMISSION_MODULES = ('atlas_shared/machine/resources_monitor.py', 'atlas_shared/machine/resources_gate.py')
+
+
+def extension_admission(root, top_level, members, package_changed):
+    """'matched' where the resource admission modules (monitor and gate) are known to be the earlier run's: the hashed
+    package holds them and is the tree that run hashed. A checkout takes them from its sibling shared/src, which no
+    journal records: 'not_compared'. D1: a finished save continued as data is extended only on 'matched'."""
+    return ('matched' if not package_changed and 'atlas_shared' in top_level
+            and all(name in members for name in ADMISSION_MODULES)
+            and (Path(root).name, Path(root).parent.name) != ('src', 'tectonics') else 'not_compared')
+WRITTEN = ('save_roots', 'written_with', 'written_before', 'written_at', 'check3_written_at')      # #126: where a record was written; never rebased
 
 
 def save_move(config, profile, earlier=None):
@@ -4060,11 +4204,12 @@ def moved(move, value, origin=None, *, profile=False):
     if profile:
         return move[0].relocate_profile(value, origin, move[2], move[3])
     mapping = move[0].relocation(origin, move[2])
-    then = next((named for root, named in reversed(move[4].items()) if same_path(root, origin)), None)
+    then = [named for root, named in move[4].items() if root is not None and type(named) is dict and same_path(root, origin)]
+    then += move[4].get(None) or []               # and the names this root held before (note_workspaces)
     for name, here in (move[4].get(move[2]) or {}).items():     # a workspace or interpreter outside the save
-        there = then.get(name) if type(then) is dict else None
-        if type(there) is str and type(here) is str:       # the longest written prefix wins (relocate)
-            mapping[os.path.normpath(there)] = here
+        for there in (named.get(name) for named in then):
+            if type(there) is str and type(here) is str:       # the longest written prefix wins (relocate)
+                mapping[os.path.normpath(there)] = here
     return move[0].relocate(value, mapping, None, WRITTEN)
 
 
@@ -4150,7 +4295,7 @@ def load_config(path, pin):
     config, digest = read_json(path, pin)
     shape(config, FIELDS | ({'overlap', 'keep_query_leftovers', 'stop_after', 'intervals', 'open_proofs',
                              'takes_resumed_measurements', 'adopted_interval_one_sha256', 'save_root',
-                            'pth_substitution', 'diagnostic_captures', 'full_core'} & set(config)),
+                            'pth_substitution', 'diagnostic_captures', 'full_core', 'data_only'} & set(config)),
           'the configuration')                                       # o4, MSS, r20, r21: optional
     require(config['schema'] == CONFIG_SCHEMA, f'configuration schema is not {CONFIG_SCHEMA}')
     require(type(config.get('save_root', '')) is str and ('save_root' not in config or Path(config['save_root']).is_absolute()),
@@ -4179,10 +4324,18 @@ def load_config(path, pin):
             'package top_level must list distinct plain payload names (.dist-info metadata is checked separately)')
     if config['pth'] is not None:
         pinned(config['pth'], 'pth')
-    delivery = shape(config['delivery'], {'materialiser', 'inventory_root', 'sha256'}, 'delivery')
-    pinned(delivery['materialiser'], 'delivery materialiser')
-    require(type(delivery['inventory_root']) is str and is_sha(delivery['sha256']),
-            'delivery needs an inventory root and a sha256')
+    # data_only (chain_restart: a save named by its journal alone, continued on the recipient's Atlas and Python):
+    # nothing the save carries or names is run, so it has no delivery materialiser and no layout tool
+    data_only = config.get('data_only', False)
+    require(data_only is False and 'data_only' not in config or data_only is True and config['resume_from'] is not None
+            and not config['capture'] and config['continuation'] is not True
+            and config['delivery'] is None and config['layout_check'] is None and 'pth_substitution' not in config,
+            'data_only is true, on a resume without capture, delivery, layout_check or pth_substitution')
+    if not data_only:
+        delivery = shape(config['delivery'], {'materialiser', 'inventory_root', 'sha256'}, 'delivery')
+        pinned(delivery['materialiser'], 'delivery materialiser')
+        require(type(delivery['inventory_root']) is str and is_sha(delivery['sha256']),
+                'delivery needs an inventory root and a sha256')
     entries, routes = config['entries'], shape(config['routes'], {'producer', 'reader'}, 'routes')
     require(type(entries) is dict and entries, 'entries must be a non-empty map')
     for name, entry in entries.items():
@@ -4338,8 +4491,7 @@ def protected_trees(profile):
 
 
 def changed_admission_steps(change, *, require_reviewed=True):
-    dependencies = {'atlas_shared/machine/resources_monitor.py': {'producer', 'reader', 'adopt'},
-                    'atlas_shared/machine/resources_gate.py': {'producer', 'reader'}}
+    dependencies = dict(zip(ADMISSION_MODULES, ({'producer', 'reader', 'adopt'}, {'producer', 'reader'}), strict=True))
     paths = {row['path'] for row in change['files']}
     affected = set().union(*(dependencies[path] for path in paths & dependencies.keys()))
     if not affected:
@@ -4357,8 +4509,9 @@ class MixedRestart:
     def __init__(self, chain, aside, groups, intervals, origin, original, *, resuming=False, trailing=None):
         # F-5, as settle(): a mixed restart, planned now or recovered from its journal, keeps the completed-heat
         # folder only under the package change's reviewed binding.
+        # (reopened under an upgrade record, a step of the new build may have left one: park() sets it aside)
         require(not resuming or not os.path.lexists(chain.attempt.parent/'completed-heat')
-                or chain.package_change['keeps_heat_faces'],
+                or chain.package_change['keeps_heat_faces'] or chain.upgrading(),
                 'existing completed-heat folder lacks the reviewed retention binding')
         self.chain, self.aside, self.groups, self.intervals = chain, aside, groups, intervals
         self.origin, self.original_doc = origin, original
@@ -4560,7 +4713,7 @@ class MixedRestart:
         c = self.chain
         record = c.journal['resume'].setdefault('mixed', {'archive': str(self.aside), 'origin': self.origin,
                     'groups': self.groups, 'intervals': self.intervals, 'committed': []})
-        if os.path.lexists(c.attempt.parent/'completed-heat'):
+        if c.package_change['keeps_heat_faces'] and os.path.lexists(c.attempt.parent/'completed-heat'):
             record['completed_heat'] = ('retained under the reviewed keeps_heat_faces binding; each saved face is '
                                         'checked against its own inputs when read')
         parked = {row['interval'] for row in record['committed'] if row['action'] == 'park'}
@@ -4586,11 +4739,24 @@ class MixedRestart:
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 os.rename(src, dst)
                 archived.setdefault('store', []).append(name)
+        again = []
+
+        def place(*parts):
+            """Where a leftover goes: this restart's archive, or, when a reopened upgrade finds that place taken by
+            what the first parking set aside, one fresh folder beside it (the first stays as it is)."""
+            dst = self.aside.joinpath(*parts)
+            if not (c.upgrading() and os.path.lexists(dst)):
+                return dst
+            if not again:
+                again.append(next(path for index in range(1, 10000) if not os.path.lexists(
+                    path := c.attempt.parent/f'resume-aside-{index}')))
+                record.setdefault('reopen_asides', []).append(str(again[0]))
+            return again[0].joinpath(*parts)
         heat = c.attempt.parent / 'completed-heat'
         if not c.package_change['keeps_heat_faces'] and os.path.lexists(heat):
             require(heat.is_dir() and not any(inside(heat, root) for root in c.trees.values()),
                     f'{heat} is not a folder outside the trees')
-            dst = self.aside / 'completed-heat'
+            dst = place('completed-heat')
             dst.parent.mkdir(parents=True, exist_ok=True)
             os.rename(heat, dst)
             archived['completed-heat'] = ['']
@@ -4601,12 +4767,13 @@ class MixedRestart:
                 changed_q = [n for n, sz in kept_q.items() if type(sz) is int and now_q.get(n) != sz]
                 require(not changed_q, f'queries files from an earlier interval changed in place: {changed_q[:5]}')
             for unit in leftover_units(c.queries, kept_q):
-                dst = self.aside / 'queries' / unit
+                dst = place('queries', unit)
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 os.rename(c.queries / unit, dst)
                 archived.setdefault('queries', []).append(unit)
         if archived:
-            record['trailing_archived'] = archived
+            # (a reopening's own leftovers are listed apart: what the first parking set aside stays on record)
+            record['reopen_archived' if self.resuming and 'trailing_archived' in record else 'trailing_archived'] = archived
             c.checkpoint = live_checkpoint(c.trees, c.journal_dir / 'parked-trailing.checkpoint.json',
                                            write_cost=c.save_points_module().WriteCost())
             c.save()

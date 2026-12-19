@@ -124,7 +124,11 @@ def _make_standin_package(pkg_root: Path, *, version: str = '0.1.0', runtime_tag
     ):
         shutil.copyfile(TECTONICS_SRC / 'atlas_tectonics' / rel, at / rel)
 
-    _write_lf(at / '__init__.py', f'__version__ = {version!r}\n')
+    # as the real package: the version of the pyproject.toml beside a checkout's src, when there is one
+    _write_lf(at / '__init__.py', 'from pathlib import Path\nimport tomllib\n'
+              '_manifest = Path(__file__).resolve().parents[2] / "pyproject.toml"\n'
+              '__version__ = (tomllib.loads(_manifest.read_text(encoding="utf-8"))["project"]["version"]\n'
+              f'               if _manifest.is_file() else {version!r})\n')
     _write_lf(at / 'integration' / '__init__.py', '')
     _write_lf(at / '_private' / '__init__.py', '')
     _write_lf(at / '_private' / 'codecs' / '__init__.py', '')
@@ -288,6 +292,7 @@ def main():
     p = argparse.ArgumentParser(allow_abbrev=False)
     p.add_argument('subcommand', nargs='?')
     p.add_argument('--profile', required=True)
+    p.add_argument('--save-root')
     p.add_argument('--profile-sha256', required=True)
     p.add_argument('--mode', required=True, choices=('root', 'interval'))
     p.add_argument('--interval', type=int)
@@ -308,6 +313,9 @@ def main():
         print(json.dumps({{'status': 'SOURCE_BOUND_COMMAND_ONLY_NOT_ADMISSION'}}), flush=True)
         return 0
     profile = json.loads(Path(args.profile).read_bytes())
+    if args.save_root:      # #126, as atlas_runtime: the profile where the save now is, the workspace this checkout
+        from atlas_shared.execution import save_points as places
+        profile = places.relocate_profile(profile, places.save_root(profile), args.save_root, str(PKG_ROOT))
     n = 0 if args.mode == 'root' else (args.interval or 1)
     attempt = Path(profile['output_directory'])
     store = Path(profile['store_directory'])
@@ -587,6 +595,7 @@ def _write_json(path, val):
 def main():
     p = argparse.ArgumentParser(allow_abbrev=False)
     p.add_argument('--profile', required=True)
+    p.add_argument('--save-root')
     p.add_argument('--profile-sha256', required=True)
     p.add_argument('--mode', required=True, choices=('root', 'interval'))
     p.add_argument('--interval', type=int)
@@ -605,6 +614,9 @@ def main():
     p.add_argument('--record-failed-prior', action='store_true')
     args, _ = p.parse_known_args()
     profile = json.loads(Path(args.profile).read_bytes())
+    if args.save_root:      # #126, as atlas_runtime: the profile where the save now is, the workspace this checkout
+        from atlas_shared.execution import save_points as places
+        profile = places.relocate_profile(profile, places.save_root(profile), args.save_root, str(PKG_ROOT))
     n = 0 if args.mode == 'root' else (args.interval or 1)
     attempt = Path(profile['output_directory'])
     store = Path(profile['store_directory'])
@@ -724,15 +736,24 @@ if __name__ == '__main__':
 
 
 def _build_home(tmp_root: Path, *, version='0.1.0', runtime_tag='rt-v1', intervals=1,
-                diagnostic=True, capture=False, open_proofs=False) -> dict:
-    pkg_dir = tmp_root / 'tectonics' / 'src'
-    shared_dest = tmp_root / 'shared' / 'src' / 'atlas_shared'
+                diagnostic=True, capture=False, open_proofs=False, save: Path | None = None,
+                native_root='tectonics/src') -> dict:
+    """``save``: a save folder outside the workspace ``tmp_root`` that holds its own records (profile, issue record,
+    pinned scripts) and its configuration beside the journal folder, as a staged restart leaves them: the layout a
+    journal alone names. ``native_root``: the package folder inside the workspace (a checkout's, or an installed
+    one that holds atlas_shared itself)."""
+    pkg_dir = tmp_root.joinpath(*native_root.split('/'))
+    checkout = native_root == 'tectonics/src'
+    shared_dest = (tmp_root / 'shared' / 'src' if checkout else pkg_dir) / 'atlas_shared'
     shutil.copytree(SHARED_SRC / 'atlas_shared', shared_dest, ignore=shutil.ignore_patterns('__pycache__'))
+    home = tmp_root / 'home' if save is None else save
+    kept = tmp_root if save is None else save      # where the run's own records are
+    home.mkdir(parents=True, exist_ok=True)
     grid_data = {'graph_id': 'b' * 64, 'partition_id': 'c' * 64}
-    grid_ref = _write_json(tmp_root / 'grid.json', grid_data)
+    grid_ref = _write_json(kept / 'grid.json', grid_data)
     pkg = _make_standin_package(pkg_dir, version=version, runtime_tag=runtime_tag, grid_sha=grid_ref['sha256'])
 
-    mat_path = _write_lf(tmp_root / 'materialiser.py',
+    mat_path = _write_lf(kept / 'materialiser.py',
                          'from pathlib import Path\n'
                          'def delivery_inventory(root, *, members=None):\n'
                          '    if members is not None:\n'
@@ -743,7 +764,7 @@ def _build_home(tmp_root: Path, *, version='0.1.0', runtime_tag='rt-v1', interva
     _, _, _, members = iv1_chain.tree_digest(pkg_dir)
     deliv_sha = _sha_bytes(json.dumps(sorted(members), sort_keys=True, separators=(',', ':')).encode('utf-8'))
 
-    check3_reader = _write_lf(tmp_root / 'check3_reader.py', """def evaluate(*args, **kwargs):
+    check3_reader = _write_lf(kept / 'check3_reader.py', """def evaluate(*args, **kwargs):
     return {
         'schema': 'atlas.check3.sampled-result.r2', 'status': 'RECORDED', 'entries': 1,
         'sampled_only': True, 'continuous_peak_guarantee': False, 'scientific_acceptance': False,
@@ -761,19 +782,17 @@ def _build_home(tmp_root: Path, *, version='0.1.0', runtime_tag='rt-v1', interva
     interp_dir.mkdir(parents=True, exist_ok=True)
     _write_lf(interp_dir / 'marker.txt', 'interp\n')
 
-    home = tmp_root / 'home'
-    home.mkdir(parents=True, exist_ok=True)
     profile = {
         'schema': 'atlas.fresh-interval-profile.v2',
         'workspace': str(tmp_root),
-        'native_root': 'tectonics/src',
+        'native_root': native_root,
         'output_directory': str(home / 'outputs'),
         'store_directory': str(home / 'store'),
-        'completed_query_directory': 'home/queries',
+        'completed_query_directory': 'home/queries' if save is None else str(home / 'queries'),
         'completed_query_limits': {'max_store_bytes': 1 << 20, 'max_entries': 1000},
         'qualification_status': (iv1_chain.DIAGNOSTIC if diagnostic else 'QUALIFIED_PROOF_CANDIDATE'),
     }
-    profile_ref = _write_json(tmp_root / 'profile.json', profile)
+    profile_ref = _write_json(kept / 'profile.json', profile)
 
     red_sha = 'd' * 64
     issue = {
@@ -794,7 +813,7 @@ def _build_home(tmp_root: Path, *, version='0.1.0', runtime_tag='rt-v1', interva
             'issue': {'identity': '3' * 64, 'inputs': {'grid_sha256': grid_ref['sha256']}},
         }],
     }
-    issue_ref = _write_json(tmp_root / 'issue.json', issue)
+    issue_ref = _write_json(kept / 'issue.json', issue)
 
     bookings = {
         stage: {'bytes': 1024, 'basis': 'test'}
@@ -804,7 +823,7 @@ def _build_home(tmp_root: Path, *, version='0.1.0', runtime_tag='rt-v1', interva
         'schema': iv1_chain.CONFIG_SCHEMA,
         'python': sys.executable,
         'interpreter': {'root': str(interp_dir)},
-        'package': {'root': str(pkg_dir), 'top_level': ['atlas_tectonics']},
+        'package': {'root': str(pkg_dir), 'top_level': ['atlas_tectonics'] + ([] if checkout else ['atlas_shared'])},
         'pth': None,
         'delivery': {'materialiser': {'path': str(mat_path), 'sha256': mat_sha},
                      'inventory_root': str(pkg_dir), 'sha256': deliv_sha},
@@ -837,7 +856,8 @@ def _build_home(tmp_root: Path, *, version='0.1.0', runtime_tag='rt-v1', interva
         **({'intervals': intervals} if intervals != 1 else {}),
         **({'open_proofs': True} if open_proofs else {}),
     }
-    config_ref = _write_json(tmp_root / 'config.json', config)
+    config_ref = _write_json(tmp_root / 'config.json' if save is None else
+                             home / 'attempts' / 'initial' / 'CHAIN-CONFIG.json', config)
     return {
         'tmp': tmp_root, 'pkg': pkg_dir, 'home': home, 'profile': profile,
         'profile_ref': profile_ref, 'issue_ref': issue_ref, 'config': config,
@@ -877,6 +897,7 @@ def _exec_probe_or_script(argv, *, env=None, stdout_stream=None, stderr_stream=N
             try:
                 if len(argv) >= 3 and argv[1:3] == ['-B', '-c']:
                     code = argv[3]
+                    sys.argv = ['-c', *argv[4:]]        # as python -c: a probe's words are its package roots
                     pkg_dir = env.get('_TEST_PKG_DIR') if env else None
                     if pkg_dir:
                         sys.path.insert(0, pkg_dir)
@@ -1424,6 +1445,450 @@ class ChainRestartTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(out['status'], 'REFUSED')
         self.assertIsNone(out['config'])
+
+        # ---- An older save continued on an updated build, named by its journal alone (cross_version_upgrade) ----
+        four = ['1-root-producer', '2-root-reader', '3-root-finalise', '4-root-adopt']
+        two = json.dumps({stage: {'bytes': 1024, 'basis': 'test'} for stage in iv1_chain.booking_stages(2)})
+
+        def first_run(name, *, fail='5-interval-producer', before=None, **layout):
+            made = _build_home(self.root / f'ws_{name}', save=self.root / 'saves' / name, **layout)
+            if before is not None:
+                before(made)
+            _run_chain_inprocess(made['config_ref'], made, env_override={'TEST_CHAIN_FAIL_STEP': fail} if fail else None)
+            return made, Path(made['config']['journal_directory']) / 'CHAIN-JOURNAL.json'
+
+        this_reader = self.root / 'this_atlas' / 'check3_reader.py'      # this Atlas's own reader (the fixtures' stand-in)
+        this_reader.parent.mkdir()
+        shutil.copyfile(env['config']['check3']['reader']['path'], this_reader)
+
+        def restart(journal, made, *more, fail=None, checkout=None, run=True, patches=(), prefix=None):
+            """The save named by its journal alone, continued as data on this machine's Atlas (``checkout`` or the
+            fixture's package: what this Python would import) and Python (its stand-in folder)."""
+            printed = io.StringIO()
+            with contextlib.ExitStack() as stack:
+                found = mock.Mock(origin=str(Path(checkout or made['pkg']) / 'atlas_tectonics' / '__init__.py'))
+                stack.enter_context(mock.patch.object(chain_restart.importlib.util, 'find_spec', return_value=found))
+                stack.enter_context(mock.patch.object(chain_restart.sys, 'prefix', str(prefix or made['interp_dir'])))
+                stack.enter_context(mock.patch.object(iv1_chain, 'CHECK3_READER', this_reader))
+                for patch in patches:
+                    stack.enter_context(patch)
+                stack.enter_context(_fast_chain_patches(made, live_procs=[]))
+                stack.enter_context(contextlib.redirect_stdout(printed))
+                chain_restart.main(['--source-journal', str(journal), *more])
+            staged = json.loads(printed.getvalue().strip().splitlines()[-1])
+            if not staged['ok'] or not run:
+                return staged, None, None
+            code, _ = _run_chain_inprocess(staged['config'], made, live_procs=[],
+                                           env_override={'TEST_CHAIN_FAIL_STEP': fail} if fail else None)
+            return staged, code, json.loads(Path(staged['journal']).read_bytes())
+
+        def manifest(workspace, version):
+            _write_lf(workspace / 'tectonics' / 'pyproject.toml',
+                      f'[project]\nname = "atlas-tectonics"\nversion = "{version}"\n')
+
+        def leftovers(home, text):
+            for path in (home / 'completed-heat' / 'face.bin', home / 'queries' / 'q_collide' / 'unit.bin'):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding='utf-8')
+
+        def moved_to(made, journal, name):
+            there = self.root / 'saves' / name
+            shutil.move(str(made['home']), str(there))
+            return dict(made, home=there), there / journal.relative_to(made['home'])
+
+        # 1) The identity probe, run for real with no .pth: it imports the selected package (and a checkout's shared/src)
+        pull, j_pull = first_run('pull')
+        self.assertEqual(iv1_chain.selected_pythonpath_roots(pull['pkg']),
+                         [str(pull['pkg'].resolve()), str((pull['tmp'] / 'shared' / 'src').resolve())])
+        probed = iv1_chain.identity_check(pull['config'], iv1_chain.child_environment(pull['config']['environment']))
+        self.assertEqual(probed['version'], '0.1.0')
+        self.assertEqual(probed['execution_identity'],
+                         json.loads(j_pull.read_bytes())['pre_checks']['execution_identity']['execution_identity'])
+
+        # 2) The checkout updated in place (source, version and runtime): completed work stays, step 5 runs on the new build
+        leftovers(pull['home'], 'old build')
+        _refresh_delivery_and_config(pull, logic_tag='logic-v2', runtime_tag='rt-v2')
+        manifest(pull['tmp'], '0.2.0')
+        staged, code, doc = restart(j_pull, pull)
+        self.assertEqual((code, doc['status']), (0, 'PASS'), doc.get('stop'))
+        self.assertEqual((doc['resume']['reused'], doc['resume']['rerun_from']), (four, '5-interval-producer'))
+        change = doc['resume']['package_change']
+        self.assertEqual((change['mode'], change['upgrade']['changed'], change['upgrade']['admission_dependencies']),
+                         ('cross_version_upgrade', ['package', 'version', 'runtime'], 'not_compared'))
+        self.assertEqual([change[f'keeps_{family}'] for family in chain_restart.KEEPS_FAMILIES], [False] * 4)
+        self.assertEqual((staged['kept_saves'], change['files']), ([], []))
+        self.assertEqual((pull['home'] / 'resume-aside-1' / 'completed-heat' / 'face.bin').read_text(encoding='utf-8'), 'old build')
+        self.assertTrue((pull['home'] / iv1_chain.BRAND_FILE).is_file())
+        self.assertEqual(doc['not_scientifically_permissible']['upgrade'], change['upgrade'])
+        # ... and with nothing changed since, a finished save has nothing to continue
+        again, _, _ = restart(Path(staged['journal']), pull, run=False)
+        self.assertIn('nothing is left to continue', again['reason'])
+
+        # 3) Another checkout with an equal tree and a newer version; the first checkout is still on disk and is not used
+        v1, v2 = self.root / 'ws_v1', self.root / 'ws_v2'
+        bump = _build_home(v1, save=self.root / 'saves' / 'bump')
+        manifest(v1, '0.1.0')
+        _run_chain_inprocess(bump['config_ref'], bump, env_override={'TEST_CHAIN_FAIL_STEP': '5-interval-producer'})
+        j1 = Path(bump['config']['journal_directory']) / 'CHAIN-JOURNAL.json'
+        shutil.copytree(v1, v2)
+        manifest(v2, '0.2.0')
+        new = dict(bump, pkg=v2 / 'tectonics' / 'src', interp_dir=v2 / 'interp', tmp=v2)
+        s2, code, d2 = restart(j1, new, fail='6-interval-reader')            # J2: stopped at the reader
+        self.assertEqual((code, d2['resume']['reused'], d2['resume']['package_change']['upgrade']['changed']),
+                         (1, four, ['version']))
+        self.assertEqual(d2['pre_checks']['execution_identity']['version'], '0.2.0')
+        ran = next(step for step in d2['steps'] if step['step'] == '5-interval-producer')
+        self.assertTrue(iv1_chain.inside(ran['argv'][3], v2) and not iv1_chain.inside(ran['argv'][3], v1), ran['argv'])
+        self.assertFalse(json.loads(Path(s2['config']['path']).read_bytes()).get('copied', False))
+        # ... the save still in the same folder, continued on a third installation (its checkout and its Python both
+        # other folders), and back on the first: step 5, which the second one ran, is reused under either
+        v3 = self.root / 'ws_v3'
+        shutil.copytree(v2, v3)
+        manifest(v3, '0.3.0')
+        for made, label in ((dict(bump, pkg=v3 / 'tectonics' / 'src', interp_dir=v3 / 'interp', tmp=v3), 'third'), (bump, 'first')):
+            s3, code, d3 = restart(Path(s2['journal']), made, fail='6-interval-reader')
+            self.assertEqual((code, d3['resume']['reused'], d3['resume']['rerun_from']),
+                             (1, four + ['5-interval-producer'], '6-interval-reader'), (label, d3.get('stop')))
+            self.assertEqual(d3['resume']['package_change']['upgrade']['changed'], ['version'], label)
+            if label == 'third':                 # ... and on from there on the first again (three installations, one folder)
+                # each installation the folder held is kept in order; a word under any of them is taken to the one here,
+                # its Python too (an interpreter-only change), and no other word is touched
+                held, here_names = d3['written_before'], d3['written_with'][str(bump['home'])]
+                self.assertEqual([names['package'] for names in held], [str(v1 / 'tectonics' / 'src'), str(v2 / 'tectonics' / 'src')])
+                move = (__import__('atlas_shared.execution.save_points', fromlist=['x']), str(bump['home']), str(bump['home']),
+                        here_names['package'], {str(bump['home']): here_names, None: held})
+                self.assertEqual(iv1_chain.moved(move, [str(v2 / 'interp' / 'python.exe'), str(v1 / 'interp' / 'python.exe'),
+                                                        str(v2 / 'tectonics' / 'src' / 'a.py'), str(self.root / 'ws_v4' / 'a.py')]),
+                                 [str(v3 / 'interp' / 'python.exe')] * 2 + [str(v3 / 'tectonics' / 'src' / 'a.py'),
+                                                                           str(self.root / 'ws_v4' / 'a.py')])
+                s3b, code, d3b = restart(Path(s3['journal']), bump, fail='6-interval-reader')
+                self.assertEqual((code, d3b['resume']['reused']), (1, four + ['5-interval-producer']), d3b.get('stop'))
+                # negative twin: one word of step 1's journaled command changed: nothing is reused, nothing launched
+                doc = json.loads(Path(s3['journal']).read_bytes())
+                doc['steps'][0]['argv'][-1] += 'x'
+                twin = Path(s3['journal']).with_name('twin.json')
+                twin.write_bytes(json.dumps(doc).encode('utf-8'))
+                _, code, d3c = restart(twin, bump, fail='6-interval-reader')
+                self.assertEqual(d3c['resume']['reused'], [], d3c.get('stop'))
+                self.assertIn('journaled as passed', d3c['stop'])
+        s3, code, d3 = restart(Path(s2['journal']), new, fail='7-interval-finalise')   # J3: same build, unmoved
+        self.assertEqual((code, s3['package_change'], d3['resume']['reused']), (1, False, four + ['5-interval-producer']))
+        self.assertNotIn('package_change', json.loads(Path(s3['issue_record']['path']).read_bytes()))
+        self.assertNotIn('package_change', d3['resume'])
+        shutil.rmtree(v1)                                                    # the first checkout gone altogether
+        s4, code, d4 = restart(Path(s3['journal']), new)
+        self.assertEqual((code, d4['status'], d4['resume']['rerun_from']), (0, 'PASS', '7-interval-finalise'), d4.get('stop'))
+        self.assertEqual(d4['save_roots'], [str(bump['home'])])              # rebased for its checkout, never copied
+
+        # 3a) A killed run (RUNNING journal) whose interpreter was updated in place. The layout tool the save names is
+        # never run (it would write its --out file), nor its delivery materialiser: both are recorded as not checked
+        tool = _write_lf(self.root / 'layout_tool.py', 'import json, sys\n'
+                         'open(sys.argv[sys.argv.index("--out") + 1], "w").write(json.dumps(sys.argv[1:]))\n'
+                         'print(json.dumps({"status": "PASS"}))\n')
+
+        def with_layout(*args):
+            def change(made):
+                made['config'] = dict(made['config'], layout_check={
+                    'python': sys.executable, 'script': {'path': str(tool), 'sha256': _sha_file(tool)}, 'args': list(args)})
+                made['config_ref'] = _write_json(Path(made['config_ref']['path']), made['config'])
+            return change
+
+        def killed(journal):
+            doc = json.loads(journal.read_bytes())
+            doc.pop('stop', None)
+            journal.write_bytes(json.dumps(dict(doc, status='RUNNING')).encode('utf-8'))
+
+        live, j_live = first_run('live', before=with_layout('--pi1-tree-sha256', '0' * 64))
+        killed(j_live)
+        _write_lf(live['interp_dir'] / 'new_library.txt', 'newer\n')
+        staged, code, doc = restart(j_live, live)
+        self.assertEqual((code, doc['resume']['reused'], doc['resume']['package_change']['upgrade']['changed']),
+                         (0, four, ['interpreter']), doc.get('stop'))
+        self.assertEqual(doc['resume']['release']['newest_file_utc']['interpreter'], 'replaced_under_cross_version_upgrade')
+        self.assertNotIn('save_roots', doc)
+        self.assertEqual(list(Path(staged['journal']).parent.glob('layout-*.json')), [])
+        config = json.loads(Path(staged['config']['path']).read_bytes())
+        self.assertEqual((config['layout_check'], config['delivery'], config['data_only']), (None, None, True))
+        self.assertFalse((live['home'] / 'attempts' / Path(staged['config']['path']).parent.name / 'carried-scripts').exists())
+        brand = doc['not_scientifically_permissible']
+        self.assertEqual((doc['data_only'], brand['delivery'], brand['layout_check'], doc['pre_checks']['package']['delivery_sha256']),
+                         (True, 'not_checked', 'not_checked', None))
+        pins = config['interpreter']
+        self.assertEqual(pins['tree_sha256'], doc['pre_checks']['interpreter']['tree_sha256'])
+        self.assertTrue(iv1_chain.is_sha(pins['listing_sha256']))
+        # 3b) The interpreter folder gone: the Python running the restart takes its place (here a small stand-in)
+        gone, j_gone = first_run('gone', before=with_layout('--pth-sha256', '0' * 64))
+        shutil.rmtree(gone['interp_dir'])
+        fresh = self.root / 'py_new'
+        _write_lf(fresh / 'marker.txt', 'another interpreter\n')
+        staged, code, doc = restart(j_gone, dict(gone, interp_dir=fresh))
+        self.assertEqual(json.loads(Path(staged['config']['path']).read_bytes())['interpreter']['root'], str(fresh))
+        self.assertEqual((code, doc['resume']['reused'], doc['resume']['package_change']['upgrade']['changed']),
+                         (0, four, ['interpreter']), doc.get('stop'))
+        # 3c) Its one .pth: kept when it names this package; refused when it names another or is not alone
+        def pth_case(lines, extra=()):
+            home = Path(tempfile.mkdtemp(dir=self.root))
+            for name, content in (('atlas.pth', lines), *extra):
+                _write_lf(home / name, content)
+            config = {'python': sys.executable, 'interpreter': {'root': str(home)}, 'pth': None}
+            with mock.patch.object(chain_restart.sys, 'prefix', str(home)):
+                changed = chain_restart._refresh_interpreter(
+                    config, {'pre_checks': {'interpreter': {'tree_sha256': '0' * 64}}}, pull['pkg'], {'write_pth': None})
+            return changed, config
+        changed, config = pth_case(f'{pull["pkg"]}\n')
+        self.assertTrue(changed)
+        self.assertEqual(config['pth'], {'path': str(Path(config['interpreter']['root']) / 'atlas.pth'),
+                                         'sha256': _sha_file(Path(config['interpreter']['root']) / 'atlas.pth')})
+        for lines, extra in ((f'{earlier_pkg}\n', ()), (f'{pull["pkg"]}\n', (('other.pth', 'x\n'),))):
+            with self.assertRaises(chain_restart.RestartRefused):
+                pth_case(lines, extra)
+
+        # 4) A real pause, then the update: resumed (its pause record is its own start); a changed pause record is not
+        paused = _build_home(self.root / 'ws_paused', save=self.root / 'saves' / 'paused')
+        pause_point = iv1_chain.Chain.pause_point
+
+        def request_pause(chain_self, name):
+            if name == '5-interval-producer':
+                _write_json(chain_self.journal_dir / iv1_chain.PAUSE_REQUEST, {
+                    'schema': iv1_chain.PAUSE_SCHEMA, 'reason': 'before the update', 'utc': iv1_chain.utc()})
+            return pause_point(chain_self, name)
+        with mock.patch.object(iv1_chain.Chain, 'pause_point', request_pause):
+            code, _ = _run_chain_inprocess(paused['config_ref'], paused)
+        self.assertEqual(code, iv1_chain.PAUSED_EXIT)
+        j_paused = Path(paused['config']['journal_directory']) / 'CHAIN-JOURNAL.json'
+        _refresh_delivery_and_config(paused, logic_tag='logic-v2')
+        kept = j_paused.read_bytes()
+        doc = json.loads(kept)
+        doc['pause']['package_tree_sha256'] = 'f' * 64
+        j_paused.write_bytes(json.dumps(doc).encode('utf-8'))
+        _, code, doc = restart(j_paused, paused)
+        self.assertEqual(code, 1)
+        self.assertIn('B-2', doc['stop'])
+        j_paused.write_bytes(kept)
+        _, code, doc = restart(j_paused, paused)
+        self.assertEqual((code, doc['resume']['reused'], doc['resume']['pause']['equal']), (0, four, False), doc.get('stop'))
+        # 4a) A spent step limit is not carried into the continued run
+        def limited(made):
+            made['config'] = dict(made['config'], stop_after='1-root-producer')
+            made['config_ref'] = _write_json(Path(made['config_ref']['path']), made['config'])
+        limit, j_limit = first_run('limit', fail=None, before=limited)
+        self.assertEqual(json.loads(j_limit.read_bytes())['status'], 'STEP_LIMIT_REACHED')
+        _refresh_delivery_and_config(limit, logic_tag='logic-v2')
+        staged, code, doc = restart(j_limit, limit)
+        self.assertEqual((code, doc['resume']['reused'], doc['status']), (0, ['1-root-producer'], 'PASS'), doc.get('stop'))
+        self.assertNotIn('stop_after', json.loads(Path(staged['config']['path']).read_bytes()))
+        # 4b) A moved save: continued on the updated build. A finished one on a checkout is not extended as data, even on
+        # the same build (D1: a checkout's admission modules are outside the hashed package)
+        gone_far, j_far = moved_to(*first_run('far'), 'far_moved')
+        _refresh_delivery_and_config(gone_far, logic_tag='logic-v2')
+        _, code, doc = restart(j_far, gone_far)
+        self.assertEqual((code, doc['resume']['reused'], doc['resume']['package_change']['upgrade']['admission_dependencies']),
+                         (0, four, 'not_compared'), doc.get('stop'))
+        done, j_done = moved_to(*first_run('done', fail=None), 'done_moved')
+        refused, _, _ = restart(j_done, done, '--extend-to', '2', '--bookings-json', two)
+        self.assertIn('reviewed package change', refused['reason'])
+        # 4c) Extending a finished save across an update: refused on a checkout before any packet is written (its
+        # admission modules are outside the hashed package); allowed for a packaged tree that holds them and is equal
+        flat, j_flat = first_run('flat', fail=None)
+        _refresh_delivery_and_config(flat, logic_tag='logic-v2')
+        packets = sorted(path.name for path in (flat['home'] / 'attempts').iterdir())
+        refused, _, _ = restart(j_flat, flat, '--extend-to', '2', '--bookings-json', two)
+        self.assertIn('reviewed package change', refused['reason'])
+        self.assertEqual(sorted(path.name for path in (flat['home'] / 'attempts').iterdir()), packets)
+        packed, j_packed = first_run('packed', fail=None, native_root='installed_site')
+        _write_lf(packed['interp_dir'] / 'new_library.txt', 'newer\n')
+        _, code, doc = restart(j_packed, packed, '--extend-to', '2', '--bookings-json', two)
+        change = doc['resume']['package_change']
+        self.assertEqual((code, change['upgrade']['changed'], change['upgrade']['admission_dependencies'],
+                          change['keeps_measurements']), (0, ['interpreter'], 'matched', False), doc.get('stop'))
+        # ... that update with an issue record that is not REVIEWED, and an unchanged checkout with an earlier package
+        # named: both refused before any packet is written; a configuration beside the journal that is not the one
+        # the journal was written with supplies nothing
+        unrev, j_unrev = first_run('unrev', fail=None, native_root='installed_site')
+        _write_lf(unrev['interp_dir'] / 'new_library.txt', 'newer\n')
+        record = json.loads(Path(unrev['config']['issue_record']['path']).read_bytes())
+        draft = _write_json(self.root / 'unreviewed-record.json', dict(record, status='DRAFT'))
+        plain, j_plain = first_run('unchanged', fail=None)
+        for made, journal, more, reason in (
+                (unrev, j_unrev, ('--issue-record', draft['path']), 'requires a REVIEWED issue record'),
+                (plain, j_plain, ('--earlier-package-root', str(plain['pkg'])), 'reviewed package change')):
+            packets = sorted(path.name for path in (made['home'] / 'attempts').iterdir())
+            refused, _, _ = restart(journal, made, '--extend-to', '2', '--bookings-json', two, *more)
+            self.assertIn(reason, refused['reason'])
+            self.assertEqual(sorted(path.name for path in (made['home'] / 'attempts').iterdir()), packets)
+        beside = j_plain.parent.parent / 'CHAIN-CONFIG.json'
+        beside.write_bytes(beside.read_bytes() + b'\n')
+        refused, _, _ = restart(j_plain, plain, run=False)
+        self.assertIn('not the one the journal was written with', refused['reason'])
+        beside.write_bytes(b'{"python": "a", "python": "b"}')       # ... and one with a key given twice is not read
+        refused, _, _ = restart(j_plain, plain, run=False)
+        self.assertIn('duplicate JSON member names', refused['reason'])
+        # ... the same packaged tree and the same Python: extended with no package change; that tree changed: refused
+        same, j_same = first_run('same', fail=None, native_root='installed_site')
+        staged, code, doc = restart(j_same, same, '--extend-to', '2', '--bookings-json', two)
+        self.assertEqual((code, staged['package_change'], doc['resume']['rerun_from'], doc['data_only']),
+                         (0, False, '9-interval2-producer', True), doc.get('stop'))
+        self.assertEqual(doc['not_scientifically_permissible']['reason'], 'data-only-import')
+        # (a data-only journal with its brand taken off is no ancestor, whatever its parent)
+        bare = {key: value for key, value in doc.items() if key != 'not_scientifically_permissible'}
+        with self.assertRaisesRegex(iv1_chain.ChainStop, 'unbranded lineage'):
+            iv1_chain._journal_node(Path(staged['journal']), '0' * 64, bare)
+        cross, j_cross = first_run('cross', fail=None, native_root='installed_site')
+        _refresh_delivery_and_config(cross, logic_tag='logic-v2')
+        refused, _, _ = restart(j_cross, cross, '--extend-to', '2', '--bookings-json', two)
+        self.assertIn('reviewed package change', refused['reason'])
+        # 4d) A rollback across adopted intervals under an update, interrupted, then reopened on the same build: what
+        # the new build's step left behind goes to a fresh folder and the first parking stays as it was
+        mixed, j_mixed = first_run('mixed', fail='11-interval2-finalise', intervals=2)
+        leftovers(mixed['home'], 'old build')
+        _refresh_delivery_and_config(mixed, logic_tag='logic-v2')
+        s2, code, d2 = restart(j_mixed, mixed, '--earliest-affected-step', '5-interval-producer', fail='5-interval-producer')
+        self.assertEqual(code, 1)
+        self.assertEqual((mixed['home'] / 'resume-aside-1' / 'queries' / 'q_collide' / 'unit.bin').read_text(encoding='utf-8'), 'old build')
+        leftovers(mixed['home'], 'new build')
+        s3, code, d3 = restart(Path(s2['journal']), mixed)
+        self.assertEqual((code, d3['status']), (0, 'PASS'), d3.get('stop'))
+        for unit in ('completed-heat/face.bin', 'queries/q_collide/unit.bin'):
+            self.assertEqual((mixed['home'] / 'resume-aside-1' / unit).read_text(encoding='utf-8'), 'old build')
+            self.assertEqual((mixed['home'] / 'resume-aside-2' / unit).read_text(encoding='utf-8'), 'new build')
+        self.assertEqual(d3['resume']['mixed']['reopen_asides'], [str(mixed['home'] / 'resume-aside-2')])
+        self.assertIn('trailing_archived', d3['resume']['mixed'])
+        self.assertFalse((mixed['home'] / 'completed-heat' / 'face.bin').exists())   # (the rerun step wrote its own)
+        # 4e) A family is kept across an update only when asked, with its reason
+        asked, j_asked = first_run('asked')
+        _refresh_delivery_and_config(asked, logic_tag='logic-v2')
+        leftovers(asked['home'], 'old build')
+        staged, code, doc = restart(j_asked, asked, '--keeps-json', json.dumps({'heat_faces': [True, 'faces rechecked on read']}))
+        self.assertEqual((code, staged['kept_saves'], doc['resume']['package_change']['keeps_heat_faces_reason']),
+                         (0, ['heat_faces'], 'faces rechecked on read'), doc.get('stop'))
+        self.assertTrue((asked['home'] / 'completed-heat' / 'face.bin').is_file())
+
+        # 5) Boundaries. A save that carries its own package and Python (the installed layout: workspace = the save)
+        # is data too: it continues on this machine's Atlas and Python, and its own are never used
+        owner = '--trust-owner-runtime'
+        carried_at = self.root / 'saves' / 'carried'
+        carried = _build_home(carried_at, save=carried_at)
+        _run_chain_inprocess(carried['config_ref'], carried, env_override={'TEST_CHAIN_FAIL_STEP': '5-interval-producer'})
+        j_carried = Path(carried['config']['journal_directory']) / 'CHAIN-JOURNAL.json'
+        elsewhere, outside = gone_far['pkg'], self.root / 'py_outside'
+        _write_lf(outside / 'marker.txt', 'this machine\'s Python\n')
+        for more, kwargs in (((), {}),                                              # run by the save's own Python
+                             (('--package-root', str(carried['pkg'])), {'prefix': outside}),   # its own package named
+                             ((), {'checkout': carried['pkg'], 'prefix': outside})):          # or found by this Python
+            refused, _, _ = restart(j_carried, carried, *more, checkout=kwargs.pop('checkout', elsewhere), run=False, **kwargs)
+            self.assertIn('inside the save', refused['reason'])
+            self.assertIn(owner, refused['reason'])
+        def completed(journal):
+            """{path: sha256} of what the completed steps wrote, and of every file of the store as it now is."""
+            steps = json.loads(journal.read_bytes())['steps']
+            outputs = {path: _sha_file(Path(path)) for step in steps if step['step'] in four
+                       for path in step.get('outputs', {})}
+            return outputs, {str(path): _sha_file(path) for path in sorted((carried_at / 'store').rglob('*')) if path.is_file()}
+        before = completed(j_carried)
+        self.assertTrue(before[0] and before[1])
+        for own in (carried['pkg'], carried['interp_dir']):           # the sender's runtime: not sent
+            shutil.rmtree(own)
+        there = dict(carried, pkg=elsewhere, interp_dir=outside, tmp=gone_far['tmp'])
+        staged, code, doc = restart(j_carried, there, fail='6-interval-reader')      # stopped after its first step here
+        self.assertEqual(code, 1)
+        self.assertEqual(before[0], {path: _sha_file(Path(path)) for path in before[0]})
+        self.assertEqual(before[1], {path: sha for path, sha in completed(j_carried)[1].items() if path in before[1]})
+        self.assertFalse(carried['pkg'].exists() or carried['interp_dir'].exists())
+        # ... moved again after that upgrade and continued on the same build: the upgraded run's step is reused
+        again, j_again = moved_to(dict(there, home=carried_at), Path(staged['journal']), 'carried_again')
+        s3, code, d3 = restart(j_again, again, fail='7-interval-finalise')
+        self.assertEqual((code, s3['package_change'], d3['resume']['reused']), (1, False, four + ['5-interval-producer']),
+                         d3.get('stop'))
+        # ... and a journaled command with one word changed is not that step's command: nothing is reused past it
+        doc_changed = json.loads(j_again.read_bytes())
+        doc_changed['steps'][1]['argv'][-1] += 'x'
+        j_again.write_bytes(json.dumps(doc_changed).encode('utf-8'))
+        _, code, d4 = restart(j_again, again)
+        self.assertEqual((code, d4['resume']['reused'], [s['step'] for s in d4['steps'] if 'reused_from' not in s]),
+                         (1, ['1-root-producer'], []), d4.get('stop'))            # and nothing is launched
+        carried_at = again['home']
+        staged, code, doc = s3, 0, json.loads(Path(staged['journal'].replace(str(self.root / 'saves' / 'carried'), str(carried_at))).read_bytes())
+        self.assertEqual((doc['resume']['reused'], doc['resume']['package_change']['upgrade']['changed']),
+                         (four, ['package', 'interpreter']), doc.get('stop'))
+        config = json.loads(Path(staged['config']['path']).read_bytes())
+        self.assertEqual((config['package']['root'], config['interpreter']['root'], config['save_root']),
+                         (str(elsewhere), str(outside), str(carried_at)))
+        ran = next(step for step in doc['steps'] if step['step'] == '5-interval-producer')
+        self.assertFalse(any(iv1_chain.inside(word, carried['pkg']) for word in ran['argv'] if Path(word).is_absolute()), ran['argv'])
+        # its owner, where it was written, unchanged: its own runtime, as before (no brand, its pinned scripts kept)
+        mine_at = self.root / 'saves' / 'mine'
+        mine = _build_home(mine_at, save=mine_at)
+        _run_chain_inprocess(mine['config_ref'], mine, env_override={'TEST_CHAIN_FAIL_STEP': '5-interval-producer'})
+        j_mine = Path(mine['config']['journal_directory']) / 'CHAIN-JOURNAL.json'
+        refused, _, _ = restart(j_mine, mine, owner, '--config-template', mine['config_ref']['path'], run=False)
+        self.assertIn('only without --config-template', refused['reason'])
+        staged, code, doc = restart(j_mine, mine, owner)
+        self.assertEqual((code, staged['package_change'], doc['resume']['reused']), (0, False, four), doc.get('stop'))
+        config = json.loads(Path(staged['config']['path']).read_bytes())
+        self.assertTrue(config['delivery'] is not None and 'data_only' not in config and 'data_only' not in doc)
+        self.assertNotIn((doc.get('not_scientifically_permissible') or {}).get('reason'),
+                         ('data-only-import', 'resume-across-package-change'))
+        self.assertTrue(iv1_chain.inside(config['package']['root'], mine_at))
+        # ... its build changed since: refused, and continued without the option
+        mine2_at = self.root / 'saves' / 'mine2'
+        mine2 = _build_home(mine2_at, save=mine2_at)
+        _run_chain_inprocess(mine2['config_ref'], mine2, env_override={'TEST_CHAIN_FAIL_STEP': '5-interval-producer'})
+        j_mine2 = Path(mine2['config']['journal_directory']) / 'CHAIN-JOURNAL.json'
+        _write_lf(mine2['interp_dir'] / 'new_library.txt', 'newer\n')
+        refused, _, _ = restart(j_mine2, mine2, owner, run=False)
+        self.assertIn(f'rerun without {owner}', refused['reason'])
+        # ... and a moved save is not its owner's
+        refused, _, _ = restart(j_far, gone_far, owner, run=False)
+        self.assertIn(f'rerun without {owner}', refused['reason'])
+        # B1b: a save inside the earlier workspace, the checkout now another folder
+        nest_ws = self.root / 'ws_nested'
+        nested = _build_home(nest_ws, save=nest_ws / 'saves' / 'nested')
+        _run_chain_inprocess(nested['config_ref'], nested, env_override={'TEST_CHAIN_FAIL_STEP': '5-interval-producer'})
+        refused, _, _ = restart(Path(nested['config']['journal_directory']) / 'CHAIN-JOURNAL.json', nested,
+                                checkout=elsewhere, run=False)
+        self.assertIn('B1b', refused['reason'])
+        # A package folder that is this Python's shared site-packages: refused (a layout limit)
+        with mock.patch.object(chain_restart.sysconfig, 'get_paths', return_value={'purelib': str(elsewhere)}):
+            refused, _, _ = restart(j_far, gone_far, run=False)
+        self.assertIn('site-packages', refused['reason'])
+        # This Atlas's CHECK3 reader absent: refused; the save's own reader, equal to the pin, is no substitute
+        missing = (mock.patch.object(iv1_chain, 'CHECK3_READER', self.root / 'no_reader.py'),)
+        refused, _, _ = restart(j_far, gone_far, patches=missing, run=False)
+        self.assertIn('CHECK3 reader', refused['reason'])
+        # An installed package updated where it is: an update
+        native, j_native = first_run('nat', native_root='native')
+        _refresh_delivery_and_config(native, logic_tag='logic-v2')
+        _, code, doc = restart(j_native, native)
+        self.assertEqual((code, doc['resume']['reused'], doc['resume']['package_change']['upgrade']['changed']),
+                         (0, four, ['package']), doc.get('stop'))
+        # The issue record and its successor grid named where they are here; a grid that is not there is refused at
+        # staging, one that is not the pinned grid by the chain's own check
+        pins, j_pins = first_run('pins')
+        record = pins['config']['issue_record']
+        kept = self.root / 'recipient_pins'
+        kept.mkdir()
+        for name in ('path', 'grid_path'):
+            shutil.move(record[name], kept / Path(record[name]).name)
+        refused, _, _ = restart(j_pins, pins, '--issue-record', str(kept / Path(record['path']).name), run=False)
+        self.assertIn('--successor-grid', refused['reason'])
+        named = ('--issue-record', str(kept / Path(record['path']).name), '--successor-grid')
+        wrong = _write_lf(self.root / 'other-grid.json', '{}\n')
+        _, code, doc = restart(j_pins, pins, *named, str(wrong))
+        self.assertEqual((code, [step for step in doc['steps'] if 'reused_from' not in step]), (1, []))    # nothing launched
+        self.assertIn('differs from its pin', doc['stop'])
+        staged, code, doc = restart(j_pins, pins, *named, str(kept / Path(record['grid_path']).name))
+        self.assertEqual((code, doc['resume']['reused']), (0, four), doc.get('stop'))
+        self.assertNotIn(str(Path(record['grid_path']).parent), Path(staged['config']['path']).read_text(encoding='utf-8'))
+        # A profile that is not diagnostic is not continued as data
+        proof, j_proof = first_run('proof', diagnostic=False)
+        refused, _, _ = restart(j_proof, proof, run=False)
+        self.assertIn('DIAGNOSTIC_UNCERTIFIED', refused['reason'])
+        # An unchanged unfinished save: continued as data, with no package change; branded as a data-only import
+        plain, j_plain = first_run('plain')
+        staged, code, doc = restart(j_plain, plain)
+        self.assertEqual((code, staged['package_change'], doc['resume']['reused'], doc['data_only']), (0, False, four, True))
+        self.assertNotIn('package_change', doc['resume'])
+        self.assertEqual(doc['not_scientifically_permissible']['reason'], 'data-only-import')
 
     def test_root_s1_source_edit_vs_version_bump(self):
         # 1) Source-only edit mid-Root (INTERRUPTED outside stop) with keeps_measurements=True -> S-1 SQLite hit

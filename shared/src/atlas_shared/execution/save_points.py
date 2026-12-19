@@ -96,16 +96,48 @@ def profile_relocation(row, old_root, new_root, native_root=None):
 
 
 def relocate_profile(row, old_root, new_root, native_root=None):
-    """#126: a run profile rebased with ``profile_relocation``; a query folder named relative to its workspace but
-    lying in the moved save is named where it now is."""
+    """#126: a run profile rebased with ``profile_relocation``; a query folder or historical-inputs file named relative
+    to its workspace but lying in the moved save is named where it now is.
+
+    A save that carries its own package (its workspace is the save, its ``native_root`` a folder inside it) continued
+    on a package elsewhere (``native_root``, this package's folder) takes that package's workspace: the checkout
+    holding ``tectonics/src``, else the folder holding it. Its import roots, driver and module paths follow."""
     mapping = profile_relocation(row, old_root, new_root, native_root)
-    workspace = row.get('workspace')
+    workspace, tail = row.get('workspace'), row.get('native_root')
     result = relocate(row, mapping)
-    query = row.get('completed_query_directory')
-    if type(query) is str and not os.path.isabs(query) and type(workspace) is str:
-        rebased = relocate(os.path.join(workspace, query), mapping)
-        if not _same(rebased, os.path.join(result['workspace'], query)):
-            result = dict(result, completed_query_directory=rebased)
+    carried = (native_root is not None and type(workspace) is str and _same(workspace, old_root) and type(tail) is str
+               and bool(Path(tail).parts) and not os.path.isabs(tail) and '..' not in Path(tail).parts
+               and _under(os.path.join(old_root, tail), old_root))
+    if carried:
+        here = Path(os.path.abspath(native_root))
+        new_ws, new_tail = workspace_holding(here, tail), tail
+        if new_ws is None:
+            checkout = here.name == 'src' and here.parent.name == 'tectonics'
+            new_ws, new_tail = str(here.parents[1] if checkout else here.parent), 'tectonics/src' if checkout else here.name
+        if not _same(new_ws, result['workspace']) or new_tail != tail:
+            result = dict(result, workspace=new_ws, native_root=new_tail)
+        if new_tail != tail:
+            def swap(value):
+                if type(value) is not str:
+                    return value
+                return new_tail if value == tail else new_tail+value[len(tail):] if value.startswith(tail+'/') else value
+            if type(result.get('import_roots')) is list:
+                result['import_roots'] = [swap(value) for value in result['import_roots']]
+            if type(result.get('advance_driver')) is dict:
+                result['advance_driver'] = dict(result['advance_driver'], path=swap(result['advance_driver'].get('path')))
+            if type(result.get('modules')) is dict:
+                result['modules'] = {name: swap(value) for name, value in result['modules'].items()}
+    if type(workspace) is str:
+        query, inputs = row.get('completed_query_directory'), row.get('historical_inputs')
+        if type(query) is str and not os.path.isabs(query):
+            rebased = relocate(os.path.join(workspace, query), mapping)
+            if not _same(rebased, os.path.join(result['workspace'], query)):
+                result = dict(result, completed_query_directory=rebased)
+        path = inputs.get('path') if type(inputs) is dict else None
+        if type(path) is str and not os.path.isabs(path):
+            rebased = relocate(os.path.join(workspace, path), mapping)
+            if not _same(rebased, os.path.join(result['workspace'], path)):
+                result = dict(result, historical_inputs=dict(inputs, path=rebased))
     return result
 
 
