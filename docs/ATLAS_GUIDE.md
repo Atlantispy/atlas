@@ -46,6 +46,8 @@ A **cohort** groups material with a shared history. A **support** describes wher
 
 Suppose 12 cubic metres cross a boundary eastwards and 10 cross westwards. The net flow is 2 cubic metres eastwards. If the two streams carry different rocks, moving only 2 cubic metres would give the wrong mixture. Even the mass transferred depends on the density of each stream. This is why some calculations retain both directions.
 
+Sometimes the direction is clear before Atlas works out the amount. On a rectangular grid wall, the normal speed from rigid rotation varies linearly across the wall. If it points east or is zero at all four corners, it cannot point west anywhere inside. Atlas can skip the westward calculation. It still has to find how much rock actually touches the wall.
+
 A contact can appear halfway through a step and disappear before the end. Atlas has methods that bound what happened between the two views. Where the answer is uncertain, they can divide that part of the time span and try again within the available work limit.
 
 **Look deeper** · [Transport and regridding](../tectonics/docs/how-it-works/01-foundations.md#w02-preserve-material-while-changing-its-location-and-representation) · [Moving state](../tectonics/docs/I05_MOVING_STATE.md) · [Directional transfers](SYSTEMS_REFERENCE.md#motion-and-transfer)
@@ -111,6 +113,8 @@ This is the order of dependencies. Calculations can feed back into one another w
 
 Yes. Imagine a strip of rock that enters a grid cell and leaves again before the next snapshot. Both pictures show an empty cell. To skip the calculation, Atlas can show that the moving strip stayed strictly beyond one wall for the entire interval. If it might have touched that wall, this shortcut cannot settle the question.
 
+To estimate how much of a box a curved piece of rock occupies, Atlas can draw a simpler shape that safely contains the rock. If that shape fits in a much smaller box, Atlas cuts away the unused space. If the answer is still too uncertain, it splits the box along its longest side. Think of a thin strip crossing a wide map square. Most of the square can be ruled out before measuring the strip in detail.
+
 ## When a computer has to decide
 
 Suppose a point lies very close to a plate boundary. A tiny numerical error can put it on the wrong side. When fast arithmetic establishes the side unambiguously, that answer can be used. Otherwise a more exact calculation may be needed. An exact tie can have its own physical ownership rule.
@@ -122,6 +126,10 @@ There are three separate questions. Did the program solve the chosen equations c
 ## How the machine shares the work
 
 The main process can look ahead and give a group of upcoming calculations to a worker. While the worker is busy, the main process handles earlier requests. Sending tiny jobs can take longer than doing them locally. Sending too much at once can leave the main process waiting for one slow job or use too much memory. The scheduler uses time and size estimates and responds to the results it sees.
+
+Suppose a worker has ten walls to measure and spends its planned time on the first three. It finishes the wall in progress and hands back the seven untouched walls. Other workers or the main process can take those. A wall appearing twice on a work list therefore need not have been measured twice.
+
+For heat, one process can estimate a safe range of temperatures while another builds the detailed equations. Both need memory at the same time. If they cannot fit together, the main process can do the two jobs in turn. The [heat timing example](SYSTEMS_REFERENCE.md#heat-solver-memory-and-time) explains why overlapping six seconds of work can save considerably less than six seconds.
 
 The heat solver can work through a large table on disk a section at a time. In one regional comparison, forcing this choice more than doubled preparation and solve time. Atlas can also store the directions it has already tried on disk and read them back in strips as it refines the answer. [The regional comparison](SYSTEMS_REFERENCE.md#heat-solver-memory-and-time) predates that second option. How much memory and time a whole planet would need remains open.
 
@@ -139,9 +147,11 @@ A memory reservation is space the program sets aside in its budget. The operatin
 | Run another interval | A completed, adopted chain and a compatible continuation configuration |
 | Reproduce a numerical claim | The exact method, inputs, version, runtime, reference, units and comparison conditions |
 
-One interval ends at the instant the next begins. Suppose Atlas established that a particular piece of rock occupied between 10 and 11 cubic metres at that instant. If the region and calculation still match, the next interval can start with those bounds. If the range includes zero, Atlas needs another calculation before relying on the piece being present.
+One interval ends at the instant the next begins. Suppose Atlas established that a particular piece of rock occupied between 10 and 11 cubic metres at that instant. If the region and calculation still match, the next interval can start with those bounds. The same applies if both bounds are zero. An estimate between zero and a tiny positive volume leaves the question open, so Atlas measures again. Even a perfect measurement at the shared instant says nothing about where the rock travels afterwards.
 
 A checkpoint is a place from which some work can be recovered. A summary is a report. Sharing a summary does not give its recipient the data needed to resume a simulation.
+
+When you submit a world or tectonics job again, `preparing` can mean the original submission is still under way. If the job was recorded but its submitter stopped before a worker started, the tools can report `interrupted`. That job can resume. The status alone tells you nothing about whether a physical calculation succeeded.
 
 ## What a pass means
 

@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev416 - 2026-12-19
+
+### Documentation
+
+- Explain how Atlas bounds component volumes and reuses proof that a region is empty at an interval boundary.
+- Describe how the heat predictor can overlap assembly and how the solver manages storage.
+- Explain how workers return unfinished wall requests and how interrupted job submissions recover.
+
 ## 0.1.0.dev415 - 2026-12-19
 
 ### Tests and fixtures: one shared interrupting store, dead path lines removed, fixture pairings made strict
