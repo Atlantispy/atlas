@@ -20,7 +20,6 @@ import tests.fixtures.i03_fixtures as F                                    # noq
 import tests.fixtures.i05_fixtures as X                                    # noqa: E402
 
 from atlas_tectonics.integration import material as M      # noqa: E402
-from atlas_tectonics.integration.geometry import sphere as S        # noqa: E402
 from atlas_tectonics.integration.geometry import splits as P        # noqa: E402
 from atlas_tectonics.integration import transfer as T      # noqa: E402
 
@@ -54,25 +53,6 @@ class BondParity(unittest.TestCase):
     def test_distinct_records_are_preserved_never_averaged(self):
         ours = (M.BondRecord('A', False, 'INSIDE'), M.BondRecord('B', True, 'INSIDE'))
         self.assertEqual(M.preserve_bond_records(ours), ours)
-
-
-def merged_face(sector=0, plate='C'):
-    """One face covering bands 1 and 2 of a sector: the I03 mesh-change control's merge."""
-    k = sector+1
-    return S.Face('s%02d-merged' % sector, plate, (F.vertex(sector, 1), F.vertex(k, 1), F.vertex(k, 2),
-                                                    F.vertex(k, 3), F.vertex(sector, 3), F.vertex(sector, 2)))
-
-
-def remesh(state, remove, add, step=0, **changes):
-    faces = {face.face_id: face for face in state.network.faces}
-    for name in remove:
-        del faces[name]
-    for face in add:
-        faces[face.face_id] = face
-    values = dict(start_step=step, end_step=step+1, rotations={p: F.IDENTITY for p in state.network.plate_ids},
-                  mesh=T.Mesh(tuple(faces.values())))
-    values.update(changes)
-    return T.Motion(**values)
 
 
 def refused(test, code, function, *args, **kwargs):
@@ -149,7 +129,7 @@ class MovingTransport(unittest.TestCase):
         records = tuple(X.record(c.cohort_id, bond=('INSIDE', c.cohort_id == 'broken-C'))
                         for c in state.material.cohorts)
         moving = M.declare_moving(state, records, enthalpy_reference_k=X.T_REF)
-        step = X.stepped(state, remesh(state, ('s00-b01', 's00-b02'), (merged_face(),)))
+        step = X.stepped(state, X.remesh(state, ('s00-b01', 's00-b02'), (X.merged_face(),)))
         out = M.advance_moving(moving, state, step, M.MovingAdvance(0, 1)).state
         held = [cohort for face, cohort in out.pieces if face == 's00-merged']
         self.assertEqual(held, ['bonded-C', 'broken-C'])                    # two pieces, never one averaged one
@@ -166,7 +146,7 @@ class MovingTransport(unittest.TestCase):
         records = tuple(X.record(c.cohort_id, bond=('INSIDE', c.cohort_id == 'inherited-C'))
                         for c in self.state.material.cohorts)
         moving = M.declare_moving(self.state, records, enthalpy_reference_k=X.T_REF)
-        step = X.stepped(self.state, remesh(self.state, ('s00-b01', 's00-b02'), (merged_face(),)))
+        step = X.stepped(self.state, X.remesh(self.state, ('s00-b01', 's00-b02'), (X.merged_face(),)))
         after = M.advance_moving(moving, self.state, step, M.MovingAdvance(0, 1)).state
         bond = after.cohort('inherited-C').bond
         self.assertTrue(bond.ever_broken)

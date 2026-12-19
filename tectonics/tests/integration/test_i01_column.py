@@ -29,7 +29,7 @@ class ColumnTests(unittest.TestCase):
             creep=[dict(a=5e-22, n=1., energy_j_mol=0.)])
 
     def test_lab_invariant_and_mpa_grain_conversion(self):
-        a, n, stress, rate = 1.1e5, 3.5, 100., None
+        a, n, stress = 1.1e5, 3.5, 100.
         converted = m.laboratory_prefactor(a, n, stress_unit_pa=1e6)
         lab = a*stress**n
         invariant = converted*(stress*1e6/math.sqrt(3))**n

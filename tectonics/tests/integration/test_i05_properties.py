@@ -231,14 +231,13 @@ class PropertyPorts(unittest.TestCase):
     def mixed(self, two=None):
         """The merged face s00-merged (beside the B|C boundary on meridian 0) holding pieces of cohorts one-C and
         two-C; ``two`` is two-C's record (by default one-C's content under its own name)."""
-        from tests.integration.test_i05_transport import merged_face, remesh
         network = F.three_plates()
         cohort_of = {'s00-b01': 'one-C', 's00-b02': 'two-C'}
         state = X.crust(network, cohort_of=lambda f: cohort_of.get(f, 'inherited-'+network.face_plate(f)))
         records = tuple(two if two is not None and c.cohort_id == 'two-C' else X.record(c.cohort_id)
                         for c in state.material.cohorts)
         moving = M.declare_moving(state, records, enthalpy_reference_k=X.T_REF)
-        step = X.stepped(state, remesh(state, ('s00-b01', 's00-b02'), (merged_face(),)))
+        step = X.stepped(state, X.remesh(state, ('s00-b01', 's00-b02'), (X.merged_face(),)))
         return M.advance_moving(moving, state, step, M.MovingAdvance(0, 1)).state, step.state
 
     def mixed_points(self, sphere):
@@ -265,7 +264,7 @@ class PropertyPorts(unittest.TestCase):
         expected = [list(reversed(thickness)), [s.reference_density_kg_m3 for s in reversed(record.sublayers)],
                     [s.alpha_per_k for s in reversed(record.sublayers)], list(reversed(temperature)),
                     list(reversed(temperature))]
-        for got, want in zip(columns.layers(point), expected):
+        for got, want in zip(columns.layers(point), expected, strict=True):
             self.assertEqual(np.asarray(got).tobytes(), np.asarray(want, dtype=np.float64).tobytes())
         mixed = set(self.mixed_points(sphere))
         self.assertTrue(all(columns.representation[p] == columns.representation[point] for p in mixed))
@@ -298,14 +297,14 @@ class PropertyPorts(unittest.TestCase):
         self.assertEqual(list(layers[3]), list(reversed(mean)))
         self.assertEqual(list(layers[4]), list(reversed(mean)))
         lone = [R._piece_column(after, sphere, i)[3] for i, _ in pieces]
-        self.assertTrue(all(min(a, b) < m < max(a, b) for a, b, m in zip(lone[0], lone[1], mean)))
+        self.assertTrue(all(min(a, b) < m < max(a, b) for a, b, m in zip(lone[0], lone[1], mean, strict=True)))
         strength = self.p2(after, sphere)
         self.assertEqual(len(strength.pieces), len(sphere.material.pieces()))   # P2 stays per piece
 
     def test_a_mixed_face_of_different_layer_structure_refuses(self):
         """fv-cell-mean control 3: a different layer structure (here two-C's sublayers split 1000/2500/1750/1750 m)
         still refuses unresolved column; nothing is averaged across structures."""
-        split = tuple(replace(s, thickness_m=h) for s, h in zip(X.sublayers(), (1000., 2500., 1750., 1750.)))
+        split = tuple(replace(s, thickness_m=h) for s, h in zip(X.sublayers(), (1000., 2500., 1750., 1750.), strict=True))
         after, sphere = self.mixed(replace(X.record('two-C'), sublayers=split))
         with self.assertRaises(P.PortRefused) as caught:
             self.p1(after, sphere, allow_cell_mean=True)
@@ -469,8 +468,8 @@ class PropertyPorts(unittest.TestCase):
         drift = 0.
         for i, piece in enumerate(state.material.pieces()):
             _, record, thickness, _ = R._piece_column(moving, state, i)
-            masses = dict(zip(state.material.phases, piece.mass_kg))
-            held = math.fsum(s.reference_density_kg_m3*t*piece.area_m2 for s, t in zip(record.sublayers, thickness))
+            masses = dict(zip(state.material.phases, piece.mass_kg, strict=True))
+            held = math.fsum(s.reference_density_kg_m3*t*piece.area_m2 for s, t in zip(record.sublayers, thickness, strict=True))
             drift = max(drift, abs(held-masses['crust'])/masses['crust'])
         self.assertLessEqual(drift, R.inventory_bound(20))
         print('basal-05 long run: max |sum(rho t A) - M|/M after 20 intervals = %.3f eps (bound %.1f eps)'
@@ -540,13 +539,12 @@ class PropertyPorts(unittest.TestCase):
     def test_the_guard_holds_per_piece_on_a_mixed_face(self):
         """P1-NOTE-2: on an fv-cell-mean face each piece is still guarded; a second piece whose density is 30 eps
         high (issued without the declaration's checks) refuses the face's column."""
-        from tests.integration.test_i05_transport import merged_face, remesh
         network = F.three_plates()
         cohort_of = {'s00-b01': 'one-C', 's00-b02': 'two-C'}
         state = X.crust(network, cohort_of=lambda f: cohort_of.get(f, 'inherited-'+network.face_plate(f)))
         records = tuple(dense('two-C', 30) if c.cohort_id == 'two-C' else X.record(c.cohort_id)
                         for c in state.material.cohorts)
-        step = X.stepped(state, remesh(state, ('s00-b01', 's00-b02'), (merged_face(),)))
+        step = X.stepped(state, X.remesh(state, ('s00-b01', 's00-b02'), (X.merged_face(),)))
         after = undeclared(step.state, records)
         with self.assertRaises(P.PortRefused) as caught:
             self.p1(after, step.state, allow_cell_mean=True)

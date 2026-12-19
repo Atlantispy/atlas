@@ -3,6 +3,44 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev425 - 2026-12-19
+
+### Check inventory, shared test fixtures and test hygiene
+
+Test and inventory upkeep. No package source, shared package or tool
+changed; no test was added or removed and no result figure changes.
+
+- `RD-11`, `tools/verification-checks.json`. Fourteen rows gave a bare
+  dotted test name as their entry point. Each now gives the command to
+  run, `python -B -m unittest <target> -v`, from the repository root:
+  the four selected heat controls, the four spatial reader and proposal
+  rows, the three heat-pair restart rows and the three restart receipt
+  rows. The two rows still marked `UNDETERMINED`,
+  `atlas.snapshot.column.owned-prefix-revalidation` and
+  `atlas.snapshot.history.fresh-producer-validation`, are classified
+  `DEBUG_ONLY`, each with its own reason: both removed calls rechecked
+  a result its producer had just issued. Their recorded states, links
+  and every other row are unchanged.
+- `IT-07`, integration fixtures outside W12. Test modules imported
+  helpers from one another. `merged_face` and `remesh` now live in
+  `tectonics/tests/fixtures/i05_fixtures.py`, whose `ledger_plan` no
+  longer imports a test module; the transport, heat, properties and
+  ledger tests use them from there. A new
+  `tectonics/tests/fixtures/differential_fixtures.py` holds `ident`,
+  `qenc`, `octant` and `end_octant`, used by the pose-rounding,
+  END-mesh, endpoint-carry, mesh-save and selective-bounds tests. It
+  holds no tests. `docs/SHARED_ENGINEERING.md` lists both.
+- `IT-11`, test hygiene outside W12. The seven remaining unused local
+  names (`F841`) are removed, with ten unused imports (`F401`) in the
+  same modules and those freed by the fixture move. Twenty-one `zip`
+  calls over equal-length inputs now pass `strict=True`, and two
+  neighbour pairings use `itertools.pairwise`: 23 `B905` findings in
+  all, across 15 integration test modules.
+- Deferred: `TT-04` part 2 waits for a check against a live Julia
+  runtime and is not in this version.
+- Note. The version is part of `ExecutionContext.identity`, so that
+  identity changes with this version although no source file did.
+
 ## 0.1.0.dev424 - 2026-12-19
 
 ### I02 column projects made by an earlier version continue on this one

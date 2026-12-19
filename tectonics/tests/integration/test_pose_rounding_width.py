@@ -1,22 +1,29 @@
 """Pose-rounding enclosure and width bounds, coaxial axis preservation, and differential mesh deviation enclosure."""
 from fractions import Fraction as Q
 import gc
-from hashlib import sha256
-from types import SimpleNamespace
+from pathlib import Path
+import sys
 import unittest
 
-from atlas_tectonics._private.codecs import partition_tables as P
 from atlas_tectonics._private.codecs.content_cache import create_retained_scope
 from atlas_shared.execution import budgets as R
 from atlas_tectonics.integration.coupling import exterior_mesh as E
 from atlas_tectonics.integration.coupling import spatial_pressure as SP
-from atlas_tectonics.integration.geometry import differential_geometry as D
 from atlas_tectonics.integration.geometry import differential_mesh as H
 from atlas_tectonics.integration.geometry import differential_pressure as DP
 from atlas_tectonics.integration.geometry import volume as V
 from atlas_tectonics.integration.geometry import volume_bounds as B
 from atlas_tectonics.integration.geometry import volume_overlap as O
 from atlas_tectonics.integration.geometry import wall_measures as W
+
+if not __package__ or __package__ == 'integration':
+    if not __package__:
+        _tests_root = str(Path(__file__).resolve().parents[1])
+        if _tests_root not in sys.path:
+            sys.path.insert(0, _tests_root)
+    from fixtures.differential_fixtures import octant
+else:
+    from ..fixtures.differential_fixtures import octant
 
 DURATION = Q(float(3.15576e13))
 RAY = tuple(Q(float(v)) for v in (0.6, 0.0, 0.8))
@@ -30,15 +37,6 @@ OPERATOR_GOAL = Q(1, 10**20)
 
 def _norm2(a, b):
     return sum((x - y) ** 2 for x, y in zip(a, b, strict=True))
-
-
-def _ident(text):
-    return sha256(text.encode()).hexdigest()
-
-
-def _qenc(val):
-    val = Q(val)
-    return [hex(val.numerator), hex(val.denominator)]
 
 
 class PoseRoundingWidthTests(unittest.TestCase):
@@ -112,48 +110,9 @@ class PoseRoundingWidthTests(unittest.TestCase):
                     self.assertEqual(SP._pose_axis(pose, budget) is not None, coaxial)
                     prev_q, prev_e = rq, e4 / 4
 
-    def _octant(self, budget, witness_bounds=None):
-        """One exterior support over the octant shell r in [1/10, 9/10] beside one collar cell."""
-        ext_box = V.CartesianCell((0, 0, 0), (1, 1, 1), budget=budget)
-        collar_box = V.CartesianCell((-1, 0, 0), (0, 1, 1), budget=budget)
-        layer = V.RadialLayer(2, Q(11, 10), Q(19, 10), budget=budget)
-        support_row = dict(
-            schema=P.SUPPORT, interval_id=None, current_geometry_id=_ident('geom'),
-            kind='inherited', plate_id='plate:A', source_key=['patch', 0],
-            radial_layer=layer.record(), voxel=ext_box.record(),
-            exclusion_ids=[], exclusion_cells=[], material_angular_velocity_rad_s=[_qenc(0)] * 3,
-            constraints={'px': dict(kind='fixed-plane', normal=[_qenc(1), _qenc(0), _qenc(0)], offset=_qenc(0))},
-            components=[dict(logical_cell_id=_ident('ext0'), partition_path=['inherited', 0, [1]],
-                             owner_ray_ids=['vertex:a', 'fan:b'], constraints=[['px', 1]],
-                             parent_cell_id=None, start_identity='same')],
-            max_components=1000, work_units=1, start_time_s=_qenc(0), end_time_s=_qenc(0), duration_s=_qenc(0),
-            coverage='synthetic', grid_id=_ident('grid'), voxel_index=[0, 0, 0], radial_band=0,
-            chart=_ident('chart'), source_chart_id=_ident('chart'),
-        )
-        support = D._issue(D.DifferentialSupport, support_row, budget)
-        bounds_row = dict(
-            current_geometry_id=_ident('geom'), time_s=_qenc(0), support_id=support.support_id,
-            grid_id=_ident('grid'), grid_lines=[[_qenc(-1), _qenc(0), _qenc(1)], [_qenc(0), _qenc(1)], [_qenc(0), _qenc(1)]],
-            trajectory_id=_ident('traj'), partition_id=_ident('part'),
-            cells=[
-                dict(kind='collar', physical_cell_id=collar_box.cell_id, cell_id=_ident('col0'), index=[0, 0, 0]),
-                dict(kind='exterior', cell_id=_ident('ext0'), **({} if witness_bounds is None else dict(
-                    support_id=support.support_id, volume_bounds_m3=list(map(_qenc, witness_bounds)),
-                    positive_witness_m3=_qenc(Q(1, 10))))),
-            ],
-        )
-        bounds = D._issue(D.DifferentialInitialBounds, bounds_row, budget)
-        funding = SimpleNamespace(
-            funding_id=_ident('fund'),
-            _snapshot=SimpleNamespace(nbytes=64),
-            descriptor=lambda: dict(source={'fixture_only': True}, volume_map_id=_ident('map'),
-                                    cell_geometries=[collar_box.record()]),
-        )
-        return funding, bounds, support
-
     def test_build_differential_mesh_deviation_enclosure(self):
         budget = R.WorkBudget(128 << 20, max_predicate_work_units=1 << 30)
-        funding, bounds, support = self._octant(budget)
+        funding, bounds, support = octant(budget)
         # Octant shell r in [1/10, 9/10] strictly inside [0, 1]^3:
         # exact physical volume = (9^3 - 1^3) * pi / 6000 = 91 * pi / 750; planar frustum vol = ((9/10)^6 - (1/10)^6) / 6.
         expected_planar = (Q(9, 10) ** 6 - Q(1, 10) ** 6) / 6
@@ -207,7 +166,7 @@ class PoseRoundingWidthTests(unittest.TestCase):
     def test_thermal_span_cap_on_the_witness_route(self):
         budget = R.WorkBudget(128 << 20, max_predicate_work_units=1 << 30)
         lo, hi = Q(91, 750) * Q(314159265, 100000000), Q(91, 750) * Q(314159266, 100000000)
-        funding, bounds, support = self._octant(budget, (lo, hi))
+        funding, bounds, support = octant(budget, (lo, hi))
         base = budget.reserved_bytes
         options = dict(endpoint='start', max_geometry_volume_error_m3=Q(9, 25), max_leaves=128, budget=budget,
                        max_witness_refinements=1)

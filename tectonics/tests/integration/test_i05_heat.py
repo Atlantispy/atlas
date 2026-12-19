@@ -7,6 +7,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 """
 from dataclasses import replace
 from fractions import Fraction
+import itertools
 import math
 import unittest
 from unittest import mock
@@ -17,7 +18,6 @@ from scipy.linalg import expm
 import tests.fixtures.i03_fixtures as F                                    # noqa: E402
 import tests.fixtures.i05_fixtures as X                                    # noqa: E402
 
-from atlas_tectonics.integration.heat import _heat as K          # noqa: E402
 from atlas_tectonics.integration import material as M      # noqa: E402
 from atlas_tectonics.integration.geometry import sphere as S        # noqa: E402
 from atlas_tectonics.integration.heat import thermal as H       # noqa: E402
@@ -152,12 +152,12 @@ def r2_conductances(sphere, moving_state, nodes):
     boundary's pole and summed arc, each node's distance R asin|n.s| to it, and per sublayer
     G_l = R theta t_l / (d_i/k_i,l + d_j/k_j,l), with t_l the thinner side's sublayer thickness."""
     network = sphere.network
-    direction = dict(zip(network.vertex_ids, np.asarray(network.vertex_direction)))
+    direction = dict(zip(network.vertex_ids, np.asarray(network.vertex_direction), strict=True))
     radius = network.sphere.radius_m
     rings = {}
     for face in network.faces:
         rings[face.face_id] = [(a, b) for ring in (face.vertex_ids,)+tuple(face.holes)
-                               for a, b in zip(ring, ring[1:]+ring[:1])]
+                               for a, b in zip(ring, ring[1:]+ring[:1], strict=True)]
     pieces = {p.face_id: p for p in sphere.material.pieces()}
     unit = {f: np.asarray(d)/np.linalg.norm(d) for f, d in nodes}
     out = {}
@@ -179,7 +179,7 @@ def r2_conductances(sphere, moving_state, nodes):
             tj = H.column_of(rj, pj, sphere.material.phases)[0]
             di, dj = (radius*math.asin(min(1., abs(float(np.dot(normal, unit[f]))))) for f in (left, right))
             out[left, right] = [radius*theta*min(a, b)/(di/si.conductivity_w_m_k+dj/sj.conductivity_w_m_k)
-                                for a, b, si, sj in zip(ti, tj, ri.sublayers, rj.sublayers)]
+                                for a, b, si, sj in zip(ti, tj, ri.sublayers, rj.sublayers, strict=True)]
     return out
 
 
@@ -201,13 +201,13 @@ def hand_contacts(sphere, moving_state):
     for piece in pieces:
         t, _ = H.column_of(moving_state.cohort(piece.cohort_id), piece, sphere.material.phases)
         edges = np.concatenate([[0.], np.cumsum(t)])
-        spans.append(list(zip(edges[:-1], edges[1:])))
+        spans.append(list(itertools.pairwise(edges)))
         offsets.append(offsets[-1]+len(t))
     rings = {}
     for face in sphere.network.faces:
         directed = set()
         for ring in (face.vertex_ids,)+tuple(face.holes):
-            directed.update(zip(ring, ring[1:]+ring[:1]))
+            directed.update(zip(ring, ring[1:]+ring[:1], strict=True))
         rings[face.face_id] = directed
     out = set()
     for p in range(len(pieces)):
@@ -262,7 +262,6 @@ class HeatTests(unittest.TestCase):
         conduction = M.Conduction('solve', X.nodes(network))
         records = {c.cohort_id: c for c in moving.cohorts}
         contacts = H._contacts(state, records, conduction)
-        faces = state.network.face_ids
         pieces = state.material.pieces()
         nodes = dict(conduction.nodes)
         checked = 0
@@ -271,7 +270,7 @@ class HeatTests(unittest.TestCase):
             if a.cohort_id == b.cohort_id:
                 continue
             (edge,) = H._edges(network)[tuple(sorted((a.face_id, b.face_id)))]
-            direction = dict(zip(network.vertex_ids, np.asarray(network.vertex_direction)))
+            direction = dict(zip(network.vertex_ids, np.asarray(network.vertex_direction), strict=True))
             va, vb = direction[edge[0]], direction[edge[1]]
             normal = np.cross(va, vb)/np.linalg.norm(np.cross(va, vb))
             radius = network.sphere.radius_m
@@ -284,8 +283,6 @@ class HeatTests(unittest.TestCase):
             self.assertNotAlmostEqual(conductances[0], radius*theta*t*((k[0]+k[1])/2)/(d[0]+d[1]),
                                       delta=1e-6*conductances[0])
             checked += 1
-            del faces
-            faces = state.network.face_ids
         self.assertGreater(checked, 0)
         step = X.stepped(state, still(network))
         out = M.advance_moving(moving, state, step, M.MovingAdvance(0, 1, conduction=conduction))
@@ -394,8 +391,7 @@ class HeatTests(unittest.TestCase):
         state = X.crust(network, cohort_of=lambda f: cohort_of.get(f, 'continent'))
         records = (X.record('continent'), X.record('ocean-young', top=500., bottom=900.), X.record('ocean-old'))
         moving = M.declare_moving(state, records, enthalpy_reference_k=X.T_REF)
-        from tests.integration.test_i05_transport import merged_face, remesh
-        step = X.stepped(state, remesh(state, ('s00-b01', 's00-b02'), (merged_face(),)))
+        step = X.stepped(state, X.remesh(state, ('s00-b01', 's00-b02'), (X.merged_face(),)))
         out = M.advance_moving(moving, state, step, M.MovingAdvance(0, 1)).state
         oceanic = lambda record: record.cohort_id.startswith('ocean')
 
@@ -424,9 +420,8 @@ class HeatTests(unittest.TestCase):
                 'solve', tuple(missing.items()))))
         self.assertEqual(caught.exception.code, H.UNRESOLVED_CONTACT)
         # A face holding two cohort pieces: which one touches the edge is not represented.
-        from tests.integration.test_i05_transport import merged_face, remesh
         mixed_state, mixed_moving = warm_cold(network, is_warm=lambda f: F.sector_of(f) < 3 and f != 's02-b02')
-        merged = X.stepped(mixed_state, remesh(mixed_state, ('s02-b01', 's02-b02'), (merged_face(2, 'B'),)))
+        merged = X.stepped(mixed_state, X.remesh(mixed_state, ('s02-b01', 's02-b02'), (X.merged_face(2, 'B'),)))
         moved = M.advance_moving(mixed_moving, mixed_state, merged, M.MovingAdvance(0, 1))
         self.assertEqual(merged.state.material.face_cohorts('s02-merged'), ('cold', 'warm'))
         nodes2 = dict(X.nodes(merged.state.network, skip=('s02-merged',)))
@@ -490,13 +485,12 @@ class HeatRepairs(unittest.TestCase):
     def test_faces_sharing_several_edges_conduct_over_their_whole_shared_boundary(self):
         network = F.sector_world()
         state, moving = warm_cold(network, cold=dict(base=None, k=1.5))
-        from tests.integration.test_i05_transport import remesh
-        step = X.stepped(state, remesh(state, *merged_bands(network)))
+        step = X.stepped(state, X.remesh(state, *merged_bands(network)))
         end = step.state.network
         pair = ('s00-merged', 's01-merged')
         edges = H._edges(end)[pair]
         self.assertEqual(len(edges), 2)
-        direction = dict(zip(end.vertex_ids, np.asarray(end.vertex_direction)))
+        direction = dict(zip(end.vertex_ids, np.asarray(end.vertex_direction), strict=True))
 
         def angle(a, b):
             return math.atan2(np.linalg.norm(np.cross(direction[a], direction[b])), float(np.dot(direction[a],
@@ -687,8 +681,8 @@ class HeatRepairs(unittest.TestCase):
         for i, p in enumerate(pieces):
             record = moving.cohort(p.cohort_id)
             capacity = [s.reference_density_kg_m3*s.heat_capacity_j_kg_k*t*p.area_m2
-                        for s, t in zip(record.sublayers, H.column_of(record, p, state.material.phases)[0])]
-            worst = max(worst, max(X.MYR*g/c for g, c in zip(loss[i], capacity)))
+                        for s, t in zip(record.sublayers, H.column_of(record, p, state.material.phases)[0], strict=True)]
+            worst = max(worst, max(X.MYR*g/c for g, c in zip(loss[i], capacity, strict=True)))
         self.assertLessEqual(abs(ratio-worst), 1e-12*worst)
 
     def test_every_sublayer_conductance_is_the_r2_series_form(self):
@@ -700,7 +694,7 @@ class HeatRepairs(unittest.TestCase):
 
         def layered(cohort, ks):
             sublayers = tuple(replace(s, thickness_m=h, conductivity_w_m_k=k)
-                              for s, h, k in zip(X.sublayers(), thickness, ks))
+                              for s, h, k in zip(X.sublayers(), thickness, ks, strict=True))
             return replace(X.record(cohort, base=None), sublayers=sublayers)
         moving = M.declare_moving(state, (layered('warm', (1., 2., 3., 4.)), layered('cold', (4.5, .5, 2.5, 1.5))),
                                   enthalpy_reference_k=X.T_REF)
@@ -713,7 +707,7 @@ class HeatRepairs(unittest.TestCase):
         for i, j, conductances in contacts:
             want = expected[pieces[i].face_id, pieces[j].face_id]
             self.assertEqual(len(conductances), X.LAYERS)
-            for got, value in zip(conductances, want):
+            for got, value in zip(conductances, want, strict=True):
                 self.assertLessEqual(abs(got-value), 1e-12*value)
             mixed += pieces[i].cohort_id != pieces[j].cohort_id
         self.assertGreater(mixed, 0)                               # contacts across the two layered cohorts
@@ -752,7 +746,7 @@ class HeatRepairs(unittest.TestCase):
         network, nodes = small_world()
         state = X.crust(network, cohort_of=lambda f: 'warm' if F.sector_of(f) == 0 else 'cold')
         step = X.stepped(state, still(network))
-        split = tuple(replace(s, thickness_m=h) for s, h in zip(X.sublayers(), (1000., 2500., 1750., 1750.)))
+        split = tuple(replace(s, thickness_m=h) for s, h in zip(X.sublayers(), (1000., 2500., 1750., 1750.), strict=True))
         cold = replace(X.record('cold', base=None), sublayers=split)
         offset = M.declare_moving(state, (X.record('warm', base=None), cold), enthalpy_reference_k=X.T_REF)
         with self.assertRaises(H.ThermalRefused) as caught:
@@ -773,9 +767,8 @@ class HeatRepairs(unittest.TestCase):
         # and its band edge, which lie on two great circles. It is named to be checked first.
         sector = F.sector_world()
         kinked, kinked_moving = warm_cold(sector)
-        from tests.integration.test_i05_transport import remesh
         ring = tuple(F.vertex(*corner) for corner in ((1, 1), (2, 1), (2, 2), (2, 3), (1, 3), (0, 3), (0, 2), (1, 2)))
-        corner = X.stepped(kinked, remesh(kinked, ('s00-b02', 's01-b01', 's01-b02'), (S.Face('aa-kink', 'A', ring),)))
+        corner = X.stepped(kinked, X.remesh(kinked, ('s00-b02', 's01-b01', 's01-b02'), (S.Face('aa-kink', 'A', ring),)))
         given = dict(X.nodes(sector, skip=('s00-b02', 's01-b01', 's01-b02')), **{'aa-kink': F.direction(90., 15.)})
         with self.assertRaises(H.ThermalRefused) as caught:
             M.advance_moving(kinked_moving, kinked, corner, M.MovingAdvance(0, 1, conduction=M.Conduction(
@@ -790,7 +783,7 @@ class HeatRepairs(unittest.TestCase):
         def deviation(delta):
             given = dict(nodes, **{'s00-north': F.direction(lon+math.degrees(delta), lat)})
             unit = {f: np.asarray(d)/np.linalg.norm(d) for f, d in given.items()}
-            direction = dict(zip(network.vertex_ids, np.asarray(network.vertex_direction)))
+            direction = dict(zip(network.vertex_ids, np.asarray(network.vertex_direction), strict=True))
             worst = 0.
             for (left, right), edges in H._edges(network).items():
                 if 's00-north' in (left, right):
@@ -815,7 +808,7 @@ class HeatRepairs(unittest.TestCase):
         a face holding two pieces makes contacts between them; both sets are enumerated here by hand."""
         network, _ = small_world()
         state = X.crust(network, cohort_of=lambda f: 'warm' if F.sector_of(f) == 0 else 'cold')
-        split = tuple(replace(s, thickness_m=h) for s, h in zip(X.sublayers(), (1000., 2500., 1750., 1750.)))
+        split = tuple(replace(s, thickness_m=h) for s, h in zip(X.sublayers(), (1000., 2500., 1750., 1750.), strict=True))
         offset = M.declare_moving(state, (X.record('warm', base=None),
                                           replace(X.record('cold', base=None), sublayers=split)),
                                   enthalpy_reference_k=X.T_REF)
@@ -826,8 +819,7 @@ class HeatRepairs(unittest.TestCase):
         plates = X.crust(three, cohort_of=lambda f: cohort_of.get(f, 'continent'))
         moving = M.declare_moving(plates, (X.record('continent'), X.record('ocean-young', top=500., bottom=900.),
                                            X.record('ocean-old')), enthalpy_reference_k=X.T_REF)
-        from tests.integration.test_i05_transport import merged_face, remesh
-        step = X.stepped(plates, remesh(plates, ('s00-b01', 's00-b02'), (merged_face(),)))
+        step = X.stepped(plates, X.remesh(plates, ('s00-b01', 's00-b02'), (X.merged_face(),)))
         merged = M.advance_moving(moving, plates, step, M.MovingAdvance(0, 1)).state
         cells = H.omission_cells(step.state, {c.cohort_id: c for c in merged.cohorts})[1]
         expected = hand_contacts(step.state, merged)
@@ -850,9 +842,8 @@ class HeatRepairs(unittest.TestCase):
         state = X.crust(network, cohort_of=lambda f: cohort_of.get(f, 'continent'))
         moving = M.declare_moving(state, (X.record('continent'), X.record('ocean-young', top=500., bottom=900.),
                                           X.record('ocean-old')), enthalpy_reference_k=X.T_REF)
-        from tests.integration.test_i05_transport import remesh
         low = S.Face('s00-merged', 'C', tuple(F.vertex(*c) for c in ((0, 0), (1, 0), (1, 1), (1, 2), (0, 2), (0, 1))))
-        step = X.stepped(state, remesh(state, ('s00-b00', 's00-b01'), (low,)))
+        step = X.stepped(state, X.remesh(state, ('s00-b00', 's00-b01'), (low,)))
         out = M.advance_moving(moving, state, step, M.MovingAdvance(0, 1)).state
 
         def top(record, piece, heat):

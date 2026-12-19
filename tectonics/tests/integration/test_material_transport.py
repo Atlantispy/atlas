@@ -10,6 +10,7 @@ from fractions import Fraction
 import copy
 import hashlib
 import inspect
+import itertools
 import json
 import math
 import os
@@ -28,8 +29,7 @@ from atlas_tectonics import *
 from atlas_tectonics.materials.materials import (material_work_bytes,
     pack_material_result,unpack_material_result,_hash_array)
 from atlas_tectonics.regional.regional import advect_regional
-from atlas_tectonics._validation import frozen
-from atlas_tectonics.codecs.storage import ArrayStore,StoreLimits,Compression,StoreError
+from atlas_tectonics.codecs.storage import ArrayStore,StoreLimits,StoreError
 from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.integration.reuse import cached_material_transport, CachePolicy, PreparedInput
 from atlas_tectonics.integration.parallel.execution import KernelExecutor,ExecutionPolicy
@@ -122,7 +122,7 @@ class CohortStateTests(unittest.TestCase):
     def test_state_budget_before_capture(self):
         h=np.ones((2,100))
         with mock.patch('atlas_tectonics.materials.materials.snapshot',side_effect=AssertionError('copied')):
-            with self.assertRaises(MemoryLimitError):state_with=MaterialState(RegionalGrid1D(100,100),COHORTS,h,time_s=0,epoch_id='x',budget=WorkBudget(10))
+            with self.assertRaises(MemoryLimitError):MaterialState(RegionalGrid1D(100,100),COHORTS,h,time_s=0,epoch_id='x',budget=WorkBudget(10))
 
     def test_zero_inventory_catalogue_retained(self):
         s=state(np.zeros((2,16)));assert_array_equal(s.total_thickness(),0)
@@ -647,7 +647,7 @@ class MaterialAccuracyTests(unittest.TestCase):
             interior=(x>-1.4)&(x<1.4)
             errors.append(float(np.mean(np.abs(s.thickness_m[:,interior]-values(x-stop)[:,interior]))))
             assert_allclose(s.total_thickness(),4.,rtol=RTOL,atol=ATOL)
-        for a,b in zip(errors,errors[1:]):
+        for a,b in itertools.pairwise(errors):
             self.assertGreater(a/b,CASE['tests']['expected_refinement_ratio_minimum'])
 
     def test_smooth_cohort_refinement_second_order(self):

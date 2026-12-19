@@ -14,7 +14,10 @@ from atlas_tectonics._private.integration.geometry import live_spatial_patch as 
 from atlas_tectonics.integration.coupling import spatial_ale as A
 from atlas_tectonics.integration.geometry import differential_geometry as D
 from atlas_tectonics.integration.geometry import differential_mesh as H
-from . import test_pose_rounding_width as POSE
+if __package__ == 'integration':
+    from fixtures.differential_fixtures import ident as _ident, octant
+else:
+    from ..fixtures.differential_fixtures import ident as _ident, octant
 
 
 class _CancelStop(Exception):
@@ -36,17 +39,17 @@ def _build_synthetic_bounds_payload(*, include_escaped_key=False, receipts_items
             {'kind': 'collar', 'cell_id': 'c0', 'physical_cell_id': 'p0', 'index': [0, 0, 0]},
             {'kind': 'exterior', 'cell_id': 'e0', 'volume_bounds_m3': [['0x1', '0x2'], ['0x3', '0x4']]},
         ],
-        'grid_id': POSE._ident('grid'),
+        'grid_id': _ident('grid'),
         'grid_lines': [[['0x0', '0x1'], ['0x1', '0x1']], [['0x0', '0x1'], ['0x1', '0x1']], [['0x0', '0x1'], ['0x1', '0x1']]],
-        'interval_id': POSE._ident('interval'),
-        'parent_partition_id': POSE._ident('parent-part'),
-        'partition_id': POSE._ident('part'),
+        'interval_id': _ident('interval'),
+        'parent_partition_id': _ident('parent-part'),
+        'partition_id': _ident('part'),
         'physical_measure_receipts': receipts,
-        'prior_trajectory_id': POSE._ident('prior-traj'),
-        'start_support_id': POSE._ident('start-sup'),
+        'prior_trajectory_id': _ident('prior-traj'),
+        'start_support_id': _ident('start-sup'),
         'start_time_s': ['0x0', '0x1'],
-        'trajectory_id': POSE._ident('traj'),
-        'end_support_id': POSE._ident('end-sup'),
+        'trajectory_id': _ident('traj'),
+        'end_support_id': _ident('end-sup'),
         'end_time_s': ['0x1', '0x1'],
         'note_empty': {},
         'note_list': [],
@@ -281,25 +284,25 @@ class JitThresholdAndFallbackParityTests(unittest.TestCase):
 
 class SpatialALEBoundsDifferentialMeshTests(unittest.TestCase):
     def _ale_fixture(self, budget, *, endpoint, receipts_items=600):
-        funding, initial, support = POSE.PoseRoundingWidthTests._octant(None, budget)
-        interval_id = POSE._ident('interval')
+        funding, initial, support = octant(budget)
+        interval_id = _ident('interval')
         row = dict(support.record(), interval_id=interval_id, current_geometry_id=None)
         support = D._issue(D.DifferentialSupport, row, budget)
         start = initial.record()
         record = {
-            'cells': [c for c in start['cells'] if c['kind'] == 'collar'] + [dict(kind='exterior', cell_id=POSE._ident('ext0'))],
+            'cells': [c for c in start['cells'] if c['kind'] == 'collar'] + [dict(kind='exterior', cell_id=_ident('ext0'))],
             'end_support_id': support.support_id,
             'end_time_s': row['end_time_s'],
             'grid_id': start['grid_id'],
             'grid_lines': start['grid_lines'],
             'interval_id': interval_id,
-            'parent_partition_id': POSE._ident('parent-part'),
+            'parent_partition_id': _ident('parent-part'),
             'partition_id': start['partition_id'],
             'physical_measure_receipts': [
                 {'face_id': f'receipt:{i:04d}', 'exact': [hex(i + 1), '0x1'], 'text': 'receipt\\payload\u03b2'}
                 for i in range(receipts_items)
             ],
-            'prior_trajectory_id': POSE._ident('prior-traj'),
+            'prior_trajectory_id': _ident('prior-traj'),
             'start_support_id': support.support_id,
             'start_time_s': row['start_time_s'],
             'trajectory_id': start['trajectory_id'],

@@ -1,6 +1,5 @@
 """#91 Slice 1 part A: the END mesh's certified measures save to, and resume from, the completed-query store."""
 from fractions import Fraction as Q
-import json
 import os
 import subprocess
 import sys
@@ -10,9 +9,11 @@ import unittest
 
 from atlas_shared.execution import budgets as R
 from atlas_tectonics.integration import endpoint_checkpoints as EC
-from atlas_tectonics.integration.geometry import differential_geometry as D
 from atlas_tectonics.integration.geometry import differential_mesh as H
-from . import test_pose_rounding_width as POSE
+if __package__ == 'integration':
+    from fixtures.differential_fixtures import end_octant
+else:
+    from ..fixtures.differential_fixtures import end_octant
 
 SEEDED = os.environ.get('PYTHONHASHSEED') == '0' and sys.flags.hash_randomization == 0
 
@@ -21,27 +22,10 @@ class _Stop(Exception):
     pass
 
 
-def _end_octant(budget):
-    """The octant support as one interval's END: interval-bound support and ALE-shaped END bounds."""
-    funding, initial, support = POSE.PoseRoundingWidthTests._octant(None, budget)
-    interval_id = POSE._ident('interval')
-    row = dict(support.record(), interval_id=interval_id, current_geometry_id=None)
-    support = D._issue(D.DifferentialSupport, row, budget)
-    start = initial.record()
-    record = dict(interval_id=interval_id, end_time_s=row['end_time_s'], end_support_id=support.support_id,
-                  grid_id=start['grid_id'], grid_lines=start['grid_lines'], trajectory_id=start['trajectory_id'],
-                  partition_id=start['partition_id'], parent_partition_id=POSE._ident('parent-part'),
-                  cells=[cell for cell in start['cells'] if cell['kind'] == 'collar'] +
-                        [dict(kind='exterior', cell_id=POSE._ident('ext0'))])
-    encoded = json.dumps(record, sort_keys=True).encode()
-    bounds = SimpleNamespace(_json=encoded, bounds_id=POSE._ident('ale-bounds'), record=lambda: json.loads(encoded))
-    return funding, bounds, support
-
-
 def _build(directory, counts, *, width=Q(9, 25), stop=False):
     """One octant END mesh on the witness route, with a query store counting hits and saves."""
     budget = R.WorkBudget(128 << 20, max_predicate_work_units=1 << 30)
-    funding, bounds, support = _end_octant(budget)
+    funding, bounds, support = end_octant(budget)
     context = SimpleNamespace(identity='a'*64, backend='serial', _runtime={'versions': {}, 'binaries': {}})
     saves = EC.EndpointCheckpoints(directory, context=context, budget=budget)
     before = saves.before

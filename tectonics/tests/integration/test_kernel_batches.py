@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import copy
 from dataclasses import replace
-import hashlib
 import math
 from pathlib import Path
 import pickle
@@ -119,7 +118,7 @@ class CoolingBatchTests(unittest.TestCase):
         self.assertEqual(b.reserved_bytes,0)
 
     def test_exact_budget_and_failure_release(self):
-        shape=(11,3);b=WorkBudget(cooling_work_bytes((11,1),(1,3),7))
+        b=WorkBudget(cooling_work_bytes((11,1),(1,3),7))
         half_space_temperature(np.ones((11,1)),np.ones((1,3)),THERMAL,batch_elements=7,budget=b)
         self.assertEqual(b.reserved_bytes,0)
         with mock.patch('scipy.special.erf',side_effect=RuntimeError('cancelled')):

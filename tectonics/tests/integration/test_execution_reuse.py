@@ -6,7 +6,6 @@ physical tolerances, historical rebindings, network calls or installation.
 from concurrent.futures import ThreadPoolExecutor, ProcessPoolExecutor, CancelledError, Future
 from dataclasses import replace
 import errno
-import hashlib
 import json
 import multiprocessing
 import os
@@ -20,13 +19,13 @@ import unittest
 from unittest import mock
 
 import numpy as np
-from numpy.testing import assert_array_equal, assert_allclose
+from numpy.testing import assert_array_equal
 
 from atlas_tectonics import Rotation, ThermalParameters, FlexureParameters, PeriodicGrid1D, PeriodicFlexure, half_space_temperature, TectonicsError
 from atlas_tectonics._validation import frozen
 from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits, StoreError
-from atlas_tectonics.integration.parallel.execution import KernelExecutor, ExecutionPolicy, _LIMIT_LOCK
+from atlas_tectonics.integration.parallel.execution import KernelExecutor, ExecutionPolicy
 from atlas_tectonics.integration import reuse
 from atlas_tectonics.integration.reuse import ExecutionContext, PreparedInput, CachePolicy, ReuseController, cached_temperature, cached_flexure
 
@@ -72,11 +71,11 @@ class ExecutionTests(unittest.TestCase):
         temperatures=[(np.arange(256.)[:,None],np.array([[0.,1.,4.]]))]*5
         with KernelExecutor(ExecutionPolicy(mode='threads',max_workers=2,max_inflight=3)) as ex:
             outputs=list(ex.rotations(points,rotation))
-            for a,b in zip(outputs,points): assert_array_equal(a,rotation.apply(b))
+            for a,b in zip(outputs,points,strict=True): assert_array_equal(a,rotation.apply(b))
             outputs=list(ex.flexure(loads,operator))
-            for a,b in zip(outputs,loads): assert_array_equal(a,operator.solve(b))
+            for a,b in zip(outputs,loads,strict=True): assert_array_equal(a,operator.solve(b))
             outputs=list(ex.temperatures(temperatures,THERMAL))
-            for a,b in zip(outputs,temperatures): assert_array_equal(a,half_space_temperature(*b,THERMAL))
+            for a,b in zip(outputs,temperatures,strict=True): assert_array_equal(a,half_space_temperature(*b,THERMAL))
             self.assertLessEqual(ex.statistics()['peak_inflight'],3)
             self.assertEqual(ex.statistics()['parallel_jobs'],15)
             self.assertEqual(ex.statistics()['reserved_bytes'],0)
@@ -148,7 +147,7 @@ class ExecutionTests(unittest.TestCase):
         from threadpoolctl import threadpool_info
         def current():return sorted((x['filepath'],x['num_threads']) for x in threadpool_info())
         before=current()
-        with KernelExecutor() as ex:
+        with KernelExecutor():
             with KernelExecutor():
                 self.assertTrue(all(n==1 for _,n in current()))
             with self.assertRaises(TectonicsError):

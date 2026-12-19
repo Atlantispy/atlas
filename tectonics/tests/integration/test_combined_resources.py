@@ -9,7 +9,6 @@ from contextlib import closing
 from dataclasses import replace
 import gc
 import hashlib
-import multiprocessing
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -25,7 +24,7 @@ from atlas_tectonics import (PeriodicFlexure, PeriodicGrid1D, FlexureParameters,
                             ThermalParameters, half_space_temperature)
 from atlas_tectonics.integration.resources import DEFAULT_BUDGET
 from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError, reserve_budgets
-from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits, StoreError, Compression
+from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits, StoreError
 from atlas_tectonics.integration.parallel.execution import KernelExecutor, ExecutionPolicy
 from atlas_tectonics.integration.parallel import execution
 from atlas_tectonics.integration.reuse import cached_temperature, PreparedInput, CachePolicy
@@ -220,7 +219,7 @@ class CombinedResourcesTests(unittest.TestCase):
         # A store is already using most of the SHARED envelope. An otherwise
         # locally valid executor must refuse before copying inputs, not busy-wait.
         b=WorkBudget(2*MIB)
-        with ArrayStore(self.root/'a.db',limits(),budget=b) as s:
+        with ArrayStore(self.root/'a.db',limits(),budget=b):
             with b.reserve(b.available_bytes-128,category='other-work'):
                 with KernelExecutor(ExecutionPolicy(mode='serial'),budget=b) as ex:
                     with mock.patch.object(execution,'snapshot',side_effect=AssertionError('copied')):

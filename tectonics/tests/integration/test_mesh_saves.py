@@ -12,14 +12,16 @@ from atlas_tectonics._private.integration.heat import functionals_parallel as FP
 from atlas_tectonics.integration.coupling import exterior_mesh as E
 from atlas_tectonics.integration.geometry import differential_mesh as H
 from atlas_tectonics.integration.geometry import volume as V, volume_bounds as B
-from . import test_end_mesh_query_saves as END
-from . import test_pose_rounding_width as POSE
+if __package__ == 'integration':
+    from fixtures.differential_fixtures import end_octant, octant
+else:
+    from ..fixtures.differential_fixtures import end_octant, octant
 
 
 def _inputs(endpoint, budget):
-    return (END._end_octant(budget) if endpoint == 'end' else
-            POSE.PoseRoundingWidthTests._octant(None, budget, (Q(91, 750)*Q(314159265, 100000000),
-                                                               Q(91, 750)*Q(314159266, 100000000))))   # START: static
+    return (end_octant(budget) if endpoint == 'end' else
+            octant(budget, (Q(91, 750)*Q(314159265, 100000000),
+                    Q(91, 750)*Q(314159266, 100000000))))   # START: static
 
 
 def _build(width=Q(9, 25), endpoint='end', budget=None, **options):
@@ -154,7 +156,7 @@ class CompactMeshSaves(unittest.TestCase):
         from atlas_tectonics._private.codecs.content_cache import create_retained_scope
         import gc
         budget = R.WorkBudget(128 << 20, max_predicate_work_units=1 << 30)
-        funding, bounds, support = END._end_octant(budget)
+        funding, bounds, support = end_octant(budget)
         options = dict(endpoint='end', max_geometry_volume_error_m3=Q(9, 25), max_leaves=128, budget=budget,
                        max_witness_refinements=1)
         native = H.build_differential_mesh(funding, bounds, (support,), **options).record()

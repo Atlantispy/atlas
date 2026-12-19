@@ -17,12 +17,14 @@ from atlas_tectonics.integration import endpoint_checkpoints as EC
 from atlas_tectonics.integration.geometry import differential_ale as ALE
 from atlas_tectonics.integration.geometry import differential_geometry as D
 from atlas_tectonics.integration.parallel import profile as PF
-from . import test_pose_rounding_width as fixture
-from .test_pose_rounding_width import _ident, _qenc
+if __package__ == 'integration':
+    from fixtures.differential_fixtures import ident as _ident, octant, qenc as _qenc
+else:
+    from ..fixtures.differential_fixtures import ident as _ident, octant, qenc as _qenc
 
 
 def _rows(budget):
-    funding, _, support = fixture.PoseRoundingWidthTests._octant(None, budget)
+    funding, _, support = octant(budget)
     old = support.record()
     rate = D._store_vec((0, 0, Q(1, 64)))
     old.update(start_time_s=_qenc(0), end_time_s=_qenc(1), duration_s=_qenc(1),

@@ -558,7 +558,7 @@ class AdoptionTests(Limited):
         stocked, ledger = self.stocked()
         rival, clock = self.rival(ledger), K.Clock(ledger)
         s1 = I.Continuation(stocked).advance(stocked, 1).state
-        put, calls, chain, broken = self.store.put, [], L.Ledger.chain, []
+        calls, chain, broken = [], L.Ledger.chain, []
 
         def faulty(*args, **kwargs):
             calls.append(1)

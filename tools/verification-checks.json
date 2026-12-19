@@ -700,7 +700,7 @@
       "purpose": "Forward the checkpoint owner into the fresh END mesh build.",
       "module": "tectonics/tests/integration/test_end_mesh_query_saves.py",
       "process": "Heat control wiring",
-      "entry_point": "tectonics.tests.integration.test_end_mesh_query_saves.SelectedRouteForwardsTheStore.test_fresh_joined_control_passes_its_store_to_the_end_mesh",
+      "entry_point": "python -B -m unittest tectonics.tests.integration.test_end_mesh_query_saves.SelectedRouteForwardsTheStore.test_fresh_joined_control_passes_its_store_to_the_end_mesh -v",
       "owner": "Atlas tectonics",
       "consumers": [
         "Interval drivers"
@@ -736,7 +736,7 @@
       "purpose": "Use the endpoint solution save in both joined controls.",
       "module": "tectonics/tests/integration/test_interval_solution_saves.py",
       "process": "Heat control wiring",
-      "entry_point": "tectonics.tests.integration.test_interval_solution_saves.Wiring.test_both_joined_controls_certify_through_the_save",
+      "entry_point": "python -B -m unittest tectonics.tests.integration.test_interval_solution_saves.Wiring.test_both_joined_controls_certify_through_the_save -v",
       "owner": "Atlas tectonics",
       "consumers": [
         "Interval drivers"
@@ -773,7 +773,7 @@
       "purpose": "Forward checkpoints through the real cancellable advance on both routes and through continuation.",
       "module": "tectonics/tests/integration/test_pressure_transport_saves.py",
       "process": "Heat control wiring",
-      "entry_point": "tectonics.tests.integration.test_pressure_transport_saves.DerivedControlsWiring.test_joined_and_continuation_controls_thread_endpoint_checkpoints",
+      "entry_point": "python -B -m unittest tectonics.tests.integration.test_pressure_transport_saves.DerivedControlsWiring.test_joined_and_continuation_controls_thread_endpoint_checkpoints -v",
       "owner": "Atlas tectonics",
       "consumers": [
         "Interval drivers"
@@ -812,7 +812,7 @@
       "purpose": "Keep the fixture bounds and identities and forward one selected funding transfer to both pressure builders.",
       "module": "tectonics/tests/integration/test_seeded_world_admission.py",
       "process": "Heat control wiring",
-      "entry_point": "tectonics.tests.integration.test_seeded_world_admission.FixtureRoutes.test_the_fixture_keeps_its_bounds_and_funding_transfer",
+      "entry_point": "python -B -m unittest tectonics.tests.integration.test_seeded_world_admission.FixtureRoutes.test_the_fixture_keeps_its_bounds_and_funding_transfer -v",
       "owner": "Atlas tectonics",
       "consumers": [
         "Interval drivers"
@@ -850,7 +850,7 @@
       "purpose": "Keep exact bounds equality and hash across eviction and restore, distinguish source metadata and retain bytes without an active committed backing.",
       "module": "tectonics/tests/integration/test_pressure_transport_saves.py",
       "process": "Joined spatial transport qualification",
-      "entry_point": "tectonics.tests.integration.test_pressure_transport_saves.PressureAndTransportSaves.test_bounds_identity_and_backing_lifetime",
+      "entry_point": "python -B -m unittest tectonics.tests.integration.test_pressure_transport_saves.PressureAndTransportSaves.test_bounds_identity_and_backing_lifetime -v",
       "owner": "Atlas spatial transport",
       "consumers": [
         "Differential interval workflow"
@@ -886,7 +886,7 @@
       "purpose": "Use cached surfaces first and resolve absent and escaped certificates in one sparse scan while preserving full export.",
       "module": "tectonics/tests/integration/test_selective_bounds_reader.py",
       "process": "Joined spatial transport qualification",
-      "entry_point": "tectonics.tests.integration.test_selective_bounds_reader.SelectiveBoundsParityTests.test_missing_and_tied_surfaces_share_one_sparse_scan",
+      "entry_point": "python -B -m unittest tectonics.tests.integration.test_selective_bounds_reader.SelectiveBoundsParityTests.test_missing_and_tied_surfaces_share_one_sparse_scan -v",
       "owner": "Atlas spatial transport",
       "consumers": [
         "Differential interval workflow"
@@ -922,7 +922,7 @@
       "purpose": "Match the contiguous proposal and stock finish with shared graph spans and count only owned bytes.",
       "module": "tectonics/tests/integration/test_finite_finish_record.py",
       "process": "Joined spatial transport qualification",
-      "entry_point": "tectonics.tests.integration.test_finite_finish_record.FinishRecordTests.test_partial_decode_fallback_borrowed_result_and_compact_parity",
+      "entry_point": "python -B -m unittest tectonics.tests.integration.test_finite_finish_record.FinishRecordTests.test_partial_decode_fallback_borrowed_result_and_compact_parity -v",
       "owner": "Atlas spatial transport",
       "consumers": [
         "Differential interval workflow"
@@ -957,7 +957,7 @@
       "purpose": "Recover the same proposal bytes, identity and hash across the transport checkpoint and retain compact parity.",
       "module": "tectonics/tests/integration/test_pressure_transport_saves.py",
       "process": "Joined spatial transport qualification",
-      "entry_point": "tectonics.tests.integration.test_pressure_transport_saves.PressureAndTransportSaves.test_psup_trace_pressure_and_transport_chunk_stop_resume_and_parity",
+      "entry_point": "python -B -m unittest tectonics.tests.integration.test_pressure_transport_saves.PressureAndTransportSaves.test_psup_trace_pressure_and_transport_chunk_stop_resume_and_parity -v",
       "owner": "Atlas spatial transport",
       "consumers": [
         "Differential interval workflow"
@@ -993,7 +993,7 @@
       "purpose": "Restore a saved predictor pair and correction through the real finish and projection without preparing geometry, ordering cells or solving again. Compare identity, exact fields and array bytes on an issued fixture with mocked solves.",
       "module": "tectonics/tests/integration/test_heat_finish_saves.py",
       "process": "Heat restart regression tests",
-      "entry_point": "tectonics.tests.integration.test_heat_finish_saves.FinishSubPhaseSavesTests.test_complete_issue_earliest_bypass_on_genuine_issued_call",
+      "entry_point": "python -B -m unittest tectonics.tests.integration.test_heat_finish_saves.FinishSubPhaseSavesTests.test_complete_issue_earliest_bypass_on_genuine_issued_call -v",
       "owner": "Atlas heat integration",
       "consumers": ["Interval heat restart"],
       "classification": "QUALIFICATION_ONLY",
@@ -1016,7 +1016,7 @@
       "purpose": "Refuse corrupt or unbookable pairs before preparation, retain the file and release reservations after handling the exception.",
       "module": "tectonics/tests/integration/test_heat_predictor_saves.py",
       "process": "Heat restart regression tests",
-      "entry_point": "tectonics.tests.integration.test_heat_predictor_saves.KernelResume.test_a_refused_or_corrupt_pair_stops_before_preparation",
+      "entry_point": "python -B -m unittest tectonics.tests.integration.test_heat_predictor_saves.KernelResume.test_a_refused_or_corrupt_pair_stops_before_preparation -v",
       "owner": "Atlas heat integration",
       "consumers": ["Interval heat restart"],
       "classification": "QUALIFICATION_ONLY",
@@ -1039,7 +1039,7 @@
       "purpose": "Check exposed-face defaults, exclusion of interior faces and binary64 conversion shared by cold preparation and pair restore.",
       "module": "tectonics/tests/integration/test_heat_predictor_saves.py",
       "process": "Heat restart regression tests",
-      "entry_point": "tectonics.tests.integration.test_heat_predictor_saves.KernelResume.test_normalised_boundary_uses_only_exposed_faces",
+      "entry_point": "python -B -m unittest tectonics.tests.integration.test_heat_predictor_saves.KernelResume.test_normalised_boundary_uses_only_exposed_faces -v",
       "owner": "Atlas heat integration",
       "consumers": ["Interval heat restart"],
       "classification": "QUALIFICATION_ONLY",
@@ -1086,7 +1086,7 @@
       "id": "atlas.restart.receipt-native-mesh",
       "purpose": "Report native save costs and restores in the correct run, omit provider builds and record only the failure type on write errors.",
       "module": "tectonics/tests/integration/test_mesh_saves.py",
-      "entry_point": "tectonics.tests.integration.test_mesh_saves.MeshSaves",
+      "entry_point": "python -B -m unittest tectonics.tests.integration.test_mesh_saves.MeshSaves -v",
       "process": "Restart reporting regression tests",
       "owner": "Atlas restart and chain driver",
       "consumers": ["Run diagnostics"],
@@ -1109,7 +1109,7 @@
       "id": "atlas.restart.receipt-compact-mesh",
       "purpose": "Count successful compact mesh restores only after decoding and packing succeed.",
       "module": "tectonics/tests/integration/test_mesh_saves.py",
-      "entry_point": "tectonics.tests.integration.test_mesh_saves.CompactMeshSaves",
+      "entry_point": "python -B -m unittest tectonics.tests.integration.test_mesh_saves.CompactMeshSaves -v",
       "process": "Restart reporting regression tests",
       "owner": "Atlas restart and chain driver",
       "consumers": ["Run diagnostics"],
@@ -1132,7 +1132,7 @@
       "id": "atlas.restart.receipt-checkpoint-costs",
       "purpose": "Report the last committed family batch and distinguish missed and saved blobs.",
       "module": "tectonics/tests/integration/test_save_write_cost.py",
-      "entry_point": "tectonics.tests.integration.test_save_write_cost.WriteCost.test_run_record_includes_the_last_batch_and_blob_outcomes",
+      "entry_point": "python -B -m unittest tectonics.tests.integration.test_save_write_cost.WriteCost.test_run_record_includes_the_last_batch_and_blob_outcomes -v",
       "process": "Restart reporting regression tests",
       "owner": "Atlas restart and chain driver",
       "consumers": ["Run diagnostics"],
@@ -1655,8 +1655,8 @@
         "Coupled-column continuation",
         "Coupled-column reports"
       ],
-      "classification": "UNDETERMINED",
-      "classification_reason": "The original path shared validation with public raw input. This removed use is local to already owned state. Raw input and persisted restore each retain a required boundary.",
+      "classification": "DEBUG_ONLY",
+      "classification_reason": "The removed call re-applied public resume validation to a state the column owner had already issued and accepted, so it rechecked that producer's own invariant. Raw input and persisted restore each retain their required boundary.",
       "classification_refs": [
         "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#carry-the-accepted-endpoint-predictor-across-a-restart",
         "tectonics/docs/I02_COMMON_STATE.md#9-the-package-owned-solver-i022a-and-its-continuation-i022b",
@@ -2055,8 +2055,8 @@
         "Evolving elastic support history",
         "Evolving regional history"
       ],
-      "classification": "UNDETERMINED",
-      "classification_reason": "The original shared validator covered immediately produced results and required checkpoint reconciliation. This record identifies only the removed fresh invocation. Checkpoint restore has its own requirement entry.",
+      "classification": "DEBUG_ONLY",
+      "classification_reason": "The removed call repeated the history validator on a result its prepared producer had just issued, so it rechecked that producer's own invariant. Checkpoint restore keeps its own requirement entry.",
       "classification_refs": [
         "https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#use-one-body-force-reduction-for-solve-and-restore",
         "tectonics/docs/EVOLVING_MECHANICS.md#recovery-and-optimisation",

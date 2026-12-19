@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tests.fixtures.i03_fixtures as F                                    # noqa: E402
 
 from atlas_tectonics.integration import material as M      # noqa: E402
+from atlas_tectonics.integration.geometry import sphere as S        # noqa: E402
 from atlas_tectonics.integration import transfer as T      # noqa: E402
 
 SOURCE = 'test: tectonics/tests/fixtures/i05_fixtures.py authored thermal inputs'
@@ -184,7 +185,6 @@ def ledger_plan(k, step_s, sphere, moving_state, degrees=0.4):
         motion_ = F.one_plate_motion(degrees, step=k, supplies=supplies(), history_splits=splits)
         return motion_, M.MovingAdvance(k, k+1, births=((BIRTH_HISTORY, birth_column()),))
     if k == 5:
-        from tests.integration.test_i05_transport import merged_face
         faces = [f for f in network.faces if f.face_id not in ('s00-b01', 's00-b02')]+[merged_face()]
         return T.Motion(k, k+1, still, mesh=T.Mesh(tuple(faces))), M.MovingAdvance(k, k+1)
     if k == 1:
@@ -193,3 +193,22 @@ def ledger_plan(k, step_s, sphere, moving_state, degrees=0.4):
         conduction = M.Conduction('omit', nodes(network), certificate=omission_certificate(sphere, moving_state,
                                                                                             step_s))
     return T.Motion(k, k+1, still), M.MovingAdvance(k, k+1, conduction=conduction)
+
+
+def merged_face(sector=0, plate='C'):
+    """One face covering bands 1 and 2 of a sector: the I03 mesh-change control's merge."""
+    k = sector+1
+    return S.Face('s%02d-merged' % sector, plate, (F.vertex(sector, 1), F.vertex(k, 1), F.vertex(k, 2),
+                                                    F.vertex(k, 3), F.vertex(sector, 3), F.vertex(sector, 2)))
+
+
+def remesh(state, remove, add, step=0, **changes):
+    faces = {face.face_id: face for face in state.network.faces}
+    for name in remove:
+        del faces[name]
+    for face in add:
+        faces[face.face_id] = face
+    values = dict(start_step=step, end_step=step+1, rotations={p: F.IDENTITY for p in state.network.plate_ids},
+                  mesh=T.Mesh(tuple(faces.values())))
+    values.update(changes)
+    return T.Motion(**values)
