@@ -3,6 +3,27 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev430 - 2026-12-19
+
+### Three repeated or unused calculations removed (audit TT-17, MD-08, MD-26)
+
+- `regional_plate_coupling.py`: `PreparedPlateBoundary3D` encodes its mapping
+  record once and hashes those bytes for `mapping_id`, instead of encoding it
+  twice. Because the record includes the adapter's own source digest,
+  `adapter_sha256` and `mapping_id` change with this edit, as with any edit to
+  that file.
+- `regional/execution3d.py`: `PreparedRegionalStokes3D` no longer builds an
+  unused rigid-motion basis (left behind when its rank check was removed in
+  `0.1.0.dev90`), so each construction skips one `(nodes, 3, 6)` array and three
+  cross products. Work budgets are unchanged.
+- `subduction/subduction.py`: the heat solve projects the velocity to nodes once
+  rather than twice under `supg`, and no longer evaluates an unused per-edge
+  coordinate array.
+- Across dev429 and dev430, all 36 recorded result arrays were byte-identical
+  for `PreparedSubduction(24)`, cases 1a and 1c with SUPG and Galerkin. The
+  package version bump changes the execution identity. The W12 continuation
+  rules introduced in dev428 still apply.
+
 ## 0.1.0.dev429 - 2026-12-19
 
 ### Chain restart works where Windows gives a folder a short (8.3) name

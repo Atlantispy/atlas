@@ -377,6 +377,7 @@ class _Heat:
             # Conservative weak advection: -int grad(test).v*T plus the outer
             # advective flux below. Shared normal traces cancel at interfaces.
             local -= np.einsum('eq,eqi,qj->eij', w, adv, self.N)
+            nodal = np.einsum('nq,eqd->end', self._pinv, velocity)
             if stabilisation == 'supg':
                 speed = np.linalg.norm(velocity, axis=-1)
                 directional = np.sum(np.abs(np.einsum('eqd,eid->eqi', velocity, mesh.grad_lambda)), axis=-1)
@@ -384,12 +385,10 @@ class _Heat:
                 # P2 streamline scale (half linear-element length), consistent
                 # residual includes the nonzero quadratic diffusive Laplacian.
                 tau = 1/np.sqrt((4*speed/h)**2+(16*k/h**2)**2)
-                nodal = np.einsum('nq,eqd->end', self._pinv, velocity)
                 div = np.einsum('end,eqnd->eq', nodal, self.G)
                 strong = adv + div[:,:,None]*self.N[None,:,:] - k*self.lap[:,None,:]
                 local += np.einsum('eq,eqi,eqj->eij', w*tau, adv, strong)
             elif stabilisation != 'galerkin': raise TectonicsError('explicit galerkin or supg required')
-            nodal = np.einsum('nq,eqd->end', self._pinv, velocity)
             flux_local = np.zeros_like(local)
             for edge_kind, (i,j) in enumerate(((0,1),(1,2),(2,0))):
                 selected = self.edge_local == edge_kind
@@ -398,7 +397,6 @@ class _Heat:
                 bary = np.zeros((len(self.edge_q),3))
                 bary[:,i] = 1-self.edge_q; bary[:,j] = self.edge_q
                 en = basis(bary)
-                xyq = np.einsum('qn,end->eqd',en,mesh.points[mesh.cells[elements]])
                 vq = np.einsum('qn,end->eqd',en,nodal[elements])
                 tangent = mesh.points[mesh.cells[elements,j]]-mesh.points[mesh.cells[elements,i]]
                 # Positive CCW triangles in x/y; right normal is outward.

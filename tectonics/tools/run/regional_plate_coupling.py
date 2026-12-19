@@ -130,9 +130,10 @@ class PreparedPlateBoundary3D:
             embedding='stationary flat Cartesian box in planet-centred Cartesian axes',
             mode_order='plate order, then global x/y/z angular rates in rad/s',
             required_adapter_work_bytes=required, max_work_bytes=max_work_bytes)
+        encoded = _json(record)
         for key,value in dict(_plan=plan, _owners=owners, _modes=modes, _ids=ids, _neutral=neutral,
-                _global_frame=global_frame_id, _record=_json(record),
-                mapping_id=hashlib.sha256(_json(record)).hexdigest()).items():
+                _global_frame=global_frame_id, _record=encoded,
+                mapping_id=hashlib.sha256(encoded).hexdigest()).items():
             object.__setattr__(self,key,value)
 
     def descriptor(self):

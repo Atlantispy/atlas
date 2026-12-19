@@ -289,13 +289,6 @@ class PreparedRegionalStokes3D:
             self._mask = mask
             self._fixed = np.flatnonzero(mask.ravel())
             self._free = np.flatnonzero(~mask.ravel())
-            # A constrained rigid-motion basis must have full rank; do not add
-            # hidden pins that can change geological tractions.
-            xyz = (coord-np.asarray(dimension)/2)/max(dimension)
-            rigid = np.zeros((mesh.nv, 3, 6))
-            for j in range(3):
-                rigid[:, j, j] = 1.
-                rigid[:, :, 3+j] = np.cross(np.eye(3)[j], xyz)
             if method == 'multigrid':
                 # B_f^T 1 is (B^T 1) on the free columns; no second copy of B.
                 self._Af = self._Bf = None
