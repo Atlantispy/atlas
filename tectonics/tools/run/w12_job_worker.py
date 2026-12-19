@@ -49,31 +49,14 @@ def _native():
     return native
 
 
-def _pairs(items):
-    result = {}
-    for key, value in items:
-        if key in result:
-            raise ValueError('duplicate case configuration key')
-        result[key] = value
-    return result
-
-
 def _configuration(directory, cells, resume):
     if type(cells) is not int or not 5 <= cells <= 64:
         raise ValueError('cells must be an integer between 5 and 64')
+    if resume:      # a case made by another version of Atlas is continued (runner._resume_configuration)
+        return runner._resume_configuration(directory, expected_cells=cells)
     expected = runner._case_record(cells)
-    path = directory/'case.json'
-    if resume:
-        with path.open('rb') as stream:
-            raw = stream.read(65537)
-        if len(raw) > 65536:
-            raise ValueError('case configuration exceeds its bound')
-        saved = json.loads(raw, object_pairs_hook=_pairs)
-        if type(saved) is not dict or type(saved.get('cells')) is not int or saved != expected:
-            raise ValueError('case/source binding differs; do not edit or repin the saved run')
-        return saved
     directory.mkdir(parents=False, exist_ok=False)
-    with path.open('x', encoding='utf-8', newline='\n') as stream:
+    with (directory/'case.json').open('x', encoding='utf-8', newline='\n') as stream:
         json.dump(expected, stream, indent=2, allow_nan=False)
         stream.write('\n')
     return expected
@@ -138,10 +121,15 @@ def execute(directory: Path, *, cells: int, resume: bool, cancelled, progress) -
     def notify(phase):
         progress(dict(phase=phase, completed_outputs=completed_outputs,
             total_outputs=TOTAL_OUTPUTS, report=last_report,
-            product_id=None if last_product is None else last_product['product_id']))
+            product_id=None if last_product is None else last_product['product_id'],
+            computed_outputs=statistics['computed_outputs']))
 
     try:
         cancel.check()
+        # a report written while continuing a case another build made names this build's sources beside it
+        extra = {'continued_sources': runner._example_sources()} if resume else {}
+        if extra.get('continued_sources') == config['example_sources']:
+            extra = {}
         native = _native()
         budget = native.WorkBudget(runner.ACCOUNTED_BYTES)
         notify('preparing')
@@ -173,7 +161,7 @@ def execute(directory: Path, *, cells: int, resume: bool, cancelled, progress) -
                 def publish_prefix(product, index, *, copy_product=True):
                     nonlocal last_report, last_product, completed_outputs, statistics
                     statistics = plan.statistics()
-                    prefix = dict(report, status='PASS_SUPPORTED_NATIVE_PREFIX',
+                    prefix = dict(report, **extra, status='PASS_SUPPORTED_NATIVE_PREFIX',
                         execution_path='committed native prefix; final graph not yet verified',
                         product=product, plan_statistics=statistics, storage=store.statistics(),
                         seconds=time.perf_counter()-started,
@@ -207,7 +195,7 @@ def execute(directory: Path, *, cells: int, resume: bool, cancelled, progress) -
             storage = store.statistics()
         if budget.reserved_bytes:
             raise AssertionError('assembly resource reservation leak')
-        final = dict(report, status='PASS_SUPPORTED_SYNTHETIC_ASSEMBLY',
+        final = dict(report, **extra, status='PASS_SUPPORTED_SYNTHETIC_ASSEMBLY',
             execution_path='captured R11 contract / R24 executor / R12 graph cache',
             product=last_product, graph_result=graph_result, plan_statistics=statistics,
             storage=storage, seconds=time.perf_counter()-started,

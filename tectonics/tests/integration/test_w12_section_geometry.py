@@ -141,6 +141,15 @@ class SectionGeometryTests(unittest.TestCase):
         for field in ('cohort_thickness_m', 'elevation_m', ['void_ratio']):
             with self.subTest(field=field), self.assertRaises(SectionError):
                 build_section(fixture(), field=field)
+        # a result made by another build (source_runtime false) still draws; the three verifications are required
+        candidate = fixture()
+        candidate['provenance']['verified']['source_runtime'] = False
+        build_section(candidate)
+        for key in ('product', 'native_state', 'completed_output'):
+            candidate = fixture()
+            candidate['provenance']['verified'].update(source_runtime=False, **{key: False})
+            with self.subTest(verified=key), self.assertRaises(SectionError):
+                build_section(candidate)
 
     def test_bad_geometry_values_shapes_and_masks_refuse(self):
         edits = [(('support', 'width_m'), 0.), (('support', 'cell_edges_m'), [-1., 0., 0., 5.]),

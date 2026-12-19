@@ -467,6 +467,23 @@ class ValidationResourceAndPersistenceChecks(unittest.TestCase):
                 meta=store.metadata; bad=f.descriptor(); bad['samples']['reduction']['temporal_rule']='ignore'
                 with mock.patch.object(store,'metadata',side_effect=lambda key: bad if key==f.forcing_id else meta(key)):
                     with self.assertRaises(MotionReductionError): load_regional_forcing(store,f.forcing_id)
+                # a malformed build label on the saved samples is refused
+                for label in ('bad','','E'*64):
+                    bad=f.descriptor(); bad['samples']['execution_id']=label
+                    with self.subTest(label=label), mock.patch.object(store,'metadata',side_effect=lambda key: bad if key==f.forcing_id else meta(key)):
+                        with self.assertRaises(MotionReductionError): load_regional_forcing(store,f.forcing_id)
+            # forcing saved by another build: it loads, keeps that build's label and saves again unchanged
+            other='e'*64; self.assertNotEqual(f.descriptor()['samples']['execution_id'],other)
+            with ArrayStore(Path(tmp)/'other.sqlite',store_limits()) as store:
+                rf.save_boundary_network(f.definition.topology,store)
+                saved=f.descriptor(); saved['samples']['execution_id']=other
+                store.put(f.forcing_id,f.arrays(),saved)
+                restored=load_regional_forcing(store,f.forcing_id)
+                self.assertEqual(restored.descriptor(),saved)
+                self.assertEqual(restored.samples.descriptor()['execution_id'],other)
+                for name,value in f.arrays().items(): assert_array_equal(restored.arrays()[name],value)
+                save_regional_forcing(restored,store)
+                self.assertEqual(store.metadata(f.forcing_id),saved)
 
     def test_fresh_process_relocated_source_loads_exactly(self):
         with tempfile.TemporaryDirectory() as tmp:

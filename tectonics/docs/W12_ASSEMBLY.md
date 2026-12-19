@@ -81,6 +81,43 @@ earlier report. The source-checkout entry point uses the W12 graph kernel in
 `tools/run/` (`w12_snapshot.py`, `w12_executor.py`, `w12_store.py`); a wheel
 containing only `atlas_tectonics` does not include that graph CLI.
 
+**Continuing a save made by another version (0.1.0.dev428).** A W12 save made by
+an earlier or later Atlas is read, viewed and continued by the installed build:
+`read_tectonics.py`, `view_tectonics.py`, `run_tectonics.py --resume`, the managed
+worker and `tectonics_job.py resume`. Saved fields, completed-output markers and
+native dependencies are still verified in full; `case.json` and a managed job's
+`request.json` are never rewritten, and earlier outputs and reports stay
+byte-identical. The first unfinished output is computed by the installed build. This
+needs a compatible plan: completed outputs are found by plan and output index, so a
+changed policy or schedule gives another plan, and the earlier outputs are then not
+found. A source change while a managed job is running still fails with `SOURCE_MISMATCH`.
+Saved build labels (`execution_id`, source digests) are format-checked labels,
+not cryptographic build authentication. These records name builds:
+
+| Record | Names |
+|---|---|
+| `case.json` `example_sources` | the digests of the two example sources (`run_tectonics.py`, `w12_column_case.py`) of the build that created the case; `provenance.source_match` compares them with the reading build's |
+| a W12 product's `execution_id` and `definition.execution_id` | the runtime that computed that output; `provenance.runtime_match` compares the product label with the reading build |
+| `native_state_descriptor` `execution_id` | inherited lineage: a newly computed W03 state keeps its parent's label, so it can name an earlier build than the product's |
+| `run-*.json` `continued_sources` | present only when the writer's two example-source digests differ from the case's; a build that changes only the package or runtime changes `runtime_match` without writing it |
+| managed `status.json` `continued_sources`, `continued_execution_id` | the last build, other than the request's, seen computing an output (`computed_outputs > 0`), judged on the job's full worker-source set and runtime, so a worker-only change is recorded here although its reports carry no `continued_sources`; a later run of the request's own build that computes an output removes them |
+
+A reader result has `provenance.verified.source_runtime = source_match and
+runtime_match`; the section geometry requires the other three verifications, not
+this one, so a result made by another version can be drawn.
+
+A stop after an output's native records are written but before its
+completed-output marker (index 1 or later) recovers on the first attempt under a
+build with a changed execution identity: the product and completion identities
+include the computing build's execution identity, so the new build writes distinct
+keys and its own marker. The
+earlier build's product record(s) stay in the store untouched and unreferenced by
+any checkpoint marker. This needed no change to `codecs/storage.py` or
+`mechanics/assembly.py`. Before output 0, a stop before any conflicting write may
+still proceed; a conflicting dependency or product refuses cleanly (earlier
+non-conflicting dependencies or prefix reports may be written first), and
+already-committed outputs, markers and reports are kept.
+
 The default example has three dated outputs on a stationary 4 m by 2 m strip.
 Only the upper 100 m sediment stack is represented in its material columns;
 the supplied 100 km thermal plate is a separate, explicitly identified support.
@@ -204,17 +241,18 @@ statistics count native visits, not unique outputs.
 
 The worker saves reader-compatible immutable reports after verified native
 commits and a separate final graph report. Cancellation/failure keeps those
-records. Resume authenticates the original request, adapter sources, runtime,
-case and native dependencies, then computes missing work only. Older reports
+records. Resume validates the original request and case and verifies native
+dependencies, then computes missing work only; a job made by another version is
+continued (see the cross-version note above). Older reports
 remain untouched. A repeated run ID cannot launch a second calculation; different
 inputs under that ID refuse. Browser draft Save is still not checkpoint saving.
 
 **I02 compatibility change (29 September 2026).** The subsequently reviewed and
 integrated I02 route changes
 the package execution identity and `tectonics_job.py` and `read_tectonics.py`
-(Windows file-replacement retries). A job started before it then refuses `resume`
-with `SOURCE_MISMATCH`, and its saved results, read through `read_tectonics.py` or
-the view adapter, report `VERIFICATION_FAILED`. Nothing is rebound; see the
+(Windows file-replacement retries). At the time a job started before it refused
+`resume` with `SOURCE_MISMATCH`; since 0.1.0.dev428 such jobs are continued and read
+as saves made by another version. Nothing is rebound; see the
 [I02 workflow](I02_WORKFLOW.md#8-evidence-effects).
 
 OS file locks enforce one active job per root and one owner per job on Windows
@@ -278,9 +316,9 @@ bytes would exceed the 64 KiB control-file read limit is refused with
 `OUTPUT_LIMIT` before any temporary file exists, so a writer can no longer
 publish a file that its own reader refuses. The same writer serves the
 generated-world jobs and the I02 column workflow. Limits, file names and error
-codes are otherwise unchanged. `tectonics_job.py` is a hashed adapter source,
-so a job started before this change refuses `resume` with `SOURCE_MISMATCH`;
-nothing is rebound. Focused lifecycle tests hold a poller on `worker.lock`
+codes are otherwise unchanged. `tectonics_job.py` is a hashed adapter source;
+a job started before this change refused `resume` with `SOURCE_MISMATCH` until
+0.1.0.dev428, which continues it. Nothing is rebound. Focused lifecycle tests hold a poller on `worker.lock`
 exactly when the job appears, hold it past the retry, and poll status and cancel
 before the claim. One test locks a new lock file before its byte is written.
 Others inject a write failure and a persistent rename denial while staging, and
@@ -513,12 +551,12 @@ and computes only missing outputs. A gap or a missing native dependency refuses;
 graph-cache hits also validate the native product on both producer and consumer
 restoration. A small graph receipt cannot replace missing physical data.
 
-For recovery, keep the complete closed native store, case definition and
-compatible source/runtime together. Keeping the graph cache avoids repeated
+For recovery, keep the complete closed native store and case definition
+together; since 0.1.0.dev428 an installed later build continues them. Keeping the graph cache avoids repeated
 inspection but does not replace the native store. Generic typed exports alone
 are not restarts: retain the original native producer, source inputs, policies,
 schedule and required checkpoint/parent records. No automatic migration or
-source-hash repinning is performed. Adding W12 changes the package source
+source-hash repinning is performed; saved build labels are kept as written. Adding W12 changes the package source
 identity; earlier source-bound W10/W11 receipts remain historical.
 
 ## Verification and resources

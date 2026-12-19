@@ -26,7 +26,7 @@ from atlas_tectonics.materials.materials import (MaterialCohort, MaterialState, 
     _hash_array, _transition_record, _positive_total)
 from atlas_tectonics.integration.reuse import ExecutionContext, PreparedInput, ReuseController, cached_material_transport, content_record
 from atlas_tectonics.integration.resources import select_budget
-from atlas_tectonics.integration.resources import json_sha256
+from atlas_tectonics.integration.resources import is_sha256, json_sha256
 from atlas_tectonics.integration.resources import canonical_json as _json
 
 _SCHEMA = 'atlas.regional-workflow.v1'
@@ -355,7 +355,12 @@ def save_regional_workflow(state, store, *, budget=None, cancel=None):
 
 
 def load_regional_workflow(store, workflow_id, *, budget=None, cancel=None):
-    """Restore original descriptions/receipts, not regenerated or re-evolved fields."""
+    """Restore original descriptions/receipts, not regenerated or re-evolved fields.
+
+    Each saved state keeps the execution_id of the build that made it (a lowercase
+    64-hex digest); its identifier, samples, forcing, support, fluid cohorts and
+    material are rebuilt here and must equal what was saved.
+    """
     resource = store._budget if budget is None else select_budget(budget)
     _check_cancel(cancel)
     metadata = store.metadata(workflow_id)
@@ -363,7 +368,7 @@ def load_regional_workflow(store, workflow_id, *, budget=None, cancel=None):
         return None
     try:
         _policy(metadata['scheme'], metadata['backend'], metadata['max_steps'])
-        with ExecutionContext(metadata['backend']) as context, ExitStack() as retained:
+        with ExecutionContext(metadata['backend']), ExitStack() as retained:
             records = []
             key = workflow_id
             while key is not None:
@@ -407,8 +412,11 @@ def load_regional_workflow(store, workflow_id, *, budget=None, cancel=None):
                     expected = _initial_material(samples, forcing, fluids, resource, cancel)
                     if material.state_id != expected.state_id:
                         raise TectonicsError('root inventory disagrees with retained initial samples')
+                execution_id = record.get('execution_id')
+                if not is_sha256(execution_id):
+                    raise TectonicsError('restored workflow binding differs')
                 current = _state(samples, forcing, support, fluids, material, parent,
-                    metadata['max_steps'], metadata['scheme'], metadata['backend'], context.identity)
+                    metadata['max_steps'], metadata['scheme'], metadata['backend'], execution_id)
                 if current.workflow_id != key or current.descriptor() != record:
                     raise TectonicsError('restored workflow binding differs')
                 if material.time_s > _end_time(samples.state.case, forcing.duration_s):

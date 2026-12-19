@@ -269,8 +269,8 @@ def _request(directory):
             'schema', 'job_id', 'case_id', 'cells', 'sources', 'execution_id'}
             or request['schema'] != REQUEST_SCHEMA or request['case_id'] != CASE
             or request['job_id'] != directory.name or type(request['cells']) is not int
-            or not 5 <= request['cells'] <= 64 or type(request['sources']) is not dict
-            or not re.fullmatch('[0-9a-f]{64}', str(request['execution_id']))):
+            or not 5 <= request['cells'] <= 64 or not reader.validate_source_map(request['sources'])
+            or not reader.is_sha256(request['execution_id'])):
         raise JobError('INVALID_STATE', 'The immutable job request is invalid.')
     return request
 
@@ -285,9 +285,20 @@ def _state(directory):
             or not 0 <= value['completed_outputs'] <= 3
             or value.get('total_outputs') != 3
             or value.get('report') is not None and
-               (type(value['report']) is not str or not REPORT.fullmatch(value['report']))):
+               (type(value['report']) is not str or not REPORT.fullmatch(value['report']))
+            # the optional pair: the last build, other than the request's, seen to compute an output of this job
+            or ('continued_sources' in value) != ('continued_execution_id' in value)
+            or 'continued_sources' in value and (
+                value.get('phase') == SUBMITTED or not reader.validate_source_map(value['continued_sources'])
+                or not reader.is_sha256(value['continued_execution_id']))):
         raise JobError('INVALID_STATE', 'The saved job status is invalid.')
     return value
+
+
+def _check_continuation_state(request, state):
+    if 'continued_sources' in state and (state['continued_sources'], state['continued_execution_id']) == (
+            request['sources'], request['execution_id']):
+        raise JobError('INVALID_STATE', 'The saved job status is invalid.')
 
 
 def _cancel_path(directory, state):
@@ -306,6 +317,7 @@ def _cancelled(directory, state):
 def _public(directory, state, *, busy, allow_waiting=True, request=None):
     if request is None:
         request = _request(directory)
+    _check_continuation_state(request, state)
     state = dict(state)
     # A live submitter holds active.lock even before claiming worker.lock. If both locks are free, a hard-killed
     # submitter cannot publish its terminal status: expose recovery without changing the saved never-started phase.
@@ -328,10 +340,11 @@ def _public(directory, state, *, busy, allow_waiting=True, request=None):
         seconds=state.get('seconds'), statistics=state.get('statistics'),
         error=state.get('error'), cancellation_requested=bool(requested),
         worker_active=busy,
+        **{key: state[key] for key in ('continued_sources', 'continued_execution_id') if 'continued_sources' in state},
         capabilities=dict(cancel=(busy or waiting) and state['state'] in ACTIVE | {'cancelling'},
             resume=not busy and state['state'] in {'cancelled', 'interrupted', 'failed'},
             inspect=not busy and state.get('report') is not None),
-        resume_validation='Original inputs, source/runtime and native dependencies must verify.',
+        resume_validation='Original inputs and native dependencies must verify; a job made by another version of Atlas is continued.',
         cancellation='Cooperative native checkpoints; preparation or final verification may finish first.',
         max_seconds=MAX_SECONDS,
         source_status='WORKING NON-CANON'))
@@ -375,7 +388,7 @@ def result(root, job_id):
     _, directory = _paths(root, job_id)
     with _lock(directory / 'worker.lock'):
         state = _state(directory)
-        _request(directory)
+        _check_continuation_state(_request(directory), state)
         if state['report'] is None:
             raise JobError('NO_RESULT', 'This job has no completed saved output to inspect.')
         return reader.response(directory / 'run', state['report'])
@@ -406,8 +419,9 @@ def run(root, job_id, *, cells=None, resume=False, executor=None):
                 return _existing_submission(directory, cells, allow_waiting=False)
             if sum(bool(JOB_ID.fullmatch(path.name)) for path in root.iterdir()) >= MAX_JOBS:
                 raise JobError('JOB_LIMIT', 'This jobs directory has reached its 32-job limit; retain or archive jobs before using a new directory.')
+            current_sources, current_execution = _sources(), _runtime()
             request = dict(schema=REQUEST_SCHEMA, job_id=job_id, case_id=CASE,
-                cells=8 if cells is None else cells, sources=_sources(), execution_id=_runtime())
+                cells=8 if cells is None else cells, sources=current_sources, execution_id=current_execution)
             # The job becomes visible only with a valid request and status, so no poll can wedge its ID. Its status
             # says SUBMITTED until the claim below records the worker (or records it interrupted, never started).
             staged = dict(_new_state(job_id, 1), phase=SUBMITTED)
@@ -417,9 +431,8 @@ def run(root, job_id, *, cells=None, resume=False, executor=None):
             request = _request(directory)
             if cells is not None and cells != request['cells']:
                 raise JobError('REQUEST_CONFLICT', 'Resume cannot change the submitted inputs.')
-            if request['sources'] != _sources():
-                raise JobError('SOURCE_MISMATCH', 'The original worker source or runtime changed; no automatic rebind is allowed.')
-            previous = _state(directory)
+            previous = _state(directory)        # (a job another version of Atlas started is continued)
+            _check_continuation_state(request, previous)
             if previous['state'] == 'completed':
                 return _public(directory, previous, busy=False)
         with (_lock(directory / 'worker.lock') if resume else
@@ -430,9 +443,14 @@ def run(root, job_id, *, cells=None, resume=False, executor=None):
                 raise JobError('ATTEMPT_LIMIT', 'This job has reached its continuation-attempt limit.')
             state = _new_state(job_id, attempt)
             if previous is not None:        # a fresh job's claim has already recorded exactly this record
+                current_sources, current_execution = _sources(), _runtime()
                 for key in ('completed_outputs', 'report', 'product_id'):
                     state[key] = previous[key]
+                for key in ('continued_sources', 'continued_execution_id'):
+                    if key in previous:
+                        state[key] = previous[key]
                 _atomic(directory / 'status.json', state)
+            changed_build = current_sources != request['sources'] or current_execution != request['execution_id']
             started = time.perf_counter()
             last_cancel_check = -1.
             requested = False
@@ -456,9 +474,19 @@ def run(root, job_id, *, cells=None, resume=False, executor=None):
                         or report is not None and (type(report) is not str or not REPORT.fullmatch(report))):
                     raise JobError('INVALID_STATE', 'The worker supplied invalid output progress.')
                 product_id = update.get('product_id') or state['product_id']
+                computed = update.get('computed_outputs')
+                if computed is not None and (type(computed) is not int or computed < 0):
+                    raise JobError('INVALID_STATE', 'The worker supplied invalid output progress.')
                 if count < state['completed_outputs']:
                     count, report, product_id = (state['completed_outputs'],
                                                  state['report'], state['product_id'])
+                if computed:        # this build computed an output: it is the continuing build, or the request's own
+                    if changed_build:
+                        state['continued_sources'] = current_sources
+                        state['continued_execution_id'] = current_execution
+                    else:
+                        state.pop('continued_sources', None)
+                        state.pop('continued_execution_id', None)
                 state.update(state='running', phase=update.get('phase', 'running'),
                     completed_outputs=count, report=report,
                     product_id=product_id,
@@ -471,7 +499,7 @@ def run(root, job_id, *, cells=None, resume=False, executor=None):
                 output = executor(directory / 'run', cells=request['cells'],
                     resume=(directory / 'run').exists(),
                     cancelled=cancelled, progress=progress)
-                if request['sources'] != _sources():
+                if _sources() != current_sources:
                     raise JobError('SOURCE_MISMATCH', 'Worker source changed during execution; no automatic rebind is allowed.')
                 if output.get('status') not in {'completed', 'cancelled'}:
                     raise JobError('INVALID_STATE', 'The worker did not return a supported terminal state.')

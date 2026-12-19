@@ -39,7 +39,7 @@ class KernelTests(unittest.TestCase):
                 after = jobs._sources()
                 rebound = w12_graph._Binding(plan, s)
                 self.assertNotEqual(binding.identity, rebound.identity)  # Store namespace changes
-                self.assertNotEqual(before, after)  # job resume -> SOURCE_MISMATCH
+                self.assertNotEqual(before, after)  # mid-execution drift -> SOURCE_MISMATCH; cross-version resume -> continued_sources
 
 
 class Plan:

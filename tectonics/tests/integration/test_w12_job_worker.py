@@ -246,19 +246,34 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual([r['product']['output_index'] for r in self.reports()], [0, 1, 2, 2]*2)
         self.assert_closed()
 
-    def test_changed_source_or_cells_refuse_resume_without_repin(self):
+    def test_changed_source_continues_while_cells_or_malformed_sources_refuse(self):
         self.execute()
+        self.assertEqual([item['computed_outputs'] for item in self.progress
+                          if item['phase'] == 'output_committed'], [1, 2, 3])
+        path = self.directory/'case.json'
         with self.assertRaisesRegex(ValueError, 'binding differs'):
             self.execute(cells=9, resume=True)
-        path = self.directory/'case.json'
         changed = json.loads(path.read_text())
-        changed['example_sources']['tools/run/run_tectonics.py'] = '0'*64
+        changed['example_sources']['tools/run/run_tectonics.py'] = 'not-a-digest'
         path.write_text(json.dumps(changed))
-        before = path.read_bytes()
         with self.assertRaisesRegex(ValueError, 'binding differs'):
             self.execute(resume=True)
-        self.assertEqual(path.read_bytes(), before)
         self.assertEqual(len(self.reports()), 4)
+        # a case made by another build (a valid digest that is not this build's) is continued, nothing repinned
+        changed['example_sources']['tools/run/run_tectonics.py'] = '0'*64
+        path.write_text(json.dumps(changed))
+        before = {item.name: item.read_bytes() for item in self.directory.glob('*.json')}
+        current = worker.runner._example_sources()
+        self.progress.clear()
+        self.assertEqual(self.execute(resume=True)['status'], 'completed')
+        self.assertEqual({name: (self.directory/name).read_bytes() for name in before}, before)
+        reports = self.reports()
+        self.assertEqual(len(reports), 8)
+        for report in reports[4:]:
+            self.assertEqual(report['continued_sources'], current)
+            self.assertEqual(report['configuration'], changed)
+        self.assertTrue(all('continued_sources' not in report for report in reports[:4]))
+        self.assertEqual({item['computed_outputs'] for item in self.progress}, {0})
 
     def test_invalid_cells_and_existing_fresh_directory_refuse(self):
         for value in (True, 4, 65, 8.0):

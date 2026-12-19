@@ -752,14 +752,18 @@ historical [i02 timing receipt r13](https://github.com/Atlantispy/atlas/blob/154
 records the complete package and workflow source bindings at `dcc1fc4`.
 
 **Paused and saved jobs of other routes.** This integration changes what earlier
-W12 and New World jobs recorded. W12 jobs refuse to continue; New World jobs did until
-`0.1.0.dev423` (nothing is rebound in either case):
+W12 and New World jobs recorded. W12 jobs refused to continue until `0.1.0.dev428`; New
+World jobs did until `0.1.0.dev423` (nothing is rebound in either case):
 
 - A managed W12 job records its worker sources and the package execution identity; a
   job started before the integration refuses `resume` with `SOURCE_MISMATCH`, and a
   saved W12 result, read through `read_tectonics.py` or the view adapter, reports
-  `VERIFICATION_FAILED`: `assembly.read_product` requires the product's recorded
-  execution identity to be the current one.
+  `VERIFICATION_FAILED`: `assembly.read_product` required the product's recorded
+  execution identity to be the current one. Since `0.1.0.dev428` a W12 save made by
+  another build is read, viewed and continued from its first unfinished output, its
+  case, request and earlier records unchanged; the result reports `source_match` and
+  `runtime_match`, and `verified.source_runtime` is true only for the reading build's
+  own work ([W12 continuation](W12_ASSEMBLY.md)). No scientific acceptance is claimed.
 - A New World job records its adapters (including `tectonics_job.py` and
   `read_tectonics.py`) and the package execution identity. Until `0.1.0.dev422`
   its `resume` and regional output export refused with `SOURCE_MISMATCH`. Since
@@ -774,10 +778,14 @@ W12 and New World jobs recorded. W12 jobs refuse to continue; New World jobs did
   by another build of the contract is accepted with its binding kept, provided the
   loaded contract resolves its request the same way. Nothing is rebound.
 - Any other saved state that records the package execution identity (for example
-  W03, W04 and regional workflow states) likewise refuses continuation or
-  publication. This follows from every package change, not from I02 in particular.
-- The package modules alone cause this, since the execution identity covers the whole
-  package; the Windows retries in `tectonics_job.py` and `read_tectonics.py` are a
+  W03, W04 and regional workflow states) likewise refused continuation or
+  publication. This followed from every package change, not from I02 in particular.
+  Since `0.1.0.dev428` a restored regional forcing and a loaded regional workflow
+  state keep their saved, format-checked label, and W04 support accepts a compatible
+  W03 input with its saved label and stamps its new result with the running build's
+  identity.
+- A package change causes this when it changes the execution identity, which binds the
+  backend, runtime record and package version; the Windows retries in `tectonics_job.py` and `read_tectonics.py` are a
   second cause. The view adapter's own identity also includes `read_tectonics.py`, so
   its view identifiers change.
 

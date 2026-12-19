@@ -10,7 +10,6 @@ if __name__ == '__main__' and not __package__:
     _script_sys.path.insert(0, str(_ScriptPath(__file__).resolve().parents[3]))
 
 import argparse
-import hashlib
 import json
 from pathlib import Path
 import platform
@@ -24,9 +23,26 @@ STORE_BYTES = 32 << 20
 
 
 # The managed worker (w12_job_worker.py) shares the helpers below, so importing this module must change nothing.
+def _reader():      # imported on use: importing this module must change nothing
+    import tectonics.tools.report.read_tectonics as reader
+    return reader
+
+
 def _example_sources():
-    return {path.relative_to(ROOT).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
-        for path in (Path(__file__).resolve(), ROOT/'examples/w12_column_case.py')}
+    return _reader().current_example_sources()
+
+
+def _resume_configuration(directory, *, expected_cells=None):
+    """The saved ``case.json`` of a run being resumed (shared with the worker). A case made by another version of
+    Atlas is continued: its recorded example sources are format-checked, not compared with this build's."""
+    reader = _reader()
+    refusal = 'case/source binding differs; do not edit or repin the saved run'
+    try:
+        configuration = reader._read_json(Path(directory)/'case.json', 65536)
+    except reader.ReadError:
+        raise ValueError(refusal) from None
+    return reader.validate_case_configuration(configuration, expected_cells=expected_cells, error=ValueError,
+        message=refusal, cells_message='case/source binding differs; resume cannot change the source grid')
 
 
 def _case_record(cells):
@@ -90,12 +106,8 @@ def main():
     directory = args.directory.resolve()
     config_path = directory/'case.json'
     if args.resume:
-        config = json.loads(config_path.read_text(encoding='utf-8'))
-        if (set(config) != {'schema','cells','example_sources'} or
-                config['schema'] != 'atlas.w12-public-run.v1' or config['example_sources'] != _example_sources()):
-            raise ValueError('case/source binding differs; do not edit or repin the saved run')
-        if args.cells is not None and args.cells != config['cells']:
-            raise ValueError('resume cannot change the source grid')
+        current_sources = _example_sources()
+        config = _resume_configuration(directory, expected_cells=args.cells)
     else:
         config = _case_record(8 if args.cells is None else args.cells)
         if type(config['cells']) is not int or not 5 <= config['cells'] <= 64:
@@ -109,6 +121,8 @@ def main():
     case = native.make_column_case(cells=config['cells'], budget=budget)
     source = case['provenance']
     report = _base_report(source, config, _runtime(native), status='INCOMPLETE')
+    if args.resume and current_sources != config['example_sources']:
+        report['continued_sources'] = current_sources      # this report's writer; case.json keeps its maker's
     with native.ArrayStore(directory/'native.sqlite', limits=_store_limits(native.StoreLimits), budget=budget) as store:
         with native.PreparedColumnAssembly(case['initial'], case['initial_surface'], case['support_policy'],
                 case['schedule'], store=store, context=_context(source), source_id=source['source_id'],

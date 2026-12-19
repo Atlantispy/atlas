@@ -86,6 +86,42 @@ def _read_json(path, maximum):
     return json.loads(raw, object_pairs_hook=_pairs, parse_constant=_constant)
 
 
+_SHA256 = re.compile(r'[0-9a-f]{64}')
+_EXAMPLE_PATHS = ('tools/run/run_tectonics.py', 'examples/w12_column_case.py')
+
+
+# The four helpers below are shared by the run, worker, job and view tools; they need no native package.
+def is_sha256(value):
+    return type(value) is str and _SHA256.fullmatch(value) is not None
+
+
+def validate_source_map(value, *, keys=None):
+    """Whether ``value`` maps source names to lowercase 64-hex digests (exactly ``keys`` when given)."""
+    return (type(value) is dict and bool(value) and (keys is None or set(value) == set(keys))
+            and all(type(key) is str and key and is_sha256(digest) for key, digest in value.items()))
+
+
+def current_example_sources():
+    return {item: hashlib.sha256(_path(ROOT/item).read_bytes()).hexdigest() for item in _EXAMPLE_PATHS}
+
+
+def validate_case_configuration(configuration, *, expected_cells=None, error=None,
+                                message='The public case or example sources record is invalid.',
+                                cells_message='resume cannot change the source grid'):
+    """Check a saved ``case.json``. Its example sources are the digests of the build that made the case: they are
+    format-checked, not compared with this build's, so a case made by another version is read and continued."""
+    def refuse(text):
+        raise ReadError('SOURCE_MISMATCH', text) if error is None else error(text)
+    if (type(configuration) is not dict or set(configuration) != {'schema', 'cells', 'example_sources'}
+            or configuration['schema'] != 'atlas.w12-public-run.v1'
+            or type(configuration['cells']) is not int or not 5 <= configuration['cells'] <= 64
+            or not validate_source_map(configuration['example_sources'], keys=_EXAMPLE_PATHS)):
+        refuse(message)
+    if expected_cells is not None and expected_cells != configuration['cells']:
+        refuse(cells_message)
+    return configuration
+
+
 def _snapshot(source, destination):
     """Bounded, consistent SQLite backup; never open the original for writing."""
     source = _path(source, maximum=MAX_STORE)
@@ -139,8 +175,9 @@ def _content_hash(value):
     return hashlib.sha256(_json(content_record(value))).hexdigest()
 
 
-def _result(store, product, configuration, budget):
+def _result(store, product, configuration, budget, *, execution_id=None):
     import numpy as np
+    from atlas_tectonics.integration.reuse import ExecutionContext
     from atlas_tectonics.mechanics.assembly import read_product
     from atlas_tectonics.materials.materials import _json
     from atlas_tectonics.integration.workflows.drained_column_workflow import load_w03_columns
@@ -148,8 +185,14 @@ def _result(store, product, configuration, budget):
     if (type(product) is not dict or product.get('producer') != 'atlas-tectonics-column-assembly-v1'
             or product.get('route') != 'w04-support.v1'):
         raise ReadError('UNSUPPORTED_RESULT', 'This connection supports saved W12 column-assembly results only.')
+    definition = product.get('definition')
+    if (type(definition) is not dict or not is_sha256(product.get('execution_id'))
+            or not is_sha256(definition.get('execution_id'))):
+        raise ReadError('INVALID_RESULT', 'The saved result lacks a valid build label.')
+    if execution_id is None:
+        with ExecutionContext() as execution:
+            execution_id = execution.identity
     fields = read_product(store, product, budget=budget, expected_context=product['context'])
-    definition = product['definition']
     plan_id = _content_hash(definition)
     index = product['output_index']
     schedule = definition['schedule']
@@ -194,6 +237,10 @@ def _result(store, product, configuration, budget):
         cell_centres_m=(grid.origin_m+(np.arange(grid.cells)+.5)*grid.spacing_m).tolist(),
         material_cohorts=[asdict(cohort) for cohort in state.material.cohorts],
         compaction_rows=[asdict(parcel) for parcel in state.compaction.parcels])
+    # Saved labels are format-checked, not authenticated: these two say whether the case and the product were made
+    # by the build reading them. A result made by another version is still read and shown.
+    source_match = configuration['example_sources'] == current_example_sources()
+    runtime_match = product['execution_id'] == execution_id
     result = {name:product[name] for name in ('product_id','producer','route','source_status','context',
         'time_s','epoch_id','output_index','native_state_id','plan_id')}
     result.update(support=support,fields={name:dict(spec=product['fields'][name],values=value.tolist())
@@ -201,16 +248,21 @@ def _result(store, product, configuration, budget):
             execution_id=product['execution_id'],definition=definition,
             native_descriptor=product['native_descriptor'],native_state_descriptor=product['native_state_descriptor'],
             accounts=product['accounts'],restart=product['restart'],restart_semantics=product['restart_semantics'],
-            verified=dict(product=True,native_state=True,completed_output=True,source_runtime=True),
+            verified=dict(product=True,native_state=True,completed_output=True,
+                          source_runtime=bool(source_match and runtime_match)),
+            source_match=source_match,runtime_match=runtime_match,
+            verification_scope='Fields, completed-output marker and native dependencies are verified by this build. '
+                               'Saved build labels are format-checked only; source_runtime is true only when the '
+                               'case and the product were made by the build reading them.',
             read_only=True,simulation_run=False,store_access='mode=ro snapshot; temporary copy removed after decoding'),
         explanation=_explanation())
     return result
 
 
-def read_run_inputs(directory, report_name='run-00001.json'):
-    """The checked directory, saved case and product of one numbered report of a closed run.
+def _read_run_inputs(directory, report_name='run-00001.json'):
+    """The checked directory, saved case and one numbered report of a closed run, each parsed once.
 
-    Shared with the view adapter: the case must carry the current example sources and the report must be a
+    The case may have been made by another version (``validate_case_configuration``); the report must be a
     completed one for that case. Nothing is repinned.
     """
     if type(report_name) is not str or re.fullmatch(r'run-[0-9]{5}\.json', report_name) is None:
@@ -218,17 +270,21 @@ def read_run_inputs(directory, report_name='run-00001.json'):
     directory = _path(directory, directory=True)
     configuration = _read_json(directory/'case.json',65536)
     report = _read_json(directory/report_name,MAX_REPORT)
-    expected_sources = {path.relative_to(ROOT).as_posix():hashlib.sha256(path.read_bytes()).hexdigest()
-        for path in (ROOT/'tools/run/run_tectonics.py',ROOT/'examples/w12_column_case.py')}
-    if (type(configuration) is not dict or set(configuration) != {'schema','cells','example_sources'}
-            or configuration['schema'] != 'atlas.w12-public-run.v1'
-            or type(configuration['cells']) is not int or not 5 <= configuration['cells'] <= 64
-            or configuration['example_sources'] != expected_sources):
-        raise ReadError('SOURCE_MISMATCH', 'The public case or example sources changed; saved results cannot be repinned.')
+    validate_case_configuration(configuration)
     if (type(report) is not dict or report.get('schema') != 'atlas.w12-public-run-report.v1'
             or report.get('status') not in ('PASS_SUPPORTED_NATIVE_PREFIX','PASS_SUPPORTED_SYNTHETIC_ASSEMBLY')
-            or report.get('configuration') != configuration):
+            or report.get('configuration') != configuration
+            # a report written by a later build names that build's sources, never the case's own
+            or 'continued_sources' in report and (
+                not validate_source_map(report['continued_sources'], keys=_EXAMPLE_PATHS)
+                or report['continued_sources'] == configuration['example_sources'])):
         raise ReadError('INVALID_REPORT', 'A matching completed native run report is required.')
+    return directory, configuration, report
+
+
+def read_run_inputs(directory, report_name='run-00001.json'):
+    """The checked directory, saved case and product of one numbered report (shared with the view adapter)."""
+    directory, configuration, report = _read_run_inputs(directory, report_name)
     return directory, configuration, report['product']
 
 
@@ -256,10 +312,12 @@ def open_snapshot_store(directory, *, prefix, category, lease_error_message):
 def read_run(directory, report_name='run-00001.json'):
     """Read one configured, closed native run; paths never come from HTTP here."""
     started = time.perf_counter()
-    directory, configuration, product = read_run_inputs(directory, report_name)
+    directory, configuration, report = _read_run_inputs(directory, report_name)
     with open_snapshot_store(directory, prefix='atlas-read-', category='ui-read-json-and-snapshot',
             lease_error_message='The reader did not release its owned resources.') as (store, budget):
-        result = _result(store,product,configuration,budget)
+        result = _result(store,report['product'],configuration,budget)
+    if 'continued_sources' in report:
+        result['provenance']['continued_sources'] = report['continued_sources']
     result['provenance'].update(read_seconds=time.perf_counter()-started,
         peak_accounted_bytes=budget.statistics()['peak_reserved_bytes'],
         reader_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest())

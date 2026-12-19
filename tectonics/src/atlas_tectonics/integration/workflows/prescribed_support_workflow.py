@@ -25,7 +25,7 @@ from atlas_tectonics.mechanics.variable_flexure import RigidityProfile1D, Variab
 from atlas_tectonics.regional.regional import RegionalGrid1D
 from atlas_tectonics.planet.parameters import FlexureParameters, PeriodicGrid1D
 from atlas_tectonics.plates.integrals import plate_cooling_deficit_change
-from atlas_tectonics.integration.resources import select_budget
+from atlas_tectonics.integration.resources import is_sha256, select_budget
 from atlas_tectonics.integration.resources import canonical_json as _json
 from atlas_tectonics.integration.reuse import (ReuseController, content_record, cached_column_load_change, cached_flexure,
                     cached_finite_flexure, cached_variable_flexure)
@@ -328,7 +328,7 @@ class PreparedW04Support:
         elif exterior is not None:
             raise TectonicsError('exterior loads require a continuous plate')
         ref = self.reference
-        if (current.execution_id != ref.execution_id or current.binding != ref.binding or
+        if (not is_sha256(current.execution_id) or current.binding != ref.binding or
                 current.source_workflow.workflow_id != ref.source_workflow.workflow_id or
                 current.material.grid != ref.material.grid or current.material.cohorts != ref.material.cohorts or
                 current.compaction.conditions != ref.compaction.conditions or

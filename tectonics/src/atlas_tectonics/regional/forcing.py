@@ -32,7 +32,7 @@ from atlas_tectonics.planet.spherical_atlas import SphericalAtlas, save_spherica
 from atlas_tectonics.planet.geometry_index import GeometryFeature, GeometryIndex
 from atlas_tectonics.regional.regional import RegionalGrid1D, TransportBoundary, _boundaries
 from atlas_tectonics.integration.resources import select_budget
-from atlas_tectonics.integration.resources import json_sha256
+from atlas_tectonics.integration.resources import is_sha256, json_sha256
 from atlas_tectonics.integration.reuse import ExecutionContext, content_record
 from atlas_tectonics.planet.timebase import advance_time
 
@@ -813,8 +813,10 @@ def load_regional_forcing(store, forcing_id, *, limits=None, budget=None, cancel
     """Rebuild definition and evaluate saved grid; refuse changed source or payload.
 
     Re-evaluation is bounded kinematics, not a dynamics simulation. Geometry and
-    arrays use the store's existing checks/dedup/cache. A version label alone is
-    never accepted as the original source/runtime identity.
+    arrays use the store's existing checks/dedup/cache. The saved samples'
+    execution_id names the build that made them: it must be a lowercase 64-hex
+    digest and is kept on the restored forcing, so saving it again writes the
+    same record. Everything else is rebuilt here and must equal what was saved.
     """
     _check_cancel(cancel)
     meta = store.metadata(forcing_id)
@@ -839,8 +841,22 @@ def load_regional_forcing(store, forcing_id, *, limits=None, budget=None, cancel
                 result = plan.faces(grid, frame_id=section.frame_id, epoch_id=definition.epoch_id,
                                     start_time_s=definition.start_time_s, duration_s=definition.duration_s,
                                     selections=None if selections is None else tuple(selections), backend=sample['backend'], cancel=cancel)
-            if result.forcing_id != forcing_id or result.descriptor() != meta:
+            descriptor = result.descriptor()
+            saved_execution_id = sample.get('execution_id')
+            if (result.forcing_id != forcing_id or not is_sha256(saved_execution_id)
+                    or descriptor != dict(meta, samples=dict(sample, execution_id=descriptor['samples']['execution_id']))):
                 raise MotionReductionError('restored forcing policy/identity mismatch')
+            if saved_execution_id != descriptor['samples']['execution_id']:
+                # made by another build: the restored forcing keeps the saved label (same slots, same arrays)
+                saved_samples = object.__new__(SectionMotionSamples)
+                for key in SectionMotionSamples.__slots__:
+                    object.__setattr__(saved_samples, key,
+                                       _json(sample) if key == '_descriptor' else getattr(result.samples, key))
+                saved_result = object.__new__(RegionalFaceForcing)
+                for key in RegionalFaceForcing.__slots__:
+                    object.__setattr__(saved_result, key, saved_samples if key == 'samples' else
+                                       _json(meta) if key == '_descriptor' else getattr(result, key))
+                result = saved_result
             arrays = store.get(forcing_id, budget=budget)
             expected = result.arrays()
             if arrays is None or set(arrays) != set(expected) or any(

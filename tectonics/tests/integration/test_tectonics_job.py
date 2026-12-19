@@ -210,18 +210,118 @@ class ManagedJobTests(unittest.TestCase):
         self.assertEqual(result['phase'], 'time-limit')
         self.assertEqual(result['seconds'], jobs.MAX_SECONDS)
 
-    def test_resume_refuses_source_drift_without_touching_saved_state(self):
-        self.submit()
-        directory = self.root / self.job_id
-        before = {path.name: path.read_bytes() for path in directory.iterdir() if path.is_file()}
-        for target, value in (('_sources', {'changed.py': 'd' * 64}),):
-            with self.subTest(target=target), patch.object(jobs, target, return_value=value):
-                executor = Mock()
-                self.assert_job_error('SOURCE_MISMATCH', jobs.run, self.root, self.job_id,
-                                      resume=True, executor=executor)
-                executor.assert_not_called()
-        after = {path.name: path.read_bytes() for path in directory.iterdir() if path.is_file()}
-        self.assertEqual(before, after)
+    def test_cross_version_resume_continues_while_live_drift_refuses(self):
+        builds = {name: ({'worker.py': digit * 64}, digit * 64)
+                  for name, digit in (('V1', 'b'), ('V2', 'd'), ('V3', 'e'), ('V4', 'f'))}
+
+        def use(name):
+            jobs._sources.return_value, jobs._runtime.return_value = builds[name]
+
+        def worker(*updates, status='cancelled', fail=None, during=None):
+            def execute(directory, *, cells, resume, cancelled, progress):
+                directory.mkdir(exist_ok=True)
+                for update in updates:
+                    if update.get('report'):
+                        (directory / update['report']).write_text('{}', encoding='utf-8')
+                    progress(dict(update))
+                if during is not None:
+                    during()
+                if fail is not None:
+                    raise fail
+                return dict(updates[-1] if updates else {}, status=status)
+            return execute
+
+        def step(count, report, computed=None):
+            update = dict(completed_outputs=count, report=report, product_id='product-%d' % count)
+            if computed is not None:
+                update['computed_outputs'] = computed
+            return update
+
+        def resume(job_id, executor):
+            return jobs.run(self.root, job_id, resume=True, executor=executor)['job']
+
+        def continued(job):
+            return job.get('continued_sources'), job.get('continued_execution_id')
+
+        def saved(job_id):
+            directory = self.root / job_id
+            return {path.relative_to(directory).as_posix(): path.read_bytes()
+                    for path in directory.rglob('*.json') if path.name != 'status.json'}
+
+        # Job A: a fresh V1 job reuses its one source/runtime capture; only the post-executor check repeats.
+        use('V1')
+        jobs._sources.reset_mock()
+        jobs._runtime.reset_mock()
+        job = jobs.run(self.root, self.job_id, executor=worker(step(1, 'run-00001.json', 1)))['job']
+        self.assertEqual((jobs._sources.call_count, jobs._runtime.call_count), (2, 1))
+        self.assertEqual((job['state'], continued(job)), ('cancelled', (None, None)))
+        before = saved(self.job_id)
+        # status and result on the partial V1 job change nothing and need no native runtime
+        jobs._runtime.reset_mock()
+        with patch.dict(sys.modules, {'atlas_tectonics.integration.reuse': None}):
+            self.assertEqual(continued(jobs.status(self.root, self.job_id)['job']), (None, None))
+        with patch.object(jobs.reader, 'response', return_value={'status': 'ok'}):
+            jobs.result(self.root, self.job_id)
+        jobs._runtime.assert_not_called()
+        job = resume(self.job_id, worker(step(1, None, 0)))
+        self.assertEqual((job['completed_outputs'], continued(job)), (1, (None, None)))
+        # V2 computes output 1: it is recorded beside the untouched request and earlier reports
+        use('V2')
+        job = resume(self.job_id, worker(step(2, 'run-00002.json', 1)))
+        self.assertEqual((job['completed_outputs'], continued(job)), (2, builds['V2']))
+        self.assertEqual({name: data for name, data in saved(self.job_id).items() if name in before}, before)
+        # V3 republishes a restored prefix report, then fails: the V2 record stays, the report moves on
+        use('V3')
+        job = resume(self.job_id, worker(step(2, 'run-00003.json', 0), fail=RuntimeError('stop')))
+        self.assertEqual((job['state'], job['report'], continued(job)), ('failed', 'run-00003.json', builds['V2']))
+        # V3 finishes the job, computing its last output
+        job = resume(self.job_id, worker(step(3, 'run-00004.json', 1), status='completed'))
+        self.assertEqual((job['state'], continued(job)), ('completed', builds['V3']))
+        # a completed job resumed by V4 returns without running anything
+        use('V4')
+        executor = Mock()
+        self.assertEqual(continued(resume(self.job_id, executor)), builds['V3'])
+        executor.assert_not_called()
+
+        # Job B: return to the origin build. V1 output 0, V2 output 1, then V1 again.
+        other = 'b' * 32
+        use('V1')
+        jobs.run(self.root, other, executor=worker(step(1, 'run-00001.json', 1)))
+        use('V2')
+        self.assertEqual(continued(resume(other, worker(step(2, 'run-00002.json', 1)))), builds['V2'])
+        use('V1')
+        # zero-progress: a republished prefix report, an unreported commit discovered, and an update naming no
+        # count leave the V2 record as it is
+        job = resume(other, worker(step(2, 'run-00003.json', 0), step(3, 'run-00004.json', 0),
+                                   step(3, None)))
+        self.assertEqual((job['completed_outputs'], job['report'], continued(job)),
+                         (3, 'run-00004.json', builds['V2']))
+        job = resume(other, worker(step(3, 'run-00005.json', 1), status='completed'))
+        self.assertEqual((job['state'], continued(job)), ('completed', (None, None)))
+        self.assertNotIn('continued_sources', json.loads((self.root / other / 'status.json').read_text()))
+
+        # invalid counts of computed outputs, and a source change during execution, fail the attempt
+        for index, (value, drift, code) in enumerate(((True, False, 'INVALID_STATE'), (-1, False, 'INVALID_STATE'),
+                                                       (1.0, False, 'INVALID_STATE'),
+                                                       (1, True, 'SOURCE_MISMATCH')), 1):
+            with self.subTest(value=value, drift=drift):
+                use('V1')
+                job_id = '%032x' % index
+                jobs.run(self.root, job_id, executor=worker(step(1, 'run-00001.json', 1)))
+                use('V2')
+                executor = worker(step(2, 'run-00002.json', value),
+                    during=(lambda: setattr(jobs._sources, 'return_value', builds['V3'][0])) if drift else None)
+                job = resume(job_id, executor)
+                self.assertEqual((job['state'], job['error']['code']), ('failed', code))
+        # a self-referential or partial continuation record in status.json is refused
+        directory = self.root / other
+        state = json.loads((directory / 'status.json').read_text())
+        for record in (dict(continued_sources=builds['V1'][0], continued_execution_id=builds['V1'][1]),
+                       dict(continued_sources=builds['V2'][0])):
+            with self.subTest(record=sorted(record)):
+                jobs._atomic(directory / 'status.json', dict(state, **record))
+                self.assert_job_error('INVALID_STATE', jobs.status, self.root, other)
+        jobs._atomic(directory / 'status.json', state)
 
     def test_missing_corrupt_and_invalid_saved_state_fail_closed(self):
         code, result = self.cli('status')

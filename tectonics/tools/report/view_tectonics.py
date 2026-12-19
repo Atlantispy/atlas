@@ -17,7 +17,6 @@ import hashlib
 import json
 import math
 from pathlib import Path
-import re
 import sqlite3
 import time
 
@@ -50,12 +49,16 @@ def _store(directory):
         lease_error_message='The view adapter did not release its owned resources.')
 
 
-def _metadata(store, product, execution_id, definition=None):
+def _metadata(store, product, definition=None):
     from atlas_tectonics.mechanics.assembly import _context
+    # (outputs of one plan may come from different builds: each label is format-checked, and the definitions are
+    # compared without it)
     if (type(product) is not dict or product.get('schema') != 'atlas.tectonics-product.v1'
             or product.get('producer') != 'atlas-tectonics-column-assembly-v1'
             or product.get('route') != 'w04-support.v1'
-            or product.get('execution_id') != execution_id):
+            or not reader.is_sha256(product.get('execution_id'))
+            or type(product.get('definition')) is not dict
+            or not reader.is_sha256(product['definition'].get('execution_id'))):
         raise reader.ReadError('VERIFICATION_FAILED', 'Saved product source, runtime or route differs.')
     _context(product.get('context'))
     pid = product.get('product_id')
@@ -65,7 +68,9 @@ def _metadata(store, product, execution_id, definition=None):
     own_definition = product['definition']
     if (product['plan_id'] != reader._content_hash(own_definition)
             or own_definition['context'] != product['context']
-            or definition is not None and own_definition != definition):
+            or definition is not None and (
+                {key: value for key, value in own_definition.items() if key != 'execution_id'}
+                != {key: value for key, value in definition.items() if key != 'execution_id'})):
         raise reader.ReadError('CONTEXT_MISMATCH', 'Saved times belong to different assembly definitions.')
     index = product['output_index']
     if type(index) is not int or not 0 <= index <= 2 or len(own_definition['schedule']) != 2:
@@ -73,9 +78,9 @@ def _metadata(store, product, execution_id, definition=None):
     return own_definition
 
 
-def _catalogue(store, anchor, execution_id, configuration, budget):
+def _catalogue(store, anchor, configuration, budget):
     import numpy as np
-    definition = _metadata(store, anchor, execution_id)
+    definition = _metadata(store, anchor)
     initial_time = anchor['native_state_descriptor']['binding']['reference_time_s']
     times = [initial_time] + [step['time_s'] for step in definition['schedule']]
     if any(type(value) not in (int, float) or not math.isfinite(value) for value in times):
@@ -101,7 +106,7 @@ def _catalogue(store, anchor, execution_id, configuration, budget):
                 or commit['commit'].dtype != np.dtype('u1')):
             raise reader.ReadError('INCOMPLETE_RESULT', 'A saved output lacks its complete native marker.')
         product = store.metadata(marker['product_id'])
-        _metadata(store, product, execution_id, definition)
+        _metadata(store, product, definition)
         if (product['output_index'] != index or product['time_s'] != value
                 or product['epoch_id'] != anchor['epoch_id']
                 or product['restart']['checkpoint_id'] != key
@@ -115,7 +120,8 @@ def _catalogue(store, anchor, execution_id, configuration, budget):
         source_status=anchor['source_status'], source_cells=configuration['cells'], times=entries,
         fields=list(FIELDS), supported_views=['column-section'],
         time_semantics='Declared native seconds in the identified epoch; no interpolation.',
-        verification='Product metadata, source/runtime and completed markers checked; full arrays and native closure checked on selection.')
+        verification='Product metadata, active reader runtime, saved digest labels and completed markers checked; '
+                     'full arrays and native closure checked on selection (historical build labels are not re-authenticated).')
     catalogue['catalogue_id'] = _hash(catalogue)
     return catalogue, products
 
@@ -128,14 +134,14 @@ def read_view(directory, report_name='run-00001.json', *, action='catalogue',
     if (output_index is not None and (type(output_index) is not int or not 0 <= output_index <= 2)
             or type(cell_start) is not int or cell_start < 0
             or cell_stop is not None and (type(cell_stop) is not int or cell_stop <= cell_start)
-            or expected_plan_id is not None and (type(expected_plan_id) is not str or not re.fullmatch('[0-9a-f]{64}', expected_plan_id))):
+            or expected_plan_id is not None and not reader.is_sha256(expected_plan_id)):
         raise reader.ReadError('INVALID_SELECTION', 'The saved time, cell interval or plan selector is invalid.')
     started = time.perf_counter()
     adapters = _adapters()
     directory, configuration, anchor = _inputs(directory, report_name)
     from atlas_tectonics.integration.reuse import ExecutionContext
     with _store(directory) as (store, budget), ExecutionContext() as execution:
-        catalogue, products = _catalogue(store, anchor, execution.identity, configuration, budget)
+        catalogue, products = _catalogue(store, anchor, configuration, budget)
         if expected_plan_id is not None and expected_plan_id != catalogue['plan_id']:
             raise reader.ReadError('CONTEXT_MISMATCH', 'The selected source plan changed; reload its catalogue.')
         answer = dict(schema=SCHEMA, status='ok', capabilities=dict(CAPABILITIES), catalogue=catalogue)
@@ -146,7 +152,7 @@ def read_view(directory, report_name='run-00001.json', *, action='catalogue',
             if cell_start >= configuration['cells'] or cell_stop is not None and cell_stop > configuration['cells']:
                 raise reader.ReadError('INVALID_SELECTION', 'The selected cells are outside the native strip.')
             from tectonics.tools.report.w12_section_geometry import build_section
-            native = reader._result(store, products[index], configuration, budget)
+            native = reader._result(store, products[index], configuration, budget, execution_id=execution.identity)
             geometry = build_section(native, field=field, cell_start=cell_start, cell_stop=cell_stop)
             answer['view'] = dict(output_index=index, time_s=native['time_s'], epoch_id=native['epoch_id'],
                 product_id=native['product_id'], native_state_id=native['native_state_id'],

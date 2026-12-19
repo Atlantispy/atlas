@@ -2699,13 +2699,13 @@
         "stages": [
           "W12 graph runtime"
         ],
-        "trigger": "Bound once at graph binding; compared at job resume and after execution.",
+        "trigger": "Bound once at graph binding; compared after execution (a job made by another build is continued, not refused).",
         "release_state": "ON_WHEN_SNAPSHOT_ROUTE_EXECUTES",
         "debug_state": "ON_WHEN_SNAPSHOT_ROUTE_EXECUTES",
         "actual_enabled": "ON_WHEN_INVOKED",
         "control": "Always on in the W12 graph; no switch."
       },
-      "on_failure": "Cache miss; job resume refused with SOURCE_MISMATCH.",
+      "on_failure": "Cache miss; a source change during execution fails the job with SOURCE_MISMATCH; a resume by another build that computes an output records continued_sources and continued_execution_id in the job status.",
       "evidence": [
         "tectonics/tests/integration/test_w12_graph_kernel.py#test_kernel_only_edit_changes_cache_namespace_and_job_sources"
       ],

@@ -103,7 +103,7 @@ def build_section(result, *, field='void_ratio', cell_start=0, cell_stop=None):
     provenance = _mapping(result.get('provenance'), 'Provenance')
     verified = _mapping(provenance.get('verified'), 'Reader verification')
     _require(all(verified.get(key) is True for key in
-                 ('product', 'native_state', 'completed_output', 'source_runtime')),
+                 ('product', 'native_state', 'completed_output')),      # (source_runtime: made by this build or not)
              'An authenticated completed native reader result is required.')
     support = _mapping(result.get('support'), 'Support')
     _require(support.get('kind') == 'planar-strip', 'Only planar strip support is supported.')

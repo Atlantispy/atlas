@@ -3,6 +3,55 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev428 - 2026-12-19
+
+### A W12 save or managed job made by another version is read and continued
+
+- Changed behaviour. `read_tectonics.py`, `view_tectonics.py`,
+  `run_tectonics.py --resume`, the W12 worker and `tectonics_job.py resume`
+  now accept a W12 save made by an earlier or later Atlas. The installed
+  build computes the first unfinished output; `case.json`, a job's
+  `request.json`, earlier outputs and earlier reports stay byte-identical.
+  Fields, completed-output markers and native dependencies are still
+  verified in full. A source change while a managed job runs still fails
+  with `SOURCE_MISMATCH`.
+- Three package sites keep a saved build label instead of requiring the
+  current one: `regional/forcing.py` (`load_regional_forcing` restores the
+  saved samples' `execution_id`, so saving again writes the same record),
+  `regional/workflow.py` (`load_regional_workflow` reads the state's saved
+  `execution_id`) and `integration/workflows/prescribed_support_workflow.py`
+  (`_check_current` requires a well-formed label, not the current one).
+  Labels must be lowercase 64-hex digests; they are format-checked, not
+  cryptographic build authentication. No change to `codecs/storage.py`,
+  `mechanics/assembly.py` or `shared/`.
+- Which build made what: `case.json` `example_sources` names the case's
+  creator (`provenance.source_match`); a product's `execution_id` names the
+  runtime that computed it (`provenance.runtime_match`; the native state's
+  `execution_id` is inherited lineage and can name an earlier build); a
+  report carries `continued_sources` only when its writer's two
+  example-source digests differ from the case's, so a package-only change
+  shows in `runtime_match` alone; a managed job's `status.json` carries
+  `continued_sources` and `continued_execution_id` for the last build, other
+  than the request's, seen computing an output (`computed_outputs > 0`),
+  judged on all its worker sources and runtime, and drops them when the
+  request's own build computes one. Continuing needs a compatible plan:
+  outputs are found by plan and output index. `verified.source_runtime` is now
+  `source_match and runtime_match`, with `verification_scope` explaining it;
+  the section geometry no longer requires it.
+- A stop after an output's records are written but before its completion
+  marker (output 1 or later) recovers on the first attempt under a build
+  with a changed execution identity: its product and completion keys differ
+  (they include that identity), and the earlier build's records stay in the store
+  untouched and unreferenced by any marker. Before output 0, a stop before
+  any conflicting write may proceed; a conflicting dependency or product
+  refuses cleanly, keeping committed records.
+- A fresh managed job captures its sources and runtime once for its request;
+  the after-execution source comparison remains.
+- Tests changed in place (no new test files, classes or methods):
+  `test_w01_regional_forcing`, `test_view_tectonics`,
+  `test_w12_section_geometry`, `test_w12_job_worker`, `test_tectonics_job`
+  and a comment in `test_w12_graph_kernel`.
+
 ## 0.1.0.dev427 - 2026-12-19
 
 ### An interval-chain save is data: it continues on the recipient's own Atlas and Python

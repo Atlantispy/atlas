@@ -36,17 +36,18 @@ class MetadataStore:
                        calendar_id='test-calendar', spatial_frame_id='test-frame',
                        vertical_reference='test-datum', scenario_id='test-scenario')
         self.definition = dict(context=context, schedule=[dict(time_s=10.), dict(time_s=20.)],
-                               execution_id='test-execution')
+                               execution_id='1' * 64)
         self.plan_id = reader._content_hash(self.definition)
         self.records, self.arrays, self.products, self.keys, self.get_calls = {}, {}, [], [], []
         for index, time_s in enumerate((0., 10., 20.)):
             key = view._hash(dict(schema='atlas.w12-column-checkpoint.v1',
                                   plan_id=self.plan_id, index=index))
             self.keys.append(key)
+            made_by = ('2' if index == 2 else '1') * 64      # the last output was computed by a later build
             product = dict(schema='atlas.tectonics-product.v1',
                 producer='atlas-tectonics-column-assembly-v1', route='w04-support.v1',
-                execution_id='test-execution', context=deepcopy(context),
-                definition=deepcopy(self.definition), plan_id=self.plan_id,
+                execution_id=made_by, context=deepcopy(context),
+                definition=dict(deepcopy(self.definition), execution_id=made_by), plan_id=self.plan_id,
                 output_index=index, time_s=time_s, epoch_id='test-epoch',
                 source_status='WORKING NON-CANON', native_state_id=str(index + 1) * 64,
                 native_state_descriptor=dict(binding=dict(reference_time_s=0.),
@@ -78,7 +79,7 @@ class MetadataStore:
 
 
 class FakeExecution:
-    identity = 'test-execution'
+    identity = '3' * 64                                      # the build reading: neither of the two that wrote
 
     def __init__(self):
         self.verified = False
@@ -201,7 +202,7 @@ class ViewGuards(unittest.TestCase):
         self.assertFalse(answer['provenance']['simulation_run'])
         self.assertNotIn('fields', answer['view'])
 
-    def test_report_paths_and_stale_case_sources_refuse_without_store_access(self):
+    def test_report_paths_and_invalid_case_sources_refuse_without_store_access(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(view, '_store') as store, \
              patch.object(view, '_adapters', return_value={}):
             root = Path(tmp)
@@ -214,11 +215,13 @@ class ViewGuards(unittest.TestCase):
             configuration = dict(schema='atlas.w12-public-run.v1', cells=8,
                 example_sources={path.relative_to(view.ROOT).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
                     for path in (view.ROOT/'tools/run/run_tectonics.py', view.ROOT/'examples/w12_column_case.py')})
-            configuration['example_sources']['tools/run/run_tectonics.py'] = '0' * 64
-            (root/'case.json').write_text(json.dumps(configuration), encoding='utf-8')
             (root/'run-00001.json').write_text('{}', encoding='utf-8')
-            answer = view.response(root)
-            self.assertEqual(answer['error']['code'], 'SOURCE_MISMATCH', answer)
+            # a malformed source digest refuses; another build's valid digest reads on, here to the empty report
+            for digest, code in (('not-a-digest', 'SOURCE_MISMATCH'), ('0' * 64, 'INVALID_REPORT')):
+                configuration['example_sources']['tools/run/run_tectonics.py'] = digest
+                (root/'case.json').write_text(json.dumps(configuration), encoding='utf-8')
+                answer = view.response(root)
+                self.assertEqual(answer['error']['code'], code, answer)
             store.assert_not_called()
             self.assertFalse((root/'native.sqlite').exists())
 
@@ -293,9 +296,10 @@ class RetainedViewTests(unittest.TestCase):
             field='porosity', cell_start=1, cell_stop=5,
             expected_plan_id=catalogue['catalogue']['plan_id'])
         self.assertEqual(selected['status'], 'ok', selected)
+        configuration = view._inputs(root, report)[1]
         with view._store(root) as (store, budget):
             product = store.metadata(entry['product_id'])
-            native = reader._result(store, product, {'cells': catalogue['catalogue']['source_cells']}, budget)
+            native = reader._result(store, product, configuration, budget)
         for name, field in native['fields'].items():
             self.assertEqual(field['spec'], product['fields'][name])
             array = np.asarray(field['values'], dtype=field['spec']['dtype'])
