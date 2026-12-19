@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 import hashlib
+from itertools import pairwise
 import json
 from pathlib import Path
 import time
@@ -53,11 +54,15 @@ def validate_case(case):
     return data
 
 
-def load_case(path=CASE_PATH):
+def _load_validated_case(path=CASE_PATH):
     payload = Path(path).read_bytes()
     case = json.loads(payload)
-    validate_case(case)
-    return case, _sha(payload)
+    return case, validate_case(case), _sha(payload)
+
+
+def load_case(path=CASE_PATH):
+    case, _, case_sha = _load_validated_case(path)
+    return case, case_sha
 
 
 def baseline_parameters(case):
@@ -124,7 +129,7 @@ def comparison(data, prediction):
 def _evaluate(ages, parameters, seconds_per_year, budget):
     values = [surface_flux(ages, parameters, seconds_per_year, step, budget)
               for step in SCREEN['depth_steps_m']]
-    deltas = [float(np.max(abs(b-a))) for a, b in zip(values, values[1:])]
+    deltas = [float(np.max(abs(b-a))) for a, b in pairwise(values)]
     return values[-1], dict(depth_steps_m=SCREEN['depth_steps_m'],
         max_successive_change_w_m2=deltas,
         passed=deltas[-1] < SCREEN['maximum_finest_flux_change_w_m2'])
@@ -133,8 +138,7 @@ def _evaluate(ages, parameters, seconds_per_year, budget):
 def run_challenge():
     """Return complete JSON-compatible evidence without selecting a better fit."""
     started = time.perf_counter()
-    case, case_sha = load_case()
-    data = validate_case(case)
+    case, data, case_sha = _load_validated_case()
     parameters = baseline_parameters(case)
     baseline_id = identity(parameters)
     seconds_per_year = case['model']['seconds_per_year']
@@ -166,8 +170,8 @@ def run_challenge():
             max_change_from_bin_centres_w_m2=float(np.max(abs(values-predictions))),
             predicted_flux_w_m2=values.tolist()))
     rows = []
-    for row, prediction in zip(data, predictions):
-        record = dict(zip(COLUMNS, row.tolist()))
+    for row, prediction in zip(data, predictions, strict=True):
+        record = dict(zip(COLUMNS, row.tolist(), strict=True))
         record['count'] = int(record['count'])
         sigma = (row[5]-row[4])/SCREEN['dispersion_divisor']
         record.update(predicted_flux_w_m2=float(prediction),

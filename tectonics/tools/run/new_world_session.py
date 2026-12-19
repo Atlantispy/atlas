@@ -160,6 +160,12 @@ def _new_destination(raw_path):
 
 def response(argv, stdin):
     """Complete path-free response; server retains its old world on every error."""
+    answer, _, status = _response(argv, stdin)
+    return answer, status
+
+
+def _response(argv, stdin):
+    """The answer, its encoding when it succeeded, and the exit status."""
     try:
         if len(argv) != 3 or argv[1] != '--file' or argv[0] not in ('generate', 'read'):
             _fail('INVALID_ARGUMENTS')
@@ -213,9 +219,10 @@ def response(argv, stdin):
                                     structure=structure, motion=motion)
             data['project_id'] = manifest['project_id']
         answer = dict(schema=RESPONSE_SCHEMA, status='ok', data=data)
-        if len(_encode(answer)) > MAX_OUTPUT_BYTES:
+        encoded = _encode(answer)
+        if len(encoded) > MAX_OUTPUT_BYTES:
             _fail('OUTPUT_LIMIT')
-        return answer, 0
+        return answer, encoded, 0
     except ContractError as exc:
         # S1 exposes more precise validation codes. Preserve known safe codes;
         # their detailed messages are deliberately not reflected to the browser.
@@ -231,13 +238,13 @@ def response(argv, stdin):
     except Exception:
         code = 'INTERNAL_ERROR'
     return dict(schema=RESPONSE_SCHEMA, status='error',
-                error=dict(code=code, message=MESSAGES[code])), 2
+                error=dict(code=code, message=MESSAGES[code])), None, 2
 
 
 def main(argv=None):
-    answer, status = response(sys.argv[1:] if argv is None else argv,
-                              getattr(sys.stdin, 'buffer', sys.stdin))
-    sys.stdout.buffer.write(_encode(answer) + b'\n')
+    answer, encoded, status = _response(sys.argv[1:] if argv is None else argv,
+                                        getattr(sys.stdin, 'buffer', sys.stdin))
+    sys.stdout.buffer.write((_encode(answer) if encoded is None else encoded) + b'\n')
     return status
 
 

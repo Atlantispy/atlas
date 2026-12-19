@@ -8,7 +8,7 @@ snapshot because its constructor intentionally performs schema writes.
 from __future__ import annotations
 
 import argparse
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import asdict
 import hashlib
 import json
@@ -199,9 +199,12 @@ def _result(store, product, configuration, budget):
     return result
 
 
-def read_run(directory, report_name='run-00001.json'):
-    """Read one configured, closed native run; paths never come from HTTP here."""
-    started = time.perf_counter()
+def read_run_inputs(directory, report_name='run-00001.json'):
+    """The checked directory, saved case and product of one numbered report of a closed run.
+
+    Shared with the view adapter: the case must carry the current example sources and the report must be a
+    completed one for that case. Nothing is repinned.
+    """
     if type(report_name) is not str or re.fullmatch(r'run-[0-9]{5}\.json', report_name) is None:
         raise ReadError('INVALID_REPORT', 'Select a numbered native run report, not a path.')
     directory = _path(directory, directory=True)
@@ -218,18 +221,37 @@ def read_run(directory, report_name='run-00001.json'):
             or report.get('status') not in ('PASS_SUPPORTED_NATIVE_PREFIX','PASS_SUPPORTED_SYNTHETIC_ASSEMBLY')
             or report.get('configuration') != configuration):
         raise ReadError('INVALID_REPORT', 'A matching completed native run report is required.')
+    return directory, configuration, report['product']
+
+
+@contextmanager
+def open_snapshot_store(directory, *, prefix, category, lease_error_message):
+    """Yield (store, budget) over a temporary copy of the run's native store, taken read-only and removed on exit.
+
+    Shared with the view adapter. The 128 MiB budget, the 16 MiB reservation and the store limits are fixed;
+    a reservation still held after the store closes is reported with the caller's message.
+    """
     from atlas_shared.execution.budgets import WorkBudget
     from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits
     budget = WorkBudget(128<<20)
     limits = StoreLimits(4096,8<<20,MAX_STORE,decoded_cache_bytes=65536,
                         max_manifest_bytes=1<<20,verified_cache_entries=32,sqlite_cache_bytes=65536)
-    with budget.reserve(16<<20,category='ui-read-json-and-snapshot'), tempfile.TemporaryDirectory(prefix='atlas-read-') as temp:
+    with budget.reserve(16<<20,category=category), tempfile.TemporaryDirectory(prefix=prefix) as temp:
         copied = Path(temp)/'native.sqlite'
         _snapshot(directory/'native.sqlite',copied)
         with ArrayStore(copied,limits=limits,budget=budget) as store:
-            result = _result(store,report['product'],configuration,budget)
+            yield store, budget
     if budget.reserved_bytes:
-        raise ReadError('READER_ERROR', 'The reader did not release its owned resources.')
+        raise ReadError('READER_ERROR', lease_error_message)
+
+
+def read_run(directory, report_name='run-00001.json'):
+    """Read one configured, closed native run; paths never come from HTTP here."""
+    started = time.perf_counter()
+    directory, configuration, product = read_run_inputs(directory, report_name)
+    with open_snapshot_store(directory, prefix='atlas-read-', category='ui-read-json-and-snapshot',
+            lease_error_message='The reader did not release its owned resources.') as (store, budget):
+        result = _result(store,product,configuration,budget)
     result['provenance'].update(read_seconds=time.perf_counter()-started,
         peak_accounted_bytes=budget.statistics()['peak_reserved_bytes'],
         reader_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest())

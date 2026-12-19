@@ -133,7 +133,7 @@ def build_root(spec, inputs, source_id, runtime_id):
     ids = tuple('layer-%d-%s' % (k, layer['name']) for k, layer in enumerate(layers))
     cohorts = {cohort: (MaterialCohort(cohort, layer['name'], '%s#layers/%d' % (spec['inputs']['weakening_case'], k),
                                        None), float(layer['thickness_m']))
-               for k, (cohort, layer) in enumerate(zip(ids, layers))}
+               for k, (cohort, layer) in enumerate(zip(ids, layers, strict=True))}
     ordered = sorted(cohorts)
     materials = MaterialState(ColumnGrid1D([0., drive.width_m], frame_id=labels['frame_id']),
                               tuple(cohorts[c][0] for c in ordered), [[cohorts[c][1]] for c in ordered],
@@ -595,7 +595,7 @@ def advance(root, project_id, *, steps=None, until_s=None, savepoint_steps=None,
         except OSError as exc:
             raise JobError('STATUS_UNWRITTEN', 'The run ended and every accepted step is committed, but its status '
                                                'file could not be updated; status reports the committed head.') from exc
-        answer = _answer(project_id, directory, own=state)
+        answer = _answer(project_id, directory, own=state, project=project)
     if state['run']['state'] == 'failed':
         return dict(answer, status='error', error=state['run']['error'])
     return answer
@@ -647,13 +647,15 @@ def status(root, project_id):
     return _answer(project_id, directory)
 
 
-def _answer(project_id, directory, own=None):
+def _answer(project_id, directory, own=None, project=None):
     """The status answer. ``own`` is the status an advance has just recorded while it still holds the worker lock:
     that answer describes its own finished attempt, never one that starts once the lock is released, and its
     capabilities are those at the release (an advance waiting for the lock may take it at once). If this answer cannot
-    be built, the command reports that error; the recorded outcome stays in the status file."""
+    be built, the command reports that error; the recorded outcome stays in the status file. ``project`` is the
+    fixed project record read and checked before advance took the worker lock; the identities are always
+    computed afresh."""
     current = identities()
-    project = _project(directory)
+    project = _project(directory) if project is None else project
     if own is not None:
         state, busy = own, False
     else:

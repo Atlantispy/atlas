@@ -124,11 +124,19 @@ def _envelope(key, namespace, digest, value_raw, mac=None):
 
     Every field but the value is 64 hex characters or the schema, so this equals the sorted compact JSON.
     """
-    return b"".join((
-        b'{"key":"', key.encode("ascii"), b'",',
-        b"" if mac is None else b'"mac":"' + mac.encode("ascii") + b'",',
-        b'"namespace":"', namespace.encode("ascii"), b'","schema":', _SCHEMA_BYTES, b',"value":', value_raw,
-        b',"value_sha256":"', digest.encode("ascii"), b'"}'))
+    head, mid, tail = _envelope_parts(key, namespace, digest)
+    return b"".join((head, _mac_part(mac), mid, value_raw, tail))
+
+
+def _envelope_parts(key, namespace, digest):
+    """The record bytes before the mac field, between it and the value, and after the value."""
+    return (b'{"key":"' + key.encode("ascii") + b'",',
+            b'"namespace":"' + namespace.encode("ascii") + b'","schema":' + _SCHEMA_BYTES + b',"value":',
+            b',"value_sha256":"' + digest.encode("ascii") + b'"}')
+
+
+def _mac_part(mac):
+    return b"" if mac is None else b'"mac":"' + mac.encode("ascii") + b'",'
 
 
 _SCHEMA_BYTES = json.dumps(SCHEMA).encode("ascii")
@@ -172,16 +180,30 @@ def _check_path(path: Path, *, missing=False, directory=None):
             if missing:
                 continue
             raise CacheError("Cache path is missing") from None
-        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
-            raise CacheError("Linked or reparse cache paths are forbidden")
-        if component != path:
-            if not stat.S_ISDIR(info.st_mode):
-                raise CacheError("Cache ancestor is not a directory")
-        elif directory is True and not stat.S_ISDIR(info.st_mode):
-            raise CacheError("Cache directory is not a directory")
-        elif directory is False:
-            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-                raise CacheError("Cache files must be unlinked regular files")
+        _check_node(info, component == path, directory)
+
+
+def _check_node(info, target, directory):
+    if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
+        raise CacheError("Linked or reparse cache paths are forbidden")
+    if not target:
+        if not stat.S_ISDIR(info.st_mode):
+            raise CacheError("Cache ancestor is not a directory")
+    elif directory is True and not stat.S_ISDIR(info.st_mode):
+        raise CacheError("Cache directory is not a directory")
+    elif directory is False:
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise CacheError("Cache files must be unlinked regular files")
+
+
+def _check_leaf(path: Path, directory=None):
+    """Check one entry whose ancestors the held lock has already checked, and return its lstat."""
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        raise CacheError("Cache path is missing") from None
+    _check_node(info, True, directory)
+    return info
 
 
 def _open_regular(path: Path, flags: int, *, create=False):
@@ -331,22 +353,21 @@ class Store:
 
     def _inventory_bytes(self):
         total = 0
+        # The caller holds the lock, which checked the root and its ancestors: one lstat per entry suffices.
         for path in self.root.iterdir():
-            _check_path(path)
             if path.name in (_KEY_NAME, _LOCK_NAME):
-                _check_path(path, directory=False)
-                total += path.stat().st_size
+                total += _check_leaf(path, directory=False).st_size
             elif _SHA.fullmatch(path.name):
-                _check_path(path, directory=True)
+                _check_leaf(path, directory=True)
                 for record in path.iterdir():
                     if record.suffix != ".json" or _SHA.fullmatch(record.stem) is None:
                         raise CacheError("Unexpected file in dedicated cache namespace")
-                    _check_path(record, directory=False)
-                    size = record.stat().st_size
+                    size = _check_leaf(record, directory=False).st_size
                     if size > MAX_RECORD_BYTES:
                         raise CacheError("Saved cache file exceeds its byte limit")
                     total += size
             else:
+                _check_leaf(path)
                 raise CacheError("Unexpected file in dedicated cache root")
         return total
 
@@ -375,11 +396,19 @@ class Store:
         if len(value_raw) > MAX_RECORD_BYTES - _RAW_OVERHEAD:
             raise _Oversize("Cache record byte limit exceeded")
         digest = record["value_sha256"]
-        if _envelope(key, self.namespace, digest, value_raw, record["mac"]) != raw:
+        # Compare and authenticate the record in place: no second or third copy of an up to 8 MiB envelope.
+        head, mid, tail = _envelope_parts(key, self.namespace, digest)
+        mac_part = _mac_part(record["mac"])
+        view = memoryview(raw)
+        signed = len(head) + len(mac_part)          # the authenticated bytes are the head and all after the mac
+        value_at = signed + len(mid)
+        tail_at = value_at + len(value_raw)
+        if (len(raw) != tail_at + len(tail) or view[:len(head)] != head or view[len(head):signed] != mac_part
+                or view[signed:value_at] != mid or view[value_at:tail_at] != value_raw or view[tail_at:] != tail):
             raise CacheError("Cache record is not canonical JSON")
-        expected_mac = hmac.new(self._key, _envelope(key, self.namespace, digest, value_raw),
-                                hashlib.sha256).hexdigest()
-        if not hmac.compare_digest(expected_mac, record["mac"]):
+        auth = hmac.new(self._key, head, hashlib.sha256)
+        auth.update(view[signed:])
+        if not hmac.compare_digest(auth.hexdigest(), record["mac"]):
             raise CacheError("Cache record authentication failed")
         if not hmac.compare_digest(hashlib.sha256(value_raw).hexdigest(),
                                    record["value_sha256"]):
@@ -411,9 +440,11 @@ class Store:
                 if len(value_raw) > MAX_RECORD_BYTES - _RAW_OVERHEAD:
                     raise _Oversize("Cache record byte limit exceeded")
                 digest = hashlib.sha256(value_raw).hexdigest()
-                mac = hmac.new(self._key, _envelope(key, self.namespace, digest, value_raw),
-                               hashlib.sha256).hexdigest()
-                raw = _envelope(key, self.namespace, digest, value_raw, mac)
+                head, mid, tail = _envelope_parts(key, self.namespace, digest)
+                auth = hmac.new(self._key, head, hashlib.sha256)
+                for part in (mid, value_raw, tail):
+                    auth.update(part)
+                raw = b"".join((head, _mac_part(auth.hexdigest()), mid, value_raw, tail))
             except _Oversize:
                 with self._locked():
                     self._check_key()

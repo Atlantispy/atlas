@@ -3,6 +3,53 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev420 - 2026-12-19
+
+### W12 and workflow tools: shared runner and reader set-up, less repeated checking and copying
+
+- Compatibility first. `tools/run/run_tectonics.py` changed, and its
+  hash is saved in the `case.json` of every W12 run. A run saved by an
+  earlier version is therefore refused: the command line and the
+  managed worker stop on resume, and the reader and the viewer answer
+  `SOURCE_MISMATCH`. The W12 graph cache namespace also changes,
+  because `w12_store.py` is one of its bound sources, and a managed
+  W12 job or an I02 project saved earlier refuses to continue.
+- The command-line runner and the managed worker now build the case
+  record, source binding, native imports, store limits and report
+  header from one set of helpers in `run_tectonics.py`. Each keeps its
+  own rules for reading a saved case and writing a report. Importing
+  the runner no longer changes the import path or the bytecode
+  setting; the command line still sets both when it runs.
+- The reader and the viewer share the checks on a numbered report and
+  the temporary read-only store, in `read_tectonics.py`. The viewer's
+  three refusal messages for a bad report name, changed sources and an
+  unmatched report now read as the reader's do; the codes are the
+  same. A report whose status is a list or an object is now refused
+  by the viewer as `INVALID_REPORT`, where it used to be
+  `VERIFICATION_FAILED`.
+- `w12_store.py` checks each cache entry with one file-status call
+  while it holds the store lock, where it re-checked every parent
+  folder per entry. It compares and authenticates a saved record in
+  place instead of building two further copies of it, and builds a new
+  record once instead of twice. Refusals and their messages are
+  unchanged, and each version reads the other's records.
+- The managed worker verifies a native output once before publishing
+  it, where it verified twice in a row; a restored final output is
+  verified once.
+- `w10_ocean.py` validates its 50-row table once per challenge. The
+  I02 workflow reuses the project record `advance` has just checked
+  when it builds its answer; it still recomputes the source and
+  runtime identity for that answer. `new_world_session.py` writes the
+  encoding it has already made for the size check. Four pairings in
+  `w10_ocean.py` and `i02_column_workflow.py` reject unequal lengths
+  or use `itertools.pairwise`.
+- `docs/SHARED_ENGINEERING.md` lists the shared runner and reader
+  helpers.
+- No package source or shared package changes, and no new tests. No
+  timing is claimed. The version is part of the execution identity,
+  which therefore differs from 0.1.0.dev419; a new-world job saved by
+  an earlier version can refuse to resume.
+
 ## 0.1.0.dev419 - 2026-12-19
 
 ### Tests: two changes intended to fix intermittent Quick Tests failures

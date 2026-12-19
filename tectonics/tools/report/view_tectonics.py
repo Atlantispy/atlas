@@ -12,14 +12,13 @@ if __name__ == '__main__' and not __package__:
     _script_sys.path.insert(0, str(_ScriptPath(__file__).resolve().parents[3]))
 
 import argparse
-from contextlib import contextmanager, nullcontext
+from contextlib import nullcontext
 import hashlib
 import json
 import math
 from pathlib import Path
 import re
 import sqlite3
-import tempfile
 import time
 
 import tectonics.tools.report.read_tectonics as reader
@@ -43,39 +42,12 @@ def _adapters():
 
 
 def _inputs(directory, report_name):
-    if type(report_name) is not str or not re.fullmatch(r'run-[0-9]{5}\.json', report_name):
-        raise reader.ReadError('INVALID_REPORT', 'Select a numbered native report, not a path.')
-    directory = reader._path(directory, directory=True)
-    configuration = reader._read_json(directory/'case.json', 65536)
-    report = reader._read_json(directory/report_name, reader.MAX_REPORT)
-    expected_sources = {path.relative_to(ROOT).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
-        for path in (ROOT/'tools/run/run_tectonics.py', ROOT/'examples/w12_column_case.py')}
-    if (type(configuration) is not dict or set(configuration) != {'schema', 'cells', 'example_sources'}
-            or configuration['schema'] != 'atlas.w12-public-run.v1'
-            or type(configuration['cells']) is not int or not 5 <= configuration['cells'] <= 64
-            or configuration['example_sources'] != expected_sources):
-        raise reader.ReadError('SOURCE_MISMATCH', 'Saved case sources differ; no automatic rebind is allowed.')
-    if (type(report) is not dict or report.get('schema') != 'atlas.w12-public-run-report.v1'
-            or report.get('configuration') != configuration
-            or report.get('status') not in {'PASS_SUPPORTED_NATIVE_PREFIX', 'PASS_SUPPORTED_SYNTHETIC_ASSEMBLY'}):
-        raise reader.ReadError('INVALID_REPORT', 'A matching completed native report is required.')
-    return directory, configuration, report['product']
+    return reader.read_run_inputs(directory, report_name)
 
 
-@contextmanager
 def _store(directory):
-    from atlas_shared.execution.budgets import WorkBudget
-    from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits
-    budget = WorkBudget(128 << 20)
-    limits = StoreLimits(4096, 8 << 20, reader.MAX_STORE, decoded_cache_bytes=65536,
-                        max_manifest_bytes=1 << 20, verified_cache_entries=32, sqlite_cache_bytes=65536)
-    with budget.reserve(16 << 20, category='ui-view-json-and-snapshot'), tempfile.TemporaryDirectory(prefix='atlas-view-') as tmp:
-        copied = Path(tmp)/'native.sqlite'
-        reader._snapshot(directory/'native.sqlite', copied)
-        with ArrayStore(copied, limits=limits, budget=budget) as store:
-            yield store, budget
-    if budget.reserved_bytes:
-        raise reader.ReadError('READER_ERROR', 'The view adapter did not release its owned resources.')
+    return reader.open_snapshot_store(directory, prefix='atlas-view-', category='ui-view-json-and-snapshot',
+        lease_error_message='The view adapter did not release its owned resources.')
 
 
 def _metadata(store, product, execution_id, definition=None):

@@ -16,19 +16,25 @@ from pathlib import Path
 import platform
 import sys
 import time
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.dont_write_bytecode = True
-sys.path[:0] = [str(ROOT/'src'), str(ROOT/'examples')]
+ACCOUNTED_BYTES = 128 << 20
+STORE_BYTES = 32 << 20
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--directory', type=Path, required=True, help='new run directory, or exact existing directory with --resume')
-    parser.add_argument('--resume', action='store_true')
-    parser.add_argument('--cells', type=int, help='5..64 synthetic columns; defaults to 8 for a new run')
-    parser.add_argument('--stop-after', type=int, choices=(0,1,2), help='commit only this declared output index; no full graph until final')
-    args = parser.parse_args()
+# The managed worker (w12_job_worker.py) shares the helpers below, so importing this module must change nothing.
+def _example_sources():
+    return {path.relative_to(ROOT).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in (Path(__file__).resolve(), ROOT/'examples/w12_column_case.py')}
+
+
+def _case_record(cells):
+    return dict(schema='atlas.w12-public-run.v1', cells=cells, example_sources=_example_sources())
+
+
+def _native(*, extra_paths=()):
+    sys.path[:0] = [str(ROOT/'src'), str(ROOT/'examples'), *extra_paths]
     from atlas_tectonics.mechanics.assembly import PreparedColumnAssembly
     from atlas_shared.execution.budgets import WorkBudget
     from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits
@@ -40,44 +46,72 @@ def main():
     import numba
     import shapely
 
+    return SimpleNamespace(PreparedColumnAssembly=PreparedColumnAssembly,
+        WorkBudget=WorkBudget, ArrayStore=ArrayStore, StoreLimits=StoreLimits,
+        make_column_case=make_column_case, run_graph=run_graph, np=np,
+        scipy=scipy, blosc2=blosc2, numba=numba, shapely=shapely)
+
+
+def _runtime(native):
+    return dict(python=sys.version, platform=platform.platform(), numpy=native.np.__version__,
+        scipy=native.scipy.__version__, blosc2=native.blosc2.__version__,
+        numba=native.numba.__version__, shapely=native.shapely.__version__)
+
+
+def _context(source):
+    return dict(world_id='public-synthetic-control', snapshot_id='w12-columns-v1',
+        calendar_id=source['epoch']['id'], spatial_frame_id=source['frame']['id'],
+        vertical_reference=source['frame']['depth_reference_id'], scenario_id='stationary-cooling-compaction-support')
+
+
+def _store_limits(StoreLimits):
+    return StoreLimits(4096, 8<<20, STORE_BYTES, decoded_cache_bytes=65536,
+                       max_manifest_bytes=1<<20, verified_cache_entries=32, sqlite_cache_bytes=65536)
+
+
+def _base_report(source, config, runtime, **status):
+    return dict(schema='atlas.w12-public-run-report.v1', **status,
+        source_status='WORKING NON-CANON', public_example=source, configuration=config, runtime=runtime,
+        limits=dict(accounted_bytes=ACCOUNTED_BYTES, store_bytes=STORE_BYTES, accepted_output_count=3,
+                    process_rss_measured=False), physical_acceptance=False, whole_world_generation=False)
+
+
+def main():
+    sys.dont_write_bytecode = True
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--directory', type=Path, required=True, help='new run directory, or exact existing directory with --resume')
+    parser.add_argument('--resume', action='store_true')
+    parser.add_argument('--cells', type=int, help='5..64 synthetic columns; defaults to 8 for a new run')
+    parser.add_argument('--stop-after', type=int, choices=(0,1,2), help='commit only this declared output index; no full graph until final')
+    args = parser.parse_args()
+    native = _native()
+    np = native.np
+
     directory = args.directory.resolve()
-    binding = {path.relative_to(ROOT).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
-        for path in (Path(__file__).resolve(), ROOT/'examples/w12_column_case.py')}
     config_path = directory/'case.json'
     if args.resume:
         config = json.loads(config_path.read_text(encoding='utf-8'))
         if (set(config) != {'schema','cells','example_sources'} or
-                config['schema'] != 'atlas.w12-public-run.v1' or config['example_sources'] != binding):
+                config['schema'] != 'atlas.w12-public-run.v1' or config['example_sources'] != _example_sources()):
             raise ValueError('case/source binding differs; do not edit or repin the saved run')
         if args.cells is not None and args.cells != config['cells']:
             raise ValueError('resume cannot change the source grid')
     else:
-        config = dict(schema='atlas.w12-public-run.v1', cells=8 if args.cells is None else args.cells,
-                      example_sources=binding)
+        config = _case_record(8 if args.cells is None else args.cells)
         if type(config['cells']) is not int or not 5 <= config['cells'] <= 64:
             raise ValueError('cells must be between 5 and 64')
         directory.mkdir(parents=False, exist_ok=False)
         with config_path.open('x', encoding='utf-8', newline='\n') as stream:
             json.dump(config, stream, indent=2, allow_nan=False)
             stream.write('\n')
-    budget = WorkBudget(128 << 20)
+    budget = native.WorkBudget(ACCOUNTED_BYTES)
     started = time.perf_counter()
-    case = make_column_case(cells=config['cells'], budget=budget)
+    case = native.make_column_case(cells=config['cells'], budget=budget)
     source = case['provenance']
-    context = dict(world_id='public-synthetic-control', snapshot_id='w12-columns-v1',
-        calendar_id=source['epoch']['id'], spatial_frame_id=source['frame']['id'],
-        vertical_reference=source['frame']['depth_reference_id'], scenario_id='stationary-cooling-compaction-support')
-    limits = StoreLimits(4096, 8<<20, 32<<20, decoded_cache_bytes=65536,
-                        max_manifest_bytes=1<<20, verified_cache_entries=32, sqlite_cache_bytes=65536)
-    report = dict(schema='atlas.w12-public-run-report.v1', status='INCOMPLETE',
-        source_status='WORKING NON-CANON', public_example=source, configuration=config,
-        runtime=dict(python=sys.version, platform=platform.platform(), numpy=np.__version__,
-                     scipy=scipy.__version__, blosc2=blosc2.__version__, numba=numba.__version__, shapely=shapely.__version__),
-        limits=dict(accounted_bytes=128<<20, store_bytes=32<<20, accepted_output_count=3,
-                    process_rss_measured=False), physical_acceptance=False, whole_world_generation=False)
-    with ArrayStore(directory/'native.sqlite', limits=limits, budget=budget) as store:
-        with PreparedColumnAssembly(case['initial'], case['initial_surface'], case['support_policy'],
-                case['schedule'], store=store, context=context, source_id=source['source_id'],
+    report = _base_report(source, config, _runtime(native), status='INCOMPLETE')
+    with native.ArrayStore(directory/'native.sqlite', limits=_store_limits(native.StoreLimits), budget=budget) as store:
+        with native.PreparedColumnAssembly(case['initial'], case['initial_surface'], case['support_policy'],
+                case['schedule'], store=store, context=_context(source), source_id=source['source_id'],
                 reservoir_weights=np.full(config['cells'], 1./config['cells']),
                 external_pressure_pa=np.zeros(config['cells']), budget=budget) as plan:
             if args.stop_after is not None and args.stop_after < 2:
@@ -86,7 +120,7 @@ def main():
                 report['execution_path'] = 'committed native prefix; graph final output not requested'
                 report['product'] = product
             else:
-                report['graph_result'] = run_graph(plan, graph_cache_root=directory/'graph-cache')
+                report['graph_result'] = native.run_graph(plan, graph_cache_root=directory/'graph-cache')
                 report['product'] = report['graph_result']['product']
                 report['execution_path'] = 'captured R11 contract / R24 executor / R12 graph cache'
             report['plan_statistics'] = plan.statistics()

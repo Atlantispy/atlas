@@ -15,20 +15,17 @@ if __name__ == '__main__' and not __package__:
 
 from concurrent.futures import CancelledError
 from copy import deepcopy
-import hashlib
 import json
 import os
 from pathlib import Path
-import platform
-import sys
 import time
-from types import SimpleNamespace
+
+# The public runner's case, source binding, limits and report header, shared so the two cannot drift.
+import tectonics.tools.run.run_tectonics as runner
 
 
 ROOT = Path(__file__).resolve().parents[2]
 TOTAL_OUTPUTS = 3
-ACCOUNTED_BYTES = 128 << 20
-STORE_BYTES = 32 << 20
 
 
 class _Cancellation:
@@ -47,24 +44,9 @@ class _Cancellation:
 
 def _native():
     # Keep imports out of manager startup and the source-bound package itself.
-    sys.path[:0] = [str(ROOT/'src'), str(ROOT/'examples'), str(ROOT/'tools')]
-    from atlas_tectonics.mechanics.assembly import PreparedColumnAssembly
-    from atlas_shared.execution.budgets import WorkBudget
-    from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits
-    from w12_column_case import make_column_case
-    from tectonics.tools.run.w12_graph import run_graph
-    import numpy as np
-    import scipy
-    import blosc2
-    import numba
-    import shapely
-
-    return SimpleNamespace(PreparedColumnAssembly=PreparedColumnAssembly,
-        WorkBudget=WorkBudget, ArrayStore=ArrayStore, StoreLimits=StoreLimits,
-        make_column_case=make_column_case, run_graph=run_graph, np=np,
-        runtime=dict(python=sys.version, platform=platform.platform(),
-            numpy=np.__version__, scipy=scipy.__version__, blosc2=blosc2.__version__,
-            numba=numba.__version__, shapely=shapely.__version__))
+    native = runner._native(extra_paths=(str(ROOT/'tools'),))
+    native.runtime = runner._runtime(native)
+    return native
 
 
 def _pairs(items):
@@ -79,9 +61,7 @@ def _pairs(items):
 def _configuration(directory, cells, resume):
     if type(cells) is not int or not 5 <= cells <= 64:
         raise ValueError('cells must be an integer between 5 and 64')
-    binding = {path.relative_to(ROOT).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
-        for path in (ROOT/'tools/run/run_tectonics.py', ROOT/'examples/w12_column_case.py')}
-    expected = dict(schema='atlas.w12-public-run.v1', cells=cells, example_sources=binding)
+    expected = runner._case_record(cells)
     path = directory/'case.json'
     if resume:
         with path.open('rb') as stream:
@@ -128,8 +108,7 @@ class _GraphPlan:
 
     def run(self, output_index=None):
         product = self._plan.run(output_index, cancel=self._cancel)
-        self._plan.verify_product(product)
-        self._completed(product)
+        self._completed(product)            # verifies the commit before it is published
         return product
 
 
@@ -164,38 +143,35 @@ def execute(directory: Path, *, cells: int, resume: bool, cancelled, progress) -
     try:
         cancel.check()
         native = _native()
-        budget = native.WorkBudget(ACCOUNTED_BYTES)
+        budget = native.WorkBudget(runner.ACCOUNTED_BYTES)
         notify('preparing')
         cancel.check()
         case = native.make_column_case(cells=cells, budget=budget)
         cancel.check()
         source = case['provenance']
-        context = dict(world_id='public-synthetic-control', snapshot_id='w12-columns-v1',
-            calendar_id=source['epoch']['id'], spatial_frame_id=source['frame']['id'],
-            vertical_reference=source['frame']['depth_reference_id'],
-            scenario_id='stationary-cooling-compaction-support')
-        limits = native.StoreLimits(4096, 8 << 20, STORE_BYTES, decoded_cache_bytes=65536,
-            max_manifest_bytes=1 << 20, verified_cache_entries=32, sqlite_cache_bytes=65536)
-        report = dict(schema='atlas.w12-public-run-report.v1',
-            source_status='WORKING NON-CANON', public_example=source, configuration=config,
-            runtime=native.runtime, limits=dict(accounted_bytes=ACCOUNTED_BYTES,
-                store_bytes=STORE_BYTES, accepted_output_count=TOTAL_OUTPUTS,
-                process_rss_measured=False), physical_acceptance=False,
-            whole_world_generation=False)
+        context = runner._context(source)
+        limits = runner._store_limits(native.StoreLimits)
+        report = runner._base_report(source, config, native.runtime)
         with native.ArrayStore(directory/'native.sqlite', limits=limits, budget=budget) as store:
             with native.PreparedColumnAssembly(case['initial'], case['initial_surface'],
                     case['support_policy'], case['schedule'], store=store, context=context,
                     source_id=source['source_id'], reservoir_weights=native.np.full(cells, 1./cells),
                     external_pressure_pa=native.np.zeros(cells), budget=budget, cancel=cancel) as plan:
 
-                def committed(product, *, copy_product=True):
-                    nonlocal last_report, last_product, completed_outputs, statistics
-                    # The graph may restore a cached producer without calling run.
-                    # All publication paths explicitly reverify its native commit.
+                def validate_commit(product):
                     plan.verify_product(product)
                     index = product['output_index']
                     if type(index) is not int or not 0 <= index < TOTAL_OUTPUTS:
                         raise ValueError('native output outside the declared three-output case')
+                    return index
+
+                def committed(product, *, copy_product=True):
+                    # Each native commit is verified once before its prefix report. The graph may restore a
+                    # cached producer without calling run; the product it returns is validated below instead.
+                    publish_prefix(product, validate_commit(product), copy_product=copy_product)
+
+                def publish_prefix(product, index, *, copy_product=True):
+                    nonlocal last_report, last_product, completed_outputs, statistics
                     statistics = plan.statistics()
                     prefix = dict(report, status='PASS_SUPPORTED_NATIVE_PREFIX',
                         execution_path='committed native prefix; final graph not yet verified',
@@ -219,11 +195,11 @@ def execute(directory: Path, *, cells: int, resume: bool, cancelled, progress) -
                     graph_result = native.run_graph(_GraphPlan(plan, cancel, committed),
                         graph_cache_root=directory/'g')
                     product = graph_result['product']
-                    plan.verify_product(product)
-                    if product['output_index'] != TOTAL_OUTPUTS-1:
+                    index = validate_commit(product)
+                    if index != TOTAL_OUTPUTS-1:
                         raise ValueError('final graph did not publish the final native output')
                     if last_product is None or last_product['product_id'] != product['product_id']:
-                        committed(product)
+                        publish_prefix(product, index)
                     # Completion wins a late cancellation after the graph verified.
                     terminal = 'completed'
                 finally:
