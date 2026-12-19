@@ -3,6 +3,22 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev432 - 2026-12-19
+
+### Unused imports and variables removed from 16 test modules (audit MD-33)
+
+- Test files only (`tectonics/tests/` mechanics, regional, spreading,
+  subduction and thermal): 36 unused imports and one unused assignment removed,
+  and four loop lint findings resolved. Three loop variables are renamed
+  `_i`/`_k`. In `test_w08_subduction.py` the loop counts with `step` and sets
+  `iteration = step` first, so the same post-loop check reads the same value.
+  No assertion changed. `ruff --select F401,F841,B007` reports none in those
+  directories.
+- `tools/check/check_w07_mechanics.py` hashes `test_stokes_r4_1.py` and
+  `test_variable_stokes_r4_3.py` as sources. A report made before this change
+  therefore cannot be paired with these files for `--fe-controls-only`; that is
+  the intended source binding, and historical reports are unchanged.
+
 ## 0.1.0.dev431 - 2026-12-19
 
 ### New-world archives are bounded without private `zipfile` helpers (audit TT-07)

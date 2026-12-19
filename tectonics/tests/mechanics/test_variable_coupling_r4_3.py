@@ -3,21 +3,18 @@ SPDX-License-Identifier: AGPL-3.0-only
 """
 from dataclasses import replace
 from pathlib import Path
-import json
 import os
 import subprocess
 import sys
 import tempfile
-import threading
 import unittest
 from concurrent.futures import CancelledError
 import numpy as np
 from atlas_tectonics import (PreparedThermochemical2D,ThermochemicalProblem,
     NonlinearStokesPolicy,PreparedVariableStokes2D,save_thermochemical_state,
     load_thermochemical_state,tosi_endpoint_flow,TectonicsError)
-from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.codecs.storage import ArrayStore,StoreLimits
-from atlas_tectonics.thermal import thermochemical_execution as tx
 from tests.fixtures.variable_stokes_fixtures import coupled_problem,independent_nonlinear_two_cell_rhs
 from tests.fixtures.thermochemical_fixtures import problem,initial,rest
 ROOT=Path(__file__).resolve().parents[2]
@@ -63,7 +60,7 @@ class NonlinearCoupling(unittest.TestCase):
         for n in (2,4,8):
             st=s
             with PreparedThermochemical2D(p) as q:
-                for i in range(n):st=q.advance(st,duration/n,source='independent temporal reference').state
+                for _i in range(n):st=q.advance(st,duration/n,source='independent temporal reference').state
             value=np.r_[st.array('temperature_k').ravel(),st.array('composition').ravel()]
             error.append(float(np.max(abs(value-oracle.y[:,-1]))))
         self.assertLess(error[-1],1e-8)

@@ -116,7 +116,7 @@ class RegionalMathematicsTests(unittest.TestCase):
         rng=np.random.default_rng(20260917)
         for scheme in ('upwind','muscl'):
             for n in (1,2,3,17,128):
-                for k in range(8):
+                for _k in range(8):
                     h=rng.uniform(.01,10,n);u=rng.uniform(-1,1,n+1)
                     b=TransportBoundary('open',.7);g=RegionalGrid1D(n,float(n));args=(h,u,g,.2)
                     a=advect_regional(*args,left=b,right=b,scheme=scheme)

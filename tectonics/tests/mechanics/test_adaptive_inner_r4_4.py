@@ -3,12 +3,10 @@ SPDX-License-Identifier: AGPL-3.0-only
 No mature campaign or full-suite qualification is implied.
 """
 from pathlib import Path
-import copy
 from concurrent.futures import CancelledError
 from dataclasses import FrozenInstanceError, asdict
 import hashlib
 import inspect
-import json
 import os
 import shutil
 import subprocess
@@ -191,7 +189,6 @@ class MechanicalTests(unittest.TestCase):
 
     def test_prescribed_and_damage_refused(self):
         with mechanical() as q:
-            from atlas_tectonics.materials.constitutive import RheologyProfile
             # Use a registered BF profile, not a synthetic unrecognised law.
             bf=at.reference_rheology('bf23-memory')
             with self.assertRaises(at.TectonicsError):
@@ -249,7 +246,7 @@ class CouplingTests(unittest.TestCase):
     def test_two_stages_and_endpoint_certified_with_seed_roundtrip(self):
         s=initial()
         with coupled(s.problem) as q:
-            for i in range(3):s=q.advance(s,1e-6,source='three').state
+            for _i in range(3):s=q.advance(s,1e-6,source='three').state
             m=s.descriptor()['step_record']['nonlinear_mechanics']
             self.assertEqual(m['adaptive_inner_policy'],asdict(at.AdaptiveInnerPolicy()))
             for stage in m['stages']:

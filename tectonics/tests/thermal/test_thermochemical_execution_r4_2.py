@@ -3,18 +3,18 @@ SPDX-License-Identifier: AGPL-3.0-only
 """
 from concurrent.futures import CancelledError
 from dataclasses import replace,FrozenInstanceError
-import hashlib,json,os,sys,tempfile,threading,subprocess
+import sys,tempfile,threading,subprocess
 from pathlib import Path
 import unittest
 from unittest import mock
 import numpy as np
-from numpy.testing import assert_array_equal,assert_allclose
+from numpy.testing import assert_array_equal
 from atlas_tectonics import (ThermalBoundary2D,ThermochemicalProblem,ThermochemicalPolicy,
-    ThermochemicalState,PreparedThermochemical2D,PrescribedMACVelocity,ThermochemicalStep,
+    ThermochemicalState,PreparedThermochemical2D,PrescribedMACVelocity,
     save_thermochemical_state,load_thermochemical_state,TectonicsError)
 from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.codecs.storage import ArrayStore,StoreLimits
-from atlas_tectonics.thermal import thermochemical,thermochemical_execution as tx
+from atlas_tectonics.thermal import thermochemical_execution as tx
 from tests.fixtures.thermochemical_fixtures import problem,initial,rest,circulation
 ROOT=Path(__file__).resolve().parents[2]
 

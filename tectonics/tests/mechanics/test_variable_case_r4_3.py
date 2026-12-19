@@ -11,7 +11,6 @@ import numpy as np
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/'tools'))
 import tectonics.tools.report.visual_variable_stokes_r4_3 as visual
-from atlas_tectonics import reference_rheology
 
 class RegisteredCase(unittest.TestCase):
     def setUp(self):self.case=json.loads((ROOT/'cases/variable_stokes_r4_3.json').read_text())

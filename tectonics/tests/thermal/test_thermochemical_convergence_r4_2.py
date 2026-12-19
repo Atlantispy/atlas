@@ -1,14 +1,13 @@
 """Additional independent transport/coupling and numerical-range checks.
 SPDX-License-Identifier: AGPL-3.0-only
 """
-import unittest,math
-from dataclasses import replace
+import unittest
 from decimal import Decimal,localcontext
 import numpy as np
 from scipy.integrate import solve_ivp
 from numpy.testing import assert_allclose
 from atlas_tectonics import PreparedThermochemical2D
-from atlas_tectonics.thermal.thermochemical import _weighted_source,_attenuated_modes,_Diffusion2D
+from atlas_tectonics.thermal.thermochemical import _weighted_source,_attenuated_modes
 from tests.fixtures.thermochemical_fixtures import problem,initial,rotation_experiment,independent_two_by_two_rhs
 
 

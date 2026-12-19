@@ -4,10 +4,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 The two small-range counterexamples are arithmetic stress tests, not mantle
 conditions. Every old test/case is retained. No new physical law is selected.
 """
-from dataclasses import replace
 from decimal import Decimal, localcontext
 from pathlib import Path
-import json
 import tempfile
 import unittest
 from unittest import mock
@@ -22,7 +20,7 @@ from atlas_tectonics import (
 from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits
 from atlas_tectonics.mechanics.stokes_execution import _factored_scale
-from tests.fixtures.stokes_fixtures import unit_box, unit_scales, request, analytic
+from tests.fixtures.stokes_fixtures import unit_box, unit_scales, request
 
 
 def circulation(amplitude):
@@ -116,7 +114,7 @@ class PublishedAccuracyTests(unittest.TestCase):
     def test_normalized_pressure_gradient_uses_original_si_forces(self):
         # Exact pure gradient with representable SI pressure; the arbitrary
         # force-reference scale must not change its magnitude.
-        b=unit_box(2);s=DiffusiveScales('gradient-reference',1.,1e22,1e100,1.,1.,1.)
+        s=DiffusiveScales('gradient-reference',1.,1e22,1e100,1.,1.,1.)
         r=self.solve((np.full((2,1),1e-200),np.zeros((1,2))),scales=s)
         assert_allclose(r.array('pressure_pa')/1e-200,[[-.25,.25],[-.25,.25]],atol=3e-15,rtol=0.)
 

@@ -4,7 +4,7 @@ import sys
 import unittest
 
 import numpy as np
-from numpy.testing import assert_allclose, assert_array_equal
+from numpy.testing import assert_allclose
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'tools'))
 from tectonics.tools.check.w07_fe_reference import FEReferenceError, prepare_reference, solve_reference, tensor_quadrature

@@ -17,8 +17,8 @@ from numpy.testing import assert_allclose, assert_array_equal
 
 from atlas_tectonics import (PlanarGeometry, SphericalGeometry, SphericalFrame,
     SphericalChart, SphericalPatch, BoundaryRegion, build_boundary_network,
-    build_spherical_atlas, Rotation, LocalCartesianFrame, RegionalGrid1D,
-    TransportBoundary, advect_regional, GeometryLimits, TectonicsError)
+    build_spherical_atlas, Rotation, RegionalGrid1D,
+    TransportBoundary, advect_regional, TectonicsError)
 from atlas_tectonics.regional.forcing import (PrescribedPlateMotion, PlanarRegionalSection,
     SphericalRegionalSection, RegionalReduction, RegionalMotionDefinition,
     PreparedRegionalForcing, MotionReductionError, save_regional_forcing, load_regional_forcing)

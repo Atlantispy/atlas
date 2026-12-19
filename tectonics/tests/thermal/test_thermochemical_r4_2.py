@@ -4,12 +4,11 @@ SPDX-License-Identifier: AGPL-3.0-only
 from dataclasses import replace
 import math
 import unittest
-from unittest import mock
 import numpy as np
 from numpy.testing import assert_allclose,assert_array_equal
 from scipy.linalg import expm
-from atlas_tectonics import (PreparedThermochemical2D,ThermochemicalState,ThermalBoundary2D,
-    ThermochemicalPolicy,PrescribedMACVelocity,CourantLimitError,TectonicsError,boussinesq_response)
+from atlas_tectonics import (PreparedThermochemical2D,
+    ThermochemicalPolicy,CourantLimitError,TectonicsError)
 from atlas_tectonics.thermal.thermochemical import _Diffusion2D,_decay_coefficients,_reference_transfers
 from atlas_tectonics.thermal.thermochemical_execution import _courant_arrays
 from atlas_tectonics.thermal import _thermochemical_native as native

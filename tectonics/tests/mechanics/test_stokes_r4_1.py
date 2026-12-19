@@ -6,10 +6,9 @@ import unittest
 import numpy as np
 from numpy.testing import assert_allclose, assert_array_equal
 from atlas_tectonics import (StokesSolvePolicy,PreparedStokes2D,
-    DiffusiveScales,reference_rheology,RheologyProfile,face_force_from_density,
+    DiffusiveScales,reference_rheology,face_force_from_density,
     BoussinesqMaterial,boussinesq_response,TectonicsError)
-from atlas_tectonics.mechanics.stokes import _MACOperator,_SeparableVelocityInverse,_scaling
-from atlas_tectonics.mechanics.stokes_execution import _residual_fields
+from atlas_tectonics.mechanics.stokes import _MACOperator,_SeparableVelocityInverse
 from atlas_shared.execution.budgets import WorkBudget
 from tests.fixtures.stokes_fixtures import unit_box,unit_scales,request,analytic,errors
 

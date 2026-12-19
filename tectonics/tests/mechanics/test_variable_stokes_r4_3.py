@@ -7,7 +7,7 @@ import unittest
 from unittest import mock
 import numpy as np
 from atlas_tectonics import (PreparedVariableStokes2D, NonlinearStokesPolicy,
-    PreparedStokes2D, reference_rheology, RheologyProfile, TectonicsError)
+    PreparedStokes2D, reference_rheology, TectonicsError)
 from atlas_tectonics.mechanics.variable_stokes import _StressMACOperator, _stress_residuals, check_variable_support
 from atlas_tectonics.materials.constitutive import _native_law
 from tests.fixtures.variable_stokes_fixtures import *

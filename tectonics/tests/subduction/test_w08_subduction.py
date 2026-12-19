@@ -144,7 +144,8 @@ class SubductionTests(unittest.TestCase):
         owner = WorkBudget(128*1024**2)
         mixing = _LogViscosityAnderson(owner); self.addCleanup(mixing.close); x = np.zeros(3)
         target = np.array([2., -1., .3]); rates = np.array([.82, .7, .2])
-        for iteration in range(1, 201):
+        for step in range(1, 201):
+            iteration = step     # read after the loop
             residual = (1-rates)*(target-x)
             fallback = mixing.accept(residual)
             if fallback is not None:
