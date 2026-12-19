@@ -51,7 +51,7 @@ def sublayers(*, warmer_k=0., single=False):
                            HEAT_CAPACITY, 0., SINGLE_T+warmer_k, SINGLE_T+warmer_k, creep_law_id='test:'+layer['name'],
                            pore_pressure_pa=0.),)
     out = []
-    for layer, parts in zip(LAYERS, SPLIT):
+    for layer, parts in zip(LAYERS, SPLIT, strict=True):
         top, bottom = layer['temperature_k']
         h = layer['thickness_m']/parts
         for i in range(parts):

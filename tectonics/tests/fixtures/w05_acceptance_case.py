@@ -152,14 +152,14 @@ def _extremum(edges, exact_delta, point_w, point_error, actual_surface,
 
 def _accounts(motion, state, displacement, geometry):
     widths = motion.grid.widths_m
-    before = [math.fsum(float(v*d) for v, d in zip(row, widths))
+    before = [math.fsum(float(v*d) for v, d in zip(row, widths, strict=True))
               for row in motion.initial.material.thickness_m]
-    after = [math.fsum(float(v*d) for v, d in zip(row, widths))
+    after = [math.fsum(float(v*d) for v, d in zip(row, widths, strict=True))
              for row in state.material.thickness_m]
     expected = np.asarray(boundary_exchanges(float(motion.grid.edges_m[0]),
         float(motion.grid.edges_m[-1]), displacement, **geometry))
     residuals, ratios = [], []
-    for b, a, exchanges in zip(before, after, state.exchange_m2):
+    for b, a, exchanges in zip(before, after, state.exchange_m2, strict=True):
         residual = math.fsum((a, -b, -float(exchanges[0]), -float(exchanges[1])))
         scale = max(b, a, _maxabs(exchanges), np.finfo(float).tiny)
         residuals.append(abs(residual)); ratios.append(abs(residual)/(ACCOUNT_ROUNDOFF*scale))
@@ -294,7 +294,7 @@ def run_case():
                         final_surface=result.cell_means[crop, 3].copy(), support_evaluations=1))
         time_differences = [dict(from_intervals=a['intervals'], to_intervals=b['intervals'],
             max_surface_difference_m=_maxabs(a['final_surface']-b['final_surface']))
-            for a, b in zip(time_rows[:-1], time_rows[1:])]
+            for a, b in zip(time_rows[:-1], time_rows[1:], strict=True)]
         for row in time_rows:
             row['difference_from_requested_outputs_m'] = _maxabs(row.pop('final_surface')-final_250)
         with PreparedListricExtension(_grid(case, 250., case['enlarged_domain_m']), geometry, **common) as motion:

@@ -11,7 +11,7 @@ from unittest.mock import patch
 import numpy as np
 
 ROOT = Path(os.environ.get('ATLAS_TECTONICS_ROOT', Path(__file__).resolve().parents[2]))
-sys.path[:0] = [str(Path(__file__).resolve().parent), str(ROOT/'tools')]
+sys.path.insert(0, str(ROOT/'tools'))
 import tectonics.tools.check.assess_new_world_motion as assessment
 import tectonics.tools.run.new_world_motion as motion
 from tectonics.tools.run.new_world_contract import ContractError

@@ -114,7 +114,7 @@ audit the reported quadrature uncertainty. ``max_quad_error`` is dimensionless.
             raise ValueError('negative cooling age')
         t = age_s/self.time_scale
         deficits = []
-        for a, b in zip(self.depths[:-1], self.depths[1:]):
+        for a, b in zip(self.depths[:-1], self.depths[1:], strict=True):
             # Explicitly expose the thin newborn boundary layer to QUADPACK;
             # no finite sampled grid can silently miss it at small positive age.
             points = [v for v in (2*math.sqrt(t), 8*math.sqrt(t)) if a < v < b]
@@ -122,10 +122,10 @@ audit the reported quadrature uncertainty. ``max_quad_error`` is dimensionless.
                 lambda x: 1.-scalar_temperature_fraction(x, t), a, b, points=points)
             deficits.append(deficit)
         means = [self.tb-self.delta*d/(b-a)
-                 for d, a, b in zip(deficits, self.depths[:-1], self.depths[1:])]
+                 for d, a, b in zip(deficits, self.depths[:-1], self.depths[1:], strict=True)]
         sheet = self.delta*self.length*math.fsum(
             p['density_kg_m3']*alpha*d for p, alpha, d in
-            zip(self.phases, self.cooling['phase_expansion_per_k'], deficits))
+            zip(self.phases, self.cooling['phase_expansion_per_k'], deficits, strict=True))
         subsidence = sheet/(self.cooling['compensation_density_kg_m3']-self.cooling['water_density_kg_m3'])
         top, base = scalar_boundary_heat_fraction(t)
         return tuple(means+[sheet, subsidence, self.cooling['axial_depth_m']+subsidence,
@@ -204,7 +204,7 @@ audit the reported quadrature uncertainty. ``max_quad_error`` is dimensionless.
         resident_water, water_exports = 0., [0., 0.]
         top, basal = 0., 0.
         for side, boundary, velocity in zip((0, 1), bounds_m,
-                (motion['left_velocity_m_s'], motion['right_velocity_m_s'])):
+                (motion['left_velocity_m_s'], motion['right_velocity_m_s']), strict=True):
             relative = abs(velocity-motion['ridge_velocity_m_s'])
             if time == 0.:
                 continue

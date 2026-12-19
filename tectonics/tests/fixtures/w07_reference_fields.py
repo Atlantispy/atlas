@@ -86,14 +86,14 @@ def quadrature(width, height, cells=32, order=3):
 def continuum_errors(case, points, weights, sampled):
     exact = fields(case, points[:, 0], points[:, 1])
     result = {}
-    for name, target in zip(('u', 'w', 'p'), exact[:3]):
+    for name, target in zip(('u', 'w', 'p'), exact[:3], strict=True):
         difference = np.asarray(sampled[name])-target
         norm = float(np.sum(weights*target**2))
         error = float(np.sqrt(np.sum(weights*difference**2)))
         result[name+'_l2'] = error
         result[name+'_relative_l2'] = error/np.sqrt(norm) if norm > 0 else error/np.sqrt(np.sum(weights))
     numerator = sum(np.sum(weights*(np.asarray(sampled[key])-target)**2)
-                    for key, target in zip(('u', 'w'), exact[:2]))
+                    for key, target in zip(('u', 'w'), exact[:2], strict=True))
     denominator = sum(np.sum(weights*target**2) for target in exact[:2])
     result['velocity_relative_l2'] = float(np.sqrt(numerator/(denominator if denominator else np.sum(weights))))
     return result

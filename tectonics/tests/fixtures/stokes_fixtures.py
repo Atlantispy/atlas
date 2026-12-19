@@ -2,7 +2,7 @@
 SPDX-License-Identifier: AGPL-3.0-only
 """
 import numpy as np
-from atlas_tectonics import StokesBox2D, DiffusiveScales, reference_rheology
+from atlas_tectonics import StokesBox2D, DiffusiveScales
 
 
 def unit_box(nx=12,nz=None,width=1.,height=1.):

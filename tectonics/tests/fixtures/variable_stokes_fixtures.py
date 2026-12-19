@@ -3,7 +3,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 """
 from dataclasses import replace
 import numpy as np
-from atlas_tectonics import (StokesBox2D, DiffusiveScales, reference_rheology,
+from atlas_tectonics import (reference_rheology,
                             NonlinearStokesPolicy, PreparedVariableStokes2D)
 from tests.fixtures.stokes_fixtures import unit_box, unit_scales, request, errors
 

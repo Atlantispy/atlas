@@ -58,7 +58,7 @@ def hanging_wall_means(edges_m, displacement_m, *, depth_m, decay_length_m, trac
     a = _displacement(displacement_m)
     edges = _edges(edges_m)
     means = []
-    for left, right in zip(edges[:-1], edges[1:]):
+    for left, right in zip(edges[:-1], edges[1:], strict=True):
         width = float(right-left)
         offset = float(left-trace)-a
         means.append(_average(lambda t: _height(offset+width*t, d, length),
@@ -74,7 +74,7 @@ def footwall_means(edges_m, *, crust_thickness_m, depth_m, decay_length_m, trace
         raise ValueError('crust thickness must exceed detachment depth')
     edges = _edges(edges_m)
     means = []
-    for left, right in zip(edges[:-1], edges[1:]):
+    for left, right in zip(edges[:-1], edges[1:], strict=True):
         width = float(right-left)
         offset = float(left-trace)
         means.append(_average(lambda t: crust-_height(offset+width*t, d, length),

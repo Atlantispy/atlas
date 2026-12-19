@@ -7,7 +7,6 @@ For psi=phi(x)sin(k*z): eta*(d_x^2-k^2)^2 phi=g'(x), f_z=g(x)sin(k*z).
 Eight boundary/interface equations determine each mode's homogeneous terms.
 """
 from functools import lru_cache
-import math
 import numpy as np
 
 
@@ -118,7 +117,7 @@ def interface_fields(x,z, *,variant='aspect-source',modes=128,jump=1e6,interface
         pressure=(eta*(d3-k*k*d1)-(0. if variant=='frozen-manual' else _g(x,0,variant,n)))*c/k
         exx=k*d1*c; exz=-(d2+k*k*phi)*s/2
         values=(u,w,pressure,0.,0.,exx,-exx,exz,2*eta*exx,-2*eta*exx,2*eta*exz)
-        for target,value in zip(out,values):target+=value
+        for target,value in zip(out,values, strict=True):target+=value
     out[4][...]=np.cos(np.pi*x)*np.sin(np.pi*z) if variant=='aspect-source' else -np.sin(np.pi*x)*np.cos(np.pi*z)
     if variant=='frozen-manual':
         out[2]+=np.sin(np.pi*x)*(-np.sin(np.pi*z)/np.pi+2/np.pi**2)

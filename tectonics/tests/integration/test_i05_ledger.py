@@ -27,7 +27,6 @@ from atlas_tectonics.integration import clock as K, ledger as L, material as M
 from atlas_tectonics.integration import state as I
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
 import tests.fixtures.i02_workflow_fixtures as F2                          # noqa: E402
 import tests.fixtures.i03_fixtures as F                                    # noqa: E402
 import tests.fixtures.i05_fixtures as X                                    # noqa: E402

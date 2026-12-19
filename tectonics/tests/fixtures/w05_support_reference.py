@@ -72,17 +72,17 @@ def _point(x, load, load_breaks, peak, alpha, k, atol, rtol, orders=(0, 1, 2)):
     # Integrating |kernel| on both |s|/alpha > radius tails gives these bounds.
     constants = (math.sqrt(2.), 2., 2.*math.sqrt(2.))
     scales = [1./(k*alpha**j) for j in orders]
-    envelopes = [constants[j]*peak*scale for j, scale in zip(orders, scales)]
+    envelopes = [constants[j]*peak*scale for j, scale in zip(orders, scales, strict=True)]
     radius = max(8., *(math.log(bound)+math.log(8.)-math.log(tol)
-                       for bound, tol in zip(envelopes, atol)))
+                       for bound, tol in zip(envelopes, atol, strict=True)))
     cuts = {-radius, radius, 0.}
     cuts.update(v for v in (-16., -4., -1., 1., 4., 16.) if -radius < v < radius)
     cuts.update((x-b)/alpha for b in load_breaks if -radius < (x-b)/alpha < radius)
     cuts = sorted(cuts)
     values, errors = [], []
-    for j, scale, tolerance, envelope in zip(orders, scales, atol, envelopes):
+    for j, scale, tolerance, envelope in zip(orders, scales, atol, envelopes, strict=True):
         pieces, estimates = [], []
-        for left, right in zip(cuts[:-1], cuts[1:]):
+        for left, right in zip(cuts[:-1], cuts[1:], strict=True):
             result, error = _quad(lambda s: load(x-alpha*s)*_kernel(s, j)*scale,
                 left, right, tolerance/(4.*(len(cuts)-1)), rtol)
             pieces.append(result); estimates.append(error)
@@ -161,7 +161,7 @@ def _cell_mean(left, right, load, breaks, peak, alpha, k, atol, rtol):
         return float(values[0])
     cuts = sorted({0., 1., *((b-left)/width for b in breaks if left < b < right)})
     values, errors = [], []
-    for lo, hi in zip(cuts[:-1], cuts[1:]):
+    for lo, hi in zip(cuts[:-1], cuts[1:], strict=True):
         value, error = _quad(response, lo, hi, atol/(4.*(len(cuts)-1)), rtol)
         values.append(value); errors.append(error)
     estimate = math.fsum(errors)+max(inner_errors, default=0.)

@@ -18,7 +18,6 @@ SPEC.loader.exec_module(tool)
 
 from atlas_tectonics.integration.heat import thermal as H        # noqa: E402
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 from dataclasses import replace                             # noqa: E402
 import math                                                 # noqa: E402
 

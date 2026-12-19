@@ -5,14 +5,11 @@ i04_controls_v1.json part_b, fixed before running. Executed in the scratch candi
 SPDX-License-Identifier: AGPL-3.0-only
 """
 import math
-from pathlib import Path
-import sys
 import tracemalloc
 import unittest
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tests.fixtures.i03_fixtures as F                                    # noqa: E402
 import tests.fixtures.i04_fixtures as F4                                   # noqa: E402
 import tests.fixtures.i04_strength_fixtures as Z                           # noqa: E402

@@ -1,7 +1,6 @@
 """Independent small R4.2 physical fixtures; no Atlas operator manufactures RHS.
 SPDX-License-Identifier: AGPL-3.0-only
 """
-from dataclasses import replace
 import numpy as np
 from atlas_tectonics import (StokesBox2D, BoussinesqMaterial, DiffusiveScales,
     reference_rheology, ThermalBoundary2D, ThermochemicalProblem, ThermochemicalState,
@@ -108,8 +107,8 @@ def rotating_cell_averages(n,angle):
     nodes,weights=np.polynomial.legendre.leggauss(4)
     x,z=np.meshgrid((np.arange(n)+.5)/n,(np.arange(n)+.5)/n);out=np.zeros_like(x)
     cx=.5+.17*np.cos(angle);cz=.5+.17*np.sin(angle)
-    for a,wa in zip(nodes,weights):
-        for b,wb in zip(nodes,weights):
+    for a,wa in zip(nodes,weights, strict=True):
+        for b,wb in zip(nodes,weights, strict=True):
             radius=np.hypot(x+a/(2*n)-cx,z+b/(2*n)-cz)/.1
             out+=wa*wb*np.maximum(1-radius*radius,0.)**4/4
     return out

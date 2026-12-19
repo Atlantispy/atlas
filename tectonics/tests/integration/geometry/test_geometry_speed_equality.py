@@ -11,7 +11,6 @@ from unittest import mock
 from atlas_tectonics._exact_runtime import BACKEND
 from atlas_tectonics.integration.geometry import cone_zero as CZ
 from atlas_tectonics.integration.geometry import differential_geometry as DG
-from atlas_tectonics.integration.geometry import exact_gmp as EG
 from atlas_tectonics.integration.geometry import moving_face_moments as MFM
 from atlas_tectonics.integration.geometry import volume as V
 from atlas_tectonics.integration.geometry import volume_bounds as B
@@ -304,7 +303,6 @@ class KeptBackBox(unittest.TestCase):
 
     def test_kept_equals_direct(self):
         from atlas_tectonics.integration.coupling import spatial_pressure as SP
-        from atlas_tectonics.integration.geometry import volume as V
         budget = WorkBudget(1 << 30)
         rotation = ((Q(3, 5), Q(-4, 5), Q(0)), (Q(4, 5), Q(3, 5), Q(0)), (Q(0), Q(0), Q(1)))
         pose = _Pose(rotation, Q(1, 1000))
@@ -671,7 +669,6 @@ class LeafSumEquality(unittest.TestCase):
         return [tuple(p) for p in totals], [type(v) for p in totals for v in p], leaves, order
 
     def test_leaf_sum_matches_the_running_sum(self):
-        from atlas_shared.execution.budgets import WorkBudget
         primes = (1009, 1013, 1019, 1021, 1031, 1033, 1039, 1049)
         def leaf(a, b, level):
             exact = level >= 2 and int(a*64) % 5 == 0  # a whole leaf with zero width: never queued
@@ -704,7 +701,6 @@ class LeafSumEquality(unittest.TestCase):
         self.assertGreater(completed[0], 10)    # and folds exact leaves into the carry
 
     def test_leaf_sum_refuses_a_tight_budget_and_releases_it(self):
-        from atlas_shared.execution.budgets import WorkBudget
         from atlas_shared.errors import AtlasError
         first = ((Q(0), Q(1)),)
         budget = WorkBudget(1 << 17)
@@ -720,8 +716,6 @@ class LeafSumEquality(unittest.TestCase):
     def test_interface_moments_match_their_running_sum(self):
         # The real moving_interface_moments caller, shadowed by the running sum it replaced.
         from types import SimpleNamespace
-        from atlas_shared.execution.budgets import WorkBudget
-        from atlas_tectonics.integration.geometry import differential_geometry as D
         from atlas_tectonics.integration.geometry import moving_interface_moments as IM
         seen = []
 
@@ -749,15 +743,13 @@ class LeafSumEquality(unittest.TestCase):
                 seen.append(len(queue))
                 return got
 
-        def vec(v):
-            return D._store_vec(tuple(Q(x) for x in v))
         layer = SimpleNamespace(top_radius_m=Q(10), bottom_radius_m=Q(8))
         cell = SimpleNamespace(basis=((1, 0, 0), (0, 1, 0), (0, 0, 1)), origin_m=(Q(0), Q(0), Q(0)),
                                lower_m=(Q(-3), Q(-3), Q(7)), upper_m=(Q(3), Q(3), Q(11)))
-        first = {'direction': vec((1, 0, 3)), 'angular_velocity_rad_s': vec((0, 0, Q(1, 20))), 'prior_rotations': ()}
-        second = {'direction': vec((0, 1, 3)), 'angular_velocity_rad_s': vec((0, Q(1, 30), 0)), 'prior_rotations': ()}
-        constraints = {'c0': {'kind': 'rotated-normal', 'normal': vec((1, 0, 0)),
-                              'angular_velocity_rad_s': vec((0, 0, Q(1, 25)))}}
+        first = {'direction': _vec(1, 0, 3), 'angular_velocity_rad_s': _vec(0, 0, Q(1, 20)), 'prior_rotations': ()}
+        second = {'direction': _vec(0, 1, 3), 'angular_velocity_rad_s': _vec(0, Q(1, 30), 0), 'prior_rotations': ()}
+        constraints = {'c0': {'kind': 'rotated-normal', 'normal': _vec(1, 0, 0),
+                              'angular_velocity_rad_s': _vec(0, 0, Q(1, 25))}}
         with mock.patch.object(V, '_LeafSum', Shadow):
             for max_leaves in (1, 4, 64):
                 budget = WorkBudget(16 << 20, max_predicate_work_units=1 << 28)

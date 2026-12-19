@@ -10,7 +10,6 @@ committed. A transfer declares its interval of whole steps, and that interval is
 SPDX-License-Identifier: AGPL-3.0-only
 """
 from pathlib import Path
-import sys
 import tempfile
 import time
 import unittest
@@ -27,7 +26,6 @@ from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics.codecs.storage import StoreError
 from atlas_tectonics.planet.timebase import advance_time
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tests.fixtures.i02_workflow_fixtures as F
 
 FIX = {}

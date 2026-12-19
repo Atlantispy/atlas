@@ -14,6 +14,7 @@ from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics.planet.geometry import PlanarGeometry
 from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.codecs.storage import ArrayStore,Compression,StoreLimits,StoreError
+from tests.fixtures.workflow_store import InterruptingStore
 from atlas_tectonics.history.finite_stock_inventory import W08Inventory
 from atlas_tectonics.history.regional_stock_observations import W08Region
 from atlas_tectonics.history.finite_stock_history import PreparedW08Workflow,RegimeInterval,W08ExhaustionError
@@ -88,23 +89,6 @@ def signature(out):
     return dict(output_id=out.output_id,components=out.inventory.component_mass_kg.tolist(),
         enthalpy=out.inventory.enthalpy_j.tolist(),geometry=[g.geometry_id for g in out.polygons],
         deformation=out.deformation_gradient.tolist(),regional_id=out.regional.view_id)
-
-
-class InterruptingStore(ArrayStore):
-    fail=False
-    after_commit=False
-    def put(self,*args,**kwargs):
-        original=kwargs.pop('publication_check',None)
-        def check():
-            if original is not None: original()
-            if self.fail:
-                self.fail=False
-                raise CancelledError('test before atomic commit')
-        result=super().put(*args,publication_check=check,**kwargs)
-        if self.after_commit:
-            self.after_commit=False
-            raise CancelledError('test after commit before adoption')
-        return result
 
 
 def mutate_metadata(store,key,mutate):

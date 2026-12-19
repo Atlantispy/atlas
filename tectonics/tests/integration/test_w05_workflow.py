@@ -17,27 +17,13 @@ from atlas_tectonics._validation import TectonicsError
 from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.integration.reuse import ExecutionContext
 from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits, Compression, StoreError
+from tests.fixtures.workflow_store import InterruptingStore
 
 
 POLICY = ExtensionSupportPolicy(FlexureParameters('synthetic-elastic', 'workflow control',
     12., 1., 0., 4., 1.), 2., .5, .2, 1e-5, 'synthetic-support')
 TIMES = (0., 1., 2., 3.)
 LIMITS = StoreLimits(4096, 1024*1024, 16*1024*1024)
-
-
-class InterruptingStore(ArrayStore):
-    """Inject one interruption INSIDE the inherited publication transaction."""
-    fail = False
-
-    def put(self, invocation, arrays, metadata=None, **kwargs):
-        check = kwargs.pop('publication_check', None)
-        def publication_check():
-            if check is not None:
-                check()
-            if self.fail:
-                self.fail = False
-                raise CancelledError('synthetic interruption before commit')
-        return super().put(invocation, arrays, metadata, publication_check=publication_check, **kwargs)
 
 
 class W05WorkflowTests(unittest.TestCase):

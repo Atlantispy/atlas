@@ -9,7 +9,6 @@ import gc
 import hashlib
 import math
 from pathlib import Path
-import sys
 import tempfile
 import time
 import unittest
@@ -18,7 +17,6 @@ import weakref
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tests.fixtures.i02_workflow_fixtures as F2                          # noqa: E402
 import tests.fixtures.i03_fixtures as F                                    # noqa: E402
 import tests.fixtures.i04_fixtures as F4                                   # noqa: E402

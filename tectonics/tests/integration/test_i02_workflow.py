@@ -32,7 +32,6 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 REPOSITORY = ROOT.parent
 TOOLS = ROOT/'tools'
-sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(TOOLS))
 import tests.fixtures.i02_workflow_fixtures as F
 import tectonics.tools.run.i02_column_workflow as W

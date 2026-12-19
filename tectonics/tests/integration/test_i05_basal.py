@@ -17,7 +17,6 @@ import unittest
 from threadpoolctl import threadpool_limits
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]/'tools'))
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tectonics.tools.check.check_i01_basal_closure as tool                       # noqa: E402
 import tests.fixtures.i02_workflow_fixtures as F                            # noqa: E402
 

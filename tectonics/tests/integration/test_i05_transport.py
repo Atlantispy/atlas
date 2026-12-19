@@ -15,7 +15,6 @@ import unittest
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]/'tools'))
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tectonics.tools.check.check_i01_separation_feasibility as separation       # noqa: E402
 import tests.fixtures.i03_fixtures as F                                    # noqa: E402
 import tests.fixtures.i05_fixtures as X                                    # noqa: E402

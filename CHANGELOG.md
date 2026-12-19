@@ -3,6 +3,34 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev415 - 2026-12-19
+
+### Tests and fixtures: one shared interrupting store, dead path lines removed, fixture pairings made strict
+
+- The four copies of the test store that interrupts a publication, in
+  the W05 to W08 workflow tests, are now one fixture,
+  `tests/fixtures/workflow_store.py`. It interrupts before the commit
+  or, for W08, after it. The message text of the injected cancellation
+  is now the same in all four; no test reads it.
+- Twelve integration test files no longer add their own folder to the
+  import path. Nothing imported a test module from that folder by its
+  bare name. Six imports left unused by this are removed.
+- Twenty-four pairings in nine test fixtures now stop with an error if
+  their two sides differ in length, where they used to drop the excess
+  silently. Five unused imports in four fixtures are removed.
+- `test_geometry_speed_equality.py` loses one unused import, five
+  imports that repeated a module-level one, and a local copy of the
+  module's vector helper.
+- The profile sampler switch test no longer waits half a second in each
+  of its five child processes. The two that start the sampler wait only
+  until its folder appears, for at most half a second; the three that
+  do not start it do not wait.
+- No package source, shared package or tool changes, and no new tests.
+  The version is part of the execution identity, which therefore
+  differs from 0.1.0.dev414; a new-world job saved by an earlier
+  version can refuse to resume. Nothing is claimed for saved motions,
+  managed tectonics jobs or the W12 cache.
+
 ## 0.1.0.dev414 - 2026-12-19
 
 ### Tools and desktop: the checkout's own shared package, a slow-test registry check for any nesting, fewer repeated reads

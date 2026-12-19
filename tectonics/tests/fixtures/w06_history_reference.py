@@ -243,7 +243,7 @@ class PiecewiseHistoryReference:
                 self.events[current][side+'_plate_id'], row['ridge_id'], self.thermal_model_id,
                 self._lineage(side, index, current)))
         result.sort(key=lambda strip: strip.left_m)
-        for previous, following in zip(result[:-1], result[1:]):
+        for previous, following in zip(result[:-1], result[1:], strict=True):
             # Roundoff allowed only to diagnose exact independently computed
             # shared endpoints; no physical overlap is repaired or clamped.
             tolerance = 64*np.finfo(float).eps*max(1., abs(previous.right_m), abs(following.left_m))
@@ -290,7 +290,7 @@ class PiecewiseHistoryReference:
                     if 0. < fraction < 1.:
                         cuts.add(begin+fraction*(end-begin))
             ordered = sorted(cuts)
-            for first_birth, last_birth in zip(ordered[:-1], ordered[1:]):
+            for first_birth, last_birth in zip(ordered[:-1], ordered[1:], strict=True):
                 middle = first_birth+.5*(last_birth-first_birth)
                 crossing = self._first_exit(side, middle, time_s, index)
                 if crossing is None:
@@ -332,7 +332,7 @@ class PiecewiseHistoryReference:
         valid = np.zeros(edges.size-1, dtype=bool)
         centre_strip = np.full(edges.size-1, -1, dtype=np.int64)
         width = np.zeros(edges.size-1)
-        for cell, (left, right) in enumerate(zip(edges[:-1], edges[1:])):
+        for cell, (left, right) in enumerate(zip(edges[:-1], edges[1:], strict=True)):
             centre = left+(right-left)/2.
             centre_rank = None
             for index, strip in enumerate(strips):

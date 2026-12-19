@@ -18,7 +18,9 @@ if __name__ == '__main__' and len(sys.argv) > 3:       # child: <root> <shared> 
     assert reader.profiling is F.profiling
     if F.profiling.stacks_enabled(F.profiling.profile_selection(sys.argv[5])):
         F.profiling.start_stacks(folder, 'test')
-    time.sleep(0.5)
+        deadline = time.monotonic()+0.5          # the sampler thread makes the folder as its first act
+        while not folder.is_dir() and time.monotonic() < deadline:
+            time.sleep(0.01)
     print(any(t.name == 'profile-stack-sampler' for t in threading.enumerate()), folder.is_dir())
     sys.exit()
 ROOT = (Path(sys.argv.pop(1)) if __name__ == '__main__' else

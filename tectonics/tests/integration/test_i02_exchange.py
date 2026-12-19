@@ -30,7 +30,6 @@ from atlas_tectonics.integration import ledger as L, state as I
 from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics.codecs.storage import StoreError
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tests.fixtures.i02_workflow_fixtures as F
 
 EXTERIORS = (('inflow', 'source'), ('outflow', 'sink'))

@@ -26,6 +26,7 @@ from atlas_tectonics.regional.strength import DryStrengthProfile
 from atlas_tectonics.regional.transport import HeatBoundary
 from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 from atlas_tectonics.codecs.storage import ArrayStore, Compression, StoreError, StoreLimits
+from tests.fixtures.workflow_store import InterruptingStore
 from atlas_tectonics.planet.surface_geometry import cell_volume_and_flux
 from atlas_tectonics.integration.workflows.regional_mechanics_workflow import PreparedW07Workflow, W07BoundaryMotion
 from tests.planet.test_w01_geological_description import SOURCE
@@ -102,21 +103,6 @@ def rehash_manifest(store, key, mutate, *, rebind_output=False):
     store._db.execute('UPDATE snapshots SET body=?,digest=? WHERE id=?',
         (body, hashlib.sha256(body).hexdigest(), key))
     return original
-
-
-class InterruptingStore(ArrayStore):
-    """Cancellation through the real publication callback inside the transaction."""
-    fail = False
-
-    def put(self, invocation, arrays, metadata=None, **kwargs):
-        check = kwargs.pop('publication_check', None)
-        def publication_check():
-            if check is not None:
-                check()
-            if self.fail:
-                self.fail = False
-                raise CancelledError('synthetic W07 pre-commit interruption')
-        return super().put(invocation, arrays, metadata, publication_check=publication_check, **kwargs)
 
 
 class W07WorkflowTests(unittest.TestCase):

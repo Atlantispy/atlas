@@ -8,15 +8,12 @@ SPDX-License-Identifier: AGPL-3.0-only
 from dataclasses import replace
 from fractions import Fraction
 import math
-from pathlib import Path
-import sys
 import unittest
 from unittest import mock
 
 import numpy as np
 from scipy.linalg import expm
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tests.fixtures.i03_fixtures as F                                    # noqa: E402
 import tests.fixtures.i05_fixtures as X                                    # noqa: E402
 

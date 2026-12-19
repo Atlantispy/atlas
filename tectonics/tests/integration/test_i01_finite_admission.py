@@ -382,7 +382,6 @@ class RestorationTests(Limited):
     workflow fixtures, which this tool then binds."""
 
     def test_restored_commit_is_admitted_and_nothing_else_issues_a_state(self):
-        sys.path.insert(0, str(Path(__file__).resolve().parent))
         from atlas_tectonics.integration import clock as clocks, ledger as ledgers
         import tests.fixtures.i02_workflow_fixtures as F
         folder = tempfile.TemporaryDirectory()
