@@ -19,7 +19,8 @@ import json
 import math
 from pathlib import Path
 
-from tectonics.tools.run.new_world_contract import ContractError, validate_plan
+from tectonics.tools.run.new_world_contract import (ContractError, validate_evolution_binding, validate_hex_map,
+                                                    validate_plan)
 
 SCHEMA = 'atlas.generated-regional-initial.v1'
 OUTPUT_SCHEMA = 'atlas.generated-regional-output.v1'
@@ -91,8 +92,8 @@ def prepare(project, options, *, cancel=None):
     if type(project) is not SavedProject or not project.configuration_compatible:
         _fail('A current, loaded native project is required for new execution.')
     plan = validate_plan(project.manifest['plan'])
-    # assemble_input owns the structure/motion current-source checks. Do not
-    # repeat those native checks simply because this is a second adapter layer.
+    # source_binding checks the loaded structure and motion adapters (_adapter_binding); assemble_input checks
+    # the saved structure and motion against their own stored recipes, whichever build made them.
     binding = source_binding()
     native = assemble_input(project, options, cancel=cancel)
     result = dict(schema=SCHEMA, method=METHOD, status='WORKING NON-CANON',
@@ -120,16 +121,31 @@ def prepare(project, options, *, cancel=None):
     return result
 
 
-def check_initial(initial):
-    """Authenticate current definition before restoring a closed-form producer."""
+def _check_initial(initial):
+    """The checked initial state and the binding of the code now loaded.
+
+    The saved binding names the build that prepared the state and is kept as saved; a state prepared by another
+    build is accepted. The loaded code is still checked here (source_binding), on every call.
+    """
     if type(initial) is not dict or initial.get('schema') != SCHEMA or initial.get('method') != METHOD:
         _fail('Unsupported generated evolution initial state.')
     copied = json.loads(encode(initial))
     identity = copied.pop('initial_id', None)
     if identity != _digest(copied):
         _fail('Stored initial state identity does not match its physical inputs.')
-    if initial.get('source_binding') != source_binding():
-        raise ContractError('SOURCE_MISMATCH', 'Stored evolution source/runtime differs; no silent rebind.')
+    current = source_binding()
+    native = initial.get('native_input')
+    metadata = native.get('metadata') if type(native) is dict else None
+    generated = type(metadata) is dict and metadata.get('schema') == 'atlas.new-world-native-input.v1'
+    saved = initial.get('source_binding')
+    try:
+        # A binding equal to the loaded one needs no shape check; any other on a generated input has the native
+        # shape, and so has the binding its native input was assembled under.
+        validate_evolution_binding(saved, strict=generated and saved != current)
+        if generated and saved != current:
+            validate_hex_map(metadata.get('source_binding'), 'Native input binding', ('native_input_sha256',))
+    except ContractError as exc:
+        _fail(str(exc))
     t = initial.get('max_elapsed_s')
     if type(t) not in (float, int) or not math.isfinite(t) or t <= 0:
         _fail('A finite positive evolution horizon is required.')
@@ -140,7 +156,12 @@ def check_initial(initial):
             or support.get('elastic_rigidity_nm') != 0. or support.get('fill_density_kg_m3') != 0.):
         _fail('Unsupported vertical support law.')
     column_envelope_limit(initial['native_input'])
-    return initial
+    return initial, current
+
+
+def check_initial(initial):
+    """Authenticate a saved definition before restoring a closed-form producer."""
+    return _check_initial(initial)[0]
 
 
 def column_envelope_limit(native):
@@ -207,8 +228,9 @@ class PreparedEvolution:
         from atlas_tectonics.materials.materials import MaterialCohort
         from atlas_shared.execution.budgets import WorkBudget
         from atlas_tectonics.plates.transform import AffineMotionInterval, PreparedAffineMotion, PreparedPlanarMaterials
-        self.initial = json.loads(encode(check_initial(initial)))
-        self._adapter_sources = self.initial['source_binding'].get('adapters')
+        checked, current = _check_initial(initial)
+        self.initial = json.loads(encode(checked))
+        self._adapter_sources = current.get('adapters')     # the loaded adapters, not the ones the state was saved by
         self._cancel = cancel
         self._stack = ExitStack()
         self._closed = False

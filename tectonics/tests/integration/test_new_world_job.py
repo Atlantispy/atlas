@@ -60,7 +60,8 @@ class FakeBackend:
         if self.refuse_owner:
             raise ValueError('missing native dependency at PRIVATE_PATH')
         record = {k:v for k,v in initial.items() if k != 'initial_id'}
-        if initial.get('initial_id') != identity(record) or initial['source_binding'] != self.source_binding():
+        binding = initial.get('source_binding')     # the build that prepared it, which need not be this one
+        if initial.get('initial_id') != identity(record) or type(binding) is not dict or not binding:
             raise ValueError('invalid saved initial')
         return initial
 
@@ -223,26 +224,162 @@ class NewWorldJobTests(unittest.TestCase):
         self.assertEqual((self.directory / 'request.json').read_bytes(), original)
         self.assertEqual((self.directory / 'input.atlas').read_bytes(), b'original immutable atlas fixture bytes')
 
-    def test_resume_source_input_and_output_corruption_refuse(self):
-        self.submit()
-        state = (self.directory / 'status.json').read_bytes()
-        self.backend.version = 'changed'
-        with self.assertRaises(job.jobs.JobError) as raised:
-            job.resume(self.jobs_root, self.ident)
-        self.assertEqual(raised.exception.code, 'SOURCE_MISMATCH')
-        self.assertEqual((self.directory / 'status.json').read_bytes(), state)
-        self.backend.version = 'original'
-        source = self.directory / 'input.atlas'
-        original = source.read_bytes()
-        source.write_bytes(b'altered frozen input')
-        result = job.resume(self.jobs_root, self.ident)['job']
-        self.assertEqual(result['error']['code'], 'INPUT_CHANGED')
-        source.write_bytes(original)
-        output = self.directory / 'output-0001.json'
-        output.write_bytes(b'{"partial":')
-        self.assertEqual(job.resume(self.jobs_root, self.ident)['job']['state'], 'failed')
-        self.assertEqual(output.read_bytes(), b'{"partial":')
-        self.assertEqual(self.backend.preparations, 1)
+    def test_cross_version_resume_continues_and_corruption_or_live_drift_refuse(self):
+        def sources(version):
+            return dict(job._sources(self.backend), evolution=dict(schema='fake-source', version=version))
+
+        def use(ident, version='original'):
+            self.ident, self.directory, self.backend.version = ident, self.jobs_root / ident, version
+            self.backend.on_evaluate = None
+
+        def resume(version, **limits):
+            self.backend.version = version
+            return job.resume(self.jobs_root, self.ident, **limits)['job']
+
+        def saved(*names):
+            return {name: (self.directory / name).read_bytes() for name in names}
+
+        def restore(files):
+            for name, body in files.items():
+                (self.directory / name).write_bytes(body)
+
+        def refused(call, *args):
+            with self.assertRaises(job.jobs.JobError) as raised:
+                call(self.jobs_root, self.ident, *args)
+            return raised.exception.code
+
+        with self.subTest('later builds continue a saved job; its files and each writer are kept'):
+            first = self.submit(max_new_outputs=1)['job']
+            self.assertNotIn('continued_sources', first)
+            self.assertNotIn('continued_sources', self.control('status.json'))
+            kept = saved('request.json', 'initial.json', 'output-0000.json')
+            second = resume('changed', max_new_outputs=1)
+            self.assertEqual((second['state'], second['completed_outputs'], second['continued_sources']),
+                             ('partial', 2, sources('changed')))
+            third = resume('third')
+            self.assertEqual((third['state'], third['continued_sources']), ('completed', sources('third')))
+            self.assertEqual(saved(*kept), kept)
+            self.assertEqual([self.control(f'output-000{index}.json').get('continued_sources') for index in range(3)],
+                             [None, sources('changed'), sources('third')])
+            self.assertNotIn('prepared_sources', self.control('prefix.json'))
+            answer, code = job.response(['result', '--root', str(self.jobs_root), '--job-id', self.ident,
+                                         '--index', '0'], io.BytesIO())
+            self.assertEqual((code, answer['continued_sources']), (0, sources('third')))    # the job's latest writer
+            self.assertEqual(job.read_output(self.jobs_root, self.ident, 0)['values'], [1., 2., 3.])
+            fourth = resume('fourth')           # a complete job: this build writes nothing and is not named
+            self.assertEqual((fourth['restored_outputs'], fourth['continued_sources']), (3, sources('third')))
+
+        with self.subTest('labels are checked for shape wherever they are saved'):
+            good = saved('status.json', 'prefix.json')
+            job._control(self.directory / 'status.json', dict(self.control('status.json'), continued_sources=None))
+            self.assertEqual(refused(job.status), 'INVALID_STATE')
+            restore(good)
+            job._control(self.directory / 'prefix.json', dict(self.control('prefix.json'), prepared_sources=None))
+            self.assertEqual(resume('fourth')['error']['code'], 'INVALID_STATE')
+            restore(good)
+
+        with self.subTest('the loaded code changing during a call refuses; a changed input or damaged output too'):
+            use('5' * 32)
+            self.submit(max_new_outputs=1)
+            self.backend.on_evaluate = lambda elapsed: setattr(self.backend, 'version', 'drifted')
+            answer = resume('changed')
+            self.assertEqual((answer['state'], answer['error']['code'], answer['completed_outputs']),
+                             ('failed', 'SOURCE_MISMATCH', 1))
+            self.assertFalse((self.directory / 'output-0001.json').exists())
+            self.backend.on_evaluate = None
+            state = saved('status.json')
+            with mock.patch.dict(job._LOADED, {job._SELF: '0' * 64}):
+                self.assertEqual(refused(job.resume), 'SOURCE_MISMATCH')
+                self.assertEqual(refused(job.read_output), 'SOURCE_MISMATCH')
+            self.assertEqual(saved('status.json'), state)
+            source = self.directory / 'input.atlas'
+            original = source.read_bytes()
+            source.write_bytes(b'altered frozen input')
+            self.assertEqual(resume('changed')['error']['code'], 'INPUT_CHANGED')
+            source.write_bytes(original)
+            output = self.directory / 'output-0001.json'
+            output.write_bytes(b'{"partial":')
+            self.assertEqual(resume('changed')['error']['code'], 'INVALID_STATE')
+            self.assertEqual(output.read_bytes(), b'{"partial":')
+            request = self.control('request.json')
+            request['sources']['adapters'] = {}
+            (self.directory / 'request.json').write_bytes(job._encoded(request))
+            self.assertEqual(refused(job.resume), 'INVALID_STATE')
+
+        with self.subTest('first prepared by another build, a stop before the status, and a return to the first build'):
+            use('6' * 32)
+            self.load.side_effect = PermissionError('temporary input refusal')
+            self.assertEqual(self.submit()['job']['phase'], 'submitted')
+            self.load.side_effect = lambda path: Path(path).read_bytes()
+            request = saved('request.json')
+
+            def stop(elapsed):
+                raise CancelledError()
+            self.backend.on_evaluate = stop
+            prepared = resume('changed')
+            self.assertEqual((prepared['state'], prepared['completed_outputs'], prepared['continued_sources']),
+                             ('cancelled', 0, sources('changed')))
+            self.assertEqual(self.control('prefix.json')['prepared_sources'], sources('changed'))
+            self.assertEqual(self.control('initial.json')['source_binding']['version'], 'changed')
+            self.assertEqual(saved('request.json'), request)
+            self.backend.on_evaluate = None
+            # Without its preparation label the prefix would credit the request's build with a state it did not
+            # prepare: the initial state's own binding says otherwise, for resume and for reading alike.
+            good = saved('status.json', 'prefix.json')
+            unlabelled = self.control('prefix.json')
+            unlabelled.pop('prepared_sources')
+            job._control(self.directory / 'prefix.json', unlabelled)
+            self.assertEqual(refused(job.read_output, 0), 'INVALID_STATE')
+            self.assertEqual(resume('changed')['error']['code'], 'INVALID_STATE')
+            self.assertFalse((self.directory / 'output-0000.json').exists())
+            restore(good)
+
+            def unrecorded():
+                # As a worker killed after committing and before recording: a running status without the label.
+                stale = dict(self.control('status.json'), state='running')
+                stale.pop('continued_sources', None)
+                job._control(self.directory / 'status.json', stale)
+                return job.status(self.jobs_root, self.ident)['job']
+            self.assertEqual(unrecorded()['continued_sources'], sources('changed'))      # by the prefix alone
+            resume('changed', max_new_outputs=1)
+            self.assertEqual(unrecorded()['continued_sources'], sources('changed'))      # by the last output
+            back = resume('original')
+            self.assertEqual(back['state'], 'completed')
+            self.assertNotIn('continued_sources', back)         # the latest writer is the request's build again
+            self.assertEqual([self.control(f'output-000{index}.json').get('continued_sources') for index in range(3)],
+                             [sources('changed'), None, None])
+
+        with self.subTest('an output one build published and did not commit is adopted by another, never overwritten'):
+            use('7' * 32)
+            self.submit(max_new_outputs=1)
+            before = saved('prefix.json', 'status.json')
+            resume('changed', max_new_outputs=1)
+            orphan = saved('output-0001.json')['output-0001.json']
+            restore(before)                     # as killed after publishing the output and before the prefix
+            adopted = resume('third', max_new_outputs=1)
+            self.assertEqual((adopted['state'], adopted['completed_outputs'], adopted['continued_sources']),
+                             ('partial', 2, sources('changed')))        # credited to the build that wrote the bytes
+            self.assertEqual((self.directory / 'output-0001.json').read_bytes(), orphan)
+            self.assertEqual(self.control('prefix.json')['outputs'][1]['sha256'], hashlib.sha256(orphan).hexdigest())
+            for label, change in (
+                    ('altered values under the same identity', lambda r: r['result']['values'].__setitem__(0, 99.)),
+                    ('an empty label', lambda r: r.__setitem__('continued_sources', None)),
+                    ('the request build as a label', lambda r: r.__setitem__('continued_sources', sources('original'))),
+                    ('a boolean for a number', lambda r: r.__setitem__('index', True)),
+                    ('a workspace peak that is not a count',
+                     lambda r: r['result'].__setitem__('accounted_workspace_peak_bytes', -1)),
+                    ('a workspace peak where this build reports none',
+                     lambda r: r['result'].__setitem__('accounted_workspace_peak_bytes', 5))):
+                with self.subTest(orphan=label):
+                    restore(before)
+                    forged = json.loads(orphan)
+                    change(forged)
+                    body = job._encoded(forged)
+                    (self.directory / 'output-0001.json').write_bytes(body)
+                    answer = resume('third', max_new_outputs=1)
+                    self.assertEqual((answer['state'], answer['error']['code'], answer['completed_outputs']),
+                                     ('failed', 'INVALID_STATE', 1))
+                    self.assertEqual((self.directory / 'output-0001.json').read_bytes(), body)
 
     def test_failed_or_oversized_output_never_commits_partial_record(self):
         def fail(elapsed):

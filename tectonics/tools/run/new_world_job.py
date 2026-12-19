@@ -4,6 +4,11 @@ SPDX-License-Identifier: AGPL-3.0-only
 The original .atlas and prepared material-map inputs are immutable. Resume
 reconstructs the closed-form owner from saved inputs; it never rerandomises or
 resamples the project, and does not claim generic joined-workflow restart.
+A job saved by another build continues under the build now loaded: its request,
+prepared input and committed outputs keep the bindings they were written with,
+and work written by a build other than the request's carries that build's sources
+(``prepared_sources`` in the prefix, ``continued_sources`` on an output). Those are
+labels, checked for shape only. A change to the loaded code during a call refuses.
 Cancellation is cooperative, without a hard latency guarantee. Trusted local
 paths only; callers retain ownership of the single attached worker process.
 """
@@ -32,7 +37,8 @@ from types import CodeType, FunctionType
 import tectonics.tools.run.tectonics_job as jobs
 import tectonics.tools.run.new_world as paths
 import tectonics.tools.run.new_world_project as projects
-from tectonics.tools.run.new_world_contract import ContractError, canonical_bytes, parse_json
+from tectonics.tools.run.new_world_contract import (ContractError, canonical_bytes, parse_json,
+                                                    validate_evolution_binding, validate_hex_map)
 
 SCHEMA = 'atlas.new-world-evolution-job.v1'
 REQUEST_SCHEMA = 'atlas.new-world-evolution-job-request.v1'
@@ -44,6 +50,9 @@ MAX_RESULTS = 64 << 20
 MAX_OUTPUTS = 256
 MAX_SECONDS = 300.
 MAX_ATTEMPTS = 1000
+MAX_SOURCES = 16 << 10      # a saved sources record, so a status or prefix that carries one always fits
+_OUTPUT_KEYS = frozenset(('schema', 'request_sha256', 'initial_sha256', 'index', 'elapsed_s', 'result'))
+_PEAK = 'accounted_workspace_peak_bytes'    # a resource diagnostic the producer leaves out of output_id
 STAGED = ('input.atlas', 'request.json', 'status.json')     # a submitted job never becomes visible without them
 ACTIVE = {'preparing', 'running'}
 STATES = ACTIVE | {'completed', 'partial', 'cancelled', 'failed', 'interrupted'}
@@ -183,13 +192,105 @@ def _read(path, maximum):
     return body
 
 
-def _json(path, maximum=65536):
-    body = _read(path, maximum)
+def _decoded(body, maximum):
     value = json.loads(body.decode('utf-8'), object_pairs_hook=jobs.reader._pairs,
                        parse_constant=jobs.reader._constant)
     if _encoded(value, maximum) != body:
         _fail('INVALID_STATE')
-    return value, body
+    return value
+
+
+def _json(path, maximum=65536):
+    body = _read(path, maximum)
+    return _decoded(body, maximum), body
+
+
+def validate_saved_sources(sources, *, strict_evolution=False):
+    """A saved sources record (a request's, or the label of the build that wrote later work): its shape and size.
+
+    The record names code; it is compared with nothing here and gates nothing. ``strict_evolution`` asks for the
+    native evolution shape, as the bundle does; the job takes any non-empty evolution record.
+    """
+    if type(sources) is not dict or set(sources) != {'adapters', 'evolution'}:
+        _fail('INVALID_STATE')
+    try:
+        _encoded(sources, MAX_SOURCES)
+        validate_hex_map(sources['adapters'], 'Saved adapter bindings')
+        validate_evolution_binding(sources['evolution'], strict=strict_evolution)
+    except (ContractError, jobs.JobError):
+        _fail('INVALID_STATE')
+    return sources
+
+
+def _latest_writer(request, prefix, last_output):
+    """The sources of the build that wrote the latest committed work: the last output, else the preparation."""
+    if last_output is not None:
+        return last_output.get('continued_sources', request['sources'])
+    return prefix.get('prepared_sources', request['sources'])
+
+
+def _label(state, request, writer):
+    """``continued_sources`` in a status names the latest writer, and only while it is not the request's build.
+    It is not a history: each output's own record says which build wrote it."""
+    if writer == request['sources']:
+        state.pop('continued_sources', None)
+    else:
+        state['continued_sources'] = writer
+
+
+def _committed_writer(directory, request):
+    """The latest writer by the committed prefix and at most its last output, for a status whose worker stopped
+    before recording it. Shape checks only; resume and read verify the whole prefix."""
+    if not (directory / 'prefix.json').exists():
+        return request['sources']
+    prefix = _control_json(directory / 'prefix.json')
+    outputs = prefix.get('outputs') if type(prefix) is dict else None
+    if type(outputs) is not list or len(outputs) > MAX_OUTPUTS:
+        _fail('INVALID_STATE')
+    last = None
+    if outputs:
+        try:
+            last, _ = _json(directory / f'output-{len(outputs) - 1:04d}.json', MAX_RECORD)
+        except jobs.JobError:
+            raise
+        except ValueError:
+            _fail('INVALID_STATE')
+        if type(last) is not dict:
+            _fail('INVALID_STATE')
+    return validate_saved_sources(_latest_writer(request, prefix, last))
+
+
+def _orphan(path, record, encoded, request):
+    """An output file an earlier attempt published and did not commit: its bytes and the sources of its writer.
+
+    It is adopted only when it is this output in everything but the writer's label and the workspace diagnostic,
+    which two builds may differ in. It is never overwritten.
+    """
+    body = _read(path, MAX_RECORD)
+    if body == encoded:
+        return body, record.get('continued_sources', request['sources'])
+    try:
+        existing = _decoded(body, MAX_RECORD)
+    except jobs.JobError:
+        raise
+    except ValueError:
+        _fail('INVALID_STATE')
+    if (type(existing) is not dict or set(existing) - {'continued_sources'} != _OUTPUT_KEYS
+            or type(existing['result']) is not dict):
+        _fail('INVALID_STATE')
+    if 'continued_sources' in existing and validate_saved_sources(existing['continued_sources']) == request['sources']:
+        _fail('INVALID_STATE')
+
+    def core(value):
+        result = dict(value['result'])
+        peak = result.pop(_PEAK, 0)
+        if type(peak) is not int or peak < 0:
+            _fail('INVALID_STATE')
+        # canonical bytes, so that True and 1 differ
+        return _encoded(dict(value, continued_sources=None, result=result)), _PEAK in value['result']
+    if core(existing) != core(record):
+        _fail('INVALID_STATE')
+    return body, existing.get('continued_sources', request['sources'])
 
 
 def _publish(path, body):
@@ -232,12 +333,16 @@ def _schedule(values):
     return list(values)
 
 
-def _prefix_fits(job_id, schedule):
-    """Refuse a schedule whose complete prefix, every entry at its largest size, could outgrow its control file."""
+def _prefix_fits(job_id, schedule, prepared_sources=None):
+    """Refuse a schedule whose complete prefix, every entry at its largest size, could outgrow its control file.
+    ``prepared_sources`` is the label a preparation by another build than the request's adds."""
     digest = '0' * 64
-    _encoded(dict(schema=PREFIX_SCHEMA, job_id=job_id, request_sha256=digest, initial_sha256=digest,
+    prefix = dict(schema=PREFIX_SCHEMA, job_id=job_id, request_sha256=digest, initial_sha256=digest,
         outputs=[dict(index=index, elapsed_s=elapsed, file=f'output-{index:04d}.json', sha256=digest,
-                      size_bytes=MAX_RECORD, output_id=digest) for index, elapsed in enumerate(schedule)]), 65535)
+                      size_bytes=MAX_RECORD, output_id=digest) for index, elapsed in enumerate(schedule)])
+    if prepared_sources is not None:
+        prefix['prepared_sources'] = prepared_sources
+    _encoded(prefix, 65535)
 
 
 def _path_budget(directory):
@@ -261,7 +366,17 @@ def _max_new(value):
     return value
 
 
-def _request(directory):
+def _prepared_by(initial, prefix, request):
+    """The saved initial state names, as its binding, the evolution code of the build the records say prepared
+    it: the prefix's ``prepared_sources``, else the request's. A relation between saved records only; the build
+    now loaded plays no part."""
+    if (type(initial) is not dict
+            or initial.get('source_binding') != prefix.get('prepared_sources', request['sources'])['evolution']):
+        _fail('INVALID_STATE')
+
+
+def _request(directory, *, strict=False):
+    """``strict`` (here and in _state and _prefix): every saved sources record has the native evolution shape."""
     value, body = _json(directory / 'request.json')
     if (type(value) is not dict or set(value) != {'schema', 'producer_id', 'job_id', 'input',
             'options', 'schedule_s', 'max_wall_seconds', 'sources'}
@@ -269,6 +384,7 @@ def _request(directory):
             or value['job_id'] != directory.name or type(value['options']) is not dict
             or type(value['sources']) is not dict):
         _fail('INVALID_STATE')
+    validate_saved_sources(value['sources'], strict_evolution=strict)
     _schedule(value['schedule_s'])
     source = value['input']
     if (type(source) is not dict or set(source) != {'sha256', 'size_bytes'}
@@ -281,25 +397,34 @@ def _request(directory):
     return value, _sha(body)
 
 
-def _state(directory):
+def _state(directory, *, strict=False):
     state = _control_json(directory / 'status.json')
     if (type(state) is not dict or state.get('schema') != SCHEMA
             or state.get('job_id') != directory.name or state.get('state') not in STATES
             or type(state.get('attempt')) is not int or not 1 <= state['attempt'] <= MAX_ATTEMPTS):
         _fail('INVALID_STATE')
+    if 'continued_sources' in state:        # nothing has been written for a job that has not begun preparation
+        if state.get('phase') == jobs.SUBMITTED:
+            _fail('INVALID_STATE')
+        validate_saved_sources(state['continued_sources'], strict_evolution=strict)
     return state
 
 
-def _prefix(directory, request, request_sha, *, on_output=None):
-    """The verified prefix record and its total output bytes. ``on_output(index, count, entry, output)`` is given
+def _prefix(directory, request, request_sha, *, on_output=None, strict=False):
+    """The verified prefix record, its total output bytes and the sources of the build that wrote the latest
+    committed work. ``on_output(index, count, entry, output)`` is given
     each output once, in order, after its envelope and the running total have passed, so a caller that needs the
     decoded records does not read them again; only what the caller keeps outlives the next record."""
     prefix = _control_json(directory / 'prefix.json')
-    if (type(prefix) is not dict or set(prefix) != {'schema', 'job_id', 'request_sha256',
+    if (type(prefix) is not dict or set(prefix) - {'prepared_sources'} != {'schema', 'job_id', 'request_sha256',
             'initial_sha256', 'outputs'} or prefix['schema'] != PREFIX_SCHEMA
             or prefix['job_id'] != directory.name or prefix['request_sha256'] != request_sha
             or not _hex(prefix['initial_sha256']) or type(prefix['outputs']) is not list
             or len(prefix['outputs']) > len(request['schedule_s'])):
+        _fail('INVALID_STATE')
+    # A label is written only by a build other than the request's, so one equal to the request's is not ours.
+    if ('prepared_sources' in prefix and validate_saved_sources(
+            prefix['prepared_sources'], strict_evolution=strict) == request['sources']):
         _fail('INVALID_STATE')
     outputs, total = prefix['outputs'], 0
     for index, entry in enumerate(outputs):
@@ -313,19 +438,20 @@ def _prefix(directory, request, request_sha, *, on_output=None):
         output = body = None                      # release the previous record before decoding the next
         output, body = _json(directory / entry['file'], MAX_RECORD)
         if (len(body) != entry['size_bytes'] or _sha(body) != entry['sha256']
-                or type(output) is not dict or set(output) != {'schema', 'request_sha256',
-                    'initial_sha256', 'index', 'elapsed_s', 'result'}
+                or type(output) is not dict or set(output) - {'continued_sources'} != _OUTPUT_KEYS
                 or output['schema'] != OUTPUT_SCHEMA or output['request_sha256'] != request_sha
                 or output['initial_sha256'] != prefix['initial_sha256'] or output['index'] != index
                 or output['elapsed_s'] != entry['elapsed_s'] or type(output['result']) is not dict
-                or output['result'].get('output_id') != entry['output_id']):
+                or output['result'].get('output_id') != entry['output_id']
+                or ('continued_sources' in output and validate_saved_sources(
+                    output['continued_sources'], strict_evolution=strict) == request['sources'])):
             _fail('INVALID_STATE')
         total += len(body)
         if total > MAX_RESULTS:
             _fail('OUTPUT_LIMIT')
         if on_output is not None:
             on_output(index, len(outputs), entry, output)
-    return prefix, total
+    return prefix, total, _latest_writer(request, prefix, output if outputs else None)
 
 
 class _Cancel:
@@ -361,6 +487,8 @@ def _public(directory, state, busy=False, *, allow_waiting=True, request=None):
                and (busy or jobs._busy(directory.parent, 'active.lock')))
     if result['state'] in ACTIVE and not busy and not waiting:
         result['state'] = 'interrupted'
+        # Its worker stopped without recording: the committed files, not this status, say who wrote last.
+        _label(result, request, _committed_writer(directory, request))
     result.update(worker_active=busy,
         resume_semantics='saved initial material-map owner; not generic joined-workflow restart',
         cancellation='Cooperative native checkpoints; preparation and verification may finish first.')
@@ -381,7 +509,9 @@ def _new_state(job_id, attempt, total):
                 computed_outputs=0, restored_outputs=0, timings=timings, error=None)
 
 
-def _execute(directory, request, request_sha, backend, *, fresh, max_new_outputs=None):
+def _execute(directory, request, request_sha, backend, *, fresh, sources, max_new_outputs=None):
+    """``sources`` is the build now loaded, as the caller has just read it. It need not be the request's; every
+    check during the attempt is that it has not changed."""
     previous = None if fresh else _state(directory)
     # A job whose worker stopped before preparation began (phase SUBMITTED, no initial/prefix) sampled nothing, so
     # resume starts its first preparation from the frozen input; that is not a resample. Any other resume restores.
@@ -393,6 +523,8 @@ def _execute(directory, request, request_sha, backend, *, fresh, max_new_outputs
     state = _new_state(directory.name, attempt, len(request['schedule_s']))
     if first:
         state['phase'] = jobs.SUBMITTED
+    elif 'continued_sources' in previous:       # kept until this attempt has read the committed files
+        state['continued_sources'] = previous['continued_sources']
     timings = state['timings']
     if not fresh:           # a fresh job's claim has already recorded exactly this record
         _control(directory / 'status.json', state)
@@ -412,10 +544,12 @@ def _execute(directory, request, request_sha, backend, *, fresh, max_new_outputs
             body = _read(directory / 'input.atlas', projects.MAX_PROJECT)
             if len(body) != request['input']['size_bytes'] or _sha(body) != request['input']['sha256']:
                 _fail('INPUT_CHANGED')
-            if _sources(backend) != request['sources']:
+            if _sources(backend) != sources:
                 _fail('SOURCE_MISMATCH')
         if first:
             with timing('prepare_s'):
+                if sources != request['sources']:     # refused here, the job is still one that never began
+                    _prefix_fits(directory.name, request['schedule_s'], sources)
                 saved = _load_project(directory / 'input.atlas')
                 cancel.check()
                 # Persist the conservative no-resampling boundary before calling the producer. Until this write
@@ -428,7 +562,7 @@ def _execute(directory, request, request_sha, backend, *, fresh, max_new_outputs
                 initial = backend.prepare(saved, request['options'], cancel=cancel)
                 initial_body = _encoded(initial)
             cancel.check()
-            if _sources(backend) != request['sources']:
+            if _sources(backend) != sources:
                 _fail('SOURCE_MISMATCH')
             if (type(initial) is not dict or not _hex(initial.get('initial_id'))
                     or type(initial.get('max_elapsed_s')) not in (int, float)
@@ -437,19 +571,23 @@ def _execute(directory, request, request_sha, backend, *, fresh, max_new_outputs
                 _fail('INVALID_REQUEST')
             prefix = dict(schema=PREFIX_SCHEMA, job_id=directory.name, request_sha256=request_sha,
                           initial_sha256=_sha(initial_body), outputs=[])
+            if sources != request['sources']:
+                prefix['prepared_sources'] = sources
             with timing('store_s'):
                 _publish(directory / 'initial.json', initial_body)
                 _control(directory / 'prefix.json', prefix)
-            total = 0
+            total, writer = 0, sources
         else:
             with timing('restore_s'):
                 if not (directory / 'initial.json').exists() or not (directory / 'prefix.json').exists():
                     _fail('INITIAL_INCOMPLETE')
                 initial, initial_body = _json(directory / 'initial.json', MAX_RECORD)
-                prefix, total = _prefix(directory, request, request_sha)
+                prefix, total, writer = _prefix(directory, request, request_sha)
+                _prepared_by(initial, prefix, request)
                 if (_sha(initial_body) != prefix['initial_sha256']
                         or request['schedule_s'][-1] > initial['max_elapsed_s']):
                     _fail('INVALID_STATE')
+        _label(state, request, writer)
         state['restored_outputs'] = len(prefix['outputs'])
         state['completed_outputs'] = len(prefix['outputs'])
         # A complete cache hit verifies source/native inputs without rebuilding
@@ -478,34 +616,42 @@ def _execute(directory, request, request_sha, backend, *, fresh, max_new_outputs
                 cancel.check()
                 if type(result) is not dict or not _hex(result.get('output_id')):
                     _fail('INVALID_STATE')
-                if _sources(backend) != request['sources']:
+                if _sources(backend) != sources:
                     _fail('SOURCE_MISMATCH')
                 record = dict(schema=OUTPUT_SCHEMA, request_sha256=request_sha,
                     initial_sha256=prefix['initial_sha256'], index=index,
                     elapsed_s=request['schedule_s'][index], result=result)
+                if sources != request['sources']:
+                    record['continued_sources'] = sources
                 with timing('store_s'):
-                    encoded = _encoded(record)
-                    if total + len(encoded) > MAX_RESULTS:
-                        _fail('OUTPUT_LIMIT')
+                    published, writer = _encoded(record), sources
                     filename = f'output-{index:04d}.json'
                     try:
-                        _publish(directory / filename, encoded)
+                        if total + len(published) > MAX_RESULTS:
+                            # Nothing new is published past the budget; a smaller file left by an earlier attempt
+                            # may still be this output.
+                            if not (directory / filename).exists():
+                                _fail('OUTPUT_LIMIT')
+                            raise FileExistsError(filename)
+                        _publish(directory / filename, published)
                     except FileExistsError:
-                        # A crash after output publication but before prefix commit
-                        # may leave these exact bytes. Never overwrite or guess.
-                        if _read(directory / filename, MAX_RECORD) != encoded:
-                            _fail('INVALID_STATE')
+                        # A crash after output publication but before prefix commit leaves the file. Never
+                        # overwrite or guess: it is adopted as it is, with its own writer, or the job is refused.
+                        published, writer = _orphan(directory / filename, record, published, request)
+                        if total + len(published) > MAX_RESULTS:
+                            _fail('OUTPUT_LIMIT')
                     prefix['outputs'].append(dict(index=index, elapsed_s=record['elapsed_s'],
-                        file=filename, sha256=_sha(encoded), size_bytes=len(encoded),
+                        file=filename, sha256=_sha(published), size_bytes=len(published),
                         output_id=result['output_id']))
                     _control(directory / 'prefix.json', prefix)
-                    total += len(encoded)
+                    total += len(published)
+                _label(state, request, writer)
                 state['computed_outputs'] += 1
                 state['completed_outputs'] += 1
                 _control(directory / 'status.json', state)
                 if max_new_outputs is not None and state['computed_outputs'] >= max_new_outputs:
                     break
-            if _sources(backend) != request['sources']:
+            if _sources(backend) != sources:
                 _fail('SOURCE_MISMATCH')
         state['state'] = 'completed' if len(prefix['outputs']) == len(request['schedule_s']) else 'partial'
     except CancelledError:
@@ -539,6 +685,7 @@ def submit(root, job_id, source, *, options, schedule_s, max_wall_seconds=MAX_SE
         input=dict(sha256=_sha(input_bytes), size_bytes=len(input_bytes)), options=options,
         schedule_s=schedule_s, max_wall_seconds=max_wall_seconds, sources=_sources(backend))
     request_body = _encoded(request, 65536)
+    validate_saved_sources(request['sources'])
     _prefix_fits(job_id, schedule_s)
     state = _new_state(job_id, 1, len(schedule_s))
     staged = dict(state, phase=jobs.SUBMITTED)      # retained until preparation is durably marked as started
@@ -560,7 +707,7 @@ def submit(root, job_id, source, *, options, schedule_s, max_wall_seconds=MAX_SE
         jobs._stage(directory, tuple(zip(STAGED, (input_bytes, request_body, jobs._encode(staged)), strict=True)), unchanged)
         with jobs._claim(directory, _control, staged, dict(staged, state='interrupted')):
             return _execute(directory, request, _sha(request_body), backend, fresh=True,
-                            max_new_outputs=max_new_outputs)
+                            sources=request['sources'], max_new_outputs=max_new_outputs)
 
 
 def resume(root, job_id, *, max_new_outputs=None):
@@ -569,10 +716,8 @@ def resume(root, job_id, *, max_new_outputs=None):
     with jobs._lock(root / 'active.lock'), jobs._lock(directory / 'worker.lock'):
         request, request_sha = _request(directory)
         backend = _backend()
-        if _sources(backend) != request['sources']:
-            _fail('SOURCE_MISMATCH')
         return _execute(directory, request, request_sha, backend, fresh=False,
-                        max_new_outputs=max_new_outputs)
+                        sources=_sources(backend), max_new_outputs=max_new_outputs)
 
 
 def status(root, job_id):
@@ -604,12 +749,17 @@ def cancel(root, job_id):
 
 def read_output(root, job_id, index=-1):
     """Verify saved closure even on a cache hit; never call prepare/evaluate."""
+    return _saved_output(root, job_id, index)[0]
+
+
+def _saved_output(root, job_id, index):
+    """The saved result and, when the job's latest work was written by another build than its request's, that
+    build's sources (the job's latest writer, not necessarily this output's)."""
     _, directory = jobs._paths(root, job_id)
     with jobs._lock(directory / 'worker.lock'):
         request, request_sha = _request(directory)
         backend = _backend()
-        if _sources(backend) != request['sources']:
-            _fail('SOURCE_MISMATCH')
+        _sources(backend)       # the loaded code is unchanged; it need not be the build that saved the job
         body = _read(directory / 'input.atlas', projects.MAX_PROJECT)
         if _sha(body) != request['input']['sha256'] or len(body) != request['input']['size_bytes']:
             _fail('INPUT_CHANGED')
@@ -619,13 +769,14 @@ def read_output(root, job_id, index=-1):
         def capture(position, count, _entry, output):
             if type(index) is int and -count <= index < count and position == index % count:
                 selected.append(output['result'])
-        prefix, _ = _prefix(directory, request, request_sha, on_output=capture)
+        prefix, _, writer = _prefix(directory, request, request_sha, on_output=capture)
         if _sha(body) != prefix['initial_sha256']:
             _fail('INVALID_STATE')
+        _prepared_by(initial, prefix, request)
         backend.check_initial(initial)
         if type(index) is not int or not prefix['outputs'] or not -len(prefix['outputs']) <= index < len(prefix['outputs']):
             _fail('INVALID_REQUEST')
-        return selected[0]
+        return selected[0], None if writer == request['sources'] else writer
 
 
 def response(argv, stdin):
@@ -655,8 +806,10 @@ def response(argv, stdin):
         elif action == 'resume':
             answer = resume(root, job_id, max_new_outputs=max_new)
         elif action == 'result':
-            answer = dict(schema=SCHEMA, status='ok',
-                          result=read_output(root, job_id, int(values.get('--index', '-1'))))
+            result, writer = _saved_output(root, job_id, int(values.get('--index', '-1')))
+            answer = dict(schema=SCHEMA, status='ok', result=result)
+            if writer is not None:
+                answer['continued_sources'] = writer
         else:
             answer = globals()[action](root, job_id)
         return answer, 0 if answer.get('job', {}).get('state') != 'failed' else 2

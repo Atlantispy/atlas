@@ -3,6 +3,55 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev423 - 2026-12-19
+
+### New-world work saved by an earlier version continues on this one
+
+- Changed behaviour. A new-world job, bundle, saved world or plan made
+  by an earlier version was readable but could not be continued:
+  `resume` and `read_output` answered `SOURCE_MISMATCH`. From this
+  version the loaded build continues it. `resume` starts at the first
+  output not yet committed; the request, the initial state and every
+  committed output stay byte-for-byte as saved. Nothing is rebound and
+  no earlier code is run.
+- What is recorded. An output written by a build other than the one
+  the request names carries that build as `continued_sources`. When
+  another build does the first preparation, `prefix.json` names it as
+  `prepared_sources` and the initial state carries its binding. Status,
+  result and bundle answers carry `continued_sources` when the job's
+  latest writer is not the request's build; a bundle with jobs reports
+  the reading build once as `current_sources`.
+  `continuation_compatible` is now always `true` and
+  `continuation_refusal` always null; both fields stay for existing
+  readers. A source record is limited to 16 KiB.
+- What still refuses. Code that changes on disk during a call
+  (`SOURCE_MISMATCH`), a changed input, a damaged or altered record, an
+  unsupported schema, and a plan whose request the loaded contract
+  resolves differently (`INVALID_PLAN`; a plan edited in place now
+  answers this instead of `SOURCE_MISMATCH`). A job not yet prepared
+  whose schedule is close to the prefix limit can answer `OUTPUT_LIMIT`
+  when another build prepares it, because of the extra record.
+- Recovery. An output that one build published and did not commit is
+  adopted by the next when its content matches, and is credited to the
+  build that wrote the bytes; it is never overwritten. For a status
+  left by a stopped worker, only the latest writer is read from the
+  committed files at once; its counters are the worker's last and may
+  lag until the job is resumed. The initial state must carry the
+  binding of the build the records say prepared it, on resume, on
+  reading and in a bundle.
+- Limits. Outputs added by this version are this version's results; no
+  equality of figures with the version that started the job is claimed.
+  Generating motion from a structure saved by an earlier version, and
+  saving again a world whose structure and motion an earlier version
+  made, still answer `SOURCE_MISMATCH`.
+  The change covers the new-world route only. A W12 run, a managed W12
+  job and an I02 project saved by an earlier version still refuse.
+- `validate_hex_map`, `validate_evolution_binding` and
+  `validate_saved_sources` replace the separate binding checks in the
+  five new-world tools; `docs/SHARED_ENGINEERING.md` lists them.
+- No package source or shared package changes, and no new tests:
+  existing tests were changed in place.
+
 ## 0.1.0.dev422 - 2026-12-19
 
 ### W12 reader and viewer accept the runs the runner makes

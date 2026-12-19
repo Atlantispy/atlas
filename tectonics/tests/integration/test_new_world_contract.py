@@ -4,7 +4,6 @@ SPDX-License-Identifier: AGPL-3.0-only
 """
 from copy import deepcopy
 import hashlib
-import json
 import math
 from pathlib import Path
 import sys
@@ -173,7 +172,7 @@ class NewWorldContractTests(unittest.TestCase):
         count = dict(mode='auto', minimum=7, maximum=7)
         self.assertEqual(contract._sample(request['seed'], 'plate_count', count, True), 7)
 
-    def test_plan_tampering_and_source_changes_refuse(self):
+    def test_plan_tampering_and_live_drift_refuse_and_a_plan_saved_by_another_build_is_kept(self):
         plan = contract.resolve_request(self.request())
         for key, value in [('plan_id', '0' * 64), ('status', 'GENERATED'),
                            ('resolved_settings', {}), ('scientific_id', '0' * 64),
@@ -182,11 +181,25 @@ class NewWorldContractTests(unittest.TestCase):
             changed = deepcopy(plan)
             changed[key] = value
             self.assertRefuses(contract.validate_plan, changed)
+        def code(record):
+            with self.assertRaises(contract.ContractError) as caught:
+                contract.validate_plan(record)
+            return caught.exception.code
+
+        def sealed(**binding):
+            # A plan as another build of the contract saved it: its own binding under its own identity.
+            record = deepcopy(plan)
+            record['binding'].update(binding)
+            record.pop('plan_id')
+            return dict(record, plan_id=contract._hash(record))
         changed = deepcopy(plan)
-        changed['binding']['contract_sha256'] = '0' * 64
-        with self.assertRaises(contract.ContractError) as caught:
-            contract.validate_plan(changed)
-        self.assertEqual(caught.exception.code, 'SOURCE_MISMATCH')
+        changed['binding']['contract_sha256'] = '0' * 64        # edited in place: the identity no longer matches
+        self.assertEqual(code(changed), 'INVALID_PLAN')
+        old = sealed(contract_sha256='0' * 64, python_version='3.11.0')
+        self.assertEqual(contract.validate_plan(old), old)      # binding and plan identity kept as saved
+        self.assertEqual(code(sealed(float_format='decimal64')), 'UNSUPPORTED_RUNTIME')
+        self.assertEqual(code(sealed(python_version=' ')), 'INVALID_CONTRACT')
+        self.assertEqual(code(sealed(contract_sha256='0' * 63)), 'INVALID_CONTRACT')
         with patch.object(contract, '_LOADED_SOURCE_DIGEST', '0' * 64):
             self.assertRefuses(contract.resolve_request, self.request())
 

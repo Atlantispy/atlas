@@ -160,9 +160,9 @@ stay authoritative: never repin a checkpoint or edit a binding to get past one.
 
 | Task | What it needs |
 | --- | --- |
-| Inspect or save again a saved new-world bundle (`new_world_bundle.py inspect`/`result`/`save`) | A working environment for the route. Integrity-verified results from a different execution identity stay readable, save unchanged and are reported with `continuation_compatible: false` (`SOURCE_MISMATCH`). Native world decoding must still succeed. |
+| Inspect, save again or continue saved new-world work (`new_world_bundle.py inspect`/`result`/`save`/`load`, `new_world_job.py resume`) | A working environment for the route. Integrity-verified work from a different execution identity stays readable, saves unchanged and is continued by the build now loaded, which is recorded against each output it writes (`continued_sources`). Native world decoding must still succeed, and code changing during a call still refuses. |
 | View a W12 native result (`read_tectonics.py`) | The run's recorded environment: it authenticates the recorded source and runtime before showing anything. |
-| Resume or continue native work (`run_tectonics.py --resume`, `new_world_job.py resume`, the W12 job worker) | The exact recorded sources and native execution identity. A version-matched new environment can still be refused. |
+| Resume or continue native work (`run_tectonics.py --resume`, the W12 job worker) | The exact recorded sources and native execution identity. A version-matched new environment can still be refused. |
 
 ## Platforms
 

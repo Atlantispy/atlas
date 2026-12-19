@@ -74,8 +74,34 @@ class NewWorldBundleTests(unittest.TestCase):
 
     def check_initial(self, initial):
         body = {k: v for k, v in initial.items() if k != 'initial_id'}
-        self.assertEqual(initial['initial_id'], digest(body))
-        self.assertEqual(initial['source_binding'], self.sources['evolution'])
+        if initial['initial_id'] != digest(body):       # as the evolution adapter refuses an altered definition
+            raise bundle.ContractError('EVOLUTION_REFUSED', 'Stored initial state identity does not match.')
+        # the build that prepared it, which need not be the one reading
+        self.assertEqual(set(initial['source_binding']), {'adapters', 'native_execution_id'})
+
+    def continue_job(self, jobs_root):
+        """Resume with a stand-in owner (no physics): a saved job is continued by the build now loaded."""
+        fixture = self
+
+        class Owner:
+            def __init__(self, initial, *, cancel=None):
+                self.initial = initial
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                pass
+
+            def evaluate(self, elapsed_s):
+                native = self.initial['native_input']
+                result = dict(schema=fixture.backend.OUTPUT_SCHEMA, method=fixture.backend.METHOD,
+                    initial_id=self.initial['initial_id'], project_id=self.initial['project_id'],
+                    elapsed_s=elapsed_s, time_s=native['epoch_time_s'] + elapsed_s, values=[0],
+                    **{k: native[k] for k in ('frame_id', 'epoch_id', 'datum_id')})
+                return dict(result, output_id=digest(result))
+        with mock.patch.object(self.backend, 'PreparedEvolution', Owner):
+            return job.resume(jobs_root, self.ident)['job']
 
     def make_job(self, ident, *, count, state, error=None):
         directory = self.jobs_root / ident
@@ -319,7 +345,7 @@ class NewWorldBundleTests(unittest.TestCase):
         self.assertEqual((self.directory / 'status.json').read_bytes(), before)
         self.assertEqual(list(self.directory.glob('cancel-*.json')), [])
 
-    def test_wrong_world_refuses_and_a_job_from_other_sources_saves_unchanged(self):
+    def test_wrong_world_refuses_and_a_job_from_other_sources_saves_unchanged_and_continuable(self):
         self.save()
         original = self.archive.read_bytes()
         refused_path = self.root / 'refused.atlas'
@@ -329,19 +355,27 @@ class NewWorldBundleTests(unittest.TestCase):
         frozen.write_bytes(self.world_bytes)
         self.assertFalse(refused_path.exists())
         self.assertEqual(self.archive.read_bytes(), original)
-        # A friend on another version passes the world on: same job bytes, still not continuable there.
+        # A friend on another version passes the world on: same job bytes, and it can be continued there.
         self.sources['adapters']['synthetic'] = 'f' * 64
         self.backend.check_initial.reset_mock()
         passed_on = self.root / 'passed-on.atlas'
-        saved_job = self.save(passed_on)['jobs'][0]
-        self.assertEqual((saved_job['continuation_compatible'], saved_job['continuation_refusal']), (False, 'SOURCE_MISMATCH'))
-        self.backend.check_initial.assert_not_called()
+        answer = self.save(passed_on)
+        saved_job = answer['jobs'][0]
+        self.assertEqual((saved_job['continuation_compatible'], saved_job['continuation_refusal']), (True, None))
+        self.assertNotIn('continued_sources', saved_job)        # nothing has been written by this build
+        self.assertEqual(answer['current_sources'], self.sources)
+        self.backend.check_initial.assert_called_once()
         with zipfile.ZipFile(passed_on) as resaved, zipfile.ZipFile(self.archive) as first:
             self.assertEqual(resaved.namelist(), first.namelist())
             self.assertEqual([resaved.read(n) for n in resaved.namelist()], [first.read(n) for n in first.namelist()])
-        self.assert_refused('SOURCE_MISMATCH', job.resume, self.jobs_root, self.ident)
+        request = (self.directory / 'request.json').read_bytes()
+        continued = self.continue_job(self.jobs_root)
+        self.assertEqual((continued['state'], continued['continued_sources']), ('completed', self.sources))
+        self.assertEqual((self.directory / 'request.json').read_bytes(), request)
+        # Saved again, the bundle reports the build that wrote its latest output.
+        self.assertEqual(self.save(self.root / 'continued.atlas')['jobs'][0]['continued_sources'], self.sources)
 
-    def test_historical_jobs_are_viewable_and_loadable_but_native_resume_still_refuses(self):
+    def test_historical_jobs_are_viewable_loadable_and_continuable_without_repinning(self):
         self.save()
         original = self.archive.read_bytes()
         self.sources['evolution']['native_execution_id'] = 'f' * 64
@@ -351,8 +385,9 @@ class NewWorldBundleTests(unittest.TestCase):
         loaded = bundle.load_bundle(self.archive, destination)
         self.assertEqual(inspected, loaded)
         saved_job = loaded['jobs'][0]
-        self.assertFalse(saved_job['continuation_compatible'])
-        self.assertEqual(saved_job['continuation_refusal'], 'SOURCE_MISMATCH')
+        self.assertEqual((saved_job['continuation_compatible'], saved_job['continuation_refusal']), (True, None))
+        self.assertNotIn('continued_sources', saved_job)
+        self.assertEqual(loaded['current_sources'], self.sources)       # the reading build, once for the bundle
         self.assertEqual((destination / 'world.atlas').read_bytes(), self.world_bytes)
         result = bundle.read_bundle_output(self.archive, self.ident)
         self.assertEqual(result['result'], json.loads((self.directory/'output-0000.json').read_bytes())['result'])
@@ -361,11 +396,22 @@ class NewWorldBundleTests(unittest.TestCase):
         self.assertEqual((answer['data'], code), (result, 0))
         for name in bundle.FIXED:
             self.assertEqual((destination/'jobs'/self.ident/name).read_bytes(), (self.directory/name).read_bytes())
-        self.assert_refused('SOURCE_MISMATCH', job.resume, destination/'jobs', self.ident)
-        self.backend.check_initial.assert_not_called()
+        self.backend.check_initial.assert_called()
         self.backend.prepare.assert_not_called()
         self.backend.PreparedEvolution.assert_not_called()
+        continued = self.continue_job(destination/'jobs')
+        self.assertEqual((continued['state'], continued['continued_sources']), ('completed', self.sources))
+        for name in ('request.json', 'initial.json', 'output-0000.json'):
+            self.assertEqual((destination/'jobs'/self.ident/name).read_bytes(), (self.directory/name).read_bytes())
+        self.assertEqual(json.loads((destination/'jobs'/self.ident/'output-0001.json').read_bytes())['continued_sources'],
+                         self.sources)
+        self.backend.prepare.assert_not_called()
         self.assertEqual(self.archive.read_bytes(), original)
+        # A job that an earlier release refused for its sources keeps that recorded error and still loads.
+        self.make_job('d' * 32, count=1, state='failed',
+                      error={'code': 'SOURCE_MISMATCH', 'message': job.MESSAGES['SOURCE_MISMATCH']})
+        self.assertEqual(self.save(self.root / 'refused-before.atlas', job_ids=['d' * 32])['jobs'][0]['error']['code'],
+                         'SOURCE_MISMATCH')
 
     def test_historical_inspection_keeps_initial_and_output_integrity_checks(self):
         self.save()
@@ -386,6 +432,21 @@ class NewWorldBundleTests(unittest.TestCase):
             entries[prefix_name] = job._encoded(prefix) + b'\n'
         forged = self.rewrite('historical-forgery.atlas', initial_change, recalculate=True)
         self.assert_refused('INVALID_BUNDLE', bundle.inspect_bundle, forged)
+        status_name = f'jobs/{self.ident}/status.json'
+        for label, name, change in (
+                ('an empty status label', status_name, lambda r: r.__setitem__('continued_sources', None)),
+                ('a status label that is not a native record', status_name,
+                 lambda r: r.__setitem__('continued_sources', dict(self.sources, evolution={'test': 'other'}))),
+                ('a preparation label the initial state does not carry', prefix_name,
+                 lambda r: r.__setitem__('prepared_sources', dict(self.sources, evolution=dict(
+                     self.sources['evolution'], native_execution_id='e' * 64))))):
+            def relabel(entries):
+                record = json.loads(entries[name])
+                change(record)
+                entries[name] = job._encoded(record) + b'\n'
+            with self.subTest(label=label):
+                self.assert_refused('INVALID_BUNDLE', bundle.inspect_bundle,
+                                    self.rewrite('relabelled.atlas', relabel, recalculate=True))
         # The same archive/scientific-result checks also run on the foreign-runtime path.
         self.assert_saved_output_integrity_checks()
 

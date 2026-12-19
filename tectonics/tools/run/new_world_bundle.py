@@ -141,30 +141,31 @@ def _json(raw):
     return value
 
 
-def _validate_job(directory, world, world_entry, sources, *, select_index=None, selected_out=None):
+@contextmanager
+def _saved_records():
+    """A job record this bundle cannot take as saved is a damaged bundle, whichever layer found it."""
+    try:
+        yield
+    except job.jobs.JobError as exc:
+        if exc.code != 'INVALID_STATE':
+            raise
+        _fail()
+
+
+def _validate_job(directory, world, world_entry, *, select_index=None, selected_out=None):
     """Lock-free validator for an owned snapshot; never prepare or evaluate.
 
     A job made by other code or another runtime is admitted with its original
-    bindings and reported as not continuable; saving, loading and inspecting it
-    never rebind it, and native resume still refuses it. Each output is decoded once, by the prefix check: its
+    bindings and can be continued by the build now loaded; saving, loading and inspecting it
+    never rebind it. Every saved sources record must have the native evolution shape: the job's own readers
+    check that here (``strict``), once each. Each output is decoded once, by the prefix check: its
     scientific check runs there and its verdict is held until the initial record has been checked, as before.
     ``selected_out['result']`` receives output ``select_index`` (-1 for the last) when a caller asks for one.
     """
-    request, request_sha = job._request(directory)
+    with _saved_records():
+        request, request_sha = job._request(directory, strict=True)
     if request['input'] != {k: world_entry[k] for k in ('size_bytes', 'sha256')}:
         _fail('BUNDLE_WORLD_MISMATCH')
-    compatible = request['sources'] == sources
-    saved_sources = request['sources']
-    if (set(saved_sources) != {'adapters', 'evolution'}
-            or type(saved_sources['evolution']) is not dict
-            or set(saved_sources['evolution']) != {'adapters', 'native_execution_id'}
-            or not job._hex(saved_sources['evolution']['native_execution_id'])):
-        _fail()
-    for bindings in (saved_sources['adapters'], saved_sources['evolution']['adapters']):
-        if (type(bindings) is not dict or not bindings
-                or any(type(name) is not str or not name or not job._hex(value)
-                       for name, value in bindings.items())):
-            _fail()
     initial, initial_bytes = job._json(directory / 'initial.json', job.MAX_RECORD)
     backend = job._backend()
     failed = []          # the first output whose scientific check fails (None) or raises (the exception)
@@ -189,7 +190,8 @@ def _validate_job(directory, world, world_entry, sources, *, select_index=None, 
                 failed.append(exc.with_traceback(None))     # no frames kept: they would hold this record
         if selected_out is not None and position == (count - 1 if select_index == -1 else select_index):
             selected_out['result'] = result
-    prefix, _ = job._prefix(directory, request, request_sha, on_output=inspect)
+    with _saved_records():
+        prefix, _, writer = job._prefix(directory, request, request_sha, on_output=inspect, strict=True)
     if (hashlib.sha256(initial_bytes).hexdigest() != prefix['initial_sha256']
             or request['schedule_s'][-1] > initial['max_elapsed_s']):
         _fail()
@@ -198,28 +200,25 @@ def _validate_job(directory, world, world_entry, sources, *, select_index=None, 
             _fail('BUNDLE_WORLD_MISMATCH')
     if initial.get('plan_id') != world.manifest['plan']['plan_id']:
         _fail('BUNDLE_WORLD_MISMATCH')
-    # Historical inspection checks the stored definition, never lends a foreign
-    # binding to the execution validator or constructs a physics owner. Keep the
-    # original bindings unchanged so native resume/result still refuse drift.
-    horizon = initial.get('max_elapsed_s')
-    if (initial.get('schema') != backend.SCHEMA or initial.get('method') != backend.METHOD
-            or initial.get('initial_id') != backend._digest({k:v for k,v in initial.items() if k != 'initial_id'})
-            or initial.get('source_binding') != request['sources'].get('evolution')
-            or type(horizon) not in (int, float) or not math.isfinite(horizon) or horizon <= 0
-            or type(initial.get('native_input')) is not dict
-            or initial['native_input'].get('max_elapsed_s') != horizon
-            or type(initial.get('support')) is not dict
-            or initial['support'].get('method') != 'dry-local-Airy-change-v1'
-            or initial['support'].get('elastic_rigidity_nm') != 0.
-            or initial['support'].get('fill_density_kg_m3') != 0.):
+    # The stored definition is checked as saved and no physics owner is constructed. Its binding is the
+    # evolution part of the build the records say prepared it. Its identity, schema, horizon and support law are
+    # the evolution adapter's own check, run once; a definition that check refuses is a damaged bundle.
+    with _saved_records():
+        job._prepared_by(initial, prefix, request)
+    if type(initial.get('native_input')) is not dict or type(initial.get('support')) is not dict:
         _fail()
-    if compatible:
+    try:
         backend.check_initial(initial)
+    except ContractError as exc:
+        if exc.code != 'EVOLUTION_REFUSED':
+            raise
+        _fail()
     if failed:
         if failed[0] is not None:
             raise failed[0]
         _fail()
-    state = job._state(directory)
+    with _saved_records():
+        state = job._state(directory, strict=True)
     if state['state'] in job.ACTIVE:
         _fail('UNSTABLE_JOB')
     if (state.get('producer_id') != job.PRODUCER
@@ -241,19 +240,27 @@ def _validate_job(directory, world, world_entry, sources, *, select_index=None, 
     if error is not None and (type(error) is not dict or set(error) != {'code','message'}
             or error['code'] not in job.MESSAGES or error['message'] != job.MESSAGES[error['code']]):
         _fail()
-    return dict(job_id=directory.name, producer_id=job.PRODUCER, state=state['state'],
+    answer = dict(job_id=directory.name, producer_id=job.PRODUCER, state=state['state'],
         attempt=state['attempt'], completed_outputs=len(prefix['outputs']), total_outputs=len(request['schedule_s']),
         requested_elapsed_s=request['schedule_s'], output_ids=[e['output_id'] for e in prefix['outputs']],
-        continuation_compatible=compatible, continuation_refusal=None if compatible else 'SOURCE_MISMATCH',
+        continuation_compatible=True, continuation_refusal=None,
         attempts_remaining=job.MAX_ATTEMPTS-state['attempt'], error=error)
+    # The latest writer by the committed files, as in the job's own status: present only when it is not the
+    # request's build. Each output's own record says which build wrote it.
+    job._label(answer, request, writer)
+    return answer
 
 
-def _summary(manifest, world, states):
-    return dict(kind='combined' if manifest else 'initial-only',
+def _summary(manifest, world, states, sources=None):
+    """``sources`` is the build reading the bundle, given once when it holds jobs."""
+    answer = dict(kind='combined' if manifest else 'initial-only',
         bundle_id=None if manifest is None else manifest['bundle_id'],
         project_id=world.manifest['project_id'], title=world.manifest['title'],
         status='WORKING NON-CANON', jobs=states, generated_on_open=False,
         world_file='world.atlas', jobs_directory='jobs')
+    if sources is not None:
+        answer['current_sources'] = sources
+    return answer
 
 
 def _new_archive(raw_path, staged, manifest):
@@ -320,7 +327,7 @@ def save_bundle(raw_path, world_path, *, jobs_root=None, job_ids=()):
                     if total > MAX_DATA:
                         _fail('BUNDLE_LIMIT')
                     entries.append(dict(file=f'jobs/{ident}/{name}', **info))
-                states.append(_validate_job(target, world, world_entry, sources))
+                states.append(_validate_job(target, world, world_entry))
             records.append(dict(job_id=ident, files=entries))
         if ids and job._sources(job._backend()) != sources:
             _fail('SOURCE_MISMATCH')
@@ -328,7 +335,7 @@ def save_bundle(raw_path, world_path, *, jobs_root=None, job_ids=()):
                         world=world_entry, jobs=records)
         manifest['bundle_id'] = hashlib.sha256(job._encoded(manifest, MAX_MANIFEST)).hexdigest()
         size = _new_archive(raw_path, staged, manifest)
-        return dict(_summary(manifest, world, states), archive_bytes=size,
+        return dict(_summary(manifest, world, states, sources), archive_bytes=size,
             stored_world_copies=1, avoided_frozen_world_copies=len(ids))
 
 
@@ -378,7 +385,8 @@ def _archive_errors():
 
 
 def _read_into(raw_path, staged, *, select=None, selected_out=None):
-    """``select`` is ``(job_id, index)``: that job's output lands in ``selected_out['result']``."""
+    """``select`` is ``(job_id, index)``: that job's output lands in ``selected_out['result']``. The last value
+    returned is the reading build's sources, or None for a bundle without jobs."""
     _guard()
     with _open(raw_path, MAX_ARCHIVE) as handle, _archive_errors():
         # Bound the central-directory allocation before ZipFile constructs its
@@ -429,39 +437,35 @@ def _read_into(raw_path, staged, *, select=None, selected_out=None):
     world = projects.load_project(staged/'world.atlas')
     if manifest is not None and world.manifest['project_id'] != manifest['project_id']:
         _fail('BUNDLE_WORLD_MISMATCH')
-    states = []
+    states, sources = [], None
     if manifest is not None and manifest['jobs']:
         sources = job._sources(job._backend())
         for item in manifest['jobs']:
             directory = staged/'jobs'/item['job_id']
             wanted = (dict(select_index=select[1], selected_out=selected_out)
                       if select is not None and item['job_id'] == select[0] else {})
-            states.append(_validate_job(directory, world, world_entry, sources, **wanted))
+            states.append(_validate_job(directory, world, world_entry, **wanted))
             if len(item['files']) != 4 + states[-1]['completed_outputs']:   # the outputs _validate_job read in the prefix
                 _fail()
         if job._sources(job._backend()) != sources:
             _fail('SOURCE_MISMATCH')
     _guard()
-    return manifest, world, states
+    return manifest, world, states, sources
 
 
 def inspect_bundle(raw_path):
     with projects._temporary_directory('atlas-bundle-read-') as staged:
-        manifest, world, states = _read_into(raw_path, staged)
-        return _summary(manifest, world, states)
+        return _summary(*_read_into(raw_path, staged))
 
 
 def read_bundle_output(raw_path, job_id, index=-1):
-    """Return an integrity-checked saved result, including historical runtimes.
-
-    This is inspection only. No native execution/read-output guard is relaxed.
-    """
+    """Return an integrity-checked saved result, whichever build saved it. This is inspection only."""
     _job_ids([job_id])
     if type(index) is not int or index < -1:
         _fail('INVALID_REQUEST')
     with projects._temporary_directory('atlas-bundle-read-') as staged:
         captured = {}
-        _, _, states = _read_into(raw_path, staged, select=(job_id, index), selected_out=captured)
+        _, _, states, _ = _read_into(raw_path, staged, select=(job_id, index), selected_out=captured)
         state = next((s for s in states if s['job_id'] == job_id), None)
         if state is None or not state['completed_outputs'] or index >= state['completed_outputs']:
             _fail('INVALID_REQUEST')
@@ -480,8 +484,8 @@ def load_bundle(raw_path, new_directory):
     if target.exists() or target.is_symlink():
         _fail('FILE_EXISTS')
     with projects._temporary_directory('atlas-bundle-read-') as staged:
-        manifest, world, states = _read_into(raw_path, staged)
-        answer = _summary(manifest, world, states)
+        manifest, world, states, sources = _read_into(raw_path, staged)
+        answer = _summary(manifest, world, states, sources)
         owned_files, owned_dirs = [], []
         def folder(path):
             path.mkdir()

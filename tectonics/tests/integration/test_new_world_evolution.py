@@ -101,13 +101,35 @@ class NativeEvolutionTests(unittest.TestCase):
                 actual.append(restored.evaluate(t)['output_id'])
         self.assertEqual(actual, expected)
 
-    def test_changed_initial_changed_source_and_unsupported_time_refuse(self):
+    def test_changed_initial_live_drift_and_unsupported_time_refuse_and_a_state_from_another_build_runs(self):
         r = initial(); r['native_input']['volume_m3'][0][0] *= 2
         with self.assertRaises(ContractError):
             model.PreparedEvolution(r)
-        with patch.object(model, 'source_binding', return_value={'test':'changed'}):
-            with self.assertRaises(ContractError):
-                model.PreparedEvolution(initial())
+        with patch.object(model, 'source_binding', return_value={'test':'changed'}) as binding:
+            saved = initial()
+            self.assertIs(model.check_initial(saved), saved)
+            with model.PreparedEvolution(saved) as prepared:
+                self.assertEqual(prepared.initial['source_binding'], {'test':'analytic'})   # kept as saved
+                self.assertEqual(len(prepared.evaluate(0.)['thickness_m']), 1)
+            self.assertEqual(binding.call_count, 2)     # the loaded code is checked once by each call
+
+        def resealed(change):
+            r = initial(); change(r); r.pop('initial_id')
+            return dict(r, initial_id=model._digest(r))
+        for label, change in (('missing', lambda r: r.pop('source_binding')),
+                              ('empty', lambda r: r.__setitem__('source_binding', {})),
+                              ('half a native binding', lambda r: r.__setitem__('source_binding', {'adapters': {}})),
+                              ('a generated input under a binding that is not native',
+                               lambda r: (r['native_input']['metadata'].update(schema='atlas.new-world-native-input.v1'),
+                                          r.__setitem__('source_binding', {'test':'another build'})))):
+            with self.subTest(binding=label), self.assertRaises(ContractError) as refused:
+                model.PreparedEvolution(resealed(change))
+            self.assertEqual(refused.exception.code, 'EVOLUTION_REFUSED')
+        # The adapters checked while it runs are the loaded ones, whatever the state was saved by.
+        with patch.object(model, 'source_binding', return_value={'adapters': {'not-the-loaded-adapters': '0'*64}}):
+            with model.PreparedEvolution(initial()) as prepared, self.assertRaises(ContractError) as refused:
+                prepared.evaluate(0.)
+        self.assertEqual(refused.exception.code, 'SOURCE_MISMATCH')
         with model.PreparedEvolution(initial()) as p:
             for value in (-1., 1e12+1., float('nan'), True):
                 with self.subTest(value=value), self.assertRaises(ContractError):

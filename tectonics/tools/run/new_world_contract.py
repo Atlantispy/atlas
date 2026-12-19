@@ -149,6 +149,29 @@ def _hex(value, count, label):
     return value
 
 
+def validate_hex_map(value, label, keys=None):
+    """A saved binding map: non-empty names to 64-digit lowercase digests, with exactly ``keys`` when given."""
+    if type(value) is not dict or not value or (keys is not None and set(value) != set(keys)):
+        _fail('INVALID_CONTRACT', label + ' must be a digest map with the supported names.')
+    for key, digest in value.items():
+        if type(key) is not str or not key:
+            _fail('INVALID_CONTRACT', label + ' names must be non-empty text.')
+        _hex(digest, 64, label + ' digest')
+    return value
+
+
+def validate_evolution_binding(binding, *, strict=True):
+    """A saved evolution binding. It is a label of the code that wrote a record and gates nothing: ``strict`` asks
+    for the native shape, otherwise any non-empty record is taken unless it claims that shape."""
+    if type(binding) is not dict or not binding:
+        _fail('INVALID_CONTRACT', 'An evolution source binding is required.')
+    if strict or 'adapters' in binding or 'native_execution_id' in binding:
+        _keys(binding, ('adapters', 'native_execution_id'), 'Evolution source binding')
+        _hex(binding['native_execution_id'], 64, 'Native execution identity')
+        validate_hex_map(binding['adapters'], 'Evolution adapter bindings')
+    return binding
+
+
 def _hash(record):
     return hashlib.sha256(canonical_bytes(record)).hexdigest()
 
@@ -297,16 +320,32 @@ def resolve_request(record):
 
 
 def validate_plan(record):
+    """The saved plan itself, with the binding and plan identity it was saved with.
+
+    A plan saved by another build of this contract is accepted when it is intact and this build resolves its
+    request to the same plan in everything but the binding; its binding is a label of the build that made it and
+    is never rewritten. A build that resolves the request differently refuses it.
+    """
     candidate = _copy(record)
     if type(candidate) is not dict or 'request' not in candidate:
         _fail('INVALID_PLAN', 'A complete saved new-world plan is required.')
     expected = resolve_request(candidate['request'])
     _keys(candidate, expected, 'Plan')
-    if candidate['binding'] != expected['binding']:
-        _fail('SOURCE_MISMATCH', 'The saved plan source/runtime differs; no automatic rebind is allowed.')
-    if canonical_bytes(candidate) != canonical_bytes(expected):
-        _fail('INVALID_PLAN', 'Saved plan identities, sampled values or declarations differ.')
-    return expected
+    binding = candidate['binding']
+    _keys(binding, expected['binding'], 'Saved plan binding')
+    _hex(binding['contract_sha256'], 64, 'Saved plan contract digest')
+    for key in ('python_implementation', 'python_version'):
+        if type(binding[key]) is not str or not binding[key].strip():
+            _fail('INVALID_CONTRACT', 'Saved plan binding has an invalid runtime name.')
+    if binding['float_format'] != expected['binding']['float_format']:
+        _fail('UNSUPPORTED_RUNTIME', 'The saved plan requires binary64 floating-point arithmetic.')
+    body = {key: value for key, value in candidate.items() if key != 'plan_id'}
+    resolved = {key: value for key, value in expected.items() if key not in ('binding', 'plan_id')}
+    if (candidate['plan_id'] != _hash(body)
+            or canonical_bytes({key: body[key] for key in resolved}) != canonical_bytes(resolved)):
+        _fail('INVALID_PLAN', 'Saved plan identities, sampled values or declarations differ, or this Atlas '
+                              'resolves the request differently.')
+    return candidate
 
 
 def validate_world_descriptor(record, plan):

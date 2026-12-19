@@ -743,15 +743,18 @@ rebound):
   `VERIFICATION_FAILED`: `assembly.read_product` requires the product's recorded
   execution identity to be the current one.
 - A New World job records its adapters (including `tectonics_job.py` and
-  `read_tectonics.py`) and the package execution identity: `resume` and its regional
-  output export refuse with `SOURCE_MISMATCH`, and so does saving a bundle with such a
-  job. Bundles already saved stay inspectable, reporting `continuation_compatible:
-  false` with `continuation_refusal: SOURCE_MISMATCH`. Saved New World worlds with
-  initial structure and motion still load and can be inspected, but starting a new
-  evolution job from them, generating motion from a saved structure and re-saving them
-  with structure and motion refuse with `SOURCE_MISMATCH`, because those records carry
-  the old execution identity. New World project plans bind the contract source and
-  Python runtime only and are unaffected.
+  `read_tectonics.py`) and the package execution identity. Until `0.1.0.dev422`
+  its `resume` and regional output export refused with `SOURCE_MISMATCH`. Since
+  `0.1.0.dev423` the refusal is lifted for New World: a saved job is continued by
+  the build now loaded from its first uncommitted output, its saved records stay
+  unchanged, and each new output records the build that wrote it
+  ([continuing under another build](NEW_WORLD_EVOLUTION.md)). Bundles report
+  `continuation_compatible: true`. An evolution job can be started from a saved
+  world whose structure and motion carry an older execution identity; generating
+  motion from such a structure and saving such a world again still refuse with
+  `SOURCE_MISMATCH`. A plan saved
+  by another build of the contract is accepted with its binding kept, provided the
+  loaded contract resolves its request the same way. Nothing is rebound.
 - Any other saved state that records the package execution identity (for example
   W03, W04 and regional workflow states) likewise refuses continuation or
   publication. This follows from every package change, not from I02 in particular.

@@ -161,8 +161,8 @@ with `INVALID_REQUEST` before conversion or publication, rather than leaking
 `OverflowError`; extreme wall-time integers are refused by the same request gate.
 The earlier writer spaced its JSON, so a job near 256 outputs
 could publish a 65,779-byte prefix that its own reader, resume, `read_output`
-and the bundle copy then refused. Such jobs are not migrated; like every job
-started before this change, they refuse with `SOURCE_MISMATCH`.
+and the bundle copy then refused. Such jobs are not migrated: a prefix over the
+limit is still refused as damaged state.
 
 On Windows, `submit` also refuses with `INVALID_PATH`, before creating anything,
 a jobs root for which any path the job can create reaches 260 UTF-16 units, as
@@ -434,18 +434,37 @@ storage contract.
   identity, scientific output digest, context/time and world pairing are checked.
   Saving, import and inspection all
   admit integrity-verified jobs from a different code/runtime, retaining every
-  original binding and reporting `continuation_compatible: false` with
-  `continuation_refusal: SOURCE_MISMATCH`. Their saved results remain available
-  through the bundle `result` interface. Native resume still refuses mismatched
-  bindings; no automatic installation, compatibility migration or silent repin is
-  performed. Only supported saved schemas are admitted.
-- The integrated I02 workflow changes the package
-  execution identity and `tectonics_job.py` and `read_tectonics.py`, which every
-  New World job binds. Jobs started before it then refuse resume and output export
-  with `SOURCE_MISMATCH`; such jobs still save into a bundle unchanged (since
-  `0.1.0.dev295`) and bundles already saved stay inspectable as described above. Saved worlds with initial structure and motion still load, but new
-  evolution jobs from them, motion generated from a saved structure and re-saving with
-  structure and motion refuse with `SOURCE_MISMATCH`
+  original binding. Since `0.1.0.dev423` such a job is also continued by the
+  build now loaded: `continuation_compatible` is always `true` and
+  `continuation_refusal` always null (both fields are kept for existing
+  readers). No automatic installation, migration or repin is performed, and
+  only supported saved schemas are admitted.
+- Continuing under another build (`0.1.0.dev423`). A saved binding is a record
+  of which build made something, checked for shape and for consistency with
+  the records beside it; it is no longer required to equal the loaded build.
+  `resume` starts at the first output not yet committed. The request, the
+  initial state and every committed output stay byte-for-byte as saved. Each
+  output written by a build other than the request's carries that build as
+  `continued_sources`; when preparation itself is first done by another build,
+  the prefix names it as `prepared_sources` and the initial state carries its
+  evolution binding. A job's status, result response and bundle summary carry
+  `continued_sources` when the latest writer is not the request's build: the
+  per-output records are the full account. Each source record is limited to
+  16 KiB. What stays refused: code that changes on disk while a call is
+  running (`SOURCE_MISMATCH`), a changed input, a damaged or altered record,
+  an unsupported schema, and a plan whose request the loaded contract resolves
+  differently (`INVALID_PLAN`). A job that an earlier version stopped with
+  `SOURCE_MISMATCH` keeps that recorded error until it is resumed. For a job
+  not yet prepared whose schedule is close to the prefix limit, the extra
+  record can exceed the limit; that refuses with `OUTPUT_LIMIT` before
+  preparation.
+- Saved worlds with initial structure and motion keep the bindings they were
+  made with: starting an evolution job from them no longer requires those to
+  be the loaded build's. Generating motion from a saved structure and saving
+  a world again with its structure and motion are not part of this change and
+  still refuse with `SOURCE_MISMATCH` when those records carry another
+  execution identity. Results are those of the loaded build's code; no
+  equality of figures with the saving build is claimed
   ([I02 workflow](I02_WORKFLOW.md#8-evidence-effects)).
 - Strict member allowlists, record/total limits, duplicate/linked/encrypted/
   compressed-member refusal, bounded central-directory parsing and manual member
@@ -501,8 +520,8 @@ reader refusal remains a refusal; the adapter neither repins a world nor claims
 metadata-only inspection as a successfully loaded world.
 
 The project/session staging adapters have changed; source-bound jobs created with
-their prior bytes may therefore be inspectable but noncontinuable under these
-updated adapters. Existing job and native execution guards remain unchanged.
+their prior bytes stay inspectable and, since `0.1.0.dev423`, are continued by the
+build now loaded with their original bindings kept.
 
 ### Stable backend and UI interface
 
@@ -533,14 +552,16 @@ The nested status is a [legacy compatibility field](../../docs/CODING_SAFETY.md#
 `avoided_frozen_world_copies`. Each job summary contains `job_id`, `producer_id`,
 `state`, `attempt`, `completed_outputs`, `total_outputs`, `requested_elapsed_s`,
 `output_ids`, `continuation_compatible`, `continuation_refusal`, `attempts_remaining`
-and its safe `error` or null. Compatibility is not permission to reset an exhausted attempt count.
+and its safe `error` or null, plus `continued_sources` when the job's latest writer
+is not the build its request names. A bundle that holds jobs also reports, once,
+the reading build as `current_sources`. Compatibility is not permission to reset an exhausted attempt count.
 Failures return `status: error`, safe `error.code/message` and exit 2, never
 private filesystem paths or raw exceptions.
 
 After successful load, `NEW_DIRECTORY/world.atlas` works with the existing
 `new_world_session.py read`. `NEW_DIRECTORY/jobs/<ORIGINAL_JOB_ID>/` works with
-the existing `new_world_job.py status/result/resume/cancel` interface when its
-source/runtime guards permit the operation. For historical saved results, use
+the existing `new_world_job.py status/result/resume/cancel` interface, whichever
+build saved the job. For saved results without a job directory, use
 bundle `result`: it verifies the archive and committed scientific identities,
 returns `job`, `index`, `result` and `generated_on_open: false`, and never creates
 an execution owner. Omit `--index` or use `-1` for the last committed result.

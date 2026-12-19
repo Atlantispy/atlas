@@ -192,7 +192,7 @@ def _column_envelope(column, polygons, volume, gradient, elapsed, radius, epoch=
     """
     import numpy as np
     from atlas_tectonics.plates.transform import MAP_ERROR
-    areas = [abs(math.fsum(a[0]*b[1]-b[0]*a[1] for a, b in zip(p, p[1:]+p[:1])))/2 for p in polygons]
+    areas = [abs(math.fsum(a[0]*b[1]-b[0]*a[1] for a, b in zip(p, p[1:]+p[:1], strict=True)))/2 for p in polygons]
     initial = [math.fsum(row[j] for row in volume)/areas[j] for j in range(len(polygons))]
     trace = float(np.trace(np.asarray(gradient)))
     integrated = max(elapsed, (epoch+elapsed)-epoch)
@@ -257,8 +257,10 @@ def assemble_input(saved_project, options:dict, *, cancel=None):
     atlas, structure, motion = project.atlas, project.structure, project.motion
     if project.manifest.get('atlas_id') != atlas.atlas_id:
         _fail('Saved manifest and atlas identity disagree.')
-    check_structure(plan, structure, current=True)
-    check_motion(plan, atlas, structure, motion, current=True)
+    # The saved structure and motion keep the bindings they were made with; each is checked against its own
+    # stored recipe. The code now loaded is checked by this module's binding and by the evolution adapter's.
+    check_structure(plan, structure, current=False)
+    check_motion(plan, atlas, structure, motion, current=False)
     record = motion.descriptor()
     budget = WorkBudget(plan['request']['resources']['max_work_bytes'])
     candidates = []
@@ -293,7 +295,7 @@ def assemble_input(saved_project, options:dict, *, cancel=None):
         initial = _promote(structure.state, atlas, budget, cancel)
         depth = math.fsum(layer.bulk_thickness_m for layer in column.layers if layer.role != 'lithospheric_mantle')
         parcel_ids = tuple('source-strip-'+str(j) for j in range(len(supports)))
-        cells = tuple(InitialSamplingCell(name, geometry, 0., depth) for name,geometry in zip(parcel_ids,supports))
+        cells = tuple(InitialSamplingCell(name, geometry, 0., depth) for name,geometry in zip(parcel_ids,supports, strict=True))
         case = initial.case
         with PreparedPrecursor(initial, budget=budget, cancel=cancel) as prepared:
             samples = prepared.sample_cells(cells, frame_id=atlas.sphere.frame_id,

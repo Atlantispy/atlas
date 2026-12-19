@@ -230,10 +230,13 @@ class BoundedRefusalTests(unittest.TestCase):
             layout.generate_layout_candidate(self.plan, cancel=event)
         self.assertEqual(raised.exception.code, 'SOURCE_MISMATCH')
         stale = copy.deepcopy(self.plan)
-        stale['binding']['contract_sha256'] = '0' * 64
+        stale['binding']['contract_sha256'] = '0' * 64          # edited in place: its identity no longer matches
         with self.assertRaises(contract.ContractError) as raised:
             layout.generate_layout_candidate(stale)
-        self.assertEqual(raised.exception.code, 'SOURCE_MISMATCH')
+        self.assertEqual(raised.exception.code, 'INVALID_PLAN')
+        stale.pop('plan_id')
+        stale['plan_id'] = contract._hash(stale)                # as another build of the contract saved it
+        self.assertEqual(layout.generate_layout_candidate(stale).report['plan_id'], stale['plan_id'])
 
 
 class NativeFixtureTests(unittest.TestCase):
