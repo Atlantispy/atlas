@@ -14,22 +14,19 @@ if __name__ == '__main__' and not __package__:
 
     _script_sys.path.insert(0, str(_ScriptPath(__file__).resolve().parents[3]))
 
-import argparse
 from collections import Counter
 import hashlib
-import json
 import math
-import os
 from pathlib import Path
-import shutil
 import sys
-import tempfile
 
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.dont_write_bytecode = True
+if str(ROOT.parent) not in sys.path: sys.path.insert(0, str(ROOT.parent))    # for the shared staging helper
 sys.path.insert(0, str(ROOT/'src'))
+from tectonics.tools.report import _visual_staging as staging
 
 from atlas_tectonics.planet.timebase import JULIAN_MEGAYEAR
 
@@ -300,39 +297,19 @@ def render(output):
                    'human_visual_review_completed': False},
         'outputs': {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(output.glob('*.png'))},
     }
-    (output/'visual_manifest.json').write_text(json.dumps(record, indent=2, allow_nan=False)+'\n', encoding='utf-8')
+    staging.write_manifest(output, record)
     return record
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--output', type=Path, required=True, help='new diagnostic directory; existing destinations refused')
-    args = parser.parse_args(argv)
-    destination = args.output.absolute()
-    if any(p.is_symlink() for p in (destination, *destination.parents)):
-        raise ValueError('linked output destinations are refused')
-    if destination.exists():
-        raise FileExistsError('visual output already exists; use a new directory')
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    claim = destination.with_name(destination.name+'.preparing')
-    fd = os.open(claim, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600); os.close(fd)
-    stage = None
-    try:
-        stage = Path(tempfile.mkdtemp(prefix='.atlas-visual-', dir=destination.parent))
-        record = render(stage)
-        if destination.exists():
-            raise FileExistsError('output destination appeared during rendering')
-        stage.rename(destination)
-        print(json.dumps({'status': record['status'], 'output_files': list(record['outputs']),
-                          'source_unchanged': record['source_unchanged']}))
-    finally:
-        if stage is not None and stage.exists(): shutil.rmtree(stage)
-        claim.unlink(missing_ok=True)
-    return 0
+    return staging.publish(argv, render,
+        lambda record: {'status': record['status'], 'output_files': list(record['outputs']),
+                        'source_unchanged': record['source_unchanged']},
+        description=__doc__, prefix='.atlas-visual-', linked='linked output destinations are refused',
+        existing='visual output already exists; use a new directory',
+        appeared='output destination appeared during rendering',
+        output_help='new diagnostic directory; existing destinations refused')
 
 
 if __name__ == '__main__':
-    try: raise SystemExit(main())
-    except (ImportError, OSError, ValueError) as exc:
-        print(json.dumps({'status': 'BLOCKED_VISUAL_QA', 'error': str(exc)}), file=sys.stderr)
-        raise SystemExit(2)
+    staging.run_cli(main, 'BLOCKED_VISUAL_QA')

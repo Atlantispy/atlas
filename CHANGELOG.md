@@ -3,6 +3,47 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev412 - 2026-12-19
+
+### Tools: one staging routine for visual reports, fewer cache encodes, two status and deadline repairs
+
+- A repeated submission that finds its job already published, while
+  holding the jobs lock itself, no longer mistakes its own lock for a
+  live submitter. A job whose submitter was killed before any worker
+  started is reported `interrupted` (resumable) where it was reported
+  `preparing`. This is in both `tectonics_job.run` and
+  `new_world_job.submit`; a status poll during a real submission still
+  sees `preparing`. The request file is read once on that path.
+- Initial-motion generation passes its wall-time limit into the arc
+  and plate-kinematics steps, which already polled for cancellation,
+  so a limit that expires inside them ends the call with `TIME_LIMIT`
+  where it ran on to the next step. A caller's cancellation still
+  wins over an expired limit. The limit remains cooperative: the
+  reconciliation solve is not interruptible.
+- The MAGEMin wrapper sends real numbers as builtin floats. NumPy 2
+  scalars were printed as `np.float64(...)`, which the worker cannot
+  parse. Integers now go on the wire as floats of the same value, and
+  an integer beyond the float range is refused with `ValueError`
+  before sending. The worker is still closed on any refusal.
+- The W12 cache store encodes a value once per read and once per
+  write, where a read encoded it three times and an unchanged write
+  seven. Saved bytes, checks and their order are unchanged.
+  `Store._read` is replaced by `Store._read_entry`.
+- The five visual report scripts share one staging routine in
+  `tools/report/_visual_staging.py`. Four of them now write their
+  manifest as UTF-8 explicitly; all five still refuse non-finite
+  values. `visual_variable_stokes_r4_3.py` reads its case file as
+  UTF-8. Messages, output fields and exit codes are unchanged.
+- Two unused names are removed (`tectonics_job` `sys`,
+  `new_world_motion` `exc`).
+- No package source changes and no timing is claimed.
+- `new_world_job.py`, `tectonics_job.py` and `new_world_motion.py`
+  changed, so jobs and motions saved before this version refuse to
+  resume or re-check with `SOURCE_MISMATCH`. `w12_store.py` changed,
+  so the W12 cache namespace changes and earlier cache entries are
+  not reused. The version change alters the package identity that
+  execution records carry.
+
 ## 0.1.0.dev411 - 2026-12-19
 
 ### Second copies removed; an empty list no longer crashes shape inspection

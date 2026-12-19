@@ -5,10 +5,12 @@ Authored numerical inputs, not a reproduced Tosi convection benchmark or terrain
 """
 from __future__ import annotations
 from pathlib import Path
-import argparse,hashlib,json,os,shutil,sys,tempfile
+import hashlib,json,sys
 import numpy as np
 ROOT=Path(__file__).resolve().parents[2]
-sys.dont_write_bytecode=True;sys.path[:0]=[str(ROOT/'src'),str(ROOT),str(ROOT)]
+if str(ROOT.parent) not in sys.path: sys.path.insert(0, str(ROOT.parent))    # for the shared staging helper
+sys.dont_write_bytecode=True;sys.path[:0]=[str(ROOT/'src'),str(ROOT)]
+from tectonics.tools.report import _visual_staging as staging
 from atlas_tectonics import (PreparedVariableStokes2D,PreparedThermochemical2D,
                             boussinesq_response,face_force_from_density)
 from atlas_shared.execution.budgets import WorkBudget
@@ -17,7 +19,7 @@ from tests.fixtures.thermochemical_fixtures import initial
 
 
 def build_data():
-    case=json.loads((ROOT/'cases/variable_stokes_r4_3.json').read_text());spec=case['visual_case']
+    case=json.loads((ROOT/'cases/variable_stokes_r4_3.json').read_text(encoding='utf-8'));spec=case['visual_case']
     b,s,fx,fz,T,profile=forcing(spec['snapshot_grid'],key=spec['profile']);budget=WorkBudget(512<<20)
     with PreparedVariableStokes2D(b,s,budget=budget) as solver:
         r=solver.solve_rheology(fx,fz,T,profile,**request(b))
@@ -105,26 +107,14 @@ def render(destination):
         user_visual_review_completed=False,physical_validation=False,
         data_hashes={k:hashlib.sha256(v.tobytes()).hexdigest() for k,v in data.items()},
         outputs={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(destination.iterdir())})
-    (destination/'visual_manifest.json').write_text(json.dumps(record,indent=2,allow_nan=False)+'\n');return record
+    staging.write_manifest(destination,record);return record
 
 
 def main(argv=None):
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--output',type=Path,required=True);dest=p.parse_args(argv).output.absolute()
-    if any(x.is_symlink() for x in (dest,*dest.parents)):raise ValueError('linked output refused')
-    if dest.exists():raise FileExistsError('use a new R4.3 visual output directory')
-    dest.parent.mkdir(parents=True,exist_ok=True);claim=dest.with_name(dest.name+'.preparing')
-    fd=os.open(claim,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600);os.close(fd);stage=None
-    try:
-        stage=Path(tempfile.mkdtemp(prefix='.atlas-r4-3-',dir=dest.parent));r=render(stage)
-        if dest.exists():raise FileExistsError('destination appeared during rendering')
-        stage.rename(dest)
-        print(json.dumps(dict(status=r['status'],outputs=list(r['outputs']),R4_status='IN_PROGRESS',source_unchanged=True)))
-    finally:
-        if stage is not None and stage.exists():shutil.rmtree(stage)
-        claim.unlink(missing_ok=True)
-    return 0
+    return staging.publish(argv,render,
+        lambda r:dict(status=r['status'],outputs=list(r['outputs']),R4_status='IN_PROGRESS',source_unchanged=True),
+        description=__doc__,prefix='.atlas-r4-3-',linked='linked output refused',
+        existing='use a new R4.3 visual output directory',appeared='destination appeared during rendering')
 
 if __name__=='__main__':
-    try:raise SystemExit(main())
-    except (OSError,ValueError,ImportError) as exc:
-        print(json.dumps(dict(status='BLOCKED_R4_3_VISUAL_QA',error=str(exc))),file=sys.stderr);raise SystemExit(2)
+    staging.run_cli(main,'BLOCKED_R4_3_VISUAL_QA')

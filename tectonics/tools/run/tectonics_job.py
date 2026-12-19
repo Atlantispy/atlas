@@ -20,7 +20,6 @@ import os
 from pathlib import Path
 import re
 import stat
-import sys
 import time
 import uuid
 
@@ -304,12 +303,14 @@ def _cancelled(directory, state):
     return True
 
 
-def _public(directory, state, *, busy):
-    request = _request(directory)
+def _public(directory, state, *, busy, allow_waiting=True, request=None):
+    if request is None:
+        request = _request(directory)
     state = dict(state)
     # A live submitter holds active.lock even before claiming worker.lock. If both locks are free, a hard-killed
     # submitter cannot publish its terminal status: expose recovery without changing the saved never-started phase.
-    waiting = (state['state'] in ACTIVE and state.get('phase') == SUBMITTED
+    # A caller that itself holds active.lock passes allow_waiting=False: its own lock is no live submitter.
+    waiting = (allow_waiting and state['state'] in ACTIVE and state.get('phase') == SUBMITTED
                and (busy or _busy(directory.parent, 'active.lock')))
     if state['state'] in ACTIVE and not busy and not waiting:
         state['state'] = 'interrupted'
@@ -337,16 +338,27 @@ def _public(directory, state, *, busy):
 
 
 def status(root, job_id):
-    _, directory = _paths(root, job_id)
+    return _status(_paths(root, job_id)[1])
+
+
+def _status(directory, **public):
     try:
         with _lock(directory / 'worker.lock'):
-            return _public(directory, _state(directory), busy=False)
+            return _public(directory, _state(directory), busy=False, **public)
     except JobError as exc:
         if exc.code != 'RUN_BUSY':
             raise
     # Holding the lock for inactive snapshots prevents a new resume racing a
     # falsely recoverable status. A busy snapshot can be conservatively stale.
-    return _public(directory, _state(directory), busy=True)
+    return _public(directory, _state(directory), busy=True, **public)
+
+
+def _existing_submission(directory, cells, *, allow_waiting):
+    # A repeated run ID means the same submission, never a second simulation.
+    request = _request(directory)
+    if request['cells'] != (8 if cells is None else cells):
+        raise JobError('REQUEST_CONFLICT', 'That job ID already belongs to different inputs.')
+    return _status(directory, allow_waiting=allow_waiting, request=request)
 
 
 def cancel(root, job_id):
@@ -386,16 +398,12 @@ def run(root, job_id, *, cells=None, resume=False, executor=None):
     _path_budget(directory)
     if cells is not None and (type(cells) is not int or not 5 <= cells <= 64):
         raise JobError('INVALID_REQUEST', 'Cells must be an integer between 5 and 64.')
-    # A repeated run ID means the same submission, never a second simulation.
     if not resume and directory.exists():
-        request = _request(directory)
-        if request['cells'] != (8 if cells is None else cells):
-            raise JobError('REQUEST_CONFLICT', 'That job ID already belongs to different inputs.')
-        return status(root, job_id)
+        return _existing_submission(directory, cells, allow_waiting=True)
     with _lock(root / 'active.lock'):
         if not resume:
-            if directory.exists():
-                return run(root, job_id, cells=cells, executor=executor)
+            if directory.exists():      # published while this call waited for the lock it now holds
+                return _existing_submission(directory, cells, allow_waiting=False)
             if sum(bool(JOB_ID.fullmatch(path.name)) for path in root.iterdir()) >= MAX_JOBS:
                 raise JobError('JOB_LIMIT', 'This jobs directory has reached its 32-job limit; retain or archive jobs before using a new directory.')
             request = dict(schema=REQUEST_SCHEMA, job_id=job_id, case_id=CASE,

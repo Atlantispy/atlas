@@ -12,6 +12,7 @@ if __name__ == '__main__' and not __package__:
 
     _script_sys.path.insert(0, str(_ScriptPath(__file__).resolve().parents[3]))
 
+from concurrent.futures import CancelledError
 from dataclasses import dataclass
 import hashlib
 import json
@@ -58,7 +59,7 @@ class WorldMotion:
             record = json.loads(self.payload)
             if type(record) is not dict or record.get('schema') != METHOD or _encode(record) != self.payload:
                 _fail('Non-canonical initial-motion payload.')
-        except (ValueError, RecursionError, UnicodeError) as exc:
+        except (ValueError, RecursionError, UnicodeError):
             _fail('Malformed initial-motion payload.')
 
     @property
@@ -340,6 +341,24 @@ def _segments(atlas, structure, intervals, plates, omega, edge_data, check):
     return segments, contacts, continental_rms
 
 
+class _Deadline:
+    """The caller's cancellation or the wall-time limit, whichever a poll sees first.
+
+    A second copy of new_world_layout._Cancellation with a fixed end time: this module's saved records bind only
+    this file and the arc adapter, so it does not import the layout tool.
+    """
+    def __init__(self, end, external):
+        self.end, self.external, self.reason = end, external, None
+
+    def is_set(self):
+        if self.reason is None:
+            if self.external is not None and self.external.is_set():
+                self.reason = 'CANCELLED'
+            elif time.perf_counter() >= self.end:
+                self.reason = 'TIME_LIMIT'
+        return self.reason is not None
+
+
 def generate_motion(plan, candidate, structure, *, cancel=None):
     started = time.perf_counter()
     plan = validate_plan(plan)
@@ -361,12 +380,11 @@ def generate_motion(plan, candidate, structure, *, cancel=None):
     binding = _source_binding()
     budget = WorkBudget(plan['request']['resources']['max_work_bytes'])
 
+    from atlas_tectonics.planet.geometry import _check_cancel
+    limit = _Deadline(started+plan['request']['resources']['max_wall_seconds'], cancel)
+
     def check():
-        if cancel is not None:
-            from atlas_tectonics.planet.geometry import _check_cancel
-            _check_cancel(cancel)
-        if time.perf_counter()-started >= plan['request']['resources']['max_wall_seconds']:
-            raise ContractError('TIME_LIMIT', 'Initial-motion time budget expired.')
+        _check_cancel(limit)
 
     # Bounded polynomial work, no dense spatial raster or pairwise plate samples.
     n, ne, nv = 3*len(atlas.plate_ids), len(atlas.interplate_edges), len(atlas.vertex_ids)
@@ -375,7 +393,7 @@ def generate_motion(plan, candidate, structure, *, cancel=None):
         with budget.reserve(workspace, category='initial-motion-adapter'), ExecutionContext() as context:
             check()
             try:
-                intervals = crust_intervals(atlas, structure, budget=budget, cancel=cancel)
+                intervals = crust_intervals(atlas, structure, budget=budget, cancel=limit)
             except ContractError as exc:
                 if exc.code == 'ARC_GEOMETRY_REFUSED':
                     _fail(str(exc))
@@ -386,7 +404,7 @@ def generate_motion(plan, candidate, structure, *, cancel=None):
                     {c.column_id:c.crust_type for c in structure.state.case.columns}, plan['streams']['plate_motion'])
             check()
             angular = {p:omega[i].tolist() for i,p in enumerate(plates)}
-            native = evaluate_plate_kinematics(atlas, angular, budget=budget, cancel=cancel)
+            native = evaluate_plate_kinematics(atlas, angular, budget=budget, cancel=limit)
             segments, contacts, continental_rms = _segments(atlas, structure, intervals, plates, omega, edges, check)
             diagnostics['continental_boundary_rms_m_s'] = continental_rms
             diagnostics['own_area_rate_sr_s'] = native['own_area_rate_sr_s']
@@ -428,6 +446,10 @@ def generate_motion(plan, candidate, structure, *, cancel=None):
             return result
     except MemoryLimitError as exc:
         raise ContractError('MEMORY_LIMIT', 'Initial motion exceeds the requested work budget.') from exc
+    except CancelledError:
+        if limit.reason == 'TIME_LIMIT':    # the reservation and context have already unwound
+            raise ContractError('TIME_LIMIT', 'Initial-motion time budget expired.') from None
+        raise
 
 
 def check_motion(plan, atlas, structure, motion, *, current=False):

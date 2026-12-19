@@ -342,13 +342,15 @@ class _Cancel:
             raise CancelledError()
 
 
-def _public(directory, state, busy=False):
+def _public(directory, state, busy=False, *, allow_waiting=True, request=None):
     result = dict(state)
     # Requested schedule, not an assertion that every time has a saved result.
-    request, _ = _request(directory)
+    if request is None:
+        request, _ = _request(directory)
     result['requested_elapsed_s'] = request['schedule_s']
     # The root lock distinguishes a live submitter from a process killed before it could record terminal status.
-    waiting = (result['state'] in ACTIVE and result.get('phase') == jobs.SUBMITTED
+    # A caller that itself holds active.lock passes allow_waiting=False: its own lock is no live submitter.
+    waiting = (allow_waiting and result['state'] in ACTIVE and result.get('phase') == jobs.SUBMITTED
                and (busy or jobs._busy(directory.parent, 'active.lock')))
     if result['state'] in ACTIVE and not busy and not waiting:
         result['state'] = 'interrupted'
@@ -544,7 +546,7 @@ def submit(root, job_id, source, *, options, schedule_s, max_wall_seconds=MAX_SE
             original, _ = _request(directory)
             if original != request:
                 _fail('REQUEST_CONFLICT')
-            return status(root, job_id)
+            return _status(directory, allow_waiting=False, request=original)
         if sum(bool(jobs.JOB_ID.fullmatch(p.name)) for p in root.iterdir()) >= jobs.MAX_JOBS:
             _fail('JOB_LIMIT')
         # Published complete by one rename: never a job directory without its frozen input, request and status.
@@ -567,15 +569,20 @@ def resume(root, job_id, *, max_new_outputs=None):
 
 
 def status(root, job_id):
-    _, directory = jobs._paths(root, job_id)
-    _request(directory)
+    return _status(jobs._paths(root, job_id)[1])
+
+
+def _status(directory, *, allow_waiting=True, request=None):
+    if request is None:
+        request, _ = _request(directory)
+    public = dict(allow_waiting=allow_waiting, request=request)
     try:
         with jobs._lock(directory / 'worker.lock'):
-            return _public(directory, _state(directory))
+            return _public(directory, _state(directory), **public)
     except jobs.JobError as exc:
         if exc.code != 'RUN_BUSY':
             raise
-    return _public(directory, _state(directory), busy=True)
+    return _public(directory, _state(directory), busy=True, **public)
 
 
 def cancel(root, job_id):

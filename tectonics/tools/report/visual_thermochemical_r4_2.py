@@ -9,12 +9,14 @@ if __name__ == '__main__' and not __package__:
 
     _script_sys.path.insert(0, str(_ScriptPath(__file__).resolve().parents[3]))
 
-import argparse,hashlib,json,os,shutil,sys,tempfile
+import hashlib,sys
 from pathlib import Path
 import numpy as np
 ROOT=Path(__file__).resolve().parents[2]
 sys.dont_write_bytecode=True
+if str(ROOT.parent) not in sys.path: sys.path.insert(0, str(ROOT.parent))    # for the shared staging helper
 sys.path[:0]=[str(ROOT/'src'),str(ROOT/'tools'),str(ROOT)]
+from tectonics.tools.report import _visual_staging as staging
 from tectonics.tools.run.thermochemical_example import evolve_example
 from atlas_tectonics.planet.timebase import JULIAN_MEGAYEAR,JULIAN_YEAR
 
@@ -68,29 +70,15 @@ def render(destination):
         display_only_interpolation='Arithmetic face-to-centre average for velocity arrows/speed, not used for transport.',
         data_hashes={k:hashlib.sha256(a.tobytes()).hexdigest() for k,a in data.items()},
         outputs={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(destination.iterdir())})
-    (destination/'visual_manifest.json').write_text(json.dumps(result,indent=2,allow_nan=False)+'\n')
+    staging.write_manifest(destination,result)
     return result
 
 
 def main(argv=None):
-    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--output',type=Path,required=True)
-    destination=parser.parse_args(argv).output.absolute()
-    if any(p.is_symlink() for p in (destination,*destination.parents)):raise ValueError('linked output destinations refused')
-    if destination.exists():raise FileExistsError('use a new R4.2 visual output directory')
-    destination.parent.mkdir(parents=True,exist_ok=True)
-    claim=destination.with_name(destination.name+'.preparing')
-    fd=os.open(claim,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600);os.close(fd);stage=None
-    try:
-        stage=Path(tempfile.mkdtemp(prefix='.atlas-r4-2-visual-',dir=destination.parent));r=render(stage)
-        if destination.exists():raise FileExistsError('output appeared during rendering')
-        stage.rename(destination)
-        print(json.dumps({'status':r['status'],'outputs':list(r['outputs']),'R4_status':'IN_PROGRESS','source_unchanged':True}))
-    finally:
-        if stage is not None and stage.exists():shutil.rmtree(stage)
-        claim.unlink(missing_ok=True)
-    return 0
+    return staging.publish(argv,render,
+        lambda r:{'status':r['status'],'outputs':list(r['outputs']),'R4_status':'IN_PROGRESS','source_unchanged':True},
+        description=__doc__,prefix='.atlas-r4-2-visual-',linked='linked output destinations refused',
+        existing='use a new R4.2 visual output directory',appeared='output appeared during rendering')
 
 if __name__=='__main__':
-    try:raise SystemExit(main())
-    except (OSError,ValueError,ImportError) as e:
-        print(json.dumps({'status':'BLOCKED_R4_2_VISUAL_QA','error':str(e)}),file=sys.stderr);raise SystemExit(2)
+    staging.run_cli(main,'BLOCKED_R4_2_VISUAL_QA')

@@ -63,15 +63,16 @@ def _sha(value: str, label: str) -> str:
 
 
 def _check_json(value, depth=0, active=None):
+    """Refuse anything but exact, finite, acyclic JSON; returns the deepest level reached."""
     if depth > _MAX_DEPTH:
         raise CacheError("JSON nesting limit exceeded")
     kind = type(value)
     if value is None or kind in (str, int, bool):
-        return
+        return depth
     if kind is float:
         if not math.isfinite(value):
             raise CacheError("Nonfinite JSON number")
-        return
+        return depth
     if kind not in (dict, list):
         raise CacheError("Only exact JSON value types are supported")
     if active is None:
@@ -80,21 +81,28 @@ def _check_json(value, depth=0, active=None):
     if identity in active:
         raise CacheError("Cyclic JSON value")
     active.add(identity)
+    deepest = depth
     try:
         if kind is dict:
             for key, item in value.items():
                 if type(key) is not str:
                     raise CacheError("JSON object keys must be strings")
-                _check_json(item, depth + 1, active)
+                deepest = max(deepest, _check_json(item, depth + 1, active))
         else:
             for item in value:
-                _check_json(item, depth + 1, active)
+                deepest = max(deepest, _check_json(item, depth + 1, active))
     finally:
         active.remove(identity)
+    return deepest
 
 
 def _encode(value, limit=MAX_RECORD_BYTES) -> bytes:
-    _check_json(value)
+    return _encode_checked(value, limit)[0]
+
+
+def _encode_checked(value, limit, *, verify=True):
+    """Canonical bytes and the deepest level; verify=False is for a value _decode has just checked."""
+    depth = _check_json(value) if verify else None
     result = bytearray()
     try:
         encoder = json.JSONEncoder(ensure_ascii=False, allow_nan=False,
@@ -108,7 +116,26 @@ def _encode(value, limit=MAX_RECORD_BYTES) -> bytes:
         raise
     except (TypeError, ValueError, UnicodeError, OverflowError, RecursionError) as exc:
         raise CacheError("Invalid JSON value") from exc
-    return bytes(result)
+    return bytes(result), depth
+
+
+def _envelope(key, namespace, digest, value_raw, mac=None):
+    """The canonical bytes of a record, or of its authenticated body when mac is None.
+
+    Every field but the value is 64 hex characters or the schema, so this equals the sorted compact JSON.
+    """
+    return b"".join((
+        b'{"key":"', key.encode("ascii"), b'",',
+        b"" if mac is None else b'"mac":"' + mac.encode("ascii") + b'",',
+        b'"namespace":"', namespace.encode("ascii"), b'","schema":', _SCHEMA_BYTES, b',"value":', value_raw,
+        b',"value_sha256":"', digest.encode("ascii"), b'"}'))
+
+
+_SCHEMA_BYTES = json.dumps(SCHEMA).encode("ascii")
+_PROBE = _envelope("0" * 64, "0" * 64, "0" * 64, b"\0", "0" * 64)
+_RAW_PREFIX = _PROBE.index(b"\0")        # record bytes before the value
+_RAW_OVERHEAD = len(_PROBE) - 1          # record bytes other than the value
+del _PROBE
 
 
 def _pairs(items):
@@ -326,7 +353,8 @@ class Store:
     def _path(self, key):
         return self.root / self.namespace / (_sha(key, "key") + ".json")
 
-    def _read(self, key):
+    def _read_entry(self, key):
+        """The saved value and its canonical bytes, or None."""
         path = self._path(key)
         _check_path(path, missing=True, directory=False)
         if not path.exists():
@@ -341,26 +369,31 @@ class Store:
             raise CacheError("Cache record identity does not match invocation")
         _sha(record["value_sha256"], "value hash")
         _sha(record["mac"], "authentication code")
-        if _encode(record) != raw:
+        # One encode of the value serves the canonical, authentication and digest checks. The limits are those
+        # the whole record met when it was encoded in one piece.
+        value_raw, _ = _encode_checked(record["value"], MAX_RECORD_BYTES - _RAW_PREFIX, verify=False)
+        if len(value_raw) > MAX_RECORD_BYTES - _RAW_OVERHEAD:
+            raise _Oversize("Cache record byte limit exceeded")
+        digest = record["value_sha256"]
+        if _envelope(key, self.namespace, digest, value_raw, record["mac"]) != raw:
             raise CacheError("Cache record is not canonical JSON")
-        body = {name: value for name, value in record.items() if name != "mac"}
-        expected_mac = hmac.new(self._key, _encode(body), hashlib.sha256).hexdigest()
+        expected_mac = hmac.new(self._key, _envelope(key, self.namespace, digest, value_raw),
+                                hashlib.sha256).hexdigest()
         if not hmac.compare_digest(expected_mac, record["mac"]):
             raise CacheError("Cache record authentication failed")
-        value_raw = _encode(record["value"])
         if not hmac.compare_digest(hashlib.sha256(value_raw).hexdigest(),
                                    record["value_sha256"]):
             raise CacheError("Cache result hash does not match")
         self._stats["bytes_read"] += len(raw)
-        return record["value"]
+        return record["value"], value_raw
 
     def get(self, key: str) -> dict | None:
         try:
             with self._locked():
                 self._check_key()
-                result = self._read(key)
-                self._stats["misses" if result is None else "hits"] += 1
-                return result
+                entry = self._read_entry(key)
+                self._stats["misses" if entry is None else "hits"] += 1
+                return None if entry is None else entry[0]
         except (CacheError, OSError):
             with self._mutex:
                 self._stats["errors"] += 1
@@ -372,18 +405,19 @@ class Store:
             if type(value) is not dict:
                 raise CacheError("Cache results must be JSON dictionaries")
             try:
-                value_raw = _encode(value)
-                body = {"schema": SCHEMA, "namespace": self.namespace, "key": key,
-                        "value_sha256": hashlib.sha256(value_raw).hexdigest(),
-                        "value": _decode(value_raw)}
-                body_raw = _encode(body)
-                record = dict(body, mac=hmac.new(
-                    self._key, body_raw, hashlib.sha256).hexdigest())
-                raw = _encode(record)
+                value_raw, depth = _encode_checked(value, MAX_RECORD_BYTES)
+                if depth == _MAX_DEPTH:         # one level deeper inside the record
+                    raise CacheError("JSON nesting limit exceeded")
+                if len(value_raw) > MAX_RECORD_BYTES - _RAW_OVERHEAD:
+                    raise _Oversize("Cache record byte limit exceeded")
+                digest = hashlib.sha256(value_raw).hexdigest()
+                mac = hmac.new(self._key, _envelope(key, self.namespace, digest, value_raw),
+                               hashlib.sha256).hexdigest()
+                raw = _envelope(key, self.namespace, digest, value_raw, mac)
             except _Oversize:
                 with self._locked():
                     self._check_key()
-                    if self._read(key) is not None:
+                    if self._read_entry(key) is not None:
                         # An existing bounded record cannot have equal canonical
                         # bytes to an oversized value/envelope for this identity.
                         raise CacheConflictError("Oversized different result for identical invocation identity")
@@ -391,9 +425,9 @@ class Store:
                 return
             with self._locked():
                 self._check_key()
-                old = self._read(key)
+                old = self._read_entry(key)
                 if old is not None:
-                    if _encode(old) != value_raw:
+                    if old[1] != value_raw:
                         raise CacheConflictError("Different result for identical invocation identity")
                     self._stats["unchanged"] += 1
                     return

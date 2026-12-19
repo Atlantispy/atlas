@@ -14,6 +14,7 @@ from collections import deque
 import hashlib
 import json
 import math
+import numbers
 import os
 from pathlib import Path
 import queue
@@ -23,6 +24,16 @@ import time
 import tomllib
 
 from tectonics.tools.run.i01_gibbs_provider import Point, PhasePoint, check, finite
+
+
+def _wire(value):
+    """A real number as a builtin float for the TOML request; anything else is left for the worker to refuse."""
+    if not isinstance(value, numbers.Real) or isinstance(value, bool):
+        return value
+    try:
+        return float(value)
+    except OverflowError as exc:
+        raise ValueError('request value outside the binary64 range') from exc
 
 
 class MAGEMinG25:
@@ -117,7 +128,9 @@ class MAGEMinG25:
         if not self._lock.acquire(blocking=False):
             raise RuntimeError('one request at a time per prepared G25 worker')
         try:
-            payload = f'p = {p!r}\nt = {t!r}\nb = {list(bulk)!r}\n'.encode()
+            # NumPy 2 scalars print as np.float64(...), which is not TOML: send builtin floats.
+            p, t = _wire(p), _wire(t)
+            payload = f'p = {p!r}\nt = {t!r}\nb = {[_wire(x) for x in bulk]!r}\n'.encode()
             self.process.stdin.write(base64.b64encode(payload).decode()+'\n')
             self.process.stdin.flush()
             r = self._response(until, cancel)
