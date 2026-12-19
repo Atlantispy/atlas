@@ -3,6 +3,29 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev404 - 2026-12-19
+
+### Development tools and tests
+
+- `tools/test_impact.py` now names test modules the way the test runner
+  does. Since the tests moved into folders, it had treated every changed
+  test file as outside the suite, and when a change called for a whole
+  test module it asked the runner for a module called `tests`, which the
+  runner ignored without saying so. The tests that ran the changed code
+  were still selected; the widening to whole modules was lost.
+- Removed `test_heat_hc_r1.py`, a copy of five tests that also live in
+  `test_heat_speed_r1.py`, and three tests that no longer checked
+  anything since the refusals they were written for were removed
+  (0.1.0.dev90): they only repeated a call other tests already make, or
+  tested Python's own `math.fsum`. Removed one unused patch from the
+  end-carry test.
+- Documentation: six line links in `docs/SHARED_ENGINEERING.md` pointed
+  at blank or comment lines and now point at the code they name; one
+  changelog link in the coupling guide pointed at a heading that does
+  not exist.
+
+No program source changed.
+
 ## 0.1.0.dev403 - 2026-12-19
 
 ### Tectonics

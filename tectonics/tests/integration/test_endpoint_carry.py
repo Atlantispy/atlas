@@ -385,10 +385,9 @@ class EndpointCarry(unittest.TestCase):
             # The workspace is sized from the support's constraint width measured once.
             from atlas_tectonics.integration.coupling.regional_inventory import _width
             with carry.support_scope():
-                with patch.object(EC.G, '_restore_scratch', wraps=EC.G._restore_scratch):
-                    for side in (False, True, False):
-                        self.assertEqual(carry._support_memo(side, self.old, self.old['duration_s'])[2],
-                                         _width(self.old['constraints']))
+                for side in (False, True, False):
+                    self.assertEqual(carry._support_memo(side, self.old, self.old['duration_s'])[2],
+                                     _width(self.old['constraints']))
                 self.assertEqual([key for key in carry._scope[0] if key is not None],
                                  [(False, str(self.old['duration_s'])), (True, str(self.old['duration_s']))])
             self.assertEqual(D._restore_scratch(first, widest=_width(self.old['constraints'])),

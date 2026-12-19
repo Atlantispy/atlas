@@ -509,6 +509,24 @@ class ImpactSelectionTests(unittest.TestCase):
         self.assertEqual(result['units'], ['test_x.Lists', 'test_x.Observes', 'test_x.Runs_a'] + self.always)
         self.assertEqual(result['modules'], [])
 
+    def test_a_nested_packaged_suite_names_modules_as_the_runner_does(self):
+        """Units named tests.<folder>.<module>.<Class>: a changed test file and a structural hit give that module."""
+        nested = 'tectonics/tests/sub/test_n.py'
+        write(self.root/nested, 'def test():\n    pass\n')
+        git(self.root, 'add', '-A')
+        git(self.root, 'commit', '-q', '-m', 'nested')
+        self.base = git(self.root, 'rev-parse', 'HEAD').strip()
+        unit = dict(self.map['units']['test_x.Imports_only'])
+        the_map = dict(self.map, commit=self.base, files=impact.tracked_blobs(self.root),
+                       units={'tests.sub.test_n.A': dict(unit), 'tests.sub.test_n.B': dict(unit, modules=[])})
+        write(self.root/nested, 'def test():\n    return 1\n')
+        result = self.select(None, files=[nested], the_map=the_map)
+        self.assertEqual((result['modules'], result['outside_scope']), (['tests.sub.test_n'], []))
+        write(self.root/'pkg'/'a.py', 'def f():\n    return 1\nCONST = 2\n')              # structural: module level
+        result = self.select(None, files=['pkg/a.py'], the_map=the_map)
+        self.assertEqual((result['units'], result['modules']), (['tests.sub.test_n.A'], ['tests.sub.test_n']))
+        self.assertEqual(impact.summarise(the_map, result)['selected_units'], 2)          # the whole module: A and B
+
     def test_a_body_change_that_does_not_compile_counts_as_structural(self):
         result = self.change('pkg/a.py', 'def f():\n    break\nCONST = 1\n')
         self.assertEqual(result['reasons']['pkg/a.py']['kind'], 'structural')

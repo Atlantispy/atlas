@@ -698,7 +698,7 @@ original order as part of the canonical result hash. Its focused save and
 reopen comparison matched the independently issued result ID and refused
 incorrect order and missing or wrong mesh bindings. The paired geometry,
 transport and storage checks cover those specific routes. The finite-arc timing
-in the [changelog](../../../CHANGELOG.md#unreleased) covers only the warmed
+in the [changelog](../../../CHANGELOG.md) covers only the warmed
 kernel. Whole-run timing and scientific acceptance remain open.
 
 Both frozen joined intervals completed independent reopen and adoption. The stored forward heat

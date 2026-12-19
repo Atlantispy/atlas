@@ -74,11 +74,6 @@ class MotionBinding(unittest.TestCase):
         self.assertEqual(step.state.state_id, hand.state.state_id)
         self.assertEqual(step.motion.motion_id, hand.motion.motion_id)
 
-    def test_each_binding_refuses_by_name(self):
-        motion = part_a_motion(self.state)
-        end = motion.header.interval[3]
-        B.advance_from_motion(self.state, motion, end_time_s=end).state
-
     def test_the_twin_world_advances_several_intervals_without_mixing(self):
         """The primary fixture slides its transform under D1 output for three intervals, one piece per face."""
         state = self.state

@@ -453,7 +453,17 @@ def _in_suite(the_map, path):
     scope = the_map.get('scope', dict(tests_dir=SUITE_DIR, patterns=list(SUITE_PATTERNS)))
     folder = PurePosixPath(path).parent.as_posix()
     name = PurePosixPath(path).name
-    return folder == scope['tests_dir'] and any(fnmatch.fnmatchcase(name, p) for p in scope['patterns'])
+    return ((folder == scope['tests_dir'] or folder.startswith(scope['tests_dir']+'/'))   # discovery descends
+            and any(fnmatch.fnmatchcase(name, p) for p in scope['patterns']))
+
+
+def _suite_modules(the_map):
+    """{suite file: its module as the runner names it}. The runner imports the suite folder as a package when
+    it has an __init__.py and otherwise from inside it; the recorded unit names show which."""
+    base = PurePosixPath(the_map.get('scope', dict(tests_dir=SUITE_DIR))['tests_dir'])
+    top = base.parent if any(u.startswith(base.name+'.') for u in the_map['units']) else base
+    return {path: '.'.join(PurePosixPath(path).relative_to(top).with_suffix('').parts)
+            for path in the_map['files'] if _in_suite(the_map, path)}
 
 
 def select(the_map, root, base, head=None, files=None, python=None):
@@ -463,6 +473,8 @@ def select(the_map, root, base, head=None, files=None, python=None):
     it is required for a recorded map."""
     root = Path(root)
     units = the_map['units']
+    suite = _suite_modules(the_map)
+    names = set(suite.values())
     reasons, chosen, modules, everything, outside, untouched = {}, set(), set(), [], [], []
     if 'fingerprint' in the_map:
         if python is None:
@@ -507,12 +519,12 @@ def select(the_map, root, base, head=None, files=None, python=None):
             everything.append('a file not in the map: '+path)
             continue
         if PurePosixPath(path).name.startswith('test_') and path.endswith('.py'):
-            if _in_suite(the_map, path):
-                modules.add(PurePosixPath(path).stem)
+            if path in suite:
+                modules.add(suite[path])
             else:
                 outside.append(path)
-        elif _in_suite(the_map, path):
-            modules.add(PurePosixPath(path).stem)
+        elif path in suite:
+            modules.add(suite[path])
         if path.endswith('.py'):
             if status == 'S':
                 python_changes.append([path, 'structural', None])
@@ -546,7 +558,8 @@ def select(the_map, root, base, head=None, files=None, python=None):
                     or (path in numba and row['numba'])):
                 hit.add(unit)
         if kind == 'structural':
-            modules |= {u.split('.', 1)[0] for u in hit if path in units[u]['modules']}
+            # A unit is a module (module-level fixtures) or a class in one, as in the runner's units_of.
+            modules |= {u if u in names else u.rsplit('.', 1)[0] for u in hit if path in units[u]['modules']}
         reasons[path] = dict(kind=kind, units=len(hit))
         if not hit and path not in outside:
             untouched.append(path)
@@ -561,7 +574,8 @@ def summarise(the_map, result):
     tests = {u: sum(' (' not in t for t in r['tests']) for u, r in the_map['units'].items()}   # not subtest records
     if result['all']:
         return dict(selected_units=len(tests), selected_tests=sum(tests.values()))
-    chosen = set(result['units']) | {u for u in tests if u.split('.', 1)[0] in result['modules']}
+    modules = set(result['modules'])
+    chosen = set(result['units']) | {u for u in tests if u in modules or u.rsplit('.', 1)[0] in modules}
     return dict(selected_units=len(chosen), selected_tests=sum(tests[u] for u in chosen))
 
 

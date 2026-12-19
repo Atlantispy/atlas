@@ -53,10 +53,6 @@ class ExactSumTests(unittest.TestCase):
             self.assertEqual(positive_sum(v).hex(),exact.hex(),i)
             self.assertEqual(positive_sum(v).hex(),math.fsum(v).hex(),i)
 
-    def test_overflow_and_invalid_data_refused(self):
-        for v in (np.array([np.finfo(float).max]*2),):
-            with self.assertRaises(OverflowError):math.fsum(v)
-
 
 class NativeTransportTests(unittest.TestCase):
     def test_varied_fields_bit_equal(self):

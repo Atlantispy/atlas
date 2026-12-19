@@ -195,10 +195,6 @@ class MaterialTransportTests(unittest.TestCase):
         self.assertEqual(s._payload,r.state._payload);self.assertEqual(s.time_s,r.state.time_s)
         assert_array_equal(r.accounts[:,2:5],0)
 
-    def test_reversal_requires_supplied_composition(self):
-        left=MaterialBoundary('open',None,'outside')
-        step(u=-np.ones(17),left=left)
-
     def test_empty_explicit_inflow_is_zero_not_missing(self):
         b=MaterialBoundary('open',{},'vacuum')
         r=step(left=b);assert_array_equal(r.accounts[:,6],0)
