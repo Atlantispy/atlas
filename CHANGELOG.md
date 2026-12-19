@@ -3,6 +3,28 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev429 - 2026-12-19
+
+### Chain restart works where Windows gives a folder a short (8.3) name
+
+- Fixed. `chain_restart.py` failed with `not inside …` when the temporary or
+  save folder was reached by its 8.3 short name (as on GitHub's Windows runners),
+  because some paths were expanded to the long name and then compared with the
+  short one as text.
+- Changed behaviour. Staged and recorded paths now keep the save's own spelling
+  rather than a long-expanded one. Paths are still resolved where a link could
+  hide something: the Atlas package found by this Python, and the protected save
+  trees. The given spelling is kept only when it names the same folder. Short and
+  long names are compared only in long form.
+- A journal's `written_with` holds one entry per folder however it is spelt.
+  Earlier holders of that folder are kept, in order, in `written_before`, in
+  every spelling they were written in, so a later move still maps a path
+  recorded under either name; a `written_before` with nothing to keep is no
+  longer left in the journal.
+- Checks: `tests/test_iv1_chain_resume.py` under a normal and a short `TEMP`;
+  existing tests now also cover a junction under, or as, the folder an imported
+  file is read from, and both journal cases above.
+
 ## 0.1.0.dev428 - 2026-12-19
 
 ### A W12 save or managed job made by another version is read and continued

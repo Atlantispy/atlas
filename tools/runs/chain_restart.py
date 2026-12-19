@@ -453,7 +453,13 @@ def _active_package_root(save):
     """The Atlas this Python would import (found, not imported), else this checkout's; never one inside ``save``."""
     spec = importlib.util.find_spec('atlas_tectonics')
     origin = getattr(spec, 'origin', None)
-    root = Path(origin).resolve().parents[1] if isinstance(origin, str) and Path(origin).is_file() else _DEFAULT_CHECKOUT
+    if isinstance(origin, str) and Path(origin).is_file():
+        root = Path(origin).resolve().parents[1]      # resolved, so a linked parent cannot hide a package in the save
+        found = Path(os.path.abspath(origin)).parents[1]
+        if chain.same_path(found, root):              # the same folder (8.3 spelling only): keep the found spelling
+            root = found
+    else:
+        root = _DEFAULT_CHECKOUT
     _require(not chain.inside(root, save),
              f'this Python finds atlas_tectonics inside the save ({root}): run chain_restart with your own installed '
              f'Python and Atlas, or pass {OWNER} to restart an unmoved, unchanged save with its own runtime')
@@ -738,6 +744,10 @@ def _load_common_inputs(
                  f'target_home {target} does not hold the selected save and journal')
     source_trees = chain.protected_trees(source_profile)
     home = Path(os.path.commonpath(list(source_trees.values())))
+    preferred = target if target is not None else os.path.commonpath([
+        os.path.abspath(source_profile['output_directory']), os.path.abspath(source_profile['store_directory'])])
+    if chain.same_path(preferred, home):        # the save's own spelling of the same folder, not the resolved one
+        home = Path(preferred)
     check_config['profile'] = dict(earlier_profile_ref)
     tmpl_pkg_root = check_config['package'].get('root')
     if not (isinstance(tmpl_pkg_root, str) and chain.same_path(tmpl_pkg_root, pkg_root)):
@@ -787,11 +797,12 @@ def _ordinary_file(path, folder):
     """#126: ``path``, a regular file under ``folder`` reached through no link, junction or other reparse point (the
     folder itself included): an imported save's own files, or a copied interpreter's .pth, are what is read."""
     path, folder = Path(os.path.abspath(path)), Path(os.path.abspath(folder))
-    _require(folder in path.parents, f'not inside {folder}: {path}')
+    long, long_folder = Path(chain._long_abspath(path)), Path(chain._long_abspath(folder))   # 8.3 names compare equal
+    _require(long_folder in long.parents, f'not inside {folder}: {path}')
     _require(stat.S_ISREG(chain.refuse_reparse(path).st_mode), f'not a regular file: {path}')
-    for parent in path.parents:
+    for parent, long_parent in zip(path.parents, long.parents, strict=True):
         chain.refuse_reparse(parent)
-        if parent == folder:
+        if long_parent == long_folder:
             return path
 
 def _read_src_version(pkg_root):
@@ -857,15 +868,15 @@ def _imported_defaults(journal_path, source_journal_sha256=None, *, route='data'
              and isinstance(template['package'].get('root'), str), f'not a chain configuration: {template_path}')
     then = Path(os.path.abspath(template['journal_directory']))
     package = template['package']['root']
-    _require(len(then.parts) > depth and os.path.normcase(then.relative_to(then.parents[depth - 1]))
-             == os.path.normcase(now.relative_to(save)),
-             f'the journal is not in the folder its configuration names: {journal_path}')
+    _require(len(then.parts) > depth, f'the journal is not in the folder its configuration names: {journal_path}')
     was = then.parents[depth - 1]
-    _require(chain.inside(template['profile']['path'], was),
-             f'the configuration names a profile outside the imported save: {template_path}')
+    _require(os.path.normcase(chain.relative(then, was) or '') == os.path.normcase(chain.relative(now, save) or ''),
+             f'the journal is not in the folder its configuration names: {journal_path}')
+    rel_prof = chain.relative(template['profile']['path'], was)     # 8.3-insensitive, unlike a lexical relocate
+    _require(rel_prof is not None, f'the configuration names a profile outside the imported save: {template_path}')
     checkout = _DEFAULT_CHECKOUT
     SP, = chain.shared_modules(checkout, ('atlas_shared.execution.save_points',))
-    profile_path = _ordinary_file(SP.relocate(template['profile']['path'], str(was), str(save)), save)
+    profile_path = _ordinary_file(save.joinpath(*rel_prof.split('/')), save)
     profile, _ = chain.read_json(profile_path, template['profile']['sha256'])
     _require(isinstance(profile, dict), 'the imported profile is not a JSON object')
     written = template['save_root'] if isinstance(template.get('save_root'), str) else SP.save_root(profile)
@@ -873,8 +884,10 @@ def _imported_defaults(journal_path, source_journal_sha256=None, *, route='data'
     found = ({'path': str(profile_path), 'sha256': template['profile']['sha256']}, profile, earlier, earlier_sha)
     if route == 'named':
         unmoved = chain.same_path(was, save)
-        return (str(template_path), None if unmoved else str(save), package if unmoved else
-                SP.relocate(package, str(was), str(save)) if chain.inside(package, was) else str(checkout), None)
+        rel_pkg = chain.relative(package, was)
+        moved_pkg = (str(save) if chain.same_path(package, was) else
+                     str(save.joinpath(*rel_pkg.split('/'))) if rel_pkg is not None else str(checkout))
+        return str(template_path), None if unmoved else str(save), package if unmoved else moved_pkg, None
     if route == 'owner':
         root, python = chain.member(template, 'interpreter', 'root'), template.get('python')
         _require(chain.same_path(was, save) and (package_root is None or chain.same_path(package_root, package))

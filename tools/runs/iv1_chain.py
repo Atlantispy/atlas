@@ -2211,16 +2211,32 @@ class Chain:
         first = named(raw, self.move[1], member(earlier, 'pre_checks', 'probe', 'base_prefix'),
                       os.path.abspath(os.path.join(raw['workspace'], raw['native_root'])))
         here = named(self.profile, self.move[2], self.config['interpreter']['root'], self.config['package']['root'])
-        held = {self.move[1]: first, **(known if type(known) is dict else {})}
-        for root, names in held.items():
-            if same_path(root, self.move[2]) and names != here and names not in before:
+
+        def remember(names):            # compared as written: moved() maps each spelling a record may carry
+            if names != here and names not in before:
                 before.append(names)
+        # one entry per folder, however spelt: a folder's earlier holders go to written_before, in order
+        groups, seen_known = {_norm_path(self.move[1]): (self.move[1], first)}, set()
+        for root, names in (known.items() if type(known) is dict else ()):
+            if type(names) is not dict:
+                continue
+            norm = _norm_path(root)
+            if norm in seen_known:
+                remember(groups[norm][1])
+            seen_known.add(norm)
+            groups[norm] = (root, names)
+        active = _norm_path(self.move[2])
+        if active in groups:
+            remember(groups.pop(active)[1])
         self.move[4].clear()
-        self.move[4].update({**held, self.move[2]: here})
+        self.move[4].update({root: names for root, names in groups.values()})
+        self.move[4][self.move[2]] = here
         self.journal['written_with'] = dict(self.move[4])
         if before:
             self.journal['written_before'] = before
             self.move[4][None] = before
+        else:                           # drop what the provisional note_workspaces(None) recorded
+            self.journal.pop('written_before', None)
     def pth_substituted(self, old):
         """#126 (A, Michael): this moved save's interpreter tree, with the earlier journal's .pth hash in place of the
         one line chain_restart rewrote, is the tree ``old`` recorded (interpreter_checks earlier_pth_tree_sha256)."""

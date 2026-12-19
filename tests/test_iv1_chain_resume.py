@@ -1553,14 +1553,28 @@ class ChainRestartTests(unittest.TestCase):
             if label == 'third':                 # ... and on from there on the first again (three installations, one folder)
                 # each installation the folder held is kept in order; a word under any of them is taken to the one here,
                 # its Python too (an interpreter-only change), and no other word is touched
-                held, here_names = d3['written_before'], d3['written_with'][str(bump['home'])]
-                self.assertEqual([names['package'] for names in held], [str(v1 / 'tectonics' / 'src'), str(v2 / 'tectonics' / 'src')])
-                move = (__import__('atlas_shared.execution.save_points', fromlist=['x']), str(bump['home']), str(bump['home']),
-                        here_names['package'], {str(bump['home']): here_names, None: held})
-                self.assertEqual(iv1_chain.moved(move, [str(v2 / 'interp' / 'python.exe'), str(v1 / 'interp' / 'python.exe'),
-                                                        str(v2 / 'tectonics' / 'src' / 'a.py'), str(self.root / 'ws_v4' / 'a.py')]),
-                                 [str(v3 / 'interp' / 'python.exe')] * 2 + [str(v3 / 'tectonics' / 'src' / 'a.py'),
-                                                                           str(self.root / 'ws_v4' / 'a.py')])
+                here_keys = [k for k in d3['written_with'] if iv1_chain.same_path(k, bump['home'])]
+                self.assertEqual(len(here_keys), 1)
+                here_key = here_keys[0]
+                held, here_names = d3['written_before'], d3['written_with'][here_key]
+                self.assertEqual(len(held), 2)
+                for names, expected_pkg in zip(held, (v1 / 'tectonics' / 'src', v2 / 'tectonics' / 'src'), strict=True):
+                    self.assertTrue(iv1_chain.same_path(names['package'], expected_pkg))
+                v1_names, v2_names = held
+                move = (__import__('atlas_shared.execution.save_points', fromlist=['x']), here_key, here_key,
+                        here_names['package'], {here_key: here_names, None: held})
+                mapped = iv1_chain.moved(move, [
+                    str(Path(v2_names['interpreter']) / 'python.exe'),
+                    str(Path(v1_names['interpreter']) / 'python.exe'),
+                    str(Path(v2_names['package']) / 'a.py'),
+                    str(self.root / 'ws_v4' / 'a.py'),
+                ])
+                for actual, expected in zip(mapped[:3], (
+                        Path(here_names['interpreter']) / 'python.exe',
+                        Path(here_names['interpreter']) / 'python.exe',
+                        v3 / 'tectonics' / 'src' / 'a.py'), strict=True):
+                    self.assertTrue(iv1_chain.same_path(actual, expected), (actual, expected))
+                self.assertEqual(mapped[3], str(self.root / 'ws_v4' / 'a.py'))
                 s3b, code, d3b = restart(Path(s3['journal']), bump, fail='6-interval-reader')
                 self.assertEqual((code, d3b['resume']['reused']), (1, four + ['5-interval-producer']), d3b.get('stop'))
                 # negative twin: one word of step 1's journaled command changed: nothing is reused, nothing launched
@@ -2857,6 +2871,42 @@ class ChainRestartTests(unittest.TestCase):
             _winapi.CreateJunction(str(long_root), str(junc))
             self.assertFalse(iv1_chain.same_path(junc, long_root))
             self.assertFalse(iv1_chain.inside(junc / 'home', long_root))
+            (long_root / 'probe.txt').write_text('x', encoding='utf-8')
+            for folder in (self.root, junc):        # a junction below the folder, or as it, is refused
+                with self.assertRaisesRegex(iv1_chain.ChainStop, 'reparse point'):
+                    chain_restart._ordinary_file(junc / 'probe.txt', folder)
+
+        # note_workspaces: one written_with entry per folder however spelt, the provisional call's history dropped,
+        # and every spelling an earlier holder was written in kept for moved()
+        SP = __import__('atlas_shared.execution.save_points', fromlist=['x'])
+        ws, home = str(self.root / 'ws'), str(long_root / 'home')
+        def noted(known, package, before=None):
+            here = {'workspace': ws, 'interpreter': 'I3', 'package': str(package)}
+            chain = types.SimpleNamespace(
+                raw_profile={'workspace': ws, 'native_root': 'src'}, profile={'workspace': ws}, journal={},
+                config={'interpreter': {'root': 'I3'}, 'package': {'root': str(package)}},
+                move=(SP, str(alias_root / 'home'), home, str(package), {}))
+            iv1_chain.Chain.note_workspaces(chain, None)
+            self.assertEqual(len(chain.journal['written_before']), 1)        # the fallback first holder
+            iv1_chain.Chain.note_workspaces(chain, {'written_with': known, 'written_before': before})
+            self.assertEqual([k for k in chain.journal['written_with'] if iv1_chain.same_path(k, home)], [home])
+            return chain, here
+        pkg = long_root / 'p3'
+        chain, here = noted({home: {'workspace': ws, 'interpreter': 'I3', 'package': str(pkg)}}, pkg)
+        self.assertNotIn('written_before', chain.journal)
+        # A-short, then A-long, then B: a word written under A-short still reaches B
+        short_holder = {'workspace': ws, 'interpreter': 'I3', 'package': str(alias_root / 'p3')}
+        chain, long_holder = noted({str(alias_root / 'home'): short_holder}, pkg)
+        if short_str is not None:
+            self.assertEqual(chain.journal['written_before'], [short_holder])
+        b = self.root / 'pkg_b'
+        chain, _ = noted(chain.journal['written_with'], b, chain.journal.get('written_before'))
+        word, other = str(alias_root / 'p3' / 'a.py'), str(self.root / 'elsewhere' / 'a.py')
+        self.assertEqual(iv1_chain.moved(chain.move, [word, other]), [str(b / 'a.py'), other])
+        if short_str is not None:
+            h1, h2 = dict(long_holder, interpreter='I1'), dict(long_holder, interpreter='I2')
+            chain, _ = noted({str(alias_root / 'home'): h1, home: h2}, pkg)
+            self.assertEqual(chain.journal['written_before'], [h1, h2])
 
         # Full IV2 chain + MixedRestart rollback with 8.3 short profile/template and resolved/unresolved args
         env = _build_home(alias_root, intervals=2)
