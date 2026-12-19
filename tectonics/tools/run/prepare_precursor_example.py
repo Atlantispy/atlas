@@ -8,10 +8,13 @@ case inputs, not measured mantle laws or a tectonic equilibrium claim.
 """
 from __future__ import annotations
 import argparse
+import errno
 import hashlib
 import json
+import os
 from pathlib import Path
 import sys
+import tempfile
 
 ROOT=Path(__file__).resolve().parents[2]
 sys.dont_write_bytecode=True
@@ -62,6 +65,8 @@ def build_example(*,budget=None,cancel=None):
 def main(argv=None):
     from atlas_tectonics import PreparedPrecursor, InitialSamplingCell, save_initial_samples
     from atlas_shared.execution.budgets import WorkBudget
+    from atlas_shared.execution.byte_frames import publish
+    from atlas_shared.execution.save_points import ordinary_info,ordinary_leaf
     from atlas_tectonics.codecs.storage import ArrayStore,StoreLimits
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--save-store',type=Path,help='explicitly create a new local store; existing destinations are refused')
@@ -77,13 +82,22 @@ def main(argv=None):
         cells=plan.sample_cells((InitialSamplingCell('whole-example',c.topology.domain,0.,c.columns[0].lithosphere_thickness_m),),**request)
     stored=False
     if args.save_store is not None:
-        # ArrayStore rejects linked/unsafe filesystem paths. Exclusive reservation
-        # prevents overwriting an existing database, even across racing creators.
-        import os
-        fd=os.open(args.save_store,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600);os.close(fd)
-        with ArrayStore(args.save_store,StoreLimits(4096,16<<20,64<<20),budget=budget) as store:
-            # One complete result snapshot already includes the state/library.
-            save_initial_samples(cells,store,budget=budget)
+        # Write the store in a sibling folder and give it the destination name only when it is complete,
+        # so a failed save leaves nothing at the destination. The name is given only if nothing holds it.
+        target,existing=ordinary_info(args.save_store)
+        if existing is not None:
+            raise FileExistsError(errno.EEXIST,'store destination already exists',os.fspath(target))
+        # Refuse the linked sidecars ArrayStore refused when it opened the destination. One that Windows is still
+        # deleting is refused here too, where ArrayStore took it as absent.
+        for suffix in ('-journal','-wal','-shm'):
+            ordinary_leaf(Path(f'{target}{suffix}'))
+        with tempfile.TemporaryDirectory(dir=target.parent,prefix='.precursor-store-') as tmp:
+            staged=Path(tmp)/'example.db'
+            fd=os.open(staged,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600);os.close(fd)
+            with ArrayStore(staged,StoreLimits(4096,16<<20,64<<20),budget=budget) as store:
+                # One complete result snapshot already includes the state/library.
+                save_initial_samples(cells,store,budget=budget)
+            publish(staged,target)
         stored=True
     after=source_inventory(ROOT)
     if after!=before: raise ValueError('source changed during example construction')

@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
-import hashlib
 import json
 import math
 from typing import Iterator
@@ -32,14 +31,9 @@ from atlas_tectonics.thermal.thermal_support import ThermalSupportParameters, _p
 from atlas_tectonics.crust.precursor_sampling import _profile_mean, PrecursorSamplingLimits
 from atlas_tectonics.regional.workflow import (RegionalWorkflowState, save_regional_workflow,
                                 load_regional_workflow)
-from atlas_tectonics.integration.resources import select_budget
-from atlas_tectonics.integration.resources import json_sha256
+from atlas_tectonics.integration.resources import json_sha256, select_budget
 from atlas_tectonics.integration.reuse import (ExecutionContext, ReuseController, cached_plate_temperature, content_record,
                     cached_plate_thermal_response)
-
-
-def _id(record):
-    return hashlib.sha256(_json(record)).hexdigest()
 
 
 class W03ExecutionContext:
@@ -249,7 +243,7 @@ def _state(material, compaction, pore, width, reservoir, total_fluid, heights, b
             initial_bulk_thickness_m=heights, binding=binding, execution_id=execution_id,
             parent_state_id=parent, source_workflow=source_workflow, _transition=_json(transition)).items():
         object.__setattr__(result, k, v)
-    object.__setattr__(result, 'state_id', _id(content_record(result.descriptor())))
+    object.__setattr__(result, 'state_id', json_sha256(content_record(result.descriptor())))
     _cancel(cancel)
     return result
 

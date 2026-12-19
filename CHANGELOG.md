@@ -3,6 +3,38 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev417 - 2026-12-19
+
+### One shared record hash in the drained-column workflow, an example store that appears only when complete, less repeated work in the convection audit
+
+- `drained_column_workflow.py` hashes the W03 state record with the
+  shared `resources.json_sha256`. Its local helper wrote the same
+  canonical bytes, so `state_id` values are unchanged.
+- `tools/run/prepare_precursor_example.py --save-store` now writes the
+  store in a sibling folder and gives it the destination name only once
+  it is complete. A save that fails leaves nothing at the destination,
+  where before it left an empty or partial file that blocked every
+  retry. An existing destination is refused as before, and the name is
+  given only if nothing holds it, on Windows and POSIX. A linked
+  destination, ancestor or sidecar is refused before anything is
+  written. The parent folder is not synced. A run that is killed
+  mid-save can leave a `.precursor-store-*` folder beside the
+  destination.
+- `tools/report/analyse_convection_r4_4.py` imports four checks once
+  per run read, where it imported them for every step or stage, and
+  builds the nonlinear policy once where it built it for every stage.
+  The audit's results are unchanged. No timing is claimed.
+- `tools/report/view_tectonics.py` loses an unused import. The viewer
+  hashes its own source into the `view_id` of a section and into
+  `provenance.adapters`, so both differ from 0.1.0.dev416.
+- `docs/SHARED_ENGINEERING.md` now lists `byte_frames.publish` beside
+  the durable move and replace helpers.
+- No shared package changes and no new tests. The version is part of
+  the execution identity, which therefore differs from 0.1.0.dev416; a
+  new-world job saved by an earlier version can refuse to resume.
+  Nothing is claimed for saved motions, managed tectonics jobs or the
+  W12 cache.
+
 ## 0.1.0.dev416 - 2026-12-19
 
 ### Documentation

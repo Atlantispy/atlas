@@ -19,7 +19,6 @@ import math
 from pathlib import Path
 import re
 import sqlite3
-import sys
 import tempfile
 import time
 

@@ -205,7 +205,8 @@ def _read_run(path, *, budget=None, identities=None):
     ip=None if 'adaptive_inner_policy' not in config else atlas.AdaptiveInnerPolicy(**config['adaptive_inner_policy'])
     if ip is not None:
         from atlas_tectonics.mechanics.adaptive_inner import check_policy as check_inner_policy
-        check_inner_policy(ip,atlas.NonlinearStokesPolicy(**config['nonlinear_policy']))
+        np_policy=atlas.NonlinearStokesPolicy(**config['nonlinear_policy'])
+        check_inner_policy(ip,np_policy)
         if encode(asdict(ip))!=encode(config['adaptive_inner_policy']):raise ValueError('noncanonical adaptive policy')
     ap=None if 'anderson_policy' not in config else atlas.AndersonPolicy(**config['anderson_policy'])
     if ap is not None and encode(asdict(ap))!=encode(config['anderson_policy']):raise ValueError('noncanonical Anderson policy')
@@ -219,20 +220,21 @@ def _read_run(path, *, budget=None, identities=None):
         raise ValueError('missing, duplicate or reordered accepted-step ledger')
     inner_active=atlas.TosiCase(**config['case']).rheology().family=='tosi-plastic' if ip is not None else False
     previous_step=None
+    from atlas_tectonics.mechanics.adaptive_inner import check_stage as check_inner
+    from atlas_tectonics.mechanics.anderson import check_summary
+    from atlas_tectonics.mechanics.preconditioner_reuse import check_summary as check_reuse
+    from atlas_tectonics.mechanics.stokes_execution import _hex
     for step in steps:
         if step['dt']!=config['dt'] or len(step['mechanics'])!=2:
             raise ValueError('changed step schedule or missing current mechanical stage')
-        from atlas_tectonics.mechanics.anderson import check_summary
         for stage in step['mechanics']:
-            from atlas_tectonics.mechanics.adaptive_inner import check_stage as check_inner
             if ip is not None:
                 check_inner(stage['adaptive_inner'],stage['adaptive_inner_history'],
                             stage['nonlinear_iterations'],stage['linear_iterations'],
-                            atlas.NonlinearStokesPolicy(**config['nonlinear_policy']),ip)
+                            np_policy,ip)
                 if stage['adaptive_inner']['active']!=inner_active:raise ValueError('adaptive activation differs from law')
             elif 'adaptive_inner' in stage or 'adaptive_inner_history' in stage:
                 raise ValueError('undeclared adaptive inner accuracy')
-            from atlas_tectonics.mechanics.preconditioner_reuse import check_summary as check_reuse
             if pp is not None:check_reuse(stage['preconditioner_reuse'],stage['nonlinear_iterations'],pp)
             elif 'preconditioner_reuse' in stage:raise ValueError('undeclared preconditioner reuse')
             if ap is not None:check_summary(stage['nonlinear_acceleration'],stage['nonlinear_iterations'],ap)
@@ -240,7 +242,6 @@ def _read_run(path, *, budget=None, identities=None):
         first,second=step['mechanics']
         if nonlinear_start in ('rk-stage0','previous-stage1'):
             if nonlinear_start=='previous-stage1':
-                from atlas_tectonics.mechanics.stokes_execution import _hex
                 cs=step['cross_step_start']
                 if set(cs)!={'input_state_id','input_guess_id','input_stage1_result_id',
                              'mechanical_plan_id','output_guess_id'}:
