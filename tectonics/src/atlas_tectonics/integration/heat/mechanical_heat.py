@@ -126,18 +126,14 @@ def _from_state(owner, state, *, budget=None):
                 source_sum_roundoff_j=asked-mechanical-nonmechanical,
                 enthalpy_addition_roundoff_j=change-asked,
                 mechanical_source_integral_j=mechanical, source_enthalpy_change_j=change)
-            subtotal = {key: Q(0) for key in ENERGIES}
             for component, declaration in enumerate(layout['components']):
                 mass = _q(flattened[component, cell])
                 if mass == 0:
                     continue
                 fraction = mass/total_mass
-                allocated = {key: value*fraction for key, value in energy.items()}
-                for key, value in allocated.items():
-                    subtotal[key] += value
                 rows.append(dict(declaration, cell=cell, component=component,
                     donor_mass_kg=_encoded(mass), cell_mass_fraction=_encoded(fraction),
-                    **{key: _encoded(value) for key, value in allocated.items()}))
+                    **{key: _encoded(value*fraction) for key, value in energy.items()}))
             cell_accounts.append(dict(cell=cell, **{key: _encoded(value) for key, value in energy.items()}))
             global_change += change; global_mechanical += mechanical
         record = dict(schema=SCHEMA, owner_id=owner.owner_id,

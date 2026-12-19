@@ -1033,6 +1033,33 @@ class _Child:
             raise RuntimeError('optional child tree shutdown unconfirmed') from failure
 
 
+def _stop_all_children(children, failure=None):
+    # ALL children confirmed stopped before ANY child funding is released. One that
+    # cannot be confirmed must not leave the others unsignalled: each stop
+    # is attempted, then shutdown failure or cancellation propagates without release.
+    unconfirmed, interrupted = failure, None
+    if isinstance(failure, (KeyboardInterrupt, SystemExit)):
+        unconfirmed, interrupted = None, failure
+    for child in children:
+        try:
+            child.stop()
+        except BaseException as error:
+            if isinstance(error, (KeyboardInterrupt, SystemExit)):
+                interrupted = interrupted or error
+            else:
+                unconfirmed = unconfirmed or error
+    if unconfirmed is not None:
+        # A real shutdown failure stays failed, even when another child
+        # was interrupted. Never turn uncertainty into retry authority.
+        if interrupted is not None:
+            raise unconfirmed from interrupted
+        raise unconfirmed
+    if interrupted is not None:
+        # Every sibling has been signalled, but no funding is returned.
+        # The owner permits only an explicit close to resume this cleanup.
+        raise interrupted
+
+
 class InterfaceParallelSession:
     """Optional ALE session with an explicit source-bound cost predictor.
 
@@ -1429,9 +1456,7 @@ class InterfaceParallelSession:
             job['baseline'] = None
 
     def _stop(self):
-        # ALL children confirmed stopped before ANY child funding is released.
-        for job in self.jobs.values():
-            job['child'].stop()
+        _stop_all_children(job['child'] for job in self.jobs.values())
         if self.pool is not None:
             self.pool.shutdown(wait=True, cancel_futures=True)
             self.pool = None
@@ -3057,32 +3082,8 @@ class BatchParallelSession(InterfaceParallelSession):
             self.last_error = worker.bad_end[:4096]
 
     def _stop_children(self, failure=None):
-        # ALL children confirmed stopped before ANY child funding is released. One that
-        # cannot be confirmed must not leave the others unsignalled: each stop
-        # is attempted, then shutdown failure or cancellation propagates without release.
-        unconfirmed, interrupted = failure, None
-        if isinstance(failure, (KeyboardInterrupt, SystemExit)):
-            unconfirmed, interrupted = None, failure
-        children = ((worker if worker.batch is None else worker.batch['child'] for worker in self.kept)
-                    if self.keep else (batch['child'] for batch in self.batches))
-        for child in children:
-            try:
-                child.stop()
-            except BaseException as error:
-                if isinstance(error, (KeyboardInterrupt, SystemExit)):
-                    interrupted = interrupted or error
-                else:
-                    unconfirmed = unconfirmed or error
-        if unconfirmed is not None:
-            # A real shutdown failure stays failed, even when another child
-            # was interrupted. Never turn uncertainty into retry authority.
-            if interrupted is not None:
-                raise unconfirmed from interrupted
-            raise unconfirmed
-        if interrupted is not None:
-            # Every sibling has been signalled, but no funding is returned.
-            # The owner permits only an explicit close to resume this cleanup.
-            raise interrupted
+        _stop_all_children(((worker if worker.batch is None else worker.batch['child'] for worker in self.kept)
+                            if self.keep else (batch['child'] for batch in self.batches)), failure)
 
     def _stop(self):
         self._stop_children()

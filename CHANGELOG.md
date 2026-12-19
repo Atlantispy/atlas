@@ -3,6 +3,32 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev406 - 2026-12-19
+
+### Repeated work removed; one worker-stop routine
+
+- Results are unchanged. Four places stop doing work whose result was
+  never read or was computed again:
+  - the mechanical heat source rows no longer keep a per-cell subtotal
+    nobody reads;
+  - a wall leaf projects its two shell cuts once instead of once per
+    cone, side and flow direction, when the projection helpers are the
+    package's own; a wrapped helper still sees every original call;
+  - the exterior state reads each cell's volume once for its projection
+    interval, and finds the wall rows that receive from a face through
+    one index built per advance instead of scanning every row per face;
+  - the spatial owner no longer fills two sets it never reads.
+  No timing is measured for any of these.
+- An interface worker session now attempts to stop every child before
+  it reports a stop that could not be confirmed, as the batch session
+  already did; both use one routine. Before, the first failure left the
+  later children unsignalled.
+- The direct heat step's meter test expected seven charges; since
+  dev400 the step makes twelve (each resident sparse store is charged
+  when committed and when filled, and the assembled blocks, local factor
+  blocks and pair correction are charged). The test and its inventory
+  entry now state the twelve.
+
 ## 0.1.0.dev405 - 2026-12-19
 
 ### Heat: the low-order predictor beside the high-order assembly

@@ -1224,5 +1224,25 @@ class WallTimeBoxTests(unittest.TestCase):
             sess.close()
 
 
+class StopEveryChildTests(unittest.TestCase):
+    def test_an_interface_session_stops_the_second_child_when_the_first_cannot_be_confirmed(self):
+        stopped = []
+
+        def child(name, error=None):
+            def stop():
+                stopped.append(name)
+                if error is not None:
+                    raise error
+            return SimpleNamespace(stop=stop)
+
+        session = object.__new__(D.InterfaceParallelSession)
+        session.jobs = {1: dict(child=child('first', OSError('unconfirmed'))), 2: dict(child=child('second'))}
+        session.pool = None
+        with self.assertRaisesRegex(OSError, 'unconfirmed'):
+            session._stop()
+        self.assertEqual(stopped, ['first', 'second'])
+        self.assertEqual(len(session.jobs), 2)      # nothing is released while a stop is unconfirmed
+
+
 if __name__ == '__main__':
     unittest.main()

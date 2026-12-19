@@ -383,8 +383,14 @@ class HeatAccuracyTests(unittest.TestCase):
         # Two squares per pair, pivots, inverse, null candidate and pair offsets.
         build = 2*pairs*6**2*8 + (4+4+8)*rows + 16*pairs + 65536 + (16 << 20)
         packed = 8*rows  # One retained mode per pair.
+        # Six faces a cell: assembled blocks of width 10+6*6, local factors of length 10+6*3.
+        assembled = 8*cells*46**2
+        local_blocks = 12*cells*28 + 8*cells*28**2
+        correction = 8*pairs*6**2
         coarse = factor.call_args.args[0]
-        self.assertEqual(charges, [4*nnz, 8*nnz, incidence, build, packed,
+        # Each resident sparse store is charged once when committed and once when filled.
+        self.assertEqual(charges, [assembled, 4*nnz, 4*nnz, local_blocks, 8*nnz, 8*nnz, correction,
+                                   incidence, build, packed,
                                    128*coarse.nnz+1024*coarse.shape[0], 384*8**2+65536*8])
         self.assertEqual(budget.reserved_bytes, entry)
         del fixture

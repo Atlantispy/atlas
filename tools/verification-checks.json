@@ -507,7 +507,7 @@
       "id": "atlas.heat.direct-step-meter",
       "module": "tectonics/tests/integration/test_heat_accuracy.py",
       "entry_point": "HeatAccuracyTests.test_direct_step_meters_high_and_inward_work",
-      "purpose": "Require seven separate forward meter charges for index fill, zero fill, incidence and sorting, pair construction, basis packing, coarse factorisation and inward admission. Stop before numerical steering and check the caller balance and final release after unwind.",
+      "purpose": "Require twelve separate forward meter charges: the assembled block store, the index store and its fill, the local factor blocks, the value store and its zero fill, the pair overlap correction, incidence and sorting, pair construction, basis packing, coarse factorisation and inward admission. Stop before numerical steering and check the caller balance and final release after unwind.",
       "process": "Composed heat unit tests",
       "owner": "Atlas tectonics",
       "consumers": ["Composed heat", "Heat resource qualification"],
@@ -518,6 +518,22 @@
       "on_failure": "Fail the regression on a nested, missing or mispriced burst or an unreleased reservation.",
       "affected_by": ["forward_kernel.advance", "hho_k2_solver", "hho_k2_finish", "process_meter", "fixture topology", "pair basis and coarse sparsity"],
       "evidence": ["tectonics/tests/integration/test_heat_accuracy.py"]
+    },
+    {
+      "id": "atlas.parallel.stop-every-child",
+      "module": "tectonics/tests/integration/test_schedule_parent_reasons.py",
+      "entry_point": "StopEveryChildTests.test_an_interface_session_stops_the_second_child_when_the_first_cannot_be_confirmed",
+      "purpose": "Require an interface worker session to attempt every child's stop when the first cannot be confirmed, to raise that failure and to release nothing.",
+      "process": "Parallel session unit tests",
+      "owner": "Atlas tectonics",
+      "consumers": ["InterfaceParallelSession", "BatchParallelSession"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Small regression for the shared child-stop routine with stand-in children. It starts no worker process.",
+      "classification_refs": ["https://github.com/Atlantispy/atlas/issues/120"],
+      "execution": {"stages":["unit tests"],"trigger":"Integration test discovery","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"unittest"},
+      "on_failure": "Fail the regression when a later child is left unsignalled, the failure is lost or a job is released.",
+      "affected_by": ["dispatch._stop_all_children", "InterfaceParallelSession._stop", "BatchParallelSession._stop_children"],
+      "evidence": ["tectonics/tests/integration/test_schedule_parent_reasons.py"]
     },
     {
       "id": "atlas.heat.delivered-accuracy",

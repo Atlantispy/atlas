@@ -180,9 +180,9 @@ class PreparedExteriorOwner:
                 parent_state_id=None, collar_state_id=None, support_id=None, trajectory=None,
                 trajectory_id=_hash([]),
                 cells=cells, geometry_projection_intervals_m3=[
-                    [_encoded(Q(self._values(row)['volume_m3']-_q(row['support']['geometry_volume_enclosure_m3'][1]))),
-                     _encoded(Q(self._values(row)['volume_m3']-_q(row['support']['geometry_volume_enclosure_m3'][0])))]
-                    for row in cells],
+                    [_encoded(Q(volume-_q(row['support']['geometry_volume_enclosure_m3'][1]))),
+                     _encoded(Q(volume-_q(row['support']['geometry_volume_enclosure_m3'][0])))]
+                    for row in cells for volume in (_q(row['exact']['volume_m3']),)],
                 projection_accounts={k: _encoded(Q(0)) for k in self._account_names()}))
         except BaseException:
             self._guard.__exit__(None, None, None); self._guard = None
@@ -357,6 +357,13 @@ class PreparedExteriorOwner:
             credit_error = {k: [Q(0)]*size for k in self._keys}
             debits = {tuple(r['source_key']): self._vector(r) for r in record['donor_debits']}
             delta = [Q(0)]*size
+            # Each wall row that receives anything, by its face, in the rows' own order.
+            receivers_by_face = {}
+            for row in wall['rows']:
+                volume, deviation = _q(row['outward_volume_m3']), _q(row['outward_max_deviation_m3'])
+                if volume > 0 or deviation > 0:
+                    receivers_by_face.setdefault((self._side(row['side']), tuple(row['face_index'])), []).append(
+                        (tuple(row['exterior_cell_key']), volume, deviation))
             for side in SIDES:
                 axis, end = 'xyz'.index(side[0]), 0 if side[1] == '0' else -1
                 np.take(native.flow.array('normal_'+side[0]+'_m_s'), end, axis=axis)
@@ -369,16 +376,13 @@ class PreparedExteriorOwner:
                     for i, key in enumerate(self._native_keys):
                         parcel[1+self._keys.index(key)] = Q(float(output.array('component_mass_kg')[(i, *at)]))
                     parcel.extend(Q(float(output.array('tracer:'+k)[at])) for k in self._tracers)
-                    receivers = [r for r in wall['rows'] if self._side(r['side']) == side and tuple(r['face_index']) == at and
-                                 (_q(r['outward_volume_m3']) > 0 or _q(r['outward_max_deviation_m3']) > 0)]
-                    total = sum((_q(r['outward_volume_m3']) for r in receivers), Q(0))
-                    for row in receivers:
+                    receivers = receivers_by_face.get((side, at), ())
+                    total = sum((volume for _, volume, _ in receivers), Q(0))
+                    for key, volume, deviation in receivers:
                         if not total:
                             continue  # independently exact zero whole-face stream
-                        key = tuple(row['exterior_cell_key']); volume = _q(row['outward_volume_m3'])
                         credit = [volume]+[q*volume/total for q in parcel[1:]]
                         credits[key] = [a+b for a, b in zip(credits[key], credit)]
-                        deviation = _q(row['outward_max_deviation_m3'])
                         error = [deviation]+[q*deviation/total for q in parcel[1:]]
                         credit_error[key] = [a+b for a, b in zip(credit_error[key], error)]
                     delta = [a+b for a, b in zip(delta, parcel)]

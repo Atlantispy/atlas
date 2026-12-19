@@ -110,10 +110,9 @@ def _carried_start_cells(state, geometry):
     if geometry.get('physical_geometry_family') != 'differential-plate-component-partition-v1':
         return previous
     mapping = geometry.get('identity_start_cells')
-    parents, children, carried = set(), set(), _SV.carried_rows(previous)
+    carried = _SV.carried_rows(previous)
     for item in mapping:
         parent, child = item['parent_cell_id'], item['cell_id']
-        parents.add(parent); children.add(child)
         old = _SV.lineage_row(previous, parent)
         if old is None:
             continue

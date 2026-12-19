@@ -507,6 +507,9 @@ def _radial_planes(face, bounds, layer, inner):
     return _radial_planes_pair(face, bounds, layer, _inner=inner)
 
 
+_RADIAL_PLANES_REFERENCE = _radial_planes
+
+
 def _wall_velocities(face, omega):
     # Exact cyclic product: n · (omega × p) = (n × omega) · p.
     return _line(face, O._cross(face[3], omega))
@@ -532,6 +535,8 @@ def _wall_leaf(layer, cone_normals, face, bounds, omega, t0, t1, level, arena, p
     normals = tuple(tuple(_pose_vector(n, omega, t0, t1, level, arena, prior)
                           for n in cone) for cone in cone_normals)
     result = []
+    # Unwrapped, both shell cuts of this leaf come from one projection; a wrapped helper sees every original call.
+    fast, pair = _radial_planes is _RADIAL_PLANES_REFERENCE and _line is _CHAIN_REFERENCE[1], None
     for sign in (-1, 1):  # inward, outward relative to the complete native grid
         if still[sign]:
             result.append((Q(0), Q(0)))
@@ -549,7 +554,13 @@ def _wall_leaf(layer, cone_normals, face, bounds, omega, t0, t1, level, arena, p
                     poly = _clip2(poly, _line(face, normal, pad), arena)
                     if not poly:
                         break
-                for line in _radial_planes(face, bounds, layer, inner):
+                if fast:
+                    if pair is None:
+                        pair = _radial_planes_pair(face, bounds, layer)
+                    radial = pair[0 if inner else 1]
+                else:
+                    radial = _radial_planes(face, bounds, layer, inner)
+                for line in radial:
                     poly = _clip2(poly, line, arena)
                 total += _integral(poly, linear, arena)*(t1-t0)
             limits.append(min(whole, total))
