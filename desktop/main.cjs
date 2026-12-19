@@ -56,9 +56,10 @@ else {
       port = JSON.parse(await readFile(portFile, 'utf8')).port;
       if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Invalid saved desktop port.');
     } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    const cold = port === 0;     // a saved port is at least 1024, so 0 means no port file was found
     await new Promise((ok, fail) => { server.once('error', fail); server.listen(port, '127.0.0.1', ok); });
     port = server.address().port;
-    if (!await readFile(portFile).catch(() => null)) await writeFile(portFile, JSON.stringify({ port }), { flag: 'wx' });
+    if (cold) await writeFile(portFile, JSON.stringify({ port }), { flag: 'wx' });
     const origin = `http://127.0.0.1:${port}`;
     const ses = session.defaultSession;
     ses.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));

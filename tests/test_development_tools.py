@@ -307,9 +307,9 @@ class SerialGroupTests(unittest.TestCase):
             ''')
 
             def run(name, *extra):
-                proc = subprocess.run([sys.executable, '-B', str(ROOT/'tools'/'run_tests_parallel.py'), '--root',
-                                       str(root), '--python', sys.executable, '--workers', '1', '--run-dir',
-                                       str(Path(folder)/name), *extra], capture_output=True, text=True)
+                subprocess.run([sys.executable, '-B', str(ROOT/'tools'/'run_tests_parallel.py'), '--root',
+                                str(root), '--python', sys.executable, '--workers', '1', '--run-dir',
+                                str(Path(folder)/name), *extra], capture_output=True, text=True)
                 summary = json.loads((Path(folder)/name/'summary.json').read_text(encoding='utf-8'))
                 return summary['tests']['test_order.B.test_needs_a_clean_process']['outcome']
             self.assertEqual(run('shared'), 'failure')              # one worker: A runs first and pollutes

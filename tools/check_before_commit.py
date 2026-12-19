@@ -150,7 +150,7 @@ def _refuse_external_programs(git: _Git, entries: Sequence[tuple[str, str, str, 
     paths = b''.join(path.encode('utf-8', 'surrogateescape') + b'\0' for path in hashed)
     fields = git('check-attr', '-z', '--stdin', 'filter', private=True, stdin=paths).decode(
         'utf-8', 'surrogateescape').split('\0')[:-1]                  # path, attribute, value for each path
-    found = [(value, path) for path, value in zip(fields[::3], fields[2::3]) if value in drivers]
+    found = [(value, path) for path, value in zip(fields[::3], fields[2::3], strict=True) if value in drivers]
     if found:
         more = f' and {len(found) - 1} more path(s)' if len(found) > 1 else ''
         raise CandidateError(f"external Git filter '{found[0][0]}' applies to {found[0][1]}{more}; building the "
@@ -164,7 +164,7 @@ def _changes(git: _Git) -> tuple[str, ...]:
     except CandidateError:
         return ('A (no HEAD commit: every candidate path is new)',)
     tokens = _tokens(git('diff', '--cached', '--name-status', '--no-renames', '-z', 'HEAD', private=True))
-    return tuple(f'{status} {path}' for status, path in zip(tokens[::2], tokens[1::2]))
+    return tuple(f'{status} {path}' for status, path in zip(tokens[::2], tokens[1::2], strict=True))
 
 
 def _export(git: _Git, target: Path,
@@ -226,9 +226,9 @@ def candidate(root: Path, *, staged: bool = False) -> Iterator[Candidate]:
         else:
             # Per command only: a user's core.safecrlf=true must not abort on the CRLF copies being checked.
             git('-c', 'core.safecrlf=false', 'add', '--all', '--', '.', private=True)
+            entries = _entries(git)
         export = git.folder / 'candidate'
         export.mkdir()
-        entries = _entries(git)
         skipped = _export(git, export, entries)
         changed = _changes(git)
         modes = {name: mode for mode, _, stage, name in entries if stage == '0'}

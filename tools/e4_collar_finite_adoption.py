@@ -103,4 +103,8 @@ if __name__ == '__main__':
     if not (package_parent / 'atlas_tectonics' / '__init__.py').is_file():
         parser.error('package_parent must contain the selected atlas_tectonics package')
     sys.path.insert(0, str(package_parent))
+    if package_parent.name == 'src' and package_parent.parent.name == 'tectonics':
+        shared_src = package_parent.parents[1] / 'shared' / 'src'       # the same checkout's copy, ahead of an installed one
+        if (shared_src / 'atlas_shared' / '__init__.py').is_file():
+            sys.path.insert(1, str(shared_src))
     unittest.main(argv=[sys.argv[0]])

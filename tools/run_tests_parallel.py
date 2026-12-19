@@ -341,7 +341,6 @@ class _Tracer:
 
 
 def _run_one(unit, test_ids, log_path):
-    import unittest
     started = time.perf_counter()
     with open(log_path, 'w', encoding='utf-8', errors='replace') as log:
         saved = os.dup(1), os.dup(2)

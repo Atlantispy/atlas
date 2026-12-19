@@ -32,7 +32,6 @@ import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -188,6 +187,7 @@ def main(argv=None):
         # 3. Bytes and paths.
         problems = []
         all_paths = set()
+        named = None
         for patch in summary['patches']:
             data = Path(patch).read_bytes()
             if b'\r' in data:
@@ -195,6 +195,8 @@ def main(argv=None):
             paths = patch_paths(data)
             problems += path_problems(paths)
             all_paths.update(paths)
+            if args.chain and patch == args.combined:
+                named = set(paths)
         changed = [line for line in git(combined, 'diff', '--name-only', '--cached', base).splitlines() if line]
         for path in changed:
             full = combined/path
@@ -204,7 +206,6 @@ def main(argv=None):
                     problems.append('CR byte in a changed file: ' + path)
         if args.combined and args.chain:
             chain_changed = set(git(clone, 'diff', '--name-only', '--cached', base).splitlines()) - {''}
-            named = set(patch_paths(Path(args.combined).read_bytes()))
             if named != chain_changed:
                 problems.append('the combined patch paths differ from what the chain changes: missing %s, extra %s'
                                 % (sorted(chain_changed - named), sorted(named - chain_changed)))

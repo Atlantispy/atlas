@@ -544,7 +544,7 @@ def select(the_map, root, base, head=None, files=None, python=None):
             chosen |= hit
     # A body edit must still compile under the tested interpreter (some errors appear only after parsing).
     body = [c for c in python_changes if c[1] == 'body']
-    for change, ok in zip(body, compiles(python or 'python', [(c[0], c[2]) for c in body])):
+    for change, ok in zip(body, compiles(python or 'python', [(c[0], c[2]) for c in body]), strict=True):
         if not ok:
             change[1] = 'structural'
     for path, kind, _ in python_changes:

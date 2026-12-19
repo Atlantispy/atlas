@@ -4,8 +4,8 @@ const { mkdir, lstat, realpath } = require('node:fs/promises');
 
 async function plainDirectory(path) {
   await mkdir(path, { recursive: true });
-  if (!(await lstat(path)).isDirectory() || (await lstat(path)).isSymbolicLink()
-      || (await realpath(path)).toLowerCase() !== path.toLowerCase()) {
+  const info = await lstat(path);
+  if (!info.isDirectory() || info.isSymbolicLink() || (await realpath(path)).toLowerCase() !== path.toLowerCase()) {
     throw new Error('Atlas storage must be a plain local directory.');
   }
 }

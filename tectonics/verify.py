@@ -294,10 +294,14 @@ def quick_partition(tests, patterns, discovered=None):
     present = {test.id() for test in (tests if discovered is None else discovered)}
     classes = {test_id.rsplit('.', 1)[0] for test_id in present}
     for entry in SLOW_TESTS:
+        if entry in present or entry in classes:
+            continue
         parts = entry.split('.')
-        module = parts[2] if parts[0] == 'tests' else parts[0]
-        if (any(fnmatch.fnmatchcase(module + '.py', pattern) for pattern in patterns)
-                and entry not in present and entry not in classes):
+        module = parts[0]
+        if module == 'tests':       # the module is the first name shaped like a test file; packages are not
+            module = next((part for part in parts[1:]
+                           if any(fnmatch.fnmatchcase(part + '.py', pattern) for pattern in FULL_PATTERNS)), parts[-1])
+        if any(fnmatch.fnmatchcase(module + '.py', pattern) for pattern in patterns):
             raise ValueError('slow-test registry is stale (not discovered): ' + entry)
     kept, omitted = [], []
     for test in tests:

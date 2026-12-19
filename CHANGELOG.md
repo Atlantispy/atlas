@@ -3,6 +3,32 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev414 - 2026-12-19
+
+### Tools and desktop: the checkout's own shared package, a slow-test registry check for any nesting, fewer repeated reads
+
+- `tools/e4_collar_finite_adoption.py tectonics/src` now uses the
+  `atlas-shared` of the same checkout. Before, an interpreter with an
+  installed `atlas-shared` used that copy instead. A package parent
+  that is not a checkout's `tectonics/src` is handled as before.
+- `tectonics/verify.py` finds the module of a slow-test registry entry
+  at any package depth, so a stale entry under a nested test package,
+  directly under `tests`, or naming only a module is refused. Entries
+  of the present shape behave as before.
+- One read where there were two: the desktop storage-folder check, the
+  desktop saved-port file, and the staged-candidate index listing in
+  `check_before_commit.py`. When checking a chain against a combined
+  patch, the paths step parses the combined patch once instead of twice.
+- Three pairings of Git or compiler output in `check_before_commit.py`
+  and `test_impact.py` now stop with an error if their two sides differ
+  in length, where they used to drop the excess silently. Three unused
+  imports and one unused variable are removed.
+- No package source changes. The version is part of the execution
+  identity, which therefore differs from 0.1.0.dev413; a new-world job
+  saved by an earlier version can refuse to resume. Nothing is claimed
+  for saved motions, managed tectonics jobs or the W12 cache.
+- No timing is claimed.
+
 ## 0.1.0.dev413 - 2026-12-19
 
 ### Coupling and geometry: one exact 2D hull, one record-hash helper, one rotation-matrix builder
