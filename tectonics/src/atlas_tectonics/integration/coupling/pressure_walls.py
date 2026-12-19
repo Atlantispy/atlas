@@ -514,8 +514,7 @@ def _transport_fits(size, decoded, child_bytes):
     return size <= D.PARENT_STORAGE//4 and size <= D.MAX_BATCH_INPUT and decoded <= child_bytes
 
 
-def _decode_shared(inputs, ids, budget):
-    raw = b''.join(inputs[identity] for identity in ids)
+def _decode_shared(raw, budget):
     record = json.loads(raw)
     if type(record) is not dict or canonical(record) != raw or record.get('schema') != INPUT_SCHEMA:
         raise ValueError('canonical pressure-wall inputs required')
@@ -527,7 +526,7 @@ def _decode_shared(inputs, ids, budget):
     return shared
 
 
-def _open_ledger(new_ledger, holds, inputs, ids, decoded):
+def _open_ledger(new_ledger, holds, raw, decoded):
     """A fresh child ledger with the shared inputs decoded on it (r3, P1 refuter finding 4).
 
     The decoding bound is booked first and held by holds until the batch's run ends,
@@ -536,7 +535,7 @@ def _open_ledger(new_ledger, holds, inputs, ids, decoded):
     """
     ledger = new_ledger()
     holds.enter_context(ledger.reserve(decoded, category='pressure-wall-inputs'))
-    return ledger, _decode_shared(inputs, ids, ledger)
+    return ledger, _decode_shared(raw, ledger)
 
 
 def _compute(shared, index, budget, *, _back_boxes=None):
@@ -563,7 +562,7 @@ def _check_result(result, reservoirs):
 def batch_worker(directory, process, binding_bytes, requests):
     """integration_parallel_dispatch._batch_worker for pressure walls (worker process only).
 
-    Every input chunk is read mapped and checked against its digest, the shared inputs
+    Every distinct input chunk is read mapped and joined once, the shared inputs
     are decoded under a child ledger of exactly the bound limits, and each wall is
     computed by wall_set between the two live checks of batch_worker_complete. A wall
     that raises is answered 'declined' (the parent then computes it itself); after one,
@@ -575,15 +574,14 @@ def batch_worker(directory, process, binding_bytes, requests):
         check_request(request)
     first = requests[0]
     ids = first['inputs']
-    inputs, size = {}, 0
+    inputs = {}
     for identity in ids:
-        if identity in inputs:
-            continue
-        raw = D._mapped_read(directory.parent/'inputs'/(identity+'.json'), D.MAX_INPUT)
-        size += len(raw)
-        inputs[identity] = raw
+        if identity not in inputs:
+            inputs[identity] = D._mapped_read(directory.parent/'inputs'/(identity+'.json'), D.MAX_INPUT)
+    input_raw = b''.join(inputs[identity] for identity in ids)
+    del inputs
     observed = dict(body=0.0, peak=0)
-    decoded = _decoded_bound(b''.join(inputs[identity] for identity in ids))
+    decoded = _decoded_bound(input_raw)
     with ExecutionContext('reference') as context:
         def run(new_ledger):
             with ExitStack() as holds:
@@ -604,7 +602,7 @@ def batch_worker(directory, process, binding_bytes, requests):
                             # r5 (P1 refuter note): as the interface worker, drop the old decoding first.
                             ledger = shared = back_boxes = None
                             gc.collect()
-                        ledger, shared = _open_ledger(new_ledger, holds, inputs, ids, decoded)
+                        ledger, shared = _open_ledger(new_ledger, holds, input_raw, decoded)
                         baseline = ledger.reserved_bytes
                         back_boxes = {}
                         if (len(shared['walls']) != first['walls']

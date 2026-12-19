@@ -8,7 +8,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 from fractions import Fraction as Q
 import json
 import math
-import weakref
+from atlas_tectonics.integration.resources import _retain_result
 
 import numpy as np
 
@@ -830,6 +830,5 @@ def spatial_pressure_correction(sphere, moving, support, base_port, funding, col
         snapshot = RegionalMechanicalSnapshot(metadata, arrays)
         out = object.__new__(C.OwnedPressureCorrection)
         object.__setattr__(out, '_snapshot', snapshot); object.__setattr__(out, '_resource', budget)
-        lease = budget.reserve(8192+2*snapshot.nbytes, category='current-spatial-pressure-retained')
-        lease.__enter__(); weakref.finalize(out, lease.__exit__, None, None, None)
+        _retain_result(out, 8192+2*snapshot.nbytes, budget, 'current-spatial-pressure-retained')
         return out

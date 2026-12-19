@@ -34,7 +34,7 @@ from atlas_shared.execution.budgets import _GrowingLease, _preserve_workspace, _
 from atlas_shared.exact.exact_arithmetic import tree_sum
 from atlas_tectonics.integration.resources import _difference_bits
 from atlas_tectonics.integration.resources import _integer_storage
-from atlas_tectonics.integration.resources import canonical_json as _json
+from atlas_tectonics.integration.resources import _retain_result, canonical_json as _json
 from atlas_tectonics.mechanics.stokes_execution import _native_lease
 
 # Iterative refinement of the implicit solve stops at this componentwise
@@ -53,9 +53,7 @@ _MPQ = None if _lib is None else _lib.mpq
 
 
 def _retain(obj, size, budget):
-    lease = budget.reserve(size, category='spatial-transport-result')
-    lease.__enter__()
-    weakref.finalize(obj, lease.__exit__, None, None, None)
+    _retain_result(obj, size, budget, 'spatial-transport-result')
 
 
 @dataclass(frozen=True, slots=True, weakref_slot=True, init=False)

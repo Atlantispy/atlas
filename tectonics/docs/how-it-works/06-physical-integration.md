@@ -2881,7 +2881,7 @@ a second solution. Traversing one edge out and back makes no change.
 
 [Spatial closure](../../src/atlas_tectonics/integration/coupling/spatial_ale.py#L263)
 requires a unique feasible circulation on this fallback. For the
-[minimum-L1 calculation](../../src/atlas_tectonics/integration/geometry/dual_geometry.py#L251)
+[minimum-L1 calculation](../../src/atlas_tectonics/integration/geometry/dual_geometry.py#L246)
 only equally optimal alternatives matter. The solver uses the final dual
 potentials to restrict the search to edges that can change without raising
 the objective. An ambiguous fallback stops before graph issue. The ordinary

@@ -99,12 +99,6 @@ class ZstdBackend:
     the storage owner before choosing the rule; a hash is content identity only.
     """
 
-    def __setattr__(self, name, value):
-        object.__setattr__(self, name, value)
-
-    def __delattr__(self, name):
-        object.__delattr__(self, name)
-
     @property
     def _dictionaries(self):
         return self._dictionary_owner.mapping
@@ -125,7 +119,6 @@ class ZstdBackend:
             raise ValueError('unsupported native codec ABI/zstd version')
         self._dictionary_owner = _DictionaryOwner({} if dictionaries is None else dictionaries,
                                                   dictionary_budget)
-        self._frozen = True
 
     def _bind(self):
         p, z, u, i = C.c_void_p, C.c_size_t, C.c_uint, C.c_int
@@ -271,7 +264,6 @@ class ZstdBackend:
         dt = self._dtype(dt, len(raw))
         if shuffle == 'none':
             return raw
-        self._aggregate(len(raw), len(raw), len(raw), None)
         allocation, arena = self._allocate_arena(len(raw))
         result = None
         try:

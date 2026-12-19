@@ -3,6 +3,31 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev409 - 2026-12-19
+
+### Repeated work and dead statements removed; six leases use the shared helper
+
+- A pressure-wall worker joins its distinct input chunks once and
+  reuses those bytes for the decoding bound and for every ledger it
+  opens, where it joined them again on each open. An unread running
+  size is gone, and the worker's description no longer mentions a
+  digest check that was removed in dev90.
+- The dual-measure audit opens the transport record twice per audit,
+  not three times: its capacity estimate uses the record its caller
+  already opened.
+- Statements whose results nothing read are removed from the Zstandard
+  backend (two pass-through attribute methods, a flag, a discarded
+  sum), the dual-geometry record builder and the patch-contact
+  builder. Two of them also refused malformed input as a side effect:
+  parsing each row's end-volume bounds, and looking up each face's
+  plate and ring vertices in the layout. Both read records the program
+  issues itself, which remain trusted as before.
+- Six places that retained a result under a budget lease now call the
+  shared `_retain_result` helper in place of their own copy of its
+  three statements. The helper also releases the lease if registering
+  the finalizer fails; no such failure has been observed.
+- Results are unchanged. No timing is claimed.
+
 ## 0.1.0.dev408 - 2026-12-19
 
 ### Compiled clip follows the exact-arithmetic setting; two small repairs

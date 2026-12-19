@@ -11,7 +11,7 @@ from fractions import Fraction as Q
 import heapq
 import json
 import math
-import weakref
+from atlas_tectonics.integration.resources import _retain_result
 import sys
 
 import numpy as np
@@ -1402,9 +1402,7 @@ def radial_gravity_field(collar, datum, *, budget):
         out = object.__new__(RadialGravityField)
         object.__setattr__(out, '_snapshot', snapshot)
         object.__setattr__(out, '_resource', budget)
-        lease = budget.reserve(8192+2*snapshot.nbytes, category='owned-radial-gravity-retained')
-        lease.__enter__()
-        weakref.finalize(out, lease.__exit__, None, None, None)
+        _retain_result(out, 8192+2*snapshot.nbytes, budget, 'owned-radial-gravity-retained')
         return out
 
 
@@ -1505,7 +1503,5 @@ def owned_pressure_correction(sphere, moving, support, base_port, funding, colla
         out = object.__new__(OwnedPressureCorrection)
         object.__setattr__(out, '_snapshot', snapshot)
         object.__setattr__(out, '_resource', budget)
-        lease = budget.reserve(8192+2*snapshot.nbytes, category='owned-pressure-retained')
-        lease.__enter__()
-        weakref.finalize(out, lease.__exit__, None, None, None)
+        _retain_result(out, 8192+2*snapshot.nbytes, budget, 'owned-pressure-retained')
         return out

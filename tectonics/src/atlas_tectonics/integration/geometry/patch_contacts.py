@@ -155,15 +155,11 @@ def contacts(sphere, *, budget=None):
         with select_budget(budget).reserve(work, category='patch-contact-partition'):
             frames = dict(network._layout.frames)
             local_index = {name: i for i, name in enumerate(network._layout.names)}
-            face_edges, directed = {}, {}
+            directed = {}
             for face in network.faces:
-                local = network._local[network.plate_ids.index(face.plate_id)]
-                edges = []
                 for ring in (face.vertex_ids, *face.holes):
-                    for a, b in zip(ring, ring[1:]+ring[:1]):
+                    for a, b in zip(ring, ring[1:]+ring[:1], strict=True):
                         directed[a, b] = face.face_id
-                        edges.append(tuple(T._integers(local[[local_index[a], local_index[b]]])))
-                face_edges[face.face_id] = edges
             result = []
             for (face_id, plane), edges in sorted(groups.items()):
                 for p, q, mid, sides in _partition_plane(edges):

@@ -7,7 +7,6 @@ SPDX-License-Identifier: AGPL-3.0-only
 """
 from copy import deepcopy
 from atlas_tectonics._private.integration.geometry import live_finite_patch as LIVE_FINITE
-from contextlib import ExitStack
 from fractions import Fraction as Q
 import heapq
 from atlas_tectonics.integration.resources import _integer_storage as _selection_int_bytes
@@ -50,7 +49,6 @@ def physical_record(record, booked, errors, finite, *, geometric_starts=None,
     for row in rows:
         key = row['cell_id']
         lo, hi = map(_pair, row['start_volume_bounds_m3'])
-        end = tuple(map(_pair, row['end_volume_bounds_m3']))
         if row['kind'] == 'algebraic-port':
             continue
         value = material[key]
@@ -76,17 +74,14 @@ def physical_record(record, booked, errors, finite, *, geometric_starts=None,
             g = b = _pair(stock['volume_m3'])
         finite_geometry[stock_id], finite_material[stock_id] = g, b
     faces = result['face_intervals']
-    face_ids = {f['face_id'] for f in faces}
     exports, used = {}, set()
     exchanges = result.pop('finite_exchange_intervals', [])
     for face in exchanges:
-        stock = inventory.get(face['stock_id'])
         direction = face['direction']
         lo, hi = map(_pair, face['volume_bounds_m3'])
         stock_id = face['stock_id']
         node = 'finite-stock:'+stock_id
         used.add(stock_id)
-        face_ids.add(face['face_id'])
         if direction == 'export':
             exports[stock_id] = exports.get(stock_id, Q(0))+hi
         donor, receiver = ((node, face['physical_cell_id']) if direction == 'supply'

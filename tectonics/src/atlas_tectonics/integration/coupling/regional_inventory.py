@@ -10,7 +10,6 @@ from fractions import Fraction as Q
 import hashlib
 import json
 import math
-import weakref
 
 import numpy as np
 
@@ -21,7 +20,7 @@ from atlas_tectonics.integration.geometry import volume as V
 from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
 from atlas_tectonics.regional.execution3d import SIDES
 from atlas_tectonics.regional.transport3d import FiniteBoundaryStock3D
-from atlas_tectonics.integration.resources import select_budget
+from atlas_tectonics.integration.resources import _retain_result, select_budget
 from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.integration.resources import canonical_json
 from atlas_tectonics.integration.reuse import content_record
@@ -114,9 +113,7 @@ class ComponentRegistry:
             encoded = canonical_json(record)
             object.__setattr__(self, '_record', encoded)
             object.__setattr__(self, '_budget', budget)
-            lease = budget.reserve(8192+len(encoded), category='regional-component-registry-retained')
-            lease.__enter__()
-            weakref.finalize(self, lease.__exit__, None, None, None)
+            _retain_result(self, 8192+len(encoded), budget, 'regional-component-registry-retained')
 
     @property
     def registry_id(self):

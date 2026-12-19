@@ -50,50 +50,49 @@ def _dual_audit_capacity(graph, result, prior_geometry, policy, budget):
     bound the few global accumulators, not every row. Per-cell retained errors
     and emitted rebase encodings use only their own operand widths.
     """
-    with _SV.transport_access(graph, result) as (graph, result):
-        rows = graph['cells']
-        with _workspace(budget, 65536 + 512 * len(rows), 'dual-measure-accounting-scan'):
-            size = 65536 + 2048 * len(rows) + 256 * len(policy)
-            aggregate = [1, 1, 0]
-            largest = 1
-            policy_n = policy_d = 1
-            for value in policy.values():
-                bits = _hex_pair_bits(value)
-                policy_n, policy_d = max(policy_n, bits[0]), max(policy_d, bits[1])
+    rows = graph['cells']
+    with _workspace(budget, 65536 + 512 * len(rows), 'dual-measure-accounting-scan'):
+        size = 65536 + 2048 * len(rows) + 256 * len(policy)
+        aggregate = [1, 1, 0]
+        largest = 1
+        policy_n = policy_d = 1
+        for value in policy.values():
+            bits = _hex_pair_bits(value)
+            policy_n, policy_d = max(policy_n, bits[0]), max(policy_d, bits[1])
+            size += _rational_storage(bits)
+            _add_profile(aggregate, bits)
+        for i, row in enumerate(rows):
+            start = _hex_pair_bits(row['start_volume_m3'])
+            end = _hex_pair_bits(row['end_volume_m3'])
+            def vector_bits(name, i=i):
+                vector = result[name][B_NAME]
+                return _hex_pair_bits(vector[i]) if i < len(vector) else (1, 1)
+            before = vector_bits('exact_input_stocks')
+            after = vector_bits('exact_stocks')
+            residual = vector_bits('exact_projection_accounts')
+            prior = _exact_bits(prior_geometry.get(row['cell_id'], 0))
+            for bits in (start, end, before, after, residual):
                 size += _rational_storage(bits)
+            rebase = _difference_bits(start, prior)
+            errors = (_difference_bits(before, prior), _difference_bits(before, start),
+                      _difference_bits(after, end))
+            size += _rational_storage(rebase) + max(map(_rational_storage, errors))
+            size += _rational_encoding_storage(prior) + _rational_encoding_storage(rebase)
+            for bits in (start, end, before, after, residual, prior):
                 _add_profile(aggregate, bits)
-            for i, row in enumerate(rows):
-                start = _hex_pair_bits(row['start_volume_m3'])
-                end = _hex_pair_bits(row['end_volume_m3'])
-                def vector_bits(name, i=i):
-                    vector = result[name][B_NAME]
-                    return _hex_pair_bits(vector[i]) if i < len(vector) else (1, 1)
-                before = vector_bits('exact_input_stocks')
-                after = vector_bits('exact_stocks')
-                residual = vector_bits('exact_projection_accounts')
-                prior = _exact_bits(prior_geometry.get(row['cell_id'], 0))
-                for bits in (start, end, before, after, residual):
-                    size += _rational_storage(bits)
-                rebase = _difference_bits(start, prior)
-                errors = (_difference_bits(before, prior), _difference_bits(before, start),
-                          _difference_bits(after, end))
-                size += _rational_storage(rebase) + max(map(_rational_storage, errors))
-                size += _rational_encoding_storage(prior) + _rational_encoding_storage(rebase)
-                for bits in (start, end, before, after, residual, prior):
-                    _add_profile(aggregate, bits)
-                    largest = max(largest, sum(bits) + policy_n + policy_d)
-                largest = max(largest, sum(rebase), *(sum(v) for v in errors))
-            # Zero-material funding checks decode one other field at a time.
-            for name in ('exact_input_stocks', 'exact_stocks'):
-                for vector in result[name].values():
-                    for value in vector:
-                        largest = max(largest, sum(_hex_pair_bits(value)))
-            sums = _sum_profile_bits(aggregate)
-            largest = max(largest, sum(sums) + policy_n + policy_d)
-            # Simultaneous L1 results, running sums, cross-products/GCDs and exact
-            # comparisons; hexadecimal output is funded separately from integers.
-            size += 32 * _rational_storage(sums) + 8 * _rational_encoding_storage(sums)
-            return size + 64 * _integer_storage(2 * largest + 32)
+                largest = max(largest, sum(bits) + policy_n + policy_d)
+            largest = max(largest, sum(rebase), *(sum(v) for v in errors))
+        # Zero-material funding checks decode one other field at a time.
+        for name in ('exact_input_stocks', 'exact_stocks'):
+            for vector in result[name].values():
+                for value in vector:
+                    largest = max(largest, sum(_hex_pair_bits(value)))
+        sums = _sum_profile_bits(aggregate)
+        largest = max(largest, sum(sums) + policy_n + policy_d)
+        # Simultaneous L1 results, running sums, cross-products/GCDs and exact
+        # comparisons; hexadecimal output is funded separately from integers.
+        size += 32 * _rational_storage(sums) + 8 * _rational_encoding_storage(sums)
+        return size + 64 * _integer_storage(2 * largest + 32)
 
 
 def transport_audit(graph, result, prior_geometry, policy, *, budget):

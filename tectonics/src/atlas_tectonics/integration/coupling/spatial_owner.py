@@ -35,7 +35,7 @@ from atlas_tectonics.integration.coupling.spatial_transport import PreparedSpati
 from atlas_tectonics.integration.coupling.spatial_reservoir import FiniteStockProposal, PreparedFiniteStocks
 from atlas_tectonics.regional.collar3d import RegionalCollarSourceFlowStage
 from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
-from atlas_tectonics.integration.resources import canonical_json as _json
+from atlas_tectonics.integration.resources import _retain_result, canonical_json as _json
 from atlas_tectonics.integration.reuse import content_record
 from atlas_tectonics.integration.geometry.dual_measures import B_NAME, policy_record, transport_audit
 
@@ -93,9 +93,7 @@ def _hash(record):
 
 
 def _retain(obj, size, budget):
-    lease = budget.reserve(size, category='spatial-owner-retained')
-    lease.__enter__()
-    weakref.finalize(obj, lease.__exit__, None, None, None)
+    _retain_result(obj, size, budget, 'spatial-owner-retained')
 
 
 def _carried_start_cells(state, geometry):
