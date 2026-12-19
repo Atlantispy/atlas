@@ -619,5 +619,36 @@ class WallScreenCacheTests(unittest.TestCase):
             D.WallParallelSession.clear_screen(cache)
 
 
+class WallFrontierPinTests(unittest.TestCase):
+    def test_a_timed_wall_stays_the_frontier_until_it_is_done(self):
+        budget = R.WorkBudget(64 << 20, max_predicate_work_units=1 << 30)
+        rolling = _make_rolling_walls(budget)[0]
+        try:
+            real, rolling.schedule = rolling.schedule, mock.Mock()
+            order = rolling.schedule
+            with mock.patch.object(rolling, "_widen"), mock.patch.object(rolling, "_label"), \
+                    mock.patch.object(rolling, "_paid") as paid:
+                order.attach_mock(paid, "paid")
+                rolling.begin_wall()
+                self.assertEqual([call[0] for call in order.mock_calls], ["advance"])
+                rolling.wall("k", 0, 0, {}, 0.5)
+                self.assertEqual([call[0] for call in order.mock_calls], ["advance", "reached", "paid"])
+                order.reset_mock()
+                rolling.begin_wall()
+                rolling.begin_wall()        # the first wall never came back: it is counted before the next
+                self.assertEqual([call[0] for call in order.mock_calls], ["advance", "reached", "advance"])
+                order.reset_mock()
+                rolling.schedule = real
+                rolling.close()
+                self.assertFalse(rolling._pinned)
+                rolling.schedule, rolling.batch_target = order, None        # untimed: as before
+                rolling.begin_wall()
+                self.assertEqual([call[0] for call in order.mock_calls], ["reached", "advance"])
+        finally:
+            rolling.schedule = real
+            rolling.close()
+        self.assertEqual(budget.reserved_bytes, 0)
+
+
 if __name__ == "__main__":
     unittest.main()

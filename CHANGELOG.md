@@ -3,6 +3,18 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev403 - 2026-12-19
+
+### Tectonics
+
+- A worker given a batch of fixed-wall measures now stops starting new
+  ones once the batch has taken its planned seconds, and hands the rest
+  back. The schedule sends them out again or leaves them to the main
+  process. Interface batches already worked this way. Before, one
+  under-estimated wall batch could run for about a minute on one worker
+  while the main process waited for it and other workers stood idle.
+  Results are unchanged: only which process measures a wall can differ.
+
 ## 0.1.0.dev402 - 2026-12-19
 
 ### Tectonics

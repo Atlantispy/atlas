@@ -136,7 +136,9 @@ class InterfaceParallelPolicy:
 
     batch_seconds is the expected integrator seconds one worker batch of the
     rolling schedule is cut at; None leaves both passes to the single-contact
-    rule alone. Kept interface workers use 10 seconds for the standard
+    rule alone. It is also the worker's time box for a wall or interface batch:
+    past it the worker starts no further member and returns the rest, which
+    the schedule sends out again or leaves to the parent. Kept interface workers use 10 seconds for the standard
     20-second setting, including an explicit 20. Kept wall workers use
     4 seconds and 20 minimum seconds for their standard settings,
     including explicit defaults. Other values pass through independently.
@@ -1432,7 +1434,7 @@ class _Rolling:
                 gate=self._current, shippable=self._shippable, weigh=self._weigh,
                 capacity=D.MAX_BATCH_INPUT, adoption=self.adoption,
                 share=self._share,
-                cutoff_seconds=self.batch_target if self.family == 'interface' else None,
+                cutoff_seconds=self.batch_target if self.family in D.TIMED_BATCH_KINDS else None,
                 reversible_pause=self.family == 'endpoint-volume',
                 fill=getattr(self, '_fill', None),
                 kept_session=getattr(self, '_wall_kept_session', None),
@@ -1583,7 +1585,7 @@ class _Rolling:
     def _batch_spec(self):
         return (('wall' if self.family == 'wall' else 'interface'),
                 self.parent.width_text,
-                self.batch_target if self.family == 'interface' else None)
+                self.batch_target if self.family in D.TIMED_BATCH_KINDS else None)
 
     def _refused(self, refusal):
         """A machine-gate refusal of the first open: RB.LATER to look again, or None if it can never pass.
@@ -1858,6 +1860,7 @@ class _RollingWalls(_Rolling):
 
     def __init__(self, parent):
         self.limit = min(parent.policy.lookahead, parent.policy.horizon)
+        self._pinned = False    # the wall at the frontier has not been counted as reached yet
         super().__init__(parent)
         # Dense windows track policy.horizon (not schedule.horizon, which widens to KEPT_WALL_HORIZON
         # for kept workers) so the maximum buffered raw-event budget stays bounded by policy.horizon.
@@ -2046,10 +2049,21 @@ class _RollingWalls(_Rolling):
         if self.window is not None:
             self._follow(self.window, session)
 
+    def _reach(self):
+        if self._pinned:
+            self._pinned = False
+            self.schedule.reached()
+
     def begin_wall(self):
         schedule = self.schedule
         if schedule is not None:
-            schedule.reached()
+            self._reach()    # a wall that never came back through wall()
+            # As _RollingInterfaces.claim: a timed batch may hand this very row back while its claim
+            # waits, so it stays the frontier until the wall is done. Counted as reached now, advance()
+            # would retire the batch that ends at it and release the next row to the parent.
+            self._pinned = self.batch_target is not None
+            if not self._pinned:
+                schedule.reached()
             self._widen()
             schedule.advance()
         self._begin()
@@ -2060,6 +2074,7 @@ class _RollingWalls(_Rolling):
         if self.window is not None:
             self.window.interface(key, axis, end, measured, seconds)
         if self.schedule is not None:
+            self._reach()    # outside the guard: an unconfirmed worker stop propagates, as from begin_wall
             try:
                 self._paid(self._label(key, axis, end), not ('exact_zero_normal_flux' in measured
                            or 'exact_zero_wall_measure' in measured), seconds)
@@ -2088,6 +2103,7 @@ class _RollingWalls(_Rolling):
 
     def close(self):
         self._pull = None
+        self._pinned = False
         self._clear_screen()
         self.close_batch()
         super().close()

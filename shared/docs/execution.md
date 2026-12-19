@@ -71,8 +71,8 @@ must be released before either transfer. Closing provides no durability guarante
 [`schedule.py`](../src/atlas_shared/execution/schedule.py)
 
 - `schedule(...)`: the best set of eligible positions to dispatch to at most `workers`; pure.
-- [`Schedule.offer`](../src/atlas_shared/execution/schedule.py#L319) takes a job and its estimate. Give it an exact cost when available. The [fixed-wall router](../../tectonics/src/atlas_tectonics/integration/parallel/selection.py#L1809) can prepare one further window during a wait. It keeps screening useful classes and accounts for that preparation separately from wall execution. The router calls `advance` as the pass moves on.
-- For worker width, apply [`available_cores`](../src/atlas_shared/machine/resources_gate.py) to the observed host load and the run’s core limit. The [parallel selector](../../tectonics/src/atlas_tectonics/integration/parallel/selection.py#L845) also considers available memory. A booking alone cannot predict the launch width.
+- [`Schedule.offer`](../src/atlas_shared/execution/schedule.py#L319) takes a job and its estimate. Give it an exact cost when available. The [fixed-wall router](../../tectonics/src/atlas_tectonics/integration/parallel/selection.py#L1883) can prepare one further window during a wait. It keeps screening useful classes and accounts for that preparation separately from wall execution. The router calls `advance` as the pass moves on.
+- For worker width, apply [`available_cores`](../src/atlas_shared/machine/resources_gate.py) to the observed host load and the run’s core limit. The [parallel selector](../../tectonics/src/atlas_tectonics/integration/parallel/selection.py#L848) also considers available memory. A booking alone cannot predict the launch width.
 - `expectation`, `line`: expected seconds of one contact and the bounds a class of requests gives.
 
 [`memo.py`](../src/atlas_shared/execution/memo.py)

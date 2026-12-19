@@ -1137,5 +1137,92 @@ class ColdPlannerTests(unittest.TestCase):
         self.assertEqual(sched_clamped._full_window, 1)
 
 
+class WallTimeBoxTests(unittest.TestCase):
+    """A wall batch takes the worker time box and suffix hand-back that interface batches have."""
+    setUp = EndpointVolumeScheduleTests.setUp    # its fixtures, without running its tests again
+    _make_batch_session = EndpointVolumeScheduleTests._make_batch_session
+    _attach_batch = EndpointVolumeScheduleTests._attach_batch
+
+    def _worker(self, batch_seconds):
+        import tempfile
+        from pathlib import Path
+        requests = [dict(kind=D.WALL_KIND, support_id='s', logical_cell_id=str(i)) for i in range(5)]
+        clock, calls, answers = [0.0], [], []
+        zero, plain = b'{"exact_zero_wall_measure":{}}', b'{"met":true}'
+
+        def call(support, other, request, ledger):
+            calls.append(request['logical_cell_id'])
+            clock[0] += 0.4 if len(calls) == 1 else 0.7
+            if len(calls) == 2:
+                raise ValueError('refused')
+            return SimpleNamespace(_json=zero if len(calls) == 1 else plain)
+
+        def complete(binding_bytes, *, context, requests, run):
+            ledger = SimpleNamespace(reserved_bytes=0, statistics=lambda: dict(peak_reserved_bytes=0))
+            answers.extend(run(lambda: ledger))
+            return b'{}'
+
+        observed = dict(body=0.0, peak=0)
+        with tempfile.TemporaryDirectory() as folder, \
+                patch.object(D, '_call', call), patch.object(D, '_support', lambda *a: object()), \
+                patch.object(D, 'batch_worker_complete', complete), \
+                patch.object(D.W, 'load_pose_memo', lambda path: None), \
+                patch.object(D.W, 'save_pose_memo', lambda path, held: None), \
+                patch.object(D.time, 'perf_counter', lambda: clock[0]):
+            D._complete(Path(folder), b'{}', requests, {'s': None}, None, observed, batch_seconds=batch_seconds)
+        return answers, calls, observed
+
+    def test_worker_stops_a_wall_batch_at_its_time_box(self):
+        answers, calls, observed = self._worker(1.0)
+        # 0.4 s decided, then a 0.7 s refusal that counts towards the box: nothing after it is started.
+        self.assertEqual(answers, ['decided', 'declined', 'returned', 'returned', 'returned'])
+        self.assertEqual(calls, ['0', '1'])
+        self.assertAlmostEqual(observed['body'], 1.1)
+        answers, calls, observed = self._worker(None)
+        self.assertEqual(answers, ['decided', 'declined', b'{"met":true}', b'{"met":true}', b'{"met":true}'])
+        self.assertAlmostEqual(observed['refused'], 0.7)     # an untimed wall batch is as before
+
+    def test_only_wall_and_interface_batches_are_timed(self):
+        self.assertTrue(D._timed_batch('wall', 4.0) and D._timed_batch('interface', 4.0))
+        self.assertFalse(D._timed_batch('volume', 4.0) or D._timed_batch('wall', None))
+        budget, sess = self._make_batch_session(keep_workers=True, kind='wall')
+        try:
+            self.assertEqual(sess._resolve_batch_seconds('wall', 4.0), 4.0)
+            self.assertIsNone(sess._resolve_batch_seconds('wall', D._UNSET))
+            with self.assertRaisesRegex(ValueError, 'wall or interface'):
+                sess.pass_view('p', kind='volume', batch_seconds=4.0)
+            self.assertEqual(sess.pass_view('p', kind='wall', batch_seconds=4.0).batch_seconds, 4.0)
+        finally:
+            sess.close()
+
+    def test_parent_receives_a_cut_wall_batch(self):
+        budget, sess = self._make_batch_session(keep_workers=True, kind='wall')
+        try:
+            requests = [dict(kind=D.WALL_KIND, logical_cell_id=str(i)) for i in range(3)]
+            tokens = [R.canonical_json(request) for request in requests]
+            batch, worker, _ = self._attach_batch(sess, kind='wall', batch_seconds=4.0, token=tokens[0])
+            batch.update(requests=list(requests), tokens=tokens, left=3, pass_key='walls',
+                         schedule=({}, [(None, position, (0.0,)*6, token) for position, token in enumerate(tokens, 7)]))
+            sess.members.update({token: (batch, index) for index, token in enumerate(tokens)})
+            sess._pass_bucket('walls', batch_seconds=4.0)
+            sess.stats.setdefault('returned', 0)
+            with patch.object(OwnedBatchDispatch, '_measure_result', return_value=['decided', 'returned', 'returned']) as receive:
+                self.assertTrue(sess.check())       # eager: the kept worker is free before the parent claims
+            self.assertEqual(receive.call_args.kwargs['batch_seconds'], 4.0)
+            self.assertEqual((batch['decided'], batch['returned'], sess.stats['returned']), (1, 2, 2))
+            self.assertEqual(sess.returned, set(tokens[1:]))
+            (held, last, rows), = sess.take_handbacks()
+            self.assertEqual((last, [row[1] for row in rows]), (7, [8, 9]))
+            timing, = sess.take_timings('walls')
+            self.assertEqual(timing['returned'], 2)
+            self.assertNotIn(batch, sess.batches)       # nothing of it is left to claim
+            # A returned wall at the frontier goes back to the parent, which computes it itself.
+            self.assertIsNone(sess.claim(requests[1], budget))
+            self.assertEqual(sess.returned, {tokens[2]})
+            self.assertEqual((sess.stats['adopted'], sess.stats['declined'], sess.waits), (0, 0, 0))
+        finally:
+            sess.close()
+
+
 if __name__ == '__main__':
     unittest.main()
