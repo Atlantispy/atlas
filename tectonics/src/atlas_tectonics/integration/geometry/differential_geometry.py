@@ -117,16 +117,17 @@ def _restore_psup_row(payload, budget):
     return owned_support(row, budget)
 
 
-def _restore_scratch(*records):
+def _restore_scratch(*records, widest=0):
     """Peak codec work, not another reservation of caller-owned parsed graphs.
 
     Restore hashes/encodes one body or support at a time. Four times its input
     width covers the canonical ASCII string/bytes, encoder pieces and sorting
     work (including JSON escaping); descriptors' other parsed supports remain
     the caller's live input, not eight new object graphs created here.
+    ``widest`` is the already measured width of a record the caller left out.
     """
     from atlas_tectonics.integration.coupling.regional_inventory import _width
-    return 65536+4*max((_width(r) for r in records), default=0)
+    return 65536+4*max(widest, max(map(_width, records), default=0))
 
 
 def _record_hash(record):

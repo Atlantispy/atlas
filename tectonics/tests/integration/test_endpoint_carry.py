@@ -6,12 +6,13 @@ import gc
 import os
 from pathlib import Path
 import sys
+import traceback
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace as NS
 import unittest
 from unittest.mock import patch
 
-from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError, _drop_preserved_workspaces
 from atlas_tectonics.integration import endpoint_checkpoints as EC
 from atlas_tectonics.integration.geometry import differential_ale as ALE
 from atlas_tectonics.integration.geometry import differential_geometry as D
@@ -300,12 +301,98 @@ class EndpointCarry(unittest.TestCase):
         support = D._issue(D.DifferentialSupport, dict(self.new, components=parts), self.budget)
         with self.store() as reader:
             carry = EC.EndCarry(reader, self.budget, _ident('parent'), _qenc(1), Q(2), 128)
-            with carry.capacity, patch.object(EC.EndCarry, 'support_fields', wraps=EC.EndCarry.support_fields) as fields:
+            with (carry.capacity, patch.object(EC.EndCarry, 'support_fields', wraps=EC.EndCarry.support_fields) as fields,
+                  patch.object(EC, '_carry_constraint', wraps=EC._carry_constraint) as constraint):
                 summary = ALE.E._summary(parts, skip_start=carry.skip_start, support=support)
                 self.assertEqual([entry[1] for entry in summary], [False, False])
                 fields.assert_called_once_with(support)
+                # Look-ahead is outside any support scope: two cells, two constraints each.
+                self.assertEqual(constraint.call_count, 4)
+                self.assertGreater(reader.family_stats('end-carry')['reason_stats']['lookup_seconds'], 0)
+                # Inside the scope of the support being measured, its takes share them and look-ahead still does not.
+                constraint.reset_mock()
+                row, entry = support.record(), self.budget.reserved_bytes
+                with carry.support_scope():
+                    for part in parts:
+                        self.assertIsNotNone(carry._lookup(support, part, row, True)[0])
+                    self.assertEqual(constraint.call_count, 2)
+                    self.assertGreater(self.budget.reserved_bytes, entry)
+                    carry._lookup(support, parts[0], row)
+                    self.assertEqual(constraint.call_count, 4)
+                self.assertEqual((carry._scope, self.budget.reserved_bytes), (None, entry))
                 for part in parts:
                     self.assertIsNotNone(carry.take(support, part))
+
+    def test_save_shares_a_support_and_skips_unreadable_frames(self):
+        import json
+        first = self.old['components'][0]
+        parts = [first, dict(first, logical_cell_id=_ident('second'), constraints=[['y', 1], ['x', -1]])]
+        good = dict(met=True, endpoint='end', lower_m3=_qenc(1), upper_m3=_qenc(2))
+        with self.store() as store:
+            carry = EC.EndCarry(store, self.budget, _ident('parent'), _qenc(1))
+            frames = []
+            entry = self.budget.reserved_bytes
+            with (patch.object(carry.log, 'put', side_effect=lambda key, payload, **_: frames.append(payload)),
+                  patch.object(EC, '_carry_constraint', wraps=EC._carry_constraint) as constraint):
+                with carry.support_scope():
+                    for part in parts:
+                        carry.save(_ident('parent'), self.old, part, dict(good, logical_cell_id=part['logical_cell_id']))
+                    self.assertEqual(constraint.call_count, 2)
+                    # What the scope keeps is charged while it lives.
+                    self.assertGreater(self.budget.reserved_bytes, entry)
+                # Nothing derived, and no charge, outlives the support; the next scope starts empty.
+                self.assertEqual((carry._scope, self.budget.reserved_bytes), (None, entry))
+                # A failure inside a later save leaves a traceback that reaches the memo; it is emptied all the same.
+                try:
+                    with carry.support_scope():
+                        carry.save(_ident('parent'), self.old, first, dict(good, logical_cell_id=first['logical_cell_id']))
+                        held = carry._scope[0]
+                        seen, texts, fixed, _ = held[False, str(self.old['duration_s'])][1]
+                        self.assertTrue(seen and texts and fixed and self.budget.reserved_bytes > entry)
+                        with patch.object(EC, 'canonical_json', side_effect=ZeroDivisionError):
+                            carry.save(_ident('parent'), self.old, parts[1], dict(good, logical_cell_id=parts[1]['logical_cell_id']))
+                except ZeroDivisionError as error:
+                    failed = error
+                frames_kept = [frame.f_code.co_name for frame, _ in traceback.walk_tb(failed.__traceback__)]
+                self.assertIn('save', frames_kept)
+                self.assertEqual((held, seen, texts, fixed), ({}, {}, {}, {}))
+                # Only the failed save's own workspace stays charged, by the shared rule, until the error is dropped.
+                self.assertEqual(self.budget.reserved_bytes-entry,
+                                 D._restore_scratch(self.old['constraints'], good, parts[1]))
+                _drop_preserved_workspaces(failed)
+                self.assertEqual((carry._scope, self.budget.reserved_bytes, constraint.call_count, len(frames)),
+                                 (None, entry, 4, 3))
+                # Outside a scope nothing is shared.
+                carry.save(_ident('parent'), self.old, first, dict(good, logical_cell_id=first['logical_cell_id']))
+                self.assertEqual((constraint.call_count, len(frames)), (6, 4))
+                for change in (dict(met=False), dict(endpoint='start'), dict(logical_cell_id=_ident('other')),
+                               dict(lower_m3=_qenc(0)), dict(lower_m3=_qenc(-1))):
+                    carry.save(_ident('parent'), self.old, first, {**good, 'logical_cell_id': first['logical_cell_id'], **change})
+                self.assertEqual(len(frames), 4)
+                # An exact zero is still a proof.
+                carry.save(_ident('parent'), self.old, first, dict(good, logical_cell_id=first['logical_cell_id'],
+                                                                   lower_m3=_qenc(0), upper_m3=_qenc(0)))
+                self.assertEqual(len(frames), 5)
+            for part, frame in zip(parts, frames, strict=False):
+                fields, _ = EC._start_carry_eligibility(self.old, part, Q(1), start=False)
+                saved = json.loads(frame)
+                self.assertEqual((saved['cell_literal_tokens'], saved['radial_layer_token'], saved['box'],
+                                  saved['eligibility_digest']),
+                                 (*fields[:3], EC.json_sha256([EC.END_CARRY_SCHEMA, fields, carry.limits])))
+            self.assertEqual(frames[0], frames[2])
+            self.assertEqual(frames[0], frames[3])
+            self.assertGreater(store.family_stats('end-carry')['reason_stats']['save_seconds'], 0)
+            # The workspace is sized from the support's constraint width measured once.
+            from atlas_tectonics.integration.coupling.regional_inventory import _width
+            with carry.support_scope():
+                with patch.object(EC.G, '_restore_scratch', wraps=EC.G._restore_scratch):
+                    for side in (False, True, False):
+                        self.assertEqual(carry._support_memo(side, self.old, self.old['duration_s'])[2],
+                                         _width(self.old['constraints']))
+                self.assertEqual([key for key in carry._scope[0] if key is not None],
+                                 [(False, str(self.old['duration_s'])), (True, str(self.old['duration_s']))])
+            self.assertEqual(D._restore_scratch(first, widest=_width(self.old['constraints'])),
+                             D._restore_scratch(self.old['constraints'], first))
 
     def test_misses(self):
         with self.store() as store:

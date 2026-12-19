@@ -13,7 +13,7 @@ neighbour transfer.
 SPDX-License-Identifier: AGPL-3.0-only
 """
 from collections import deque
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 from copy import deepcopy
 from fractions import Fraction as Q
 from itertools import islice, product
@@ -1021,7 +1021,8 @@ def _enclose(partition, interval, funding, collar, source_flow_stage, *, native_
         row = support_rows.project(support)
         shape_owners = {}
         E.bind_support(_component_parallel, support, row)
-        with ComponentVolumeQueries(support, budget=budget) as volumes:
+        with (ComponentVolumeQueries(support, budget=budget) as volumes,
+              nullcontext() if carry is None else carry.support_scope()):
             for index, part in enumerate(row['components']):
                 key = part['logical_cell_id']
                 endpoints = {}

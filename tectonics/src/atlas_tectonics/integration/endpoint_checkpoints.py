@@ -26,7 +26,7 @@ from atlas_tectonics.integration.parallel.results import (
     _interface_facts, raw_capacity, validation_capacity,
 )
 from atlas_tectonics.integration.geometry.component_volume_batch import _QueryArena, _QueryFailureOwner
-from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget, _ResizableLease
+from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget, _GrowingLease, _ResizableLease
 from atlas_shared.execution import process_meter as METER
 
 
@@ -228,48 +228,71 @@ def _evaluated_path(path, instant):
     return normal, angle if any(G.O._cross(normal, angle)) else (G.Q(0),)*3
 
 
-def _start_carry_eligibility(row, part, duration, *, start):
-    """Compare the ordered inner problem and the actual poses used at the shared instant."""
+def _carry_constraint(literal, duration, start):
+    """One constraint's part of the comparison, or the reason it refuses; the same for every cell of its support."""
+    inner = literal
+    if start:
+        if (literal['kind'] != 'snapshot-rotated' or
+                G.W._decode(literal['snapshot_offset_s']) != duration):
+            return 'non_snapshot_or_offset_mismatch'
+        inner = literal['constraint']
+    key = G._constraint_key(inner)
+    path = G._rigid_plane_path(inner, decoded_key=key)
+    pose = _evaluated_path(path, duration)
+    shape = G._wp20_rotations(inner)
+    if not start:
+        return key, pose, shape, None, None, False
+    if _evaluated_path(G._rigid_plane_path(literal), G.Q(0)) != pose:
+        return 'rotation_or_proof_mismatch'
+    rate = G._load_vec(literal['angular_velocity_rad_s'])
+    unproved = any(rate) and (shape is None or not any(map(any, shape[2])) or any(
+        any(G.O._cross(rate, w)) for w in shape[2]))
+    return key, pose, shape, rate, None if path is None else (pose[1], path[2]), unproved
+
+
+def _start_carry_eligibility(row, part, duration, *, start, memo=None):
+    """Compare the ordered inner problem and the actual poses used at the shared instant.
+
+    ``memo`` holds one support's constraints at one duration and ``start``, with the charge for each
+    entry it gains; EndCarry.support_scope owns its lifetime.
+    """
+    seen, texts, fixed, charge = ({}, {}, {}, None) if memo is None else memo
     tokens, poses, axes = [], [], []
-    rates, groups = [], {}
+    rates, groups, unproved = [], {}, False
     for name, sign in part['constraints']:
-        literal = row['constraints'][name]
-        inner = literal
-        if start:
-            if (literal['kind'] != 'snapshot-rotated' or
-                    G.W._decode(literal['snapshot_offset_s']) != duration):
-                return None, 'non_snapshot_or_offset_mismatch'
-            inner = literal['constraint']
-        key = G._constraint_key(inner)
-        tokens.append(_canonical_key_text((key, sign)))
-        path = G._rigid_plane_path(inner, decoded_key=key)
-        pose = _evaluated_path(path, duration)
-        shape = G._wp20_rotations(inner)
+        entry = seen.get(name)
+        if entry is None:
+            entry = _carry_constraint(row['constraints'][name], duration, start)
+            if charge is not None:
+                charge(entry)
+            seen[name] = entry
+        if type(entry) is str:
+            return None, entry
+        key, pose, shape, rate, group, bad = entry
+        token = texts.get((name, sign, type(sign)))
+        if token is None:
+            token = _canonical_key_text((key, sign))
+            if charge is not None:
+                charge(token)
+            texts[name, sign, type(sign)] = token
+        tokens.append(token)
         axes.append(shape)
         poses.append(pose)
         if start:
-            wrapped = G._rigid_plane_path(literal)
-            if _evaluated_path(wrapped, G.Q(0)) != pose:
-                return None, 'rotation_or_proof_mismatch'
-            rate = G._load_vec(literal['angular_velocity_rad_s'])
             rates.append(rate)
-            if path is not None:
-                group = pose[1], path[2]
-                if groups.setdefault(group, rate) != rate:
-                    return None, 'rotation_or_proof_mismatch'
-    if any(map(any, rates)):
-        if None in poses:
-            return None, 'rotation_or_proof_mismatch'
-        for rate, shape in zip(rates, axes, strict=True):
-            if not any(rate):
-                continue
-            if shape is None or not any(map(any, shape[2])) or any(
-                    any(G.O._cross(rate, w)) for w in shape[2]):
+            unproved = unproved or bad
+            if group is not None and groups.setdefault(group, rate) != rate:
                 return None, 'rotation_or_proof_mismatch'
-    box = row['voxel']
-    return (tokens, _canonical_key_text(G._layer_order_key(row['radial_layer'])),
-            json_sha256([row['grid_id'], *(box[k] for k in ('lower_m', 'upper_m', 'origin_m', 'basis'))]),
-            json_sha256(_encode_exact((poses, axes)))), None
+    if any(map(any, rates)) and (None in poses or unproved):
+        return None, 'rotation_or_proof_mismatch'
+    if not fixed:
+        box = row['voxel']
+        both = (_canonical_key_text(G._layer_order_key(row['radial_layer'])),
+                json_sha256([row['grid_id'], *(box[k] for k in ('lower_m', 'upper_m', 'origin_m', 'basis'))]))
+        if charge is not None:
+            charge(both)
+        fixed[None] = both
+    return (tokens, *fixed[None], json_sha256(_encode_exact((poses, axes)))), None
 
 
 class EndCarry:
@@ -282,6 +305,52 @@ class EndCarry:
         self.limits = [None if width is None else G._qtext(width), leaves, True, None, _ledger_limits(budget)]
         self.pending = {}
         self.capacity = _ResizableLease(budget, category='end-carry-lookahead')
+        self._scope = None
+        self._seconds = dict(save_seconds=0., lookup_seconds=0.)
+
+    @contextmanager
+    def support_scope(self):
+        """While one support's row is held, its saves and takes share what its constraints derive.
+
+        Only derived values are kept, each charged as it is added; all of it and its charge go at exit,
+        before the caller releases the row. Look-ahead asks about other supports and stays outside.
+        """
+        with _GrowingLease(self.budget) as lease:
+            held = {}
+            self._scope = held, lease
+            try:
+                yield
+            finally:
+                self._scope = None
+                # A kept traceback can still reach these dicts; empty them before their charge is released.
+                for side in held.values():
+                    if type(side) is tuple:
+                        for entries in side[1][:3]:
+                            entries.clear()
+                held.clear()
+
+    def _support_memo(self, start, row, duration_s, scoped=True):
+        """The decoded duration, then the scope's memo and constraint width for this side, or None for both."""
+        if self._scope is None or not scoped:
+            return G.W._decode(duration_s), None, None
+        from atlas_tectonics.integration.coupling.regional_inventory import _width
+        held, lease = self._scope
+        if None not in held:
+            held[None] = _width(row['constraints'])     # one scan for both sides of the support
+        key = start, str(duration_s)
+        if key not in held:
+            lease.add(1024, category='end-carry-memo')
+            held[key] = G.W._decode(duration_s), ({}, {}, {}, lambda entry: lease.add(
+                128+_width(entry), category='end-carry-memo'))
+        return *held[key], held[None]
+
+    def _scratch(self, constraints, width, *records):
+        return (G._restore_scratch(constraints, *records) if width is None
+                else G._restore_scratch(*records, widest=width))
+
+    def _timed(self, name, began):
+        self._seconds[name] += perf_counter()-began
+        self.log.reason_stats[name] = round(self._seconds[name], 6)
 
     def _note(self, phase, reason):
         stats = self.log.reason_stats.setdefault(phase, dict(hits=0, misses_by_reason={}))
@@ -292,10 +361,19 @@ class EndCarry:
             misses[reason] = misses.get(reason, 0)+1
 
     def save(self, partition_id, row, part, measure):
+        began = perf_counter()
         try:
-            with G._workspace(self.budget, G._restore_scratch(row['constraints'], measure, part),
-                              'end-carry-encode'):
-                fields, _ = _start_carry_eligibility(row, part, G.W._decode(row['duration_s']), start=False)
+            duration, memo, width = self._support_memo(False, row, row['duration_s'])
+            with G._workspace(self.budget, self._scratch(row['constraints'], width, measure, part), 'end-carry-encode'):
+                # No reader accepts these frames: _read wants a met END measure of this cell, and both
+                # readers refuse a zero lower bound with room above it.
+                if (measure.get('met') is not True or measure.get('endpoint') != 'end'
+                        or measure.get('logical_cell_id') != part['logical_cell_id']):
+                    return
+                lower = G.W._decode(measure['lower_m3'])
+                if lower < 0 or not lower and G.W._decode(measure['upper_m3']):
+                    return
+                fields, _ = _start_carry_eligibility(row, part, duration, start=False, memo=memo)
                 tokens, layer, box, proof = fields
                 payload = canonical_json(dict(measure=measure, duration_s=row['duration_s'],
                     source_key=row['source_key'], radial_layer_token=layer, cell_literal_tokens=tokens,
@@ -304,6 +382,8 @@ class EndCarry:
         except MemoryLimitError:
             if not _allow_optional_budget_skip(self.budget, self.log._parent.budget):
                 raise
+        finally:
+            self._timed('save_seconds', began)
 
     def _read(self, cell, consume):
         def restore(raw):
@@ -355,7 +435,7 @@ class EndCarry:
         from atlas_tectonics._private.integration.geometry.partition_routing_patch import support_fields
         return support_fields(support, ('grid_id', 'voxel', 'radial_layer', 'constraints'))
 
-    def _lookup(self, support, part, row):
+    def _lookup(self, support, part, row, scoped=False):
         def compare(data, measure):
             if data['limits'] != self.limits:
                 return None, 'limits_or_ledger_mismatch'
@@ -368,8 +448,9 @@ class EndCarry:
                 current = owner.value
             else:
                 current = row() if callable(row) else row
-            with G._workspace(self.budget, G._restore_scratch(current['constraints'], part), 'end-carry-key'):
-                fields, reason = _start_carry_eligibility(current, part, G.W._decode(data['duration_s']), start=True)
+            duration, memo, width = self._support_memo(True, current, data['duration_s'], scoped)
+            with G._workspace(self.budget, self._scratch(current['constraints'], width, part), 'end-carry-key'):
+                fields, reason = _start_carry_eligibility(current, part, duration, start=True, memo=memo)
                 if reason:
                     return None, reason
                 tokens, layer, box, _ = fields
@@ -382,7 +463,11 @@ class EndCarry:
                 rebound = dict(measure, support_id=support.support_id, logical_cell_id=part['logical_cell_id'],
                                endpoint='start', time_s=self.instant, work_units=0)
                 return G._issue(G.DifferentialMeasure, rebound, self.budget), None
-        return self._read(part['parent_cell_id'], compare)
+        began = perf_counter()
+        try:
+            return self._read(part['parent_cell_id'], compare)
+        finally:
+            self._timed('lookup_seconds', began)
 
     def skip_start(self, support, part, row=None):
         # Only ahead of the router. Keep the already funded result until serial adoption.
@@ -395,7 +480,7 @@ class EndCarry:
 
     def take(self, support, part, row=None):
         result = self.pending.pop((support.support_id, part['logical_cell_id']), None)
-        measure, reason = self._lookup(support, part, row) if result is None else result
+        measure, reason = self._lookup(support, part, row, True) if result is None else result
         self._note('start_carry', reason)
         return measure
 

@@ -3,6 +3,23 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev402 - 2026-12-19
+
+### Tectonics
+
+- The end-of-interval carry works out each support's constraints once
+  and reuses them for every cell of that support while the support is
+  being measured, when saving and when taking a saved proof. What it
+  keeps is charged to the budget and released with the support.
+  Look-ahead lookups are as before. The support's constraint table is
+  also measured once for the workspace reservation, which is the same
+  size as before. Saved frames are unchanged.
+- Frames that no reader accepts are no longer written: unmet measures
+  and a zero lower bound with room above it. Their later misses are
+  counted as `missing_frame` instead of `stale_or_unmet` or
+  `zero_proof_required`; hits are unchanged.
+- The carry's statistics record the seconds spent saving and looking up.
+
 ## 0.1.0.dev401 - 2026-12-19
 
 ### Tectonics
