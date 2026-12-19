@@ -3,9 +3,42 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev411 - 2026-12-19
+
+### Second copies removed; an empty list no longer crashes shape inspection
+
+- The compiled heat enclosure uses the compiled dot kernel's
+  `_store_i32` and `_product` in place of its own identical copies, so
+  those are compiled once. `compiled_dot` itself is unchanged.
+- The filtered cap hull in the exact GMP clip is built by the ordinary
+  face-hull routine with a filter hook, in place of a second copy of
+  that routine. The filter counters move as before.
+- The pullback of a Q2 polynomial to the unit square and its Bernstein
+  range exist once, in `native_projection`; `masked_native` uses them.
+  The degree-32 rotating-ray series and its quotient jets exist once in
+  `rigid_intersection`, shared by its two callers. There the interval
+  endpoint of the time bounds is formed once per series and each tail
+  bound once per coefficient, where both were formed repeatedly.
+- `input_shape` returns `(0,)` for an empty list or tuple, as it
+  already did for an empty array, where it raised `IndexError`. What
+  a caller then does with an empty input is its own: `Rotation.apply`
+  and `rigid_velocity` go on to refuse it with `TectonicsError`;
+  `frozen([])` returns an empty array; the endpoint guess reader
+  treats `[]` as "no guess"; and the fixed body-force and heat-source
+  inputs of the differential coupling pass it to the array conversion
+  as they already passed an empty array. Other callers were not
+  examined one by one. dev90 removed a refusal at this line; that
+  refusal is not restored.
+- Three helpers in `_identity` that nothing called are removed.
+- Results are unchanged. No timing is claimed.
+- The version change alters the package identity that execution
+  records and source inventories carry. A world job saved under an
+  earlier version refuses to resume under this one; it has no
+  migration option.
+
 ## 0.1.0.dev410 - 2026-12-19
 
-### Tool reliability: a run lock that is always released, flushed queue files
+### Tool reliability: run lock cleanup on set-up failure, flushed queue files
 
 - The R4.4 convection runner releases its `RUNNING.lock` and restores
   the signal handlers when set-up fails after the lock is taken (for

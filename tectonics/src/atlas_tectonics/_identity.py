@@ -1,7 +1,6 @@
 """Package-relative source identity (R1 fold, FOLD.md §2-§3, §11.4). Every recorded source key is built by relkey
 and every file read by key goes through resolve, so no record and no check depends on the folder the package sits
 in."""
-import os
 from pathlib import Path
 
 from atlas_shared.errors import AtlasError
@@ -47,29 +46,3 @@ def relkey(path):
     if not _inside(real):
         raise IdentityError('not inside the atlas_tectonics package: %s' % Path(path).name)
     return real.relative_to(PKG_PARENT).as_posix()
-
-
-def join(base, name):
-    """base/name, except that a key names its package file; a name with a drive or root is refused."""
-    if _is_key(name):
-        return resolve(name)
-    return base/name
-
-
-def module_name(source_key):
-    """A qualified module name from a package source key."""
-    key = Path(source_key)
-    if (not _is_key(source_key) or key.as_posix() != source_key or key.suffix != '.py'
-            or not all(part.isidentifier() for part in key.with_suffix('').parts)):
-        raise IdentityError('not a Python package source key: %r' % (source_key,))
-    return '.'.join(key.with_suffix('').parts)
-
-
-def members(items):
-    """The items of a package source walk outside atlas_tectonics/_private: the folded helpers are bound by their
-    pins, as the unfolded helpers were, not by package membership. A reparse point at that folder is refused."""
-    for item in items:
-        parts = [os.path.normcase(part) for part in Path(os.fspath(item)).parts]
-        if any(a == 'atlas_tectonics' and b == '_private' for a, b in zip(parts, parts[1:])):
-            continue
-        yield item

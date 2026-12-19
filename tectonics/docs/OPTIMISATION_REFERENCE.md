@@ -838,7 +838,7 @@ RemapPlan uses a sorted O(Ns+Nt) overlap sweep and immutable coefficients for ex
 
 The [assembly loop](../src/atlas_tectonics/_private/integration/heat/endpoint_assembly.py#L312) gathers contributions for a coefficient and folds them when the aggregate is needed. Where both ends coincide it can reuse the lower sum. If the endpoints round alike, the half-even fast path can sometimes rule out a tie. An inconclusive result returns to the midpoint calculation. The [conversion helper](../src/atlas_tectonics/_private/integration/heat/rational_decimal_kernel.py) retains the evidence route when requested.
 
-The [certification kernel](../src/atlas_tectonics/_private/integration/heat/certification_kernel.py#L863) can dispatch eligible small dense enclosure work through [`solve_enclosure_batch`](../src/atlas_tectonics/_private/integration/heat/compiled_enclosure.py#L567). It uses the MPFR handle already loaded for compiled dot products. Unsupported cases retain the ordinary calculation. For the exact representation at each boundary, see the [engineering reference](../../docs/SHARED_ENGINEERING.md#end-to-end-exact-rational-hot-paths-gmpy2mpq).
+The [certification kernel](../src/atlas_tectonics/_private/integration/heat/certification_kernel.py#L863) can dispatch eligible small dense enclosure work through [`solve_enclosure_batch`](../src/atlas_tectonics/_private/integration/heat/compiled_enclosure.py#L485). It uses the MPFR handle already loaded for compiled dot products. Unsupported cases retain the ordinary calculation. For the exact representation at each boundary, see the [engineering reference](../../docs/SHARED_ENGINEERING.md#end-to-end-exact-rational-hot-paths-gmpy2mpq).
 
 
 ### Native periodic transport and exact totals

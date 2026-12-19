@@ -14,9 +14,7 @@ import sys
 from atlas_shared.exact.exact_arithmetic import mpfr_key
 import gmpy2 as G
 import numpy as np
-from llvmlite import ir
-from numba import njit, types
-from numba.extending import intrinsic
+from numba import njit
 
 _P, _I, _UL = ctypes.c_int64, ctypes.c_int, ctypes.c_ulong
 _H3 = sys.modules.get('private_heat_compiled_dot_r1')
@@ -31,6 +29,8 @@ FLAGS_BAD = _H3.FLAGS_BAD
 RNDD, RNDU = _H3.RNDD, _H3.RNDU
 Unavailable = _H3.Unavailable
 _extract_matrix = _H3._addresses
+_store_i32 = _H3._store_i32    # the one compiled copy, as the MPFR handles above
+_product = _H3._product
 
 RNDN = 0
 
@@ -66,89 +66,6 @@ try:
     mpfr_flags_restore = _bind('mpfr_flags_restore', None, [ctypes.c_uint, ctypes.c_uint])
 except (OSError, AttributeError) as error:
     raise ImportError('MPFR entry points unavailable: %s' % error) from error
-
-
-@intrinsic
-def _store_i32(typingctx, address, value):
-    sig = types.void(types.int64, types.int32)
-
-    def codegen(context, builder, signature, args):
-        builder.store(args[1], builder.inttoptr(args[0], ir.IntType(32).as_pointer()))
-        return context.get_dummy_value()
-    return sig, codegen
-
-
-@njit(nogil=True, fastmath=False, cache=False)
-def _four(tmp, a0, a1, b0, b1):
-    mpfr_mul(tmp[0], a0, b0, RNDD)
-    mpfr_mul(tmp[1], a0, b1, RNDD)
-    mpfr_mul(tmp[2], a1, b0, RNDD)
-    mpfr_mul(tmp[3], a1, b1, RNDD)
-    m = tmp[0]
-    if mpfr_less_p(tmp[1], m) != 0:
-        m = tmp[1]
-    if mpfr_less_p(tmp[2], m) != 0:
-        m = tmp[2]
-    if mpfr_less_p(tmp[3], m) != 0:
-        m = tmp[3]
-    mpfr_mul(tmp[4], a0, b0, RNDU)
-    mpfr_mul(tmp[5], a0, b1, RNDU)
-    mpfr_mul(tmp[6], a1, b0, RNDU)
-    mpfr_mul(tmp[7], a1, b1, RNDU)
-    M = tmp[4]
-    if mpfr_greater_p(tmp[5], M) != 0:
-        M = tmp[5]
-    if mpfr_greater_p(tmp[6], M) != 0:
-        M = tmp[6]
-    if mpfr_greater_p(tmp[7], M) != 0:
-        M = tmp[7]
-    return m, M
-
-
-@njit(nogil=True, fastmath=False, cache=False)
-def _product(tmp, ca, cb, a0, a1, b0, b1):
-    if (mpfr_number_p(a0) and mpfr_number_p(a1) and mpfr_number_p(b0) and mpfr_number_p(b1)
-            and ((mpfr_zero_p(a0) and mpfr_zero_p(a1)) or (mpfr_zero_p(b0) and mpfr_zero_p(b1)))):
-        sign = -1 if bool(mpfr_signbit(a0)) != bool(mpfr_signbit(b0)) else 1
-        mpfr_set_zero(tmp[0], sign)
-        mpfr_set_zero(tmp[4], sign)
-        return tmp[0], tmp[4]
-    if ca == 0 or cb == 0:
-        return _four(tmp, a0, a1, b0, b1)
-    if ca == 1:
-        if cb == 1:
-            lx, ly, hx, hy = a0, b0, a1, b1
-        elif cb == 2:
-            lx, ly, hx, hy = a1, b0, a0, b1
-        else:
-            lx, ly, hx, hy = a1, b0, a1, b1
-    elif ca == 2:
-        if cb == 1:
-            lx, ly, hx, hy = a0, b1, a1, b0
-        elif cb == 2:
-            lx, ly, hx, hy = a1, b1, a0, b0
-        else:
-            lx, ly, hx, hy = a0, b1, a0, b0
-    else:
-        if cb == 1:
-            lx, ly, hx, hy = a0, b1, a1, b1
-        elif cb == 2:
-            lx, ly, hx, hy = a1, b0, a0, b0
-        else:
-            mpfr_mul(tmp[0], a0, b1, RNDD)
-            mpfr_mul(tmp[1], a1, b0, RNDD)
-            m = tmp[0]
-            if mpfr_less_p(tmp[1], m) != 0:
-                m = tmp[1]
-            mpfr_mul(tmp[4], a0, b0, RNDU)
-            mpfr_mul(tmp[5], a1, b1, RNDU)
-            M = tmp[4]
-            if mpfr_greater_p(tmp[5], M) != 0:
-                M = tmp[5]
-            return m, M
-    mpfr_mul(tmp[0], lx, ly, RNDD)
-    mpfr_mul(tmp[4], hx, hy, RNDU)
-    return tmp[0], tmp[4]
 
 
 @njit(nogil=True, fastmath=False, cache=False)
@@ -522,7 +439,7 @@ def _matvec_dots(m_lo, m_hi, m_cls, v_lo, v_hi, v_cls, out_lo, out_hi, tmp):
 
 
 _COMPILED_ENCLOSURE = (
-    _four, _product, _mul_point_interval, _classes_sym, _gram_dots, _approx_inv_c, _enclosure_tail, _matvec_dots
+    _mul_point_interval, _classes_sym, _gram_dots, _approx_inv_c, _enclosure_tail, _matvec_dots
 )
 
 

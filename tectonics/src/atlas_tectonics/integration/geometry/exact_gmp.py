@@ -578,14 +578,20 @@ def _exact_pairs(poly):
                                        and type(p[1]) in (int, Fraction) for p in poly)
 
 
-def _face(vertices, indices, normal, *, _coplanar_cap=False):
-    """integration_volume_overlap._face; normal may be any positive multiple."""
+def _face(vertices, indices, normal, *, _coplanar_cap=False, _turn=None):
+    """integration_volume_overlap._face; normal may be any positive multiple.
+
+    _turn may settle an orientation from the three projected points; None leaves it to the exact product."""
     omitted = max(range(3), key=lambda j: abs(normal[j]))
     x, y = (j for j in range(3) if j != omitted)
     ordered = sorted(indices, key=lambda i: (vertices[i][x], vertices[i][y]))
 
     def turn(i, j, k):
         p, q, r = vertices[i], vertices[j], vertices[k]
+        if _turn is not None:
+            decision = _turn((p[x], p[y]), (q[x], q[y]), (r[x], r[y]))
+            if decision is not None:
+                return decision
         return (q[x]-p[x])*(r[y]-p[y])-(q[y]-p[y])*(r[x]-p[x])
 
     lower, upper = O._monotone_half(ordered, turn), O._monotone_half(ordered[::-1], turn)
@@ -630,44 +636,18 @@ def _cap_face(vertices, indices, normal, poly, fresh, resource):
     # One turn borrows three points. Limb extraction and negation may copy
     # their numerator/denominator payloads; admission precedes every filter.
     allowance = _filtered.FILTER_BYTES+8*((3*widest+7)//8)
+
+    def filtered(a, b, c):
+        decision = _filtered.orientation2d(a, b, c)
+        _counts[_CAP] += 1
+        if decision is None:
+            _counts[_CAP_FALLBACK] += 1
+        else:
+            _counts[_CAP_SETTLED] += 1
+        return decision
+
     with _filter_workspace(resource, allowance, 'filtered-cap-orientation'):
-        def _funded_cap_hull(vertices, indices, normal, *, _coplanar_cap=False):
-            """integration_volume_overlap._face; normal may be any positive multiple."""
-            omitted = max(range(3), key=lambda j: abs(normal[j]))
-            x, y = (j for j in range(3) if j != omitted)
-            ordered = sorted(indices, key=lambda i: (vertices[i][x], vertices[i][y]))
-
-            def turn(i, j, k):
-                p, q, r = vertices[i], vertices[j], vertices[k]
-                decision = _filtered.orientation2d((p[x], p[y]), (q[x], q[y]), (r[x], r[y]))
-                _counts[_CAP] += 1
-                if decision is not None:
-                    _counts[_CAP_SETTLED] += 1
-                    return decision
-                _counts[_CAP_FALLBACK] += 1
-                return (q[x]-p[x])*(r[y]-p[y])-(q[y]-p[y])*(r[x]-p[x])
-
-            lower, upper = O._monotone_half(ordered, turn), O._monotone_half(ordered[::-1], turn)
-            ring = lower[:-1]+upper[:-1]
-            if len(ring) < 3:
-                return None
-            if _coplanar_cap:
-                # Only _clip sets this: cap points are exact intersections with this
-                # nonzero plane (or already have exactly zero plane numerator).
-                # Dropping its largest normal coordinate is injective on the plane.
-                # The strict projected hull above is counterclockwise, so its signed
-                # 3-D normal component is positive except when coordinate 1 is dropped.
-                # Its cross is parallel to normal, hence their dot has this same sign.
-                orientation = -normal[omitted] if omitted == 1 else normal[omitted]
-            else:
-                cross = O._cross(O._minus(vertices[ring[1]], vertices[ring[0]]),
-                                 O._minus(vertices[ring[2]], vertices[ring[0]]))
-                orientation = normal[0]*cross[0]+normal[1]*cross[1]+normal[2]*cross[2]
-            if orientation < 0:
-                ring.reverse()
-            start = ring.index(min(ring))
-            return tuple(ring[start:]+ring[:start])
-        return _funded_cap_hull(vertices, indices, normal, _coplanar_cap=True)
+        return _face(vertices, indices, normal, _coplanar_cap=True, _turn=filtered)
 
 
 def _noncollinear(p, q, r):

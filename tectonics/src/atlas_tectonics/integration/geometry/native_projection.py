@@ -179,6 +179,11 @@ def _bernstein_range(polynomial, bounds):
     b_kl=sum a_ij C(k,i)/C(2,i) C(l,j)/C(2,j). The basis is nonnegative
     and sums to one, so their extrema enclose q without sampling its roots.
     """
+    return _unit_bernstein_range(_unit_polynomial(polynomial, bounds))
+
+
+def _unit_polynomial(polynomial, bounds):
+    """The polynomial pulled back from the rectangle bounds to [0,1]^2, without its exact-zero terms."""
     powers = {}
     for (i, j), value in polynomial.items():
         for k in range(i+1):
@@ -186,9 +191,14 @@ def _bernstein_range(polynomial, bounds):
                 term = (value*comb(i, k)*bounds[0][0]**(i-k)*(bounds[0][1]-bounds[0][0])**k*
                         comb(j, l)*bounds[1][0]**(j-l)*(bounds[1][1]-bounds[1][0])**l)
                 powers[k, l] = powers.get((k, l), Q(0))+term
-    values = [sum((value*Q(comb(k, i), comb(2, i))*Q(comb(l, j), comb(2, j))
-                   for (i, j), value in powers.items() if i <= k and j <= l), Q(0))
-              for k in range(3) for l in range(3)]
+    return {key: value for key, value in powers.items() if value}
+
+
+def _unit_bernstein_range(polynomial):
+    """The extrema of the nine tensor-Q2 Bernstein coefficients on the unit square."""
+    values = tuple(sum((value*Q(comb(k, i), comb(2, i))*Q(comb(l, j), comb(2, j))
+                        for (i, j), value in polynomial.items() if i <= k and j <= l), Q(0))
+                   for k in range(3) for l in range(3))
     return min(values), max(values)
 
 

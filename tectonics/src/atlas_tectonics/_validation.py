@@ -53,8 +53,10 @@ def input_shape(value: Any, name: str = "input", _depth: int = 0) -> tuple[int, 
     if isinstance(value, np.ndarray):
         return tuple(int(n) for n in value.shape)
     if isinstance(value, (list, tuple)):
-        first = input_shape(value[0], name, _depth + 1)
-        return (len(value),) + first
+        n = len(value)    # the length, not truth: a subclass may define its own __bool__
+        if n == 0:
+            return (0,)    # as an empty ndarray above
+        return (n,) + input_shape(value[0], name, _depth + 1)
     return ()
 
 

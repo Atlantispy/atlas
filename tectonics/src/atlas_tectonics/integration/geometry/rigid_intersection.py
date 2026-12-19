@@ -17,6 +17,49 @@ from . import volume as V, volume_overlap as O
 _SERIES_DEGREE = 32
 
 
+def _normal_series(directions, rates, arena):
+    """Taylor coefficients of the two rotating rays' cross product, and the product of the rays' 1-norms."""
+    N = _SERIES_DEGREE
+    series = []
+    for vector, omega in zip(directions, rates):
+        terms = [vector]
+        for k in range(1, N+2):
+            with V._work((*omega, *terms[-1], k), arena.resource, convert_values=False):
+                terms.append(tuple(q/k for q in O._cross(omega, terms[-1])))
+        series.append(terms)
+    normal = []
+    for k in range(N+2):
+        with V._work(tuple(q for i in range(k+1) for vector in
+                (series[0][i], series[1][k-i]) for q in vector), arena.resource, convert_values=False):
+            terms = tuple(O._cross(series[0][i], series[1][k-i]) for i in range(k+1))
+            normal.append(tuple(sum(vector[j] for vector in terms) for j in range(3)))
+    return normal, sum(map(abs, directions[0]))*sum(map(abs, directions[1]))
+
+
+def _quotient_jets(normal, size, vector, rate, radius, t, J, arena, order, *, zero_constant):
+    """Jets of sum(m>=0, f[m+1]*t**m) for f = normal series . vector, with _ray_intersect's outward tail.
+
+    With zero_constant this is f(t)/t and needs f(0)=0, else None. Without it, it is (f(t)-f(0))/t: the same
+    coefficients and tail majorant, with no condition on f(0).
+    """
+    N = _SERIES_DEGREE
+    arena.work(16*(order+1)*(N+1))
+    with V._work((*vector, *(q for row in normal for q in row)), arena.resource, convert_values=False):
+        coefficients = tuple(O._dot(row, vector) for row in normal)
+        if zero_constant and coefficients[0] != 0:
+            return None
+        C = size*sum(map(abs, vector))
+        result = []
+        for k in range(order+1):
+            out = J.zero
+            for m in range(N, k-1, -1):
+                out = J.I.add(J.I.mul(out, t), J.I.point(comb(m, k)*coefficients[m+1]))
+            first = C*rate**(N+2)*radius**(N+1-k)*Q(comb(N+1, k), factorial(N+2))
+            upper = J.I.point(first/(1-radius*rate/Q(N+2-k)))[1]
+            result.append(J.I.add(out, (-upper, upper)))
+        return tuple(result)
+
+
 def _ray_intersect(constraint, active, face, bounds, J, arena, *, _line=None):
     """Cancel an EXACT common t in two-ray plane/edge Cramer operands.
 
@@ -79,38 +122,11 @@ def _ray_intersect(constraint, active, face, bounds, J, arena, *, _line=None):
     with arena.resource.reserve(65536+count*(128+16*((bits+7)//8)),
                                 category='ray-quotient-scratch'), V._work(operands, arena.resource, convert_values=False):
         arena.work(32*(N+2)**2)
-        series = []
-        for vector, omega in zip(directions, rates):
-            terms = [vector]
-            for k in range(1, N+2):
-                with V._work((*omega, *terms[-1], k), arena.resource, convert_values=False):
-                    terms.append(tuple(q/k for q in O._cross(omega, terms[-1])))
-            series.append(terms)
-        normal = []
-        for k in range(N+2):
-            with V._work(tuple(q for i in range(k+1) for vector in
-                    (series[0][i], series[1][k-i]) for q in vector), arena.resource, convert_values=False):
-                terms = tuple(O._cross(series[0][i], series[1][k-i]) for i in range(k+1))
-                normal.append(tuple(sum(vector[j] for vector in terms) for j in range(3)))
-        size = sum(map(abs, directions[0]))*sum(map(abs, directions[1]))
+        normal, size = _normal_series(directions, rates, arena)
+        t = (J.I.point(bounds[0])[0], J.I.point(bounds[1])[1])
 
         def quotient(vector):
-            arena.work(16*(M.ORDER+1)*(N+1))
-            with V._work((*vector, *(q for row in normal for q in row)), arena.resource, convert_values=False):
-                coefficients = tuple(O._dot(row, vector) for row in normal)
-                if coefficients[0] != 0:
-                    return None
-                C = size*sum(map(abs, vector))
-                result = []
-                t = (J.I.point(bounds[0])[0], J.I.point(bounds[1])[1])
-                for k in range(M.ORDER+1):
-                    out = J.zero
-                    for m in range(N, k-1, -1):
-                        out = J.I.add(J.I.mul(out, t), J.I.point(comb(m, k)*coefficients[m+1]))
-                    first = C*rate**(N+2)*radius**(N+1-k)*Q(comb(N+1, k), factorial(N+2))
-                    tail = first/(1-radius*rate/Q(N+2-k))
-                    result.append(J.I.add(out, (-J.I.point(tail)[1], J.I.point(tail)[1])))
-                return tuple(result)
+            return _quotient_jets(normal, size, vector, rate, radius, t, J, arena, M.ORDER, zero_constant=True)
 
         for fixed, coordinate, point, direction in candidates:
             denominator = quotient(direction)
@@ -190,38 +206,11 @@ def intersect_world_line_reduced(constraint, point, direction, bounds, J, arena)
     with arena.resource.reserve(65536+count*(128+16*((bits+7)//8)),
                                 category='ray-quotient-scratch'), V._work(operands,arena.resource, convert_values=False):
         arena.work(32*(N+2)**2+64*(M.ORDER+1)**2)
-        series=[]
-        for vector,omega in zip(directions,rates):
-            terms=[vector]
-            for k in range(1,N+2):
-                with V._work((*omega,*terms[-1],k),arena.resource, convert_values=False):
-                    terms.append(tuple(q/k for q in O._cross(omega,terms[-1])))
-            series.append(terms)
-        normal=[]
-        for k in range(N+2):
-            with V._work(tuple(q for i in range(k+1) for vector in
-                    (series[0][i],series[1][k-i]) for q in vector),arena.resource, convert_values=False):
-                terms=tuple(O._cross(series[0][i],series[1][k-i]) for i in range(k+1))
-                normal.append(tuple(sum(vector[j] for vector in terms) for j in range(3)))
-        size=sum(map(abs,directions[0]))*sum(map(abs,directions[1]))
+        normal,size=_normal_series(directions,rates,arena)
         t=(J.I.point(bounds[0])[0],J.I.point(bounds[1])[1])
 
         def reduced(vector):
-            # Jets of (f(t)-f(0))/t: the same coefficients f[m+1] and tail
-            # majorant as the exact-zero quotient, without requiring f(0)=0.
-            arena.work(16*(M.ORDER+1)*(N+1))
-            with V._work((*vector,*(q for row in normal for q in row)),arena.resource, convert_values=False):
-                coefficients=tuple(O._dot(row,vector) for row in normal)
-                C=size*sum(map(abs,vector))
-                result=[]
-                for k in range(M.ORDER+1):
-                    out=J.zero
-                    for m in range(N,k-1,-1):
-                        out=J.I.add(J.I.mul(out,t),J.I.point(comb(m,k)*coefficients[m+1]))
-                    first=C*rate**(N+2)*radius**(N+1-k)*Q(comb(N+1,k),factorial(N+2))
-                    tail=first/(1-radius*rate/Q(N+2-k))
-                    result.append(J.I.add(out,(-J.I.point(tail)[1],J.I.point(tail)[1])))
-                return tuple(result)
+            return _quotient_jets(normal,size,vector,rate,radius,t,J,arena,M.ORDER,zero_constant=False)
 
         p,d=reduced(point),reduced(direction)
         # Exact monotone bounds of the kth Taylor coefficient of 1/t on [a,b].

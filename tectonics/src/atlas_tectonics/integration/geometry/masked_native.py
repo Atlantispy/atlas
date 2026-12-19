@@ -11,7 +11,6 @@ survives unchanged, while retaining the other through the signed mask moment.
 SPDX-License-Identifier: AGPL-3.0-only
 """
 from fractions import Fraction as Q
-from math import comb
 
 from . import volume as V
 from . import wall_measures as W
@@ -23,22 +22,8 @@ SIGNED_METHOD='moving-mask-signed-Q2-moment:exact-Bernstein-opposite-stream-cap-
 COMPLEMENT_METHOD='moving-mask-signed-Q2-moment:proved-one-sign-complement-v1'
 
 
-def _unit_polynomial(polynomial, bounds):
-    out={};(a,b),(c,d)=bounds
-    for (i,j),value in polynomial.items():
-        for k in range(i+1):
-            for l in range(j+1):
-                key=k,l
-                out[key]=out.get(key,Q(0))+value*comb(i,k)*a**(i-k)*(b-a)**k*comb(j,l)*c**(j-l)*(d-c)**l
-    return {key:value for key,value in out.items() if value}
-
-
-def _bernstein_range(polynomial):
-    """Exact tensor-Q2 convex-hull enclosure on the unit square."""
-    coefficients=tuple(sum((value*Q(comb(k,i),comb(2,i))*Q(comb(l,j),comb(2,j))
-        for (i,j),value in polynomial.items() if i<=k and j<=l),Q(0))
-        for k in range(3) for l in range(3))
-    return min(coefficients),max(coefficients)
+_unit_polynomial=NP._unit_polynomial
+_bernstein_range=NP._unit_bernstein_range    # the unit-square form: one argument
 
 
 def _intersection(*pairs):
