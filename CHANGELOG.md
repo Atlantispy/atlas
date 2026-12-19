@@ -3,6 +3,29 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev413 - 2026-12-19
+
+### Coupling and geometry: one exact 2D hull, one record-hash helper, one rotation-matrix builder
+
+- The exterior mesh ring builder and the pressure-coupling wall polygon
+  build their convex hull with one function, `volume_overlap._hull2`,
+  on the existing hull-half helper. Both pass exact numbers only.
+- Six modules (`volume`, `volume_bounds`, `volume_overlap`,
+  `wall_measures`, `exterior_mesh`, `basal`) hash or encode their
+  records through `resources.json_sha256` and a new
+  `resources._permissive_json`, which writes the same bytes as before,
+  non-finite floats included. No identity changes for any record and no
+  record is newly refused. `basal`, `volume`, `volume_bounds` and
+  `volume_overlap` no longer import `hashlib` or `json`, which would
+  otherwise have become unused.
+- `kinematics.Rotation` and the function that restores a saved rotation
+  build the matrix with one `_rotation_matrix`. A restored rotation is
+  still not renormalised.
+- Nine package source files change, so the package source identity
+  changes. Separately, the version change alters the execution identity
+  used for reuse. Results from an earlier version are not reused.
+- No timing is claimed.
+
 ## 0.1.0.dev412 - 2026-12-19
 
 ### Tools: one staging routine for visual reports, fewer cache encodes, two status and deadline repairs

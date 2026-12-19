@@ -17,12 +17,11 @@ never changed.
 SPDX-License-Identifier: AGPL-3.0-only
 """
 from dataclasses import dataclass
-import hashlib
-import json
 import math
 
 from atlas_tectonics.integration import ledger as _ledger
 from atlas_tectonics._validation import TectonicsError
+from atlas_tectonics.integration.resources import _permissive_json, json_sha256
 
 
 LAW = 'atlas.basal-inflow-closure.v1'
@@ -513,7 +512,7 @@ def strip_identity(account):
     JSON without ``interval_s`` (review RB-1, 4 October 2026). One strip has one identity whichever stock node and
     exteriors a caller maps it to, so its transfer labels cannot be made distinct by renaming them."""
     body = {key: value for key, value in account.items() if key != 'interval_s'}
-    return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(',', ':')).encode()).hexdigest()[:24]
+    return json_sha256(body, _permissive_json)[:24]
 
 
 def _feeding(account, kind, name, row):

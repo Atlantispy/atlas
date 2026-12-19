@@ -21,7 +21,7 @@ from atlas_tectonics.integration.geometry import volume_overlap as O
 from atlas_tectonics.integration.geometry import wall_measures as W
 from atlas_shared.exact.exact_arithmetic import reduced_fraction
 from atlas_tectonics._exact_runtime import selected
-from atlas_tectonics.integration.resources import canonical_json
+from atlas_tectonics.integration.resources import _permissive_json, canonical_json, json_sha256
 
 _lib = selected.library()
 _MPQ = None if _lib is None else _lib.mpq
@@ -55,7 +55,7 @@ METHOD = 'continuous-cartesian-quadratic-interpolant-exact-mortar-v1'
 
 
 def _hash(record):
-    return hashlib.sha256(json.dumps(record, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    return json_sha256(record, _permissive_json)
 
 
 def _enc(q):
@@ -351,25 +351,11 @@ def _ring3(plane, poly):
     else:
         drop, a0, a1 = 2, 0, 1
     ca0, ca1, cd = plane[a0], plane[a1], plane[drop]
-    ordered = sorted(set(poly))
-    halves = []
-    for seq in (ordered, reversed(ordered)):
-        half = []
-        for p in seq:
-            px, py = p
-            while len(half) > 1:
-                ax, ay = half[-2]
-                bx, by = half[-1]
-                if (bx-ax)*(py-ay)-(by-ay)*(px-ax) > 0:
-                    break
-                half.pop()
-            half.append(p)
-        halves.append(half[:-1])
-    hull = halves[0]+halves[1]
+    hull = O._hull2(poly)
     if len(hull) < 3:
         raise TypeError('degenerate face polygon cannot form a 3D ring')
     if (cd > 0) if drop == 1 else (cd < 0):
-        hull.reverse()
+        hull = hull[::-1]
     if drop == 0:
         ring = tuple([((p3-ca0*u-ca1*v)/cd, u, v) for u, v in hull])
     elif drop == 1:

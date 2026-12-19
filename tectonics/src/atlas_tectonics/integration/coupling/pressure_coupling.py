@@ -75,20 +75,6 @@ def _cross2(a, b):
     return a[0]*b[1]-a[1]*b[0]
 
 
-def _hull(points):
-    values = sorted(set(points))
-    if len(values) < 3:
-        return ()
-    def half(seq):
-        out = []
-        for p in seq:
-            while len(out) > 1 and _cross2(_minus(out[-1], out[-2]), _minus(p, out[-1])) <= 0:
-                out.pop()
-            out.append(p)
-        return out
-    return tuple(half(values)[:-1]+half(values[::-1])[:-1])
-
-
 def _clip2(poly, normal, limit):
     if not poly:
         return ()
@@ -100,7 +86,7 @@ def _clip2(poly, normal, limit):
         if (da < 0 < db) or (db < 0 < da):
             t = da/(da-db)
             result.append(tuple(x+t*(y-x) for x, y in zip(a, b)))
-    return _hull(result)
+    return O._hull2(result)
 
 
 def wall_polygon(cell, first, second):
@@ -132,7 +118,7 @@ def wall_polygon(cell, first, second):
                 continue
             t = signed[k]/(signed[k]-signed[l])
             points.append(tuple(x+t*(y-x) for x, y in zip(p, vertices[l])))
-    poly = _clip2(_clip2(_hull(tuple(uv(p) for p in points)), (-1, 0), 0), (0, -1), 0)
+    poly = _clip2(_clip2(O._hull2(uv(p) for p in points), (-1, 0), 0), (0, -1), 0)
     side = 0 if min(signed) == 0 else (1 if max(signed) == 0 else None)
     return poly, side
 

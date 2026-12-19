@@ -32,6 +32,11 @@ def json_sha256(value, encode=canonical_json):
     return hashlib.sha256(encode(value)).hexdigest()
 
 
+def _permissive_json(value):
+    """canonical_json as plain json.dumps wrote it (non-finite floats allowed); keeps identities issued that way."""
+    return canonical_json(value, allow_nan=True)
+
+
 def record_id(record, *buffers, encode=canonical_json):
     digest = hashlib.sha256(encode(record))
     for buffer in buffers:

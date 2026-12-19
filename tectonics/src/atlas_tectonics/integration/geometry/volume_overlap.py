@@ -12,13 +12,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from fractions import Fraction
 from itertools import combinations
-import hashlib
-import json
 import math
 import weakref
 
 from . import volume as V
-from atlas_tectonics.integration.resources import select_budget
+from atlas_tectonics.integration.resources import _permissive_json, json_sha256, select_budget
 from atlas_tectonics.integration.geometry.volume import _cross as _cross
 
 
@@ -95,6 +93,18 @@ def _monotone_half(sequence, turn):
             result.pop()
         result.append(i)
     return result
+
+
+def _turn2(a, b, c):
+    return (b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0])
+
+
+def _hull2(points):
+    """Counterclockwise hull of exact 2D points, or () for fewer than three distinct points."""
+    values = sorted(set(points))
+    if len(values) < 3:
+        return ()
+    return tuple(_monotone_half(values, _turn2)[:-1]+_monotone_half(reversed(values), _turn2)[:-1])
 
 
 def _face(vertices, indices, normal):
@@ -179,7 +189,7 @@ class PolyhedralOverlap:
 
     @property
     def overlap_id(self):
-        return hashlib.sha256(json.dumps(self.record(), sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+        return json_sha256(self.record(), _permissive_json)
 
 
 def intersect_cells(source, recipient, *, radial_layer=None, cone_vertices=None, budget=None):
@@ -250,8 +260,8 @@ def intersect_cells(source, recipient, *, radial_layer=None, cone_vertices=None,
                         volume += six/6
             else:
                 faces = ()
-            cone_id = (None if cone is None else hashlib.sha256(json.dumps(
-                [[_encoded(v) for v in p] for p in cone], separators=(',', ':')).encode()).hexdigest())
+            cone_id = (None if cone is None else
+                       json_sha256([[_encoded(v) for v in p] for p in cone], _permissive_json))
             result = object.__new__(PolyhedralOverlap)
             for name, value in dict(source_cell_id=source.cell_id, recipient_cell_id=recipient.cell_id,
                     radial_layer_id=None if radial_layer is None else radial_layer.layer_id,
@@ -304,7 +314,7 @@ class UniformTransfer:
 
     @property
     def transfer_id(self):
-        return hashlib.sha256(json.dumps(self.record(), sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+        return json_sha256(self.record(), _permissive_json)
 
 
 def transfer_uniform(source, recipient, stocks, *, source_id, target_id,

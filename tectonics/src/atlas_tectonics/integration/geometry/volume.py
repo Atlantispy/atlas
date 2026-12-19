@@ -17,14 +17,12 @@ from contextlib import contextmanager, ExitStack
 from dataclasses import dataclass, field, InitVar
 from fractions import Fraction
 from itertools import product
-import hashlib
-import json
 import math
 
 from atlas_shared.exact import accounting as _accounting
 from atlas_shared.exact.exact_arithmetic import tree_sum
 from atlas_tectonics._validation import TectonicsError
-from atlas_tectonics.integration.resources import select_budget
+from atlas_tectonics.integration.resources import _permissive_json, json_sha256, select_budget
 
 REFERENCE_PRISM = 'reference_prism'
 PHYSICAL_RADIAL_SHELL = 'physical_radial_shell'
@@ -245,7 +243,7 @@ def _encoded(value):
 
 
 def _identity(record):
-    return hashlib.sha256(json.dumps(record, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    return json_sha256(record, _permissive_json)
 
 
 @dataclass(frozen=True, slots=True)

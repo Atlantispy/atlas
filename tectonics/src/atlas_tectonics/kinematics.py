@@ -29,6 +29,15 @@ def _unit(vector: FloatArray) -> FloatArray:
     return scaled / math.hypot(*scaled)
 
 
+def _rotation_matrix(values: tuple[float, float, float, float]) -> FloatArray:
+    """The frozen 3x3 matrix of quaternion components (w,x,y,z), used as given."""
+    w, x, y, z = values
+    matrix = np.array(((1 - 2*(y*y + z*z), 2*(x*y - z*w), 2*(x*z + y*w)),
+                       (2*(x*y + z*w), 1 - 2*(x*x + z*z), 2*(y*z - x*w)),
+                       (2*(x*z - y*w), 2*(y*z + x*w), 1 - 2*(x*x + y*y))))
+    return frozen(matrix)
+
+
 @dataclass(frozen=True, slots=True)
 class Rotation:
     """Unit quaternion (w,x,y,z); normalisation preserves a proper rotation.
@@ -43,11 +52,7 @@ class Rotation:
         q = _vector(self.quaternion, 4, "quaternion")
         values = tuple(float(x) for x in _unit(q))
         object.__setattr__(self, "quaternion", values)
-        w, x, y, z = values
-        matrix = np.array(((1 - 2*(y*y + z*z), 2*(x*y - z*w), 2*(x*z + y*w)),
-                           (2*(x*y + z*w), 1 - 2*(x*x + z*z), 2*(y*z - x*w)),
-                           (2*(x*z - y*w), 2*(y*z + x*w), 1 - 2*(x*x + y*y))))
-        object.__setattr__(self, "_matrix", frozen(matrix))
+        object.__setattr__(self, "_matrix", _rotation_matrix(values))
 
     @classmethod
     def from_axis_angle(cls, axis: Any, angle_rad: float) -> Rotation:
@@ -150,12 +155,7 @@ def _restore_rotation(quaternion: Any) -> Rotation:
     values = tuple(float(x) for x in _vector(quaternion, 4, "stored quaternion"))
     rotation = object.__new__(Rotation)
     object.__setattr__(rotation, "quaternion", values)
-    w, x, y, z = values
-    # The same expression as Rotation.__post_init__, on the stored components.
-    matrix = np.array(((1 - 2*(y*y + z*z), 2*(x*y - z*w), 2*(x*z + y*w)),
-                       (2*(x*y + z*w), 1 - 2*(x*x + z*z), 2*(y*z - x*w)),
-                       (2*(x*z - y*w), 2*(y*z + x*w), 1 - 2*(x*x + y*y))))
-    object.__setattr__(rotation, "_matrix", frozen(matrix))
+    object.__setattr__(rotation, "_matrix", _rotation_matrix(values))   # stored components, not renormalised
     return rotation
 
 

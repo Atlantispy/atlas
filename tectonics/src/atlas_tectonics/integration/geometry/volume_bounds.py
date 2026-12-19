@@ -13,9 +13,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass, field
 from fractions import Fraction as Q
 from itertools import product
-import hashlib
 import heapq
-import json
 import math
 import sys
 import weakref
@@ -25,7 +23,7 @@ from atlas_tectonics._exact_runtime import BACKEND
 from . import volume as V
 from .volume import _BOX_RINGS, _ScalarSum, _keep_bytes
 from . import volume_overlap as O
-from atlas_tectonics.integration.resources import select_budget
+from atlas_tectonics.integration.resources import _permissive_json, json_sha256, select_budget
 from atlas_shared.execution.budgets import WorkBudget, _GrowingLease, _GrowingPredicateLease
 
 
@@ -500,7 +498,7 @@ class VolumeEnclosure:
 
     @property
     def enclosure_id(self):
-        return hashlib.sha256(json.dumps(self.record(), sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+        return json_sha256(self.record(), _permissive_json)
 
 
 def enclose_shell_cell(layer, cone_vertices, cell, *, holes=(), max_width_m3, max_leaves, budget):
@@ -551,8 +549,7 @@ def enclose_shell_cell(layer, cone_vertices, cell, *, holes=(), max_width_m3, ma
                 best_low, best_high = max(best_low, low), min(best_high, high)
             leaves += 1
         result = object.__new__(VolumeEnclosure)
-        cone_id = hashlib.sha256(json.dumps([[V._encoded(v) for v in p] for p in cone],
-                                             separators=(',', ':')).encode()).hexdigest()
+        cone_id = json_sha256([[V._encoded(v) for v in p] for p in cone], _permissive_json)
         values = dict(layer_id=layer.layer_id, cone_id=cone_id, cell_id=cell.cell_id, hole_ids=hole_ids,
             lower_m3=best_low, upper_m3=best_high, max_width_m3=Q(max_width_m3), leaves=leaves,
             max_leaves=max_leaves, predicate_units=work, _resource=resource)

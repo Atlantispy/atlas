@@ -22,7 +22,7 @@ from . import volume as V
 from . import volume_overlap as O
 from . import volume_bounds as B
 from . import collar_geometry as G
-from atlas_tectonics.integration.resources import select_budget
+from atlas_tectonics.integration.resources import _permissive_json, select_budget
 
 
 METHOD = 'exact-rational-enclosed-rigid-space-time-wall-v1'
@@ -977,8 +977,7 @@ def _measure_walls(funding, sphere, collar, *, parent_state_id, start_time_s, en
         max_volume_error_m3=V._encoded(width), max_leaves=max_leaves,
         support_rule='rotated original actual cone/radial-layer minus fixed full-grid box; no endpoint stock resampling',
         scope='coarse per-source patch/layer FV geometry; rigorous integration bounds; no field/time-discretisation accuracy bound')
-    encoded = json.dumps(record, sort_keys=True, separators=(',', ':')).encode()
-    return _issued(encoded, budget, fresh=True)
+    return _issued(_permissive_json(record), budget, fresh=True)
 
 
 def measure_walls(funding, sphere, collar, *, parent_state_id, start_time_s, end_time_s,
