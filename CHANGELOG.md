@@ -3,6 +3,37 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev422 - 2026-12-19
+
+### W12 reader and viewer accept the runs the runner makes
+
+- Fault repaired. `tools/report/read_tectonics.py` and
+  `tools/report/view_tectonics.py` refused every W12 run made by the
+  public runner, `INVALID_RESULT` and `VERIFICATION_FAILED`. The
+  assembly gives a plan and a product an identity that leaves out the
+  fields naming code; the reader recomputed the plan identity, and the
+  viewer the product and plan identities, over the whole record, so
+  they never matched. The tests that read a real run are skipped
+  unless `ATLAS_UI_TEST_RUN` names one, and the viewer's synthetic
+  fixture sealed itself by the viewer's own rule, so nothing failed.
+- Both tools now use one helper, `read_tectonics._content_hash`, which
+  hashes a record as the assembly does. The viewer's separate check
+  that a product's runtime is the current one is unchanged, as are the
+  checkpoint, catalogue and view identifiers. The fixture in
+  `test_view_tectonics.py` now seals its plan and products as the
+  assembly does and carries the runtime field in its definition.
+- Limits, unchanged. The repair is for a run read by the version that
+  made it. A run saved by an earlier version is still refused: the
+  reader and the viewer both answer `VERIFICATION_FAILED`, and a run
+  whose runner source differs answers `SOURCE_MISMATCH` first. Because
+  `read_tectonics.py` is a bound source and the version is part of the
+  execution identity, a managed W12 job, an I02 project and a
+  new-world job saved by an earlier version also still refuse to
+  continue. Continuing earlier saves on a newer version is separate
+  work and is not part of this version. Nothing saved is rewritten.
+- `docs/SHARED_ENGINEERING.md` lists the helper in the W12 row.
+- No package source or shared package changes, and no new tests.
+
 ## 0.1.0.dev421 - 2026-12-19
 
 ### New-world jobs and bundles decode each saved output once during validation; run-queue writer and kernel32 tidied

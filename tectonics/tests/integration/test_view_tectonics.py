@@ -35,8 +35,9 @@ class MetadataStore:
         context = dict(world_id='test-world', snapshot_id='test-snapshot',
                        calendar_id='test-calendar', spatial_frame_id='test-frame',
                        vertical_reference='test-datum', scenario_id='test-scenario')
-        self.definition = dict(context=context, schedule=[dict(time_s=10.), dict(time_s=20.)])
-        self.plan_id = view._hash(self.definition)
+        self.definition = dict(context=context, schedule=[dict(time_s=10.), dict(time_s=20.)],
+                               execution_id='test-execution')
+        self.plan_id = reader._content_hash(self.definition)
         self.records, self.arrays, self.products, self.keys, self.get_calls = {}, {}, [], [], []
         for index, time_s in enumerate((0., 10., 20.)):
             key = view._hash(dict(schema='atlas.w12-column-checkpoint.v1',
@@ -51,7 +52,7 @@ class MetadataStore:
                 native_state_descriptor=dict(binding=dict(reference_time_s=0.),
                     parent_state_id=None if index == 0 else str(index) * 64),
                 restart=dict(checkpoint_id=key), fields={})
-            product['product_id'] = view._hash(product)
+            product['product_id'] = reader._content_hash(product)
             self.products.append(product)
             if index < completed:
                 self.records[product['product_id']] = product
@@ -64,7 +65,7 @@ class MetadataStore:
         product = self.products[index]
         old = product.pop('product_id')
         self.records.pop(old, None)
-        product['product_id'] = view._hash(product)
+        product['product_id'] = reader._content_hash(product)
         self.records[product['product_id']] = product
         self.records[self.keys[index]]['product_id'] = product['product_id']
 

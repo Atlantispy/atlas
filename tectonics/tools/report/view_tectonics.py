@@ -59,11 +59,12 @@ def _metadata(store, product, execution_id, definition=None):
         raise reader.ReadError('VERIFICATION_FAILED', 'Saved product source, runtime or route differs.')
     _context(product.get('context'))
     pid = product.get('product_id')
-    if (pid != _hash({key: value for key, value in product.items() if key != 'product_id'})
+    if (pid != reader._content_hash({key: value for key, value in product.items() if key != 'product_id'})
             or store.metadata(pid) != product):
         raise reader.ReadError('VERIFICATION_FAILED', 'Saved product metadata differs from its native identity.')
     own_definition = product['definition']
-    if (product['plan_id'] != _hash(own_definition) or own_definition['context'] != product['context']
+    if (product['plan_id'] != reader._content_hash(own_definition)
+            or own_definition['context'] != product['context']
             or definition is not None and own_definition != definition):
         raise reader.ReadError('CONTEXT_MISMATCH', 'Saved times belong to different assembly definitions.')
     index = product['output_index']

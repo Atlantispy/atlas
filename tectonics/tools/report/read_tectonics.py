@@ -131,6 +131,14 @@ def _explanation():
         method_guide='tectonics/docs/HOW_TECTONICS_IS_MADE.md')
 
 
+def _content_hash(value):
+    """SHA-256 of ``value`` without its code-naming fields: the identity ``mechanics.assembly`` gives a plan and a
+    product. Imported here, not at the top, so that loading this adapter needs no native package."""
+    from atlas_tectonics.integration.reuse import content_record
+    from atlas_tectonics.materials.materials import _json
+    return hashlib.sha256(_json(content_record(value))).hexdigest()
+
+
 def _result(store, product, configuration, budget):
     import numpy as np
     from atlas_tectonics.mechanics.assembly import read_product
@@ -142,7 +150,7 @@ def _result(store, product, configuration, budget):
         raise ReadError('UNSUPPORTED_RESULT', 'This connection supports saved W12 column-assembly results only.')
     fields = read_product(store, product, budget=budget, expected_context=product['context'])
     definition = product['definition']
-    plan_id = hashlib.sha256(_json(definition)).hexdigest()
+    plan_id = _content_hash(definition)
     index = product['output_index']
     schedule = definition['schedule']
     if (plan_id != product['plan_id'] or type(index) is not int or not 0 <= index <= len(schedule)
