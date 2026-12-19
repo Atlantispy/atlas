@@ -36,7 +36,8 @@ import tempfile
 import zipfile
 
 from tectonics.tools.run.new_world import _checked_path, _Directory, _identity, _unsafe, _check_parents
-from tectonics.tools.run.new_world_contract import ContractError, canonical_bytes, parse_json, validate_plan
+from tectonics.tools.run.new_world_contract import (ContractError, canonical_bytes, parse_json, validate_plan,
+                                                   zip_end_record)
 
 SCHEMA = 'atlas.new-world-project.v1'
 STRUCTURE_SCHEMA = 'atlas.new-world-project.v2'
@@ -310,18 +311,18 @@ def save_project(raw_path, plan, candidate, *, title='Untitled world', structure
 
 def _read_archive(handle, database):
     try:
-        # Bound the central directory before ZipFile reads and parses it into
-        # per-member objects, as the bundle does for its outer archive. CPython's
-        # private EOCD reader (normal/ZIP64) reads at most 64 KiB from the end;
-        # its OSError/None results map to BadZipFile exactly as ZipFile maps them.
+        # Check the declared central-directory entry count, byte span and disk
+        # numbers before ZipFile parses directory entries, as the bundle does for
+        # its outer archive; infolist() below checks the actual members. OSError
+        # and None map to BadZipFile as ZipFile maps them.
         try:
-            end = zipfile._EndRecData(handle)
+            end = zip_end_record(handle)
         except OSError as exc:
             raise zipfile.BadZipFile('Unreadable end of central directory.') from exc
         if end is None:
             raise zipfile.BadZipFile('No end of central directory record.')
-        if (end[zipfile._ECD_ENTRIES_TOTAL] != 2 or end[zipfile._ECD_SIZE] > MAX_DIRECTORY
-                or end[zipfile._ECD_DISK_NUMBER] != 0 or end[zipfile._ECD_DISK_START] != 0):
+        if (end.entries_total != 2 or end.directory_size > MAX_DIRECTORY
+                or end.disk_number != 0 or end.disk_start != 0):
             _fail('A project must contain exactly project.json and arrays.sqlite.')
         handle.seek(0)
         with zipfile.ZipFile(handle, 'r') as archive:

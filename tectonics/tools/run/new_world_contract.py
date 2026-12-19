@@ -5,14 +5,18 @@ Keep outside atlas_tectonics: existing scientific source identities stay intact.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import platform
 import re
 import secrets
+import struct
 import sys
+import zipfile
 
 
 REQUEST_SCHEMA = 'atlas.new-world-request.v1'
@@ -24,6 +28,13 @@ RANDOM_ALGORITHM = 'sha256-named-u128-rejection-u64-top53-v1'
 MAX_JSON_BYTES = 65536
 _SOURCE = Path(__file__).resolve()
 _LOADED_SOURCE_DIGEST = hashlib.sha256(_SOURCE.read_bytes()).hexdigest()
+_EOCD_SIGNATURE = b'PK\x05\x06'
+_EOCD_STRUCT = struct.Struct('<4s4H2LH')
+_ZIP64_LOCATOR_SIGNATURE = b'PK\x06\x07'
+_ZIP64_LOCATOR_STRUCT = struct.Struct('<4sLQL')
+_ZIP64_EOCD_SIGNATURE = b'PK\x06\x06'
+_ZIP64_EOCD_STRUCT = struct.Struct('<4sQ2H2L4Q')
+_MAX_ZIP_TAIL = 65535 + _EOCD_STRUCT.size
 _STREAMS = ('plate_layout', 'plate_sizes', 'continental_structure',
             'crustal_structure', 'thermal_structure', 'plate_motion')
 _DOMAINS = {
@@ -391,3 +402,78 @@ def contract_description():
         seed_format='32 lowercase hexadecimal characters; 128 bits; never a JSON number',
         random_algorithm=RANDOM_ALGORITHM, output_contract=output_contract(),
         capabilities=_capabilities())
+
+
+@dataclass(frozen=True, slots=True)
+class ZipEndRecord:
+    """A ZIP end-of-central-directory record as declared (ZIP64 values when present)."""
+    disk_number: int
+    disk_start: int
+    entries_this_disk: int
+    entries_total: int
+    directory_size: int
+    directory_offset: int
+    comment_size: int
+    record_offset: int
+    zip64: bool = False
+
+
+def _read_exact(handle, size):
+    data = handle.read(size)
+    if len(data) != size:
+        raise OSError('Unknown I/O error')
+    return data
+
+
+def _zip64_end_record(handle, eocd_offset, record):
+    locator_offset = eocd_offset - _ZIP64_LOCATOR_STRUCT.size
+    if locator_offset < 0:
+        return record
+    handle.seek(locator_offset)
+    sig, disk_no, rel_offset, disks = _ZIP64_LOCATOR_STRUCT.unpack(_read_exact(handle, _ZIP64_LOCATOR_STRUCT.size))
+    if sig != _ZIP64_LOCATOR_SIGNATURE:
+        return record
+    if disk_no != 0 or disks > 1:
+        raise zipfile.BadZipFile('zipfiles that span multiple disks are not supported')
+    z64_limit = locator_offset - _ZIP64_EOCD_STRUCT.size
+    if z64_limit < 0 or rel_offset > z64_limit:
+        raise zipfile.BadZipFile('Corrupt zip64 end of central directory locator')
+    handle.seek(rel_offset)
+    extra_size = z64_limit - rel_offset
+    header = _read_exact(handle, _ZIP64_EOCD_STRUCT.size)
+    if not header.startswith(_ZIP64_EOCD_SIGNATURE) and rel_offset != z64_limit:
+        handle.seek(z64_limit)          # data prepended to the archive: assume no ZIP64 extensible data
+        extra_size = 0
+        header = _read_exact(handle, _ZIP64_EOCD_STRUCT.size)
+    if not header.startswith(_ZIP64_EOCD_SIGNATURE):
+        raise zipfile.BadZipFile('Zip64 end of central directory record not found')
+    (_, size64, _, _, disk_number, disk_start,
+     entries_this_disk, entries_total, directory_size, directory_offset) = _ZIP64_EOCD_STRUCT.unpack(header)
+    if directory_offset + directory_size != rel_offset or size64 + 12 != _ZIP64_EOCD_STRUCT.size + extra_size:
+        raise zipfile.BadZipFile('Corrupt zip64 end of central directory record')
+    return ZipEndRecord(disk_number, disk_start, entries_this_disk, entries_total, directory_size,
+                        directory_offset, record.comment_size, z64_limit - extra_size, zip64=True)
+
+
+def zip_end_record(handle):
+    """The archive's declared end record, or None when there is none: read as the pinned Python 3.12.14 zipfile
+    reads it (a 22-byte fast path, else the last 64 KiB + 22 bytes; ZIP64 records checked the same way), without its
+    private helpers. Callers bound the directory with it before ZipFile parses one. Re-check this against
+    zipfile's private end-record reader before moving Atlas to another Python."""
+    handle.seek(0, os.SEEK_END)
+    filesize = handle.tell()
+    if filesize < _EOCD_STRUCT.size:
+        return None
+    handle.seek(filesize - _EOCD_STRUCT.size)
+    data = handle.read(_EOCD_STRUCT.size)
+    if len(data) == _EOCD_STRUCT.size and data[:4] == _EOCD_SIGNATURE and data[-2:] == b'\x00\x00':
+        offset = filesize - _EOCD_STRUCT.size
+    else:
+        tail_start = max(filesize - _MAX_ZIP_TAIL, 0)
+        handle.seek(tail_start)
+        tail = handle.read(_MAX_ZIP_TAIL)
+        start = tail.rfind(_EOCD_SIGNATURE)
+        if start < 0 or start + _EOCD_STRUCT.size > len(tail):
+            return None
+        data, offset = tail[start:start + _EOCD_STRUCT.size], tail_start + start
+    return _zip64_end_record(handle, offset, ZipEndRecord(*_EOCD_STRUCT.unpack(data)[1:], record_offset=offset))

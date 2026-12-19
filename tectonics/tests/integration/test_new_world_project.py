@@ -418,8 +418,8 @@ class NewWorldProjectTests(unittest.TestCase):
     def test_central_directory_is_bounded_before_zip_parsing(self):
         # Every saved version lists its two members in 117 directory bytes.
         for saved in (self.saved_bytes, self.structured_bytes, self.motion_bytes):
-            end = zipfile._EndRecData(io.BytesIO(saved))
-            self.assertEqual((end[zipfile._ECD_ENTRIES_TOTAL], end[zipfile._ECD_SIZE]), (2, 117))
+            end = contract.zip_end_record(io.BytesIO(saved))
+            self.assertEqual((end.entries_total, end.directory_size), (2, 117))
         with zipfile.ZipFile(io.BytesIO(self.saved_bytes)) as archive:
             members = {item.filename: archive.read(item) for item in archive.infolist()}
         three = self.root / 'three-members.atlas'
@@ -439,10 +439,10 @@ class NewWorldProjectTests(unittest.TestCase):
         disk.write_bytes(payload)
         for path, entries, size in ((three, 3, None), (long_directory, 2, 117 + 4096), (disk, 2, 117)):
             with open(path, 'rb') as handle:
-                end = zipfile._EndRecData(handle)
-            self.assertEqual(end[zipfile._ECD_ENTRIES_TOTAL], entries)
+                end = contract.zip_end_record(handle)
+            self.assertEqual(end.entries_total, entries)
             if size is not None:
-                self.assertEqual(end[zipfile._ECD_SIZE], size)
+                self.assertEqual(end.directory_size, size)
             before, inventory = path.read_bytes(), set(self.root.iterdir())
             unbounded = AssertionError('ZipFile parsed an unbounded central directory.')
             with self.subTest(path=path.name), mock.patch.object(zipfile, 'ZipFile', side_effect=unbounded):
@@ -454,7 +454,7 @@ class NewWorldProjectTests(unittest.TestCase):
         # Non-ZIP bytes and end-record read errors keep ZipFile's damaged-container mapping.
         junk = self.root / 'not-a-zip.atlas'
         junk.write_bytes(b'not an Atlas project' * 8)
-        unreadable = mock.patch.object(zipfile, '_EndRecData', side_effect=OSError('Unknown I/O error'))
+        unreadable = mock.patch.object(project, 'zip_end_record', side_effect=OSError('Unknown I/O error'))
         for path, context in ((junk, contextlib.nullcontext()), (self.path, unreadable)):
             with self.subTest(path=path.name), context, self.assertRaises(contract.ContractError) as caught:
                 project.load_project(path)
@@ -466,7 +466,7 @@ class NewWorldProjectTests(unittest.TestCase):
         import tectonics.tools.run.new_world_bundle as bundle  # Inspection reaches the same project reader.
         with zipfile.ZipFile(io.BytesIO(self.saved_bytes)) as archive:
             infos = archive.infolist()
-        directory, offsets = zipfile._EndRecData(io.BytesIO(self.saved_bytes))[zipfile._ECD_OFFSET], {}
+        directory, offsets = contract.zip_end_record(io.BytesIO(self.saved_bytes)).directory_offset, {}
         for info in infos:
             self.assertEqual((info.flag_bits, info.extract_version), (0, 20))
             offsets[info.filename] = directory, info.header_offset

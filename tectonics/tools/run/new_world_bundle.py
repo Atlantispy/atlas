@@ -24,7 +24,7 @@ import sys
 import zipfile
 
 import tectonics.tools.run.new_world as paths
-from tectonics.tools.run.new_world_contract import ContractError, parse_json
+from tectonics.tools.run.new_world_contract import ContractError, parse_json, zip_end_record
 import tectonics.tools.run.new_world_project as projects
 import tectonics.tools.run.new_world_job as job
 
@@ -389,13 +389,12 @@ def _read_into(raw_path, staged, *, select=None, selected_out=None):
     returned is the reading build's sources, or None for a bundle without jobs."""
     _guard()
     with _open(raw_path, MAX_ARCHIVE) as handle, _archive_errors():
-        # Bound the central-directory allocation before ZipFile constructs its
-        # per-member Python objects. CPython's own bounded EOCD reader supports
-        # normal/ZIP64 records; the allowed entry/byte counts remain small here.
-        end = zipfile._EndRecData(handle)
-        if (end is None or end[zipfile._ECD_ENTRIES_TOTAL] > MAX_MEMBERS
-                or end[zipfile._ECD_SIZE] > 4 << 20 or end[zipfile._ECD_DISK_NUMBER] != 0
-                or end[zipfile._ECD_DISK_START] != 0):
+        # Check the declared central-directory entry count, byte span and disk
+        # numbers before ZipFile parses directory entries; infolist() below remains
+        # the member-list check.
+        end = zip_end_record(handle)
+        if (end is None or end.entries_total > MAX_MEMBERS or end.directory_size > 4 << 20
+                or end.disk_number != 0 or end.disk_start != 0):
             _fail('BUNDLE_LIMIT')
         handle.seek(0)
         with zipfile.ZipFile(handle) as archive:

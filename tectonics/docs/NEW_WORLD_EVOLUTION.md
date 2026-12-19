@@ -482,9 +482,12 @@ storage contract.
   project's two directory records occupy 117 bytes. Before this check a 64 MiB
   project listing 1,429,325 members cost about 555 MiB of memory and 3 s before
   its refusal; it is now refused in milliseconds without that allocation. The end
-  record is read by CPython's private `zipfile._EndRecData`, which reads at most the
-  final 64 KiB; that private name is a dependency on the pinned Python 3.12, and the
-  Python `zipfile` documentation states no directory or member-count bound of its own.
+  record is read by `new_world_contract.zip_end_record`, which reads it as the pinned
+  Python 3.12.14 `zipfile` does (22 bytes, else at most the final 64 KiB + 22 bytes,
+  plus any ZIP64 records) without using `zipfile`'s private helpers. Before Atlas moves
+  to another Python, compare it again with that version's private reader, since
+  `ZipFile` reads its own copy of the record. The Python `zipfile` documentation states
+  no directory or member-count bound of its own.
 - A project container that `zipfile` itself cannot read, because a record needs an
   unsupported extract version, sets flag bit 5 (patched data) or 6 (strong
   encryption), or has a member name that is not valid UTF-8 under the UTF-8 flag,

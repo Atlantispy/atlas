@@ -3,6 +3,27 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev431 - 2026-12-19
+
+### New-world archives are bounded without private `zipfile` helpers (audit TT-07)
+
+- Changed implementation. The new-world bundle and project readers now read a
+  ZIP archive's declared end record (entry count, directory size and disk
+  numbers, ZIP64 included) with `new_world_contract.zip_end_record` before
+  `ZipFile` parses the directory, instead of CPython's private helpers. It reads
+  the record as the pinned Python 3.12.14 does: a one-off comparison with that
+  interpreter's private reader matched on 14 archives (plain, commented, short,
+  shortened-comment, ZIP64 and corrupt ZIP64 cases), and the bundle still refused
+  its four limit and damage cases before `ZipFile` was built. The limits, error
+  codes and `infolist()` checks are unchanged. Repeat the comparison before
+  moving Atlas to another Python.
+- `new_world_contract.py`, `new_world_bundle.py` and `new_world_project.py`
+  change their loaded source digests; bundles and projects saved by earlier
+  versions continue as described for `0.1.0.dev423` and `0.1.0.dev426`.
+- Audit PF-09, TT-18 and IT-09 are not changed here: PF-09's fixture lives in
+  `tectonics/src`, TT-18's script is pinned by a frozen case, and IT-09's rename
+  would churn many references for no functional gain.
+
 ## 0.1.0.dev430 - 2026-12-19
 
 ### Three repeated or unused calculations removed (audit TT-17, MD-08, MD-26)
