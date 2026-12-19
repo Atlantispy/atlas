@@ -1,7 +1,6 @@
 """Isolated lifecycle tests: no physical fixtures, random generation or UI."""
 from concurrent.futures import CancelledError
 import contextlib
-import copy
 import hashlib
 import io
 import json

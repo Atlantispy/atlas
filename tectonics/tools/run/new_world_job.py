@@ -18,6 +18,7 @@ if __name__ == '__main__' and not __package__:
 from concurrent.futures import CancelledError
 from contextlib import contextmanager
 import hashlib
+from itertools import pairwise
 import json
 import math
 import os
@@ -226,7 +227,7 @@ def _schedule(values):
     if (type(values) is not list or not 1 <= len(values) <= MAX_OUTPUTS
             or any(type(v) not in (int, float) or v < 0 or v > sys.float_info.max
                    or not math.isfinite(v) for v in values)
-            or values[0] != 0 or any(a >= b for a, b in zip(values, values[1:]))):
+            or values[0] != 0 or any(a >= b for a, b in pairwise(values))):
         _fail('INVALID_REQUEST')
     return list(values)
 
@@ -289,7 +290,10 @@ def _state(directory):
     return state
 
 
-def _prefix(directory, request, request_sha):
+def _prefix(directory, request, request_sha, *, on_output=None):
+    """The verified prefix record and its total output bytes. ``on_output(index, count, entry, output)`` is given
+    each output once, in order, after its envelope and the running total have passed, so a caller that needs the
+    decoded records does not read them again; only what the caller keeps outlives the next record."""
     prefix = _control_json(directory / 'prefix.json')
     if (type(prefix) is not dict or set(prefix) != {'schema', 'job_id', 'request_sha256',
             'initial_sha256', 'outputs'} or prefix['schema'] != PREFIX_SCHEMA
@@ -297,8 +301,8 @@ def _prefix(directory, request, request_sha):
             or not _hex(prefix['initial_sha256']) or type(prefix['outputs']) is not list
             or len(prefix['outputs']) > len(request['schedule_s'])):
         _fail('INVALID_STATE')
-    total = 0
-    for index, entry in enumerate(prefix['outputs']):
+    outputs, total = prefix['outputs'], 0
+    for index, entry in enumerate(outputs):
         if (type(entry) is not dict or set(entry) != {'index', 'elapsed_s', 'file', 'sha256',
                 'size_bytes', 'output_id'} or type(entry['index']) is not int or entry['index'] != index
                 or entry['elapsed_s'] != request['schedule_s'][index]
@@ -306,6 +310,7 @@ def _prefix(directory, request, request_sha):
                 or not _hex(entry['output_id']) or type(entry['size_bytes']) is not int
                 or not 0 < entry['size_bytes'] <= MAX_RECORD):
             _fail('INVALID_STATE')
+        output = body = None                      # release the previous record before decoding the next
         output, body = _json(directory / entry['file'], MAX_RECORD)
         if (len(body) != entry['size_bytes'] or _sha(body) != entry['sha256']
                 or type(output) is not dict or set(output) != {'schema', 'request_sha256',
@@ -318,6 +323,8 @@ def _prefix(directory, request, request_sha):
         total += len(body)
         if total > MAX_RESULTS:
             _fail('OUTPUT_LIMIT')
+        if on_output is not None:
+            on_output(index, len(outputs), entry, output)
     return prefix, total
 
 
@@ -550,7 +557,7 @@ def submit(root, job_id, source, *, options, schedule_s, max_wall_seconds=MAX_SE
         if sum(bool(jobs.JOB_ID.fullmatch(p.name)) for p in root.iterdir()) >= jobs.MAX_JOBS:
             _fail('JOB_LIMIT')
         # Published complete by one rename: never a job directory without its frozen input, request and status.
-        jobs._stage(directory, tuple(zip(STAGED, (input_bytes, request_body, jobs._encode(staged)))), unchanged)
+        jobs._stage(directory, tuple(zip(STAGED, (input_bytes, request_body, jobs._encode(staged)), strict=True)), unchanged)
         with jobs._claim(directory, _control, staged, dict(staged, state='interrupted')):
             return _execute(directory, request, _sha(request_body), backend, fresh=True,
                             max_new_outputs=max_new_outputs)
@@ -607,13 +614,18 @@ def read_output(root, job_id, index=-1):
         if _sha(body) != request['input']['sha256'] or len(body) != request['input']['size_bytes']:
             _fail('INPUT_CHANGED')
         initial, body = _json(directory / 'initial.json', MAX_RECORD)
-        prefix, _ = _prefix(directory, request, request_sha)
+        selected = []
+
+        def capture(position, count, _entry, output):
+            if type(index) is int and -count <= index < count and position == index % count:
+                selected.append(output['result'])
+        prefix, _ = _prefix(directory, request, request_sha, on_output=capture)
         if _sha(body) != prefix['initial_sha256']:
             _fail('INVALID_STATE')
         backend.check_initial(initial)
         if type(index) is not int or not prefix['outputs'] or not -len(prefix['outputs']) <= index < len(prefix['outputs']):
             _fail('INVALID_REQUEST')
-        return _json(directory / prefix['outputs'][index]['file'], MAX_RECORD)[0]['result']
+        return selected[0]
 
 
 def response(argv, stdin):
@@ -623,7 +635,7 @@ def response(argv, stdin):
         action, flags = argv[0], argv[1:]
         if len(flags) % 2:
             _fail('INVALID_REQUEST')
-        values = dict(zip(flags[::2], flags[1::2]))
+        values = dict(zip(flags[::2], flags[1::2], strict=True))
         expected = {'--root', '--job-id'} | ({'--file'} if action == 'submit' else set())
         extra = {'--max-new-outputs'} if action in {'submit', 'resume'} and '--max-new-outputs' in values else set()
         if action == 'result' and '--index' in values:

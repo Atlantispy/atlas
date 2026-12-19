@@ -1274,19 +1274,32 @@ MEASUREMENT_STORE = 'initial-measurements.sqlite'        # S-1: the producer's s
 _child_hook = [None]                                     # R-1: the chain notes each probe's identity here
 
 
+_KERNEL32 = None
+
+
+def _kernel32():
+    """kernel32 with the four process calls typed, made on first use and kept for the process."""
+    global _KERNEL32
+    if _KERNEL32 is None:
+        from ctypes import wintypes
+        kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+        kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        kernel.OpenProcess.restype = wintypes.HANDLE
+        kernel.GetProcessTimes.argtypes = (wintypes.HANDLE,) + (ctypes.POINTER(wintypes.FILETIME),)*4
+        kernel.GetProcessTimes.restype = wintypes.BOOL
+        kernel.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+        kernel.WaitForSingleObject.restype = wintypes.DWORD
+        kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+        _KERNEL32 = kernel
+    return _KERNEL32
+
+
 def _process_snapshot(pid):
     """R-1: creation FILETIME and running state from one handle (as atlas_shared.machine.windows_process.process_snapshot);
     None when no process has that pid. Any other failure to read it stops."""
     from ctypes import wintypes
     require(type(pid) is int and 0 < pid <= 0xFFFFFFFF, f'R-1: process id {pid!r} is not a native DWORD')
-    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
-    kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
-    kernel.OpenProcess.restype = wintypes.HANDLE
-    kernel.GetProcessTimes.argtypes = (wintypes.HANDLE,) + (ctypes.POINTER(wintypes.FILETIME),)*4
-    kernel.GetProcessTimes.restype = wintypes.BOOL
-    kernel.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
-    kernel.WaitForSingleObject.restype = wintypes.DWORD
-    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+    kernel = _kernel32()
     handle = kernel.OpenProcess(0x1000 | 0x00100000, False, pid)        # QUERY_LIMITED_INFORMATION | SYNCHRONIZE
     if not handle:
         error = ctypes.get_last_error()

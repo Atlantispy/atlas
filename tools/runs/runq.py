@@ -369,12 +369,7 @@ def ci_reconcile(q, directory, outer_result):
             raise SystemExit('unrecognised reconciliation record')
         disposition = prior
     else:
-        temporary = path.with_suffix('.tmp')
-        with temporary.open('w', encoding='utf-8') as output:
-            json.dump(disposition, output)
-            output.flush()
-            os.fsync(output.fileno())
-        os.replace(temporary, path)
+        _write_json_atomic(path, disposition, indent=None)
     if heavy:
         status = 'cancelled' if row.get('status') == 'cancelled' else 'incomplete'
         row.update(status=status, ci_disposition='incomplete', ci_execution=disposition, ended=now())
@@ -523,6 +518,8 @@ if _K32 is not None:
     _K32.CloseHandle.argtypes = [wintypes.HANDLE]
     _K32.OpenProcess.restype = wintypes.HANDLE
     _K32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    _K32.GetProcessTimes.restype = wintypes.BOOL
+    _K32.GetProcessTimes.argtypes = [wintypes.HANDLE, *([ctypes.POINTER(ctypes.c_uint64)] * 4)]
 
     class _JobPids(ctypes.Structure):
         _fields_ = [('assigned', wintypes.DWORD), ('listed', wintypes.DWORD), ('ids', ctypes.c_size_t * 4096)]
@@ -679,16 +676,24 @@ def load():
     return json.loads(QUEUE.read_text(encoding='utf8'))
 
 
-def _write_json_atomic(path, payload):
-    """Replace path with flushed JSON from a temporary file of this call's own."""
+def _write_json_atomic(path, payload, *, indent=1):
+    """Replace path with flushed JSON from a temporary file of this call's own. On Windows a PermissionError from
+    os.replace is retried up to four times at 10 ms intervals; other replacement failures propagate immediately."""
     tmp = path.with_name(f'.{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp')
     stream = tmp.open('x', encoding='utf8')    # a name collision raises here: that file is not ours to remove
     try:
         with stream:
-            stream.write(json.dumps(payload, indent=1))
+            stream.write(json.dumps(payload, indent=indent))
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(tmp, path)
+        for attempt in range(5):
+            try:
+                os.replace(tmp, path)
+                break
+            except PermissionError:
+                if os.name != 'nt' or attempt == 4:
+                    raise
+                time.sleep(0.01)
     except BaseException:
         try:
             tmp.unlink(missing_ok=True)
@@ -1202,20 +1207,15 @@ def verify_tracked_ancestry(row, record):
                 and command[-2] == '_supervise' and absolute_path(command[-1]) == directory
                 and absolute_path(command[-3]) == absolute_path(callback['launcher'])):
             # psutil exposes Unix seconds as a float; compare FILETIME instead.
-            api = ctypes.WinDLL('kernel32', use_last_error=True)
-            api.OpenProcess.argtypes = [ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong]
-            api.OpenProcess.restype = ctypes.c_void_p
-            api.GetProcessTimes.argtypes = [ctypes.c_void_p, *([ctypes.POINTER(ctypes.c_uint64)] * 4)]
-            api.CloseHandle.argtypes = [ctypes.c_void_p]
-            handle = api.OpenProcess(0x1000, False, ancestor.pid)
+            handle = _K32.OpenProcess(0x1000, False, ancestor.pid) if _K32 is not None else None
             if handle:
                 try:
                     times = [ctypes.c_uint64() for _ in range(4)]
-                    if (api.GetProcessTimes(handle, *(ctypes.byref(value) for value in times))
+                    if (_K32.GetProcessTimes(handle, *(ctypes.byref(value) for value in times))
                             and times[0].value == supervisor.get('creation_time')):
                         return
                 finally:
-                    api.CloseHandle(handle)
+                    _K32.CloseHandle(handle)
             break
     raise SystemExit('internal bound command requires the selected tracked supervisor and bootstrap')
 

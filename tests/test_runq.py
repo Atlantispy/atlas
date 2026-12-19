@@ -991,14 +991,14 @@ class LocalCiTests(unittest.TestCase):
         q = {'tickets': [row]}
         lock = tmp / 'lock.json'
         lock.write_text('{}', encoding='utf8')
-        ns = definitions(names={'ci_reconcile', 'ci_attempt_processes'})
+        ns = definitions(names={'ci_reconcile', 'ci_attempt_processes', '_write_json_atomic'})
         gone = 'recorded small job no longer exists (Windows error 2)'
 
         class Proc:
             def __init__(self, pid, cmdline):
                 self.pid, self.info = pid, {'name': 'python.exe', 'cmdline': cmdline}
 
-        ns.update(Path=Path, json=json, os=os, LOCK=lock, SMALL_JOB_GONE=gone, now=lambda: 'T',
+        ns.update(Path=Path, json=json, os=os, uuid=uuid, LOCK=lock, SMALL_JOB_GONE=gone, now=lambda: 'T',
                   lock_holder=lambda: {'ci_admission': binding, 'ci_ticket': 'q1', 'pid': 1, 'birth': 1.0,
                                        'ci_job': 'job'},
                   small_rows=lambda q: [], find=lambda q, i: row, small_owner_gone=lambda o: 'owner 1 dead',

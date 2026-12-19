@@ -141,12 +141,14 @@ def _json(raw):
     return value
 
 
-def _validate_job(directory, world, world_entry, sources):
+def _validate_job(directory, world, world_entry, sources, *, select_index=None, selected_out=None):
     """Lock-free validator for an owned snapshot; never prepare or evaluate.
 
     A job made by other code or another runtime is admitted with its original
     bindings and reported as not continuable; saving, loading and inspecting it
-    never rebind it, and native resume still refuses it.
+    never rebind it, and native resume still refuses it. Each output is decoded once, by the prefix check: its
+    scientific check runs there and its verdict is held until the initial record has been checked, as before.
+    ``selected_out['result']`` receives output ``select_index`` (-1 for the last) when a caller asks for one.
     """
     request, request_sha = job._request(directory)
     if request['input'] != {k: world_entry[k] for k in ('size_bytes', 'sha256')}:
@@ -164,7 +166,30 @@ def _validate_job(directory, world, world_entry, sources):
                        for name, value in bindings.items())):
             _fail()
     initial, initial_bytes = job._json(directory / 'initial.json', job.MAX_RECORD)
-    prefix, _ = job._prefix(directory, request, request_sha)
+    backend = job._backend()
+    failed = []          # the first output whose scientific check fails (None) or raises (the exception)
+
+    def inspect(position, count, entry, output):
+        result = output['result']
+        if not failed:
+            try:
+                scientific = {k:v for k,v in result.items() if k not in ('output_id', 'accounted_workspace_peak_bytes')}
+                if (backend._digest(scientific) != result['output_id']
+                        or result.get('schema') != backend.OUTPUT_SCHEMA or result.get('method') != backend.METHOD
+                        or result.get('initial_id') != initial['initial_id']
+                        or result.get('project_id') != initial['project_id']
+                        or result.get('elapsed_s') != entry['elapsed_s']
+                        or result.get('time_s') != initial['native_input']['epoch_time_s'] + entry['elapsed_s']
+                        or any(result.get(k) != initial['native_input'][k]
+                               for k in ('frame_id','epoch_id','datum_id'))):
+                    failed.append(None)
+            except (MemoryError, RecursionError):
+                raise
+            except Exception as exc:
+                failed.append(exc.with_traceback(None))     # no frames kept: they would hold this record
+        if selected_out is not None and position == (count - 1 if select_index == -1 else select_index):
+            selected_out['result'] = result
+    prefix, _ = job._prefix(directory, request, request_sha, on_output=inspect)
     if (hashlib.sha256(initial_bytes).hexdigest() != prefix['initial_sha256']
             or request['schedule_s'][-1] > initial['max_elapsed_s']):
         _fail()
@@ -173,7 +198,6 @@ def _validate_job(directory, world, world_entry, sources):
             _fail('BUNDLE_WORLD_MISMATCH')
     if initial.get('plan_id') != world.manifest['plan']['plan_id']:
         _fail('BUNDLE_WORLD_MISMATCH')
-    backend = job._backend()
     # Historical inspection checks the stored definition, never lends a foreign
     # binding to the execution validator or constructs a physics owner. Keep the
     # original bindings unchanged so native resume/result still refuse drift.
@@ -191,19 +215,10 @@ def _validate_job(directory, world, world_entry, sources):
         _fail()
     if compatible:
         backend.check_initial(initial)
-    n = initial['native_input']
-    for entry in prefix['outputs']:
-        output, _ = job._json(directory / entry['file'], job.MAX_RECORD)
-        result = output['result']
-        scientific = {k:v for k,v in result.items() if k not in ('output_id', 'accounted_workspace_peak_bytes')}
-        if (backend._digest(scientific) != result['output_id']
-                or result.get('schema') != backend.OUTPUT_SCHEMA or result.get('method') != backend.METHOD
-                or result.get('initial_id') != initial['initial_id']
-                or result.get('project_id') != initial['project_id']
-                or result.get('elapsed_s') != entry['elapsed_s']
-                or result.get('time_s') != n['epoch_time_s'] + entry['elapsed_s']
-                or any(result.get(k) != n[k] for k in ('frame_id','epoch_id','datum_id'))):
-            _fail()
+    if failed:
+        if failed[0] is not None:
+            raise failed[0]
+        _fail()
     state = job._state(directory)
     if state['state'] in job.ACTIVE:
         _fail('UNSTABLE_JOB')
@@ -362,7 +377,8 @@ def _archive_errors():
         _fail('INVALID_BUNDLE')
 
 
-def _read_into(raw_path, staged):
+def _read_into(raw_path, staged, *, select=None, selected_out=None):
+    """``select`` is ``(job_id, index)``: that job's output lands in ``selected_out['result']``."""
     _guard()
     with _open(raw_path, MAX_ARCHIVE) as handle, _archive_errors():
         # Bound the central-directory allocation before ZipFile constructs its
@@ -418,7 +434,9 @@ def _read_into(raw_path, staged):
         sources = job._sources(job._backend())
         for item in manifest['jobs']:
             directory = staged/'jobs'/item['job_id']
-            states.append(_validate_job(directory, world, world_entry, sources))
+            wanted = (dict(select_index=select[1], selected_out=selected_out)
+                      if select is not None and item['job_id'] == select[0] else {})
+            states.append(_validate_job(directory, world, world_entry, sources, **wanted))
             if len(item['files']) != 4 + states[-1]['completed_outputs']:   # the outputs _validate_job read in the prefix
                 _fail()
         if job._sources(job._backend()) != sources:
@@ -442,13 +460,13 @@ def read_bundle_output(raw_path, job_id, index=-1):
     if type(index) is not int or index < -1:
         _fail('INVALID_REQUEST')
     with projects._temporary_directory('atlas-bundle-read-') as staged:
-        _, _, states = _read_into(raw_path, staged)
+        captured = {}
+        _, _, states = _read_into(raw_path, staged, select=(job_id, index), selected_out=captured)
         state = next((s for s in states if s['job_id'] == job_id), None)
         if state is None or not state['completed_outputs'] or index >= state['completed_outputs']:
             _fail('INVALID_REQUEST')
         selected = state['completed_outputs'] - 1 if index == -1 else index
-        output, _ = job._json(staged/'jobs'/job_id/f'output-{selected:04d}.json', job.MAX_RECORD)
-        return dict(job=state, index=selected, result=output['result'], generated_on_open=False)
+        return dict(job=state, index=selected, result=captured['result'], generated_on_open=False)
 
 
 def load_bundle(raw_path, new_directory):
@@ -522,7 +540,7 @@ def response(argv, stdin):
         if not argv or len(argv[1:]) % 2:
             _fail('INVALID_REQUEST')
         action, flags = argv[0], argv[1:]
-        values = dict(zip(flags[::2],flags[1::2]))
+        values = dict(zip(flags[::2],flags[1::2], strict=True))
         if len(values)*2 != len(flags):
             _fail('INVALID_REQUEST')
         if action == 'save' and set(values) in ({'--file','--world'}, {'--file','--world','--root'}):

@@ -3,6 +3,51 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev421 - 2026-12-19
+
+### New-world jobs and bundles decode each saved output once during validation; run-queue writer and kernel32 tidied
+
+- Compatibility first. `tools/run/new_world_job.py` is one of the
+  sources a new-world job binds, and the version is part of the
+  execution identity, so a job saved by an earlier version answers
+  `SOURCE_MISMATCH` on `resume` and `read_output`. A bundle that holds
+  such a job is still saved, inspected, loaded and read; the job is
+  reported as not continuable. Whether a saved project's configuration
+  is compatible depends on its plan alone and does not change. The
+  refusal is a current limitation, kept as it was: continuing a job
+  saved by an earlier version is separate work and is not part of this
+  version.
+- `new_world_job._prefix` hands each output to its caller as it
+  verifies it, so validation decodes each saved output once.
+  `read_output` decoded the chosen output a second time. In
+  `new_world_bundle.py`, saving, inspecting and loading a bundle
+  decoded each output of each job twice, and `read_bundle_output`
+  decoded the chosen output a third time. Saving and loading still
+  copy the files and read the archive as before. Results, refusal
+  codes and the order of refusals are unchanged. A world mismatch
+  takes precedence over a failed scientific result check after the
+  output envelopes pass. While later outputs are decoded, the chosen
+  result and the current record are held, not the whole prefix; that
+  bounds how many records are held, not the memory one record uses.
+- `tools/runs/runq.py`: on Windows the queue retries
+  `PermissionError` from `os.replace` up to four times at 10 ms
+  intervals. Other replacement failures propagate immediately, and
+  the old file is kept. A CI attempt's `reconciled.json` is
+  written by the same writer, with the same bytes as before. The
+  queue mutex is not changed. The ancestry check uses the module's one
+  kernel32 binding.
+- `tools/runs/iv1_chain.py` makes its typed kernel32 binding once per
+  process instead of at every process look-up.
+- Five lint items: three pairings that now reject unequal lengths or
+  use `itertools.pairwise`, one more in the bundle's command line, and
+  an unused import in `test_new_world_job.py`. The reconcile fixture
+  in `tests/test_runq.py` now loads the shared writer that
+  `ci_reconcile` calls.
+- `docs/SHARED_ENGINEERING.md` lists the output visitor and the
+  writer, and two line anchors into `iv1_chain.py` are moved.
+- No package source or shared package changes, and no new tests. No
+  timing is claimed.
+
 ## 0.1.0.dev420 - 2026-12-19
 
 ### W12 and workflow tools: shared runner and reader set-up, less repeated checking and copying
