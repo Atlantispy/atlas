@@ -83,10 +83,14 @@ def child(code):
 
 PRELUDE = 'import json, os, sys\nsys.path[:0] = os.environ["CC_PATH"].split(os.pathsep)\n'
 
-from atlas_tectonics._private.integration.geometry import compiled_clip as CLIP  # noqa: E402
+if BACKEND == 'gmpy2':
+    from atlas_tectonics._private.integration.geometry import compiled_clip as CLIP  # noqa: E402
+else:
+    CLIP = None         # the kernel refuses to import without the gmpy2 backend
 W._compiled_clip = None
 
 
+@unittest.skipUnless(CLIP is not None, 'compiled_clip requires gmpy2 exact arithmetic')
 class Clip(unittest.TestCase):
     def test_synthetic(self):
         calls = {'taken': 0}

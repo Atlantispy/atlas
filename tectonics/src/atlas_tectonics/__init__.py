@@ -1,6 +1,5 @@
-"""Atlas remake: isolated mathematical foundations, WORKING NON-CANON.
+"""Atlas remake: isolated mathematical foundations.
 
-Vibe-coded with OpenAI ChatGPT/Codex under the owner's direction.
 No imports, migration or replacement of historical Atlas implementations.
 """
 import importlib.util as _util
@@ -212,9 +211,8 @@ __all__ += ['TosiCase', 'tosi_initial_temperature', 'tosi_endpoint_flow',
 # Explicit safeguarded acceleration; Picard remains the default.
 from atlas_tectonics.mechanics.anderson import AndersonPolicy
 from atlas_tectonics.mechanics.preconditioner_reuse import PreconditionerReusePolicy
-__all__ += ["AndersonPolicy"]
-
 from atlas_tectonics.mechanics.adaptive_inner import AdaptiveInnerPolicy
+__all__ += ["AndersonPolicy", "PreconditionerReusePolicy", "AdaptiveInnerPolicy"]
 
 # W01 Stage 6: explicit checked kinematic reduction, not geological evolution.
 from atlas_tectonics.regional.forcing import (

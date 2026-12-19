@@ -18,7 +18,12 @@ import os
 from pathlib import Path
 import threading
 
-import gmpy2 as G  # noqa: E402
+from atlas_tectonics._exact_runtime import selected
+from atlas_tectonics.integration.geometry.exact_gmp import CEILING_BITS
+
+G = selected.library()      # the selected exact backend's own gmpy2, never one the setting declined
+if G is None:
+    raise ImportError('compiled clip requires gmpy2 exact arithmetic')
 import numba  # noqa: E402
 import numpy as np  # noqa: E402
 from numba import njit  # noqa: E402
@@ -159,16 +164,23 @@ def _eligible(poly, line):
     """Exactly what the kernel was proved on, by exact type on every call: it reads its operands' memory by address."""
     if type(poly) is not tuple or not poly or type(line) is not tuple or len(line) != 3:
         return False
+    bits = 0
     for q in line:
         if type(q) is not Fraction:      # an all-integer line divides to a float today: today's statements keep it
             return False
+        bits += q.numerator.bit_length()+q.denominator.bit_length()
     for p in poly:
         if type(p) is not tuple or len(p) != 2:
             return False
         for q in p:
-            if type(q) is not int and type(q) is not Fraction:
+            if type(q) is int:
+                bits += q.bit_length() or 1     # as rational_bits: a zero still counts one bit
+            elif type(q) is Fraction:
+                bits += q.numerator.bit_length()+q.denominator.bit_length()
+            else:
                 return False
-    return True
+    # The reference lease has no ceiling; past the GMP route's, today's Python statements keep the call.
+    return bits <= CEILING_BITS
 
 
 def _eligible_mpq(poly, line):

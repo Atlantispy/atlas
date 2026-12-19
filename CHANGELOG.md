@@ -3,6 +3,28 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev408 - 2026-12-19
+
+### Compiled clip follows the exact-arithmetic setting; two small repairs
+
+- The compiled wall clip takes gmpy2 from the selected exact backend
+  and refuses to import under `ATLAS_EXACT_ARITHMETIC=python`. The
+  interval producer already left it out in that case; a direct import
+  no longer loads gmpy2 against the setting.
+- The compiled clip declines `Fraction` operands that together exceed
+  the GMP route's ceiling of 2**27 bits, and the Python statements keep
+  the call, as for any other call outside what the kernel was proved
+  on. Calls on gmpy2 rationals are unchanged: on the wall-measure
+  route, which takes a lease before every clip, that lease already
+  enforces the ceiling; a direct call to the kernel without a lease is
+  not checked. Results within the ceiling are unchanged.
+- A spatial transport step given no stocks no longer fails while
+  releasing its working tables early.
+- `atlas_tectonics` exports `PreconditionerReusePolicy` and
+  `AdaptiveInnerPolicy` in `__all__`; they were importable but not
+  listed. The package docstring drops an authorship line and the
+  worldbuilding label.
+
 ## 0.1.0.dev407 - 2026-12-19
 
 ### Tools, desktop build and documents; no package source change

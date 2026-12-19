@@ -750,7 +750,8 @@ class PreparedSpatialTransport:
                 # The metadata now holds every exact table encoded; the
                 # rational tuples would otherwise live through the pack.
                 del exact_old, exact_new, exact_faces, exact_residual, binary_residual
-                del old, new, moved, residual, projection, concentration, densities
+                if projected:      # the loop ran: with no stock it bound none of these
+                    del old, new, moved, residual, projection, concentration, densities
             snapshot = LIVE_TRANSPORT.make_snapshot(metadata, projected, self._budget, RegionalMechanicalSnapshot, check=lambda: _cancel(cancel))
             result = object.__new__(SpatialTransportResult)
             object.__setattr__(result, '_snapshot', snapshot); object.__setattr__(result, '_budget', self._budget)
