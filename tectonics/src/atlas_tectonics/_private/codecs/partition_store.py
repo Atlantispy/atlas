@@ -11,14 +11,17 @@ import math
 import numpy as np
 
 from atlas_tectonics._private.integration import native_transfer as N
-from atlas_tectonics._private.codecs.partition_tables import CompactPartition
+from atlas_tectonics._private.codecs.partition_tables import CompactPartition, SCHEMA as PARTITION_SCHEMA
 from atlas_tectonics._private.codecs.compact_store import _cancel, descriptor_digest
+from atlas_tectonics._private.codecs.segment_store import _same_canonical
 from atlas_tectonics._private.integration.geometry.spatial_workflow_patch import _OwnedReference, _token
 from atlas_tectonics.codecs.storage import StoreError
+from atlas_tectonics.integration.resources import is_sha256
 from atlas_shared.execution.budgets import _workspace
 
 SCHEMA = 'atlas.compact-partition-store.v1'
 AUTHORITY = 'storage integrity only; scientific admission required'
+REFERENCE_KEYS = frozenset(('schema', 'snapshot_key', 'partition_id', 'source_producer', 'array_bindings'))
 
 
 def publish_partition_v2(candidate, view, *, producer, check=lambda: None, cancel=None):
@@ -83,25 +86,58 @@ class CompactPartitionStore:
 
     def _root(self, key):
         manifest = self.store._manifest(key)
+        require(manifest is not None, 'compact partition root is missing')
         row = manifest['metadata']
+        require(type(row) is dict and row.get('schema') == SCHEMA and
+                type(row.get('codec_metadata')) is dict, 'incomplete compact partition store row')
         codec = row['codec_metadata']
-        for name, desc in codec['arrays'].items():
-            desc['sha256']
+        codec_arrays = codec.get('arrays')
+        require(codec.get('schema') == PARTITION_SCHEMA and
+                type(codec.get('partition_id')) is str and
+                codec['partition_id'] == row.get('partition_id') and
+                type(codec_arrays) is dict and set(codec_arrays) == set(manifest['arrays']) and
+                all(type(d) is dict and {'dtype', 'shape', 'sha256'} <= set(d) and
+                    d.get('dtype') == manifest['arrays'][name]['dtype'] and
+                    _same_canonical(d['shape'], manifest['arrays'][name]['shape']) and
+                    is_sha256(d.get('sha256'))
+                    for name, d in codec_arrays.items()),
+                'compact partition codec metadata differs from manifest')
         return manifest, row
+
+    def _verified_root(self, key, *, expected_partition_id, source_producer):
+        manifest, row = self._root(key)
+        require(type(expected_partition_id) is str and
+                row.get('partition_id') == expected_partition_id and
+                _same_canonical(row.get('source_producer'), source_producer) and
+                key == key_for(expected_partition_id, source_producer),
+                'partition original identity or producer differs')
+        bindings = {name: descriptor_digest(desc) for name, desc in manifest['arrays'].items()}
+        actual = _OwnedReference(dict(schema=SCHEMA, snapshot_key=key, partition_id=expected_partition_id,
+            source_producer=row['source_producer'], array_bindings=bindings), self.budget)
+        return manifest, row, actual
 
     def reference(self, key, *, expected_partition_id, source_producer):
         """Bind each DAG array by its ArrayReference descriptor digest, not its chunk list."""
         with _workspace(self.budget, 65536+8*self.store.limits.max_manifest_bytes, 'partition-store-reference'):
             with self.store._read_scope(budget=self.budget):
-                manifest, row = self._root(key)
-                bindings = {name: descriptor_digest(desc) for name, desc in manifest['arrays'].items()}
-                return _OwnedReference(dict(schema=SCHEMA, snapshot_key=key, partition_id=expected_partition_id,
-                    source_producer=row['source_producer'], array_bindings=bindings), self.budget)
+                return self._verified_root(key, expected_partition_id=expected_partition_id,
+                                           source_producer=source_producer)[2]
+
+    def _verify_with_root(self, reference, *, expected_partition_id):
+        require(isinstance(reference, dict) and set(reference) == REFERENCE_KEYS and
+                reference['schema'] == SCHEMA and reference['partition_id'] == expected_partition_id,
+                'complete externally bound partition reference required')
+        manifest, row, actual = self._verified_root(
+            reference['snapshot_key'], expected_partition_id=expected_partition_id,
+            source_producer=reference['source_producer'])
+        require(_same_canonical(dict(actual), dict(reference)),
+                'current immutable partition reference differs')
+        return manifest, row, actual
 
     def verify_reference(self, reference, *, expected_partition_id):
-        actual = self.reference(reference['snapshot_key'], expected_partition_id=expected_partition_id,
-                                source_producer=reference['source_producer'])
-        return actual
+        with (_workspace(self.budget, 65536+8*self.store.limits.max_manifest_bytes, 'partition-store-reference'),
+              self.store._read_scope(budget=self.budget)):
+            return self._verify_with_root(reference, expected_partition_id=expected_partition_id)[2]
 
     def find(self, partition_id, source_producer):
         key = key_for(partition_id, source_producer)
@@ -121,9 +157,8 @@ class CompactPartitionStore:
             return existing
         owned = view.storage_payload()
         metadata, arrays = owned.value
-        # No rebuild: the sealed constructor already streamed every column, the
-        # original body, each ordered support digest and the schema gate over
-        # these same immutable buffers. Neither confers scientific acceptance.
+        # Publish the existing frozen columns. The reader validates the stored
+        # DAG and streams its body against the requested partition identity.
         row = dict(binding(view.partition_id, source_producer), codec_metadata=metadata, authority=AUTHORITY)
         key = key_for(view.partition_id, source_producer)
         def commit_check():
@@ -142,8 +177,7 @@ class CompactPartitionStore:
         _cancel(token)
         with _workspace(self.budget, 65536+8*self.store.limits.max_manifest_bytes, 'partition-store-manifest'):
             with self.store._read_scope(budget=self.budget):
-                self.verify_reference(reference, expected_partition_id=expected_partition_id)
-                manifest, row = self._root(reference['snapshot_key'])
+                manifest, row, _ = self._verify_with_root(reference, expected_partition_id=expected_partition_id)
                 total = sum(math.prod(d['shape'])*np.dtype(d['dtype']).itemsize for d in manifest['arrays'].values())
                 codec = row['codec_metadata']
                 # One retained owner funds the columns (and the small codec row)
@@ -161,12 +195,16 @@ class CompactPartitionStore:
                         for offset, values in self.store.iter_chunks(reference['snapshot_key'], name, budget=self.budget):
                             _cancel(token)
                             raw = memoryview(values).cast('B')
+                            require(offset*dtype.itemsize == count and count+len(raw) <= size,
+                                    'compact partition chunk coverage differs')
                             buffer[count:count+len(raw)] = raw
                             count += len(raw)
+                        require(count == size,
+                                'compact partition column differs')
                         arrays[name] = np.frombuffer(N._RecordBytes(buffer, allocation), dtype=dtype).reshape(desc['shape'])
                         buffer = raw = None
                 del manifest, row
         # Full validation streams the logical body and every support hash; it must
         # not hold the store lock or keep an SQLite read transaction open.
         return CompactPartition(codec, arrays, expected_partition_id=expected_partition_id,
-                                budget=self.budget, check=lambda: _cancel(token))
+                                budget=self.budget, check=lambda: _cancel(token), _stored=True)

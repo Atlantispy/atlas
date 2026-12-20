@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev502 - 2026-12-20
+
+- Verify compact partition references, stored columns, support lookup order and the streamed partition identity when reopening a partition. Looking up an unknown support by ID now raises `KeyError`.
+- Check uniform and palette payloads before decoding, reject missing or mismatched chunks and guard against chunk sizes smaller than one element. Check array references against their store and descriptor while preserving empty snapshots and high-dimensional arrays.
+- `atlas-shared` remains at `0.1.48`. The version bump to `0.1.0.dev502` changes W12 execution identity under the `0.1.0.dev428` continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev501 - 2026-12-20
 
 - Verify that a reopened partition support source matches its requested inventory binding before returning it, closing the opened partition on mismatch.

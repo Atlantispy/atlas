@@ -27,7 +27,7 @@ from typing import Mapping, NamedTuple, cast
 
 import numpy as np
 
-from atlas_tectonics.integration.resources import canonical_json, check_event, select_budget
+from atlas_tectonics.integration.resources import canonical_json, check_event, is_sha256, select_budget
 from atlas_shared.execution.budgets import WorkBudget, reserve_budgets, _admit_budgets, _release
 from atlas_tectonics.history import _stock_funding as _history
 
@@ -216,6 +216,13 @@ def _dtype(text):
     if dt.kind not in 'biuf' or dt.itemsize not in (1, 2, 4, 8) or dt.fields:
         raise StoreError('only fixed-width numeric/boolean arrays are supported')
     return dt.newbyteorder('<')
+
+
+def _chunk_width(limits, itemsize):
+    width = limits.chunk_bytes // itemsize
+    if width <= 0:
+        raise StoreError('chunk limit smaller than element width')
+    return width
 
 
 def _array_view(value):
@@ -596,23 +603,42 @@ class ArrayStore:
         if codec == 'raw':
             raw = payload
         elif codec == 'uniform':
+            if len(payload) != dt.itemsize:
+                raise StoreError('invalid uniform chunk length')
             raw = payload * count
         elif codec == 'palette8':
+            if dt.kind not in 'biu' or len(payload) < 4:
+                raise StoreError('invalid palette type')
             n = struct.unpack('<I', payload[:4])[0]
             cut = 4 + n * dt.itemsize
+            if not 1 < n <= 256 or len(payload) != cut + count:
+                raise StoreError('invalid palette dimensions')
             palette = np.frombuffer(payload, dtype=dt, offset=4, count=n)
             indices = np.frombuffer(payload, dtype='u1', offset=cut)
+            if indices.size and int(indices.max()) >= n:
+                raise StoreError('invalid palette index')
             raw = palette[indices].tobytes()
         elif codec == 'palette-packed-v1':
+            if dt.kind not in 'biu' or len(payload) < 3:
+                raise StoreError('invalid packed palette type/header')
             n, bits = struct.unpack('<HB', payload[:3])
+            if bits not in (1, 2, 4, 8) or not 1 < n <= (1 << bits):
+                raise StoreError('invalid packed palette dimensions')
             cut = 3 + n * dt.itemsize
+            packed_bytes = (count * bits + 7) // 8
+            if len(payload) != cut + packed_bytes:
+                raise StoreError('invalid packed palette length')
             palette = np.frombuffer(payload, dtype=dt, offset=3, count=n)
             packed = np.frombuffer(payload, dtype='u1', offset=cut)
+            if count * bits % 8 and int(packed[-1]) >> (count * bits % 8):
+                raise StoreError('nonzero palette padding')
             indices = np.empty(count, dtype='u1')
             per_byte = 8 // bits
             for lane in range(per_byte):
                 size = indices[lane::per_byte].size
                 indices[lane::per_byte] = (packed[:size] >> (lane * bits)) & ((1 << bits) - 1)
+            if np.any(indices >= n):
+                raise StoreError('invalid packed palette index')
             raw = palette[indices].tobytes()
         elif codec == 'rle-v1':
             if dt.kind not in 'biu' or len(payload) < 4:
@@ -669,6 +695,8 @@ class ArrayStore:
             f'CASE WHEN {bounds} THEN stored_sha END,CASE WHEN {bounds} THEN payload END '
             'FROM chunks WHERE id=:key',
             {'key': key, 'payload_limit': payload_limit}).fetchone()
+        if row is None:
+            raise StoreError('snapshot has a missing chunk')
         if row[4:8] != ('blob', 'blob', 'text', 'text'):
             raise StoreError('invalid chunk record types')
         if row[0] > 256 or row[1] > payload_limit or row[2] > 128 or row[3] != 64:
@@ -681,6 +709,10 @@ class ArrayStore:
         if set(meta) != {'dtype', 'count'} or type(meta['count']) is not int:
             raise StoreError('invalid chunk descriptor')
         dt, count = _dtype(meta['dtype']), meta['count']
+        if dt.str != meta['dtype'] or not 0 < count * dt.itemsize <= self.limits.chunk_bytes:
+            raise StoreError('invalid typed chunk size')
+        if expected_dtype is not None and (dt.str != expected_dtype or count != expected_count):
+            raise StoreError('chunk does not match manifest')
         raw = self._decode(codec, payload, dt, count)
         if self._blob_id(desc, raw) != key:
             raise StoreError('logical chunk checksum mismatch')
@@ -741,22 +773,50 @@ class ArrayStore:
 
     @staticmethod
     def _check_manifest_fields(m, key, limits):
+        if (not isinstance(m, dict)
+                or set(m) not in ({'schema', 'invocation', 'arrays', 'metadata'},
+                                  {'schema', 'invocation', 'arrays', 'metadata', 'execution_mode'})
+                or m['schema'] != _SCHEMA or type(m['invocation']) is not str or not m['invocation']
+                or m['invocation'] != key):
+            raise StoreError('incompatible manifest')
+        if 'execution_mode' in m and m['execution_mode'] not in ('strict', 'release'):
+            raise StoreError('invalid execution mode provenance')
+        if not isinstance(m['arrays'], dict):
+            raise StoreError('invalid array inventory')
         chunks = 0
         for name, a in m['arrays'].items():
+            if (type(name) is not str or not name or len(name) > 256
+                    or not isinstance(a, dict) or set(a) != {'dtype', 'shape', 'chunks'}):
+                raise StoreError('invalid array description')
             dt = _dtype(a['dtype'])
+            if a['dtype'] != dt.str:
+                raise StoreError('noncanonical stored dtype')
             shape = a['shape']
+            if not isinstance(shape, list) or len(shape) > 64 or any(type(n) is not int or n < 0 for n in shape):
+                raise StoreError('invalid saved shape')
             count = math.prod(shape)
             if count * dt.itemsize > limits.max_array_bytes:
                 raise StoreError('declared array exceeds decoder limit')
+            width = _chunk_width(limits, dt.itemsize)
             ids = a['chunks']
+            if not isinstance(ids, list) or len(ids) != (count + width - 1) // width:
+                raise StoreError('invalid chunk inventory')
             chunks += len(ids)
+            for chunk in ids:
+                if not is_sha256(chunk):
+                    raise StoreError('invalid SHA-256 key')
         if chunks > limits.max_chunks:
             raise StoreError('too many chunk references')
 
     def reference(self, invocation: str, array_name: str) -> ArrayReference:
         """Return a checked reference; no array payload is materialised here."""
+        if (type(invocation) is not str or not invocation
+                or type(array_name) is not str or not array_name or len(array_name) > 256):
+            raise StoreError('valid invocation and array name required')
         with self._read_scope():
-            m = cast(dict, self._manifest(invocation))
+            m = self._manifest(invocation)
+            if m is None or array_name not in m['arrays']:
+                raise StoreError('referenced array is missing')
             return ArrayReference(str(self.path), invocation, array_name,
                                   _hash(_json(m['arrays'][array_name])))
 
@@ -780,8 +840,18 @@ class ArrayStore:
                         cancel=cancel, budget=budget)
 
     def _reference_description(self, ref):
-        m = cast(dict, self._manifest(ref.invocation))
+        if not isinstance(ref, ArrayReference) or ref.store_path != str(self.path):
+            raise StoreError('reference must belong to this store')
+        if type(ref.invocation) is not str or not ref.invocation or not is_sha256(ref.descriptor_sha256):
+            raise StoreError('invalid reference identity')
+        if type(ref.array_name) is not str or not ref.array_name or len(ref.array_name) > 256:
+            raise StoreError('invalid referenced array name')
+        m = self._manifest(ref.invocation)
+        if m is None or ref.array_name not in m['arrays']:
+            raise StoreError('referenced array is missing')
         desc = m['arrays'][ref.array_name]
+        if _hash(_json(desc)) != ref.descriptor_sha256:
+            raise StoreError('referenced manifest changed')
         return desc
 
     def put(self, invocation: str, arrays: Mapping, metadata=None, *,
@@ -799,6 +869,8 @@ class ArrayStore:
 
     def _put_single(self, invocation, arrays, metadata, *, publication_check=None, cancel=None,
                     budget=None, measurement=False):
+        if type(invocation) is not str or not invocation:
+            raise StoreError('nonempty string invocation required')
         check_cancel = self._put_cancellation(cancel)
         with self._put_inputs(arrays, metadata, budget) as inputs:
             with self._preparing:
@@ -852,7 +924,7 @@ class ArrayStore:
                 total += math.prod(desc['shape']) * _dtype(desc['dtype']).itemsize
             else:
                 a = _array_view(value)
-                width = self.limits.chunk_bytes // a.itemsize
+                width = _chunk_width(self.limits, a.itemsize)
                 reference_count += (a.size + width - 1) // width
                 total += a.nbytes
         if total > self.limits.max_array_bytes:
@@ -930,7 +1002,7 @@ class ArrayStore:
                 projected += len(ids)
                 if projected > min(self.limits.max_chunks, self.limits.max_manifest_bytes // 68):
                     raise StoreError('too many chunks for the manifest budget')
-                width = self.limits.chunk_bytes // dt.itemsize
+                width = _chunk_width(self.limits, dt.itemsize)
                 # A checked per-version attestation avoids rescanning unchanged
                 # payloads. Cold references verify each chunk at least once.
                 with self._read_scope():
@@ -946,7 +1018,7 @@ class ArrayStore:
             else:
                 a = _array_view(value)
                 dt, shape = _dtype(a.dtype.str), list(a.shape)
-                width = self.limits.chunk_bytes // dt.itemsize
+                width = _chunk_width(self.limits, dt.itemsize)
                 projected += (a.size + width - 1) // width
                 if projected > min(self.limits.max_chunks, self.limits.max_manifest_bytes // 68):
                     raise StoreError('too many chunks for the manifest budget')
@@ -1215,7 +1287,7 @@ class ArrayStore:
             if index >= len(a['chunks']):
                 raise IndexError(index)
             dt = _dtype(a['dtype'])
-            width = self.limits.chunk_bytes // dt.itemsize
+            width = _chunk_width(self.limits, dt.itemsize)
             count = min(width, math.prod(a['shape']) - index * width)
             raw = cast(bytes, self._chunk(a['chunks'][index], expected_dtype=dt.str, expected_count=count))
             return index * width, np.frombuffer(raw, dtype=dt)
@@ -1231,7 +1303,7 @@ class ArrayStore:
             m = cast(dict, self._manifest(invocation))
             a = m['arrays'][array_name]
         dt, total = _dtype(a['dtype']), math.prod(a['shape'])
-        width = self.limits.chunk_bytes // dt.itemsize
+        width = _chunk_width(self.limits, dt.itemsize)
         for i, key in enumerate(a['chunks']):
             with self._read_scope(budget=budget):
                 raw = cast(bytes, self._chunk(key, expected_dtype=dt.str,
@@ -1266,7 +1338,7 @@ class ArrayStore:
                 for name, a in m['arrays'].items():
                     dt = _dtype(a['dtype'])
                     count = math.prod(a['shape'])
-                    width = self.limits.chunk_bytes // dt.itemsize
+                    width = _chunk_width(self.limits, dt.itemsize)
                     buffer = bytearray(count * dt.itemsize)
                     for i, key in enumerate(a['chunks']):
                         start = i * width

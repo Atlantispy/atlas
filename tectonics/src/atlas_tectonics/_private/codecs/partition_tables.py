@@ -311,10 +311,17 @@ class CompactPartition:
     __slots__ = ('_arrays', '_metadata', '_budget', '_check', '_body', 'partition_id',
                  'support_count', 'node_count', '_sealed', '_max_scalar')
 
-    def __init__(self, metadata, arrays, *, expected_partition_id, budget, check=lambda: None):
+    def __init__(self, metadata, arrays, *, expected_partition_id, budget, check=lambda: None, _stored=False):
         M._budget(budget)
         scratch = M._Allocation(budget, 65536+12*M._width(metadata))
         metadata = json.loads(M.canonical(metadata))
+        if _stored:
+            require(type(metadata) is dict and metadata.get('schema') == SCHEMA and
+                    type(metadata.get('partition_id')) is str and
+                    metadata['partition_id'] == expected_partition_id and
+                    type(metadata.get('body_node')) is int and
+                    type(metadata.get('support_count')) is int,
+                    'incomplete compact partition metadata')
         frozen, metadata_bytes = M._freeze(arrays, metadata, budget, return_metadata=True)
         self._arrays = MappingProxyType(frozen)
         self._metadata, self._budget, self._check = metadata_bytes, budget, check
@@ -322,16 +329,23 @@ class CompactPartition:
         self.support_count = metadata['support_count']
         self.node_count = len(self._arrays['node.kind']) if 'node.kind' in self._arrays else 0
         self._max_scalar = 65536
-        a = self._arrays
-        if len(a['int.sign']):
-            n_int = len(a['int.sign'])
-            self._max_scalar = max(self._max_scalar, 4096+64*int(np.max(
-                a['int.offset'][1:n_int+1].astype(np.int64)-a['int.offset'][:n_int].astype(np.int64))))
-        if len(a['string.offset']) > 1:
-            self._max_scalar = max(self._max_scalar, 4096+32*int(np.max(
-                a['string.offset'][1:].astype(np.int64)-a['string.offset'][:-1].astype(np.int64))))
+        if _stored:
+            self._validate()
+            require(self._hash(self._body) == expected_partition_id,
+                    'streamed compact partition identity differs')
+        else:
+            a = self._arrays
+            if len(a['int.sign']):
+                n_int = len(a['int.sign'])
+                self._max_scalar = max(self._max_scalar, 4096+64*int(np.max(
+                    a['int.offset'][1:n_int+1].astype(np.int64)-a['int.offset'][:n_int].astype(np.int64))))
+            if len(a['string.offset']) > 1:
+                self._max_scalar = max(self._max_scalar, 4096+32*int(np.max(
+                    a['string.offset'][1:].astype(np.int64)-a['string.offset'][:-1].astype(np.int64))))
         _schema_gate(self)
         ids = self.root().field('support_ids')
+        require(ids.kind == 'list' and ids.size == self.support_count,
+                'streamed native support identity list differs')
         for i in range(self.support_count):
             check()
             ident = self.support_id(i)
@@ -377,13 +391,17 @@ class CompactPartition:
             return [hex(self._integer(int(i))) for i in self._arrays['q.pair'][p]]
         raise PartitionTablesRefused('scalar required')
 
+    def _int_bytes(self, *indexes):
+        offsets = self._arrays['int.offset']
+        return sum(int(offsets[int(i)+1]-offsets[int(i)]) for i in indexes)
+
     def _scalar_charge(self, node):
         k, p = int(self._arrays['node.kind'][node]), int(self._arrays['node.payload'][node])
         if k == TEXT:
             size = int(self._arrays['string.offset'][p+1]-self._arrays['string.offset'][p])
         elif k in (INTEGER, RATIONAL):
             indexes = (p,) if k == INTEGER else self._arrays['q.pair'][p]
-            size = sum(int(self._arrays['int.offset'][int(i)+1]-self._arrays['int.offset'][int(i)]) for i in indexes)
+            size = self._int_bytes(*indexes)
         else:
             size = 128
         return 4096+32*size
@@ -419,7 +437,10 @@ class CompactPartition:
         return None
 
     def support_by_id(self, ident):
-        return self.support(int(self._arrays['support.lookup'][self._support_slot(ident)]))
+        index = self.support_index(ident)
+        if index is None:
+            raise KeyError(ident)
+        return self.support(index)
 
     def component(self, support_index, component_index):
         return self.support(support_index).field('components').at(component_index)
@@ -477,40 +498,83 @@ class CompactPartition:
         return M.OwnedRow(json.loads(raw), (owner, self))
 
     def _validate(self):
-        a, n = self._arrays, self.node_count
+        a, n, s = self._arrays, self.node_count, self.support_count
+        require(type(s) is int and 0 <= s <= MAX_NODES and type(self._body) is int and
+                0 <= self._body < n <= MAX_NODES, 'invalid node/support counts')
+        specs = {'node.kind': ('|u1', (n,)), 'node.payload': ('<u8', (n,)), 'node.offset': ('<u8', (n+1,)),
+            'support.node': ('<u8', (s,)), 'support.id': ('<u8', (s,)), 'support.lookup': ('<u8', (s,))}
+        tails = {'edge.child': ('<u8', ()), 'edge.key': ('<u8', ()), 'int.sign': ('|i1', ()),
+            'int.offset': ('<u8', ()), 'int.bytes': ('|u1', ()), 'q.pair': ('<u8', (2,)),
+            'id.bytes': ('|u1', (32,)), 'string.offset': ('<u8', ()), 'string.bytes': ('|u1', ()),
+            'float.value': ('<f8', ())}
+        require(set(a) == set(specs)|set(tails), 'unknown/missing compact scientific array')
+        for name, (dtype, shape) in specs.items():
+            require(a[name].dtype.str == dtype and a[name].shape == shape, 'invalid column: '+name)
+        for name, (dtype, tail) in tails.items():
+            require(a[name].dtype.str == dtype and a[name].ndim == 1+len(tail) and a[name].shape[1:] == tail,
+                    'invalid pool column: '+name)
         def offsets(name, count, total):
-            pass
+            values = a[name]
+            require(count >= 0 and len(values) == count+1 and int(values[0]) == 0 and int(values[-1]) == total and
+                    bool(np.all(values[:-1] <= values[1:])), 'invalid CSR: '+name)
+        require(len(a['edge.child']) == len(a['edge.key']) <= MAX_EDGES, 'invalid edge inventory')
+        str_count = len(a['string.offset'])-1
+        scan = _Arena(self.budget)
+        scan.hold(65536+192*(n+s+len(a['int.sign'])+len(a['q.pair'])+len(a['id.bytes'])+str_count+len(a['float.value'])))
         offsets('node.offset', n, len(a['edge.child']))
         offsets('int.offset', len(a['int.sign']), len(a['int.bytes']))
-        offsets('string.offset', len(a['string.offset'])-1, len(a['string.bytes']))
-        scan = _Arena(self.budget)
-        scan.hold(65536+192*(n+sum(len(a[k]) for k in ('int.sign', 'q.pair', 'id.bytes', 'string.offset'))))
+        offsets('string.offset', str_count, len(a['string.bytes']))
         seen = set()
         for i, sign in enumerate(a['int.sign']):
             self._check()
             lo, hi = map(int, a['int.offset'][i:i+2])
+            require(hi-lo <= M.MAX_INTEGER_BYTES and int(sign) in (-1, 0, 1) and
+                ((lo == hi and sign == 0) or (lo < hi and sign != 0 and int(a['int.bytes'][hi-1]) != 0)),
+                'noncanonical arbitrary integer')
             key = int(sign), sha256(M._raw_view(a['int.bytes'][lo:hi])).digest()
             require(key not in seen, 'duplicate integer pool entry'); seen.add(key)
             self._max_scalar = max(self._max_scalar, 4096+64*(hi-lo))
         seen = set()
         for pair in a['q.pair']:
-            number_owner = M._Allocation(self.budget, 2*self._max_scalar)
+            self._check()
+            require(all(int(i) < len(a['int.sign']) for i in pair), 'rational pool index outside integer pool')
+            number_owner = M._Allocation(self.budget, 4096+64*self._int_bytes(*pair))
+            num, den = (self._integer(int(i)) for i in pair)
             key = tuple(map(int, pair))
+            require(den > 0 and math.gcd(num, den) == 1 and key not in seen, 'noncanonical/duplicate rational')
             seen.add(key)
-            del number_owner
+            del num, den, number_owner
         seen = set()
-        for i in range(len(a['string.offset'])-1):
+        for i in range(str_count):
+            self._check()
             lo, hi = map(int, a['string.offset'][i:i+2])
+            require(0 < hi-lo <= MAX_STRING_BYTES, 'string exceeds bound')
             temporary = M._Allocation(self.budget, 4096+32*(hi-lo))
             raw = a['string.bytes'][lo:hi].tobytes()
-            value = json.loads(raw)
+            try:
+                value = json.loads(raw)
+            except (UnicodeDecodeError, json.JSONDecodeError) as error:
+                raise PartitionTablesRefused('noncanonical string') from error
+            require(type(value) is str and M.canonical(value) == raw, 'noncanonical string')
             # Retain fixed digests only, not all string bodies in the scan set.
             key = sha256(raw).digest()
             require(key not in seen, 'duplicate string pool entry'); seen.add(key)
             self._max_scalar = max(self._max_scalar, 4096+32*(hi-lo))
             del raw, value, temporary
+        seen = set()
+        for i in range(len(a['id.bytes'])):
+            self._check()
+            key = a['id.bytes'][i].tobytes()
+            require(key not in seen, 'duplicate ID pool entry'); seen.add(key)
+        seen = set()
+        for i in range(len(a['float.value'])):
+            self._check()
+            v = float(a['float.value'][i])
+            require(math.isfinite(v), 'invalid float pool')
+            key = M.canonical(v)
+            require(key not in seen, 'invalid float pool'); seen.add(key)
         limits = {NULL: 1, BOOL: 2, INTEGER: len(a['int.sign']), FLOAT: len(a['float.value']),
-                  TEXT: len(a['string.offset'])-1, IDENT: len(a['id.bytes']), RATIONAL: len(a['q.pair'])}
+                  TEXT: str_count, IDENT: len(a['id.bytes']), RATIONAL: len(a['q.pair'])}
         depths = np.zeros(n, dtype='u1')
         widths = np.zeros(n, dtype='<u8')
         seen = set()
@@ -518,8 +582,10 @@ class CompactPartition:
             self._check()
             kind, payload = int(a['node.kind'][i]), int(a['node.payload'][i])
             lo, hi = self._bounds(i)
+            require(kind in range(9), 'unknown node kind')
             h = sha256(bytes((kind,))+payload.to_bytes(8, 'little'))
             if kind in (LIST, OBJECT):
+                require(payload == 0, 'hidden container payload')
                 depth, last, width = 1, None, 2+max(0, hi-lo-1)
                 text = None
                 key_size = (max((int(a['string.offset'][int(k)+1]-a['string.offset'][int(k)])
@@ -527,16 +593,23 @@ class CompactPartition:
                 row_owner = M._Allocation(self.budget, 4096+64*key_size)
                 for j in range(lo, hi):
                     child, key = int(a['edge.child'][j]), int(a['edge.key'][j])
+                    require(child < i, 'cyclic/forward DAG reference')
                     depth = max(depth, 1+int(depths[child]))
                     width += int(widths[child])
                     if kind == OBJECT:
+                        require(key < limits[TEXT], 'object key outside string pool')
                         text = self._text(key)
+                        require(last is None or last < text, 'object fields not unique/sorted')
                         last = text
                         width += 1+int(a['string.offset'][key+1]-a['string.offset'][key])
+                    else:
+                        require(key == M.NULL, 'hidden key on list edge')
                     h.update(key.to_bytes(8, 'little')+child.to_bytes(8, 'little'))
+                require(depth <= MAX_DEPTH, 'DAG depth exceeds bound')
                 depths[i] = depth
                 del last, text, row_owner
             else:
+                require(lo == hi and payload < limits[kind], 'invalid scalar payload/edges')
                 scalar_owner = M._Allocation(self.budget, self._scalar_charge(i))
                 width = len(M.canonical(self._scalar(i)))
                 del scalar_owner
@@ -544,6 +617,17 @@ class CompactPartition:
             widths[i] = width
             key = h.digest()
             require(key not in seen, 'duplicate DAG node'); seen.add(key)
+        lookup = a['support.lookup']
+        prev = None
+        for pos in range(s):
+            self._check()
+            idx = int(lookup[pos])
+            require(0 <= idx < s, 'invalid support lookup permutation')
+            snode, sid = int(a['support.node'][idx]), int(a['support.id'][idx])
+            require(snode < n and sid < len(a['id.bytes']), 'invalid support index/id pool reference')
+            cur = (a['id.bytes'][sid].tobytes(), idx)
+            require(prev is None or prev < cur, 'support lookup is not sorted by support ID')
+            prev = cur
         require(int(widths[self._body])+sum(int(widths[int(i)]) for i in a['support.node']) <= M.MAX_BYTES,
                 'complete logical partition exceeds explicit byte bound')
         reachable = np.zeros(n, dtype='u1')
@@ -551,15 +635,22 @@ class CompactPartition:
         for i in a['support.node']:
             reachable[int(i)] = 1
         for i in range(n-1, -1, -1):
+            self._check()
             if reachable[i]:
                 lo, hi = self._bounds(i)
                 for child in a['edge.child'][lo:hi]:
                     reachable[int(child)] = 1
+        require(bool(np.all(reachable)), 'unreachable hidden DAG nodes refused')
         _ = scan
 
 
 def _fields(ref, allowed, required=()):
+    require(ref.kind == 'object', 'expected scientific record object')
     row = ref.row()
+    keys = row.value.keys()
+    require(keys <= allowed and (required <= keys if isinstance(required, (set, frozenset))
+                                 else all(k in keys for k in required)),
+            'unknown or missing scientific field; no field may be dropped')
     return row
 
 
