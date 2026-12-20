@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev452 - 2026-12-20
+
+- Share evolving regional mechanics inputs and prepared plans across mechanics, history and codec tests. Neither history test imports the evolving mechanics test module now. Use the registered test layout with tectonics on the import path.
+- Index the fixture in docs/SHARED_ENGINEERING.md. The history measurement tool records loaded test sources, including the new fixture. IT-07 remains open with 84 package-qualified imports (30 callers, 19 targets) and 93 imports in the broader inventory (35 callers, 25 targets).
+- Package sources in tectonics/src and shared are unchanged. The version bump changes W12 execution identity under the dev428 continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev451 - 2026-12-20
 
 - Share the W03 material and local compensation parameters between the

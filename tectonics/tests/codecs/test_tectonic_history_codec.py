@@ -20,7 +20,7 @@ from tests.mechanics.test_evolving_flexure import supplied, datum, PERIODIC, ACC
 from tests.integration.test_w03_workflow import initialise, workflow_fixture
 from tests.integration.test_w04_workflow import surface
 from tests.integration.test_w04_variable_workflow import profile
-from tests.mechanics.test_evolving_mechanics import prepare, request, context, pressure, material, boundary, block, pattern
+from tests.fixtures.evolving_mechanics_fixtures import prepare, request, context, pressure, material, boundary, block, pattern
 
 
 def reseal(meta):
