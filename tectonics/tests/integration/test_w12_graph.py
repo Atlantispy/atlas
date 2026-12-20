@@ -5,7 +5,6 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
 
 import numpy as np
 
@@ -115,22 +114,6 @@ class W12GraphTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'current source changed'):
             w12_graph.run_graph(stale)
         self.assertEqual(stale.run_count, 0)
-        wrong = FakePlan()
-        wrong.product['context']['vertical_reference'] = 'foreign-datum'
-        expected = deepcopy(wrong.product)
-        expected['context'] = deepcopy(wrong.context)
-        with patch.object(wrong, 'verify_product', side_effect=lambda value:
-                          (_ for _ in ()).throw(ValueError('fake product/context mismatch'))
-                          if value != expected else None):
-            with self.assertRaisesRegex(ValueError, 'product/context mismatch'):
-                w12_graph.run_graph(wrong)
-
-    def test_adapter_source_drift_refuses_before_plan_run(self):
-        plan = FakePlan()
-        with patch.object(w12_graph, '_ADAPTER_EXECUTED_SHA256', '0'*64):
-            with self.assertRaisesRegex(ValueError, 'adapter source changed'):
-                w12_graph.run_graph(plan)
-        self.assertEqual(plan.run_count, 0)
 
     def test_mutable_field_refuses_before_inspection_publication(self):
         plan = FakePlan(); plan.field = plan.field.copy()

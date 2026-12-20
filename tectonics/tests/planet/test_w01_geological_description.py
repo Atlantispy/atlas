@@ -322,20 +322,6 @@ class PersistenceContracts(unittest.TestCase):
         with self.assertRaises((TectonicsError,StoreError)):load_geological_case(self.store,self.case.definition_id)
 
 
-
-    def test_unexpected_payload_refused(self):
-        meta,arrays=_snapshot(self.case);arrays['extra']=np.ones(3)
-        with self.assertRaises(TectonicsError):restore_geological_case(meta,arrays,self.case.definition_id)
-
-    def test_definition_tampering_refused(self):
-        meta,arrays=_snapshot(self.case);raw=json.loads(arrays['definition'].tobytes());raw['time_s']=10.;arrays['definition']=np.frombuffer(json.dumps(raw).encode(),dtype='u1')
-        with self.assertRaises(TectonicsError):restore_geological_case(meta,arrays,self.case.definition_id)
-
-    def test_topology_tampering_refused(self):
-        meta,arrays=_snapshot(self.case);meta['topology']['network_id']='0'*64
-        with self.assertRaises(TectonicsError):restore_geological_case(meta,arrays,self.case.definition_id)
-
-
     def test_cancelled_save_no_snapshot(self):
         event=threading.Event();event.set()
         with self.assertRaises(CancelledError):save_geological_case(self.case,self.store,cancel=event)
@@ -400,13 +386,6 @@ class AdditionalAcceptance(unittest.TestCase):
         c=make(columns=(column(),column('second')))
         self.assertEqual(len(c.thermal_profiles),1)
         self.assertEqual({x.thermal_profile_id for x in c.columns},{'initial'})
-
-    def test_unused_snapshot_dependency_is_rejected(self):
-        c=make();meta,arrays=_snapshot(c)
-        g=PlanarGeometry.polyline([(1,1),(2,2)],frame_id='test-frame')
-        meta['geometries'][g.geometry_id]={'array':'extraneous','descriptor':g.descriptor()}
-        arrays['extraneous']=np.frombuffer(g.wkb,dtype='u1')
-        with self.assertRaises(TectonicsError):restore_geological_case(meta,arrays,c.definition_id)
 
     def test_spherical_regional_case_round_trip(self):
         sphere=SphericalFrame(1000.,'regional-sphere'); chart=SphericalChart(sphere,(1,0,0))

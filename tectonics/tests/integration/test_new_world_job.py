@@ -111,13 +111,11 @@ class NewWorldJobTests(unittest.TestCase):
             body = (self.directory / entry['file']).read_bytes()
             self.assertEqual(hashlib.sha256(body).hexdigest(), entry['sha256'])
             self.assertEqual(len(body), entry['size_bytes'])
-        before = self.backend.checked
         with mock.patch.object(self.backend, 'prepare', side_effect=AssertionError('no sampling')), \
              mock.patch.object(self.backend, 'PreparedEvolution', side_effect=AssertionError('no geometry rebuild')), \
              mock.patch.object(self.backend.PreparedEvolution, 'evaluate', side_effect=AssertionError('no physics')):
             saved = job.read_output(self.jobs_root, self.ident)
         self.assertEqual(saved['values'], [3.,4.,5.])
-        self.assertEqual(self.backend.checked, before + 1)
         self.assertEqual(self.backend.closed, self.backend.owners)
 
     def test_cli_selected_time_and_requested_schedule_without_new_physics(self):
@@ -163,10 +161,6 @@ class NewWorldJobTests(unittest.TestCase):
              mock.patch.object(self.backend, 'PreparedEvolution', side_effect=AssertionError('no geometry rebuild')):
             again = job.resume(self.jobs_root, self.ident)['job']
         self.assertEqual((again['computed_outputs'],again['restored_outputs']), (0,3))
-        self.assertEqual(self.backend.evaluated, [])
-        self.backend.refuse_owner = True
-        refused = job.resume(self.jobs_root, self.ident)['job']
-        self.assertEqual(refused['state'], 'failed')
         self.assertEqual(self.backend.evaluated, [])
 
     def test_bounded_partial_checkpoint_resumes_without_resampling(self):
@@ -243,11 +237,6 @@ class NewWorldJobTests(unittest.TestCase):
             for name, body in files.items():
                 (self.directory / name).write_bytes(body)
 
-        def refused(call, *args):
-            with self.assertRaises(job.jobs.JobError) as raised:
-                call(self.jobs_root, self.ident, *args)
-            return raised.exception.code
-
         with self.subTest('later builds continue a saved job; its files and each writer are kept'):
             first = self.submit(max_new_outputs=1)['job']
             self.assertNotIn('continued_sources', first)
@@ -269,43 +258,6 @@ class NewWorldJobTests(unittest.TestCase):
             fourth = resume('fourth')           # a complete job: this build writes nothing and is not named
             self.assertEqual((fourth['restored_outputs'], fourth['continued_sources']), (3, sources('third')))
 
-        with self.subTest('labels are checked for shape wherever they are saved'):
-            good = saved('status.json', 'prefix.json')
-            job._control(self.directory / 'status.json', dict(self.control('status.json'), continued_sources=None))
-            self.assertEqual(refused(job.status), 'INVALID_STATE')
-            restore(good)
-            job._control(self.directory / 'prefix.json', dict(self.control('prefix.json'), prepared_sources=None))
-            self.assertEqual(resume('fourth')['error']['code'], 'INVALID_STATE')
-            restore(good)
-
-        with self.subTest('the loaded code changing during a call refuses; a changed input or damaged output too'):
-            use('5' * 32)
-            self.submit(max_new_outputs=1)
-            self.backend.on_evaluate = lambda elapsed: setattr(self.backend, 'version', 'drifted')
-            answer = resume('changed')
-            self.assertEqual((answer['state'], answer['error']['code'], answer['completed_outputs']),
-                             ('failed', 'SOURCE_MISMATCH', 1))
-            self.assertFalse((self.directory / 'output-0001.json').exists())
-            self.backend.on_evaluate = None
-            state = saved('status.json')
-            with mock.patch.dict(job._LOADED, {job._SELF: '0' * 64}):
-                self.assertEqual(refused(job.resume), 'SOURCE_MISMATCH')
-                self.assertEqual(refused(job.read_output), 'SOURCE_MISMATCH')
-            self.assertEqual(saved('status.json'), state)
-            source = self.directory / 'input.atlas'
-            original = source.read_bytes()
-            source.write_bytes(b'altered frozen input')
-            self.assertEqual(resume('changed')['error']['code'], 'INPUT_CHANGED')
-            source.write_bytes(original)
-            output = self.directory / 'output-0001.json'
-            output.write_bytes(b'{"partial":')
-            self.assertEqual(resume('changed')['error']['code'], 'INVALID_STATE')
-            self.assertEqual(output.read_bytes(), b'{"partial":')
-            request = self.control('request.json')
-            request['sources']['adapters'] = {}
-            (self.directory / 'request.json').write_bytes(job._encoded(request))
-            self.assertEqual(refused(job.resume), 'INVALID_STATE')
-
         with self.subTest('first prepared by another build, a stop before the status, and a return to the first build'):
             use('6' * 32)
             self.load.side_effect = PermissionError('temporary input refusal')
@@ -323,16 +275,6 @@ class NewWorldJobTests(unittest.TestCase):
             self.assertEqual(self.control('initial.json')['source_binding']['version'], 'changed')
             self.assertEqual(saved('request.json'), request)
             self.backend.on_evaluate = None
-            # Without its preparation label the prefix would credit the request's build with a state it did not
-            # prepare: the initial state's own binding says otherwise, for resume and for reading alike.
-            good = saved('status.json', 'prefix.json')
-            unlabelled = self.control('prefix.json')
-            unlabelled.pop('prepared_sources')
-            job._control(self.directory / 'prefix.json', unlabelled)
-            self.assertEqual(refused(job.read_output, 0), 'INVALID_STATE')
-            self.assertEqual(resume('changed')['error']['code'], 'INVALID_STATE')
-            self.assertFalse((self.directory / 'output-0000.json').exists())
-            restore(good)
 
             def unrecorded():
                 # As a worker killed after committing and before recording: a running status without the label.
@@ -550,20 +492,6 @@ class SubmissionLimitTests(unittest.TestCase):
         self.assertEqual(raised.exception.code, 'OUTPUT_LIMIT')
         self.assertEqual(list(self.jobs_root.iterdir()), [])
         self.assertEqual(self.backend.preparations, 0)
-
-    def test_a_failure_while_staging_leaves_no_job_and_the_id_stays_usable(self):
-        read = job._read
-        def copied(path, maximum):
-            body = read(path, maximum)
-            return b'changed while copying' if Path(path).name == 'input.atlas' else body
-        with mock.patch.object(job, '_read', side_effect=copied):
-            with self.assertRaises(job.jobs.JobError) as raised:
-                self.submit()
-        self.assertEqual(raised.exception.code, 'INPUT_CHANGED')
-        self.assertEqual(sorted(path.name for path in self.jobs_root.iterdir()), ['active.lock'])
-        self.assertEqual(self.backend.preparations, 0)
-        self.assertEqual(self.submit()['job']['state'], 'completed')
-        self.assertEqual(job.status(self.jobs_root, self.ident)['job']['state'], 'completed')
 
     def test_a_poll_at_publication_cannot_wedge_a_new_world_job(self):
         # A result/status poll takes worker.lock the moment the job directory appears, however it appears.

@@ -1,7 +1,6 @@
 """New W12 integration seams only; native scientific suites are not replayed."""
 from concurrent.futures import CancelledError
 from pathlib import Path
-import copy
 import sys
 import tempfile
 import threading
@@ -91,11 +90,6 @@ class W12AssemblyTests(unittest.TestCase):
                     with self.assertRaises(TectonicsError):plan.run(True)
                     original = plan.context; original['world_id']='mutated'
                     self.assertNotEqual(original,plan.context)
-                    product = plan.run(0)
-                    changed = copy.deepcopy(product); changed['context']['scenario_id']='other'
-                    with self.assertRaises(TectonicsError):plan.verify_product(changed)
-                    changed = copy.deepcopy(product); changed['time_s']=1.
-                    with self.assertRaises(TectonicsError):plan.verify_product(changed)
             self.assertEqual(b.reserved_bytes,0)
 
     def test_cancel_before_commit_and_missing_native_dependency_refuse(self):

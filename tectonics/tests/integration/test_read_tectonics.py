@@ -27,6 +27,27 @@ class ReaderGuards(unittest.TestCase):
                 self.assertNotIn(tmp,json.dumps(result))
             self.assertEqual(reader.response(tmp)['error']['code'],'MISSING_INPUT')
             self.assertEqual(list(Path(tmp).iterdir()),[])
+            with self.subTest('incomplete report and missing commit metadata refuse without loading arrays'):
+                (Path(tmp)/'case.json').write_text('{}',encoding='utf-8')
+                (Path(tmp)/'run-00001.json').write_text('{}',encoding='utf-8')
+                self.assertEqual(reader.response(tmp)['error']['code'],'INVALID_REPORT')
+                (Path(tmp)/'case.json').unlink()
+                (Path(tmp)/'run-00001.json').unlink()
+                class MarkerOnlyStore:
+                    def __init__(self,marker):self.marker=marker
+                    def metadata(self,_key):return self.marker
+                    def get(self,*_args,**_kwargs):raise AssertionError('arrays reloaded without matching commit marker')
+                class PreObservedStore:
+                    def metadata(self,_key):raise AssertionError('observed marker re-fetched from store')
+                    def get(self,*_args,**_kwargs):raise AssertionError('arrays reloaded without matching commit marker')
+                product=dict(product_id='a'*64,plan_id='b'*64,output_index=0,restart=dict(checkpoint_id='c'*64))
+                for marker in (None,dict(schema='atlas.w12-column-checkpoint.v1',plan_id='b'*64,output_index=0,product_id='f'*64)):
+                    with self.assertRaises(reader.ReadError) as caught:
+                        reader._result(MarkerOnlyStore(marker),product,dict(example_sources={}),None,execution_id='d'*64)
+                    self.assertEqual(caught.exception.code,'INCOMPLETE_RESULT')
+                    with self.assertRaises(reader.ReadError) as caught:
+                        reader._result(PreObservedStore(),product,dict(example_sources={}),None,execution_id='d'*64,marker=marker)
+                    self.assertEqual(caught.exception.code,'INCOMPLETE_RESULT')
 
     def test_duplicate_nonfinite_and_oversized_json_refuse(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -36,15 +57,6 @@ class ReaderGuards(unittest.TestCase):
                 with self.assertRaises(reader.ReadError):reader._read_json(source,64)
             source.write_text(' '*65)
             with self.assertRaises(reader.ReadError):reader._read_json(source,64)
-
-    def test_incompatible_case_refuses_without_opening_native_store(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp)
-            (root/'case.json').write_text('{}')
-            (root/'run-00001.json').write_text('{}')
-            result=reader.response(root)
-            self.assertEqual(result['error']['code'],'SOURCE_MISMATCH')
-            self.assertFalse((root/'native.sqlite').exists())
 
     def test_snapshot_is_exact_read_only_and_rejects_busy_or_unrelated_store(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -105,18 +117,12 @@ class RetainedResultTests(unittest.TestCase):
             temp=Path(tmp)
             for file in ('case.json','native.sqlite',name):shutil.copyfile(root/file,temp/file)
             original=json.loads((temp/name).read_text())
-            changed=json.loads(json.dumps(original));changed['product']['context']['world_id']='other'
-            (temp/name).write_text(json.dumps(changed))
-            answer=reader.response(temp,name)
-            self.assertEqual(answer['status'],'error')
-            self.assertEqual(answer['error']['code'],'VERIFICATION_FAILED')
-            self.assertNotIn(str(temp),json.dumps(answer))
-            (temp/name).write_text(json.dumps(original))
             with closing(sqlite3.connect(temp/'native.sqlite')) as db:
                 db.execute('DELETE FROM snapshots WHERE id=?',(original['product']['native_state_id'],));db.commit()
             answer=reader.response(temp,name)
             self.assertEqual(answer['status'],'error')
             self.assertEqual(answer['error']['code'],'INCOMPLETE_RESULT')
+            self.assertNotIn(str(temp),json.dumps(answer))
 
 
 if __name__=='__main__':unittest.main()

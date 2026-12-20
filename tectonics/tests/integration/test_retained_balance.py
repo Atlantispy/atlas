@@ -127,12 +127,14 @@ class RetainedBalanceTests(unittest.TestCase):
             def counted(store, invocation, arrays, budget):
                 reads.append(invocation)
                 return read(store, invocation, arrays, budget)
-            with (closing(create_retained_scope(self.budget, process_epoch='reader')) as scope,
+            reader_budget = WorkBudget(512 << 20)
+            with (closing(create_retained_scope(reader_budget, process_epoch='reader')) as scope,
                   patch.object(CompactRestartStore, '_read_arrays', counted)):
                 reader._records_only(compact_restart_store, catalog=path, scope=scope, producer=producer,
                     mode='interval' if entry.interval else 'root', record=result, save=lambda: None,
                     checks={}, guard=guard)
                 self.assertEqual(reads, [producer['parent_key'], key] if legacy and entry.interval else [key])
+            self.assertEqual(reader_budget.reserved_bytes, 0)
             writer.store_set.adopt_and_promote(**pins)
             writer._pending_candidate.close()
         return seal

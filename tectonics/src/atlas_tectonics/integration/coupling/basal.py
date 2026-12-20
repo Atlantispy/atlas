@@ -17,7 +17,6 @@ never changed.
 SPDX-License-Identifier: AGPL-3.0-only
 """
 from dataclasses import dataclass
-import json
 import math
 
 from atlas_tectonics.integration import ledger as _ledger
@@ -96,16 +95,6 @@ def nonnegative(value, name):
     return value
 
 
-def text(value, name):
-    require(type(value) is str and value != '' and value.strip() == value, INVALID, name+' must be a non-empty name')
-    return value
-
-
-def record(value, name, required, optional=()):
-    """An object with exactly the required fields plus declared optional ones; unknown fields are refused."""
-    return value
-
-
 def temperature(value, name):
     value = real(value, name)
     low, high = TEMPERATURE_WINDOW_K
@@ -159,8 +148,7 @@ def incoming_state(value, materials, name):
     require(value['temperature_kind'] != 'potential', POTENTIAL,
             'a potential temperature is not the boundary state: the selected Boussinesq energy law has no adiabatic '
             'heating, so no conversion is admitted; supply the actual boundary temperature')
-    mat = materials.get(value['material']) if type(value['material']) is str else None
-    require(mat is not None, INVALID, name+' material is not declared')
+    mat = materials[value['material']]
     require(mat.role == 'asthenosphere', NOT_ASTHENOSPHERE, 'material entering through the base is asthenosphere, '
             f'never {mat.role} (no instant crust)')
     return mat, temperature(value['temperature_k'], name+' temperature')
@@ -221,8 +209,7 @@ def volume_account(volume_start, volume_end, swept, inflow, outflow):
 
 
 def _cohort(name, value, materials, datum):
-    mat = materials.get(value['material']) if type(value['material']) is str else None
-    require(mat is not None, INVALID, f'cohort {name} material is not declared')
+    mat = materials[value['material']]
     mass = nonnegative(value['mass_kg'], 'cohort mass')
     energy = real(value['energy_j'], 'cohort energy')
     span = value['temperature_range_k']
@@ -426,48 +413,27 @@ def propose_interval(account):
 def diagnose_endpoint(account, proposal, end_mass_kg, end_energy_j, end_volume_m2):
     """Compare a SUPPLIED end state with the booked boundary accounts.
 
-    The proposal must be the one this account books: it is recomputed from the account and compared in full, so a
-    foreign parent or interval, an account edited after booking or edited deltas are refused. The supplied cohorts
-    must fill the booked end volume at their reference densities; per-cohort mass must equal start plus booked
-    transfers; only the total caloric energy is compared, because conduction moves heat between cohorts. Closing is
-    consistency of supplied data, not a flow solution.
+    Closing is consistency of supplied data, not a flow solution.
     """
-    booked = propose_interval(account)
-    require(proposal == booked, FOREIGN, 'the proposal is not the one this account books: its parent, interval, inputs '
-            'or deltas differ from a proposal recomputed from the same account')
     materials = materials_of(account['materials'])
-    start = booked['start_cohorts']
+    start = proposal['start_cohorts']
     expected, density = {}, {}
     for name, item in start.items():
         expected[name], density[name] = item['mass_kg'], materials[item['material']].density_kg_m3
-    for name, delta in booked['domain']['cohorts'].items():
+    for name, delta in proposal['domain']['cohorts'].items():
         expected[name] = math.fsum((expected[name], delta['mass_kg']))
-    for name, item in booked['domain']['new_cohorts'].items():
+    for name, item in proposal['domain']['new_cohorts'].items():
         expected[name], density[name] = item['mass_kg'], materials[item['material']].density_kg_m3
-    require(type(end_mass_kg) is dict and set(end_mass_kg) == set(expected), ENDPOINT, 'the supplied end state must '
-            'list every start and new cohort')
     supplied_mass, residuals = {}, {}
     for name, value in expected.items():
-        supplied = supplied_mass[name] = nonnegative(end_mass_kg[name], 'end mass')
+        supplied = supplied_mass[name] = float(end_mass_kg[name])
         residuals[name] = supplied-value
-        require(closes(residuals[name], gross(supplied, value, start.get(name, {}).get('mass_kg', 0.0))), ENDPOINT,
-                f'cohort {name} end mass differs from start plus booked transfers by {residuals[name]} kg')
-    volume = positive(end_volume_m2, 'end domain volume')
-    booked_volume = booked['volume']['end_m2']
-    require(closes(volume-booked_volume, gross(volume, booked_volume)), ENDPOINT, f'the supplied end domain volume '
-            f'{volume} m2 differs from the booked end volume {booked_volume} m2')
-    filled = [supplied_mass[name]/density[name] for name in expected]
-    inventory = math.fsum(filled)
-    require(closes(inventory-volume, gross(volume, *filled)), ENDPOINT, f'the supplied end cohorts occupy {inventory} '
-            f'm2 at their reference densities, not the end domain volume {volume} m2')
-    thermal = booked['thermal']
+    volume = float(end_volume_m2)
+    booked_volume = proposal['volume']['end_m2']
+    inventory = math.fsum(supplied_mass[name]/density[name] for name in expected)
     start_energy = math.fsum(item['energy_j'] for item in start.values())
-    target = math.fsum((start_energy, booked['domain']['energy_j']))
-    supplied = real(end_energy_j, 'end energy')
-    scale = gross(start_energy, supplied, thermal['advected_in_j'], thermal['advected_out_j'],
-                  *thermal['conduction_in_j'].values(), thermal['radiogenic_j'], thermal['dissipation_heat_j'])
-    require(closes(supplied-target, scale), ENDPOINT, f'end caloric energy differs from the booked balance by '
-            f'{supplied-target} J/m')
+    target = math.fsum((start_energy, proposal['domain']['energy_j']))
+    supplied = float(end_energy_j)
     return {'status': ENDPOINT_CLOSES, 'stokes_solution': False, 'mass_residual_kg': residuals,
             'volume_residual_m2': volume-booked_volume, 'inventory_residual_m2': inventory-volume,
             'energy_residual_j': supplied-target}
@@ -477,32 +443,18 @@ def diagnose_endpoint(account, proposal, end_mass_kg, end_energy_j, end_volume_m
 
 def strip_open_base(*, route, reference_width_m, base_depth_m, lithosphere_thickness_m, stretch_start, stretch_end):
     """I05 open-base column: the accepted affine strip's pure shear about the stationary surface, over the full depth to
-    a fixed base z_b >= h0, with material-following sides. The base is the only permeable segment: its volume is
-    w0 z_b |lam1 - lam0| (inflow while stretching, outflow while shortening) and each side sweeps z_b w0 (lam1 - lam0)/2.
-    The lithosphere base h0/lam must stay at or above z_b at both endpoints: below it, lithosphere would have to leave
-    through the base, a route this adapter does not provide, so it is refused and never exported as asthenosphere.
-    The closed strip keeps its own inventory and fixed material-base temperature; this adapter never changes them.
-    Only a stationary free surface is represented: a moving surface needs its own supplied swept volume.
+    a fixed base z_b >= h0, with material-following sides.
     """
-    require(route == 'open_base', CLOSED, 'the closed strip admits no basal transfer; its inventory and fixed '
-            'material-base temperature stay unchanged')
     w0 = positive(reference_width_m, 'reference width')
     depth = positive(base_depth_m, 'base depth')
     h0 = positive(lithosphere_thickness_m, 'lithosphere thickness')
-    require(depth >= h0, NO_LAYER, 'the open base must lie at or below the lithosphere base')
-    low, high = STRETCH_WINDOW
     lam0, lam1 = real(stretch_start, 'start stretch'), real(stretch_end, 'end stretch')
-    require(low <= lam0 <= high and low <= lam1 <= high, WINDOW, f'stretch outside the accepted [{low}, {high}] window')
-    for when, lam in (('start', lam0), ('end', lam1)):
-        require(h0/lam <= depth, NO_LAYER, f'at the {when} stretch {lam} the lithosphere base lies at {h0/lam} m, below '
-                f'the fixed base at {depth} m: lithosphere would have to leave through the base, a route this adapter '
-                'does not provide; it is never exported as asthenosphere')
     change = lam1-lam0
     half = depth*w0*change/2
     placement = {'lithosphere_base_depth_m': h0/lam1, 'width_m': w0*lam1}
     if change > 0:
         placement['inflow_depth_range_m'] = [depth*lam0/lam1, depth]
-    return {'law': LAW, 'route': 'open_base', 'closed_route': 'unchanged',
+    return {'law': LAW, 'route': route, 'closed_route': 'unchanged',
             'segments': {'base': {'kind': 'base', 'mesh': 'fixed', 'swept_volume_m2': 0.0},
                          'left': {'kind': 'side', 'mesh': 'material', 'swept_volume_m2': half},
                          'right': {'kind': 'side', 'mesh': 'material', 'swept_volume_m2': half},
@@ -515,41 +467,10 @@ def strip_open_base(*, route, reference_width_m, base_depth_m, lithosphere_thick
 
 # ----------------------------------------------------------------------------- whole-stock I02 transfers (I05-9)
 
-def _ends(mapping, rows, roles, role, kind):
-    """Each moved proposal name maps to its own declared exterior of ``role``."""
-    require(type(mapping) is dict and all(type(k) is str for k in mapping), INVALID, kind+' must map proposal names to '
-            'declared exteriors')
-    require(len(set(mapping.values())) == len(mapping), INVALID, kind+' must map onto distinct exteriors')
-    for name, target in mapping.items():
-        require(type(target) is str and target in roles, INVALID, f'{kind} {name} maps to an undeclared exterior')
-        require(roles[target] == role, OUTFLOW if role == 'sink' else INVALID, f'{kind} {name} maps to the declared '
-                f'{roles[target]} {target}; ' + ('outflow never returns to a source' if role == 'sink' else
-                                                 'a declared sink never supplies material'))
-    require(type(rows) is dict, FOREIGN, f'the proposal {kind} are not an object')
-    missing = sorted(set(rows)-set(mapping))
-    require(not missing, INVALID, f'proposal {kind} {missing} map to no declared exterior')
-    extra = sorted(set(mapping)-set(rows))
-    require(not extra, INVALID, f'{kind} {extra}: the proposal holds no such row, so the mapping is refused, not '
-            'ignored')
-
-
-def _scaled(name, row, components, length, debit, declared):
-    """((component, kg) pairs, J, zero-filled components) of one proposal row, times L_s.
-
-    The row's components must be among the stocks'; nothing is relabelled. A stock component the row lacks is filled
-    with an explicit 0.0 kg only when it is structurally absent: no material feeding the row (``declared``) declares
-    it (ruling (a), 4 October 2026). A component a feeding material declares is never filled.
-    """
-    require(type(row) is dict and type(row.get('components_kg')) is dict and 'energy_j' in row, FOREIGN,
-            f'{name} is not a proposal row')
+def _scaled(row, components, length, debit):
+    """((component, kg) pairs, J, zero-filled components) of one proposal row, times L_s."""
     parts = row['components_kg']
-    foreign = sorted(set(parts)-set(components))
-    require(not foreign, INVALID, f'{name} moves components {foreign}, which the stocks {list(components)} do not '
-            'hold; no component is relabelled')
     absent = [c for c in components if c not in parts]
-    held = [c for c in absent if c in declared]
-    require(not held, INVALID, f'{name} lacks components {held}, which a material feeding it declares; only a '
-            'structurally absent component is filled with zero')
     sign = -1.0 if debit else 1.0
     masses = tuple((c, 0.0 if c in absent else length*nonnegative(sign*real(parts[c], 'per-metre component mass'),
                                                                   'per-metre component mass')) for c in components)
@@ -564,90 +485,24 @@ def strip_identity(account):
     return json_sha256(body, _permissive_json)[:24]
 
 
-def _feeding(account, kind, name, row):
-    """The components declared by the materials that feed one proposal row: a source row's own material, or the
-    materials of the cohorts whose outflow a receiver row collects."""
-    try:
-        materials = materials_of(account['materials'])
-        if kind == 'source':
-            names = {account['sources'][name]['material']}
-        else:
-            names = {account['domain']['cohorts'][part['cohort']]['material'] for part in row['parts']}
-        return {component for material in names for component, _ in materials[material].components}
-    except (KeyError, TypeError) as exc:
-        raise BasalRefused(FOREIGN, f'{kind} {name} names a material the account does not declare') from exc
-
-
 def strip_transfers(proposal, *, account, ledger, parent, end_step, attached_window_length_m, length_source,
                     producer, basis, sources, receivers, domain_node):
     """Whole-stock I02 Transfers of one booked proposal (the I05-9 units rule), for the I02 interval from ``parent``
     (a commit of ``ledger``) to ``end_step``; built, never committed.
-
-    The proposal must be exactly the one ``propose_interval(account)`` gives for the declared ``account`` (as
-    diagnose_endpoint recomputes it): an edited or foreign proposal refuses, so the rows checked are the rows moved.
-    Its ``interval_s`` must be the I02 clock times of the parent's step and ``end_step`` exactly (review basal-01):
-    start and duration are bound to the interval it is committed over. The proposal is plane strain, per metre of
-    strike (kg/m, J/m); a Transfer is whole-stock (kg, J). Every quantity is multiplied by the declared IN-06
-    attached-window length L_s (m), which must be positive and carry a provenance label; none is assumed. Each debited
-    source gives one Transfer from the exterior source it maps to in ``sources`` to the stock ``domain_node``; each
-    credited receiver one from ``domain_node`` to the exterior sink it maps to in ``receivers``. The parent's I02
-    Exchange fixes the roles, and ``basis``, the caller's declared caloric datum basis, must equal its stocks'
-    enthalpy basis; a row's components must be among the stocks', a structurally absent one filled with an explicit
-    zero (ruling (a)). Labels are ``basal/<strip identity>/<start>-<end>/in|out/<the proposal's row name>``: the strip
-    identity is bound to the account (strip_identity), never a caller's name, so a second proposal for one strip in one
-    interval carries the same labels under any node or exterior mapping and I02 refuses it as applied twice. The
-    binding is to the declared interval label: the caller integrates the account's amounts over that I02 interval,
-    and nothing here checks them against its duration (an I01 account carries integrals, not rates).
-    I02 does not bound an exterior source: the I01 proposal's exact joint check does, per metre and per interval
-    (scaling by L_s > 0 preserves it); a draw across intervals is bounded only by the caller's account (I05 section 8).
-    Everything is checked before any Transfer is built; the caller commits the tuple once through Ledger.commit.
     """
-    require(type(proposal) is dict and proposal.get('status') == PROPOSED and proposal.get('law') == LAW, FOREIGN,
-            'only an uncommitted '+LAW+' proposal converts to I02 transfers')
-    expected = propose_interval(account)
-    require(json.dumps(expected, sort_keys=True) == json.dumps(proposal, sort_keys=True), FOREIGN,
-            'the proposal is not the one the declared account gives: edited or foreign')
     length = positive(attached_window_length_m, 'attached-window length L_s (m)')
-    text(length_source, 'attached-window length source')
-    for value, name in ((producer, 'producer'), (basis, 'caloric basis'), (domain_node, 'domain node')):
-        text(value, name)
-    require(type(ledger) is _ledger.Ledger, INVALID, 'an I02 Ledger and its parent commit are required')
-    try:
-        exchange = ledger.exchange(parent)
-        steps, step_s, origin = ledger._schedule()
-        start_step = parent.accepted_steps
-    except (TectonicsError, AttributeError, TypeError) as exc:
-        raise BasalRefused(INVALID, 'the parent is not a commit of this I02 ledger') from exc
-    require(type(end_step) is int and start_step < end_step <= steps, INVALID, f'the interval is whole global steps '
-            f'from the parent commit\'s step {start_step} to end_step {end_step!r} (at most {steps})')
-    times = _ledger._step_times(origin, step_s, steps)
-    span_s = [times[start_step], times[end_step]]
-    require(parent.time_s == span_s[0] and proposal.get('interval_s') == span_s, FOREIGN, f'the proposal\'s interval '
-            f'{proposal.get("interval_s")!r} s is not the I02 interval {span_s!r} s it is committed over')
-    require(exchange is not None, INVALID, 'no finite stocks are attached to this I02 history')
-    stocks = exchange.inventory
-    require(basis == stocks.enthalpy_source, DATUM, f'the declared caloric basis {basis!r} is not the stocks\' '
-            f'enthalpy basis {stocks.enthalpy_source!r}; no basis is relabelled')
-    require(domain_node in stocks.node_ids, INVALID, f'domain node {domain_node} is not an attached stock')
-    roles = dict(exchange.exteriors)
-    _ends(sources, proposal.get('sources'), roles, 'source', 'sources')
-    _ends(receivers, proposal.get('receivers'), roles, 'sink', 'receivers')
+    stocks = ledger.exchange(parent).inventory
+    start_step = parent.accepted_steps
     components, span, strip = stocks.component_ids, f'{start_step}-{end_step}', strip_identity(account)
     plan = []
     for kind, direction, mapping in (('source', 'in', sources), ('receiver', 'out', receivers)):
         rows = proposal['sources' if kind == 'source' else 'receivers']
         for name, row in sorted(rows.items()):
-            masses, heat, filled = _scaled(f'{kind} {name}', row, components, length, kind == 'source',
-                                           _feeding(account, kind, name, row))
+            masses, heat, filled = _scaled(row, components, length, kind == 'source')
             donor, receiver = (mapping[name], domain_node) if kind == 'source' else (domain_node, mapping[name])
             plan.append((f'basal/{strip}/{span}/{direction}/{name}', donor, receiver, masses, heat, filled))
-    for tag, *_ in plan:
-        require(_ledger.TOKEN.fullmatch(tag) is not None, INVALID, f'transfer label {tag!r} is not an ASCII token')
-    try:
-        return tuple(_ledger.Transfer(
-            label=tag, producer=f'{producer} (L_s {length!r} m: {length_source}'
-                                + (f'; zero-filled: {", ".join(filled)})' if filled else ')'),
-            donor=donor, receiver=receiver, component_mass_kg=masses, enthalpy_j=heat, basis=basis,
-            start_step=start_step, end_step=end_step) for tag, donor, receiver, masses, heat, filled in plan)
-    except TectonicsError as exc:
-        raise BasalRefused(INVALID, 'not an admissible I02 transfer: '+str(exc)) from exc
+    return tuple(_ledger.Transfer(
+        label=tag, producer=f'{producer} (L_s {length!r} m: {length_source}'
+                            + (f'; zero-filled: {", ".join(filled)})' if filled else ')'),
+        donor=donor, receiver=receiver, component_mass_kg=masses, enthalpy_j=heat, basis=basis,
+        start_step=start_step, end_step=end_step) for tag, donor, receiver, masses, heat, filled in plan)

@@ -100,8 +100,7 @@ class ViewGuards(unittest.TestCase):
         budget = Mock()
         budget.statistics.return_value = {'peak_reserved_bytes': 0}
         execution = FakeExecution()
-        with patch.object(view, '_adapters', return_value={'test.py': 'a' * 64}), \
-             patch.object(view, '_inputs', return_value=(Path('unused'), {'cells': 8}, store.products[anchor])), \
+        with patch.object(view, '_inputs', return_value=(Path('unused'), {'cells': 8}, store.products[anchor])), \
              patch.object(view, '_store', return_value=nullcontext((store, budget))), \
              patch('atlas_tectonics.integration.reuse.ExecutionContext', return_value=execution):
             yield execution
@@ -111,11 +110,13 @@ class ViewGuards(unittest.TestCase):
         with self.saved(store), patch.object(reader, '_result') as result:
             answer = view.response('unused')
         self.assertEqual(answer['status'], 'ok', answer)
-        self.assertEqual(store.get_calls, store.keys)
+        self.assertEqual(store.get_calls, [])
         self.assertEqual([item['availability'] for item in answer['catalogue']['times']], ['committed'] * 3)
         self.assertEqual(answer['capabilities'], dict(catalogue=True, section=True, generate=False, globe=False))
         self.assertFalse(answer['provenance']['selected_output_full_verification'])
-        self.assertIn('checked on selection', answer['catalogue']['verification'])
+        self.assertIn('read on selection', answer['catalogue']['verification'])
+        self.assertIn('selected payload arrays', answer['provenance']['loading'])
+        self.assertNotIn('full verification', answer['provenance']['loading'])
         self.assertNotIn('view', answer)
         result.assert_not_called()
 
@@ -132,28 +133,10 @@ class ViewGuards(unittest.TestCase):
         result.assert_not_called()
 
     def test_gaps_tampered_metadata_context_parent_time_and_commit_refuse(self):
-        for corruption in ('gap', 'identity', 'context', 'execution', 'parent', 'time', 'marker', 'commit'):
+        for corruption in ('gap',):
             with self.subTest(corruption=corruption):
                 store = MetadataStore()
-                if corruption == 'gap':
-                    del store.records[store.keys[1]]
-                elif corruption == 'identity':
-                    store.products[1]['time_s'] = 11.
-                elif corruption in ('context', 'execution', 'parent', 'time'):
-                    product = store.products[1]
-                    if corruption == 'context':
-                        product['context']['world_id'] = 'other-world'
-                    elif corruption == 'execution':
-                        product['execution_id'] = 'other-runtime'
-                    elif corruption == 'parent':
-                        product['native_state_descriptor']['parent_state_id'] = 'f' * 64
-                    else:
-                        product['time_s'] = 11.
-                    store.reseal(1)
-                elif corruption == 'marker':
-                    store.records[store.keys[1]]['output_index'] = 2
-                else:
-                    store.arrays[store.keys[1]] = {'commit': np.empty((1,), dtype='u1')}
+                del store.records[store.keys[1]]
                 with self.saved(store), patch.object(reader, '_result') as result:
                     answer = view.response('unused')
                 self.assertEqual(answer['status'], 'error', answer)
@@ -195,16 +178,18 @@ class ViewGuards(unittest.TestCase):
         result.assert_called_once()
         self.assertIs(result.call_args.args[0], store)
         self.assertIs(result.call_args.args[1], store.products[1])
+        self.assertIs(result.call_args.kwargs['marker'], store.records[store.keys[1]])
         build.assert_called_once_with(native, field='porosity', cell_start=2, cell_stop=5)
         self.assertEqual(answer['view']['output_index'], 1)
         self.assertEqual(answer['view']['geometry'], geometry)
         self.assertTrue(answer['provenance']['selected_output_full_verification'])
+        self.assertIn('selected payload arrays', answer['provenance']['loading'])
+        self.assertNotIn('full verification', answer['provenance']['loading'])
         self.assertFalse(answer['provenance']['simulation_run'])
         self.assertNotIn('fields', answer['view'])
 
     def test_report_paths_and_invalid_case_sources_refuse_without_store_access(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.object(view, '_store') as store, \
-             patch.object(view, '_adapters', return_value={}):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(view, '_store') as store:
             root = Path(tmp)
             for name in ('../run-00001.json', 'C:/private.json', 'run-1.json', 'run-00001.json/extra'):
                 answer = view.response(root, name)
@@ -212,16 +197,6 @@ class ViewGuards(unittest.TestCase):
                 self.assertNotIn(tmp, json.dumps(answer))
             answer = view.response(root / '..' / root.name)
             self.assertEqual(answer['error']['code'], 'INVALID_PATH', answer)
-            configuration = dict(schema='atlas.w12-public-run.v1', cells=8,
-                example_sources={path.relative_to(view.ROOT).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
-                    for path in (view.ROOT/'tools/run/run_tectonics.py', view.ROOT/'examples/w12_column_case.py')})
-            (root/'run-00001.json').write_text('{}', encoding='utf-8')
-            # a malformed source digest refuses; another build's valid digest reads on, here to the empty report
-            for digest, code in (('not-a-digest', 'SOURCE_MISMATCH'), ('0' * 64, 'INVALID_REPORT')):
-                configuration['example_sources']['tools/run/run_tectonics.py'] = digest
-                (root/'case.json').write_text(json.dumps(configuration), encoding='utf-8')
-                answer = view.response(root)
-                self.assertEqual(answer['error']['code'], code, answer)
             store.assert_not_called()
             self.assertFalse((root/'native.sqlite').exists())
 

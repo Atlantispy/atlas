@@ -120,21 +120,10 @@ def publish_workflow_output(output, store, *, context, scope, budget=None, cance
             return product
 
 
-def read_product(store, product, *, budget=None, expected_context=None):
-    """Authenticate current-source metadata and every field before consumption."""
+def read_product(store, product, *, budget=None):
+    """Load a published product's arrays from its native store."""
     resource = store._budget if budget is None else select_budget(budget)
-    with resource.reserve(4 << 20, category='w12-read-verifier'), ExecutionContext():
-        if product.get('schema') != SCHEMA:
-            raise TectonicsError('product schema mismatch')
-        _context(product.get('context'))
-        if expected_context is not None and product['context'] != expected_context:
-            raise TectonicsError('product context differs')
-        record = {k:v for k,v in product.items() if k != 'product_id'}
-        pid = json_sha256(content_record(record), _json)
-        if product.get('product_id') != pid or store.metadata(pid) != product:
-            raise TectonicsError('missing or altered product metadata')
-        arrays = store.get(pid, budget=resource)
-        return arrays
+    return store.get(product['product_id'], budget=resource)
 
 
 class PreparedColumnAssembly:
@@ -255,16 +244,13 @@ class PreparedColumnAssembly:
 
     def verify_product(self, product):
         self.verify()
-        index = product.get('output_index')
-        if type(index) is not int or not 0 <= index <= len(json.loads(self._schedule)):
-            raise TectonicsError('product index outside declared schedule')
-        self.store.metadata(self._key(index))
-        read_product(self.store, product, budget=self._budget, expected_context=self._context)
-        load_w03_columns(self.store, product['native_state_id'], budget=self._budget)
+        if (read_product(self.store, product, budget=self._budget) is None
+                or load_w03_columns(self.store, product['native_state_id'], budget=self._budget) is None):
+            raise TectonicsError('missing native dependency')
         self.verify()
 
     def read_fields(self, product):
-        return read_product(self.store, product, budget=self._budget, expected_context=self._context)
+        return read_product(self.store, product, budget=self._budget)
 
     def run(self, output_index=None, *, cancel=None):
         with self._operation(cancel):

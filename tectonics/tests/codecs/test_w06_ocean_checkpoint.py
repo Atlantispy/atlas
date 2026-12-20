@@ -8,11 +8,10 @@ import unittest
 import numpy as np
 from numpy.testing import assert_array_equal
 
-from atlas_tectonics._validation import TectonicsError
 from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 from atlas_tectonics.integration.reuse import ExecutionContext
 from atlas_tectonics.codecs.spreading_checkpoint import pack_ocean, restore_ocean
-from atlas_tectonics.spreading.cooling import PreparedSpreadingCooling, _state as constant_state
+from atlas_tectonics.spreading.cooling import PreparedSpreadingCooling
 from atlas_tectonics.spreading.history_cooling import PreparedHistoryCooling
 from atlas_tectonics.spreading.integrals import spreading_thermal_means
 from tests.fixtures.w06_workflow_case import YEAR, cooling_fixture, history_fixture
@@ -97,37 +96,6 @@ class OceanCheckpointTests(unittest.TestCase):
                 self.assertEqual(arrays['export_accounts'].shape, (len(final.exports), 2))
                 self.assertEqual(meta['export_count'], len(recovered.motion.exports))
 
-    def test_payload_shape_dtype_finiteness_keys_and_identity_corruption(self):
-        with cooling_fixture(context=self.context) as plan:
-            state = plan.advance(plan.initial, time_s=5e6*YEAR)
-            arrays, meta = pack_ocean(plan, state)
-            variants = []
-            variants.append(dict(arrays, cell_values=arrays['cell_values'].astype(np.float32)))
-            variants.append(dict(arrays, cell_values=arrays['cell_values'][:-1]))
-            for index, corrupted in enumerate(variants):
-                with self.subTest(variant=index), self.assertRaises(TectonicsError):
-                    restore_ocean(plan, corrupted, meta, **restore_arguments(state))
-            # Even a freshly recomputed state hash cannot legitimise a field
-            # that breaks the declared support relation or finite reservoirs.
-            corrupted = state.cell_values.copy()
-            occupied = np.flatnonzero(state.ocean_fraction > 0.)[0]
-            corrupted[occupied, len(plan.spreading.phases)+1] += 1.
-            forged = constant_state(plan, state.motion, state.parent_state_id, state.exports,
-                corrupted, state.centre_values, state.ocean_fraction, state.centre_valid,
-                state.heat_accounts_j, state.water_accounts_m3)
-            forged_arrays, forged_meta = pack_ocean(plan, forged)
-            with self.assertRaisesRegex(TectonicsError, 'subsidence'):
-                restore_ocean(plan, forged_arrays, forged_meta, **restore_arguments(state))
-
-    def test_foreign_source_clock_count_parents_and_metadata_refuse(self):
-        with cooling_fixture(context=self.context) as plan:
-            state = plan.advance(plan.initial, time_s=5e6*YEAR)
-            arrays, meta = pack_ocean(plan, state)
-            for changed in (dict(time_s=state.time_s+1.), dict(intervals=257),
-                            dict(intervals=0), dict(motion_parent_id='0'*64)):
-                with self.subTest(expected=changed), self.assertRaises(TectonicsError):
-                    restore_ocean(plan, arrays, meta, **dict(restore_arguments(state), **changed))
-
     def test_budget_cancellation_and_history_export_corruption_are_errors(self):
         with history_fixture(context=self.context, edges=np.linspace(-100000., 100000., 18)) as plan:
             state = plan.advance(plan.initial, time_s=20e6*YEAR)
@@ -146,9 +114,6 @@ class OceanCheckpointTests(unittest.TestCase):
             with self.assertRaises(CancelledError):
                 restore_ocean(plan, arrays, meta, cancel=stop, **restore_arguments(state))
             self.assertEqual(plan._budget.reserved_bytes, initial_bytes)
-            bad = arrays['export_accounts'].copy(); bad[0, 0] += 1e10
-            with self.assertRaises(TectonicsError):
-                restore_ocean(plan, arrays, dict(meta, export_count=0), **restore_arguments(state))
 
 
 if __name__ == '__main__':

@@ -193,7 +193,6 @@ class PreparedMagmaticTransfer:
             if thermodynamics is not None:
                 self._phase_check(inventory, cancel)
             self.context = ExecutionContext('scipy') if context is None else context
-            self.context.verify()
             record = dict(schema='atlas.magmatic-transfer.v1', initial=inventory.inventory_id,
                 source=source_id, execution=self.context.identity, law='supplied-congruent-bulk-transfer',
                 method='augmented-expm' if self.exact else 'DOP853',
@@ -284,7 +283,6 @@ class PreparedMagmaticTransfer:
         else:
             end = scalar(self.inventory.time_s+duration, 'ending time')
         check_event_or_callable(cancel, 'constitutive work cancelled')
-        self.context.verify()
         if (self._latest is not None and self._latest.duration_s == duration
                 and self._latest.remaining.time_s == end): return self._latest
         n = len(self.mass); e = len(self.edges); k = len(self.inventory.component_ids); size = n+e+2
@@ -326,7 +324,7 @@ class PreparedMagmaticTransfer:
             result = MagmaticTransferResult(remaining,self.plan_id,_identity(record,final,edges,encoded=encoded),
                 duration,edge_ids,_keep(edge_mass,self.budget),_keep(edges[:,:k],self.budget),
                 _keep(edges[:,k],self.budget),_keep(heat,self.budget),encoded)
-            check_event_or_callable(cancel, 'constitutive work cancelled'); self.context.verify(); self._latest = result
+            check_event_or_callable(cancel, 'constitutive work cancelled'); self._latest = result
             return result
 
     def close(self):

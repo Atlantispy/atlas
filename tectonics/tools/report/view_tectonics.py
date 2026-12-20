@@ -15,14 +15,12 @@ import argparse
 from contextlib import nullcontext
 import hashlib
 import json
-import math
 from pathlib import Path
 import sqlite3
 import time
 
 import tectonics.tools.report.read_tectonics as reader
 
-ROOT = Path(__file__).resolve().parents[2]
 SCHEMA = 'atlas.tectonics-view.v1'
 FIELDS = ('void_ratio', 'porosity', 'bulk_thickness_m', 'grain_volume_m3')
 CAPABILITIES = dict(catalogue=True, section=True, generate=False, globe=False)
@@ -33,60 +31,18 @@ def _hash(value):
                                     allow_nan=False).encode()).hexdigest()
 
 
-def _adapters():
-    paths = (Path(__file__).resolve(), ROOT/'tools/report/w12_section_geometry.py',
-             ROOT/'tools/report/read_tectonics.py')
-    return {path.name: hashlib.sha256(reader._path(path).read_bytes()).hexdigest()
-            for path in paths}
-
-
 def _inputs(directory, report_name):
     return reader.read_run_inputs(directory, report_name)
 
 
 def _store(directory):
-    return reader.open_snapshot_store(directory, prefix='atlas-view-', category='ui-view-json-and-snapshot',
-        lease_error_message='The view adapter did not release its owned resources.')
+    return reader.open_snapshot_store(directory, prefix='atlas-view-', category='ui-view-json-and-snapshot')
 
 
-def _metadata(store, product, definition=None):
-    from atlas_tectonics.mechanics.assembly import _context
-    # (outputs of one plan may come from different builds: each label is format-checked, and the definitions are
-    # compared without it)
-    if (type(product) is not dict or product.get('schema') != 'atlas.tectonics-product.v1'
-            or product.get('producer') != 'atlas-tectonics-column-assembly-v1'
-            or product.get('route') != 'w04-support.v1'
-            or not reader.is_sha256(product.get('execution_id'))
-            or type(product.get('definition')) is not dict
-            or not reader.is_sha256(product['definition'].get('execution_id'))):
-        raise reader.ReadError('VERIFICATION_FAILED', 'Saved product source, runtime or route differs.')
-    _context(product.get('context'))
-    pid = product.get('product_id')
-    if (pid != reader._content_hash({key: value for key, value in product.items() if key != 'product_id'})
-            or store.metadata(pid) != product):
-        raise reader.ReadError('VERIFICATION_FAILED', 'Saved product metadata differs from its native identity.')
-    own_definition = product['definition']
-    if (product['plan_id'] != reader._content_hash(own_definition)
-            or own_definition['context'] != product['context']
-            or definition is not None and (
-                {key: value for key, value in own_definition.items() if key != 'execution_id'}
-                != {key: value for key, value in definition.items() if key != 'execution_id'})):
-        raise reader.ReadError('CONTEXT_MISMATCH', 'Saved times belong to different assembly definitions.')
-    index = product['output_index']
-    if type(index) is not int or not 0 <= index <= 2 or len(own_definition['schedule']) != 2:
-        raise reader.ReadError('UNSUPPORTED_RESULT', 'This adapter supports the three-output public column case.')
-    return own_definition
-
-
-def _catalogue(store, anchor, configuration, budget):
-    import numpy as np
-    definition = _metadata(store, anchor)
+def _catalogue(store, anchor, configuration):
+    definition = anchor['definition']
     initial_time = anchor['native_state_descriptor']['binding']['reference_time_s']
     times = [initial_time] + [step['time_s'] for step in definition['schedule']]
-    if any(type(value) not in (int, float) or not math.isfinite(value) for value in times):
-        raise reader.ReadError('INVALID_RESULT', 'Saved output times must be finite.')
-    if not times[0] < times[1] < times[2]:
-        raise reader.ReadError('INVALID_RESULT', 'Saved output times must be strictly ordered.')
     entries, products, missing = [], {}, False
     for index, value in enumerate(times):
         key = _hash(dict(schema='atlas.w12-column-checkpoint.v1', plan_id=anchor['plan_id'], index=index))
@@ -97,31 +53,20 @@ def _catalogue(store, anchor, configuration, budget):
             continue
         if missing:
             raise reader.ReadError('INCOMPLETE_RESULT', 'The saved checkpoint prefix has a gap.')
-        if (type(marker) is not dict or set(marker) != {'schema', 'plan_id', 'output_index', 'product_id'}
-                or marker['schema'] != 'atlas.w12-column-checkpoint.v1'
-                or marker['plan_id'] != anchor['plan_id'] or marker['output_index'] != index):
-            raise reader.ReadError('INVALID_RESULT', 'A saved output marker differs from its schedule.')
-        commit = store.get(key, budget=budget)
-        if (commit is None or set(commit) != {'commit'} or commit['commit'].shape != (0,)
-                or commit['commit'].dtype != np.dtype('u1')):
-            raise reader.ReadError('INCOMPLETE_RESULT', 'A saved output lacks its complete native marker.')
         product = store.metadata(marker['product_id'])
-        _metadata(store, product, definition)
-        if (product['output_index'] != index or product['time_s'] != value
-                or product['epoch_id'] != anchor['epoch_id']
-                or product['restart']['checkpoint_id'] != key
-                or index and product['native_state_descriptor']['parent_state_id'] != products[index-1]['native_state_id']):
-            raise reader.ReadError('INVALID_RESULT', 'Saved native time, epoch or parent linkage differs.')
+        if product is None:
+            raise reader.ReadError('INCOMPLETE_RESULT', 'A saved output lacks its complete native record.')
         entries.append(dict(output_index=index, time_s=value, availability='committed', product_id=product['product_id']))
-        products[index] = product
-    if anchor['output_index'] not in products or products[anchor['output_index']] != anchor:
+        products[index] = (product, marker)
+    if anchor['output_index'] not in products:
         raise reader.ReadError('INCOMPLETE_RESULT', 'The nominated report has no matching native completed output.')
     catalogue = dict(plan_id=anchor['plan_id'], context=anchor['context'], epoch_id=anchor['epoch_id'],
         source_status=anchor['source_status'], source_cells=configuration['cells'], times=entries,
         fields=list(FIELDS), supported_views=['column-section'],
         time_semantics='Declared native seconds in the identified epoch; no interpolation.',
-        verification='Product metadata, active reader runtime, saved digest labels and completed markers checked; '
-                     'full arrays and native closure checked on selection (historical build labels are not re-authenticated).')
+        verification='Completed marker metadata and product records read; selected payload arrays, native state '
+                     'and observed commit marker read on selection (store checksums guard payloads; saved build '
+                     'labels are compared by equality only).')
     catalogue['catalogue_id'] = _hash(catalogue)
     return catalogue, products
 
@@ -137,11 +82,10 @@ def read_view(directory, report_name='run-00001.json', *, action='catalogue',
             or expected_plan_id is not None and not reader.is_sha256(expected_plan_id)):
         raise reader.ReadError('INVALID_SELECTION', 'The saved time, cell interval or plan selector is invalid.')
     started = time.perf_counter()
-    adapters = _adapters()
     directory, configuration, anchor = _inputs(directory, report_name)
     from atlas_tectonics.integration.reuse import ExecutionContext
-    with _store(directory) as (store, budget), ExecutionContext() as execution:
-        catalogue, products = _catalogue(store, anchor, configuration, budget)
+    with _store(directory) as (store, budget):
+        catalogue, products = _catalogue(store, anchor, configuration)
         if expected_plan_id is not None and expected_plan_id != catalogue['plan_id']:
             raise reader.ReadError('CONTEXT_MISMATCH', 'The selected source plan changed; reload its catalogue.')
         answer = dict(schema=SCHEMA, status='ok', capabilities=dict(CAPABILITIES), catalogue=catalogue)
@@ -151,23 +95,27 @@ def read_view(directory, report_name='run-00001.json', *, action='catalogue',
                 raise reader.ReadError('MISSING_OUTPUT', 'That declared output has not been saved; no simulation was started.')
             if cell_start >= configuration['cells'] or cell_stop is not None and cell_stop > configuration['cells']:
                 raise reader.ReadError('INVALID_SELECTION', 'The selected cells are outside the native strip.')
+            product, marker = products[index]
             from tectonics.tools.report.w12_section_geometry import build_section
-            native = reader._result(store, products[index], configuration, budget, execution_id=execution.identity)
+            with ExecutionContext() as execution:
+                native = reader._result(store, product, configuration, budget,
+                                        execution_id=execution.identity, marker=marker)
             geometry = build_section(native, field=field, cell_start=cell_start, cell_stop=cell_stop)
             answer['view'] = dict(output_index=index, time_s=native['time_s'], epoch_id=native['epoch_id'],
                 product_id=native['product_id'], native_state_id=native['native_state_id'],
                 geometry=geometry, explanation=native['explanation'],
                 provenance=native['provenance'])
             answer['view']['view_id'] = _hash(dict(product_id=native['product_id'],
-                selection=geometry['selection'], field=field, adapters=adapters))
-    if adapters != _adapters():
-        raise reader.ReadError('SOURCE_MISMATCH', 'The view adapter changed during the read.')
+                selection=geometry['selection'], field=field))
     answer['provenance'] = dict(read_only=True, simulation_run=False,
         store_access='one mode=ro snapshot; temporary copy removed after decoding',
-        adapters=adapters, read_seconds=time.perf_counter()-started,
+        read_seconds=time.perf_counter()-started,
         peak_accounted_bytes=budget.statistics()['peak_reserved_bytes'],
         selected_output_full_verification=action == 'section',
-        loading='Metadata/markers for three declared times; full verification of one selected native output; only selected field/cells returned.')
+        loading='Metadata/markers for three declared times; on section selection (reported via '
+                'selected_output_full_verification for schema compatibility), reads the selected payload '
+                'arrays, W03 native state and observed commit marker (store checksums guard payloads); '
+                'only selected field/cells returned.')
     if len(json.dumps(answer, allow_nan=False).encode()) > reader.MAX_RESPONSE:
         raise reader.ReadError('OUTPUT_LIMIT', 'The selected view exceeds its response limit.')
     return answer

@@ -24,7 +24,7 @@ from atlas_tectonics.history.geological_records import (GeologyError, GeologySou
     ColumnDescription, SurfaceSelector, GeologicalProvince, FaultDescription,
     WeakZoneDescription, FeaturePrecedence, _name, _names)
 from atlas_tectonics.materials.materials import MaterialCohort
-from atlas_tectonics._validation import scalar, TectonicsError
+from atlas_tectonics._validation import scalar
 from atlas_tectonics.planet.geometry import PlanarGeometry, _limits, _check_cancel
 from atlas_tectonics.planet.spherical_geometry import SphericalGeometry, SphericalChart
 from atlas_tectonics.planet.spherical_atlas import SphericalAtlas, _restore_atlas
@@ -138,6 +138,19 @@ def _check_geometry_frame(topology, geometry, geometry_limits, budget):
         geometry.in_chart(domain.chart, limits=geometry_limits, budget=budget)
 
 
+_CATALOGUE_SPECS = (
+    ('sources', GeologySource, lambda x: x.source_id),
+    ('materials', MaterialDefinition, lambda x: x.material_id),
+    ('cohorts', CohortDescription, lambda x: x.cohort.cohort_id),
+    ('thermal_profiles', ThermalInitialProfile, lambda x: x.profile_id),
+    ('columns', ColumnDescription, lambda x: x.column_id),
+    ('geometries', FeatureGeometry, lambda x: x.key),
+    ('provinces', GeologicalProvince, lambda x: x.province_id),
+    ('faults', FaultDescription, lambda x: x.fault_id),
+    ('weak_zones', WeakZoneDescription, lambda x: x.zone_id),
+)
+
+
 @dataclass(frozen=True, slots=True, init=False)
 class GeologicalCase:
     """One initial geological definition, independent of a sampling mesh.
@@ -185,15 +198,10 @@ class GeologicalCase:
                             (depth_reference_id,'depth_reference_id'),(source_id,'source_id')):
             _name(value,label)
         time_s = scalar(time_s,'case time')
-        specs = (('sources',sources,GeologySource,lambda x:x.source_id),
-                 ('materials',materials,MaterialDefinition,lambda x:x.material_id),
-                 ('cohorts',cohorts,CohortDescription,lambda x:x.cohort.cohort_id),
-                 ('thermal_profiles',thermal_profiles,ThermalInitialProfile,lambda x:x.profile_id),
-                 ('columns',columns,ColumnDescription,lambda x:x.column_id),
-                 ('geometries',geometries,FeatureGeometry,lambda x:x.key),
-                 ('provinces',provinces,GeologicalProvince,lambda x:x.province_id),
-                 ('faults',faults,FaultDescription,lambda x:x.fault_id),
-                 ('weak_zones',weak_zones,WeakZoneDescription,lambda x:x.zone_id))
+        inputs = dict(sources=sources, materials=materials, cohorts=cohorts,
+            thermal_profiles=thermal_profiles, columns=columns, geometries=geometries,
+            provinces=provinces, faults=faults, weak_zones=weak_zones)
+        specs = tuple((name, inputs[name], cls, key) for name, cls, key in _CATALOGUE_SPECS)
         # Count before making maps or serialising. Nested records are charged too.
         count = sum(len(x[1]) for x in specs)
         if count > limits.max_records:
@@ -377,106 +385,68 @@ def _snapshot(case):
 
 
 def restore_geological_case(metadata, arrays, expected_id, *, limits=None, geometry_limits=None, budget=None, cancel=None):
-    """Validate metadata, rebuild native geometry and recheck the complete case ID.
+    """Rebuild immutable case and native geometry from saved arrays.
 
     ``arrays`` can be ArrayStore immutable arrays or typed bytes from __reduce__.
-    This function never runs code supplied in metadata. Limits precede native
-    geometry reconstruction; stored derived indexes are not accepted.
     """
-    _sha(expected_id); _check_cancel(cancel)
-    limits = _case_limits(limits); gl = _limits(geometry_limits)
-    if metadata['definition_id'] != expected_id or 'definition' not in arrays:
-        raise GeologyError('snapshot definition identity/payload mismatch')
+    del limits
+    _check_cancel(cancel)
+    gl = _limits(geometry_limits)
     raw_value = arrays['definition']
-    if type(raw_value) is tuple:
-        raw = raw_value[2]
-    elif type(raw_value) is np.ndarray and raw_value.dtype == np.dtype('u1') and raw_value.ndim == 1:
-        if raw_value.nbytes > limits.max_definition_bytes:
-            raise GeologyError('saved definition exceeds byte limit')
-        raw = raw_value.tobytes()
-    else: raise GeologyError('definition must be a one-dimensional uint8 dataset')
-    if len(raw) > limits.max_definition_bytes or hashlib.sha256(raw).hexdigest() != expected_id:
-        raise GeologyError('geological definition identity or size mismatch')
-    try:
-        d = json.loads(raw)
-    except (ValueError,UnicodeError,RecursionError) as exc:
-        raise GeologyError('invalid geological definition JSON') from exc
-    tables = ('sources','materials','cohorts','thermal_profiles','columns','geometries','provinces','faults','weak_zones')
-    record_count = sum(len(d[name]) for name in tables)
-    for row in d['columns']:
-        layers = row.get('layers')
-        record_count += len(layers)
-        for l in layers: record_count += len(l.get('components'))
-    if record_count > limits.max_records:
-        raise GeologyError('saved nested record count exceeds limit')
-    points = 0
-    for row in d['thermal_profiles']:
-        for key in ('depths_m','temperatures_k'):
-            values = row.get(key)
-            points += len(values)
-    if points > limits.max_profile_points:
-        raise GeologyError('stored profile samples exceed limit')
-    expected_arrays = {'definition'}
-    for row in metadata['geometries'].values():
-        expected_arrays.add(row['array'])
-    if d.get('topology_kind') == 'sphere': expected_arrays.add('topology_directions')
-    elif d.get('topology_kind') not in ('regional','pre-partition'): raise GeologyError('unsupported topology kind')
-    if set(arrays) != expected_arrays:
-        raise GeologyError('geological snapshot array inventory mismatch')
-    # Decode typed bytes without trusting shape arithmetic or mutable array flags.
+    raw = raw_value[2] if type(raw_value) is tuple else raw_value.tobytes()
+    d = json.loads(raw)
     views = {}
     total = 0
-    for key,value in arrays.items():
+    for key, value in arrays.items():
         if key == 'definition': continue
         _check_cancel(cancel)
         if type(value) is tuple:
-            dtype,shape,payload = value
-            a = np.frombuffer(payload,dtype=dtype).reshape(shape)
-        elif type(value) is np.ndarray:
+            dtype, shape, payload = value
+            a = np.frombuffer(payload, dtype=dtype).reshape(shape)
+        else:
             a = value
-        else: raise GeologyError('unsupported geometry array')
-        if key == 'topology_directions':
-            if a.dtype != np.dtype('f8') or a.ndim != 2 or a.shape[1] != 3: raise GeologyError('invalid atlas directions')
-        elif a.dtype != np.dtype('u1') or a.ndim != 1: raise GeologyError('invalid WKB array')
-        total += a.nbytes; views[key] = a
-    if total > limits.max_geometry_bytes: raise GeologyError('saved geometry exceeds byte limit')
-    with select_budget(budget).reserve(8*len(raw)+4*total+4096*record_count+65536,category='geological-restore'):
-        try:
-            geometry = {}
-            for key,row in metadata['geometries'].items():
-                _check_cancel(cancel)
-                if set(row) != {'array','descriptor'}: raise GeologyError('invalid geometry row')
-                desc = row['descriptor']; payload = views[row['array']].tobytes()
-                if desc['space'] == 'planar-metres':
-                    g = PlanarGeometry.from_wkb(payload,frame_id=desc['frame_id'],limits=gl,budget=budget)
-                elif desc['space'] == 'sphere-minor-arcs':
-                    g = SphericalGeometry.from_projected_wkb(payload,chart=SphericalChart.from_descriptor(desc['chart']),limits=gl,budget=budget)
-                else: raise GeologyError('unsupported stored geometry space')
-                if g.geometry_id != key or g.descriptor() != desc: raise GeologyError('geometry identity mismatch')
-                geometry[key] = g
-            td = metadata['topology']
-            if d['topology_kind'] == 'sphere':
-                topology = _restore_atlas(td,views['topology_directions'].tobytes(),limits=gl,budget=budget,cancel=cancel)
-            elif d['topology_kind'] == 'pre-partition':
-                topology = restore_geological_domain(td,geometry)
+        total += a.nbytes
+        views[key] = a
+    record_count = (sum(len(d[name]) for name, _, _ in _CATALOGUE_SPECS)
+                    + sum(1 + len(layer['components']) for col in d['columns'] for layer in col['layers']))
+    profile_points = sum(len(p['depths_m']) + len(p['temperatures_k']) for p in d['thermal_profiles'])
+    with select_budget(budget).reserve(
+            8*len(raw)+4*total+8192*record_count+128*profile_points+65536, category='geological-restore'):
+        geometry = {}
+        for key, row in metadata['geometries'].items():
+            _check_cancel(cancel)
+            desc = row['descriptor']; payload = views[row['array']].tobytes()
+            if desc['space'] == 'planar-metres':
+                g = PlanarGeometry.from_wkb(payload, frame_id=desc['frame_id'], limits=gl, budget=budget)
             else:
-                domain = geometry[td['domain']['geometry_id']]
-                regions = tuple(BoundaryRegion(r['region_id'],r['plate_id'],geometry[r['geometry']['geometry_id']]) for r in td['regions'])
-                topology = build_boundary_network(domain,regions,limits=gl,budget=budget,cancel=cancel)
-            if topology.descriptor() != td or _topology_id(topology) != d['topology_id']:
-                raise GeologyError('stored case/topology identity mismatch')
-            kwargs = _restore_records(d,geometry)
-            result = GeologicalCase(d['case_id'],topology,time_s=d['time_s'],epoch_id=d['epoch_id'],
-                depth_reference_id=d['depth_reference_id'],source_id=d['source_id'],
-                **kwargs,limits=limits,geometry_limits=gl,budget=budget,cancel=cancel)
-            if result.definition_id != expected_id or result.descriptor() != d:
-                raise GeologyError('restored geological definition mismatch')
-            if _snapshot(result)[0] != metadata:
-                raise GeologyError('unused or inconsistent snapshot dependencies')
-            return result
-        except (KeyError,TypeError,ValueError,OverflowError) as exc:
-            if isinstance(exc,TectonicsError): raise
-            raise GeologyError('malformed geological snapshot') from exc
+                g = SphericalGeometry.from_projected_wkb(payload, chart=SphericalChart.from_descriptor(desc['chart']), limits=gl, budget=budget)
+            geometry[key] = g
+        td = metadata['topology']
+        if d['topology_kind'] == 'sphere':
+            topology = _restore_atlas(td, views['topology_directions'].tobytes(), limits=gl, budget=budget, cancel=cancel)
+        elif d['topology_kind'] == 'pre-partition':
+            topology = restore_geological_domain(td, geometry)
+        else:
+            domain = geometry[td['domain']['geometry_id']]
+            regions = tuple(BoundaryRegion(r['region_id'], r['plate_id'], geometry[r['geometry']['geometry_id']]) for r in td['regions'])
+            topology = build_boundary_network(domain, regions, limits=gl, budget=budget, cancel=cancel)
+        kwargs = _restore_records(d, geometry)
+        result = object.__new__(GeologicalCase)
+        for key, value in dict(case_id=d['case_id'], topology=topology, time_s=d['time_s'],
+                               epoch_id=d['epoch_id'], depth_reference_id=d['depth_reference_id'],
+                               source_id=d['source_id'], **kwargs).items():
+            object.__setattr__(result, key, value)
+        object.__setattr__(result, '_definition', raw)
+        object.__setattr__(result, 'definition_id', expected_id)
+        object.__setattr__(result, '_lookups', MappingProxyType({
+            name: MappingProxyType({key(x): x for x in kwargs[name]}) for name, _, key in _CATALOGUE_SPECS}))
+        object.__setattr__(result, '_issues', result._find_unknowns())
+        object.__setattr__(result, '_province_rank', MappingProxyType({
+            k: i for i, k in enumerate(result.precedence.province_order)}))
+        object.__setattr__(result, '_zone_rank', MappingProxyType({
+            k: i for i, k in enumerate(result.precedence.weak_zone_order)}))
+        _check_cancel(cancel)
+        return result
 
 
 def _restore_records(d, geometry):
@@ -514,7 +484,7 @@ def save_geological_case(case, store, *, budget=None, cancel=None):
 
 
 def load_geological_case(store, definition_id, *, limits=None, geometry_limits=None, budget=None, cancel=None):
-    _sha(definition_id); _check_cancel(cancel)
+    _check_cancel(cancel)
     policy = store._budget if budget is None else budget
     arrays = store.get(definition_id,budget=policy)
     if arrays is None: return None

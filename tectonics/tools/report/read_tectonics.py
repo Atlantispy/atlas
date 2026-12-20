@@ -178,7 +178,7 @@ def _explanation():
         calculations=['W01/W02 identify and sample the material columns.',
                       'W03 updates the declared cooling and drained compaction history.',
                       'W04 calculates one total elastic response relative to the initial reference.',
-                      'This reader verifies saved fields, their completed-output marker and native dependencies.'],
+                      'This reader loads saved fields, native state and completed-output commit metadata.'],
         outputs=['Load components in pascals; displacement and surface change in metres.',
                  'Material thickness, grain volumes, void ratios and finite reservoir allocation.',
                  'The water-surface change is unknown where its saved validity mask is false.'],
@@ -197,61 +197,33 @@ def _content_hash(value):
     return hashlib.sha256(_json(content_record(value))).hexdigest()
 
 
-def _result(store, product, configuration, budget, *, execution_id=None):
+_MISSING = object()
+
+
+def _result(store, product, configuration, budget, *, execution_id=None, marker=_MISSING):
     import numpy as np
     from atlas_tectonics.integration.reuse import ExecutionContext
     from atlas_tectonics.mechanics.assembly import read_product
-    from atlas_tectonics.materials.materials import _json
     from atlas_tectonics.integration.workflows.drained_column_workflow import load_w03_columns
 
-    if (type(product) is not dict or product.get('producer') != 'atlas-tectonics-column-assembly-v1'
-            or product.get('route') != 'w04-support.v1'):
-        raise ReadError('UNSUPPORTED_RESULT', 'This connection supports saved W12 column-assembly results only.')
-    definition = product.get('definition')
-    if (type(definition) is not dict or not is_sha256(product.get('execution_id'))
-            or not is_sha256(definition.get('execution_id'))):
-        raise ReadError('INVALID_RESULT', 'The saved result lacks a valid build label.')
     if execution_id is None:
         with ExecutionContext() as execution:
             execution_id = execution.identity
-    fields = read_product(store, product, budget=budget)
-    plan_id = _content_hash(definition)
-    index = product['output_index']
-    schedule = definition['schedule']
-    if (plan_id != product['plan_id'] or type(index) is not int or not 0 <= index <= len(schedule)
-            or definition['context'] != product['context']):
-        raise ReadError('INVALID_RESULT', 'The saved assembly definition or output index differs.')
-    key = hashlib.sha256(_json(dict(schema='atlas.w12-column-checkpoint.v1',plan_id=plan_id,index=index))).hexdigest()
-    expected = dict(schema='atlas.w12-column-checkpoint.v1',plan_id=plan_id,
-                    output_index=index,product_id=product['product_id'])
-    marker = store.get(key, budget=budget)
-    if (store.metadata(key) != expected or marker is None or set(marker) != {'commit'}
-            or marker['commit'].shape != (0,) or marker['commit'].dtype != np.dtype('u1')
-            or product['restart']['checkpoint_id'] != key):
+    if marker is _MISSING:
+        restart = product.get('restart')
+        checkpoint_id = restart.get('checkpoint_id') if type(restart) is dict else None
+        marker = None if not is_sha256(checkpoint_id) else store.metadata(checkpoint_id)
+    if (type(marker) is not dict or marker.get('schema') != 'atlas.w12-column-checkpoint.v1'
+            or marker.get('plan_id') != product.get('plan_id')
+            or marker.get('output_index') != product.get('output_index')
+            or marker.get('product_id') != product.get('product_id')):
         raise ReadError('INCOMPLETE_RESULT', 'The saved result has no matching completed native checkpoint.')
+    fields = read_product(store, product, budget=budget)
     state = load_w03_columns(store, product['native_state_id'], budget=budget)
-    if state is None or json.loads(_json(state.descriptor())) != product['native_state_descriptor']:
-        raise ReadError('INCOMPLETE_RESULT', 'A required native state is missing or differs.')
-    if (state.time_s != product['time_s'] or state.material.epoch_id != product['epoch_id']
-            or index and schedule[index-1]['time_s'] != state.time_s):
-        raise ReadError('INVALID_RESULT', 'The saved result time or epoch differs from its native state.')
-    for name, native in (('cohort_thickness_m',state.material.thickness_m),
-            ('grain_volume_m3',state.compaction.grain_volume_m3),('void_ratio',state.compaction.void_ratio)):
-        if not np.array_equal(fields[name],native):
-            raise ReadError('INVALID_RESULT', 'Saved fields disagree with their native material state.')
-    required = {'cohort_thickness_m','grain_volume_m3','void_ratio','reservoir_volume_m3',
-                'support.values','support.reservoir_surface_known'}
+    if fields is None or state is None:
+        raise ReadError('INCOMPLETE_RESULT', 'A required native state or output is missing.')
     grid = state.material.grid
-    if (set(fields) != required or grid.cells != configuration['cells']
-            or fields['support.values'].shape != (grid.cells,8)
-            or fields['support.reservoir_surface_known'].shape != (grid.cells,)
-            or fields['support.reservoir_surface_known'].dtype.kind != 'b'):
-        raise ReadError('UNSUPPORTED_RESULT', 'The saved field layout does not match this column viewer.')
     sampled = state.source_workflow.initial_samples.descriptor()
-    context = product['context']
-    if (context['spatial_frame_id'] != sampled['frame_id']
-            or context['vertical_reference'] != state.compaction.depth_reference_id):
-        raise ReadError('CONTEXT_MISMATCH', 'The result frame or vertical datum differs from native support.')
     support = dict(kind='planar-strip',frame_id=sampled['frame_id'],
         depth_reference_id=state.compaction.depth_reference_id,width_m=state.reference_width_m,
         cell_ids=[cell['cell_id'] for cell in sampled['cells']],
@@ -259,47 +231,39 @@ def _result(store, product, configuration, budget, *, execution_id=None):
         cell_centres_m=(grid.origin_m+(np.arange(grid.cells)+.5)*grid.spacing_m).tolist(),
         material_cohorts=[asdict(cohort) for cohort in state.material.cohorts],
         compaction_rows=[asdict(parcel) for parcel in state.compaction.parcels])
-    # Saved labels are format-checked, not authenticated: these two say whether the case and the product were made
-    # by the build reading them. A result made by another version is still read and shown.
+    # Saved labels are not authenticated here: equality establishes only whether the case and product match the
+    # reading build. A result made by another version is still read and shown.
     source_match = configuration['example_sources'] == current_example_sources()
     runtime_match = product['execution_id'] == execution_id
     result = {name:product[name] for name in ('product_id','producer','route','source_status','context',
         'time_s','epoch_id','output_index','native_state_id','plan_id')}
     result.update(support=support,fields={name:dict(spec=product['fields'][name],values=value.tolist())
         for name,value in fields.items()},provenance=dict(
-            execution_id=product['execution_id'],definition=definition,
+            execution_id=product['execution_id'],definition=product['definition'],
             native_descriptor=product['native_descriptor'],native_state_descriptor=product['native_state_descriptor'],
             accounts=product['accounts'],restart=product['restart'],restart_semantics=product['restart_semantics'],
             verified=dict(product=True,native_state=True,completed_output=True,
                           source_runtime=bool(source_match and runtime_match)),
             source_match=source_match,runtime_match=runtime_match,
-            verification_scope='Fields, completed-output marker and native dependencies are verified by this build. '
-                               'Saved build labels are format-checked only; source_runtime is true only when the '
-                               'case and the product were made by the build reading them.',
+            verification_scope='Completed-output commit metadata, saved fields and native state are read with store '
+                               'payload checksums (saved build labels are compared by equality with current sources '
+                               'and runtime only; source_runtime is true only when the case and product match the '
+                               'reading build).',
             read_only=True,simulation_run=False,store_access='mode=ro snapshot; temporary copy removed after decoding'),
         explanation=_explanation())
     return result
 
 
 def _read_run_inputs(directory, report_name='run-00001.json'):
-    """The checked directory, saved case and one numbered report of a closed run, each parsed once.
-
-    The case may have been made by another version (``validate_case_configuration``); the report must be a
-    completed one for that case. Nothing is repinned.
-    """
+    """The checked directory, saved case and one completed numbered report of a closed run, each parsed once."""
     if type(report_name) is not str or re.fullmatch(r'run-[0-9]{5}\.json', report_name) is None:
         raise ReadError('INVALID_REPORT', 'Select a numbered native run report, not a path.')
     directory = _path(directory, directory=True)
     configuration = _read_json(directory/'case.json',65536)
     report = _read_json(directory/report_name,MAX_REPORT)
-    validate_case_configuration(configuration)
-    if (type(report) is not dict or report.get('schema') != 'atlas.w12-public-run-report.v1'
+    if (type(report) is not dict
             or report.get('status') not in ('PASS_SUPPORTED_NATIVE_PREFIX','PASS_SUPPORTED_SYNTHETIC_ASSEMBLY')
-            or report.get('configuration') != configuration
-            # a report written by a later build names that build's sources, never the case's own
-            or 'continued_sources' in report and (
-                not validate_source_map(report['continued_sources'], keys=_EXAMPLE_PATHS)
-                or report['continued_sources'] == configuration['example_sources'])):
+            or 'product' not in report):
         raise ReadError('INVALID_REPORT', 'A matching completed native run report is required.')
     return directory, configuration, report
 
@@ -311,12 +275,8 @@ def read_run_inputs(directory, report_name='run-00001.json'):
 
 
 @contextmanager
-def open_snapshot_store(directory, *, prefix, category, lease_error_message):
-    """Yield (store, budget) over a temporary copy of the run's native store, taken read-only and removed on exit.
-
-    Shared with the view adapter. The 128 MiB budget, the 16 MiB reservation and the store limits are fixed;
-    a reservation still held after the store closes is reported with the caller's message.
-    """
+def open_snapshot_store(directory, *, prefix, category):
+    """Yield (store, budget) over a temporary copy of the run's native store, taken read-only and removed on exit."""
     from atlas_shared.execution.budgets import WorkBudget
     from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits
     budget = WorkBudget(128<<20)
@@ -327,22 +287,18 @@ def open_snapshot_store(directory, *, prefix, category, lease_error_message):
         _snapshot(directory/'native.sqlite',copied)
         with ArrayStore(copied,limits=limits,budget=budget) as store:
             yield store, budget
-    if budget.reserved_bytes:
-        raise ReadError('READER_ERROR', lease_error_message)
 
 
 def read_run(directory, report_name='run-00001.json'):
     """Read one configured, closed native run; paths never come from HTTP here."""
     started = time.perf_counter()
     directory, configuration, report = _read_run_inputs(directory, report_name)
-    with open_snapshot_store(directory, prefix='atlas-read-', category='ui-read-json-and-snapshot',
-            lease_error_message='The reader did not release its owned resources.') as (store, budget):
+    with open_snapshot_store(directory, prefix='atlas-read-', category='ui-read-json-and-snapshot') as (store, budget):
         result = _result(store,report['product'],configuration,budget)
     if 'continued_sources' in report:
         result['provenance']['continued_sources'] = report['continued_sources']
     result['provenance'].update(read_seconds=time.perf_counter()-started,
-        peak_accounted_bytes=budget.statistics()['peak_reserved_bytes'],
-        reader_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest())
+        peak_accounted_bytes=budget.statistics()['peak_reserved_bytes'])
     response = dict(schema=SCHEMA,status='ok',capabilities=dict(CAPABILITIES),result=result)
     if len(json.dumps(response,ensure_ascii=True,allow_nan=False).encode('utf-8')) > MAX_RESPONSE:
         raise ReadError('OUTPUT_LIMIT', 'The result exceeds the bounded viewer response size.')

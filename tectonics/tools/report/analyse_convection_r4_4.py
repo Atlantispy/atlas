@@ -14,7 +14,6 @@ if __name__ == '__main__' and not __package__:
     _script_sys.path.insert(0, str(_ScriptPath(__file__).resolve().parents[3]))
 
 import argparse
-from dataclasses import asdict
 import json
 import math
 from pathlib import Path
@@ -28,7 +27,7 @@ import atlas_tectonics as atlas
 from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.codecs.storage import ArrayStore,StoreLimits
 from atlas_tectonics.thermal.convection_benchmark import _METRICS
-from tectonics.tools.run.run_convection_r4_4 import encode,digest,safe_path,source_record,read_receipts,atomic_new,input_identities,read_scientific_inputs
+from tectonics.tools.run.run_convection_r4_4 import encode,digest,safe_path,read_receipts,atomic_new,input_identities,read_scientific_inputs
 import tectonics.tools.check.tosi_case5b_reference as case5b_reference
 
 
@@ -192,92 +191,14 @@ def read_run(path, *, budget=None):
     return _read_run(path,budget=budget)[:6]
 
 
-def _read_run(path, *, budget=None, identities=None):
+def _read_run(path, *, budget=None):
     safe_path(path)
     if (path/'RUNNING.lock').exists():raise ValueError('analyse a closed run, not a changing live trajectory')
     config=json.loads((path/'run.json').read_bytes())
-    identities = source_record() if identities is None else identities
-    if input_identities(config['identities']) != identities:
-        raise ValueError('run scientific inputs differ')
-    nonlinear_start=config.get('nonlinear_start','zero-rate')
-    if nonlinear_start not in ('zero-rate','rk-stage0','previous-stage1'):
-        raise ValueError('unsupported nonlinear starting policy')
-    ip=None if 'adaptive_inner_policy' not in config else atlas.AdaptiveInnerPolicy(**config['adaptive_inner_policy'])
-    if ip is not None:
-        from atlas_tectonics.mechanics.adaptive_inner import check_policy as check_inner_policy
-        np_policy=atlas.NonlinearStokesPolicy(**config['nonlinear_policy'])
-        check_inner_policy(ip,np_policy)
-        if encode(asdict(ip))!=encode(config['adaptive_inner_policy']):raise ValueError('noncanonical adaptive policy')
-    ap=None if 'anderson_policy' not in config else atlas.AndersonPolicy(**config['anderson_policy'])
-    if ap is not None and encode(asdict(ap))!=encode(config['anderson_policy']):raise ValueError('noncanonical Anderson policy')
-    pp=None if 'preconditioner_reuse_policy' not in config else atlas.PreconditionerReusePolicy(**config['preconditioner_reuse_policy'])
-    if pp is not None and encode(asdict(pp))!=encode(config['preconditioner_reuse_policy']):raise ValueError('noncanonical reuse policy')
     config_id=digest(encode(config))
     records,head=read_receipts(path,config_id)
     samples=[sample for record in records for sample in record['samples']]
     steps=[step for record in records for step in record['stage_iteration_counts']]
-    if [step['step'] for step in steps]!=list(range(1,records[-1]['step']+1)):
-        raise ValueError('missing, duplicate or reordered accepted-step ledger')
-    inner_active=atlas.TosiCase(**config['case']).rheology().family=='tosi-plastic' if ip is not None else False
-    previous_step=None
-    from atlas_tectonics.mechanics.adaptive_inner import check_stage as check_inner
-    from atlas_tectonics.mechanics.anderson import check_summary
-    from atlas_tectonics.mechanics.preconditioner_reuse import check_summary as check_reuse
-    from atlas_tectonics.mechanics.stokes_execution import _hex
-    for step in steps:
-        if step['dt']!=config['dt'] or len(step['mechanics'])!=2:
-            raise ValueError('changed step schedule or missing current mechanical stage')
-        for stage in step['mechanics']:
-            if ip is not None:
-                check_inner(stage['adaptive_inner'],stage['adaptive_inner_history'],
-                            stage['nonlinear_iterations'],stage['linear_iterations'],
-                            np_policy,ip)
-                if stage['adaptive_inner']['active']!=inner_active:raise ValueError('adaptive activation differs from law')
-            elif 'adaptive_inner' in stage or 'adaptive_inner_history' in stage:
-                raise ValueError('undeclared adaptive inner accuracy')
-            if pp is not None:check_reuse(stage['preconditioner_reuse'],stage['nonlinear_iterations'],pp)
-            elif 'preconditioner_reuse' in stage:raise ValueError('undeclared preconditioner reuse')
-            if ap is not None:check_summary(stage['nonlinear_acceleration'],stage['nonlinear_iterations'],ap)
-            elif 'nonlinear_acceleration' in stage:raise ValueError('undeclared Anderson stage')
-        first,second=step['mechanics']
-        if nonlinear_start in ('rk-stage0','previous-stage1'):
-            if nonlinear_start=='previous-stage1':
-                cs=step['cross_step_start']
-                if set(cs)!={'input_state_id','input_guess_id','input_stage1_result_id',
-                             'mechanical_plan_id','output_guess_id'}:
-                    raise ValueError('incomplete cross-step starting ledger')
-                for key in ('input_state_id','mechanical_plan_id','output_guess_id'):_hex(cs[key],key)
-                input_id=records[0]['state_id'] if previous_step is None else previous_step['state_id']
-                prev_id=None if previous_step is None else previous_step['cross_step_start']['output_guess_id']
-                flow_id=None if previous_step is None else previous_step['mechanics'][1]['result_id']
-                if (cs['input_state_id']!=input_id or cs['input_guess_id']!=prev_id or
-                        cs['input_stage1_result_id']!=flow_id or
-                        (first.get('initial_guess_id'),first.get('initial_guess_result_id'))!=(prev_id,flow_id)):
-                    raise ValueError('cross-step guess is not linked to the previous accepted second stage')
-                if previous_step is not None and cs['mechanical_plan_id']!=previous_step['cross_step_start']['mechanical_plan_id']:
-                    raise ValueError('cross-step mechanical source/policy changed')
-            elif first.get('initial_guess_id') is not None or first.get('initial_guess_result_id') is not None:
-                raise ValueError('first stage may not retain a cross-step guess')
-            seed=second.get('initial_guess_id')
-            if (type(seed) is not str or len(seed)!=64 or any(c not in '0123456789abcdef' for c in seed)
-                    or second.get('initial_guess_result_id')!=first['result_id']):
-                raise ValueError('second-stage initial guess is not bound to this first stage')
-        elif any('initial_guess_id' in v or 'initial_guess_result_id' in v for v in step['mechanics']):
-            raise ValueError('run ledger uses an undeclared nonlinear starting policy')
-        if nonlinear_start!='previous-stage1' and 'cross_step_start' in step:
-            raise ValueError('undeclared cross-step provenance')
-        previous_step=step
-    accepted={0:(records[0]['state_id'],records[0]['time'])}
-    for step in steps:
-        expected_input=accepted[step['step']-1][1]
-        if step['input_time']!=expected_input or not math.isfinite(step['dt']):
-            raise ValueError('accepted-step input clock changed')
-        accepted[step['step']]=(step['state_id'],expected_input+step['dt'])
-    for sample in samples:
-        if accepted.get(sample['step'])!=(sample['state_id'],sample['time']):
-            raise ValueError('diagnostic sample/accepted state identity or clock mismatch')
-    if samples and any(b['step']<=a['step'] or b['time']<=a['time'] for a,b in zip(samples,samples[1:])):
-        raise ValueError('non-monotone diagnostic sampling')
     states=[]
     # Only retain the recent steady/periodic comparison interval, never the full spin-up.
     keep_since=records[-1]['time']-.05
@@ -286,33 +207,16 @@ def _read_run(path, *, budget=None, identities=None):
         if ext['resolved']:keep_since=min(keep_since,ext['peak_times'][0])
     keep_indices=[i for i,r in enumerate(records) if r['time']>=keep_since]
     if keep_indices and keep_indices[0]>0:keep_indices.insert(0,keep_indices[0]-1)
-    keep_indices=set(keep_indices)
     maximum_retained_bytes=1024<<20
     if len(keep_indices)*config['cells']**2*8>maximum_retained_bytes:
         raise ValueError('saved-field analysis exceeds explicit 1 GiB retained-array envelope')
     budget=WorkBudget(512<<20) if budget is None else budget
     with ArrayStore(path/'states.sqlite',StoreLimits(chunk_bytes=65536,max_store_bytes=2<<30,max_array_bytes=32<<20),budget=budget) as store:
-        case=atlas.TosiCase(**config['case']);pid=case.problem(config['cells']).problem_id
-        for index,receipt in enumerate(records):
-            state=atlas.load_thermochemical_state(store,receipt['state_id'],budget=budget)
-            if (state.state_id!=receipt['state_id'] or state.step_index!=receipt['step'] or
-                    state.time_s!=receipt['time'] or state.problem.problem_id!=pid):
-                raise ValueError('stored checkpoint/receipt/physical case mismatch')
-            if np.any(state.array('composition')):raise ValueError('published passive constituent is not zero')
-            if state.step_index:
-                record=state.descriptor()['step_record']['nonlinear_mechanics']
-                if record.get('nonlinear_start','zero-rate')!=nonlinear_start:
-                    raise ValueError('saved state uses a different nonlinear starting policy')
-                if record.get('adaptive_inner_policy')!=config.get('adaptive_inner_policy'):raise ValueError('saved adaptive policy differs')
-                if record.get('anderson_policy')!=config.get('anderson_policy'):raise ValueError('saved Anderson policy differs')
-                if record.get('preconditioner_reuse_policy')!=config.get('preconditioner_reuse_policy'):raise ValueError('saved reuse policy differs')
-                if record['stages']!=steps[state.step_index-1]['mechanics']:
-                    raise ValueError('saved stage provenance differs from the run ledger')
-                if nonlinear_start=='previous-stage1':
-                    if (record['cross_step_start']!=steps[state.step_index-1]['cross_step_start'] or
-                            state.next_initial_guess.guess_id!=record['cross_step_start']['output_guess_id']):
-                        raise ValueError('saved starting fields differ from accepted ledger')
-            if index in keep_indices:states.append((state.time_s,state.array('temperature_k').copy()-1))
+        for index in keep_indices:
+            state=atlas.load_thermochemical_state(store,records[index]['state_id'],budget=budget)
+            if state is None:
+                raise ValueError('missing saved state')
+            states.append((state.time_s,state.array('temperature_k').copy()-1))
     _,latest_head=read_receipts(path,config_id)
     if latest_head!=head or (path/'RUNNING.lock').exists():
         raise ValueError('trajectory changed during read-only audit')
@@ -390,11 +294,12 @@ def cross_run_phase_field_gate(reports,cycles,axis,*,samples_per_period,toleranc
 def analyse_run(path,*,phase_fields=None,inputs=None):
     if phase_fields is not None:phase_fields.clear()
     spec,tables,identities=read_scientific_inputs() if inputs is None else inputs
-    config,records,samples,steps,states,head,config_id=_read_run(path,identities=identities)
+    config,records,samples,steps,states,head,config_id=_read_run(path)
+    run_source=input_identities(config['identities'])
     case=config['case']['name'];policy=spec['predeclared_acceptance']
     last=records[-1]
     report=dict(schema='atlas.convection-analysis-r4-4.v1',case=config['case'],configuration=config,config_id=config_id,
-        receipt_head=head,source=identities,
+        receipt_head=head,source=run_source,analysis_source=identities,
         accepted_step_count=last['step'],accepted_time=last['time'],saved_checkpoints=len(records),
         diagnostic_samples=len(samples),maximum_time_gap_between_saved_fields=max(np.diff([x[0] for x in states]),default=0.),
         full_benchmark_accepted=False,R4_status='IN_PROGRESS')

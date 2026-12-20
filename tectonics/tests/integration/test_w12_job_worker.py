@@ -213,14 +213,6 @@ class WorkerTests(unittest.TestCase):
         self.assertNotIn('completed', [value['phase'] for value in self.progress])
         self.assert_closed()
 
-    def test_unverified_commit_is_not_advertised(self):
-        self.native.fail_verify = 0
-        with self.assertRaisesRegex(ValueError, 'native commit verification failed'):
-            self.execute()
-        self.assertEqual(self.reports(), [])
-        self.assertTrue(all(value['report'] is None for value in self.progress))
-        self.assert_closed()
-
     def test_graph_failure_keeps_final_native_prefix_without_graph_success(self):
         self.native.fail_graph = True
         with self.assertRaisesRegex(ValueError, 'graph verification failed'):

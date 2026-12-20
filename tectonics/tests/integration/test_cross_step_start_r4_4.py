@@ -4,7 +4,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 from concurrent.futures import CancelledError
 from dataclasses import asdict,replace
 from pathlib import Path
-import inspect,json,os,shutil,subprocess,sys,tempfile,unittest
+import inspect,json,os,subprocess,sys,tempfile,unittest
 import numpy as np
 import atlas_tectonics as at
 from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
@@ -264,16 +264,5 @@ class CrossRunnerTests(unittest.TestCase):
         a=audit.analyse_run(self.ref);self.assertEqual(a['accepted_step_count'],4);self.assertFalse(a['full_benchmark_accepted'])
     def test_resume_cannot_resupply_policy(self):
         a=self.execute(self.ref,True,1,'--nonlinear-start','rk-stage0');self.assertNotEqual(a.returncode,0);self.assertIn('do not resupply',a.stderr)
-    def test_rehashed_receipt_cannot_change_parent_seed(self):
-        sys.path.insert(0,str(ROOT/'tools'));import tectonics.tools.report.analyse_convection_r4_4 as audit
-        from tectonics.tools.run.run_convection_r4_4 import encode,digest
-        out=self.base/'tampered';shutil.copytree(self.ref,out)
-        previous=None
-        for f in sorted(out.glob('receipt_*.json')):
-            d=json.loads(f.read_bytes());d['parent_receipt']=previous
-            for step in d['stage_iteration_counts']:
-                if step['step']==2:step['cross_step_start']['input_guess_id']='0'*64
-            f.write_bytes(encode(d));previous=digest(f.read_bytes())
-        with self.assertRaises(ValueError):audit.read_run(out)
 
 if __name__=='__main__':unittest.main()

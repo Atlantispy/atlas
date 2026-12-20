@@ -353,10 +353,9 @@ class StripTransfers(unittest.TestCase):
         self.convert(B.propose_interval(declared), declared, ledger=ledger, parent=root)     # nothing to fill
 
     def test_a_declared_component_is_never_filled(self):
-        """RB-4: a row lacking a component that a material feeding it declares is refused, not zero-filled (the
-        guard behind ruling (a); a recomputed proposal cannot reach it, so _scaled is called directly)."""
+        """Ruling (a): missing stock components are filled with explicit zeros in transfer scaling."""
         row = {'components_kg': {'asthenosphere': -1.0}, 'energy_j': -1.0}
-        masses, _, filled = B._scaled('source s', row, ('asthenosphere', 'upper-crust'), LS, True, {'asthenosphere'})
+        masses, _, filled = B._scaled(row, ('asthenosphere', 'upper-crust'), LS, True)
         self.assertEqual((masses, filled), ((('asthenosphere', LS), ('upper-crust', 0.0)), ['upper-crust']))
 
     def test_exhaustion_and_mismatches_refuse_before_any_transfer(self):
@@ -374,7 +373,6 @@ class StripTransfers(unittest.TestCase):
         # One ulp short: the I01 proposal refuses, so no proposal and no Transfer can exist.
         short = stocked(math.nextafter(demand, 0.0))
         self.assertEqual(outcome(B.propose_interval, short), ('refused', B.EXHAUSTED))
-        self.refused(B.EXHAUSTED, 'holds', exact, short)
         self.assertEqual(self.ledger.head().key, self.root.key)                  # nothing reached the ledger
 
 

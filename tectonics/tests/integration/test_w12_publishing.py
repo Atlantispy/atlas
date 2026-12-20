@@ -63,7 +63,7 @@ class W12PublishingTests(unittest.TestCase):
                 self.assertEqual(store.metadata(product['product_id']),product)
             # A newly opened store exercises durable decode rather than its live LRU.
             with ArrayStore(path,limits=LIMITS,compression=Compression(),budget=budget) as store:
-                actual = read_product(store,product,budget=budget,expected_context=context)
+                actual = read_product(store,product,budget=budget)
                 self.assertEqual(set(actual),set(expected['fields']))
                 self.assertEqual(product['route'],route)
                 self.assertEqual(product['source_output_id'],expected['source_output_id'])

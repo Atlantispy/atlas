@@ -84,15 +84,18 @@ containing only `atlas_tectonics` does not include that graph CLI.
 **Continuing a save made by another version (0.1.0.dev428).** A W12 save made by
 an earlier or later Atlas is read, viewed and continued by the installed build:
 `read_tectonics.py`, `view_tectonics.py`, `run_tectonics.py --resume`, the managed
-worker and `tectonics_job.py resume`. Saved fields, completed-output markers and
-native dependencies are still verified in full; `case.json` and a managed job's
-`request.json` are never rewritten, and earlier outputs and reports stay
+worker and `tectonics_job.py resume`. Completed-output commit metadata, saved fields and
+W03 native state are read from the store (with `ArrayStore` payload checksums); `case.json`
+and a managed job's `request.json` are never rewritten, and earlier outputs and reports stay
 byte-identical. The first unfinished output is computed by the installed build. This
 needs a compatible plan: completed outputs are found by plan and output index, so a
 changed policy or schedule gives another plan, and the earlier outputs are then not
 found. A source change while a managed job is running still fails with `SOURCE_MISMATCH`.
-Saved build labels (`execution_id`, source digests) are format-checked labels,
-not cryptographic build authentication. These records name builds:
+Saved build labels (`execution_id`, source digests) name historical builds without
+cryptographic authentication (`run_tectonics.py`, `w12_job_worker.py` and `tectonics_job.py`
+format-check case/source maps when resuming, whereas `read_tectonics.py` and
+`view_tectonics.py` establish only equality with the reading build's current sources and
+runtime). These records name builds:
 
 | Record | Names |
 |---|---|
@@ -392,11 +395,12 @@ refuses a changed source when switching an already displayed selection.
 Responses use `atlas.tectonics-view.v1`, `status: "ok"`, `catalogue`, `provenance`
 and, for a section, `view`. Errors are fixed path-free `error: {code, message}`
 with exit 2. The catalogue contains the actual plan/context/epoch, three declared
-times and committed/missing availability. It walks native completion keys, not
-thousands of repeated run reports. It checks metadata identities, native markers
-and parent links without decompressing every historical field. **A catalogue
-entry is not a full array/dependency validation.** Selecting a time performs that
-existing full native verification before any calculated geometry is returned.
+times and committed/missing availability. It reads native completion marker metadata and
+product records without decompressing every historical field. **A catalogue
+entry does not load arrays or W03 native state.** Selecting a time loads the
+selected payload arrays, W03 native state and observed commit marker (reusing
+the marker observed in the catalogue so the snapshot manifest is not read
+twice; store checksums guard payloads) before any calculated geometry is returned.
 Missing future outputs stay unavailable; internal checkpoint gaps refuse.
 
 The section uses the **ordered compaction parcels**, not alphabetically sorted
@@ -416,13 +420,12 @@ start-inclusive/stop-exclusive indices. It performs no smoothing, interpolation,
 resampling or level-of-detail calculation for this bounded 5..64-cell case.
 
 Loading takes one temporary consistent read-only store snapshot per request.
-Only one chosen output is restored, with all its fields/dependencies verified;
-only the selected colour field and cell interval are sent to the UI. This is
-bounded output selection, not a claim of chunk-only verification or a zero-copy
-store. No persistent scientific cache or copied history is added. Immutable view
-IDs include product identity, selection and adapter-source hashes; the catalogue
-ID changes with its native completed-output inventory. Timing is excluded from
-those identities.
+Only one chosen output and its W03 native state are loaded; only the selected
+colour field and cell interval are sent to the UI. This is bounded output
+selection, not a claim of chunk-only verification or a zero-copy store. No
+persistent scientific cache or copied history is added. Immutable view IDs hash
+product identity, field and cell selection; the catalogue ID changes with its
+native completed-output inventory. Timing is excluded from those identities.
 
 The UI owner renders actual cell/parcel rectangles, labels depth direction and
 aspect scaling, preserves unknown gaps, and selects saved dates without inventing
@@ -453,8 +456,10 @@ Backend evidence does not substitute for the UI owner's browser-rendering check.
 The APIs live in `atlas_tectonics.assembly` and
 `atlas_tectonics.workflow_ports`. `describe_workflow_output(output)` is a
 read-only typed description. `publish_workflow_output(...)` saves a consumer
-product into an existing `ArrayStore`; `read_product(...)` authenticates its
-current-source identity, metadata and every stored field before returning arrays.
+product into an existing `ArrayStore`; `read_product(...)` loads the stored
+arrays by `product_id` under the active work budget (relying on `ArrayStore` payload
+checksums; `PreparedColumnAssembly.verify_product` checks that the assembly is open
+and used by its owning thread before and after native loads).
 
 Supply the six explicit Atlas context strings: `world_id`, `snapshot_id`,
 `calendar_id`, `spatial_frame_id`, `vertical_reference`, `scenario_id`, plus an

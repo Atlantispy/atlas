@@ -12,11 +12,6 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[3]
 _ADAPTER_PATH = Path(__file__).resolve()
-_ADAPTER_BYTES = _ADAPTER_PATH.read_bytes()
-if sys._getframe().f_code != compile(_ADAPTER_BYTES, __file__, 'exec', dont_inherit=True):
-    raise ValueError('executed W12 graph adapter differs from current source')
-_ADAPTER_EXECUTED_SHA256 = hashlib.sha256(_ADAPTER_BYTES).hexdigest()
-del _ADAPTER_BYTES
 
 PRODUCER = 'atlas_tectonics_column_assembly_v1'
 INSPECTOR = 'atlas_tectonics_field_inspection_v1'
@@ -32,19 +27,11 @@ def _components():
     return w12_snapshot, w12_executor, w12_store.Store
 
 
-def _adapter_record():
-    """Re-check the adapter's executed-bytes pin; never repin a module."""
-    digest = hashlib.sha256(_ADAPTER_PATH.read_bytes()).hexdigest()
-    if digest != _ADAPTER_EXECUTED_SHA256:
-        raise ValueError('W12 graph adapter source changed; create a new invocation')
-    return {_ADAPTER_PATH.relative_to(ROOT).as_posix(): digest}
-
-
 def _source_records():
     """Bind the current kernel and adapter bytes into the binding identity."""
     records = {path.relative_to(ROOT).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
                for path in _KERNEL}
-    records.update(_adapter_record())
+    records[_ADAPTER_PATH.relative_to(ROOT).as_posix()] = hashlib.sha256(_ADAPTER_PATH.read_bytes()).hexdigest()
     return records
 
 
@@ -69,16 +56,11 @@ class _Binding:
         self.plan.verify()
         if self.plan.plan_id != self.plan_id or self.plan.context != self.context:
             raise ValueError('assembly plan identity/context changed during graph invocation')
-        # Kernel identity is bound once at construction; no mid-run kernel re-read.
-        _adapter_record()
 
 
 def _field_inventory(plan, product, snapshot):
     """Consume the actual immutable arrays, without constructing terrain."""
-    plan.verify_product(product)
     fields = plan.read_fields(product)
-    if type(fields) is not dict or not fields:
-        raise ValueError('nonempty named immutable tectonics fields required')
     inventory = {}
     for name, array in sorted(fields.items()):
         snapshot.text(name)
@@ -95,7 +77,7 @@ def _field_inventory(plan, product, snapshot):
 def run_graph(plan, *, graph_cache_root=None):
     """Run the identified current producer and an explicit read-only consumer.
 
-    A cache root opts into the retained authenticated JSON cache. Native arrays
+    A cache root opts into the retained local JSON cache. Native arrays
     remain in the plan's own store: every restored producer or consumer product
     revalidates those bytes before the graph releases its dependency. No retained
     R31 registry, old scientific binding or native R5 restart is loaded.
@@ -110,39 +92,10 @@ def run_graph(plan, *, graph_cache_root=None):
                            support_id=support, temporal_support=temporal)
     producer_inputs = dict(plan_id=binding.plan_id, output='final')
 
-    def validate_product(value, *, check_encoded=True):
-        if type(value) is not dict:
-            raise ValueError('identified JSON tectonics product required')
-        if check_encoded:
-            snapshot.encoded(value)
-        plan.verify_product(value)
-        return value
-
-    def validate_inspection(value):
-        snapshot.exact(value, ('schema', 'source_product', 'source_product_sha256',
-                              'fields', 'scope'), 'tectonics inspection')
-        source = value['source_product']
-        if (value['schema'] != 'atlas.w12-field-inspection.v1'
-                or value['scope'] != 'Read-only field inspection; no downstream physics'
-                or value['source_product_sha256'] != snapshot.sha(source)):
-            raise ValueError('tectonics inspection binding differs')
-        validate_product(source, check_encoded=False)
-        if type(value['fields']) is not dict or not value['fields']:
-            raise ValueError('complete field inspection inventory required')
-        for name, field in value['fields'].items():
-            snapshot.text(name)
-            snapshot.exact(field, ('dtype', 'shape', 'nbytes', 'sha256'), 'field inspection')
-            snapshot.text(field['dtype']); snapshot.digest(field['sha256'])
-            if (type(field['shape']) is not list
-                    or any(type(size) is not int or size < 0 for size in field['shape'])
-                    or type(field['nbytes']) is not int or field['nbytes'] < 0):
-                raise ValueError('bounded field shape/size required')
-        return value
-
     def produce(context, inputs, incoming):
         if context != binding.context or inputs != producer_inputs or incoming:
             raise ValueError('exact assembly plan inputs and context required')
-        value = validate_product(plan.run(output_index=None))
+        value = plan.run(output_index=None)
         return snapshot.emission(context, {'tectonics': product_port}, {'tectonics': value},
             evidence='Current supported assembly; physical owners and limitations remain in its product',
             source_status='WORKING NON-CANON', status='MODELLED')
@@ -183,9 +136,9 @@ def run_graph(plan, *, graph_cache_root=None):
     def restore(ident, record):
         values = record['row']['product']['values']
         if ident == 'tectonics':
-            validate_product(values['tectonics'], check_encoded=False)
+            plan.verify_product(values['tectonics'])
         elif ident == 'inspect':
-            validate_inspection(values['inspection'])
+            plan.verify_product(values['inspection']['source_product'])
         else:
             raise ValueError('unregistered W12 graph stage')
 

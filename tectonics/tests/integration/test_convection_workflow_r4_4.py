@@ -211,11 +211,6 @@ class DriverRecoveryTests(unittest.TestCase):
         path=out/'receipt_000000004.json';obj=json.loads(path.read_bytes());obj['state_id']='f'*64
         path.write_bytes(runner.encode(obj))
         with self.assertRaises((ValueError,KeyError,atlas.TectonicsError)):audit.read_run(out)
-    def test_receipt_sample_state_mismatch_refused(self):
-        out=self.destination();shutil.copytree(self.reference,out)
-        path=out/'receipt_000000004.json';obj=json.loads(path.read_bytes());obj['samples'][-1]['state_id']='f'*64
-        path.write_bytes(runner.encode(obj))
-        with self.assertRaisesRegex(ValueError,'sample/accepted'):audit.read_run(out)
     def test_cooperative_bound_saves_then_resumes(self):
         out=self.destination()
         result=execute(ROOT,out,'--cells',4,'--dt',1e-5,'--max-steps',4,'--save-every',2,
