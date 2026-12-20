@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev494 - 2026-12-20
+
+- `atlas_tectonics.thermal.magmatic_transfer`: enforce thermodynamic conventions and phase rules on declared magma sources at preparation and in each published remainder, enforce execution-context and plan lifecycle checks against closed or re-entrant use (after cancellation checks), require unique node and component identifiers and supported magmatic node kinds, and refuse failed variable-mass integrations, self-transfers, empty pass-throughs, isolated empty heating, matrix and vector shape mismatches, unresolved clocks, mismatched declared end times and negative extensive transfer stocks.
+- `atlas_tectonics.mechanics.finite_flexure`: validate uniform-plate boundary mode pairs and packed load shapes, refuse exterior loads and omitted-load bounds on plates with physical ends, refuse out-of-range continuous far-field responses, and remove a discarded boundary calculation.
+- `atlas-shared` remains at `0.1.48`. The version bump to `0.1.0.dev494` changes W12 execution identity under the `0.1.0.dev428` continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev493 - 2026-12-20
 
 - Basal coupling now raises `BasalRefused` (`REFUSED_INVALID_INPUT`) for undeclared or non-string material identifiers in incoming states and cohorts.

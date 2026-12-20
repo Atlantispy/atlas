@@ -27,6 +27,11 @@ class FlexureBoundary1D:
     right: str
     source_id: str
 
+    def __post_init__(self):
+        if ((self.left, self.right) != ('continuous', 'continuous') and
+                not (self.left in ('free', 'clamped') and self.right in ('free', 'clamped'))):
+            raise TectonicsError('declare a continuous plate or two physical free/clamped ends')
+
     @property
     def continuous(self):
         return self.left == 'continuous'
@@ -148,6 +153,8 @@ physical plates are explicitly unsupported, not silently approximated.
         return len(self._fft_payload)+len(self._basis_payload)+len(self._inverse_payload)
 
     def work_bytes(self, shape):
+        if shape != (self.grid.cells+2,):
+            raise TectonicsError('packed regional load needs N cell pressures and two far-field pressures')
         return 4096*self.grid.cells+32768
 
     def solve(self, packed_load_pa, *, budget=None):
@@ -159,7 +166,11 @@ exterior plate. Continuous support includes both infinite half-lines analyticall
         shape = input_shape(packed_load_pa, 'regional load')
         with select_budget(budget).reserve(self.work_bytes(shape)):
             load = read_array(packed_load_pa, 'regional load', ndim=1)
+            if load.shape != shape:
+                raise TectonicsError('regional load changed shape during capture')
             n = self.grid.cells
+            if not self.boundary.continuous and np.any(load[-2:] != 0):
+                raise TectonicsError('physical plate ends cannot include exterior loads')
             sparse_load = np.zeros(2*n+1)
             sparse_load[1::2] = load[:-2]
             spectrum = np.fft.rfft(sparse_load, n=self._nfft)
@@ -172,14 +183,15 @@ exterior plate. Continuous support includes both infinite half-lines analyticall
                 # Form q/K before halving; 2*K can overflow for valid finite K.
                 with np.errstate(over='ignore', under='ignore'):
                     amplitudes = (load[-2:]/k)*.5
+                if (not np.isfinite(amplitudes).all() or
+                        np.any((load[-2:] != 0) & (amplitudes == 0))):
+                    raise TectonicsError('far-field response outside numerical range')
                 response += basis[:, :, 0]*amplitudes[0] + basis[:, :, 2]*amplitudes[1]
             else:
                 rhs = -np.concatenate([response[i, list(self._orders(side))]
                     for i, side in ((0, self.boundary.left), (-1, self.boundary.right))])
                 coefficients = np.frombuffer(self._inverse_payload).reshape(4, 4)@rhs
                 response += np.frombuffer(self._basis_payload).reshape(2*n+1, 4, 4)@coefficients
-                np.concatenate([response[i, list(self._orders(side))]
-                    for i, side in ((0, self.boundary.left), (-1, self.boundary.right))])
             for d in range(1, 4):
                 # Division in stages avoids forming alpha**3 outside float range.
                 for _ in range(d):
@@ -194,6 +206,8 @@ valid everywhere beyond the represented load interval. Distances are from that
 interval to the nearest requested output. This is conditional on supplied bounds,
 not a claim that unknown geology has been measured.
 """
+        if not self.boundary.continuous:
+            raise TectonicsError('omitted exterior-load bound applies only to continuous plates')
         bounds = [scalar(v, 'omitted pressure bound', nonnegative=True) for v in (left_bound_pa, right_bound_pa)]
         distances = [scalar(v, 'exterior distance', nonnegative=True) for v in (left_distance_m, right_distance_m)]
         terms = []
