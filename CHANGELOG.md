@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev488 - 2026-12-20
+
+### Documentation
+
+- Explain where compatible saved jobs resume after an Atlas update and how to preview a diagnostic restart.
+- Show how to identify which build computed each output when a project spans several builds.
+
 ## 0.1.0.dev487 - 2026-12-20
 
 - Remove nine redundant `__setattr__` methods in integration and private modules that forwarded assignments to `object.__setattr__`. The immutable owned bytes guard in `mesh_tables.py` and all other raising overrides remain in place. Update two source links in `docs/SHARED_ENGINEERING.md`.

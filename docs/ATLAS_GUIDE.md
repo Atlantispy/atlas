@@ -153,6 +153,14 @@ A checkpoint is a place from which some work can be recovered. A summary is a re
 
 When you submit a world or tectonics job again, `preparing` can mean the original submission is still under way. If the job was recorded but its submitter stopped before a worker started, the tools can report `interrupted`. That job can resume. The status alone tells you nothing about whether a physical calculation succeeded.
 
+### Can I continue after updating Atlas?
+
+Yes, for compatible saves. Suppose you made a world on Monday, updated Atlas on Tuesday and then asked it to calculate how the plates move. Atlas can use Monday’s map and structure directly. Tuesday’s calculation records which structure it used. Saving the world again keeps the earlier work intact.
+
+The same distinction matters when a long job stops. If three outputs were saved and the fourth was interrupted, a new-world job or an assembled tectonics job can pick up at the fourth output. A column project continues from the last step it committed. Keep the original save and the [record of which build did each part](SYSTEMS_REFERENCE.md#continuing-across-builds). A fresh run made entirely with Tuesday’s software could give a different answer.
+
+For a [diagnostic interval chain](DIAGNOSTIC_RESTART.md#stage-an-unfinished-diagnostic), point your own Atlas installation at the saved journal. By default it reads the save as data and uses your local software. You can preview where work would resume without launching it. Atlas marks this kind of import as diagnostic only.
+
 ## What a pass means
 
 A run can successfully produce and reopen a result while the scientific model still needs testing. A heat balance can close even if the wrong amount crossed two faces and the errors cancelled. Read the [result guide](INTERVAL_RESULTS.md) before using a total as evidence of accuracy.

@@ -145,6 +145,21 @@ Count carried STARTs in end-carry statistics alongside ordinary query frames. A 
 
 A producer creates a candidate. An independent reader assesses the required records. Finalisation and adoption make the selected state available for continuation. The extent of the read depends on the requested proof. An ordinary records-only result cannot be represented as a [full fresh proof](../tectonics/docs/how-it-works/06-physical-integration.md#request-a-full-fresh-reader-proof). A failed later attempt does not erase an earlier adopted interval.
 
+### Continuing across builds
+
+To identify who computed a value, start with the output that contains it. The creator of the project, the runtime that advanced it and the program that wrote the report can all differ.
+
+| Workflow | Where computation resumes | How to interpret the records |
+| --- | --- | --- |
+| New World | First uncommitted output. New motion can use an existing structure. | The request retains its original sources. Look for `continued_sources` on later outputs. A new motion records its own execution identity and the existing `structure_id`. Saving again preserves both records. |
+| [I02 columns](../tectonics/docs/I02_WORKFLOW.md) | Committed ledger head | Read the project’s `continuations` by `from_step`. Each entry identifies the source and runtime that began committing at that step. Loading a project alone creates no new step. |
+| [W12 assembly](../tectonics/docs/W12_ASSEMBLY.md) | First unfinished output, subject to completed markers and native dependencies | Compare the case’s `example_sources` with the report writer’s sources and inspect the product’s `execution_id`. The native state can inherit an older identity. |
+| [Diagnostic chain](DIAGNOSTIC_RESTART.md#stage-an-unfinished-diagnostic) | First unfinished step on a journal-only import | Use `--no-launch` to see `predicted_first_step`. Compare with `actual_rerun_from` after launch. A `data-only-import` uses local Atlas and Python and leaves delivery and layout checks unassessed. |
+
+For example, a W12 package upgrade can change `provenance.runtime_match` while `provenance.source_match` stays true. The report then has no reason to add `continued_sources`. Managed job status summarises the last computing build and cannot reconstruct the history of every product. Use the individual products for that comparison.
+
+Reserve `--trust-owner-runtime` for the owner’s unchanged diagnostic save in its original location with the original package and interpreter. For direct calls to `atlas_runtime.py`, spell out `--profile`, `--profile-sha256` and, where supported, `--save-root`. The `prepared` command refuses `--save-root`.
+
 ## What the evidence measures
 
 | Question | Quantity to inspect | Remaining uncertainty |
