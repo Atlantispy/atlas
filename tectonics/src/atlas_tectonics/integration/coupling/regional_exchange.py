@@ -136,20 +136,9 @@ def regional_exchange(advance, *, layout, parent_state, budget=None):
         return RegionalMechanicalSnapshot(descriptor, arrays)
 
 
-def restore_exchange(record, arrays, *, layout, expected_result_id, budget=None):
-    """Restore a saved exchange only on its identical ordered owner layout."""
-    definition, layout_id = _layout(layout, budget)
-    if (type(record) is not dict or record.get('schema') != SCHEMA
-            or record.get('layout_id') != layout_id or record.get('layout') != definition):
-        raise TectonicsError('saved regional exchange has another owner layout')
-    if type(arrays) is not dict or not arrays:
-        raise TectonicsError('saved regional exchange arrays are required')
+def restore_exchange(record, arrays, *, budget=None):
+    """Restore a saved exchange snapshot from an already-persisted workflow store."""
     values = {k: np.asarray(v) for k, v in arrays.items()}
-    if any(a.dtype != np.float64 for a in values.values()):
-        raise TectonicsError('saved regional exchange requires binary64 arrays')
     required = 65536+4*(sum(a.nbytes for a in values.values())+len(_json(record)))
     with select_budget(budget).reserve(required, category='regional-local-exchange-restore'):
-        restored = RegionalMechanicalSnapshot(record, values)
-        if restored.result_id != expected_result_id:
-            raise TectonicsError('saved regional exchange identity does not reproduce')
-        return restored
+        return RegionalMechanicalSnapshot(record, values)

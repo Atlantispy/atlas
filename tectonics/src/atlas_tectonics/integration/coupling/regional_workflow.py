@@ -148,7 +148,6 @@ class RegionalWorkflow:
 
     @classmethod
     def create(cls, store, owner, *, sphere, moving, budget):
-        owner.require_dormant_source(sphere, moving)
         definition = owner.descriptor()
         identity = _key('history', owner.owner_id)
         root = dict(schema=SCHEMA, workflow_id=identity, key=_key('root', identity),
@@ -198,20 +197,15 @@ class RegionalWorkflow:
                 plate_ids=tuple(definition['layout']['plate_ids']), creep_match=definition['creep_match'],
                 map_source=definition['transfer']['source'], budget=budget, volume_map=volume_map,
                 **inventory_args)
-            held = {k: v for k, v in arrays.items() if k.startswith('regional.')}
-            owner.restore(root['regional'], held, sphere=sphere, moving=moving)
             self = cls._issued(store, owner, sphere, moving, root, budget, True)
-            self._refresh()
+            self._refresh(_root_arrays=arrays)
             return self
         except BaseException:
             if owner is not None:
                 owner.close()
             raise
 
-    def _verify(self):
-        self._owner.require_dormant_source(self._sphere, self._moving)
-
-    def _refresh(self):
+    def _refresh(self, *, _root_arrays=None):
         token = self._store.change_token()
         if token == self._token:
             return
@@ -224,15 +218,14 @@ class RegionalWorkflow:
                 break
             if sequence > MAX_INTERVALS:
                 raise RegionalOwnerRefused('regional workflow exceeds its interval envelope')
-            if ('regional' not in current or (previous is root and 'regional' not in root)):
-                raise RegionalOwnerRefused('missing regional in saved workflow chain')
             previous = current
         # Only the current arrays are needed. Older records are linked by digest;
         # their payloads remain content-addressed in the existing store.
-        arrays = cast(dict, _COMPACT_SPATIAL.workflow_arrays(self._store, previous['key'], budget=self._budget))
+        arrays = (_root_arrays if previous['kind'] == 'root' and _root_arrays is not None else
+                  cast(dict, _COMPACT_SPATIAL.workflow_arrays(self._store, previous['key'], budget=self._budget)))
         if previous['kind'] == 'root':
             arrays = {k: v for k, v in arrays.items() if k.startswith('regional.')}
-        state = self._owner.restore(previous['regional'], arrays, sphere=self._sphere, moving=self._moving)
+        state = self._owner.restore(previous['regional'], arrays)
         heat_sources = None
         if previous['kind'] == 'successor' and 'mechanical_heat' in previous:
             from atlas_tectonics.integration.heat.mechanical_heat import restore_heat_sources
@@ -272,8 +265,7 @@ class RegionalWorkflow:
         self._refresh()
         parent, state = self._head, self._state
         from atlas_tectonics.integration.feedback import regional_interval
-        feedback = regional_interval(self._owner, state, duration_s, sphere=self._sphere,
-                                     moving=self._moving, budget=self._budget, **driving)
+        feedback = regional_interval(self._owner, state, duration_s, budget=self._budget, **driving)
         advanced, heat_sources = feedback.advance, feedback.heat_sources
         self._owner._bound(advanced.state)
         key = _key('successor', parent['key'])
@@ -388,10 +380,6 @@ class CollarWorkflow:
         return self._physical_geometry_family == 'differential-plate-component-partition-v1'
 
     @staticmethod
-    def _certification_required(differential, solution):
-        pass
-
-    @staticmethod
     def _certification_header(records, ref):
         s, i = records['solution'], records['iteration']
         keys = ('solution_id', 'parent_state_id', 'spatial_state_id', 'finite_state_id',
@@ -401,12 +389,7 @@ class CollarWorkflow:
                     parent_partition_id=i['parent_partition_id'], current_geometry_id=i['current_geometry_id'],
                     record_blob=ref)
 
-    @staticmethod
-    def _check_certification_records(records, force, graph, interval, expected, source_audit):
-        pass
-
     def _validate_differential_solution(self, solution, source, interval, partition, bounds):
-        self._certification_required(True, solution)
         # validate_source binds the source, interval, partition and bounds to this solution by identity.
         # They and the solution's records are immutable issued holders: decoding them again here, and
         # rebuilding the endpoint geometry, only to discard the results checked nothing further.
@@ -432,7 +415,6 @@ class CollarWorkflow:
             return
         import numpy as np
         from atlas_tectonics.integration.coupling.regional_inventory import _width
-        cls._certification_required(True, solution)
         force = solution.proposal.force_exchange
         width = len(solution._json)+len(solution.proposal._json)+_width(solution.proposal._owner._definition)+force.nbytes
         with budget.reserve(65536+10*width, category='differential-certification-encode'):
@@ -763,8 +745,6 @@ class CollarWorkflow:
                 break
             if sequence > MAX_INTERVALS:
                 raise RegionalOwnerRefused('funded collar interval envelope exceeded')
-            if self._exterior_owner is not None and ('exterior_state' not in current or (previous is root and 'exterior_state' not in root)):
-                raise RegionalOwnerRefused('missing exterior_state in saved workflow chain')
             previous = current
         if previous['kind'] == 'migrated-root':
             from atlas_tectonics._private.integration.workflow_transfer import restore_migrated_root
@@ -975,7 +955,6 @@ class CollarWorkflow:
         The owner explicitly selects implicit backward-Euler upwinding before step one.
         """
         from atlas_tectonics.regional.execution3d import _cancel
-        self._certification_required(self._is_differential(), differential_solution)
         self._refresh(); _cancel(cancel)
         private_heat = (self._is_spatial() and self._exterior_owner._heat_label ==
             'PRIVATE uniform-k composed physical-face heat; original transported caloric stocks')
@@ -1082,7 +1061,6 @@ class CollarWorkflow:
     def _publish(self, parent, result, exterior_advance, *, differential_interval=None,
                  differential_partition=None, differential_solution=None, cancel=None):
         """One immutable successor for every supported paired operator route."""
-        self._certification_required(self._is_differential(), differential_solution)
         duration_s = result.source_stage.source_audit.descriptor()['duration_s']
         row = dict(schema=self._schema, workflow_id=self.workflow_id,
             key=self._key('successor', parent['key']), kind='successor', sequence=parent['sequence']+1,

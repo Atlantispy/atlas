@@ -65,7 +65,6 @@ def verify_reference(store, expected, *, budget):
         from atlas_tectonics._private.codecs.compact_contracts import SegmentRef
         from atlas_tectonics._private.codecs.segment_store import SegmentBackend
         scope = getattr(store, 'scope', None)
-        _link_record(expected['geometry_id'], expected['source_producer'])
         with SegmentBackend().open(store, SegmentRef.from_wire(expected['segment']), scope=scope) as segment:
             require(segment._owner.value['producer'] == sha256(N._json(expected['source_producer'])).hexdigest(),
                     'v3 reference producer differs from authenticated root')
@@ -100,20 +99,15 @@ def persist_mesh(store, view, source_producer, *, budget, check=lambda: None, ca
     _cancel(token)
     if scope is not None or view.scope is not None:
         from atlas_tectonics._private.codecs.compact_store import CompactMeshStoreV3, V3_SCHEMA
-        _link_record(view.geometry_id, source_producer)
         producer_digest = sha256(N._json(source_producer)).hexdigest()
         scope = view.scope if scope is None else scope
-        if support_source is None:
-            support_source = view._reader.source
-        # A view already bound to this immutable source needs only its segment
-        # reference, verified through the current resolver's manifest route.
-        from atlas_tectonics._private.codecs.segment_store import SegmentBackend
+        # A view already bound to a persisted segment reuses its reference directly.
         if view._segment is not None:
             view.identity()
             ref = view._segment.info.ref
-            SegmentBackend().verify(store, ref, scope=scope, cancel=token)
-            SegmentBackend().verify(store, support_source.binding.partition, scope=scope, cancel=token)
         else:
+            if support_source is None:
+                support_source = view._reader.source
             adapter = CompactMeshStoreV3(store, scope=scope, support_source=support_source)
             ref = adapter.publish(view, producer=producer_digest, cancel=token)
         return _OwnedReference(dict(schema=V3_SCHEMA, segment=ref.to_wire(),

@@ -215,7 +215,6 @@ class CompactRestartStore:
             return self
 
     def _live(self):
-        self.store_set._live()
         if self.candidate is not None:
             self.candidate._writing()
 

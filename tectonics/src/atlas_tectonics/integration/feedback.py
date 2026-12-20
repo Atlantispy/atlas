@@ -72,7 +72,7 @@ class RegionalFeedbackInterval:
     heat_sources: object
 
 
-def regional_interval(owner, state, duration_s, *, sphere, moving, budget=None, **driving):
+def regional_interval(owner, state, duration_s, *, budget=None, **driving):
     """Resolved replacement where the old line belt has no heat/deformation support.
 
     Current native T/history feed both mechanical endpoints. The owner books and
@@ -81,7 +81,7 @@ def regional_interval(owner, state, duration_s, *, sphere, moving, budget=None, 
     workflow must publish this result with its outside material transaction.
     """
     from atlas_tectonics.integration.heat.mechanical_heat import mechanical_heat_sources
-    result = owner.advance(state, duration_s, sphere=sphere, moving=moving, **driving)
+    result = owner.advance(state, duration_s, **driving)
     heat = mechanical_heat_sources(owner, state, result, budget=budget)
     return RegionalFeedbackInterval(result, heat)
 

@@ -133,7 +133,7 @@ class RetainedBalanceTests(unittest.TestCase):
                     mode='interval' if entry.interval else 'root', record=result, save=lambda: None,
                     checks={}, guard=guard)
                 self.assertEqual(reads, [producer['parent_key'], key] if legacy and entry.interval else [key])
-            writer.store_set.adopt_and_promote(entry.filename, reader_view_digest=result['view_digest'], **pins)
+            writer.store_set.adopt_and_promote(**pins)
             writer._pending_candidate.close()
         return seal
 

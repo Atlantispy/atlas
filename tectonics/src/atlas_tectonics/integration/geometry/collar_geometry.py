@@ -143,7 +143,6 @@ def fund_full_cells(sphere, moving, collar, owner, *, max_cell_volume_width_m3,
     full cell and share the native density/Cp/k. Unsupported material is refused,
     never supplied as a zero-filled corner or an averaged constitutive law.
     """
-    owner.require_dormant_source(sphere, moving)
     owner._bound(owner.initial_state)
     definition, layout = collar.descriptor(), owner.layout()
     registry = owner._registry

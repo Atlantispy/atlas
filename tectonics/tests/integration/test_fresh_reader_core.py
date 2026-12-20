@@ -50,7 +50,7 @@ class FreshReaderTests(unittest.TestCase):
 
             def pending(entry, head, digest):
                 return closing(interval_store_set.IntervalStoreSet.open_pending(
-                    path, entry['filename'], scope=scope, workflow_id=_WORKFLOW, **_IDS,
+                    path, scope=scope, workflow_id=_WORKFLOW, **_IDS,
                     expected_catalog_digest=digest, expected_sha256=entry['file_sha256'],
                     expected_logical_seal=entry['logical_seal'], head=head))
 

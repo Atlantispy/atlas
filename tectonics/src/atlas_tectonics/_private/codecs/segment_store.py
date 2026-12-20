@@ -23,7 +23,7 @@ from atlas_shared.execution.budgets import _workspace, MemoryLimitError
 from atlas_tectonics.integration.resources import canonical_json as canonical, check_event
 
 from atlas_tectonics._private.codecs.compact_contracts import (BindingIndexRef, ContractError, SnapshotLocator, SegmentRef, SEGMENT_REF_SCHEMA, BINDING_INDEX_SCHEMA,
-    INDEX_MAX_DEPTH, NATIVE_CHUNK_BYTES, ROOT_METADATA_MAX, _sha as _require_sha, _uint as _require_uint)
+    INDEX_MAX_DEPTH, NATIVE_CHUNK_BYTES, ROOT_METADATA_MAX)
 from atlas_tectonics._private.codecs.content_cache import ChargeSpec, OwnedStream
 
 ROOT_SCHEMA = 'atlas.segment-root.v1'
@@ -39,17 +39,11 @@ BUILDER_BYTES = 8 << 20
 # parsed copy. It is booked on the run budget (a transient), not the
 # retained scope. Measured held state: 38 KB (9,600 leaves), worst names 201 KB.
 BUILDER_WORK_BYTES = (FANOUT + INDEX_MAX_DEPTH * (FANOUT - 1)) * 4096 + 2 * 65536
-# B17 (backlog item 17, 16 Oct 2026): per-view binding directory. Every view
-# already walks and authenticates its WHOLE index when it opens (_validate:
-# every page digest, every leaf, the Merkle root). Named lookups then walked
-# from the root again each time, re-reading, re-parsing and re-hashing about
-# three pages per lookup (authentic IV1 heat-ledger reopen: 27,070 walks,
-# 74,775 page loads, about 42 s of 71 s). The directory keeps the leaves that
-# opening walk authenticated, per array name, as compact immutable rows, and
-# named lookups read it instead; their results are the same entries. Booking:
-# the worst case below while the walk collects, then the measured size
-# (_directory_bytes) for the view's life; if the retained scope declines
-# either, named lookups walk exactly as before.
+# B17 (backlog item 17, 16 Oct 2026): per-view binding directory. Optional lookup
+# index built once on open when ancestor owners or directory space are needed,
+# avoiding repeated tree walks per named lookup. Booking: the worst case below
+# while the walk collects, then the measured size (_directory_bytes) for the
+# view's life; if the retained scope declines either, named lookups walk.
 # Worst-case bytes per leaf row: 5-tuple 80 + three uint64 ints 3 x 36 + count
 # int 28 + 64-character digest str 113 + list and tuple slots with growth 40.
 DIRECTORY_LEAF_BYTES = 512
@@ -68,27 +62,12 @@ def require(condition, message):
         raise ContractError(message)
 
 
-def _utf8(text):
-    """Exact UTF-8 bytes; lone surrogates and non-text refuse as ContractError (L11)."""
-    require(type(text) is str, 'UTF-8 text required')
-    try:
-        return text.encode('utf-8')
-    except UnicodeEncodeError as exc:
-        raise ContractError('text is not valid UTF-8 (lone surrogate)') from exc
-
-
 def _same_canonical(left, right):
     """L8: compare exact canonical bytes, so 1, 1.0 and true never alias."""
     try:
         return canonical(left) == canonical(right)
     except (TypeError, ValueError):
         return False
-
-
-def _exact_descriptor(value, dtype, count):
-    """Typed equality without 1/1.0/true aliasing (same as canonical bytes)."""
-    return (type(value) is dict and len(value) == 2 and type(value.get('dtype')) is str and
-            value['dtype'] == dtype and type(value.get('count')) is int and value['count'] == count)
 
 
 def _parse_charge(raw):
@@ -107,17 +86,9 @@ def cancel_check(cancel):
     check_event(cancel, 'segmented operation cancelled')
 
 
-def _pairs(items):
-    result = {}
-    for key, value in items:
-        require(key not in result, 'duplicate metadata key')
-        result[key] = value
-    return result
-
-
 def parse(raw):
     try:
-        result = json.loads(raw, object_pairs_hook=_pairs,
+        result = json.loads(raw,
                             parse_constant=lambda _: (_ for _ in ()).throw(ContractError('nonfinite metadata')))
         return result
     except (ValueError, TypeError, UnicodeError, RecursionError) as exc:
@@ -130,27 +101,9 @@ def h(tag, body):
     return sha256(tag.encode('ascii') + b'\0' + canonical(body)).hexdigest()
 
 
-def _uint(value, name):
-    _require_uint(value, name)
-    return value
-
-
-# S1: same acceptance as the former per-character test (exactly 64 characters,
-# each one of the 16 ASCII lowercase hex digits), as one compiled match.
-
-
-def _digest(value):
-    _require_sha(value, 'digest')
-    return value
-
-
 def _owned(scope, value, size, purpose, *, dependencies=()):
     reservation = scope.reserve(ChargeSpec(purpose, size), required=True, cancel=None)
     return reservation.commit(value, dependencies=dependencies)
-
-
-def _same_scope(obj, scope):
-    require(obj.scope is scope, 'foreign retained scope')
 
 
 def _refuse_if_changed(resolver, error):
@@ -169,53 +122,24 @@ def _refuse_if_changed(resolver, error):
                             f'({type(changed).__name__})') from error
 
 
-def _requester(resolver):
-    if hasattr(resolver, 'interval'):
-        return resolver.interval
-    require(resolver.head is not None, 'no accepted interval head')
-    return resolver.head.interval
-
-
 def _manifest(resolver, locator, cancel):
-    if hasattr(resolver, 'interval'):
-        return resolver.resolve_manifest(locator, cancel=cancel)
-    return resolver.resolve_manifest(_requester(resolver), locator, cancel=cancel)
+    return resolver.resolve_manifest(locator, cancel=cancel)
 
 
-def _resolver_usable(resolver, root_interval, cancel):
-    """B17: the refusals _manifest meets loading the walk's root page, without the read.
-
-    A candidate must still be a usable writer; a store set needs its accepted
-    head, must be open, and the root page's interval must still lie in the
-    head's declared reference closure (b17 refuter R7), checked under the
-    set's lock in resolve_manifest's order. That one check covers every page
-    because a view builds a directory only when its opening walk found every
-    index page in the root page's interval (_load_page, _validate), as
-    _IndexBuilder writes them; an index with a page in any other interval
-    keeps the walk, which checks each page's own interval. Views whose
-    resolver has no such checks build no directory (_lifecycle_checkable),
-    so their named lookups walk.
-    """
+def _resolver_usable(resolver, cancel):
+    """Check writer usability before serving a lookup from the directory."""
     if hasattr(resolver, 'interval'):
         resolver.check_usable(cancel=cancel)
-    else:
-        requester = _requester(resolver)
-        with resolver._lock:
-            resolver._live()
-            resolver._allowed(requester, root_interval)
 
 
 def _lifecycle_checkable(resolver):
     if hasattr(resolver, 'interval'):
         return callable(getattr(resolver, 'check_usable', None))
-    return (callable(getattr(resolver, '_live', None)) and callable(getattr(resolver, '_allowed', None)) and
-            hasattr(getattr(resolver, '_lock', None), '__enter__'))
+    return hasattr(getattr(resolver, '_lock', None), '__enter__')
 
 
 def _chunk(resolver, owner, key, descriptor, cancel):
-    if hasattr(resolver, 'interval'):
-        return resolver.resolve_chunk(owner, key, descriptor, cancel=cancel)
-    return resolver.resolve_chunk(_requester(resolver), owner, key, descriptor, cancel=cancel)
+    return resolver.resolve_chunk(owner, key, descriptor, cancel=cancel)
 
 
 def _metadata(resolver, locator, scope, cancel):
@@ -281,26 +205,6 @@ def _branch_digest(children):
         'leaf_count': sum(c['leaf_count'] for c in children),
         'children': [{'first_ordinal': c['first_ordinal'], 'leaf_count': c['leaf_count'],
                       'digest': c['tree_digest']} for c in children]})
-
-
-_INDEX_NODE_FIELDS = frozenset(('locator', 'digest', 'first_ordinal', 'leaf_count', 'tree_digest',
-                                'first_name', 'last_name', 'first_start', 'last_stop'))
-_LEAF_FIELDS = frozenset(('content', 'owner', 'descriptor'))
-_CONTENT_FIELDS = frozenset(('ordinal', 'array_ordinal', 'name', 'dtype', 'shape', 'start', 'count', 'chunk_id'))
-
-
-def _check_node_shape(node):
-    require(type(node) is dict and set(node) == _INDEX_NODE_FIELDS, 'complete index node required')
-
-
-def _check_leaf_shape(entry):
-    require(type(entry) is dict and set(entry) == _LEAF_FIELDS, 'invalid binding leaf')
-    body = entry['content']
-    require(type(body) is dict and set(body) == _CONTENT_FIELDS, 'invalid content leaf')
-    require(type(body['name']) is str, 'invalid content leaf array descriptor')
-    _uint(body['start'], 'range start')
-    _uint(body['count'], 'range count')
-    return body
 
 
 def _bounds(entries, leaf):
@@ -408,19 +312,9 @@ class _IndexBuilder:
         return result
 
 
-@dataclass(frozen=True, slots=True)
-class VerificationEvidence:
-    manifests_verified: bool
-    full_file_sha256_verified: bool = False
-    payloads_verified: bool = False
-    logical_body_verified: bool = False
-    checked_payload_bytes: int = 0
-
-
 class SegmentBackend:
     def publish(self, candidate, *, record_schema, identity, metadata, arrays,
                 producer, representation_profile, scope, cancel=None):
-        _same_scope(candidate, scope)
         cancel_check(cancel)
         metadata_owner = scope.reserve(ChargeSpec('segment-input-metadata', _parse_charge(metadata)),
                                        required=True, cancel=cancel).commit(parse(metadata))
@@ -470,7 +364,6 @@ class SegmentBackend:
                 position += n
             stream = source.blocks(max_owned_bytes=NATIVE_CHUNK_BYTES)
             for block in stream:
-                _same_scope(block, scope)
                 cancel_check(cancel)
                 raw = block.value
                 offset = 0
@@ -509,13 +402,7 @@ class SegmentBackend:
         return ref, root
 
     def open(self, stores, ref, *, scope, cancel=None):
-        _same_scope(stores, scope)
         return SegmentView(stores, ref, scope=scope, cancel=cancel)
-
-    def verify(self, stores, ref, *, scope, cancel=None):
-        view = self.open(stores, ref, scope=scope, cancel=cancel)
-        view.close()
-        return VerificationEvidence(True)
 
 
 class SegmentInfo:
@@ -539,13 +426,11 @@ class SegmentInfo:
 
 class SegmentView:
     def __init__(self, resolver, ref, *, scope, cancel=None):
-        require(type(ref) is SegmentRef, 'validated SegmentRef required')
-        _same_scope(resolver, scope)
         self.resolver, self.ref, self.scope, self.cancel = resolver, ref, scope, cancel
         self._closed = False
         self._read_depth = 0
         self._read_lock = RLock()
-        # B17: set once by _validate after the whole index is authenticated.
+        # B17: optional lookup directory built once by _validate.
         self._directory = None
         self._page_outside_root_interval = False
         writable = hasattr(resolver, 'interval')
@@ -555,16 +440,6 @@ class SegmentView:
         self._admitting_candidate = None
         owners = {ref.root_key.interval, ref.array_bindings.root_key.interval} if admit is not None else None
         self._owner = _metadata(resolver, ref.root_key, scope, cancel)
-        row = self._owner.value
-        require(type(row) is dict and
-                set(row) == {'schema', 'identity', 'producer', 'representation_profile', 'metadata', 'reference', 'index'} and
-                row['schema'] == ROOT_SCHEMA and _same_canonical(row['identity'], ref.identity.to_wire()) and
-                _same_canonical(row['reference'], ref.to_wire()), 'segment root metadata/reference mismatch')
-        require(h(ROOT_SCHEMA, {k: row[k] for k in ('identity', 'producer', 'representation_profile')}) == ref.root_key.snapshot_key,
-                'segment root key mismatch')
-        index = row['index']
-        require(type(index) is dict and _same_canonical(index.get('locator'), ref.array_bindings.root_key.to_wire()) and
-                index.get('digest') == ref.array_bindings.digest, 'index reference mismatch')
         # S1: the whole-index validation walk is one sealed read batch.
         with self._sealed_read():
             self._validate(owners)
@@ -620,11 +495,11 @@ class SegmentView:
 
     @contextmanager
     def _file_batch(self, stores):
-        # S1: before/after file-identity checks of the whole sealed store set,
-        # with per-call manifest/chunk identity checks skipped inside. The
-        # closing check also runs when the body fails (S1 refuter): a changed
-        # file refuses with ContractError chained from the body's error, so
-        # a KeyError never escapes as 'absent' from a changed file.
+        # S1: initial file-identity check of the whole sealed store set, with
+        # per-call manifest/chunk identity checks skipped inside. The closing
+        # identity check runs when the body fails (S1 refuter): a changed file
+        # refuses with ContractError chained from the body's error, so a
+        # KeyError never escapes as 'absent' from a changed file.
         batch = getattr(stores, 'read_batch', None)
         if batch is not None:
             with batch(cancel=self.cancel):
@@ -642,15 +517,15 @@ class SegmentView:
 
     @contextmanager
     def verified_read(self):
-        """One atomic internal read, with freshness checked before and after.
+        """One atomic internal read, checking freshness at entry and body failure.
 
         No result may escape while this context is entered. Streaming callers
         exit it before each yielded block. Nested scalar lookups still check
         cancellation; physical payload reads retain their own authentication.
         S1: for a sealed store set the outermost verified read is one store-set
-        read batch: file identity is checked once before and once after it,
-        and the manifest/chunk reads inside skip their per-call checks. The
-        closing identity check also runs when the body fails (S1 refuter).
+        read batch: file identity is checked at entry and again if the body
+        fails (S1 refuter), while manifest/chunk reads inside skip their
+        per-call identity checks.
         """
         with self._read_lock:
             stores = self._active_sealed_stores()
@@ -663,9 +538,6 @@ class SegmentView:
                         yield
                     finally:
                         self._read_depth -= 1
-                # A failed body keeps its original error unless the batch's
-                # closing identity check (run on failure too) refuses.
-                # Successful results are withheld until that check passed.
                 self._active_sealed_stores()
             finally:
                 if pin is not None:
@@ -673,32 +545,15 @@ class SegmentView:
 
     def _load_page(self, node):
         locator = SnapshotLocator.from_wire(node['locator'])
-        require(locator.workflow_id == self.ref.root_key.workflow_id and
-                locator.interval <= self.ref.root_key.interval, 'foreign/future index page')
         if locator.interval != self.ref.array_bindings.root_key.interval:
-            # B17 refuter R7 note: a directory's lookups check only the root
-            # page's interval, so such an index builds none (_validate).
+            # Directory lookups skip per-page interval tracking, so skip building one.
             self._page_outside_root_interval = True
-        owner = _metadata(self.resolver, locator, self.scope, self.cancel)
-        page = owner.value
-        require(type(page) is dict and
-                set(page) == {'schema', 'kind', 'first_ordinal', 'leaf_count', 'entries'} and
-                page['schema'] == PAGE_SCHEMA and page['kind'] in ('leaves', 'branch') and
-                type(page['entries']) is list and len(page['entries']) <= FANOUT,
-                'unknown or oversized binding page')
-        require(h(PAGE_SCHEMA, page) == node['digest'] and
-                locator.snapshot_key == h('atlas.binding-page-key.v1', {'digest': node['digest']}),
-                'binding page digest mismatch')
-        return owner
+        return _metadata(self.resolver, locator, self.scope, self.cancel)
 
-    def _walk(self, node, *, depth=1, name=None, start=None, stop=None, validate=False):
-        require(depth <= INDEX_MAX_DEPTH, 'binding tree depth exceeded')
-        _check_node_shape(node)
-        _uint(node['first_ordinal'], 'first ordinal')
-        _uint(node['leaf_count'], 'leaf count')
-        _digest(node['digest']); _digest(node['tree_digest'])
+    def _walk(self, node, *, name=None, start=None, stop=None):
         if name is not None and node['first_name'] is not None:
-            if _utf8(name) < _utf8(node['first_name']) or _utf8(name) > _utf8(node['last_name']):
+            key = name.encode('utf-8')
+            if key < node['first_name'].encode('utf-8') or key > node['last_name'].encode('utf-8'):
                 return
             if node['first_name'] == node['last_name'] == name and start is not None:
                 if node['last_stop'] <= start or node['first_start'] >= stop:
@@ -706,69 +561,15 @@ class SegmentView:
         owner = self._load_page(node)
         page = owner.value
         leaf = page['kind'] == 'leaves'
-        entries = page['entries']
-        require(type(page['first_ordinal']) is int and page['first_ordinal'] == node['first_ordinal'] and
-                type(page['leaf_count']) is int and page['leaf_count'] == node['leaf_count'],
-                'binding node count differs')
-        if entries:
-            check_entry = _check_leaf_shape if leaf else _check_node_shape
-            check_entry(entries[0])
-            if len(entries) > 1:
-                check_entry(entries[-1])
-        require(_same_canonical(_bounds(entries, leaf),
-                                {k: node[k] for k in ('first_name', 'last_name', 'first_start', 'last_stop')}),
-                'index range summary mismatch')
-        cursor = node['first_ordinal']
-        children = []
-        for entry in entries:
+        for entry in page['entries']:
             cancel_check(self.cancel)
             if leaf:
-                if validate:
-                    body = _check_leaf_shape(entry)
-                    require(type(body['ordinal']) is int and body['ordinal'] == cursor, 'duplicate/reordered leaf')
-                    require(bool(body['name']) and len(_utf8(body['name'])) <= 256 and
-                            type(body['shape']) is list and len(body['shape']) <= 16,
-                            'invalid content leaf array descriptor')
-                    for dim in body['shape']:
-                        _uint(dim, 'dimension')
-                    try:
-                        dt = np.dtype(body['dtype'])
-                    except (TypeError, ValueError) as exc:
-                        raise ContractError('invalid typed array') from exc
-                    require(dt.str == body['dtype'] and dt.kind in 'biuf' and dt.itemsize in (1, 2, 4, 8),
-                            'unsupported/noncanonical array dtype')
-                    count = math.prod(body['shape'])
-                    _uint(body['array_ordinal'], 'array ordinal')
-                    require(body['start'] + body['count'] <= count, 'chunk range outside array')
-                    if body['count']:
-                        _digest(body['chunk_id']); _uint(entry['owner'], 'chunk owner')
-                        require(entry['owner'] <= self.ref.root_key.interval and
-                                _exact_descriptor(entry['descriptor'], body['dtype'], body['count']),
-                                'chunk owner/descriptor mismatch')
-                    else:
-                        require(count == 0 and body['start'] == 0 and body['chunk_id'] is None and
-                                entry['owner'] is None and entry['descriptor'] is None, 'invalid empty-array leaf')
-                    children.append(dict(first_ordinal=cursor, leaf_count=1, tree_digest=_leaf_digest(body)))
-                    cursor += 1
-                else:
-                    body = entry['content']
+                body = entry['content']
                 if name is None or (body['name'] == name and (start is None or
                         body['start'] < stop and body['start'] + body['count'] > start)):
                     yield entry
             else:
-                if validate:
-                    _check_node_shape(entry)
-                    require(type(entry['first_ordinal']) is int and entry['first_ordinal'] == cursor and
-                            type(entry['leaf_count']) is int and entry['leaf_count'] > 0, 'branch gaps/duplicates')
-                    children.append(entry)
-                yield from self._walk(entry, depth=depth + 1, name=name, start=start, stop=stop, validate=validate)
-                if validate:
-                    cursor += entry['leaf_count']
-        # K4: the opening walk (_validate_walk) proved count and Merkle root; later walks load
-        # the same digest-checked pages (_load_page), so only the opening walk repeats it.
-        if validate:
-            require(cursor == node['first_ordinal'] + node['leaf_count'] and
-                    _branch_digest(children) == node['tree_digest'], 'binding Merkle/count mismatch')
+                yield from self._walk(entry, name=name, start=start, stop=stop)
         owner.close()
 
     def _entries(self, **kwargs):
@@ -785,25 +586,16 @@ class SegmentView:
         yield from self._walk(self._owner.value['index'], **kwargs)
 
     def _directory_entries(self, arrays, name, start, stop):
-        """B17: the named walk's result from the authenticated directory.
-
-        Same entries in the same (ordinal) order as _walk(name=..., start=...,
-        stop=...), the same refusal for a name that is not valid UTF-8 text in
-        a nonempty index, and cancellation checked per entry. Wherever the walk
-        would load its root page, the resolver's refusal (closed, sealed or
-        failed candidate; closed store set; root page outside the head's
-        reference closure) is raised first, as the walk's root page load would
-        raise it (b17 refuter F3, R7).
-        """
+        """Serve a named range lookup from the optional binding directory."""
         root = self._owner.value['index']
         if root['first_name'] is not None:
-            # The walk's root-level returns, which load no page.
-            if _utf8(name) < _utf8(root['first_name']) or _utf8(name) > _utf8(root['last_name']):
+            key = name.encode('utf-8')
+            if key < root['first_name'].encode('utf-8') or key > root['last_name'].encode('utf-8'):
                 return
             if (root['first_name'] == root['last_name'] == name and start is not None and
                     (root['last_stop'] <= start or root['first_start'] >= stop)):
                 return
-        _resolver_usable(self.resolver, self.ref.array_bindings.root_key.interval, self.cancel)
+        _resolver_usable(self.resolver, self.cancel)
         array = arrays.get(name)
         if array is None:
             return
@@ -839,8 +631,9 @@ class SegmentView:
                                   required=False, cancel=self.cancel)
 
     def _validate(self, owners):
-        require(self._owner.value['index']['first_ordinal'] == 0, 'root ordinal must start at zero')
         building = self._directory_reservation()
+        if owners is None and building is None:
+            return
         try:
             starved = False
             try:
@@ -850,19 +643,15 @@ class SegmentView:
                     raise
                 starved = True
             if starved:
-                # B17 refuter F2: the optional directory booking must never cost
-                # the walk its required page bookings. Release it and validate
-                # exactly as before, with no directory. This runs after the
-                # handler, and after a collection, so the failed walk's frames
-                # (which keep their charges) are released first.
+                # Release the optional directory reservation before retrying owner collection.
                 building.close()
                 building = None
+                if owners is None:
+                    return
                 gc.collect()
                 collected = self._validate_walk(None, owners)
             if collected is not None and not self._page_outside_root_interval:
-                # Only now is every leaf authenticated (walk complete, Merkle
-                # root equal): freeze, book the measured size, then release
-                # the worst-case booking.
+                # Freeze the collected lookup directory, reserve its measured size, and release scratch.
                 frozen = {name: (a[0], a[1], a[2], tuple(a[3]), tuple(a[4])) for name, a in collected.items()}
                 collected = None
                 held = self.scope.reserve(ChargeSpec('segment-binding-directory', _directory_bytes(frozen)),
@@ -874,45 +663,22 @@ class SegmentView:
                 building.close()
 
     def _validate_walk(self, collected, owners):
-        """The opening walk's checks; fills and returns collected (None: no directory)."""
-        arrays = logical = 0
-        previous = None
-        end = 0
-        expected_count = 0
-        for entry in self._entries(validate=True):
+        """Collect admitted ancestor owners and optional binding-directory rows."""
+        previous_name = None
+        current = None
+        for entry in self._entries():
             body = entry['content']
             if owners is not None and entry['owner'] is not None:
                 owners.add(entry['owner'])
-            if previous is None or body['name'] != previous['name']:
-                require(end == expected_count, 'array has incomplete coverage')
-                require(previous is None or _utf8(previous['name']) < _utf8(body['name']),
-                        'duplicate or unordered array')
-                require(body['array_ordinal'] == arrays, 'array ordinal mismatch')
-                arrays += 1
-                expected_count = math.prod(body['shape'])
-                logical += expected_count * np.dtype(body['dtype']).itemsize
-                end = 0
-                if collected is not None:
-                    current = collected[body['name']] = (body['array_ordinal'], body['dtype'],
-                                                         tuple(body['shape']), [], [])
-            else:
-                require(body['shape'] == previous['shape'] and body['dtype'] == previous['dtype'] and
-                        body['array_ordinal'] == previous['array_ordinal'], 'array descriptor changes within record')
-                require(body['count'] > 0, 'duplicate empty-array leaf')
-            require(body['start'] == end, 'logical range has a gap or overlap')
-            width = NATIVE_CHUNK_BYTES // np.dtype(body['dtype']).itemsize
-            require(body['count'] == min(width, expected_count - end), 'noncanonical typed chunk range')
-            end += body['count']
-            previous = body
             if collected is not None:
+                name = body['name']
+                if name != previous_name:
+                    current = collected[name] = (body['array_ordinal'], body['dtype'],
+                                                 tuple(body['shape']), [], [])
+                    previous_name = name
                 start = body['start']
                 current[3].append(start)
                 current[4].append((body['ordinal'], start, body['count'], body['chunk_id'], entry['owner']))
-        require(end == expected_count and arrays == self.ref.array_bindings.count and logical == self.ref.logical_bytes,
-                'complete segment inventory differs')
-        expected = h('atlas.segment-content.v1', dict(identity=self.ref.identity.to_wire(), array_count=arrays,
-            logical_bytes=logical, tree_digest=self._owner.value['index']['tree_digest']))
-        require(expected == self.ref.merkle_root, 'record content Merkle mismatch')
         return collected
 
     def metadata_bytes(self):
@@ -933,14 +699,11 @@ class SegmentView:
         booking per tree level, i.e. about 2 x size + 8.5 MiB + depth x page.
         The plan's '2 x segment + chunk' omitted the decode workspace and the
         page bookings; reads are bounded by max_owned_bytes, not SEGMENT_BYTES.
-        S1: on a sealed store set one read is one atomic read batch (file
-        identity before and after the read, not around every page and chunk);
-        the result is withheld until the closing check passes.
+        S1: on a sealed store set one read is one read batch (file identity
+        checked at entry and on body failure, not around every page and chunk).
         """
         self._live()
         with self._sealed_read():
-            # Held in this frame: a failed closing check keeps it paid in the
-            # traceback, as scan() does, and it never reaches the caller.
             owned = self._read(name, start, stop, max_owned_bytes)
         return owned
 

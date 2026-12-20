@@ -146,9 +146,7 @@ def _receipt(receipt, expected_result_id, bindings):
 
 
 def _resolve(resolver, locator, token):
-    if hasattr(resolver, 'interval'):
-        return resolver.resolve_manifest(locator, cancel=token)
-    return resolver.resolve_manifest(resolver.head.interval, locator, cancel=token)
+    return resolver.resolve_manifest(locator, cancel=token)
 
 
 def _lookup_key(receipt):

@@ -72,28 +72,28 @@ class _SupportRef(RecordRef):
 
 class SupportSource:
     def __init__(self, partition_view, *, check=lambda: None, cancel=None,
-                 _owns_partition=False):
+                 _owns_partition=False, _binding=None):
         ref = partition_view.segment_ref
         scope = partition_view.scope
         self._check, self._cancel = check, cancel
         self._partition, self._owns_partition = partition_view, _owns_partition
         self._closed = False
-        # Reuse the partition's already paid, validated exact ID index. Only
-        # one hash state and one scalar ID are live while binding the inventory.
+        # Reuse the persisted SupportBinding on cold reopen; compute the wire digest once on publish.
         with scope.reserve(ChargeSpec('partition-support-source', SOURCE_BYTES),
                            required=True, cancel=cancel) as reservation:
-            digest = sha256(b'[')
-            count = partition_view.support_count
-            _uint(count, 'support inventory count')
-            for i in range(count):
-                self._tick()
-                identity = partition_view.support_id(i)
-                _sha(identity, 'support ID')
-                if i:
-                    digest.update(b',')
-                digest.update(T.canonical(identity))
-            digest.update(b']')
-            binding = SupportBinding(ref, digest.hexdigest(), count)
+            if _binding is None:
+                digest = sha256(b'[')
+                count = partition_view.support_count
+                for i in range(count):
+                    self._tick()
+                    identity = partition_view.support_id(i)
+                    if i:
+                        digest.update(b',')
+                    digest.update(T.canonical(identity))
+                digest.update(b']')
+                binding = SupportBinding(ref, digest.hexdigest(), count)
+            else:
+                binding = _binding
             self._owner = reservation.commit((partition_view, binding), dependencies=(
                 partition_view.record._owner, partition_view._index))
         self._binding = binding
@@ -199,7 +199,8 @@ def open_support_source(resolver, binding, *, scope, check=lambda: None, cancel=
     partition = open_partition_v2(resolver, binding.partition, scope=scope, check=check, cancel=cancel)
     source = None
     try:
-        source = SupportSource(partition, check=check, cancel=cancel, _owns_partition=True)
+        source = SupportSource(partition, check=check, cancel=cancel, _owns_partition=True,
+                               _binding=binding)
         return source
     except BaseException:
         if source is not None:

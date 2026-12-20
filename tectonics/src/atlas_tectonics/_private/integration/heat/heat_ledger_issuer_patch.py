@@ -188,7 +188,6 @@ def require_candidate(store, owner, *, cancel=None):
         facade_module = sys.modules.get('atlas_tectonics._private.codecs.compact_restart_store')
         if facade_module is not None and facade_module.is_compact_restart_store(store):
             store = store.candidate
-    store.stores._live()
     store._writing()
     resources.check(cancel)
     return store

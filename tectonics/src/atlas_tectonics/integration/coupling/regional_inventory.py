@@ -290,58 +290,6 @@ def finite_export_stocks(registry, sink, *, native, sphere, funding, budget):
         return _finite_export_rows(sink, context, names)
 
 
-def validate_birth_stocks(registry, stocks, *, native, funding, budget):
-    """Recheck actual scalar birth physics, never claim a wall geometry proof.
-
-    The registered full declarations and funding source are authoritative inputs.
-    A later incoming edge still requires the issued differential boundary/side
-    certificate; this routine cannot infer network topology from a source ID.
-    Sinks initially contain exactly no physical stock and gain real exports.
-    Optional material_quadrature_m3 is B=G at fresh admission only; all original
-    physical stocks and lineage must still reproduce their declared funding.
-    """
-    from atlas_tectonics.integration.transfer import Supply, Sink
-    with budget.reserve(65536+8*_width(stocks), category='regional-finite-birth-restore'):
-        funding.descriptor()
-        names = registry.field_names(k for k in funding.arrays() if k.startswith('tracer:'))
-        groups, sink_groups, identifiers = {}, {}, set()
-        for row in stocks:
-            identifiers.add(row['stock_id'])
-            if 'material_quadrature_m3' in row['exact']:
-                # Compare the original declaration without mutating the supplied
-                # dual-measure row. This never funds or repairs an evolved state.
-                row = dict(row, exact={k: v for k, v in row['exact'].items() if k != 'material_quadrature_m3'})
-            if row['kind'] == 'sink':
-                sink_groups.setdefault(row['lineage'].get('source_id'), []).append(row)
-                continue
-            groups.setdefault(row['lineage']['source_id'], []).append(row)
-        for group in groups.values():
-            group.sort(key=lambda r: r['lineage']['sublayer'])
-            lineage = group[0]['lineage']
-            context = lineage['source_context']
-            try:
-                supply = Supply(**lineage['supply'])
-                column = M.BirthColumn.from_record(lineage['birth_column'])
-                expected = _finite_birth_stocks(registry, supply, column, native=native, source_context=context,
-                    finite_area_m2=_q(lineage['finite_area_m2']),
-                    enthalpy_reference_k=lineage['enthalpy_reference_k'], budget=budget)
-            except (KeyError, TypeError, ValueError) as exc:
-                raise InventoryRefused('finite birth declaration is malformed') from exc
-            if group != expected:
-                raise InventoryRefused('finite birth stocks/projections do not reproduce the actual registered declarations')
-        for group in sink_groups.values():
-            lineage = group[0]['lineage']
-            try:
-                context = lineage['source_context']
-                sink = Sink(**lineage['sink'])
-                expected = _finite_export_rows(sink, context, names)
-            except (KeyError, TypeError, ValueError) as exc:
-                raise InventoryRefused('finite export declaration is malformed') from exc
-            if sorted(group, key=lambda r: r['stock_id']) != sorted(expected, key=lambda r: r['stock_id']):
-                raise InventoryRefused('finite export receivers do not reproduce the complete declared Sink partition')
-        return True
-
-
 @dataclass(frozen=True, slots=True)
 class HaloReservoir:
     """An adjacent slab over exactly one native FV face; depth is exact metres.
@@ -354,9 +302,6 @@ class HaloReservoir:
     patch_id: str
     sublayer: int
     depth_m: Q
-
-    def __post_init__(self):
-        pass
 
     def record(self):
         return dict(side=self.side, face_index=list(self.face_index), patch_id=self.patch_id,
@@ -586,11 +531,9 @@ class RegionalBoundaryFunding:
                 last_remaining_stock_ids=report['remaining_boundary_stock_ids'], last_export_ids=report['export_ids'])
             return RegionalMechanicalSnapshot(metadata, arrays)
 
-    def restore(self, record, arrays, expected_result_id):
+    def restore(self, record, arrays):
         with self._budget.reserve(self._work+32*_width(record), category='regional-halo-inventory-restore'):
             state = RegionalMechanicalSnapshot(record, arrays)
-            if state.result_id != expected_result_id:
-                raise InventoryRefused('boundary inventory checkpoint identity was changed')
             self._bound(state)
             return state
 

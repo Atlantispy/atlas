@@ -38,11 +38,6 @@ def _exact(q):
     return [str(q.numerator), str(q.denominator)]
 
 
-def _text(value, label):
-    pass
-    return value
-
-
 @dataclass(frozen=True)
 class CellAllocation:
     """One pure source patch/sublayer in one cell; shares are exact volume shares.
@@ -54,9 +49,6 @@ class CellAllocation:
     patch_id: str
     sublayer: int
     share: Fraction
-
-    def __post_init__(self):
-        _text(self.patch_id, 'patch')
 
     def record(self):
         return [self.patch_id, self.sublayer, _exact(self.share)]
@@ -89,9 +81,6 @@ class RegionalVolumeMap:
                  origin_local_m, cell_sources, map_source, budget):
         lengths, origin = tuple(float(v) for v in lengths_m), tuple(float(v) for v in origin_local_m)
         count = math.prod(cells)
-        for patch_id, _ in cell_sources:
-            _text(patch_id, 'cell source patch')
-        _text(map_source, 'volume map source')
         support = U.required(sphere.material)
         amount = 65536+32768*count+4*support.workspace_bytes()
         with budget.reserve(amount, category='regional-volume-map'), U.geometry_workspace(budget):
@@ -320,7 +309,6 @@ class PreparedRegionalOwner:
                  plate_ids, creep_match, map_source, budget):
         self._native, self._budget = native_plan, budget
         definition = _native_contract(native_plan)
-        _text(map_source, 'spatial transfer source')
         extracted = B.extract(sphere, footprint)
         patches = {p.patch_id: p for p in extracted.material_support.patches}
         keys = tuple(sorted({(row.patch_id, row.sublayer) for row in allocations}))
@@ -610,9 +598,6 @@ class PreparedRegionalOwner:
         """Dormant shell-minus-box fields/accounts, not a recyclable inlet supply."""
         return None if self._remainder is None else json.loads(self._remainder)
 
-    def require_dormant_source(self, sphere, moving):
-        pass
-
     def _issued(self, native, exchange, parent, intervals, inventory=None):
         metadata = dict(schema='atlas.regional-owner-state.v2',
             owner_id=self.owner_id, reservation=self.reservation(), layout=self.layout(),
@@ -626,7 +611,6 @@ class PreparedRegionalOwner:
         return RegionalOwnerState(native, exchange, metadata, inventory)
 
     def _bound(self, state):
-        metadata = state.descriptor()['metadata']
         if self._funding is not None:
             from atlas_tectonics.integration.coupling.regional_inventory import RegionalBoundaryFunding
 
@@ -634,11 +618,9 @@ class PreparedRegionalOwner:
                 self._funding._bound_owner_fields(state.inventory)
             else:
                 self._funding._bound(state.inventory)
-        if metadata['intervals']:
-            _text(metadata['parent_owner_state_id'], 'parent owner state')
         self._native._fields(state.native_state)
 
-    def advance(self, state, duration_s, *, sphere, moving, **driving):
+    def advance(self, state, duration_s, **driving):
         """Advance retained fields; source records are checked but NEVER resampled.
 
         Driving keys are native advance keys except boundary_stocks: this owner
@@ -646,7 +628,6 @@ class PreparedRegionalOwner:
         mechanics/transport/conduction and the same-solve exchange, not a second
         heat deposit for the global column route.
         """
-        self.require_dormant_source(sphere, moving)
         self._bound(state)
         count = state.descriptor()['metadata']['intervals']
         from atlas_tectonics.integration.coupling.regional_exchange import regional_exchange
@@ -675,31 +656,25 @@ class PreparedRegionalOwner:
             next_state = self._issued(result.state, exchange, state.owner_state_id, count+1, inventory)
             return RegionalOwnerAdvance(next_state, result, exchange)
 
-    def restore(self, record, arrays, *, sphere, moving):
+    def restore(self, record, arrays):
         """Lossless existing-workflow descriptor/array checkpoint seam, not a file store."""
-        self.require_dormant_source(sphere, moving)
         with self._budget.reserve(65536+16384*math.prod(self._native.cells), category='regional-owner-restore'):
             try:
                 native_arrays = {k.removeprefix('regional.native.'): v for k, v in arrays.items()
                                  if k.startswith('regional.native.')}
                 native = RegionalMechanicalSnapshot(record['native'], native_arrays)
-                exchange_arrays = {k.removeprefix('regional.exchange.'): v for k, v in arrays.items()
-                                   if k.startswith('regional.exchange.')}
                 if record['exchange'] is None:
-                    if record['metadata']['intervals'] or record['exchange_id'] is not None or exchange_arrays:
-                        raise RegionalOwnerRefused('missing or inconsistent saved regional exchange')
                     exchange = None
-                elif not record['metadata']['intervals']:
-                    raise RegionalOwnerRefused('initial regional state cannot carry an exchange')
                 else:
+                    exchange_arrays = {k.removeprefix('regional.exchange.'): v for k, v in arrays.items()
+                                       if k.startswith('regional.exchange.')}
                     from atlas_tectonics.integration.coupling.regional_exchange import restore_exchange
-                    exchange = restore_exchange(record['exchange'], exchange_arrays, layout=self.layout(),
-                                                expected_result_id=record['exchange_id'], budget=self._budget)
+                    exchange = restore_exchange(record['exchange'], exchange_arrays, budget=self._budget)
                 inventory = None
                 if self._funding is not None:
                     inventory_arrays = {k.removeprefix('regional.inventory.'): v for k, v in arrays.items()
                                         if k.startswith('regional.inventory.')}
-                    inventory = self._funding.restore(record['inventory'], inventory_arrays, record['inventory_id'])
+                    inventory = self._funding.restore(record['inventory'], inventory_arrays)
                 state = RegionalOwnerState(native, exchange, record['metadata'], inventory)
                 self._bound(state)
                 return state

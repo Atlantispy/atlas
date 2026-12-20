@@ -13,9 +13,9 @@ pinned sources and limits (the by-need start gate, 12 GiB RSS / 1 GiB free guard
 - validates the producer's run.json, guard records and both durable records
   store-free (``producer_inputs``);
 - opens the accepted catalog plus EXACTLY that pending sealed file through
-  IntervalStoreSet.open_pending, which verifies the file's SHA-256, its seal and
-  its reference closure and binds the runner's head and identities. The view
-  never writes;
+  IntervalStoreSet.open_pending, checking pending-file crash completion and
+  binding the runner's head, identities and carried digests without re-hashing.
+  The view never writes;
 - rebuilds the deterministic admission (fresh_interval_driver.admission),
   explicitly compares rebuilt ``preparation_ids`` against run A's root,
   reopens the stored workflow by ID via CollarWorkflow.open using the admitted
@@ -411,14 +411,14 @@ def _record_balance(store, producer, record, guard, *, root=None, proved=False):
 
 
 def _records_only(CRS, *, catalog, scope, producer, mode, record, save, checks, guard):
-    """Unit A's records-only core (A-2 steps 2-6): open-pending hashes the sealed file; the interval takes the
-    producer's width table, the root scans its two native records; then the width gate."""
+    """Unit A's records-only core (A-2 steps 2-6): open-pending checks pending-file crash completion;
+    the interval takes the producer's width table, the root scans its two native records; then the width gate."""
     from atlas_tectonics._private.codecs import interval_store_set as IS
     from atlas_tectonics._private.integration import width_gate as WG
     from atlas_tectonics._private.codecs.compact_contracts import SegmentRef
     entry, runner, sealed, root = producer['entry'], producer['runner'], producer['sealed'], producer['root']
     guard.phase('open-pending-sealed-interval')
-    view = IS.IntervalStoreSet.open_pending(catalog, entry['filename'], scope=scope,
+    view = IS.IntervalStoreSet.open_pending(catalog, scope=scope,
         workflow_id=runner['workflow_id'], expected_catalog_digest=sealed['expected_catalog_digest'],
         expected_sha256=entry['file_sha256'], expected_logical_seal=entry['logical_seal'],
         head=SegmentRef.from_wire(runner['head']), producer_identity=runner['producer_identity'],
@@ -649,7 +649,7 @@ def reopen_fresh_interval(profile, *, sources, guard, record, save, producer, mo
             require(not live, 'initial admission workers alive after the pass closed')
             entry, runner, sealed, root = producer['entry'], producer['runner'], producer['sealed'], producer['root']
             guard.phase('open-pending-sealed-interval')
-            view = IS.IntervalStoreSet.open_pending(catalog, entry['filename'], scope=scope,
+            view = IS.IntervalStoreSet.open_pending(catalog, scope=scope,
                 workflow_id=runner['workflow_id'], expected_catalog_digest=sealed['expected_catalog_digest'],
                 expected_sha256=entry['file_sha256'], expected_logical_seal=entry['logical_seal'],
                 head=SegmentRef.from_wire(runner['head']), producer_identity=runner['producer_identity'],
@@ -1284,10 +1284,10 @@ def restore_retained_interval(store_directory, disposition, *, scope, assert_exc
                       if before is None else IS.IntervalStoreSet.open_catalog(catalog, scope=scope))
             try:
                 stores.crash_hook = crash_hook
-                adopted = stores.adopt_and_promote(entry['filename'], expected_sha256=entry['file_sha256'],
+                adopted = stores.adopt_and_promote(expected_sha256=entry['file_sha256'],
                     expected_logical_seal=entry['logical_seal'], head=SegmentRef.from_wire(runner['head']),
                     producer_identity=runner['producer_identity'], runtime_identity=runner['runtime_identity'],
-                    expected_catalog_digest=before, reader_view_digest=verdict['view_digest'])
+                    expected_catalog_digest=before)
                 require(adopted.to_wire() == entry and stores.catalog_digest == original,
                         'restored catalog differs from the original adoption')
             finally:
@@ -1362,11 +1362,10 @@ def adopt(profile, *, mode, verdict_sha256, approval_sha256=None, interval=None)
         try:
             promoted = ((done or stores.catalog_digest != sealed['expected_catalog_digest'])   # S-4: reopened,
                         and stores.head is not None and stores.head.to_wire() == entry)     # never retried
-            stores.head if promoted else stores.adopt_and_promote(entry['filename'], expected_sha256=entry['file_sha256'],
+            stores.head if promoted else stores.adopt_and_promote(expected_sha256=entry['file_sha256'],
                 expected_logical_seal=entry['logical_seal'], head=SegmentRef.from_wire(runner['head']),
                 producer_identity=runner['producer_identity'], runtime_identity=runner['runtime_identity'],
-                expected_catalog_digest=sealed['expected_catalog_digest'],
-                reader_view_digest=verdict['view_digest'])
+                expected_catalog_digest=sealed['expected_catalog_digest'])
             catalog_digest = stores.catalog_digest
         finally:
             stores.close()

@@ -482,7 +482,6 @@ def restore_state(owner, saved, arrays):
 @contextmanager
 def certification_payload(cls, solution, budget, *, store, source_producer, cancel=None):
     from atlas_tectonics.integration.coupling.regional_inventory import _width
-    cls._certification_required(True, solution)
     force = solution.proposal.force_exchange
     width = len(solution._json)+len(solution.proposal._json)+_width(solution.proposal._owner._definition)+force.nbytes
     # Keep the native descriptor-decode reservation; compact persistence alone
@@ -533,11 +532,6 @@ def restore_differential(header, arrays, budget, *, store, cancel=None, source_p
         network = S.restore_network(record['endpoint_network'], fields, budget=budget)
         interval = DifferentialInterval.restore(record['interval'], network, budget=budget)
         return interval
-
-
-def verify_publication_references(store, row, *, budget, scope=None, cancel=None, source_producer=None):
-    """Called inside the existing publication transaction, before head commit."""
-    pass
 
 
 def publication_check(check, store, row, *, budget, cancel=None, source_producer=None):
