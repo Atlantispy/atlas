@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev466 - 2026-12-20
+
+- Move shell supports, enclosures, meshes, polynomial and directed radial heat references to the indexed shell_heat_fixtures.py. Curved sliver heat no longer imports any tests. Direct HHO imports wall_measures._decode directly. No test imports test_enclosure_known_answers or test_heat_curved_sliver_accuracy. The HHO dependency on test_heat_finish_saves remains.
+- No explicit tools/check source list or dedicated source_binding() caller tracks these three modules.
+- IT-07 remains open with 24 package-qualified imports (18 callers, 8 targets) and 27 imports in the broader inventory (21 callers, 10 targets).
+- Package sources in tectonics/src and shared are unchanged. The version bump to 0.1.0.dev466 changes W12 execution identity under the 0.1.0.dev428 continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev465 - 2026-12-20
 
 - Move Stage-6 W01 forcing, networks, planar and spherical sections, reductions and store limits to the indexed w01_forcing_fixtures.py. Nine callers switch without line shifts, including the cold restore subprocess. test_w01_workflow, test_w01_workflow_geometry and test_w03_workflow no longer import other test modules.

@@ -14,12 +14,22 @@ from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError, _drop_p
 from atlas_shared.execution.temp_arrays import temp_array
 from atlas_tectonics._private.integration.heat import forward_kernel, heat_interval_spec
 from atlas_tectonics._private.integration.heat import hho_k2_solver as core
+from atlas_tectonics.integration.geometry.wall_measures import _decode
 from atlas_tectonics.integration.heat import mimetic_heat as MH
-from . import test_heat_curved_sliver_accuracy as shell
 if __package__ == 'integration':
     from fixtures.heat_fixtures import heat_fixture, reference as _reference, sheared_grid as _sheared_grid
+    from fixtures.shell_heat_fixtures import (
+        mid as _shell_mid, polynomials as _shell_polynomials,
+        radial_cells as _shell_radial_cells, radial_reference as _shell_radial_reference,
+        shell_fixture as _shell_fixture, shell_geometry as _shell_geometry,
+    )
 else:
     from ..fixtures.heat_fixtures import heat_fixture, reference as _reference, sheared_grid as _sheared_grid
+    from ..fixtures.shell_heat_fixtures import (
+        mid as _shell_mid, polynomials as _shell_polynomials,
+        radial_cells as _shell_radial_cells, radial_reference as _shell_radial_reference,
+        shell_fixture as _shell_fixture, shell_geometry as _shell_geometry,
+    )
 
 DT = 1/3300
 
@@ -1064,13 +1074,13 @@ class DirectHeat(unittest.TestCase):
 
     def test_split_shell(self):
         budget = WorkBudget(2<<30)
-        cells,faces,compact,_ = shell._geometry(shell._fixture(4,True,budget),Q(25),budget)
-        shell._polynomials(cells,faces)
-        shell._radial_cells(cells,faces)
-        cap = np.array([float(shell._decode(c['volume_m3'])) for c in cells])
+        cells,faces,compact,_ = _shell_geometry(_shell_fixture(4,True,budget),Q(25),budget)
+        _shell_polynomials(cells,faces)
+        _shell_radial_cells(cells,faces)
+        cap = np.array([float(_decode(c['volume_m3'])) for c in cells])
         area = np.array([f['area'] for f in faces.values()])
         zero = np.zeros(len(cap))
-        refs = {name:shell._radial_reference(cells,faces,name,DT) for name in ('steady','mode')}
+        refs = {name:_shell_radial_reference(cells,faces,name,DT) for name in ('steady','mode')}
         native = MH.MimeticGeometry(compact.legacy_record().value,budget=budget)
         for geo in (compact,native):
             with core.assemble(geo,1.,budget=budget) as a:
@@ -1091,7 +1101,7 @@ class DirectHeat(unittest.TestCase):
                 insulated = [j for j,f in enumerate(faces.values()) if f['role']=='symmetry']
                 with core.prepare(a,cap,DT,_kinds(wall)) as p:
                     for name,(start,end,energy,_) in refs.items():
-                        initial = np.array(list(map(float,map(shell._mid,start))))
+                        initial = np.array(list(map(float,map(_shell_mid,start))))
                         old = initial*cap
                         with core.solve(p,old,zero,wall) as r:
                             self.check_result(r,geo,old,cap,zero,DT)
@@ -1104,7 +1114,7 @@ class DirectHeat(unittest.TestCase):
         # A single coarse mesh cannot certify convergence. Include reference
         # widths and report any group outside the physical target explicitly.
         def interval(pair):
-            return float(shell._mid(pair)),float((pair[1]-pair[0])/2)
+            return float(_shell_mid(pair)),float((pair[1]-pair[0])/2)
         T,U = np.array(list(map(interval,end))).T
         F,W = np.array([interval(energy[k]) for k in faces]).T
         ref = F/(DT*area)

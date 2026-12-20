@@ -1,60 +1,28 @@
 """#123. Offline known answers for physical shell volumes, facets and directed sweeps."""
 from fractions import Fraction as Q
-from itertools import pairwise, product
+from itertools import pairwise
 import json
 import math
 from time import perf_counter
-from types import SimpleNamespace
 import unittest
 
 import gmpy2 as gmp
 
 from atlas_shared.execution.budgets import WorkBudget
-from atlas_tectonics._private.codecs import partition_tables
 from atlas_tectonics.integration.geometry import differential_geometry as D
-from atlas_tectonics.integration.geometry import differential_mesh as M
 from atlas_tectonics.integration.geometry import volume as V
 from atlas_tectonics.integration.geometry import wall_measures as W
 from atlas_tectonics.mechanics.pressure_midpoint_values import _scale
-
-
-def _bracket(fn):
-    bounds = []
-    for mode in (gmp.RoundDown, gmp.RoundUp):
-        with gmp.context(precision=200, round=mode):
-            bounds.append(Q(*map(int, fn().as_integer_ratio())))
-    return tuple(bounds)
-
-
-PI = _bracket(gmp.const_pi)
-
-
-def _support(box, layer, constraints, signs, budget, *, duration=0, spin=0, index=(0, 0, 0)):
-    """One synthetic component per support, without an interval store."""
-    key = W._hash([list(index), list(signs)])
-    component = dict(logical_cell_id=key, constraints=list(zip(constraints, signs, strict=True)),
-                     partition_path=['inherited', 0, list(signs)], owner_ray_ids=[],
-                     parent_cell_id=None, start_identity='same')
-    row = dict(schema=partition_tables.SUPPORT, interval_id=None, kind='inherited',
-               plate_id='fixture:'+str(signs), source_key=['patch', list(signs)], radial_layer=layer.record(),
-               voxel=box.record(), voxel_index=list(index), exclusion_ids=[], exclusion_cells=[],
-               material_angular_velocity_rad_s=D._store_vec((0, 0, spin)), constraints=constraints,
-               components=[component], max_components=1, work_units=1, start_time_s=V._encoded(0),
-               end_time_s=V._encoded(duration), duration_s=V._encoded(duration),
-               coverage='synthetic', grid_id=W._hash('grid'), radial_band=0,
-               chart=W._hash('chart'), source_chart_id=W._hash('chart'))
-    if duration:
-        row['interval_id'] = W._hash(row)
-    else:
-        row['current_geometry_id'] = W._hash('static')
-    return D._issue(D.DifferentialSupport, row, budget), key
-
-
-def _plane(normal, spin=0):
-    if spin:
-        return dict(kind='rotated-normal', normal=D._store_vec(normal),
-                    angular_velocity_rad_s=D._store_vec((0, 0, spin)))
-    return dict(kind='fixed-plane', normal=D._store_vec(normal), offset=V._encoded(0))
+if __package__ == 'integration.geometry':
+    from fixtures.shell_heat_fixtures import (
+        PI, bracket as _bracket, initial as _initial, mesh as _mesh,
+        plane as _plane, shell as _shell, support as _support,
+    )
+else:
+    from ...fixtures.shell_heat_fixtures import (
+        PI, bracket as _bracket, initial as _initial, mesh as _mesh,
+        plane as _plane, shell as _shell, support as _support,
+    )
 
 
 def _comparison(bounds, reference):
@@ -113,50 +81,6 @@ def _sweep(case, width, leaves, budget):
     return dict(case=case, requested=float(width), leaves=result['leaves'], work=result['work_units'],
                 met=result['met'], within_width=all(hi-lo <= width for lo, hi in
                   (result['inward'], result['outward'])), **signs)
-
-
-def _shell(lines, radii, normals, budget, *, spin=0, snapshot=False):
-    layer = V.RadialLayer(*radii, budget=budget)
-    constraints = {str(i): _plane(normal, spin) for i, normal in enumerate(normals)}
-    if snapshot:
-        # The same turned planes, met at the start of a later interval.
-        constraints = {name: dict(kind='snapshot-rotated', constraint=plane, snapshot_offset_s=V._encoded(1),
-                                  angular_velocity_rad_s=D._store_vec((0, 0, spin)))
-                       for name, plane in constraints.items()}
-        spin = 0
-    groups = list(product((-1, 1), repeat=len(normals)))
-    supports, keys = [], {}
-    for index in product(range(len(lines)-1), repeat=3):
-        box = V.CartesianCell(tuple(lines[i] for i in index), tuple(lines[i+1] for i in index), budget=budget)
-        for group in groups:
-            support, key = _support(box, layer, constraints, group, budget, index=index,
-                                       duration=int(bool(spin)), spin=spin)
-            supports.append(support)
-            keys[key] = group, index
-    return supports, keys
-
-
-def _initial(lines, supports, keys, width, budget, *, relative=None, leaves=256):
-    # As in test_pose_rounding_width, supply only synthetic geometry, with no collar.
-    header = dict(native_cells=[], funding_id=W._hash('fund'), collar_plan_id=None,
-                  source={'fixture_only': True}, current_geometry_id=W._hash('static'),
-                  network_id=W._hash('network'), start_time_s=V._encoded(0), grid_id=W._hash('grid'),
-                  grid_lines=[D._store_vec(lines)]*3, grid_origin_m=D._store_vec((0, 0, 0)),
-                  grid_basis=[D._store_vec(axis) for axis in V._IDENTITY],
-                  support_ids=[s.support_id for s in supports], component_keys=list(keys),
-                  component_registry={}, excluded_static_cells=[])
-    partition = SimpleNamespace(supports=supports, record=lambda: header, partition_id=W._hash(header))
-    bounds = D.enclose_initial_partition(partition, max_volume_error_m3=width, max_leaves=leaves,
-                                         relative_error=relative, budget=budget)
-    funding = SimpleNamespace(funding_id=header['funding_id'], _snapshot=SimpleNamespace(nbytes=64),
-                              descriptor=lambda: dict(source=header['source'], cell_geometries=[]))
-    return funding, bounds, supports
-
-
-def _mesh(inputs, width, span, budget):
-    return M.build_differential_mesh(*inputs, endpoint='start', max_geometry_volume_error_m3=width,
-                                     max_leaves=256, max_witness_refinements=1,
-                                     max_thermal_span_m=span, budget=budget).record()
 
 
 def _summarise(keys, rows, unit, width):
