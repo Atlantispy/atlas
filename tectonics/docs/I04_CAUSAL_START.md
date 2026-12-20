@@ -812,7 +812,7 @@ joined behaviour and runtime savings remain unqualified.
 
 ## 4. Controls and what the checks establish
 
-The controls and their criteria were fixed in `tectonics/cases/i04_controls_v1.json` and approved, with the
+The controls and their criteria were fixed in `tectonics/src/atlas_tectonics/_fixtures/cases/i04_controls_v1.json` and approved, with the
 conditions above, before running. Results are in section 5.
 
 | Control | Criterion | Establishes |

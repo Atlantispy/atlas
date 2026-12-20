@@ -148,7 +148,10 @@ The 22 September 2026 assembled assessment is **PASS_SUPPORTED_WORKFLOW**, while
 reports technical qualification of supplied geology and supported motion, not
 generated geological realism. Reproduce its bounded selection with
 `python -I -B tectonics/verify.py --w01`; `verify.py:W01_GATES` owns the selections
-and `cases/w01_acceptance.json` the assumptions. The emitted record retains every
+and `verify.py:w01_acceptance_record` emits the status record (the archived assumptions
+record `tectonics/cases/w01_acceptance.json`, which also stated explicit limits and
+gates beyond the emitted status, was retired; see `docs/RETIRED.md`, parent `1e054dde`).
+The emitted record retains every
 test, elapsed time, source hashes before/after and runtime. Failed, skipped,
 empty or drifting selections cannot pass; no unrelated convection campaign runs.
 
@@ -913,6 +916,6 @@ overlap can still require quadratic work; indexing is not arbitrary cross-chart
 repair or a global disjoint-mesh certificate. Batching must preserve complete
 request checks, global hit/row/work ceilings, original order and fixed per-cell
 summation. Threading cannot multiply admission or change numerical arrays.
-[The scaling case](../cases/precursor_r2_scaling.json) and original tests/measurements
+The retired scaling case (`tectonics/cases/precursor_r2_scaling.json`; see `docs/RETIRED.md`, parent `1e054dde`) and original tests/measurements
 retain these limits. Static T04/T05/T06/T14/T15 credit does not qualify their dynamic
 scopes. Existing limitations on dipping structures and spherical-prior means remain.

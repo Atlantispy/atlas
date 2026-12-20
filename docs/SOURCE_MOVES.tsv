@@ -1141,3 +1141,8 @@ tectonics/tools/check/check_w09_erosion.py	docs/RETIRED.md
 tectonics/tools/check/check_w09_water.py	docs/RETIRED.md
 tectonics/tools/check/check_w11_guards.py	docs/RETIRED.md
 tectonics/tools/check/measure_w01_plate_shapes.py	docs/RETIRED.md
+tectonics/cases/i03_controls_v1.json	tectonics/src/atlas_tectonics/_fixtures/cases/i03_controls_v1.json
+tectonics/cases/i03_controls_v2.json	tectonics/src/atlas_tectonics/_fixtures/cases/i03_controls_v2.json
+tectonics/cases/i03_controls_v3.json	tectonics/src/atlas_tectonics/_fixtures/cases/i03_controls_v3.json
+tectonics/cases/i03_controls_v4.json	tectonics/src/atlas_tectonics/_fixtures/cases/i03_controls_v4.json
+tectonics/cases/i04_controls_v1.json	tectonics/src/atlas_tectonics/_fixtures/cases/i04_controls_v1.json

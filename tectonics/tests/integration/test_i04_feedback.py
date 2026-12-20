@@ -1,6 +1,6 @@
 """I04.4 the first property/motion feedback: the P5 -> I03 binding, the coupled endpoint fixed point, its ports (P5,
 P6, P7, P9), the zero and refusal branches, the P9 swap algebra, an oblique balance, the fv-cell-mean obligation and
-D1 provenance on an I02 ledger. Criteria are tectonics/cases/i04_controls_v1.json part_b, fixed before running.
+D1 provenance on an I02 ledger. Criteria are tectonics/src/atlas_tectonics/_fixtures/cases/i04_controls_v1.json part_b, fixed before running.
 Executed in the scratch candidate on Windows/CPython 3.12.14 (candidate controls, not acceptance).
 SPDX-License-Identifier: AGPL-3.0-only
 """

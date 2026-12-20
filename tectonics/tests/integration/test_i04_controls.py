@@ -1,6 +1,6 @@
 """I04b stage-finish controls: Case A frame invariance, Case B direction and length, the w and side disclosures, the
 time oracle and the coupled time refinement, reopen parity on an I02 ledger, and the lune/zigzag fixtures with their
-predeclared refusals. Criteria are tectonics/cases/i04_controls_v1.json part_b, fixed before running; numbers are
+predeclared refusals. Criteria are tectonics/src/atlas_tectonics/_fixtures/cases/i04_controls_v1.json part_b, fixed before running; numbers are
 written to the JSON file named by ATLAS_I04_CONTROLS_REPORT when that variable is set (they are not acceptance).
 Make that report with one process (the runner's --serial): each process merges its keys at exit, and parallel workers
 all exit together at the end of a run, so their keys can be lost.

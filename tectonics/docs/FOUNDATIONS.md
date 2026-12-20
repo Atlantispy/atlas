@@ -30,7 +30,7 @@ accounting and temperature samples, not E04 time integration, a constitutive law
 a global disjoint dynamics mesh or accepted physical plate generation. R1's
 strict/scoped gates and all original numerical cases remain unchanged. The R2
 execution/indexing follow-up adds conservative candidate pruning and admitted
-independent batches, not equations; its [separate execution case](../cases/precursor_r2_scaling.json)
+independent batches, not equations; its separate execution case (retired; see `docs/RETIRED.md`, parent `1e054dde`)
 preserves the original R2 numerical tolerances and whole-request inventories.
 
 
@@ -174,8 +174,9 @@ operators. There is no process-global or persistent scientific result cache.
 ## W02 regional case: open/closed constant-density thickness transport
 
 This section extends the existing case notes; it does not revise the preceding
-periodic fixture or its acceptance thresholds. The executable case inventory is
-`cases/regional_transport.json`. All values are synthetic, not Earth calibration.
+periodic fixture or its acceptance thresholds. The historical case note
+`tectonics/cases/regional_transport.json` was retired (see `docs/RETIRED.md`, parent `1e054dde`).
+All values are synthetic, not Earth calibration.
 
 For cell means H_i on uniform fixed width dx, solve dH/dt + d(uH)/dx = 0.
 Face j is between cells j-1 and j; positive u and F point towards increasing x.
@@ -1387,7 +1388,7 @@ is refused. No original residual or physical tolerance is raised. New records
 identify this publication contract; old snapshots retain their historical checks,
 source identities and bytes without being relabelled as newly validated.
 
-The correction is registered in [stokes_r4_1_review.json](../cases/stokes_r4_1_review.json).
+The correction was registered in `tectonics/cases/stokes_r4_1_review.json` (retired; see `docs/RETIRED.md`, parent `1e054dde`).
 [Original review tests](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/3cr4-1-review-tests.json) and
 [measurements](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/3cr4-1-review-measurements.json) retain the old failures
 and corrected scope; this is implementation evidence, not geological validation.
@@ -1567,7 +1568,7 @@ source/execution identity still prevents an unrequested restart rebind.
 The method's finite-volume/Strang equations retain their existing identifier;
 source/version and the publication contract identify these arithmetic changes.
 
-[thermochemical_review_r4_2.json](../cases/thermochemical_review_r4_2.json)
+`tectonics/cases/thermochemical_review_r4_2.json` (retired; see `docs/RETIRED.md`, parent `1e054dde`)
 retains reference-invariance, short fixed-wall/source/epoch probes, historical
 restoration and changed-source refusal. Insulated variance decay, transpose and
 complement covariance, source and heated-conduction controls verify the declared

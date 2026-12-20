@@ -46,7 +46,7 @@ from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.planet.spherical_geometry import SphericalChart
 
 
-CASE = json.loads((Path(__file__).resolve().parents[2]/'cases'/'i04_controls_v1.json').read_text(encoding='utf-8'))
+CASE = json.loads((Path(__file__).resolve().parents[2]/'src/atlas_tectonics/_fixtures/cases/i04_controls_v1.json').read_text(encoding='utf-8'))
 FAMILY = CASE['family']
 RADIUS_M = CASE['sphere']['radius_m']
 EPOCH = 'i04-family-test-epoch'

@@ -661,7 +661,7 @@ scope; no rerun, Linux coverage or full physical validation is implied.
 
 ### Matched boundary diagnostics (roadmap B1)
 
-`tools/assess_boundary_kinematics.py` measures a saved world, a neutral boundary
+`tools/check/assess_boundary_kinematics.py` measures a saved world, a neutral boundary
 input or the admitted PB2002 source with the **same** geometry and velocity
 calculations. It does not generate or evolve a world, change its motion fit or
 decide whether the world is realistic. The neutral input retains unit-vector
@@ -753,7 +753,7 @@ Replay from the repository root with the scientific environment, choosing a
 **new** output path (the tool refuses overwrite):
 
 ```text
-python -B tectonics/tools/assess_boundary_kinematics.py --input tectonics/cases/boundary-input-original-r1.json --input tectonics/cases/boundary-input-prototype-r1.json --reference development --run-id B1-retained-input-replay --report NEW-REPORT.json
+python -B tectonics/tools/check/assess_boundary_kinematics.py --input tectonics/cases/boundary-input-original-r1.json --input tectonics/cases/boundary-input-prototype-r1.json --reference development --run-id B1-retained-input-replay --report NEW-REPORT.json
 ```
 
 The input hashes, tool hash, protocol and reference identities are recorded.
