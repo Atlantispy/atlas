@@ -10,8 +10,8 @@ import unittest
 import numpy as np
 from numpy.testing import assert_allclose, assert_array_equal
 
-from atlas_tectonics import (ThermalParameters, PlateCoolingParameters, BoussinesqMaterial,
-    ThermalSupportParameters, thermal_density, thermal_column_response, plate_thermal_response,
+from atlas_tectonics import (ThermalParameters, PlateCoolingParameters,
+    thermal_density, thermal_column_response, plate_thermal_response,
     thermal_support_columns, finite_plate_temperature, boussinesq_response, TectonicsError,
     CoolingHistory, GeologicalCase)
 from atlas_tectonics.integration.reuse import cached_plate_thermal_response, CachePolicy, ReuseController
@@ -19,12 +19,9 @@ from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits
 from tests.planet.test_w01_geological_description import ingredients
 from tests.planet.test_w01_initial_sampling import initial, regional_case
+from tests.fixtures.w03_thermal_fixtures import MAT, SUPPORT
 
-MAT = BoussinesqMaterial('thermal-support-test', 'Authored analytic fixture, not Earth fit',
-    3300., 1000., 3.3, 3e-5, 1300., 0., 0., (300., 1300.), .05)
 PLATE = PlateCoolingParameters(ThermalParameters('support-cooling', 'synthetic', 300., 1300., 1e-6), 1e5, 3.3)
-SUPPORT = ThermalSupportParameters('ridge-reference', 'synthetic uniform local compensation',
-    'local-surface', 'column-isostasy', 3300., 1000., 10., .1)
 TIME = PLATE.thickness_m**2/PLATE.thermal.diffusivity_m2_s
 
 

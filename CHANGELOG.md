@@ -3,6 +3,15 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev451 - 2026-12-20
+
+- Share the W03 material and local compensation parameters between the
+  thermal support and workflow tests. No test now imports
+  `test_w03_thermal_support`. Both modules still import W01 tests.
+- Index the shared fixture in `docs/SHARED_ENGINEERING.md`. The cooling
+  models remain local to each test module. IT-07 remains open with 86 package-qualified imports (30 callers, 20 targets) and 95 imports in the broader inventory (35 callers, 26 targets).
+- Package sources in tectonics/src and shared are unchanged. The version bump changes W12 execution identity under the dev428 continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev450 - 2026-12-20
 
 - Share the raw seeded-world settings builder across admission, solution save

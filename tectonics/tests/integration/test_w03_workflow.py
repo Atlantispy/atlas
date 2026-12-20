@@ -26,7 +26,7 @@ from atlas_tectonics.integration.workflows.drained_column_workflow import (initi
 from tests.planet.test_w01_geological_description import ROCK, WATER, SOURCE, column, layer
 from tests.planet.test_w01_initial_sampling import initial
 from tests.regional.test_w01_regional_forcing import box, definition, motion, planar, store_limits
-from tests.thermal.test_w03_thermal_support import MAT, SUPPORT
+from tests.fixtures.w03_thermal_fixtures import MAT, SUPPORT
 
 
 MODEL = CompactionParameters('w03-assembly', 'synthetic uncalibrated sediment',
