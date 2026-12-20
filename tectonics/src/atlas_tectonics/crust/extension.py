@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
 from atlas_tectonics._validation import TectonicsError, scalar, frozen, read_array
 from atlas_tectonics._validation import within_budget
-from atlas_tectonics.materials.materials import (MaterialCohort, MaterialState, MaterialBoundary, _name,
+from atlas_tectonics.materials.materials import (MaterialState, MaterialBoundary, _name,
                         _json, _immutable_bytes, _account)
 from atlas_tectonics.planet.mesh import ColumnGrid1D
 from atlas_tectonics.planet.remapping import _inventories, _publish, ale_timestep_limit

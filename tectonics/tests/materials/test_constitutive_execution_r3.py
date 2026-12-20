@@ -3,8 +3,6 @@ SPDX-License-Identifier: AGPL-3.0-only
 """
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from dataclasses import replace
-import copy
-import hashlib
 import json
 from pathlib import Path
 import tempfile
@@ -17,7 +15,7 @@ from unittest import mock
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_array_equal
-from atlas_tectonics import (PreparedRheology, RheologyProfile, reference_rheology,
+from atlas_tectonics import (PreparedRheology, reference_rheology,
     ConstitutiveLimits, DiffusiveScales, LawResult, save_law_result, load_law_result,
     DamageLengthScale, PreparedDamageRegularisation, TectonicsError)
 import atlas_tectonics.integration.parallel.execution as execution

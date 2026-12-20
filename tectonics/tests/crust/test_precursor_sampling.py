@@ -8,19 +8,18 @@ import itertools
 import math
 import unittest
 import numpy as np
-from numpy.polynomial.legendre import leggauss
 
 from atlas_tectonics import (
-    PreparedPrecursor, InitialSamplingCell, PrecursorSamplingLimits,
+    PreparedPrecursor,
     ThermalInitialProfile, LayerComponent, SurfaceSelector, SubsurfaceBody,
-    FeatureGeometry, GeologicalProvince, FeaturePrecedence, WeakZoneDescription,
+    FeatureGeometry, FeaturePrecedence, WeakZoneDescription,
     FaultDescription, PlanarGeometry, SphericalFrame, SphericalChart, SphericalGeometry,
     MaterialVolumeBasis, GeologyError, TectonicsError,
     SeededSpatialPrior, InitialScalarField, InputOrigin, GeologySource,
 )
 from atlas_tectonics.crust.precursor_sampling import _prior_mean
 from tests.fixtures.precursor_fixtures import (case,state,mixed_case,cell,rectangle,column,layer,
-    REQUEST,FRAME,SOURCE,ROCK,ROCK_B,WATER,OLD,YOUNG,TEMP)
+    REQUEST,FRAME,SOURCE,ROCK,ROCK_B,WATER,OLD,YOUNG)
 
 
 def phase_totals(result):

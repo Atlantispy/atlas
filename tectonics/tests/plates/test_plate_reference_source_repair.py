@@ -7,7 +7,6 @@ All earlier tests, scientific thresholds and source pins remain unchanged.
 """
 from dataclasses import FrozenInstanceError
 import hashlib
-import importlib.util
 import json
 from pathlib import Path
 import pickle
@@ -22,7 +21,7 @@ import numpy as np
 from numpy.testing import assert_array_equal
 
 from atlas_tectonics.plates.reference_dataset import (
-    ReferenceDataError, ReferenceCurve, PB2002_FILES, load_pb2002, lonlat_vectors,
+    ReferenceDataError, PB2002_FILES, load_pb2002, lonlat_vectors,
     parse_dig, spherical_ring_measures, verify_source_bytes,
 )
 from atlas_tectonics.plates.reference_acceptance import (

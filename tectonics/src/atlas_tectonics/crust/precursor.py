@@ -22,7 +22,7 @@ from atlas_tectonics.history.geological_records import (GeologyError, Geological
 from atlas_tectonics.history.geological_case import (GeologicalCase, _json, _snapshot,
     restore_geological_case)
 from atlas_tectonics.history.geological_domain import GeologicalDomain
-from atlas_tectonics.planet.geometry import _check_cancel, GeometryLimits
+from atlas_tectonics.planet.geometry import _check_cancel
 from atlas_tectonics.materials.material_library import EarthMaterialLibrary, restore_material_library
 from atlas_tectonics.integration.resources import select_budget
 from atlas_tectonics.integration.resources import _immutable_deepcopy

@@ -16,7 +16,7 @@ from atlas_tectonics.integration.parallel.execution import ExecutionPolicy, Kern
 from atlas_tectonics._validation import input_shape, snapshot
 from atlas_tectonics.history.geological_records import GeologyError, _names
 from atlas_tectonics.planet.geometry import PlanarGeometry, _check_cancel
-from atlas_tectonics.planet.spherical_geometry import SphericalGeometry, _directions
+from atlas_tectonics.planet.spherical_geometry import _directions
 from atlas_tectonics.materials.constitutive_execution import _Cancellation
 
 
@@ -252,7 +252,7 @@ def sample_cells(plan, cells, **kwargs):
     retained = (4*sum(c.footprint.retained_bytes for c in cells) + 512*vertices
                 + 512*n + 384*rows + 192*phases + 64*n*len(fields) + (1<<20))
     with plan._dispatch_lock, plan._operation(cancel), plan.budget.reserve(retained, category='precursor-batch-results'):
-        for g in supports.values():
+        for _g in supports.values():
             _check_cancel(cancel)
         if not overlap:
             plan._validate_cell_overlaps(cells, plan.budget, cancel)

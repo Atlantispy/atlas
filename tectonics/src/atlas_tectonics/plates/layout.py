@@ -16,7 +16,7 @@ from dataclasses import dataclass, asdict, replace
 import hashlib
 import math
 import numpy as np
-from atlas_tectonics.planet.geometry import GeometryError, _check_cancel, _json, _limits
+from atlas_tectonics.planet.geometry import GeometryError, _check_cancel, _limits
 from atlas_tectonics.integration.resources import select_budget
 from atlas_tectonics.planet.planetary_generation import PlanetPartitionSettings, generate_planetary_partition, _runtime
 from atlas_tectonics.planet.spherical_atlas import build_spherical_atlas, _angle

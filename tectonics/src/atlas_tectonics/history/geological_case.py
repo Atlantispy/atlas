@@ -25,7 +25,7 @@ from atlas_tectonics.history.geological_records import (GeologyError, GeologySou
     WeakZoneDescription, FeaturePrecedence, _name, _names)
 from atlas_tectonics.materials.materials import MaterialCohort
 from atlas_tectonics._validation import scalar, TectonicsError
-from atlas_tectonics.planet.geometry import PlanarGeometry, GeometryLimits, _limits, _check_cancel
+from atlas_tectonics.planet.geometry import PlanarGeometry, _limits, _check_cancel
 from atlas_tectonics.planet.spherical_geometry import SphericalGeometry, SphericalChart
 from atlas_tectonics.planet.spherical_atlas import SphericalAtlas, _restore_atlas
 from atlas_tectonics.plates.boundaries import BoundaryNetwork, BoundaryRegion, build_boundary_network
@@ -226,7 +226,7 @@ class GeologicalCase:
             geometry_bytes = sum(len(g.wkb if type(g) is PlanarGeometry else g._projected.wkb) for g in stored_geometries.values())
             if type(topology) is SphericalAtlas:
                 geometry_bytes += topology.vertex_directions.nbytes
-            for geometry in unique_geometries.values():
+            for _geometry in unique_geometries.values():
                 _check_cancel(cancel)
             def selector(s, *, area=False, half_width=None):
                 kinds = set()

@@ -4,9 +4,6 @@ No external acquisition or broad benchmark. Temporary stores use the existing
 lossless transaction/dedup implementation; old evidence is never re-bound.
 """
 from concurrent.futures import CancelledError, ThreadPoolExecutor
-from dataclasses import replace, FrozenInstanceError
-import hashlib
-import json
 from pathlib import Path
 import subprocess
 import sys
@@ -17,16 +14,16 @@ from unittest import mock
 import numpy as np
 
 from atlas_tectonics import (
-    PreparedPrecursor, PrecursorSamplingLimits, InitialSamples,
+    PreparedPrecursor, PrecursorSamplingLimits,
     save_precursor_state, load_precursor_state, save_initial_samples, load_initial_samples,
-    TectonicsError, GeologyError, InputOrigin, CoolingHistory,
+    TectonicsError, GeologyError, CoolingHistory,
     ThermalInitialProfile,
     SphericalFrame, SphericalChart, SphericalGeometry,
 )
 from atlas_tectonics.crust.precursor import _precursor_snapshot, restore_precursor_state
 from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.codecs.storage import ArrayStore,StoreLimits,StoreError
-from tests.fixtures.precursor_fixtures import state,case,mixed_case,rectangle,cell,REQUEST,SOURCE
+from tests.fixtures.precursor_fixtures import state,case,mixed_case,rectangle,cell,REQUEST
 from tests.crust.test_precursor_sampling import prior_state
 import tests.integration.test_precursor_contracts as contracts
 

@@ -12,7 +12,7 @@ from concurrent.futures import CancelledError
 import numpy as np
 from numpy.testing import assert_allclose, assert_array_equal
 
-from atlas_tectonics import (ConstitutiveLimits, DiffusiveScales, RheologyProfile,
+from atlas_tectonics import (ConstitutiveLimits, DiffusiveScales,
     reference_rheology, evaluate_rheology, advance_memory, strain_rate_invariant,
     BoussinesqMaterial, boussinesq_response, stress_and_dissipation, TectonicsError)
 from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError

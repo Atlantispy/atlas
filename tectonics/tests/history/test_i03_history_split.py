@@ -7,18 +7,14 @@ is stored in the step's arrays, and restoring the step applies the split again. 
 SPDX-License-Identifier: AGPL-3.0-only
 """
 from fractions import Fraction
-import math
 from pathlib import Path
 import sys
 import unittest
-
-import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tests.fixtures.i03_fixtures as F                                    # noqa: E402
 
 from atlas_tectonics.integration.geometry import splits as X         # noqa: E402
-from atlas_tectonics.integration.geometry import sphere as S         # noqa: E402
 from atlas_tectonics.integration import transfer as T       # noqa: E402
 
 DEGREES = 2.

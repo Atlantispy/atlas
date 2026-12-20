@@ -5,16 +5,12 @@ source verification is a separate command which fails closed if files are absent
 Synthetic geometry validates maths only; it never impersonates an Earth dataset.
 """
 from concurrent.futures import CancelledError, ThreadPoolExecutor
-from dataclasses import replace, FrozenInstanceError
+from dataclasses import replace
 from pathlib import Path
-from decimal import Decimal
 from unittest import mock
 import hashlib
 import importlib.util
-import io
-import json
 import math
-import pickle
 import tempfile
 import threading
 import unittest
@@ -25,13 +21,13 @@ from numpy.testing import assert_allclose, assert_array_equal
 from atlas_tectonics import Rotation
 from atlas_tectonics.plates.reference import COCOS_COORDINATES, POLE_ROWS, STEP_ROWS, reference_motion_sample
 from atlas_tectonics.plates.reference_dataset import (
-    ReferenceDataError,EulerPole,BoundaryStep,
-    PB2002_COMMIT,PB2002_FILES,source_manifest,verify_source_bytes,
+    ReferenceDataError,EulerPole,
+    PB2002_COMMIT,source_manifest,verify_source_bytes,
     parse_dig,parse_poles,parse_steps,load_pb2002,lonlat_vectors,
     spherical_ring_measures,sample_ring_at_scale,multiscale_ring_measures,step_motion,
 )
 from atlas_tectonics.plates.reference_acceptance import (
-    reference_protocol,boundary_inventory,
+    reference_protocol,
     write_report_snapshot,read_report_snapshot,
     compare_distributions,_vertex_key,
 )

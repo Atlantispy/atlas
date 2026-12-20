@@ -6,16 +6,14 @@ only index/execution checks, not independent verification of the geometry engine
 No timing thresholds, relaxed earlier tolerances, world simulation or installation.
 """
 from concurrent.futures import ThreadPoolExecutor, CancelledError
-from dataclasses import FrozenInstanceError, replace
+from dataclasses import FrozenInstanceError
 from fractions import Fraction
 import copy
-import hashlib
 import json
 import math
 import os
 from pathlib import Path
 import pickle
-import sqlite3
 import subprocess
 import sys
 import tempfile

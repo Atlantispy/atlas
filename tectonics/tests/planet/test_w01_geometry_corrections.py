@@ -6,7 +6,7 @@ not the same floating implementation or an enlarged boundary band. Tolerances
 come from the existing geometry fixture. No timing limits or geological claims.
 """
 from pathlib import Path
-import sys,math,json,unittest,threading,copy
+import math,json,unittest,copy
 import numpy as np
 import shapely
 from decimal import Decimal, localcontext
@@ -76,7 +76,7 @@ class ReportedStage2Regressions(unittest.TestCase):
 
     def test_random_spherical_rectangles_analytic_solid_angle(self):
         rng=np.random.default_rng(234012)
-        for i in range(80):
+        for _i in range(80):
             chart=SphericalChart(SphericalFrame(2.,'r'),tuple(rng.normal(size=3)))
             x0,x1=sorted(rng.uniform(-2,2,2));y0,y1=sorted(rng.uniform(-2,2,2))
             xy=np.array([[x0,y0],[x1,y0],[x1,y1],[x0,y1]])

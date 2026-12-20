@@ -7,7 +7,6 @@ Unknown findings fail closed; all original test cases remain separate/unchanged.
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 import copy
 from dataclasses import FrozenInstanceError
-import hashlib
 import json
 import math
 from pathlib import Path

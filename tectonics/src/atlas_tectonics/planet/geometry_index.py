@@ -13,13 +13,11 @@ from typing import Any
 
 import numpy as np
 import shapely
-from shapely.geometry import GeometryCollection
 from shapely.strtree import STRtree
 
-from atlas_tectonics.planet.geometry import (PlanarGeometry, GeometryError, GeometryLimits, _limits, _label,
-    _json, _point_shape, _typed_frozen, _check_cancel)
+from atlas_tectonics.planet.geometry import (PlanarGeometry, GeometryError, _limits, _label,
+    _json, _point_shape, _check_cancel)
 from atlas_tectonics.planet.spherical_geometry import SphericalGeometry, SphericalChart, _directions, _DEFAULT_ANGULAR_BAND
-from atlas_tectonics.planet.coordinates import SphericalFrame
 from atlas_tectonics._validation import read_array, scalar
 from atlas_tectonics.integration.resources import elements, select_budget
 
@@ -94,7 +92,7 @@ class GeometryIndex:
                 _,shapes,owners=grouped[key]
                 for part in _parts(g._projected._geom if self.spherical else g._geom):
                     shapes.append(part);owners.append(i)
-            for key,(chart,shapes,owners) in sorted(grouped.items()):
+            for _key,(chart,shapes,owners) in sorted(grouped.items()):
                 if len(shapes)>self.limits.max_hits:raise GeometryError('index entry count exceeds query envelope')
                 if chart is None:
                     # Exact planar predicates use private prepared copies only.
@@ -158,7 +156,7 @@ class GeometryIndex:
                 rows=[];candidate_count=0;hit_count=0
                 for start in range(0,n,batch):
                     _check_cancel(cancel);part=p[start:start+batch]
-                    for chart,tree,owners,entries in groups:
+                    for chart,tree,owners,_entries in groups:
                         if chart:
                             local=part@chart.basis.T;valid=np.flatnonzero(local[:,2]>=chart.min_cosine/2)
                             if not len(valid):continue

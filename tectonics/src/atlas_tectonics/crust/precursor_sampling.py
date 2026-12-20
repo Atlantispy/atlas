@@ -24,9 +24,9 @@ import shapely
 from shapely.strtree import STRtree
 
 from atlas_shared.formulas import sphere
-from atlas_tectonics._validation import scalar, input_shape, read_array, TectonicsError
+from atlas_tectonics._validation import scalar, input_shape, read_array
 from atlas_tectonics.history.geological_records import GeologyError, _name, _names
-from atlas_tectonics.history.geological_case import _json, _check_geometry_frame
+from atlas_tectonics.history.geological_case import _json
 from atlas_tectonics.planet.geometry import PlanarGeometry, GeometryLimits, GeometryError, _check_cancel
 from atlas_tectonics.planet.spherical_geometry import SphericalGeometry, _directions
 from atlas_tectonics.planet.geometry_index import GeometryIndex, GeometryFeature
@@ -954,7 +954,7 @@ class PreparedPrecursor:
                 phase_start = phase_end
             arrays['phase_volume_residual_m3'] = phase_sum-arrays['bulk_volume_m3']
             arrays['reference_mass_known'] = np.full(len(phase_rows), reference_t is not None, dtype=bool)
-            for i, (gid, g) in enumerate(sorted(unique_supports.items())):
+            for i, (_gid, g) in enumerate(sorted(unique_supports.items())):
                 arrays['support_'+str(i)] = np.frombuffer(g.wkb if type(g) is PlanarGeometry else g._projected.wkb, dtype='u1')
             supports = {gid: {'array': 'support_'+str(i), 'geometry': g.descriptor()} for i, (gid, g) in enumerate(sorted(unique_supports.items()))}
             return InitialSamples(state, 'cells', {'plan_id': self.identity, 'requested_fields': fields,
@@ -1026,7 +1026,7 @@ def _check_cell_overlaps(cells, geometry_limits, limits, budget, cancel, *, diag
         # identical-footprint group is already a proof of double-counted volume.
         for group in groups:
             group.sort(key=lambda i: (cells[i].top_depth_m, cells[i].bottom_depth_m, i))
-            for ia, ib in zip(group, group[1:]):
+            for _ia, _ib in zip(group, group[1:]):
                 _check_cancel(cancel)
         footprints = tuple(cells[group[0]].footprint for group in groups)
         work = 0

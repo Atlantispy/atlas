@@ -153,7 +153,7 @@ class FullVectorTests(unittest.TestCase):
                     radius = state.network.sphere.radius_m
                     self.assertLessEqual(float(np.linalg.norm(vector-np.cross(omega, point*radius))), ANGULAR*speed)
                     self.assertLessEqual(abs(float(local[2])), ANGULAR*speed)     # no radial motion in a rotation
-                for (vertex, plate), vector in extract.vertex_velocity_m_s.items():
+                for (_vertex, plate), vector in extract.vertex_velocity_m_s.items():
                     self.assertEqual(plate, 'A')
                     self.assertEqual(len(vector), 3)
 

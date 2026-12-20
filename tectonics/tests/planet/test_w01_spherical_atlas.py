@@ -7,14 +7,12 @@ membership predicates. Indexed-vs-exhaustive tests are integration evidence.
 from concurrent.futures import ThreadPoolExecutor, CancelledError
 from dataclasses import FrozenInstanceError, replace
 import copy
-import hashlib
 import itertools
 import json
 import math
 import os
 from pathlib import Path
 import pickle
-import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -25,10 +23,10 @@ from unittest import mock
 import numpy as np
 from numpy.testing import assert_allclose, assert_array_equal
 from atlas_tectonics import (SphericalFrame, SphericalChart, SphericalGeometry,
-    SphericalPatch, SphericalAtlas, build_spherical_atlas as build,
+    SphericalPatch, build_spherical_atlas as build,
     stitch_spherical_networks as stitch, save_spherical_atlas as save,
     load_spherical_atlas as load, Rotation, GeometryError, GeometryLimits, TectonicsError,
-    BoundaryRegion, build_boundary_network)
+    build_boundary_network)
 from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits, StoreError
 from atlas_tectonics.planet.spherical_atlas import _restore_atlas

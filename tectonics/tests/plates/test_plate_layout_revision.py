@@ -5,10 +5,8 @@ motion are withheld from generation. Older fixtures/tolerances remain untouched.
 Only bounded synthetic arrays and temporary local stores; no network or install.
 """
 from concurrent.futures import CancelledError
-from dataclasses import replace, FrozenInstanceError
+from dataclasses import replace
 from pathlib import Path
-import hashlib
-import json
 import math
 import os
 import subprocess
@@ -28,7 +26,7 @@ from atlas_tectonics.plates.reference import (AREA_ROWS, COCOS_COORDINATES, STEP
     plate_reference_record, outline_reference_record, reference_area_fractions,
     reference_motion_sample, spherical_ring_metrics, lonlat_directions)
 from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
-from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits, StoreError
+from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits
 
 SPHERE=SphericalFrame(2.,'synthetic-reference-revision')
 ATOL=2e-12  # Existing W01 geometric angular/relative comparison level.

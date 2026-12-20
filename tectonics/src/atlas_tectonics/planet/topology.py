@@ -20,7 +20,7 @@ from atlas_tectonics.planet.mesh import ColumnGrid1D
 from atlas_tectonics.materials.materials import (MaterialState, _name, _json, _account,
                         restore_material_state)
 from atlas_tectonics.regional.regional import _METRICS
-from atlas_tectonics.planet.remapping import (_mesh_state, _inventories, RemapPlan, remap_materials, advect_ale)
+from atlas_tectonics.planet.remapping import (_mesh_state, _inventories, remap_materials, advect_ale)
 
 
 @dataclass(frozen=True,slots=True)
@@ -79,7 +79,7 @@ class PlateTopology1D:
         parents={p.plate_id:p.parent_plate_ids for p in self.plates}
         for b in self.blocks:
             if b.plate_id not in parents:raise TectonicsError('block references unknown plate')
-        for retired,active in ((self.retired_block_ids,bids),(self.retired_boundary_ids,fids)):
+        for retired,_active in ((self.retired_block_ids,bids),(self.retired_boundary_ids,fids)):
             for k in retired:_name(k,'retired ID')
         object.__setattr__(self,'topology_id',hashlib.sha256(_json(self.descriptor())).hexdigest())
 

@@ -30,7 +30,7 @@ from atlas_tectonics.planet.coordinates import SphericalFrame
 from atlas_tectonics._validation import read_array, scalar
 from atlas_tectonics._validation import unit_rows
 from atlas_tectonics.planet.geometry import (GeometryError, _limits, _label, _json, _point_shape,
-                       _check_cancel, GeometryLimits)
+                       _check_cancel)
 from atlas_tectonics.integration.resources import select_budget, elements
 from atlas_shared.execution.budgets import reserve_budgets
 from atlas_tectonics.integration.resources import _immutable_deepcopy
@@ -38,7 +38,7 @@ from atlas_tectonics.integration.resources import require_sha256
 from atlas_tectonics.integration.reuse import content_record
 from atlas_tectonics.planet.spherical_geometry import (SphericalChart, SphericalGeometry, _directions, _ring_area,
                                                      _rotate_minor_arc_rows)
-from atlas_tectonics.planet.geometry_index import GeometryFeature, GeometryIndex
+from atlas_tectonics.planet.geometry_index import GeometryIndex
 from atlas_tectonics.plates.boundaries import (BoundaryRegion, BoundaryNetwork, SharedBoundary,
                          BoundaryJunction, BoundaryFrames, BoundaryKinematics)
 
@@ -776,7 +776,7 @@ def stitch_spherical_networks(networks, vertices, vertex_bindings, *, region_bin
                             'vertex_bindings': list(binding), 'maximum_attachment_error_rad': float(errors.max()),
                             'region_bindings': [[r.region_id, provided.get((name,r.region_id),r.region_id)]
                                                 for r in network.regions]})
-            for region_index, region in enumerate(network.regions):
+            for _region_index, region in enumerate(network.regions):
                 # The network retains authored regions in their source charts,
                 # but its atomic edges and index use the declared domain chart.
                 aligned = region.geometry.in_chart(network.domain.chart, limits=limits, budget=policy)

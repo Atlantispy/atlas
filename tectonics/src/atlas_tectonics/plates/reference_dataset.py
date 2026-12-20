@@ -175,7 +175,7 @@ def parse_dig(raw: bytes | str, kind: str, *, preserve_source_geometry=False) ->
     polygons as evidence; preservation never grants geometric validity.
     """
     records, title, points = [], None, []
-    for line_number, line in enumerate(_decode(raw).splitlines(), 1):
+    for _line_number, line in enumerate(_decode(raw).splitlines(), 1):
         text = line.strip()
         if not text:
             continue

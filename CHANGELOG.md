@@ -3,6 +3,20 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev436 - 2026-12-20
+
+### Unused imports and loop variables in five domain packages and their tests (audit MF-18)
+
+- Removed 86 unused imports and marked 17 unused loop bindings across crust,
+  history, materials, planet and plates. The constitutive execution test still
+  loads SciPy before recording thread pool limits.
+- This covers part of MF-18. The geological case stubs and the plate layout
+  measurement script are unchanged. Two shared engineering links now follow
+  the moved source lines.
+- The version bump changes execution identity. The W12 continuation rules
+  from `0.1.0.dev428` still apply. Separately, `check_w07_mechanics.py` binds
+  reports to source files, so earlier W07 reports cannot accompany these sources.
+
 ## 0.1.0.dev435 - 2026-12-20
 
 ### Coupling and workflow cleanup (audit CP-18)

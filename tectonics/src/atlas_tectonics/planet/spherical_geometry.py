@@ -13,11 +13,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import hashlib
 import math
-from typing import Any, cast
+from typing import cast
 
 import numpy as np
 import shapely
-from shapely.geometry import Polygon, LineString
 from shapely.errors import GEOSException
 
 from atlas_shared.formulas import sphere
@@ -25,8 +24,8 @@ from atlas_tectonics._validation import read_array, scalar, unit_rows
 from atlas_tectonics.planet.coordinates import SphericalFrame
 from atlas_tectonics.integration.resources import elements, select_budget
 from atlas_tectonics.integration.resources import _immutable_deepcopy
-from atlas_tectonics.planet.geometry import (GeometryError, GeometryLimits, PlanarGeometry, _limits, _json,
-    _point_shape, _vertices, _preflight_vertices, _validate_shape, _validate_once, _typed_frozen,
+from atlas_tectonics.planet.geometry import (GeometryError, PlanarGeometry, _limits, _json,
+    _point_shape, _vertices, _preflight_vertices, _validate_once, _typed_frozen,
     _overlay_budget, _check_cancel)
 
 _SCHEMA_SPHERE='atlas.spherical-feature.v1'

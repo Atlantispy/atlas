@@ -28,11 +28,11 @@ from shapely.strtree import STRtree
 from atlas_shared.formulas import sphere
 from atlas_tectonics._validation import read_array, scalar
 from atlas_tectonics._validation import unit_rows
-from atlas_tectonics.integration.resources import elements, select_budget
+from atlas_tectonics.integration.resources import select_budget
 from atlas_tectonics.integration.resources import _immutable_deepcopy
 from atlas_tectonics.integration.resources import require_sha256
-from atlas_tectonics.planet.geometry import (GeometryError, GeometryLimits, PlanarGeometry, _limits,
-                       _label, _json, _typed_frozen, _check_cancel, _point_shape)
+from atlas_tectonics.planet.geometry import (GeometryError, PlanarGeometry, _limits,
+                       _label, _json, _check_cancel)
 from atlas_tectonics.planet.spherical_geometry import SphericalGeometry, SphericalChart, _rotate_minor_arc_rows
 
 _SCHEMA = 'atlas.shared-boundaries.v1'
@@ -525,7 +525,7 @@ def build_boundary_network(domain, regions, *, limits=None, budget=None, cancel=
             offsets = [0]; halfedges = []
             for rays in incidence:
                 rays.sort()
-                for k, (_, i, sign) in enumerate(rays):
+                for k, (_, _i, _sign) in enumerate(rays):
                     _, j, sign2 = rays[(k+1) % len(rays)]
                 halfedges.extend((i, sign) for angle, i, sign in rays); offsets.append(len(halfedges))
             # Region-to-edge CSR keeps repeated ownership lookup linear in the

@@ -25,7 +25,7 @@ from atlas_tectonics import (
     SphericalFrame, LocalCartesianFrame, convert_angles, convert_lengths,
     east_south_up_to_enu, enu_to_east_south_up,
     TimeUnit, TimeAxis, EpochOffset, SECOND, JULIAN_YEAR, JULIAN_MEGAYEAR,
-    advance_time, Rotation, rigid_velocity, TectonicsError,
+    advance_time, Rotation, TectonicsError,
 )
 from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics._validation import frozen

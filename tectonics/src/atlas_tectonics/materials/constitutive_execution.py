@@ -15,8 +15,8 @@ import threading
 
 import numpy as np
 
-from atlas_tectonics._validation import TectonicsError, input_shape, read_array, snapshot, scalar
-from atlas_tectonics.integration.resources import elements, select_budget
+from atlas_tectonics._validation import TectonicsError, snapshot, scalar
+from atlas_tectonics.integration.resources import select_budget
 from atlas_tectonics.integration.resources import check_event_or_callable
 from atlas_tectonics.integration.reuse import ExecutionContext, content_record
 from atlas_tectonics.integration.parallel.execution import KernelExecutor, ExecutionPolicy, _AdmittedCall

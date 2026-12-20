@@ -107,7 +107,7 @@ class PreparedPlanarProjection:
                  targets: tuple[PlanarGeometry, ...], *, source_ids: tuple[str, ...],
                  target_ids: tuple[str, ...], source_id: str, budget=None, cancel=None):
         _check_cancel(cancel); _label(source_id, 'projection source')
-        for collection, ids, label in ((sources, source_ids, 'source'),
+        for _collection, ids, label in ((sources, source_ids, 'source'),
                                        (targets, target_ids, 'target')):
             for name in ids: _label(name, label+' polygon ID')
         geometries = sources+targets

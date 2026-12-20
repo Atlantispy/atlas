@@ -15,7 +15,6 @@ import math
 import os
 from pathlib import Path
 import pickle
-import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -25,8 +24,7 @@ from unittest import mock
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_array_equal
-import shapely
-from shapely.geometry import Polygon, MultiPolygon, LineString
+from shapely.geometry import MultiPolygon
 
 from atlas_tectonics import (PlanarGeometry as PG, SphericalGeometry as SG,
     SphericalChart, SphericalFrame, BoundaryRegion as Region, BoundaryNetwork,

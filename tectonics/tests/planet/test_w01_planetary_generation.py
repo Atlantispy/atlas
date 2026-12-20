@@ -7,7 +7,6 @@ Prior fixtures and tolerances are unchanged. Temporary stores; no network writes
 from concurrent.futures import ThreadPoolExecutor, CancelledError
 from dataclasses import FrozenInstanceError, replace
 import copy
-import hashlib
 import json
 import math
 import os
@@ -27,7 +26,6 @@ from atlas_tectonics import (SphericalFrame, PlanetPartitionSettings, PlanetaryP
     generate_planetary_partition as generate, repatch_planetary_partition as repatch,
     generated_partition_id, GeometryLimits, GeometryError, Rotation,
     save_spherical_atlas as save, load_spherical_atlas as load)
-from atlas_tectonics.planet.geometry import _json
 from atlas_tectonics.planet.planetary_generation import _draw_sites
 from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.codecs.storage import ArrayStore,StoreLimits,StoreError

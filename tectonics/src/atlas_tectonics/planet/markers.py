@@ -7,7 +7,6 @@ separate velocity integration and are deliberately not inferred from mesh motion
 """
 from dataclasses import dataclass, field
 import hashlib
-import json
 import numpy as np
 from atlas_tectonics._validation import snapshot, scalar, TectonicsError
 from atlas_tectonics.materials.materials import _name, _json, _immutable_bytes, _end_time

@@ -64,7 +64,7 @@ class ExactSlipTests(unittest.TestCase):
                 self.assertLessEqual(abs(after.network.plate_area_m2()[plate]-areas[plate]), RELATIVE*areas[plate])
             rows = step.map.rows
             self.assertTrue(rows)
-            for donor, receiver, party, area in rows:
+            for donor, receiver, party, _area in rows:
                 self.assertGreaterEqual(donor, 0)
                 self.assertGreaterEqual(receiver, 0)
                 self.assertIsNone(party)
@@ -117,7 +117,7 @@ class DegenerateOverlayTests(unittest.TestCase):
         self.assertEqual(step.state.material.supplied(), state.material.supplied())
         for plate, area in state.network.plate_area_m2().items():
             self.assertLessEqual(abs(step.state.network.plate_area_m2()[plate]-area), RELATIVE*area)
-        for donor, receiver, party, area in step.map.rows:
+        for donor, receiver, party, _area in step.map.rows:
             self.assertGreaterEqual(donor, 0)
             self.assertGreaterEqual(receiver, 0)
             self.assertIsNone(party)

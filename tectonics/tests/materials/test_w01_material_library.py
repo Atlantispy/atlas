@@ -15,7 +15,6 @@ import math
 import os
 from pathlib import Path
 import pickle
-import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -27,14 +26,14 @@ import numpy as np
 from numpy.testing import assert_allclose, assert_array_equal
 from atlas_tectonics import (earth_material_library, EarthMaterialLibrary,
     EarthMaterialProfile, MaterialReferenceSource, PropertyDatum, MaterialLibraryError,
-    SedimentMatrixRecipe, PreparedMaterialTable, RadiogenicAssay, mix_materials,
+    RadiogenicAssay, mix_materials,
     sediment_matrix, save_material_library, load_material_library,
     resolve_geological_layer, GeologicalCase, GeologySource, MaterialCohort,
     CohortDescription, GeologicalLayer, LayerComponent, ColumnDescription,
     ThermalInitialProfile, GeologicalProvince, SurfaceSelector, FeaturePrecedence,
     save_geological_case, load_geological_case, TectonicsError)
 from atlas_tectonics.materials.material_library import (restore_material_library,
-    MAX_CATALOGUE_BYTES, PROPERTIES)
+    MAX_CATALOGUE_BYTES)
 from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits, StoreError
 from atlas_tectonics.integration.reuse import ExecutionContext

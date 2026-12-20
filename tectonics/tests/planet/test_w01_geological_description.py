@@ -6,13 +6,11 @@ separate schema consistency from unperformed sampling and physical calibration.
 from concurrent.futures import ThreadPoolExecutor, CancelledError
 from dataclasses import FrozenInstanceError, replace
 import copy
-import hashlib
 import json
 import math
 import os
 from pathlib import Path
 import pickle
-import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -28,7 +26,7 @@ from atlas_tectonics import (GeologySource, MaterialDefinition,
     GeologicalCase, save_geological_case, load_geological_case,
     MaterialCohort, PlanarGeometry, SphericalGeometry, SphericalChart,
     SphericalFrame, BoundaryRegion, build_boundary_network, PlanetPartitionSettings,
-    generate_planetary_partition, GeometryLimits, TectonicsError)
+    generate_planetary_partition, TectonicsError)
 from atlas_tectonics.history.geological_case import _snapshot, restore_geological_case
 from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.codecs.storage import ArrayStore,StoreLimits,StoreError
