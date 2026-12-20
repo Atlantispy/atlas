@@ -209,7 +209,7 @@ identity. The production inventory was then 122 files under the 128-file cap; th
 later [A3 capacity repair](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md#historical-repair-qualification)
 raised that cap to 512 files.
 
-The bounded runner is `tectonics/tools/check_evolving_inputs.py --report NEW.json`.
+The bounded runner is `tectonics/tools/check/check_evolving_inputs.py --report NEW.json`.
 It measures three changed regional requests and three changed elastic/load
 scenarios, cold versus prepared, including setup, source checks, complete output
 hashing and close. Upstream fixture construction and imports are excluded. It
@@ -419,7 +419,7 @@ admitted restoration envelope equals the actual restoration peak on every route.
 known/unknown signed heat, pressure and signed-zero handling, malformed/nonfinite
 records, immutable payloads and bounded cancellation/resource release.
 
-The reproducible timing driver is `tools/check_tectonic_history.py`; the original
+The historical timing driver [`check_tectonic_history.py` (`9e7e9296`, retired)](https://github.com/Atlantispy/atlas/blob/9e7e929692610f860b3cc61ff1429371aa1d8f54/tectonics/tools/check/check_tectonic_history.py) was retired in `0.1.0.dev521` (recovery parity and bounds remain in `tests/history/test_tectonic_history.py` and `tests/codecs/test_tectonic_history_codec.py`); the original
 report is archived at [`tectonic-history-r1.json` (`1542b8d7`)](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/tectonic-history-r1.json). It compares three already-completed outputs
 with latest-checkpoint recovery on the same prepared producer. It includes fresh
 history ownership, source verification, complete result hashing and store reopen

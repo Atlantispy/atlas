@@ -394,8 +394,7 @@ pre-copy deduplication reduced this final snapshot's array payload from 382,016
 to 373,040 bytes (8,976 bytes, 2.35%); no physical fields were dropped. Every
 measured owner returned to zero reserved bytes, with unchanged shared admission.
 
-Reproduce only when inputs/code/dependencies change or new coverage is needed:
-`python -B tectonics/tools/check_w07_workflow.py --report NEW.json`.
+Reproduce workflow checks only when inputs/code/dependencies change or new coverage is needed via `tests/integration/test_w07_workflow.py` (historical [`check_w07_workflow.py` (`9e7e9296`)](https://github.com/Atlantispy/atlas/blob/9e7e929692610f860b3cc61ff1429371aa1d8f54/tectonics/tools/check/check_w07_workflow.py) retired). Historically:
 `--mode acceptance` and `--mode timing` separate the two jobs. Existing reports
 cannot be overwritten; source changes fail the run rather than silently repin it.
 

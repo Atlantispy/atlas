@@ -460,9 +460,9 @@ ocean-age field; it cannot establish conservation or prove empirical accuracy.
 An illustrative terrain image is not a rendered tectonics result.
 
 The [morphology assessment](../../tools/check/assess_plate_layout_morphology.py) keeps
-reference exclusions, observation scale and withheld samples explicit. The
-[boundary coalescing/fairing helper](../../tools/run/new_world_boundary.py) remains an
-unintegrated diagnostic prototype, not the chosen realism repair. B1's matched
+reference exclusions, observation scale and withheld samples explicit. The retired
+[boundary coalescing/fairing helper (`9e7e9296`)](https://github.com/Atlantispy/atlas/blob/9e7e929692610f860b3cc61ff1429371aa1d8f54/tectonics/tools/run/new_world_boundary.py) was an
+unintegrated diagnostic prototype, not the chosen realism repair (see [RETIRED](../../../docs/RETIRED.md)). B1's matched
 measurement is implemented; the [causal-generation diagnosis](../NEW_WORLD_LAYOUT.md#causal-generation-diagnosis-and-replacement-design)
 shows that the missing evolution layer links the boundary, starting-crust and
 ocean-age defects. The replacement plan starts with coherent evolving state and

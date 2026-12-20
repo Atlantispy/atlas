@@ -122,15 +122,14 @@ denied by the local sandbox; the authorised rerun wrote evidence successfully.
 Review also corrected signed-heat cancellation scaling, retained metadata
 accounting, unresolvable motion and the physical support-height gap before r2.
 
-Reproduce from the repository root with `PYTHONPATH=tectonics/src;tectonics/tests`
-on Windows (use `:` on Linux), using the configured scientific Python:
+Run retained shortening tests from the repository root with `PYTHONPATH=tectonics;tectonics/src;shared/src;.`
+on Windows (`:` separators on POSIX), using the configured scientific Python (the standalone timing campaign `check_w08_shortening.py` last available at `849555af`):
 
 ```text
-python -B -m unittest test_w08_shortening test_w08_shortening_support -q
-python -B tectonics/tools/check_w08_shortening.py --output <new-report-path.json>
+python -P -B -m unittest tests.crust.test_w08_shortening tests.crust.test_w08_shortening_support -q
 ```
 
-The tool refuses an existing report path. No full R4.4 run, plots, CI, installation,
+The retired `check_w08_shortening.py` driver (`9e7e9296`) refused an existing report path. No full R4.4 run, plots, CI, installation,
 commit or push was needed. Required static safety: 13 maps/41 paths PASS; 31
 safety tests in 0.106 s, 30 passed and one environment skip.
 
@@ -276,12 +275,11 @@ source/runtime stamp, preventing later contexts from adopting stale prefix maps;
 small resource-test fixtures were enlarged to include its new 2 MiB scratch charge,
 not to raise production limits.
 
-Reproduce with the configured scientific Python and `PYTHONPATH=tectonics/src;tectonics/tests`
-on Windows (`:` separator on Linux):
+Run retained transform tests from the repository root with the configured scientific Python and `PYTHONPATH=tectonics;tectonics/src;shared/src;.`
+on Windows (`:` separators on POSIX; standalone timing campaign `check_w08_transform.py` last available at `849555af`):
 
 ```text
-python -B -m unittest test_w08_transform test_w08_deformation_network test_w08_planar_projection test_w08_planar_exchange test_w08_fault_slip -q
-python -B tectonics/tools/check_w08_transform.py --output <new-report-path.json>
+python -P -B -m unittest tests.plates.test_w08_transform tests.plates.test_w08_deformation_network tests.history.test_w08_planar_projection tests.history.test_w08_planar_exchange tests.plates.test_w08_fault_slip -q
 ```
 
 ### Software and papers checked
@@ -402,11 +400,10 @@ Required static checks also pass: 13 source maps / 41 paths and 31 tests in
 [Source-bound evidence](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/underthrust-r1.json) also passes an independent
 six-vertex ramp control and closed-form whole-block centroid integration. It
 records complete source/tool/contract hashes, literal inputs, runtime, all raw
-timings and full-output hash parity. Reproduce from the repository root with a
-new evidence path (the tool refuses overwrite):
+timings and full-output hash parity. Run retained underthrust tests from the repository root with `PYTHONPATH=tectonics;tectonics/src;shared/src;.` on Windows (`:` separators on POSIX; historical standalone measurement driver `check_underthrust.py` last available at `849555af`):
 
 ```text
-python -B tectonics/tools/check_underthrust.py --report <new-report-path.json>
+python -P -B -m unittest tests.subduction.test_underthrust -q
 ```
 
 On Windows, three changed outputs for a 64-parcel, eight-receiver section took

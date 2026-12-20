@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev521 - 2026-12-20
+
+- Retire the unreferenced New World B2 fairing prototype `tectonics/tools/run/new_world_boundary.py` and the 17 zero-external-caller standalone check/timing scripts (`check_i01_gibbs_provider.py`, `check_regional3d.py`, `check_regional_evolution3d.py`, `check_tectonic_history.py`, `check_underthrust.py`, `check_w07_coupling.py`, `check_w07_mechanics.py`, `check_w07_surface.py`, `check_w07_workflow.py`, `check_w08_magmatism.py`, `check_w08_shortening.py`, `check_w08_transform.py`, `check_w08_transport_lifetime.py`, `check_w09_erosion.py`, `check_w09_water.py`, `check_w11_guards.py` and `measure_w01_plate_shapes.py`), recording each retirement in `docs/RETIRED.md` and `docs/SOURCE_MOVES.tsv`.
+- Retain `tectonics/tools/check/check_evolving_inputs.py` because `tectonics/tools/check/check_w11_scale.py` imports it (`load_backend()`) and hashes it in `source_binding()` (tested by `tectonics/tests/integration/test_w11_scale.py`), and update stale references and broken links across `docs/ATLAS_ROADMAP.md`, `docs/SHARED_ENGINEERING.md`, `tectonics/README.md`, `tectonics/docs/how-it-works/04-new-worlds.md` and the affected specialist documents.
+- `atlas-shared` remains at `0.1.48`. The version bump to `0.1.0.dev521` changes W12 execution identity under the `0.1.0.dev428` continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev520 - 2026-12-20
 
 - Return immediately after the initial `hho_k2_solver.solve` recovery sweep (`k=0`) when all convergence tolerances pass and the face-residual column `state.r[:,0]` is identically zero, avoiding a duplicate `_sweep` pass on the unchanged solution while preserving the `k=1` compensated refinement whenever `state.r[:,0]` is nonzero; `k_used` records `0` on those zero-residual exits.

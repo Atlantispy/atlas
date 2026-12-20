@@ -186,8 +186,8 @@ not a calibrated confidence statement or blanket acceptance of tectonic dynamics
 
 The original W10 CLI ([`check_w10.py` at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/tools/check/check_w10.py)
 and `tectonics/verify.py --w10`) and its static output template were retired from
-this branch in #111; `Measurements` remains active in `tectonics/verify.py` for
-`check_w11_guards.py`, and active test selection uses `tectonics/verify.py`.
+this branch in #111; `Measurements` remains active in `tectonics/verify.py` (tested by
+`tests/integration/test_w10_profile.py`; standalone `check_w11_guards.py` last available at `849555af`), and active test selection uses `tectonics/verify.py`.
 Historically, the assessment checked committed
 surface, history and subduction reports against the local observation
 fixture without fitting or downloading, refusing stale required evidence rather than

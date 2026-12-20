@@ -182,7 +182,7 @@ approximation error remain distinct. It refuses unresolved rigid modes and
 oversized direct systems. Its 8×8-element reference allowance is 41,792,064 bytes;
 16×16 is refused under the 128 MiB limit.
 
-The [bounded runner](../tools/check/check_w07_mechanics.py) compares MAC 4/8/16 with
+The historical [bounded runner (`9e7e9296`, retired)](https://github.com/Atlantispy/atlas/blob/9e7e929692610f860b3cc61ff1429371aa1d8f54/tectonics/tools/check/check_w07_mechanics.py) compared MAC 4/8/16 with
 FE 2/4/8 on common physical quadrature and records error, unknown counts and elapsed
 time. Different raw grid sizes alone are not a speedup comparison. The independent
 analytic oracle defines the loads; neither discrete solver manufactures its own
@@ -271,13 +271,13 @@ numerical thread. Linux execution is not asserted by this Windows result.
 
 ### Reproduction and source identities
 
-From the Atlas root with its existing scientific Python environment:
+Focused FE reference and regional Stokes checks run from the repository root with `PYTHONPATH=tectonics;tectonics/src;shared/src;.` on Windows (`:` separators on POSIX) and the existing scientific Python environment (`check_w07_mechanics.py` last available at `849555af`; these retained tests do not reproduce the retired standalone measurement campaign or write a report):
 
 ```sh
-python -B tectonics/tools/check_w07_mechanics.py --report NEW-report.json
+python -P -B -m unittest tests.regional.test_w07_fe_reference tests.regional.test_regional_stokes_core tests.regional.test_regional_execution -q
 ```
 
-An existing report is never overwritten. The optional `--acceptance-only`
+The retired `check_w07_mechanics.py` runner never overwrote an existing report. The optional `--acceptance-only`
 mode labels its subset explicitly. This delivery's focused
 correction used `--fe-controls-only --prior-report` with the original report;
 it checks the exact prior failure set and unchanged non-runner identities before

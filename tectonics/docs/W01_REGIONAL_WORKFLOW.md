@@ -260,8 +260,7 @@ source-derived position/normal/pole rounding checks; maximum raw component
 differences 4.77449/1.94575 mm/a are not judged by the old twelve-row 0.2 mm/a
 excerpt allowance. That verifies Euler reconstruction, not force-derived history
 or generated realism. Whole-W01 realism stays REOPENED/incomplete; R5–R9 contain
-unimplemented science, not failed tests of this described-state bridge. Entry:
-`python -I -B tectonics/tools/measure_w01_plate_shapes.py`.
+unimplemented science, not failed tests of this described-state bridge. The standalone tally script ([`measure_w01_plate_shapes.py` at `9e7e9296`](https://github.com/Atlantispy/atlas/blob/9e7e929692610f860b3cc61ff1429371aa1d8f54/tectonics/tools/check/measure_w01_plate_shapes.py)) is retired; plate-reference checks use `tectonics/tools/check/prepare_plate_reference.py` and `tectonics/tests/plates/test_plate_reference_*.py`.
 
 ## Historical physical/reference corrections and bounded outcomes
 

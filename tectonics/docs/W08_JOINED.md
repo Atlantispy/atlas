@@ -407,14 +407,13 @@ was231808bytes, excluding separately owned inputs/context/interpreter baseline.
 The [raw timing report](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w08-magmatism-timing.json) retains every trial,
 full source digests, fixture identity and output identities.
 
-Commands run from the repository root with `PYTHONPATH=tectonics/src;tectonics/tests`
-(native Windows science environment; no Linux run claimed):
+Commands run from the repository root with `PYTHONPATH=tectonics;tectonics/src;shared/src;.`
+on Windows (`:` separators on POSIX; native Windows science environment; no Linux run claimed; standalone measurement driver `check_w08_magmatism.py` last available at `849555af` — the commands below run retained tests only):
 
 ```text
-python -B -m unittest test_w08_magmatic_transfer test_w08_magmatic_thermodynamics test_w08_magmatic_emplacement -v
-python -B -m unittest test_w08_magmatic_transfer -q
-python -B tectonics/tools/check_w08_magmatism.py --report <local-report.json>
-python -B -m unittest test_w08_magmatic_transfer test_execution_reuse.IdentityTests -q
+python -P -B -m unittest tests.thermal.test_w08_magmatic_transfer tests.thermal.test_w08_magmatic_thermodynamics tests.thermal.test_w08_magmatic_emplacement -v
+python -P -B -m unittest tests.thermal.test_w08_magmatic_transfer -q
+python -P -B -m unittest tests.thermal.test_w08_magmatic_transfer tests.integration.test_execution_reuse -q
 ```
 
 ### Papers and software checked

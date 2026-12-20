@@ -230,7 +230,7 @@ Windows/CPython 3.12.14, not for every platform or BLAS build. The tool below
 still compares rebuilding with reuse on a constant-viscosity fixture, which
 cannot see a starting-rate effect.
 
-`tools/check_regional_evolution3d.py` runs the focused joined tests and compares
+The historical [`check_regional_evolution3d.py` (`9e7e9296`, retired)](https://github.com/Atlantispy/atlas/blob/9e7e929692610f860b3cc61ff1429371aa1d8f54/tectonics/tools/check/check_regional_evolution3d.py) script ran the focused joined tests (`tectonics/verify.py --regional3d`) and compared
 rebuilding with prepared reuse on the same small fixture using three interleaved
 measurements. It binds the current package, all three new test files and this
 method description; its new receipt is not a rewrite of old evidence. Windows

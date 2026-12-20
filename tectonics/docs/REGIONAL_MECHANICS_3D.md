@@ -997,8 +997,8 @@ checks, not published benchmark data or an executed cross-code comparison.
 In particular, the pressure-jump case must not be required to fit continuous Q1
 exactly. This delivery retains an exactly representable layered-shear control.
 
-`tools/check_regional3d.py` records exact-field controls and cold/prepared/cache
-timings with source bindings; refinement is checked in the focused tests.
+The historical [`check_regional3d.py` (`9e7e9296`, retired)](https://github.com/Atlantispy/atlas/blob/9e7e929692610f860b3cc61ff1429371aa1d8f54/tectonics/tools/check/check_regional3d.py) script recorded exact-field controls and cold/prepared/cache
+timings with source bindings; refinement and exact-field controls remain in the focused `tests/regional/test_regional_*3d.py` suite (`tectonics/verify.py --regional3d`).
 Its matched outputs and admitted workload matter:
 a small-grid reuse percentage is not a whole-planet runtime forecast. Old W07
 and W10 receipts are not rebound or promoted by these new checks.

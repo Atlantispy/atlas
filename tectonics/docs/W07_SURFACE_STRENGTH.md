@@ -265,13 +265,13 @@ New production modules: `regional_strength.py`, `regional_surface_stokes.py`,
 `surface_geometry.py`, `free_surface.py` under `src/atlas_tectonics/`. Public
 exports and live execution identity include the new production modules.
 
-Run with the existing scientific environment, from the repository root:
+Run focused surface-strength tests from the repository root with `PYTHONPATH=tectonics;tectonics/src;shared/src;.` on Windows (`:` separators on POSIX) using the existing scientific environment (`check_w07_surface.py` last available at `849555af`; these retained tests do not reproduce the retired standalone measurement campaign or write a report):
 
 ```text
-python -I -B tectonics/tools/check/check_w07_surface.py --report NEW_REPORT.json
+python -P -B -m unittest tests.regional.test_w07_regional_strength tests.regional.test_regional_surface_stokes tests.planet.test_w07_surface_geometry tests.mechanics.test_w07_free_surface -q
 ```
 
-The runner creates a **new** report exclusively and preserves failures. It never
+The retired `check_w07_surface.py` runner created a **new** report exclusively and preserved failures. It never
 overwrites historical evidence or changes tolerances after a failure. Focused
 test sources are `test_w07_regional_strength.py`, `test_regional_surface_stokes.py`,
 `test_w07_surface_geometry.py` and `test_w07_free_surface.py`. No package install,

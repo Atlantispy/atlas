@@ -308,7 +308,7 @@ despite matching endpoints, and supported same-branch inversion. These analytica
 not geological calibration. Current installed-backend results and remaining work
 are recorded in [CURRENT_STATE](../../docs/CURRENT_STATE.md).
 
-The opt-in [native connection campaign](../tools/check_i01_gibbs_provider.py)
+The historical opt-in [native connection campaign (`9e7e9296`, retired)](https://github.com/Atlantispy/atlas/blob/9e7e929692610f860b3cc61ff1429371aa1d8f54/tectonics/tools/check/check_i01_gibbs_provider.py)
 uses the pinned software's KLB1 input, not an independent experiment. It checks a
 solid and partly molten state, finer differences, the same coexisting phases
 under changed bulk proportions, finite extraction/recombination, H/S recovery,

@@ -55,7 +55,7 @@ Three generated-world realism problems have been identified:
 - Starting crust uses an overly restrictive three-province template, producing similarly sized, nearly round continents in the tested ocean-majority scenario.
 - That scenario assigns one cooling age to its oceanic background, rather than a spatially varying, history-consistent age field.
 
-The saved boundary correction is a **prototype**, not completed integration. The tracked [new_world_boundary.py](../tectonics/tools/run/new_world_boundary.py) contains coalescing and area-constrained spherical smoothing, but its existence alone does not establish that generation uses it or that it passes final acceptance.
+The saved boundary correction was an unintegrated **prototype**, not completed integration; the retired [`new_world_boundary.py` (`9e7e9296`)](https://github.com/Atlantispy/atlas/blob/9e7e929692610f860b3cc61ff1429371aa1d8f54/tectonics/tools/run/new_world_boundary.py) contained coalescing and area-constrained spherical smoothing, left the active tree per [the retirement register](RETIRED.md), and does not establish that generation uses it or that it passes final acceptance.
 
 Delivery and outstanding review findings belong in [current state](CURRENT_STATE.md).
 The historical [archived evidence guide at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md)

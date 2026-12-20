@@ -1945,10 +1945,10 @@ also caught the missing parent-subtest status and was corrected. Both failed
 receipts remain local evidence; successful physics was not replayed. No full
 3,565-test suite, Linux pass or multi-hour campaign is claimed by this pass.
 
-`check_w11_guards.py` and `check_w11_scale.py` live in `tectonics/tools/check/`
-(the standalone W11 benchmark runners and the stale `check_w11.py` assessment CLI
-at [`1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/tools/check/check_w11.py)
-have been retired in #111). Portable path/report guards were packaged after measurement,
+`check_w11_scale.py` lives in `tectonics/tools/check/` alongside `check_evolving_inputs.py`
+(the standalone W11 benchmark runners and `check_w11.py` at
+[`1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/tools/check/check_w11.py)
+have been retired in #111, and the broken standalone `check_w11_guards.py` wrapper at `9e7e9296` retired in `0.1.0.dev521`). Portable path/report guards were packaged after measurement,
 not called a new simulation; `check_w11.py` had deliberately refused stale W10/source
 bindings rather than silently redirecting to claim a new physical acceptance.
 
@@ -2991,7 +2991,7 @@ Qualified identity binds policy/source/strict report, reference split/scale/phas
 ### Purpose correction and exposure boundary
 
 
-The registered split remains binding: development pairs with calibration, withheld with validation, source-verification with itself. The R7 correction rejects development/validation as well as withheld/calibration; permitted records and protocol identity are unchanged. measure_w01_plate_shapes.py now derives purpose from split: eleven ranked outlines were development, PS withheld. A recorded JSON tally found 263 development/calibration and 250 withheld/validation pairs, no invalid pair; the old tool output was not committed and [bounded-validation prose](W01_REGIONAL_WORKFLOW.md#bounded-shape-validation-and-limits) remains historical.
+The registered split remains binding: development pairs with calibration, withheld with validation, source-verification with itself. The R7 correction rejects development/validation as well as withheld/calibration; permitted records and protocol identity are unchanged. [`measure_w01_plate_shapes.py` (`9e7e9296`, retired)](https://github.com/Atlantispy/atlas/blob/9e7e929692610f860b3cc61ff1429371aa1d8f54/tectonics/tools/check/measure_w01_plate_shapes.py) derived purpose from split: eleven ranked outlines were development, PS withheld. A recorded JSON tally found 263 development/calibration and 250 withheld/validation pairs, no invalid pair; the old tool output was not committed and [bounded-validation prose](W01_REGIONAL_WORKFLOW.md#bounded-shape-validation-and-limits) remains historical.
 
 All 52 published areas are exposed calibration; Cocos and the first 12 AF–AN motion rows were previously exposed. The ten morphology holdouts and their touching boundary segments, separate scale/phase unresolved counts and orogen tuning restrictions belong to the [source-use contract](FOUNDATIONS.md#3c-r1-reviewed-source-use-contract-18-september-2026). A within-model holdout is correlated evidence, not an independent second Earth or a realism score.
 

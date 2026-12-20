@@ -115,12 +115,11 @@ Peak shared accounted work was **9,158,656 bytes**; this is not process RSS.
 Python 3.12.14, NumPy 2.4.6, Windows 11; both measured native pools had one thread.
 These are reuse savings on stated workloads, not a whole-world time prediction.
 
-Reproduce with the existing scientific environment:
+Run retained water tests from the repository root with `PYTHONPATH=tectonics;tectonics/src;shared/src;.` on Windows (`:` separators on POSIX) and the existing scientific environment (standalone measurement driver `check_w09_water.py` last available at `849555af`):
 
-    python -B tectonics/tools/check_w09_water.py --repo . --report <new-report.json>
+    python -P -B -m unittest tests.surface.test_w09_water -q
 
-The report target must not exist. The tool fixes the reference hash, checks source
-stability and preserves failure status; it does not update thresholds or fixtures.
+The retired `check_w09_water.py` driver required a new report target, fixed the reference hash, checked source stability and preserved failure status without updating thresholds or fixtures; the active `unittest` command runs retained tests only and writes no report.
 Static coding-safety checks pass (13 maps/41 paths;31 tests, one environmental
 skip). Linux execution was not repeated in this increment; no OS-specific water
 solver path or new runtime installation was introduced.
@@ -288,8 +287,7 @@ time error from spatial error; spatial comparison uses the continuum profile at
 the unchanged 1% gate. The explicit Sc=1e6 low-slope control uses the same nonlinear
 solver, not a substituted linear/frozen-rate implementation.
 
-The source-bound control and matched-work timing driver is
-`tectonics/tools/check_w09_erosion.py`. It refuses an existing report target or
+The historical source-bound control and matched-work timing driver [`check_w09_erosion.py` (`9e7e9296`, retired)](https://github.com/Atlantispy/atlas/blob/9e7e929692610f860b3cc61ff1429371aa1d8f54/tectonics/tools/check/check_w09_erosion.py) refused an existing report target or
 changed source/fixture and preserves a failure report. No full-world run, plotting,
 runtime installation or held R4.4 campaign is needed for this increment.
 
@@ -315,9 +313,9 @@ inventory before/after matches. No Linux runtime claim or whole-world time forec
 The earlier launch used bundled Python without SciPy and failed before any controls;
 that local failure was preserved, then the existing scientific environment was used.
 
-Reproduce with that environment, choosing a new output path:
+Run retained erosion/hillslope tests from the repository root with `PYTHONPATH=tectonics;tectonics/src;shared/src;.` on Windows (`:` separators on POSIX) and that environment (standalone timing/control driver `check_w09_erosion.py` last available at `849555af`; the `unittest` command writes no report):
 
-    python -B tectonics/tools/check_w09_erosion.py --repo . --report <new-report.json>
+    python -P -B -m unittest tests.surface.test_w09_erosion tests.surface.test_w09_hillslope -q
 
 Static coding-safety checks also pass: 13 maps/41 paths and 31 tests in 0.111 s,
 with one environmental skip. No broad physical regression was repeated.
