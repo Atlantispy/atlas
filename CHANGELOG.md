@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev496 - 2026-12-20
+
+- Enforce vector dimensions across `Rotation`, `rigid_velocity` and `boundary_motion`, require a `Rotation` operand in `Rotation.then`, validate `Rotation.apply` backends, positive integer batch sizes, non-empty 3-vector shapes and stable capture shapes, restore the 16-epsilon unit-norm bound when rebuilding stored rotations, and raise `TectonicsError` on overflow or invalid operations in `rigid_velocity` and `boundary_motion` while removing redundant array wraps on returned boundary-motion tuples.
+- Refuse spherical networks on construction and restoration that reuse face, plate or boundary identities already listed as retired in lineage.
+- Enforce context-manager entry and active-owner guards on component-volume query batches so pre-entry, re-entrant, post-close and post-failure measurement calls fail with `RuntimeError`.
+- `atlas-shared` remains at `0.1.48`. The version bump to `0.1.0.dev496` changes W12 execution identity under the `0.1.0.dev428` continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev495 - 2026-12-20
 
 - Restore blockwise finiteness verification when constructing detached compact heat snapshots so non-finite floating-point entries raise `TectonicsError` instead of being admitted.

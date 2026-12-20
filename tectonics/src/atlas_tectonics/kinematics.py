@@ -16,7 +16,11 @@ from atlas_tectonics.integration.resources import _immutable_deepcopy
 
 
 def _vector(value: Any, dimensions: int, name: str) -> FloatArray:
+    if input_shape(value, name) != (dimensions,):
+        raise TectonicsError(f"{name}: expected {dimensions} components")
     out = array(value, name, ndim=1)
+    if out.shape != (dimensions,):
+        raise TectonicsError(f"{name}: expected {dimensions} components")
     return out
 
 
@@ -68,6 +72,8 @@ class Rotation:
 
     def then(self, following: Rotation) -> Rotation:
         """Apply this rotation first, then following (ordered Hamilton product)."""
+        if not isinstance(following, Rotation):
+            raise TectonicsError("following must be a Rotation")
         a, b, c, d = following.quaternion
         w, x, y, z = self.quaternion
         return Rotation((a*w-b*x-c*y-d*z, a*x+b*w+c*z-d*y,
@@ -91,12 +97,20 @@ class Rotation:
         bounded, not promised bitwise. Do not substitute old cached results.
         Caller arrays are never modified; all output is published immutably.
         """
+        if backend not in ("matrix", "reference"):
+            raise TectonicsError("rotation backend must be matrix or reference")
+        if type(batch_vectors) is not int or batch_vectors <= 0:
+            raise TectonicsError("batch_vectors must be a positive integer")
         shape = input_shape(positions_m, "positions_m")
         count = elements(shape)
+        if not shape or shape[-1] != 3 or not count:
+            raise TectonicsError("positions must be nonempty with final dimension 3")
         required = (128 * count if backend == "reference" else
                     32 * count + 24 * min(count // 3, batch_vectors) + 8192)
         with select_budget(budget).reserve(required):
             points = array(positions_m, "positions_m")
+            if points.shape != shape:
+                raise TectonicsError("input shape changed during capture")
             try:
                 with np.errstate(over="raise", invalid="raise"):
                     if backend == "reference":
@@ -153,6 +167,8 @@ def _restore_rotation(quaternion: Any) -> Rotation:
     still go through the constructor.
     """
     values = tuple(float(x) for x in _vector(quaternion, 4, "stored quaternion"))
+    if abs(math.hypot(*values) - 1) > 16 * np.finfo(float).eps:
+        raise TectonicsError("stored quaternion is not a unit rotation")
     rotation = object.__new__(Rotation)
     object.__setattr__(rotation, "quaternion", values)
     object.__setattr__(rotation, "_matrix", _rotation_matrix(values))   # stored components, not renormalised
@@ -162,11 +178,20 @@ def _restore_rotation(quaternion: Any) -> Rotation:
 def rigid_velocity(positions_m: Any, angular_velocity_rad_s: Any, *, budget=None) -> FloatArray:
     """Instantaneous omega cross r, not a finite-interval chord velocity."""
     shape = input_shape(positions_m, "positions_m")
-    with select_budget(budget).reserve(64 * elements(shape)):
+    count = elements(shape)
+    if not shape or shape[-1] != 3 or not count:
+        raise TectonicsError("positions must have final dimension 3")
+    with select_budget(budget).reserve(64 * count):
         points = array(positions_m, "positions_m")
         omega = _vector(angular_velocity_rad_s, 3, "angular_velocity_rad_s")
-        with np.errstate(over="ignore", invalid="ignore"):
-            return frozen(np.cross(omega, points))
+        if points.shape != shape:
+            raise TectonicsError("positions must have final dimension 3")
+        try:
+            with np.errstate(over="raise", invalid="raise"):
+                velocity = np.cross(omega, points)
+        except FloatingPointError as exc:
+            raise TectonicsError("rigid velocity exceeds numerical range") from exc
+        return frozen(velocity)
 
 
 @dataclass(frozen=True, slots=True)
@@ -193,11 +218,15 @@ def boundary_motion(left_m_s: Any, right_m_s: Any, tangent_xy: Any,
     tangent = _vector(tangent_xy, 2, "tangent_xy")
     tangent = _unit(tangent)
     normal = np.array((tangent[1], -tangent[0]))
-    with np.errstate(over="ignore", invalid="ignore"):
-        relative = frozen(right - left)
-        left_local = frozen(left - boundary)
-        right_local = frozen(right - boundary)
+    try:
+        with np.errstate(over="raise", invalid="raise"):
+            relative = right - left
+            left_local = left - boundary
+            right_local = right - boundary
+            opening = scalar(float(relative @ normal), "opening_m_s")
+            tangential = scalar(float(relative @ tangent), "tangential_m_s")
+    except FloatingPointError as exc:
+        raise TectonicsError("boundary motion exceeds numerical range") from exc
     return BoundaryMotion(tuple(tangent), tuple(normal), tuple(relative),
-                          scalar(float(relative @ normal), "opening_m_s"),
-                          scalar(float(relative @ tangent), "tangential_m_s"),
+                          opening, tangential,
                           tuple(left_local), tuple(right_local))

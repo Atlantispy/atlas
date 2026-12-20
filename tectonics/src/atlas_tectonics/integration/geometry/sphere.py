@@ -1039,6 +1039,8 @@ def _network(sphere, vertices, faces, plates, boundaries, epoch_id, time_s, step
             if label == 'plate':
                 declared = ids
             del ids
+        if retired_kind is not None:
+            raise SphereError('a retired %s identity stays reserved and cannot be reused' % retired_kind)
         owning = {face.plate_id for face in faces}
         if declared-owning:
             raise SphereError('plate %r owns no face; retire it explicitly' % min(declared-owning))
