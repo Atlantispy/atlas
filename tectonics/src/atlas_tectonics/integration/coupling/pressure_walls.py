@@ -529,7 +529,7 @@ def _decode_shared(raw, budget):
 def _open_ledger(new_ledger, holds, raw, decoded):
     """A fresh child ledger with the shared inputs decoded on it (r3, P1 refuter finding 4).
 
-    The decoding bound is booked first and held by holds until the batch's run ends,
+    The decoding bound is booked first and held by holds until holds is closed,
     so every wall computed on this ledger sees it as used. A ledger too small raises:
     the wall is declined and the parent computes it.
     """
@@ -583,54 +583,60 @@ def batch_worker(directory, process, binding_bytes, requests):
     observed = dict(body=0.0, peak=0)
     decoded = _decoded_bound(input_raw)
     with ExecutionContext('reference') as context:
-        def run(new_ledger):
-            with ExitStack() as holds:
-                return _answer(new_ledger, holds)
-
-        def _answer(new_ledger, holds):
+        def _answer(new_ledger):
             answers, room = [], D.MAX_RECEIPT-2*len(binding_bytes)-65536
-            ledger = shared = baseline = back_boxes = None
-            for request in requests:
-                if request['test'] == 'crash':
-                    os._exit(3)    # proof scripts only: a worker that ends without a completion
+            ledger = shared = baseline = back_boxes = held = None
+
+            def release():
+                nonlocal ledger, shared, back_boxes, held
+                old_ledger, old_held = ledger, held
+                ledger = shared = back_boxes = held = None
                 try:
-                    if request['test'] == 'decline':
-                        raise ValueError('pressure proof: declined wall')
-                    if ledger is None or ledger.reserved_bytes != baseline:
-                        if ledger is not None:
-                            observed['peak'] = max(observed['peak'], ledger.statistics()['peak_reserved_bytes'])
-                            # r5 (P1 refuter note): as the interface worker, drop the old decoding first.
-                            ledger = shared = back_boxes = None
-                            gc.collect()
-                        ledger, shared = _open_ledger(new_ledger, holds, input_raw, decoded)
-                        baseline = ledger.reserved_bytes
-                        back_boxes = {}
-                        if (len(shared['walls']) != first['walls']
-                                or shared['args']['max_leaves'] != first['max_leaves']):
-                            raise ValueError('pressure-wall request and inputs differ')
-                    begun = time.perf_counter()
-                    # Only this process-local serial worker owns this root ledger.
-                    from atlas_tectonics.mechanics import pressure_midpoint_values as MV
-                    with MV.worker_custody(ledger):
-                        result = _compute(shared, request['wall'], ledger, _back_boxes=back_boxes)
-                    observed['body'] += time.perf_counter()-begun
-                    raw = canonical(dict(request, result=_enc(result)))
-                    if len(raw) > D.MAX_RESULT or 2*len(raw)+256 > room:
-                        answers.append('declined')    # the bounded completion has no room for it
-                    else:
-                        answers.append(raw)
-                        room -= 2*len(raw)+256
-                except Exception:
-                    answers.append('declined')
-                    if ledger is not None:
-                        observed['peak'] = max(observed['peak'], ledger.statistics()['peak_reserved_bytes'])
-                    ledger = shared = back_boxes = None
-            if ledger is not None:
-                observed['peak'] = max(observed['peak'], ledger.statistics()['peak_reserved_bytes'])
-            ledger = shared = back_boxes = None
-            return answers
+                    if old_ledger is not None:
+                        observed['peak'] = max(observed['peak'], old_ledger.statistics()['peak_reserved_bytes'])
+                finally:
+                    if old_held is not None:
+                        old_held.close()
+
+            try:
+                for request in requests:
+                    if request['test'] == 'crash':
+                        os._exit(3)    # proof scripts only: a worker that ends without a completion
+                    try:
+                        if request['test'] == 'decline':
+                            raise ValueError('pressure proof: declined wall')
+                        if ledger is None or ledger.reserved_bytes != baseline:
+                            if ledger is not None:
+                                # r5 (P1 refuter note): as the interface worker, drop the old decoding first.
+                                release()
+                                gc.collect()
+                            held = ExitStack()
+                            ledger, shared = _open_ledger(new_ledger, held, input_raw, decoded)
+                            baseline = ledger.reserved_bytes
+                            back_boxes = {}
+                            if (len(shared['walls']) != first['walls']
+                                    or shared['args']['max_leaves'] != first['max_leaves']):
+                                raise ValueError('pressure-wall request and inputs differ')
+                        begun = time.perf_counter()
+                        # Only this process-local serial worker owns this root ledger.
+                        from atlas_tectonics.mechanics import pressure_midpoint_values as MV
+                        with MV.worker_custody(ledger):
+                            result = _compute(shared, request['wall'], ledger, _back_boxes=back_boxes)
+                        observed['body'] += time.perf_counter()-begun
+                        raw = canonical(dict(request, result=_enc(result)))
+                        if len(raw) > D.MAX_RESULT or 2*len(raw)+256 > room:
+                            answers.append('declined')    # the bounded completion has no room for it
+                        else:
+                            answers.append(raw)
+                            room -= 2*len(raw)+256
+                    except Exception:
+                        answers.append('declined')
+                        release()
+                return answers
+            finally:
+                release()
         receipt = batch_worker_complete(binding_bytes, context=context,
-            requests=requests, run=run)
+            requests=requests, run=_answer)
         with (directory/'result.json').open('xb') as stream:
             stream.write(receipt)
     try:

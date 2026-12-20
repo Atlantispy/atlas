@@ -3,6 +3,11 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev478 - 2026-12-20
+
+- Scope `pressure_walls.batch_worker`'s input-decoding `ExitStack` to each opened ledger and release each ledger's input reservation when that ledger is dropped on reset, exceptions including forced decline and partial opening failure, normal completion or `BaseException` (`CP-04`). A result declined for size can still reuse the healthy decoding for the next wall.
+- `tectonics/src/atlas_tectonics/integration/coupling/pressure_walls.py` changes (`shared/` is unchanged). The version bump to `0.1.0.dev478` changes W12 execution identity under the `0.1.0.dev428` continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev477 - 2026-12-20
 
 - Disable `argparse` long-option abbreviations on `tectonics/src/atlas_runtime.py`'s profile/save-root parser, reject abbreviated `--profile`, `--profile-sha256`, and `--save-root` spellings (including duplicate-option pin/save-root overrides) in one linear pre-delegation scan stopping at `--`, and refuse `--save-root` on CLI `prepared` before profile hashing or runner import (`PF-04`). `_load_engine` is unchanged. Direct `_load_engine('reopen_fresh_restart', ..., save_root=...)` continues to relocate moved saves.
