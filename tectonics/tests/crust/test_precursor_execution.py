@@ -23,9 +23,7 @@ from atlas_tectonics import (
 from atlas_tectonics.crust.precursor import _precursor_snapshot, restore_precursor_state
 from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.codecs.storage import ArrayStore,StoreLimits,StoreError
-from tests.fixtures.precursor_fixtures import state,case,mixed_case,rectangle,cell,REQUEST
-from tests.crust.test_precursor_sampling import prior_state
-import tests.integration.test_precursor_contracts as contracts
+from tests.fixtures.precursor_fixtures import state,case,mixed_case,rectangle,cell,REQUEST,prior_state,sourced_state
 
 
 class CountedCancellation:
@@ -161,7 +159,7 @@ class PersistenceContracts(unittest.TestCase):
         for name in sample._buffers: np.testing.assert_array_equal(sample.array(name),r.array(name))
 
     def test_source_material_library_is_self_contained(self):
-        helper=contracts.SourcedMaterialContracts();helper.setUpClass();s=helper.make_sourced()
+        s=sourced_state()
         save_precursor_state(s,self.store)
         with mock.patch('atlas_tectonics.materials.material_library.earth_material_library',side_effect=AssertionError('no external lookup')):
             r=load_precursor_state(self.store,s.state_id)

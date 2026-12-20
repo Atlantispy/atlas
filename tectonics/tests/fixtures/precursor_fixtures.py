@@ -11,7 +11,9 @@ from atlas_tectonics import (
     GeologicalProvince, SurfaceSelector, FeaturePrecedence, FeatureGeometry,
     GeologicalDomain, GeologicalCase, PrecursorState, MaterialVolumeBasis,
     InputOrigin, CoolingHistory, PlanarGeometry, InitialSamplingCell,
+    SeededSpatialPrior, InitialScalarField, PrecursorExecutionPolicy,
 )
+from atlas_tectonics.integration.parallel.execution import ExecutionPolicy
 
 FRAME = 'r2-fixture-metres'
 REQUEST = dict(frame_id=FRAME, epoch_id='r2-epoch', depth_reference_id='reference-surface')
@@ -60,6 +62,32 @@ def state(c=None, **changes):
                                                m.source_id) for m in c.materials))
     args.update(changes)
     return PrecursorState(c, **args)
+
+
+def prior_state(surface=None,*,role='temperature_offset',mean=0.,amplitude=10.,scales=(13.,31.),seed=52):
+    c=case(surface,sources=(SOURCE,GeologySource('prior','generated','Declared synthetic modes, not evolved geology.')))
+    p=SeededSpatialPrior('input-prior',seed,mean,amplitude,scales,(0.,0.,0.),c.topology.domain_id,c.topology.frame_id)
+    f=InitialScalarField('perturbation',role,'K' if role=='temperature_offset' else 'Pa','prior','Explicit initial scalar in named frame.',prior=p)
+    return state(c,fields=(f,),origins=(InputOrigin('fixture','authored','test'),InputOrigin('prior','sampled_prior',p.prior_id)))
+
+
+def policy(mode='threads', points=3, cells=2, workers=2, **kwargs):
+    return PrecursorExecutionPolicy(kernel=ExecutionPolicy(mode=mode, max_workers=workers,
+        max_inflight=3, **kwargs), point_batch_size=points, cell_batch_size=cells)
+
+
+def sourced_state(*, library=None, definitions=None, sources=None, **changes):
+    if library is None:
+        from atlas_tectonics.materials.material_library import earth_material_library
+        library = earth_material_library()
+    if definitions is None or sources is None:
+        definitions, sources = library.definitions(('mineral.quartz',))
+    m = definitions[0]
+    c = case(materials=definitions, sources=(SOURCE, *sources),
+        cohorts=(CohortDescription(MaterialCohort('old', m.material_id, 'authored-province', -100.), 'fixture'),))
+    args = dict(material_bases=(), library=library)
+    args.update(changes)
+    return state(c, **args)
 
 
 def mixed_case(*, edge=4., temperature_b=500.):

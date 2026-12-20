@@ -13,13 +13,13 @@ from atlas_tectonics import (
     SurfaceSelector,
     InputOrigin, CoolingHistory,
     SeededSpatialPrior, InitialScalarField, SubsurfaceBody, ThermalInitialProfile,
-    GeologySource, MaterialCohort, CohortDescription,
+    GeologySource,
     earth_material_library,
 )
 from atlas_tectonics import ColumnDescription
 from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from tests.fixtures.precursor_fixtures import (case, state, rectangle, column, layer,
-    FRAME, SOURCE, ROCK_B)
+    FRAME, SOURCE, ROCK_B, sourced_state)
 
 
 class DomainContracts(unittest.TestCase):
@@ -254,12 +254,7 @@ class SourcedMaterialContracts(unittest.TestCase):
         cls.definitions,cls.sources=cls.library.definitions(('mineral.quartz',))
 
     def make_sourced(self, **changes):
-        m=self.definitions[0]
-        c=case(materials=self.definitions,sources=(SOURCE,*self.sources),
-            cohorts=(CohortDescription(MaterialCohort('old',m.material_id,'authored-province',-100.),'fixture'),))
-        args=dict(material_bases=(),library=self.library)
-        args.update(changes)
-        return state(c,**args)
+        return sourced_state(library=self.library, definitions=self.definitions, sources=self.sources, **changes)
 
     def test_sourced_profile_autobinds_without_per_cell_property_entry(self):
         s=self.make_sourced()

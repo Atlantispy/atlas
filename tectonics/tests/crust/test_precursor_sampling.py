@@ -15,23 +15,16 @@ from atlas_tectonics import (
     FeatureGeometry, FeaturePrecedence, WeakZoneDescription,
     FaultDescription, PlanarGeometry, SphericalFrame, SphericalChart, SphericalGeometry,
     MaterialVolumeBasis, GeologyError, TectonicsError,
-    SeededSpatialPrior, InitialScalarField, InputOrigin, GeologySource,
+    InitialScalarField,
 )
 from atlas_tectonics.crust.precursor_sampling import _prior_mean
 from tests.fixtures.precursor_fixtures import (case,state,mixed_case,cell,rectangle,column,layer,
-    REQUEST,FRAME,SOURCE,ROCK,ROCK_B,WATER,OLD,YOUNG)
+    prior_state,REQUEST,FRAME,ROCK,ROCK_B,WATER,OLD,YOUNG)
 
 
 def phase_totals(result):
     ids=result.descriptor()['cohort_ids']
     return {name: math.fsum(result.array('phase_volume_m3')[result.array('phase_cohort_code')==i]) for i,name in enumerate(ids)}
-
-
-def prior_state(surface=None,*,role='temperature_offset',mean=0.,amplitude=10.,scales=(13.,31.),seed=52):
-    c=case(surface,sources=(SOURCE,GeologySource('prior','generated','Declared synthetic modes, not evolved geology.')))
-    p=SeededSpatialPrior('input-prior',seed,mean,amplitude,scales,(0.,0.,0.),c.topology.domain_id,c.topology.frame_id)
-    f=InitialScalarField('perturbation',role,'K' if role=='temperature_offset' else 'Pa','prior','Explicit initial scalar in named frame.',prior=p)
-    return state(c,fields=(f,),origins=(InputOrigin('fixture','authored','test'),InputOrigin('prior','sampled_prior',p.prior_id)))
 
 
 class PlanarSampling(unittest.TestCase):

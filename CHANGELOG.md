@@ -3,6 +3,20 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev444 - 2026-12-20
+
+Share the R2 precursor test fixtures for spatial priors, execution policies
+and sourced material states. Remove four imports from test modules and the
+need to instantiate a test class to build a state. Resolve the material library
+when needed so tests can still replace it. Add the fixture to the shared
+engineering index. This completes the R2 precursor part of IT-07 only.
+Other cross-test imports remain open.
+
+Package source files are unchanged. The version bump changes W12 execution
+identity under the dev428 continuation rules. The W07 workflow check binds
+test_precursor_scaling.py directly, so earlier reports refer to its earlier
+source. Public tooling binds the root development, tools and tests separately.
+
 ## 0.1.0.dev443 - 2026-12-20
 
 Move shared W06 cooling, history and margin test helpers into the existing

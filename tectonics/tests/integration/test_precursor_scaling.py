@@ -31,13 +31,7 @@ from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits
 from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics.planet._spherical_candidates import SphericalCandidateIndex, spherical_cap
 from atlas_tectonics.crust.precursor_sampling import _check_cell_overlaps, _check_cell_overlaps_reference
-from tests.fixtures.precursor_fixtures import state, case, mixed_case, cell, rectangle, REQUEST
-from tests.crust.test_precursor_sampling import prior_state
-
-
-def policy(mode='threads', points=3, cells=2, workers=2, **kwargs):
-    return PrecursorExecutionPolicy(kernel=ExecutionPolicy(mode=mode, max_workers=workers,
-        max_inflight=3, **kwargs), point_batch_size=points, cell_batch_size=cells)
+from tests.fixtures.precursor_fixtures import state, case, mixed_case, cell, rectangle, REQUEST, prior_state, policy
 
 
 def patch(chart, x=0., y=0., size=.01):
