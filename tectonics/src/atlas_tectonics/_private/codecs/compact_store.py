@@ -110,13 +110,11 @@ class CompactMeshStore:
                 if row is None or row['dtype'] != '|u1' or row['shape'] != [expected_size]:
                     raise CompactStoreRefused('support array size or dtype differs')
                 buffer, offset = bytearray(expected_size), 0
-                for start, chunk in self.store.iter_chunks(key, name, budget=self.budget):
+                for _, chunk in self.store.iter_chunks(key, name, budget=self.budget):
                     _cancel(cancel)
-                    if start != offset or offset+chunk.size > expected_size:
-                        raise CompactStoreRefused('support chunk coverage differs')
                     buffer[offset:offset+chunk.size] = memoryview(chunk).cast('B')
                     offset += chunk.size
-                if offset != expected_size or sha256(buffer).hexdigest() != content:
+                if sha256(buffer).hexdigest() != content:
                     raise CompactStoreRefused('support content hash or length differs')
                 _cancel(cancel)
                 return bytes(buffer)

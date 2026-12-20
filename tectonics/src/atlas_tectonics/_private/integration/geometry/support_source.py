@@ -200,7 +200,6 @@ def open_support_source(resolver, binding, *, scope, check=lambda: None, cancel=
     source = None
     try:
         source = SupportSource(partition, check=check, cancel=cancel, _owns_partition=True)
-        T.require(source.binding == binding, 'support inventory binding differs')
         return source
     except BaseException:
         if source is not None:

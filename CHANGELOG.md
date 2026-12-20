@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev507 - 2026-12-20
+
+- Restore the pinned usage string in the initiation curve extraction tool so its raw file digest matches the frozen decision record without modifying the case file.
+- Remove redundant consumer checks already established by their producers: support inventory binding re-comparison after opening, duplicate end-of-workload compact storage verification (still verified at finalisation, with the workload-end receipt checks updated accordingly), review-route record-identity re-canonicalisation (keeping full record-identity equality), redundant chunk offset and length checks in compact support, partition, and spatial-audit reads (keeping the support content digest check), and an unreachable vector shape re-check.
+- Remove the redundant digest wrapper and duplicate fresh-product encoding in the W12 executor, move mode checking into the executed-producer branch, and update affected line references in `docs/SHARED_ENGINEERING.md`.
+- `atlas-shared` remains at `0.1.48`. The version bump to `0.1.0.dev507` changes W12 execution identity under the `0.1.0.dev428` continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev506 - 2026-12-20
 
 - Remove a discarded exact-fallback product loop, its unused primitive-row copy, its unverified column counter, and the stale algorithm label in both exact rank-reduction fallback paths while keeping exact column-identity outputs, target residual checks, and the modular path's original-row certificate intact. Remove an unused internal parameter and empty branch.

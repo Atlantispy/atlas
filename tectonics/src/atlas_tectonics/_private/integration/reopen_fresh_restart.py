@@ -952,12 +952,9 @@ def validate_reopen_receipt(reopen, *, guard_receipt, guard_control, profile, pr
     RO.prior(reopen.get('final_reserved_bytes') == 0,
              f"reader final_reserved_bytes {reopen.get('final_reserved_bytes')!r}", recorded)
     pid = reopen.get('pid')
-    if mode == 'interval':
-        if review:
-            RO.canonical_record_identities(reopen.get('record_identities'), successor=True)
-        elif core == 'full':
-            require(reopen.get('record_identities') == producer['runner']['record_identities'],
-                    'independent compact logical records differ')
+    if mode == 'interval' and not review and core == 'full':
+        require(reopen.get('record_identities') == producer['runner']['record_identities'],
+                'independent compact logical records differ')
     retained = reopen.get('retained_scope')
     for value in retained.values():
         RO.validate_retained_accounting(value, pid=pid)

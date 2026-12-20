@@ -85,8 +85,7 @@ PUBLISHED_FIELDS = frozenset(('workflow_id', 'root_key', 'root_metadata_sha256',
     'producer_pid', 'store_limits', 'store_compression', 'execution_provenance', 'preparation_ids'))
 OBSERVED_FIELDS = frozenset(('interval_id', 'partition_id', 'fields_time_s', 'native_time_s',
     'exterior_time_s', 'funding_id'))
-COMPACT_CHECKS = frozenset(('compact_storage_authenticated', 'compact_record_identities_identical',
-                            'retained_scope_released'))
+COMPACT_CHECKS = frozenset(('compact_record_identities_identical', 'retained_scope_released'))
 RETAINED_SCALARS = ('retained_bytes', 'peak_retained_bytes', 'pinned_bytes', 'pending_bytes',
                     'evictable_bytes', 'non_cache_owned_bytes', 'optional_declines', 'required_refusals')
 RETAINED_MAPPINGS = ('hits', 'misses', 'evictions', 'insertions', 'entries', 'reclaimed_bytes',
@@ -94,13 +93,17 @@ RETAINED_MAPPINGS = ('hits', 'misses', 'evictions', 'insertions', 'entries', 're
 INDEPENDENT_CHECKS = {
     'root-only': frozenset(('source_bound_preparation', 'original_reauthenticated', 'migrated_base_reproduced',
         'initial_workload_reproduced', 'migrated_root_identity', 'funding_preserved', 'history_preserved',
-        'store_unchanged', 'native_operations_unchanged', 'reader_copy_and_producer_checkpoint_unchanged',
+        'store_unchanged', 'native_operations_unchanged',
         'original_database_unchanged')),
     'successor': frozenset(('source_bound_preparation', 'original_reauthenticated', 'migrated_base_reproduced',
         'initial_workload_reproduced', 'migrated_root_identity', 'successor_identity', 'state_identities',
         'all_six_field_groups_identical', 'migrated_lineage', 'funding_preserved', 'history_preserved',
-        'store_unchanged', 'native_operations_unchanged', 'reader_copy_and_producer_checkpoint_unchanged',
+        'store_unchanged', 'native_operations_unchanged',
         'original_database_unchanged'))}
+
+
+def _expected_checks(mode, compact):
+    return INDEPENDENT_CHECKS[mode] | (COMPACT_CHECKS if compact else {'reader_copy_and_producer_checkpoint_unchanged'})
 
 
 class ReopenRefused(ValueError, AtlasError):
@@ -315,13 +318,10 @@ def spatial_audit_arrays(workflow):
         size = math.prod(shape)*dtype.itemsize
         with store._workspace(2*size+65536, budget, category='reopen-spatial-audit-array-read'):
             buffer, count = bytearray(size), 0
-            for offset, values in store.iter_chunks(key, name, budget=budget):
+            for _, values in store.iter_chunks(key, name, budget=budget):
                 raw = memoryview(values).cast('B')
-                require(offset*dtype.itemsize == count and count+len(raw) <= size,
-                        'saved spatial audit chunk coverage differs')
                 buffer[count:count+len(raw)] = raw
                 count += len(raw)
-            require(count == size, 'saved spatial audit array is incomplete')
             result[name.removeprefix(SPATIAL_AUDIT_PREFIX)] = np.frombuffer(
                 N._RecordBytes(buffer, allocation), dtype=dtype).reshape(shape)
             del buffer
@@ -1159,7 +1159,7 @@ def reopen_prepared_restart(profile, *, sources, guard, record, save, producer, 
     compatibility = RUN._compatibility(sources, row)
     published = producer['published_root']
     ids = published['preparation_ids']
-    checks = dict.fromkeys(INDEPENDENT_CHECKS[mode] | (COMPACT_CHECKS if compact is not None else set()), False)
+    checks = dict.fromkeys(_expected_checks(mode, compact is not None), False)
     original_path = original_pin = None
     original_verified = False
     guard.phase('prepare-current-plans-without-funding')
@@ -1247,14 +1247,10 @@ def reopen_prepared_restart(profile, *, sources, guard, record, save, producer, 
                         save()
                         del base, workflow
                 del admission
-        if compact is not None:
-            verify_storage(producer['compact_storage'], budget=budget, check=check)
-            verify_storage(record['compact_storage'], budget=budget, check=check)
-            checks['compact_storage_authenticated'] = True
-        else:
+        if compact is None:
             require(_ordinary_hash(copy, check)[0] == producer['checkpoint_sha256'] == _ordinary_hash(source, check)[0],
                     'reader copy or producer checkpoint changed')
-        checks['reader_copy_and_producer_checkpoint_unchanged'] = True
+            checks['reader_copy_and_producer_checkpoint_unchanged'] = True
         require(_ordinary_hash(original_path, check)[0] == original_pin, 'original checkpoint changed')
         original_verified = True
         checks['original_database_unchanged'] = True
@@ -1349,7 +1345,7 @@ def validate_reopen_receipt(reopen, *, guard_receipt, guard_control, profile, pr
     require(type(pid) is int and pid > 0 and pid != producer['producer_pid'],
             'reader must run in a process separate from the producer')
     checks = reopen.get('independent_checks')
-    expected_checks = INDEPENDENT_CHECKS[mode] | (COMPACT_CHECKS if compact else set())
+    expected_checks = _expected_checks(mode, compact)
     require(type(checks) is dict and set(checks) == expected_checks and
             all(value is True for value in checks.values()), 'every independent reopen check must have passed')
     if compact:

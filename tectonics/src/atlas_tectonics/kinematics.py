@@ -18,10 +18,7 @@ from atlas_tectonics.integration.resources import _immutable_deepcopy
 def _vector(value: Any, dimensions: int, name: str) -> FloatArray:
     if input_shape(value, name) != (dimensions,):
         raise TectonicsError(f"{name}: expected {dimensions} components")
-    out = array(value, name, ndim=1)
-    if out.shape != (dimensions,):
-        raise TectonicsError(f"{name}: expected {dimensions} components")
-    return out
+    return array(value, name, ndim=1)
 
 
 def _unit(vector: FloatArray) -> FloatArray:

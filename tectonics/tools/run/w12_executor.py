@@ -163,11 +163,13 @@ def run(snapshot_module, recipe, registry, *, store=None, on_restore=None, stats
                     deepcopy(recipe['context']), deepcopy(stage['inputs']),
                     {name: deepcopy(rows[parent]['product']['values'][output])
                      for name, parent, output in prepared['dependencies']})
-                s.product(stored, recipe['context'], stage['outputs'])
+                product_sha = s.product_sha(stored, recipe['context'], stage['outputs'])
+                check_mode(stage, stored)
                 stored = deepcopy(stored)
-            check_mode(stage, stored)
+            else:
+                product_sha = s.sha(stored)
             row = {'invocation_sha256': prepared['invocation'],
-                   'product_sha256': s.digest(s.sha(stored)),
+                   'product_sha256': product_sha,
                    'producer_executed': prepared['unknown'] is None,
                    'product': stored}
             record = {'row': row, 'artifacts': {}, 'diagnostics': {}}

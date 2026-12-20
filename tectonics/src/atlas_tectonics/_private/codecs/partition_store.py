@@ -192,15 +192,11 @@ class CompactPartitionStore:
                     size = math.prod(desc['shape'])*dtype.itemsize
                     with _workspace(self.budget, 2*size+65536, 'partition-store-array-read'):
                         buffer, count, raw = bytearray(size), 0, None
-                        for offset, values in self.store.iter_chunks(reference['snapshot_key'], name, budget=self.budget):
+                        for _, values in self.store.iter_chunks(reference['snapshot_key'], name, budget=self.budget):
                             _cancel(token)
                             raw = memoryview(values).cast('B')
-                            require(offset*dtype.itemsize == count and count+len(raw) <= size,
-                                    'compact partition chunk coverage differs')
                             buffer[count:count+len(raw)] = raw
                             count += len(raw)
-                        require(count == size,
-                                'compact partition column differs')
                         arrays[name] = np.frombuffer(N._RecordBytes(buffer, allocation), dtype=dtype).reshape(desc['shape'])
                         buffer = raw = None
                 del manifest, row
