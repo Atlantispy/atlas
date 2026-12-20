@@ -15,7 +15,7 @@ validation use. Inputs are opened read-only and never repaired or rewritten.
 """
 from __future__ import annotations
 
-if __name__ == '__main__' and not __package__:
+if not __package__:
     import sys as _script_sys
     from pathlib import Path as _ScriptPath
 
@@ -31,6 +31,8 @@ from pathlib import Path
 import sys
 
 import numpy as np
+
+from tectonics.tools.run.new_world_contract import check_source_digest
 
 ROOT = Path(__file__).resolve().parents[2]
 _FILE = Path(__file__).resolve()
@@ -66,9 +68,8 @@ def _fail(message):
 
 
 def _source_hash():
-    if hashlib.sha256(_FILE.read_bytes()).hexdigest() != _LOADED_HASH:
-        _fail('Assessment tool changed while loaded; restart explicitly.')
-    return _LOADED_HASH
+    return check_source_digest(_FILE, _LOADED_HASH,
+        'Assessment tool changed while loaded; restart explicitly.', error=BoundaryAssessmentError)
 
 
 def _canonical(value):

@@ -19,7 +19,7 @@ import math
 from pathlib import Path
 import time
 
-from tectonics.tools.run.new_world_contract import (ContractError, canonical_bytes, parse_json, validate_hex_map,
+from tectonics.tools.run.new_world_contract import (ContractError, check_source_digest, canonical_bytes, parse_json, validate_hex_map,
                                                     validate_plan)
 
 METHOD = 'atlas.initial-lithosphere.v1'
@@ -55,9 +55,7 @@ def _fail(message):
 
 def _source_binding():
     import tectonics.tools.run.new_world_thermal as thermal
-    digest = hashlib.sha256(_FILE.read_bytes()).hexdigest()
-    if digest != _LOADED_HASH:
-        raise ContractError('SOURCE_MISMATCH', 'Initial-structure adapter changed while loaded.')
+    digest = check_source_digest(_FILE, _LOADED_HASH, 'Initial-structure adapter changed while loaded.')
     try:
         thermal_hash = thermal.source_hash()
     except ValueError as exc:

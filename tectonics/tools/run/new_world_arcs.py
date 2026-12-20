@@ -23,7 +23,7 @@ from pathlib import Path
 import numpy as np
 
 from atlas_tectonics.planet.spherical_geometry import _dot3, _dots3, _norm3
-from tectonics.tools.run.new_world_contract import ContractError
+from tectonics.tools.run.new_world_contract import ContractError, check_source_digest
 
 _FILE = Path(__file__).resolve()
 _LOADED_HASH = hashlib.sha256(_FILE.read_bytes()).hexdigest()
@@ -40,10 +40,7 @@ class ArcCrustInterval:
 
 
 def source_hash():
-    digest = hashlib.sha256(_FILE.read_bytes()).hexdigest()
-    if digest != _LOADED_HASH:
-        raise ContractError('SOURCE_MISMATCH', 'Arc adapter changed while loaded; restart explicitly.')
-    return digest
+    return check_source_digest(_FILE, _LOADED_HASH, 'Arc adapter changed while loaded; restart explicitly.')
 
 
 def _fail(message):

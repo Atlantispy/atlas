@@ -37,6 +37,7 @@ from types import CodeType, FunctionType
 import tectonics.tools.run.tectonics_job as jobs
 import tectonics.tools.run.new_world as paths
 import tectonics.tools.run.new_world_project as projects
+import tectonics.tools.run.new_world_contract as contracts
 from tectonics.tools.run.new_world_contract import (ContractError, canonical_bytes, parse_json,
                                                     validate_evolution_binding, validate_hex_map)
 
@@ -83,7 +84,7 @@ if sys._getframe().f_code != compile(_RAW, __file__, 'exec', dont_inherit=True):
 _LOADED = {_SELF: hashlib.sha256(_RAW).hexdigest()}
 del _RAW
 _HELPERS = []
-for _module in (jobs, jobs.reader, paths, projects):
+for _module in (jobs, jobs.reader, paths, projects, contracts):
     _path = Path(_module.__file__).resolve()
     _raw = _path.read_bytes()
     _LOADED[_path] = hashlib.sha256(_raw).hexdigest()
@@ -130,43 +131,9 @@ def _sources(backend):
 
 
 def _encoded(value, maximum=MAX_RECORD):
-    # Bound depth and node count before JSON encoding; no custom coercions.
-    remaining = 150000
-    def visit(item, depth=0):
-        nonlocal remaining
-        remaining -= 1
-        if depth > 32 or remaining < 0:
-            _fail('OUTPUT_LIMIT')
-        if item is None or type(item) is bool:
-            return
-        if type(item) is str:
-            if len(item) > maximum:
-                _fail('OUTPUT_LIMIT')
-        elif type(item) is int:
-            if item.bit_length() > 256:
-                _fail('INVALID_STATE')
-        elif type(item) is float:
-            if not math.isfinite(item):
-                _fail('INVALID_STATE')
-        elif type(item) is list:
-            for child in item:
-                visit(child, depth + 1)
-        elif type(item) is dict:
-            for key, child in item.items():
-                if type(key) is not str:
-                    _fail('INVALID_STATE')
-                visit(key, depth + 1); visit(child, depth + 1)
-        else:
-            _fail('INVALID_STATE')
-    visit(value)
-    body = bytearray()
-    for part in json.JSONEncoder(sort_keys=True, separators=(',', ':'),
-            ensure_ascii=True, allow_nan=False).iterencode(value):
-        part = part.encode('ascii')
-        if len(body) + len(part) > maximum:
-            _fail('OUTPUT_LIMIT')
-        body.extend(part)
-    return bytes(body)
+    return contracts.bounded_json_bytes(value, maximum, max_depth=32, max_nodes=150000,
+        on_limit=lambda _: jobs.JobError('OUTPUT_LIMIT', MESSAGES['OUTPUT_LIMIT']),
+        on_invalid=lambda _: jobs.JobError('INVALID_STATE', MESSAGES['INVALID_STATE']))
 
 
 def _sha(body):

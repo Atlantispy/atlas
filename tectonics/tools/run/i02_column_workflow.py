@@ -370,19 +370,10 @@ def _held(lock):
     reader._path(lock, maximum=1)
     with lock.open('rb') as stream:
         try:
-            if os.name == 'nt':
-                import msvcrt
-                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            reader.lock_fd(stream.fileno())
         except OSError:
             return True
-        if os.name == 'nt':
-            stream.seek(0)
-            msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
-        else:
-            fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+        reader.unlock_fd(stream.fileno())
     return False
 
 

@@ -16,11 +16,16 @@ from dataclasses import dataclass
 import hashlib
 import json
 import math
+import sys
 from numbers import Real
 from pathlib import Path
 
 from atlas_tectonics.planet.parameters import PlateCoolingParameters, ThermalParameters
 from atlas_tectonics.plates.cooling import finite_plate_temperature
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from tectonics.tools.run.new_world_contract import check_source_digest
 
 
 SECONDS_PER_MA = 1_000_000.0 * 365.25 * 86400.0
@@ -38,13 +43,9 @@ _SOURCE_SHA256 = hashlib.sha256(_SOURCE_PATH.read_bytes()).hexdigest()
 
 def source_hash():
     """Return this imported implementation's digest, refusing changed bytes."""
-    try:
-        current = hashlib.sha256(_SOURCE_PATH.read_bytes()).hexdigest()
-    except OSError as exc:
-        raise ValueError('SOURCE_MISMATCH: new-world thermal source is unavailable') from exc
-    if current != _SOURCE_SHA256:
-        raise ValueError('SOURCE_MISMATCH: new-world thermal source changed after import')
-    return current
+    return check_source_digest(_SOURCE_PATH, _SOURCE_SHA256,
+        'SOURCE_MISMATCH: new-world thermal source changed after import', error=ValueError,
+        missing_message='SOURCE_MISMATCH: new-world thermal source is unavailable')
 
 
 @dataclass(frozen=True, slots=True)

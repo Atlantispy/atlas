@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev479 - 2026-12-20
+
+- Consolidate tooling source-digest checks (`check_source_digest`) and bounded canonical JSON encoding (`bounded_json_bytes`, `_plain`) in `tectonics/tools/run/new_world_contract.py` across the active `new_world_*` tools and `assess_boundary_kinematics.py`, removing unused `import json` in `new_world_native.py` and `import math` in `new_world_project.py` (`TT-16`). Unvalidated callers (`new_world_evolution`, `new_world_native`, `new_world_motion`) keep whole-record encoding before limit checks; read `OSError` propagates unchanged unless `missing_message` is supplied (`new_world_thermal`); `new_world_job` adds `new_world_contract` to its pinned `_LOADED`/`_HELPERS` set; and `new_world_boundary.py` remains untouched (`TT-14`).
+- Share non-blocking file-descriptor locking (`lock_fd`, `unlock_fd` using mandatory Windows byte locks and advisory POSIX `flock`) in `tectonics/tools/report/read_tectonics.py` between `tectonics_job._lock` and `i02_column_workflow._held`, leaving `w12_store.py` self-contained inside `w12_graph._KERNEL`. Index all three shared helpers in `docs/SHARED_ENGINEERING.md`.
+- Package sources in `tectonics/src` and `shared` (`0.1.47`) are unchanged. The version bump to `0.1.0.dev479` changes W12 execution identity under the `0.1.0.dev428` continuation rules; I02 `SOURCES` (`tectonics/tools/run/i02_column_workflow.py`, `tectonics/tools/run/tectonics_job.py`, `tectonics/tools/report/read_tectonics.py`), New World `job._sources()` (including `new_world_contract.py`), and the named New World adapter/assessment bindings change accordingly while W12 kernel identity and `tests/`/`tools/` development inventories keep their separate bindings.
+
 ## 0.1.0.dev478 - 2026-12-20
 
 - Scope `pressure_walls.batch_worker`'s input-decoding `ExitStack` to each opened ledger and release each ledger's input reservation when that ledger is dropped on reset, exceptions including forced decline and partial opening failure, normal completion or `BaseException` (`CP-04`). A result declined for size can still reuse the healthy decoding for the next wall.

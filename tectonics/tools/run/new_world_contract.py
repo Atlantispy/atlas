@@ -59,48 +59,106 @@ def _fail(code, message):
     raise ContractError(code, message)
 
 
-def _plain(value):
+def check_source_digest(path, expected, message, *, code='SOURCE_MISMATCH', error=None, missing_message=None):
+    """Return current SHA-256 hex digest of ``path``; preserve OSError unless ``missing_message`` is given."""
+    try:
+        current = hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError as exc:
+        if missing_message is None:
+            raise
+        raise (ContractError(code, missing_message) if error is None else error(missing_message)) from exc
+    if current != expected:
+        raise (ContractError(code, message) if error is None else error(message))
+    return current
+
+
+_JSON_MESSAGES = {
+    'structure': 'JSON structure exceeds the contract limit.',
+    'text': 'JSON text exceeds the contract limit.',
+    'int': 'JSON integers exceed the contract representation.',
+    'float': 'JSON numbers must be finite.',
+    'key': 'JSON object keys must be strings.',
+    'type': 'Only plain JSON values are supported.',
+    'invalid': 'The record is not supported JSON.',
+    'limit': 'JSON exceeds the 64 KiB contract limit.',
+}
+
+
+def _plain(value, *, max_bytes=MAX_JSON_BYTES, max_depth=16, max_nodes=10000,
+           on_limit=None, on_invalid=None, messages=None):
     """Bound structure before serialisation; no implicit custom-type coercion."""
-    remaining = 10000
+    text = _JSON_MESSAGES if messages is None else messages
+    limit_error = (lambda message: ContractError('INPUT_TOO_LARGE', message)) if on_limit is None else on_limit
+    invalid_error = (lambda message: ContractError('INVALID_JSON', message)) if on_invalid is None else on_invalid
+    remaining = max_nodes
 
     def visit(item, depth):
         nonlocal remaining
         remaining -= 1
-        if depth > 16 or remaining < 0:
-            _fail('INPUT_TOO_LARGE', 'JSON structure exceeds the contract limit.')
+        if depth > max_depth or remaining < 0:
+            raise limit_error(text['structure'])
         if item is None or type(item) in (bool, str):
-            if type(item) is str and len(item) > MAX_JSON_BYTES:
-                _fail('INPUT_TOO_LARGE', 'JSON text exceeds the contract limit.')
+            if type(item) is str and len(item) > max_bytes:
+                raise limit_error(text['text'])
         elif type(item) is int:
             if item.bit_length() > 256:
-                _fail('INVALID_JSON', 'JSON integers exceed the contract representation.')
+                raise invalid_error(text['int'])
         elif type(item) is float:
             if not math.isfinite(item):
-                _fail('INVALID_JSON', 'JSON numbers must be finite.')
+                raise invalid_error(text['float'])
         elif type(item) is dict:
             for key, child in item.items():
                 if type(key) is not str:
-                    _fail('INVALID_JSON', 'JSON object keys must be strings.')
+                    raise invalid_error(text['key'])
                 visit(key, depth + 1)
                 visit(child, depth + 1)
         elif type(item) is list:
             for child in item:
                 visit(child, depth + 1)
         else:
-            _fail('INVALID_JSON', 'Only plain JSON values are supported.')
+            raise invalid_error(text['type'])
     visit(value, 0)
 
 
+def bounded_json_bytes(value, max_bytes=MAX_JSON_BYTES, *, max_depth=16, max_nodes=10000,
+                       validate=True, on_limit=None, on_invalid=None, messages=None):
+    """Encode ``value`` into compact ASCII-safe canonical JSON bytes bounded by ``max_bytes``."""
+    text = _JSON_MESSAGES if messages is None else {**_JSON_MESSAGES, **messages}
+    limit_error = (lambda message: ContractError('INPUT_TOO_LARGE', message)) if on_limit is None else on_limit
+    invalid_error = (lambda message: ContractError('INVALID_JSON', message)) if on_invalid is None else on_invalid
+    limit_text = (text['limit'] if (messages and 'limit' in messages) or max_bytes == MAX_JSON_BYTES
+                  else f'JSON exceeds the {max_bytes}-byte limit.')
+    if not validate:
+        try:
+            body = json.dumps(value, sort_keys=True, separators=(',', ':'),
+                              ensure_ascii=True, allow_nan=False).encode('ascii')
+        except (ValueError, TypeError, OverflowError, RecursionError) as exc:
+            if on_invalid is not None:
+                raise on_invalid(text['invalid']) from exc
+            raise
+        if len(body) > max_bytes:
+            raise limit_error(limit_text)
+        return body
+    _plain(value, max_bytes=max_bytes, max_depth=max_depth, max_nodes=max_nodes,
+           on_limit=limit_error, on_invalid=invalid_error, messages=text)
+    body = bytearray()
+    iterator = json.JSONEncoder(
+        sort_keys=True, separators=(',', ':'), ensure_ascii=True, allow_nan=False).iterencode(value)
+    while True:
+        try:
+            chunk = next(iterator).encode('ascii')
+        except StopIteration:
+            break
+        except (ValueError, TypeError, OverflowError, RecursionError) as exc:
+            raise invalid_error(text['invalid']) from exc
+        if len(body) + len(chunk) > max_bytes:
+            raise limit_error(limit_text)
+        body.extend(chunk)
+    return bytes(body)
+
+
 def canonical_bytes(record):
-    _plain(record)
-    try:
-        data = json.dumps(record, sort_keys=True, separators=(',', ':'),
-                          ensure_ascii=True, allow_nan=False).encode('ascii')
-    except (ValueError, TypeError, OverflowError, RecursionError):
-        _fail('INVALID_JSON', 'The record is not supported JSON.')
-    if len(data) > MAX_JSON_BYTES:
-        _fail('INPUT_TOO_LARGE', 'JSON exceeds the 64 KiB contract limit.')
-    return data
+    return bounded_json_bytes(record, MAX_JSON_BYTES)
 
 
 def parse_json(text):
@@ -289,9 +347,7 @@ def _sample(seed, name, setting, integer):
 
 
 def _binding():
-    current = hashlib.sha256(_SOURCE.read_bytes()).hexdigest()
-    if current != _LOADED_SOURCE_DIGEST:
-        _fail('SOURCE_MISMATCH', 'The contract source changed while loaded; restart before preparing a new plan.')
+    current = check_source_digest(_SOURCE, _LOADED_SOURCE_DIGEST, 'The contract source changed while loaded; restart before preparing a new plan.')
     if sys.float_info.radix != 2 or sys.float_info.mant_dig != 53:
         _fail('UNSUPPORTED_RUNTIME', 'The contract requires binary64 floating-point arithmetic.')
     return dict(contract_sha256=current, python_implementation=platform.python_implementation(),

@@ -20,7 +20,7 @@ import math
 from pathlib import Path
 import time
 
-from tectonics.tools.run.new_world_contract import ContractError, validate_hex_map, validate_plan
+from tectonics.tools.run.new_world_contract import ContractError, bounded_json_bytes, check_source_digest, validate_hex_map, validate_plan
 
 METHOD = 'atlas.initial-motion.v1'
 YEAR = 365.25*86400.
@@ -41,10 +41,8 @@ def _fail(message):
 
 
 def _encode(record):
-    raw = json.dumps(record, sort_keys=True, separators=(',', ':'), allow_nan=False).encode('utf-8')
-    if len(raw) > MAX_RECORD:
-        _fail('Initial-motion record exceeds its bounded envelope.')
-    return raw
+    return bounded_json_bytes(record, MAX_RECORD, validate=False,
+        on_limit=lambda _: ContractError('MOTION_REFUSED', 'Initial-motion record exceeds its bounded envelope.'))
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,9 +70,7 @@ class WorldMotion:
 
 def _source_binding():
     import tectonics.tools.run.new_world_arcs as new_world_arcs
-    digest = hashlib.sha256(_FILE.read_bytes()).hexdigest()
-    if digest != _LOADED_HASH:
-        raise ContractError('SOURCE_MISMATCH', 'Initial-motion adapter changed while loaded.')
+    digest = check_source_digest(_FILE, _LOADED_HASH, 'Initial-motion adapter changed while loaded.')
     try:
         arc_hash = new_world_arcs.source_hash()
     except ValueError as exc:

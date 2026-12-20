@@ -40,6 +40,28 @@ class ReadError(ValueError):
         self.code = code
 
 
+def lock_fd(descriptor):
+    """Acquire a non-blocking exclusive byte-0 (Windows) or file (POSIX) lock."""
+    if os.name == 'nt':
+        import msvcrt
+        os.lseek(descriptor, 0, os.SEEK_SET)
+        msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def unlock_fd(descriptor):
+    """Release the lock acquired by ``lock_fd`` from byte 0."""
+    if os.name == 'nt':
+        import msvcrt
+        os.lseek(descriptor, 0, os.SEEK_SET)
+        msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(descriptor, fcntl.LOCK_UN)
+
+
 def _path(path, *, directory=False, maximum=None):
     path = Path(path).absolute()
     if '..' in path.parts:

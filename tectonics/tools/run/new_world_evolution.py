@@ -19,7 +19,7 @@ import json
 import math
 from pathlib import Path
 
-from tectonics.tools.run.new_world_contract import (ContractError, validate_evolution_binding, validate_hex_map,
+from tectonics.tools.run.new_world_contract import (ContractError, bounded_json_bytes, check_source_digest, validate_evolution_binding, validate_hex_map,
                                                     validate_plan)
 
 SCHEMA = 'atlas.generated-regional-initial.v1'
@@ -44,14 +44,9 @@ def _fail(message):
 
 
 def encode(value):
-    try:
-        raw = json.dumps(value, sort_keys=True, separators=(',', ':'),
-                         ensure_ascii=True, allow_nan=False).encode('utf-8')
-    except (ValueError, TypeError, RecursionError, OverflowError) as exc:
-        raise ContractError('EVOLUTION_REFUSED', 'Invalid finite evolution record.') from exc
-    if len(raw) > MAX_BYTES:
-        _fail('Evolution record exceeds its 2 MiB envelope.')
-    return raw
+    return bounded_json_bytes(value, MAX_BYTES, validate=False,
+        on_limit=lambda _: ContractError('EVOLUTION_REFUSED', 'Evolution record exceeds its 2 MiB envelope.'),
+        on_invalid=lambda _: ContractError('EVOLUTION_REFUSED', 'Invalid finite evolution record.'))
 
 
 def _digest(value):
@@ -65,8 +60,8 @@ def _adapter_binding():
     modules = {name: importlib.import_module(f'tectonics.tools.run.{name}') for name in _DEPENDENCIES}
     now = {name: hashlib.sha256(Path(m.__file__).read_bytes()).hexdigest()
            for name, m in modules.items()}
-    now['new_world_evolution'] = hashlib.sha256(_FILE.read_bytes()).hexdigest()
-    if now['new_world_evolution'] != _HASH or (_LOADED is not None and now != _LOADED):
+    now['new_world_evolution'] = check_source_digest(_FILE, _HASH, 'Evolution adapters changed while loaded.')
+    if _LOADED is not None and now != _LOADED:
         raise ContractError('SOURCE_MISMATCH', 'Evolution adapters changed while loaded.')
     # The scientific adapters also check their own import-time hashes.
     modules['new_world_native'].source_binding()

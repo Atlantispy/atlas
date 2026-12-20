@@ -20,7 +20,7 @@ import math
 from pathlib import Path
 import time
 
-from tectonics.tools.run.new_world_contract import ContractError, canonical_bytes, validate_plan
+from tectonics.tools.run.new_world_contract import ContractError, check_source_digest, canonical_bytes, validate_plan
 
 METHOD = 'atlas.variable-plate-layout.v1'
 SIZE_PRIOR = 'pb2002-ranked-log-uniform-perturbation-v1'
@@ -59,10 +59,7 @@ class LayoutCandidate:
 
 
 def _source_hash():
-    digest = hashlib.sha256(_SOURCE.read_bytes()).hexdigest()
-    if digest != _LOADED_HASH:
-        raise ContractError('SOURCE_MISMATCH', 'Layout adapter changed while loaded; restart explicitly.')
-    return digest
+    return check_source_digest(_SOURCE, _LOADED_HASH, 'Layout adapter changed while loaded; restart explicitly.')
 
 
 def sample_area_spectrum(count, sizes_seed, *, spread=.35):

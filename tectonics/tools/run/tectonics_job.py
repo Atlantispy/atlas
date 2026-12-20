@@ -104,22 +104,13 @@ def _lock(path):
     reader._path(path, maximum=1)
     with path.open('r+b') as stream:
         try:
-            if os.name == 'nt':
-                import msvcrt
-                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            reader.lock_fd(stream.fileno())
         except OSError as exc:
             raise JobError('RUN_BUSY', 'A worker is already using this job or jobs directory.') from exc
         try:
             yield
         finally:
-            stream.seek(0)
-            if os.name == 'nt':
-                msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+            reader.unlock_fd(stream.fileno())
 
 
 @contextmanager

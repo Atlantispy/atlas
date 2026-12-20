@@ -24,7 +24,7 @@ import sys
 import zipfile
 
 import tectonics.tools.run.new_world as paths
-from tectonics.tools.run.new_world_contract import ContractError, parse_json, zip_end_record
+from tectonics.tools.run.new_world_contract import ContractError, check_source_digest, parse_json, zip_end_record
 import tectonics.tools.run.new_world_project as projects
 import tectonics.tools.run.new_world_job as job
 
@@ -60,8 +60,7 @@ def _fail(code='INVALID_BUNDLE'):
 
 
 def _guard():
-    if hashlib.sha256(_SELF.read_bytes()).hexdigest() != _SELF_HASH:
-        _fail('SOURCE_MISMATCH')
+    check_source_digest(_SELF, _SELF_HASH, MESSAGES['SOURCE_MISMATCH'])
 
 
 def _entry(name, body):

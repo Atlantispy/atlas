@@ -16,11 +16,10 @@ if __name__ == '__main__' and not __package__:
 
 from dataclasses import asdict
 import hashlib
-import json
 import math
 from pathlib import Path
 
-from tectonics.tools.run.new_world_contract import ContractError, canonical_bytes
+from tectonics.tools.run.new_world_contract import ContractError, bounded_json_bytes, check_source_digest, canonical_bytes
 
 _FILE = Path(__file__).resolve()
 _LOADED_HASH = hashlib.sha256(_FILE.read_bytes()).hexdigest()
@@ -34,10 +33,7 @@ def _fail(message):
 
 
 def source_hash():
-    current = hashlib.sha256(_FILE.read_bytes()).hexdigest()
-    if current != _LOADED_HASH:
-        raise ContractError('SOURCE_MISMATCH', 'Native-input adapter changed while loaded.')
-    return current
+    return check_source_digest(_FILE, _LOADED_HASH, 'Native-input adapter changed while loaded.')
 
 
 def source_binding():
@@ -46,11 +42,8 @@ def source_binding():
 
 def _payload_bytes(record):
     # Scientific snapshots are not S1 configuration input. Keep their own bound.
-    body = json.dumps(record, sort_keys=True, separators=(',', ':'),
-                      ensure_ascii=True, allow_nan=False).encode('ascii')
-    if len(body) > 1 << 20:
-        _fail('Native input snapshot exceeds its 1 MiB envelope.')
-    return body
+    return bounded_json_bytes(record, 1 << 20, validate=False,
+        on_limit=lambda _: ContractError('NATIVE_INPUT_REFUSED', 'Native input snapshot exceeds its 1 MiB envelope.'))
 
 
 def _options(options):

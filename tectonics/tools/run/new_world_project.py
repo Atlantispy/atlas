@@ -25,7 +25,6 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 import hashlib
 import json
-import math
 import os
 from pathlib import Path
 import secrets
@@ -36,7 +35,7 @@ import tempfile
 import zipfile
 
 from tectonics.tools.run.new_world import _checked_path, _Directory, _identity, _unsafe, _check_parents
-from tectonics.tools.run.new_world_contract import (ContractError, canonical_bytes, parse_json, validate_plan,
+from tectonics.tools.run.new_world_contract import (ContractError, bounded_json_bytes, canonical_bytes, parse_json, validate_plan,
                                                    zip_end_record)
 
 SCHEMA = 'atlas.new-world-project.v1'
@@ -119,48 +118,24 @@ def _native():
     return ArrayStore, limits, save_spherical_atlas, load_spherical_atlas
 
 
+_REPORT_MESSAGES = {
+    'structure': 'The layout report exceeds its bounded JSON structure.',
+    'text': 'The layout report exceeds 1 MiB.',
+    'limit': 'The layout report exceeds 1 MiB.',
+    'int': 'The layout report contains an unsupported integer.',
+    'float': 'The layout report contains a non-finite number.',
+    'key': 'The layout report requires string object keys.',
+    'type': 'The layout report requires plain JSON values.',
+}
+
+
 def _report_bytes(report):
     """Finite plain JSON with an independent receipt bound, not the S1 limit."""
-    remaining = 100000
+    def invalid(message):
+        return ContractError('INVALID_PROJECT', message)
 
-    def visit(value, depth):
-        nonlocal remaining
-        remaining -= 1
-        if depth > 16 or remaining < 0:
-            _fail('The layout report exceeds its bounded JSON structure.')
-        if value is None or type(value) is bool:
-            return
-        if type(value) is str:
-            if len(value) > MAX_REPORT:
-                _fail('The layout report exceeds 1 MiB.')
-        elif type(value) is int:
-            if value.bit_length() > 256:
-                _fail('The layout report contains an unsupported integer.')
-        elif type(value) is float:
-            if not math.isfinite(value):
-                _fail('The layout report contains a non-finite number.')
-        elif type(value) is dict:
-            for key, child in value.items():
-                if type(key) is not str:
-                    _fail('The layout report requires string object keys.')
-                visit(key, depth + 1)
-                visit(child, depth + 1)
-        elif type(value) is list:
-            for child in value:
-                visit(child, depth + 1)
-        else:
-            _fail('The layout report requires plain JSON values.')
-
-    visit(report, 0)
-    body = bytearray()
-    encoder = json.JSONEncoder(sort_keys=True, separators=(',', ':'),
-                               ensure_ascii=True, allow_nan=False)
-    for part in encoder.iterencode(report):
-        chunk = part.encode('ascii')
-        if len(body) + len(chunk) > MAX_REPORT:
-            _fail('The layout report exceeds 1 MiB.')
-        body.extend(chunk)
-    return bytes(body)
+    return bounded_json_bytes(report, MAX_REPORT, max_nodes=100000,
+        on_limit=invalid, on_invalid=invalid, messages=_REPORT_MESSAGES)
 
 
 def _save_report(body, store):
