@@ -25,7 +25,7 @@ from atlas_tectonics.history.tectonic_history import PreparedTectonicHistory, W0
 from atlas_tectonics.integration.workflows.drained_column_workflow import advance_w03_columns
 from tests.fixtures.evolving_mechanics_fixtures import context, prepare as prepare_regional, request
 from tests.fixtures.underthrust_fixtures import fixture as prepare_underthrust
-from tests.integration.test_w03_workflow import initialise, workflow_fixture
+from tests.fixtures.w03_workflow_fixtures import initialise, workflow_fixture
 from tests.fixtures.w04_regional_fixtures import (ACCURACY, PERIODIC,
     datum, profile,
     supplied, surface)

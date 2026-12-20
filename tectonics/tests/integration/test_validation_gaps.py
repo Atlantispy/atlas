@@ -25,7 +25,7 @@ from atlas_tectonics.codecs.storage import ArrayStore
 from atlas_tectonics.history.tectonic_history import PreparedTectonicHistory
 from tests.history.test_tectonic_history import (SOURCE as HISTORY_SOURCE, make_history_case,
                                    open_store, result_arrays)
-from tests.integration.test_w03_workflow import initialise, workflow_fixture
+from tests.fixtures.w03_workflow_fixtures import initialise, workflow_fixture
 from tests.fixtures.w04_regional_fixtures import (ACCURACY, PERIODIC,
     datum, profile,
     supplied, surface)

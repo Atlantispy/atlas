@@ -13,7 +13,7 @@ from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.mechanics.variable_flexure import VariableRigidityFlexure
 from atlas_tectonics.integration.workflows.drained_column_workflow import advance_w03_columns
 from atlas_tectonics.integration.workflows.prescribed_support_workflow import PreparedW04Support
-from tests.integration.test_w03_workflow import initialise, workflow_fixture
+from tests.fixtures.w03_workflow_fixtures import initialise, workflow_fixture
 from tests.fixtures.w04_regional_fixtures import (ACCURACY, CONTINUOUS, PERIODIC,
     datum, exterior, profile,
     supplied, surface)

@@ -13,7 +13,7 @@ from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.integration.reuse import CachePolicy
 from atlas_tectonics.codecs.storage import ArrayStore
 from atlas_tectonics.integration.workflows.drained_column_workflow import save_w03_columns,load_w03_columns
-from tests.integration.test_w03_workflow import initialise,workflow_fixture
+from tests.fixtures.w03_workflow_fixtures import initialise,workflow_fixture
 from tests.fixtures.w04_regional_fixtures import (ACCURACY, CONTINUOUS, PERIODIC,
     VARIABLE_SOURCE as SOURCE, exterior,
     profile, surface)

@@ -31,7 +31,7 @@ from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.mechanics.stokes_execution import _native_lease
 # Reuse only the real typed W01-W03 producer fixture, not its test oracle.
 # Every imported test-helper file is bound below along with all production files.
-from tests.integration.test_w03_workflow import workflow_fixture, initialise
+from tests.fixtures.w03_workflow_fixtures import workflow_fixture, initialise
 
 
 def encoded(value):

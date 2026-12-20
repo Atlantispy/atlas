@@ -20,7 +20,7 @@ from atlas_tectonics.integration.workflows.drained_column_workflow import (advan
     save_w03_columns, load_w03_columns)
 from atlas_tectonics.integration.workflows.prescribed_support_workflow import (W04SurfaceInputs,
     PreparedW04Support, project_w04_support)
-from tests.integration.test_w03_workflow import initialise, workflow_fixture, STEP
+from tests.fixtures.w03_workflow_fixtures import initialise, workflow_fixture, STEP
 from tests.fixtures.w04_regional_fixtures import (WORKFLOW_POLICY as POLICY,
     WORKFLOW_SOURCE as SOURCE, cell_ids, surface)
 from tests.fixtures.w01_forcing_fixtures import store_limits

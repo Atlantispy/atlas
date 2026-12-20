@@ -16,7 +16,7 @@ from atlas_tectonics.codecs.tectonic_history_codec import (
     pack_history_result, restore_history_result, history_result_id, history_result_nbytes,
 )
 from tests.fixtures.underthrust_fixtures import fixture, parcels, rectangle
-from tests.integration.test_w03_workflow import initialise, workflow_fixture
+from tests.fixtures.w03_workflow_fixtures import initialise, workflow_fixture
 from tests.fixtures.w04_regional_fixtures import (ACCURACY, PERIODIC,
     datum, profile,
     supplied, surface)
