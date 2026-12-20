@@ -7,7 +7,6 @@ only their enumerated old collar-plan reference at that one restart boundary.
 New interval partitions name the actual current collar plan as usual.
 """
 import math
-from pathlib import Path
 
 from atlas_shared.errors import AtlasError
 from atlas_tectonics._private.integration import native_transfer as N
@@ -18,9 +17,6 @@ from atlas_tectonics._private.integration import native_transfer as N
 PARENT_COMPACT_FIELDS = ('schema', 'scope', 'collar_plan_id', 'funding_id', 'source', 'interval_id',
                          'end_time_s', 'endpoint_network_id', 'trajectory_id')
 MATCH_COMPACT_FIELDS = ('collar_plan_id', 'funding_id')
-# partition_native_patch.transform leaves a selected header in `old` here.
-PARTITION_READER_MARKER = '    old, step, original = old_owner.value, interval.record(), funding.descriptor()\n'
-PARTITION_READER_CALL = 'old_owner = partition_fields(parent_partition,'
 
 
 class GeometryTransferRefused(ValueError, AtlasError):
@@ -353,64 +349,3 @@ def collar_binding_matches_compact(view, funding, collar, budget, transfer):
         return True
     return (type(transfer) is ParentGeometryTransfer
             and transfer.matches_compact(view, funding=funding, collar=collar, budget=budget))
-
-
-def candidate_source(package):
-    """Two exact old-parent seams only; original default validation is unchanged."""
-    source = (Path(package)/'integration_differential_geometry.py').read_text(encoding='utf8')
-    return transform(source)
-
-
-# Legacy parent: `header` is its full record (partition_fields), so the exact
-# dict binding applies unchanged. Compact parent: the sealed view is checked.
-_PARTITION_BINDING_HELPER = '''
-
-def _transferred_partition_binding(partition, header, funding, collar, budget, transfer):
-    if header.get('collar_plan_id') == collar.plan_id:
-        return True
-    if transfer is None:
-        return False
-    if getattr(partition, '_compact', None) is None:
-        from atlas_tectonics._private.geometry_transfer import collar_binding_matches
-        return collar_binding_matches(header, funding, collar, budget, transfer)
-    from atlas_tectonics._private.partition_native_patch import compact_view
-    from atlas_tectonics._private.geometry_transfer import collar_binding_matches_compact
-    return collar_binding_matches_compact(compact_view(partition), funding, collar, budget, transfer)
-'''
-
-
-def transform(source, *, compact=False):
-    """Compose after other reviewed additive edits without writing source files.
-
-    compact=True applies after partition_native_patch.transform, whose
-    prepare_interval_partition holds a selected header in `old`; hashing that
-    header can never equal the full parent ID. Its old-parent check therefore
-    uses the actual partition. compact=False refuses such a source.
-    """
-    if compact:
-        if source.count(PARTITION_READER_MARKER) != 1:
-            raise GeometryTransferRefused('compact geometry transfer requires the exact partition reader seam')
-    elif PARTITION_READER_CALL in source:
-        raise GeometryTransferRefused('selected-header partition reader requires transform(..., compact=True)')
-    prepare = ('_transferred_partition_binding(parent_partition, old, funding, collar, budget, _runtime_transfer)'
-               if compact else '_transferred_collar_binding(old, funding, collar, budget, _runtime_transfer)')
-    replacements = (
-        ('def restore(cls, record, funding, collar, geometry, *, budget):',
-         'def restore(cls, record, funding, collar, geometry, *, budget, _runtime_transfer=None):'),
-        ("body.get('funding_id') != funding.funding_id or body.get('collar_plan_id') != collar.plan_id or",
-         "body.get('funding_id') != funding.funding_id or not _transferred_collar_binding(body, funding, collar, budget, _runtime_transfer) or"),
-        ('                               finite_stock_state, max_components, budget):',
-         '                               finite_stock_state, max_components, budget, _runtime_transfer=None):'),
-        ("old['collar_plan_id'] != collar.plan_id or previous_network != step['parent_network_id'] or",
-         'not '+prepare+" or previous_network != step['parent_network_id'] or"),
-    )
-    for old, new in replacements:
-        source = source.replace(old, new)
-    source += '\n\ndef _transferred_collar_binding(body, funding, collar, budget, transfer):\n'
-    source += "    if body.get('collar_plan_id') == collar.plan_id:\n        return True\n"
-    source += '    if transfer is None:\n        return False\n'
-    source += '    from atlas_tectonics._private.geometry_transfer import collar_binding_matches\n'
-    source += '    return collar_binding_matches(body, funding, collar, budget, transfer)\n'
-    if compact:
-        source += _PARTITION_BINDING_HELPER
-    return source
