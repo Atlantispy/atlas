@@ -453,7 +453,7 @@ class MultigridConsumerTests(unittest.TestCase):
             self.assertEqual(p.statistics()['factorizations'], 1)
 
     def test_evolution_selects_the_candidate_and_reuses_geometry_on_viscosity_change(self):
-        import tests.regional.test_regional_evolution3d as evolution
+        import tests.fixtures.regional_evolution3d_fixtures as evolution
         from atlas_tectonics.materials.constitutive import RheologyProfile
         profile = RheologyProfile('thermal-control', 'tosi-linear', 'declared-analytic',
                                   (('contrast_T', 10.), ('contrast_z', 1.)))

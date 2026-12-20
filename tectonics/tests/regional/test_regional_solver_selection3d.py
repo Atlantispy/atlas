@@ -305,7 +305,7 @@ class SelectionRuleTests(unittest.TestCase):
 
 class AdmissionPredictionTests(unittest.TestCase):
     def test_enriched_pressure_needs_assembled_storage(self):
-        import tests.regional.test_regional_evolution3d as evolution
+        import tests.fixtures.regional_evolution3d_fixtures as evolution
 
         cells = (4, 4, 4)
         options = dict(cells=cells, pressure_space='q1-p0')
@@ -495,7 +495,7 @@ class AutoPlanTests(unittest.TestCase):
 
 class EvolutionSelectionTests(unittest.TestCase):
     def test_default_evolution_records_request_and_policy(self):
-        import tests.regional.test_regional_evolution3d as evolution
+        import tests.fixtures.regional_evolution3d_fixtures as evolution
         with evolution.prepare() as plan:
             d = plan.descriptor()
             self.assertEqual((d['mechanics_method'], d['mechanics_selection_policy']), ('auto', selection.POLICY))
@@ -510,7 +510,7 @@ class EvolutionSelectionTests(unittest.TestCase):
                 self.assertNotIn('mechanics_selection_policy', plan.descriptor())
 
     def test_evolution_counts_resolved_methods_and_real_reuse(self):
-        import tests.regional.test_regional_evolution3d as evolution
+        import tests.fixtures.regional_evolution3d_fixtures as evolution
         from atlas_tectonics.materials.constitutive import RheologyProfile
         profile = RheologyProfile('thermal-control', 'tosi-linear', 'declared-analytic',
                                   (('contrast_T', 10.), ('contrast_z', 1.)))
@@ -524,7 +524,7 @@ class EvolutionSelectionTests(unittest.TestCase):
             self.assertEqual(result.mechanics.descriptor()['plan']['method'], 'multigrid')
 
     def test_saved_states_continue_only_under_their_recorded_method(self):
-        import tests.regional.test_regional_evolution3d as evolution
+        import tests.fixtures.regional_evolution3d_fixtures as evolution
         with evolution.prepare(mechanics_method='gmres') as recorded:
             state = evolution.advance(recorded, evolution.initial(recorded)).state
             with evolution.prepare(mechanics_method=recorded.descriptor()['mechanics_method']) as same:
@@ -540,7 +540,7 @@ class EvolutionSelectionTests(unittest.TestCase):
                 self.assertEqual((resumed['requested_method'], resumed['method']), ('auto', 'gmres'))
 
     def test_saved_auto_state_refuses_a_changed_admission_context(self):
-        import tests.regional.test_regional_evolution3d as evolution
+        import tests.fixtures.regional_evolution3d_fixtures as evolution
         with evolution.prepare(cells=(4, 4, 4), budget=WorkBudget(256*1024**2)) as recorded:
             admission = recorded.descriptor()['mechanics_selection_admission']
             self.assertEqual(admission, {'gmres': True, 'multigrid': True})
@@ -554,13 +554,13 @@ class EvolutionSelectionTests(unittest.TestCase):
 
 
     def test_auto_state_refuses_a_budget_that_admits_only_the_other_method(self):
-        import tests.regional.test_regional_evolution3d as evolution
+        import tests.fixtures.regional_evolution3d_fixtures as evolution
         with evolution.prepare(cells=(4, 4, 4), budget=WorkBudget(75*1024**2)) as recorded:
             with self.assertRaisesRegex(MemoryLimitError, 'refused: multigrid is not admitted by the budget'):
                 evolution.advance(recorded, evolution.initial(recorded))
 
     def test_saved_auto_state_accepts_different_budgets_with_the_same_admission(self):
-        import tests.regional.test_regional_evolution3d as evolution
+        import tests.fixtures.regional_evolution3d_fixtures as evolution
         with evolution.prepare(cells=(4, 4, 4), budget=WorkBudget(256*1024**2)) as recorded:
             first = evolution.advance(recorded, evolution.initial(recorded))
             with evolution.prepare(cells=(4, 4, 4), budget=WorkBudget(257*1024**2)) as reopened:
@@ -572,7 +572,7 @@ class EvolutionSelectionTests(unittest.TestCase):
                 self.assertAlmostEqual(continued.state.descriptor()['time_s'], .2)
 
     def test_temporary_budget_contention_refuses_without_rerouting_auto(self):
-        import tests.regional.test_regional_evolution3d as evolution
+        import tests.fixtures.regional_evolution3d_fixtures as evolution
         for parented in (False, True):
             with self.subTest(parented=parented):
                 shared = WorkBudget(128*1024**2)

@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev461 - 2026-12-20
+
+- Move PLASTIC, prepare, initial, advance and full_stocks to regional_evolution3d_fixtures.py. The multigrid, solver selection and time accuracy tests and the regional evolution checker now use the indexed fixture directly. This removes ten cross-test imports and leaves time accuracy independent of other test modules. The advance helper builds empty stocks only when not supplied and preserves the same results.
+- check_regional_evolution3d.bindings() and check_regional3d.bindings() now include tests/fixtures/regional_evolution3d_fixtures.py. Earlier reports retain their original digests.
+- IT-07 remains open with 42 package-qualified imports (21 callers, 10 targets) and 50 imports in the broader inventory (25 callers, 16 targets).
+- Package sources in tectonics/src and shared are unchanged. The version bump to 0.1.0.dev461 changes W12 execution identity under the 0.1.0.dev428 continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev460 - 2026-12-20
 
 - Share initial and regional_case through w01_geology_fixtures.py and index both builders. All seven callers stop importing test_w01_initial_sampling. Compaction columns, plate cooling and thermal support now import no other tests. Build defaults only when not supplied, preserving identical states and explicit overrides.

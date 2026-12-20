@@ -7,48 +7,11 @@ import threading
 import unittest
 import numpy as np
 from numpy.testing import assert_allclose, assert_array_equal
-from atlas_tectonics.materials.constitutive import BoussinesqMaterial, RheologyProfile, DiffusiveScales
-from atlas_tectonics.regional.execution import RegionalMechanicsScales
+from atlas_tectonics.materials.constitutive import RheologyProfile
 from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
-from atlas_tectonics.regional.execution3d import SIDES
-from atlas_tectonics.regional.evolution3d import PreparedRegionalEvolution3D
 from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
-
-
-def prepare(profile=None, cells=(2, 2, 2), heating=False, **kwargs):
-    material = BoussinesqMaterial('synthetic-control', 'analytical-test-only',
-        1., 1., .1, 0., 1.5, .02, 0., (1., 2.))
-    if profile is None:
-        profile = RheologyProfile('constant-control', 'constant', 'analytic', (('eta', 1.),))
-    return PreparedRegionalEvolution3D(cells, (1., 1., 1.), material, profile,
-        DiffusiveScales('synthetic-SI-scales', 1., 1., 1., 1., 1., 1.),
-        RegionalMechanicsScales(1., 1.), {s: ('velocity',)*3 for s in SIDES},
-        composition_values=(0., 1.), frame_id='synthetic-Cartesian',
-        vertical_datum='bottom-z-zero', include_viscous_heating=heating,
-        divergence_rtol=1e-10, max_velocity_correction_m_s=1e-8,
-        max_relative_correction=1e-6, **kwargs)
-
-
-def initial(plan, T=1.5, C=None, damage=0., histories=None):
-    C = np.full(plan.cells, .25) if C is None else C
-    return plan.initial_state(T, np.stack((1-C, C)), damage,
-        time_s=0., state_source='synthetic-initial', scalar_histories=histories)
-
-
-def advance(plan, state, dt=.1, **kwargs):
-    values = dict(velocity_m_s=0., dynamic_traction_pa={s: 0. for s in SIDES},
-        gravity_m_s2=(0., 0., 0.), additional_body_force_n_m3=0.,
-        driving_source='frozen-synthetic-driving', heat_boundaries={s: ('flux', 0.) for s in SIDES},
-        heat_source_w_m3=0., heat_source='explicit-no-external-heating',
-        boundary_stocks=plan.empty_boundary_stocks())
-    values.update(kwargs)
-    return plan.advance(state, dt, **values)
-
-
-def full_stocks(plan, T=1.5, C=.25, history=0.):
-    return {s: plan.boundary_stock(s, 10., (10*(1-C), 10*C), 10*T,
-                {'damage': 0., 'accumulated_strain_ii': 0., 'formation': 10*history})
-            for s in SIDES}
+from tests.fixtures.regional_evolution3d_fixtures import (PLASTIC, advance,
+    full_stocks, initial, prepare)
 
 
 class RegionalEvolution3DTests(unittest.TestCase):
@@ -174,8 +137,6 @@ class RegionalEvolution3DTests(unittest.TestCase):
             prepare(budget=WorkBudget(1024))
 
 
-PLASTIC = RheologyProfile('plastic-control', 'tosi-plastic', 'synthetic-Tosi-law',
-    (('contrast_T', 1.), ('contrast_z', 1.), ('eta_star', 1.), ('sigma_y', .2)))
 METHODS = ('auto', 'multigrid', 'gmres', 'direct')
 
 

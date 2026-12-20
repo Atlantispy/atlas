@@ -18,13 +18,13 @@ sys.path.insert(0, str(ROOT/'src'))
 sys.path.insert(0, str(ROOT))
 import numpy as np
 import scipy
-from tests.regional.test_regional_evolution3d import prepare, initial, advance
+from tests.fixtures.regional_evolution3d_fixtures import prepare, initial, advance
 
 
 def bindings():
     names = ['tools/check/check_regional_evolution3d.py', 'docs/REGIONAL_EVOLUTION_3D.md',
         'tests/regional/test_regional_evolution3d.py', 'tests/regional/test_regional_transport3d.py',
-        'tests/regional/test_regional_heat3d.py']
+        'tests/regional/test_regional_heat3d.py', 'tests/fixtures/regional_evolution3d_fixtures.py']
     names += [p.relative_to(ROOT).as_posix() for p in sorted((ROOT/'src/atlas_tectonics').glob('*.py'))]
     return {n: hashlib.sha256((ROOT/n).read_bytes()).hexdigest() for n in names}
 

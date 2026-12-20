@@ -26,7 +26,8 @@ from atlas_tectonics.regional.execution3d import PreparedRegionalStokes3D, SIDES
 def bindings():
     names = ['tools/check/check_regional3d.py', 'docs/REGIONAL_MECHANICS_3D.md',
              'tests/regional/test_regional_elements3d.py', 'tests/regional/test_regional_execution3d.py',
-             'tests/regional/test_regional_multigrid3d.py', 'tests/regional/test_regional_solver_selection3d.py']
+             'tests/regional/test_regional_multigrid3d.py', 'tests/regional/test_regional_solver_selection3d.py',
+             'tests/fixtures/regional_evolution3d_fixtures.py']
     names += [str(p.relative_to(ROOT)).replace('\\', '/')
               for p in sorted((ROOT/'src'/'atlas_tectonics').glob('*.py'))]
     return {n: hashlib.sha256((ROOT/n).read_bytes()).hexdigest() for n in names}

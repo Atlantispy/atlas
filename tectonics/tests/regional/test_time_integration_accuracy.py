@@ -9,7 +9,7 @@ import numpy as np
 from atlas_tectonics._fixtures.tests.i04_fixtures import hemispheres
 from atlas_tectonics.integration.geometry.differential_coupling import _motion_from_rates
 from atlas_tectonics.kinematics import Rotation
-from .test_regional_evolution3d import PLASTIC, advance, full_stocks, initial, prepare
+from tests.fixtures.regional_evolution3d_fixtures import PLASTIC, advance, full_stocks, initial, prepare
 
 
 def _split():
