@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev467 - 2026-12-20
+
+- W12 graph execution records ordered dependency ports once and copies each independently only when a stage runs. The executor validates a producer return before copying it, checks the mode on both cached and computed products, and hashes the isolated stored product once. It retains the row without another copy and skips traversal of empty cache extras. Exact mapping types, nesting limits, independent store and restore copies and all verification calls remain in place.
+- Product validation and hashing still encode separately. Adapter verification still reads the adapter source. The w12_executor.py change updates the graph cache namespace and job source bindings. Old namespace entries cannot satisfy new lookups. Later hits require a successful write. Continuation requires compatible inputs, verified native dependencies and remaining attempts.
+- Package sources in tectonics/src and shared are unchanged. The version bump to 0.1.0.dev467 changes W12 execution identity under the 0.1.0.dev428 continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev466 - 2026-12-20
 
 - Move shell supports, enclosures, meshes, polynomial and directed radial heat references to the indexed shell_heat_fixtures.py. Curved sliver heat no longer imports any tests. Direct HHO imports wall_measures._decode directly. No test imports test_enclosure_known_answers or test_heat_curved_sliver_accuracy. The HHO dependency on test_heat_finish_saves remains.

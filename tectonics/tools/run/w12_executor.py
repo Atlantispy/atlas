@@ -54,14 +54,14 @@ def run(snapshot_module, recipe, registry, *, store=None, on_restore=None, stats
     def prepare(ident):
         stage = nodes[ident]
         missing = list(stage['missing_inputs'])
-        incoming, bindings = {}, {}
+        dependencies, bindings = [], {}
         for name, dep in sorted(stage['dependencies'].items()):
             source = rows[dep['stage_id']]
             bindings[name] = source['product_sha256']
             if source['product']['status'] == 'UNKNOWN':
                 missing.append('dependency '+dep['stage_id']+': '+', '.join(source['product']['unresolved']))
-            else:
-                incoming[name] = deepcopy(source['product']['values'][dep['output']])
+            elif not missing:
+                dependencies.append((name, dep['stage_id'], dep['output']))
         invocation = s.sha({'context': recipe['context'], 'stage': stage,
                             'dependency_products': bindings})
         unknown = None
@@ -70,7 +70,8 @@ def run(snapshot_module, recipe, registry, *, store=None, on_restore=None, stats
                 {k: None for k in stage['outputs']},
                 evidence='Required input closure failed; no affected producer execution',
                 source_status='UNKNOWN', status='UNKNOWN', unresolved=missing)
-        return {'stage': stage, 'incoming': incoming, 'invocation': invocation,
+        return {'stage': stage, 'dependencies': () if missing else tuple(dependencies),
+                'invocation': invocation,
                 'unknown': unknown}
 
     def verify(ident):
@@ -80,6 +81,13 @@ def run(snapshot_module, recipe, registry, *, store=None, on_restore=None, stats
                 +': expected '+nodes[ident]['producer_sha256']
                 +'; actual '+str(registered['sha256']))
         registered['verify']()
+
+    def check_mode(stage, result):
+        if ((stage['mode'] == 'SUPPLIED_CONSTRAINT'
+             and result['status'] not in ('SUPPLIED_CONSTRAINT', 'UNKNOWN'))
+            or (stage['mode'] == 'GENERATED'
+                and result['status'] == 'SUPPLIED_CONSTRAINT')):
+            raise ValueError('a supplied constraint cannot be counted as regeneration')
 
     def validate_row(row, prepared):
         s.exact(row, ('invocation_sha256', 'product_sha256',
@@ -98,25 +106,22 @@ def run(snapshot_module, recipe, registry, *, store=None, on_restore=None, stats
         if not expected_execution:
             if result != prepared['unknown']:
                 raise ValueError('cached UNKNOWN input closure differs')
-        elif ((stage['mode'] == 'SUPPLIED_CONSTRAINT'
-               and result['status'] not in ('SUPPLIED_CONSTRAINT', 'UNKNOWN'))
-              or (stage['mode'] == 'GENERATED'
-                  and result['status'] == 'SUPPLIED_CONSTRAINT')):
-            raise ValueError('a supplied constraint cannot be counted as regeneration')
+        else:
+            check_mode(stage, result)
         return deepcopy(row)
-
-    def extras(value):
-        s.exact(value, ('artifacts', 'diagnostics'), 'execution extras')
-        if type(value['artifacts']) is not dict or type(value['diagnostics']) is not dict:
-            raise ValueError('artifact and diagnostic mappings required')
-        # Units remain individually bounded/validated by the artifact adapter.
-        # Do not impose the graph's aggregate 8 MiB limit on their collection.
-        s.plain(value)
-        return deepcopy(value)
 
     def validate_record(record, prepared):
         s.exact(record, ('row', 'artifacts', 'diagnostics'), 'cache record')
-        extra = extras({'artifacts': record['artifacts'], 'diagnostics': record['diagnostics']})
+        artifacts, diagnostics = record['artifacts'], record['diagnostics']
+        if type(artifacts) is not dict or type(diagnostics) is not dict:
+            raise ValueError('artifact and diagnostic mappings required')
+        if not artifacts and not diagnostics:
+            return {'row': validate_row(record['row'], prepared), 'artifacts': {}, 'diagnostics': {}}
+        # Units remain individually bounded/validated by the artifact adapter.
+        # Do not impose the graph's aggregate 8 MiB limit on their collection.
+        extra = {'artifacts': artifacts, 'diagnostics': diagnostics}
+        s.plain(extra)
+        extra = deepcopy(extra)
         return {'row': validate_row(record['row'], prepared), **extra}
 
     def restore(ident, record):
@@ -148,24 +153,29 @@ def run(snapshot_module, recipe, registry, *, store=None, on_restore=None, stats
         for ident in missing_cache:
             prepared = prepared_by_id[ident]
             verify(ident)
-            result = prepared['unknown']
-            if result is None:
-                result = registry[prepared['stage']['producer_id']]['run'](
-                    deepcopy(recipe['context']), deepcopy(prepared['stage']['inputs']),
-                    deepcopy(prepared['incoming']))
+            stage = prepared['stage']
+            stored = prepared['unknown']
+            if stored is None:
+                # Ports may name the same output but must be independently writable.
+                stored = registry[stage['producer_id']]['run'](
+                    deepcopy(recipe['context']), deepcopy(stage['inputs']),
+                    {name: deepcopy(rows[parent]['product']['values'][output])
+                     for name, parent, output in prepared['dependencies']})
+                s.product(stored, recipe['context'], stage['outputs'])
+                stored = deepcopy(stored)
+            check_mode(stage, stored)
             row = {'invocation_sha256': prepared['invocation'],
-                   'product_sha256': s.sha(result),
+                   'product_sha256': s.digest(s.sha(stored)),
                    'producer_executed': prepared['unknown'] is None,
-                   'product': result}
-            row = validate_row(row, prepared)
+                   'product': stored}
             record = {'row': row, 'artifacts': {}, 'diagnostics': {}}
             verify(ident)
             if store is not None:
                 store.put(prepared['invocation'], deepcopy(record))
             verify(ident)
-            rows[ident] = deepcopy(record['row'])
+            rows[ident] = row
             metrics['computed_stage_ids'].append(ident)
-            if record['row']['producer_executed']:
+            if row['producer_executed']:
                 metrics['executed_stage_ids'].append(ident)
     # Cache hits and misses can be interleaved within a frontier. Preserve the
     # original row insertion order as well as its canonical JSON meaning.
