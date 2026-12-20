@@ -28,8 +28,10 @@ import sys
 from types import SimpleNamespace
 from typing import cast
 from atlas_shared.errors import AtlasError
+from atlas_shared.execution.save_points import plain_path
 from atlas_tectonics._identity import PKG_PARENT
 from atlas_tectonics._private.integration.runtime_checks import Checks
+from atlas_tectonics.integration.resources import canonical_json, json_sha256
 
 
 PRESSURE_MAX_LEAVES = CURRENT_TRACE_MAX_LEAVES = 2**19
@@ -56,14 +58,11 @@ class P26ReceivingCapture:
 
     @staticmethod
     def _json(value):
-        import json
-        return json.dumps(value, sort_keys=True, separators=(',', ':'),
-                          ensure_ascii=True, allow_nan=False).encode('ascii')
+        return canonical_json(value)
 
     @classmethod
     def _hash(cls, value):
-        import hashlib
-        return hashlib.sha256(cls._json(value)).hexdigest()
+        return json_sha256(value)
 
     @staticmethod
     def _require(ok, message):
@@ -87,8 +86,7 @@ class P26ReceivingCapture:
 
     @classmethod
     def _ordinary(cls, path, *, directory=False):
-        for item in (path, *path.parents):
-            item.lstat()
+        plain_path(path, directory=directory)
 
     @classmethod
     def _output(cls, output_directory):

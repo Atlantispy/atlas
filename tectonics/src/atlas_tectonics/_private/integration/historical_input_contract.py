@@ -5,18 +5,18 @@ review. Runtime profiles explicitly bind its ordinary workspace-contained file.
 The descriptor itself is private data and is never installed in the package.
 """
 from dataclasses import dataclass
+from hashlib import sha256
 import json
-import os
 from pathlib import Path
-import re
 
 from atlas_shared.errors import AtlasError
+from atlas_shared.execution.save_points import SavePointRefused, plain_path
+from atlas_tectonics.integration.resources import is_sha256
 
 
 MAX_CATALOGUE_BYTES = 64 << 10
 ROLES = ('producer', 'producer_guard', 'reader', 'reader_guard', 'preparation')
 _SEAL = object()
-_HEX = re.compile(r'[0-9a-f]{64}')
 
 
 class HistoricalInputsRefused(ValueError, AtlasError):
@@ -31,26 +31,27 @@ def _require(condition, message):
 def _ordinary(value, *, directory=False):
     path = Path(value)
     try:
-        for part in (path, *path.parents):
-            os.lstat(part)
+        plain_path(path, directory=directory)
+        # Keep ordinary resolved spelling (no Windows extended-length prefix) for historical_root equality.
         return path.resolve(strict=True)
-    except OSError as error:
+    except (OSError, SavePointRefused) as error:
         raise HistoricalInputsRefused('Ordinary input is unavailable') from error
 
 
 def _read_fixed(path):
-    path = _ordinary(path)
     try:
         with path.open('rb') as stream:
             raw = stream.read(MAX_CATALOGUE_BYTES+1)
     except OSError as error:
         raise HistoricalInputsRefused('Historical input catalogue could not be read') from error
+    _require(len(raw) <= MAX_CATALOGUE_BYTES, 'Historical input catalogue exceeds byte limit')
     return raw
 
 
 def _pairs(rows):
     result = {}
     for key, value in rows:
+        _require(key not in result, 'Duplicate key in historical input catalogue')
         result[key] = value
     return result
 
@@ -64,24 +65,38 @@ def _parse(raw):
         row = json.loads(raw, object_pairs_hook=_pairs, parse_constant=_invalid_number)
     except (UnicodeError, json.JSONDecodeError) as error:
         raise HistoricalInputsRefused('Malformed historical input catalogue') from error
+    _require(type(row) is dict, 'Historical input catalogue must be a JSON object')
     historical = row['historical_relative']
     native = row['historical_native_relative']
+    _require(type(historical) is str and historical and type(native) is str and native,
+             'Historical relative paths must be nonempty strings')
     review = row['reviewed_original']
+    _require(type(review) is dict, 'reviewed_original must be an object')
 
     def pair_table(value, count, *, modules=False):
-        result = []
+        _require(type(value) is list and len(value) == count, 'Invalid historical pin table length')
+        result, seen = [], set()
         for pair in value:
-            name = pair[0]
-            result.append((name, pair[1]))
+            _require(type(pair) is list and len(pair) == 2, 'Invalid historical pin entry')
+            name, pin = pair
+            _require(type(name) is str and name and name not in seen and is_sha256(pin),
+                     'Invalid or duplicate historical pin entry')
+            if modules:
+                _require(name.isidentifier(), 'Invalid historical metadata module name')
+            seen.add(name)
+            result.append((name, pin))
         return tuple(result)
 
     metadata = pair_table(review['metadata_sources'], 3, modules=True)
     evidence = pair_table(review['evidence'], len(ROLES))
     database = review['database_name']
     database_pin = review['database_sha256']
+    _require(type(database) is str and database and is_sha256(database_pin), 'Invalid historical database binding')
     cache = row['initial_cache']
+    _require(type(cache) is dict, 'initial_cache must be an object')
     cache_name = cache['relative_to_original_source_directory']
     cache_pin = cache['sha256']
+    _require(type(cache_name) is str and cache_name and is_sha256(cache_pin), 'Invalid initial cache binding')
     return (historical, native, metadata, evidence, database, database_pin, cache_name, cache_pin)
 
 
@@ -157,9 +172,17 @@ def verified(value):
 def load(workspace, binding):
     """Read one explicitly pinned data-only descriptor; no alternate review SHA."""
     workspace = _ordinary(workspace, directory=True)
+    _require(type(binding) is dict, 'Historical input binding must be an object')
     relative = binding['path']
-    path = _ordinary(workspace/relative)
-    values = _parse(_read_fixed(path))
+    pin = binding['sha256']
+    _require(type(relative) is str and relative and not Path(relative).is_absolute()
+             and '\\' not in relative and ':' not in relative and '..' not in Path(relative).parts,
+             'Invalid historical input catalogue path')
+    path = _ordinary(workspace/relative, directory=False)
+    _require(path.is_relative_to(workspace), 'Historical input catalogue escapes workspace')
+    raw = _read_fixed(path)
+    _require(sha256(raw).hexdigest() == pin, 'Historical input catalogue SHA-256 mismatch')
+    values = _parse(raw)
     result = object.__new__(HistoricalInputs)
     for name, value in dict(workspace=workspace, path=path, relative_path=relative, _values=values, _seal=_SEAL).items():
         object.__setattr__(result, name, value)

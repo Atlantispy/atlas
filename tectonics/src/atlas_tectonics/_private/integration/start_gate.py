@@ -157,6 +157,7 @@ def stage_peaks(paths, key):
         except ValueError:
             record = None
         peak = _stage_peak(record, key)
+        require(peak is not None, f'stage peak record did not qualify for {key}: {path}')
         found.append(('%s sha256=%s' % (path, sha256(raw).hexdigest()), peak))
     return found
 

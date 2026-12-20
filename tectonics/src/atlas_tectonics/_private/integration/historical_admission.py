@@ -32,6 +32,7 @@ import sys
 import threading
 
 from atlas_shared.errors import AtlasError
+from atlas_shared.execution.save_points import SavePointRefused, plain_path
 from atlas_tectonics.integration.resources import _retained_charge, _release_retained_charge, check_event
 from atlas_tectonics.integration.resources import json_sha256 as digest
 from atlas_tectonics.integration.resources import canonical_json as canonical
@@ -57,10 +58,6 @@ def historical_root(explicit, *, historical_inputs=None):
         raise HistoricalAdmissionRefused(str(error)) from error
 
 
-def _sha(value):
-    return value
-
-
 def _require(test, message):
     if not test:
         raise HistoricalAdmissionRefused(message)
@@ -76,31 +73,30 @@ class _Review:
 
 
 
-def _ordinary(path):
-    path = Path(path).absolute()
-    for item in (path, *path.parents):
-        item.lstat()
-    return path.resolve()
+def _ordinary(path, *, directory=None):
+    try:
+        plain_path(path, directory=directory)
+    except SavePointRefused as error:
+        raise HistoricalAdmissionRefused(str(error)) from error
+    # Keep ordinary resolved spelling (no Windows extended-length prefix) for historical_root equality.
+    return Path(path).resolve(strict=True)
 
 
 def _inside(root, name):
-    path = root / name
-    path = _ordinary(path)
+    _require(type(name) is str and name, 'nonempty relative historical path required')
+    path = _ordinary(root / name)
+    _require(path.is_relative_to(root), 'historical path escapes historical root')
     return path
 
 
 def _json_file(path, pin, check):
+    check()
     with _atlas_identity.as_path(path).open('rb') as stream:
         raw = stream.read(MAX_EVIDENCE+1)
-    def pairs(rows):
-        result = {}
-        for key, value in rows:
-            result[key] = value
-        return result
-    return json.loads(raw, object_pairs_hook=pairs,
+    _require(len(raw) <= MAX_EVIDENCE, 'historical JSON exceeds byte limit')
+    _require(sha256(raw).hexdigest() == pin, 'historical JSON SHA-256 mismatch')
+    return json.loads(raw,
                       parse_constant=lambda value: (_ for _ in ()).throw(HistoricalAdmissionRefused('nonfinite JSON')))
-
-
 
 
 @contextmanager
@@ -108,9 +104,12 @@ def _metadata_validator(root, review, check):
     modules = {}
     try:
         for name, pin in review.metadata_sources:
+            check()
             path = _inside(root, name+'.py')
             with path.open('rb') as stream:
                 raw = stream.read(MAX_EVIDENCE+1)
+            _require(len(raw) <= MAX_EVIDENCE, 'historical validator exceeds byte limit')
+            _require(sha256(raw).hexdigest() == pin, 'historical validator SHA-256 mismatch')
             spec = importlib.util.spec_from_file_location(name, path)
             module = importlib.util.module_from_spec(spec)
             sys.modules[name] = module
@@ -152,11 +151,6 @@ def _authenticate(root, review, check, budget, *, historical_inputs=None):
     native = producer['native_source']['clone_source_hashes']
     native_relative = (historical_inputs.historical_native_relative if historical_inputs is not None
                        else 'native-composed-r7/tectonics/src')
-    native_root = root/native_relative
-    actual_names = set()
-    for path in (native_root/'atlas_tectonics').rglob('*.py'):
-        check()
-        actual_names.add(_ordinary(path).relative_to(native_root).as_posix())
     for name, pin in native.items():
         add(native_relative+'/'+name, pin)
     bindings = {_inside(root, name): pin for name, pin in closure.items()}
@@ -404,7 +398,7 @@ def _admit(store, *, root, review, budget, check, historical_inputs=None):
                 check()
                 manifest = store._manifest(key)
                 size += len(canonical(manifest))
-                for name, desc in manifest['arrays'].items():
+                for _name, desc in manifest['arrays'].items():
                     inventory['arrays'] += 1
                     inventory['chunk_references'] += len(desc['chunks'])
                     # The pinned whole-file hash includes every chunk payload,

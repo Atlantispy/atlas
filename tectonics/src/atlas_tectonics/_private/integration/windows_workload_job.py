@@ -204,6 +204,8 @@ def verify_current_membership(job_name):
     process = None
     try:
         process = checked(api.OpenProcess(QUERY_PROCESS, False, os.getpid()))
+        if not belongs(api, process, job):
+            raise RuntimeError('Current process does not belong to the declared workload job')
         return ProcessHandle(api, process, os.getpid()).identity()
     finally:
         if process:

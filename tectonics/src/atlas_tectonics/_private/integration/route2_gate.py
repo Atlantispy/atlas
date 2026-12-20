@@ -8,7 +8,9 @@ from hashlib import sha256
 import json
 from pathlib import Path
 
+from atlas_shared.execution.save_points import SavePointRefused, plain_path
 from atlas_tectonics._private.integration import start_gate as SG
+from atlas_tectonics.integration.resources import json_sha256
 
 SCHEMA = 'atlas.private.route2-peak.r1'
 MAX_RECORD = 64 << 20
@@ -25,15 +27,13 @@ POSTCHECK_NAMES = frozenset(('guard_schema', 'guard_stopped', 'guard_exit', 'gua
     'interpreter_seed', 'checkpoint', 'original_database', 'sources', 'gate_evidence'))
 
 
-def _canonical(value):
-    return json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False).encode('utf-8')
-
-
 def _ordinary(path):
-    path = Path(path).absolute()
-    for part in (path, *path.parents):
-        part.lstat()
-    return path.resolve()
+    try:
+        plain_path(path)
+    except SavePointRefused as error:
+        raise SG.StartGateRefused(str(error)) from error
+    # Keep ordinary resolved spelling (no Windows extended-length prefix) for command_key comparisons.
+    return Path(path).resolve(strict=True)
 
 
 def file_binding(path):
@@ -50,13 +50,8 @@ def read_snapshot(path):
     path = _ordinary(path)
     with path.open('rb') as stream:
         raw = stream.read(MAX_RECORD + 1)
-    def pairs(items):
-        row = {}
-        for key, value in items:
-            row[key] = value
-        return row
-    row = json.loads(raw, object_pairs_hook=pairs,
-                     parse_constant=lambda _: SG.require(False, 'nonfinite peak evidence JSON'))
+    SG.require(len(raw) <= MAX_RECORD, 'peak evidence JSON exceeds byte limit')
+    row = json.loads(raw, parse_constant=lambda _: SG.require(False, 'nonfinite peak evidence JSON'))
     return row, {'path': str(path), 'sha256': sha256(raw).hexdigest()}
 
 
@@ -66,7 +61,7 @@ def _profile_digest(row, step):
     # producer attempt and must remain bound; reader output is a separate option.
     if step == 'producer':
         row.pop('output_directory')
-    return sha256(_canonical(row)).hexdigest()
+    return json_sha256(row)
 
 
 def command_key(profile, python, *, entry, step, stop_before_advance=False,
@@ -95,8 +90,13 @@ def unchanged(bindings):
                    'validated evidence changed before completion publication')
 
 
-def _positive(value):
-    return type(value) is int and value > 0
+def _same_key(recorded, key):
+    if recorded == key:
+        return True
+    if key['step'] == 'producer' and type(recorded) is dict:
+        env = recorded.get('environment')
+        return env == dict(key['environment'], PYTHONDONTWRITEBYTECODE='1') and recorded == dict(key, environment=env)
+    return False
 
 
 def _validate(key, snapshots):
@@ -170,6 +170,8 @@ def _measured(paths, key):
     for path in paths:
         record, binding = read_snapshot(path)
         value = record.get('gate_evidence')
+        SG.require(type(value) is dict and _same_key(value.get('key'), key),
+                   'peak evidence command key differs from requested key')
         if key['step'] == 'producer':
             checks = record.get('checks')
             expected = POSTCHECK_NAMES | ({'root_only'} if key['stop_before_advance'] else {'one_interval', 'completed_queries'})

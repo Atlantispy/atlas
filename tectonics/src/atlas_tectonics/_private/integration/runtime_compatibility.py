@@ -13,6 +13,7 @@ import json
 from pathlib import Path
 
 from atlas_shared.errors import AtlasError
+from atlas_shared.execution.save_points import SavePointRefused, plain_path
 from atlas_tectonics._private.integration import native_transfer as N
 from atlas_tectonics._private.integration.workflow_transfer import RuntimeCompatibilityAdmission
 from atlas_tectonics.integration.resources import canonical_json as canonical
@@ -39,71 +40,70 @@ def _require(condition, message):
         raise RuntimeCompatibilityRefused(message)
 
 
-def _digest(value):
-    return value
-
-
-def regular(path):
-    path = Path(path).absolute()
-    for item in (path, *path.parents):
-        item.lstat()
-    return path
-
-
 def file_hash(path):
     value = sha256()
-    with regular(path).open('rb') as stream:
+    with Path(path).open('rb') as stream:
         while block := stream.read(65536):
             value.update(block)
     return value.hexdigest()
 
 
-def _path(root, relative):
-    path = Path(relative)
-    result = Path(root)/path
-    return regular(result)
-
-
-def source_inventory(root):
-    root = Path(root)
-    package = root/'atlas_tectonics'
-    paths = sorted(package.rglob('*.py'))
-    return {path.relative_to(root).as_posix(): file_hash(path) for path in paths}
-
-
-def check_policy(policy, *, historical):
-    """Pure review-coverage check, never an admission or source observation."""
-    for name in ('historical', 'current'):
-        row = policy[name]
-        row['source_manifest_sha256']
-        row['execution_identity']
-    row = policy['historical']
+def check_policy(policy, *, historical_source_root):
+    """Single-pass check of policy['reviewed_changes'] against external historical source bytes."""
     changes = policy['reviewed_changes']
     _require(type(changes) is dict, 'closed reviewed-change records required')
+    root_path = historical_source_root
     for name, row in changes.items():
-        _require(row['before'] == historical.get(name), 'reviewed delta does not match historical source bytes')
-    policy['evidence']
+        _require(type(name) is str and name and '\\' not in name and ':' not in name,
+                 'invalid reviewed change path')
+        rel = Path(name)
+        _require(not rel.is_absolute() and '..' not in rel.parts,
+                 'reviewed change path escapes historical source root')
+        _require(type(row) is dict and 'before' in row, 'reviewed change before hash required')
+        expected = row['before']
+        target = root_path / rel
+        if expected is None:
+            try:
+                target.lstat()
+            except FileNotFoundError:
+                continue
+            raise RuntimeCompatibilityRefused('reviewed addition already exists in historical source root')
+        try:
+            plain_path(target, directory=False)
+        except SavePointRefused as error:
+            raise RuntimeCompatibilityRefused(str(error)) from error
+        resolved = target.resolve(strict=True)
+        _require(resolved.is_relative_to(root_path), 'reviewed change path escapes historical source root')
+        _require(expected == file_hash(resolved), 'reviewed delta does not match historical source bytes')
 
 
 def admit(*, policy_path, policy_sha256, evidence_root, historical_source_root,
           historical_admission, native_transfer, execution, budget):
-    """Issue only for the pinned reviewed policy and actual current execution.
+    """Issue only for the pinned reviewed policy and transfer execution identities.
 
     The enclosing frozen launcher must pin policy_sha256 and this module. Passing
     a newly authored policy is NOT authorisation to call this from production.
+    run_prepared_restart._compatibility only lstat()s and resolve()s policy_path and
+    roots (no directory-kind check and no workspace containment on policy_path).
     No world store is read and no numerical/equation check is waived here.
     """
-    policy_path = regular(policy_path)
+    policy_path = Path(policy_path)
     size = policy_path.stat().st_size
     scratch = N._Allocation(budget, 65536+16*(size+len(native_transfer._record)+
                             len(historical_admission._record)), category='runtime-compatibility-scratch')
     raw = policy_path.read_bytes()
-    policy = json.loads(raw)
+    _require(sha256(raw).hexdigest() == policy_sha256, 'compatibility policy SHA-256 mismatch')
+    policy = json.loads(raw, parse_constant=lambda _: (_ for _ in ()).throw(
+        RuntimeCompatibilityRefused('nonfinite compatibility policy JSON')))
     transfer = native_transfer.record()
     comparison = N.compare_scientific_contract(transfer['input']['historical_plan_graph'],
                                               transfer['input']['current_plan_graph'])
     historical_execution = transfer['input']['historical_plan_graph']['native']['definition']['execution']
     current_execution = transfer['input']['current_plan_graph']['native']['definition']['execution']
+    _require(policy['historical']['execution_identity'] == historical_execution
+             and policy['current']['execution_identity'] == current_execution,
+             'compatibility policy execution identities differ from transfer')
+    check_policy(policy, historical_source_root=historical_source_root)
     row = dict(schema='atlas.restart-runtime-compatibility.v1',
         historical_execution_identity=historical_execution, current_execution_identity=current_execution,
         scientific_contract_id=comparison['scientific_contract_id'],
