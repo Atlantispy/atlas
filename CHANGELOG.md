@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev508 - 2026-12-20
+
+- Remove the empty mechanical-operator scope on cache hits in `evolving_mechanics.evaluate` while keeping entry cancellation checks and solve-path leases intact.
+- Remove redundant fresh-product validation (`product_sha`, `check_mode`, extra copies) and authenticated cache record/row re-validation in `w12_executor` and `w12_graph` (`check_encoded=False` on cache restore), preserving copy ownership across caller inputs and restore hooks; remove the orphaned `w12_snapshot.product_sha` helper while retaining `_product_bytes`; drop the redundant `expected_context` self-argument in `read_tectonics` and JSON round-trips on `assembly._context` / `PreparedColumnAssembly.context`; and share `lonlat_cartesian` projection in `reference_dataset` while removing duplicate endpoint validation, validation-only `lonlat_vectors` calls in `reference_use`, and `check_finite` scans on the internally assembled bands and RHS in `SurfaceProjection`.
+- Remove the unmatched `test_w01*.py` glob and the unrelated `w01_workflow_fixtures.py` entry from `check_w07_workflow.sources()` (keeping the four executed W01/W07 fixtures; the retained `test_w07_geology.py` remains in the broader test inventory), eliminate duplicate dependency file reads in `new_world_evolution._adapter_binding`, remove repeated mapped wall-count/max-leaf consistency checks in `pressure_walls` worker opening while preserving per-ledger accounting, read settled `reserved_bytes` once from `budget.statistics()` in `_settle_workload_resources`, and update affected line references in `docs/SHARED_ENGINEERING.md`.
+- `atlas-shared` remains at `0.1.48`. The version bump to `0.1.0.dev508` changes W12 execution identity under the `0.1.0.dev428` continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev507 - 2026-12-20
 
 - Restore the pinned usage string in the initiation curve extraction tool so its raw file digest matches the frozen decision record without modifying the case file.

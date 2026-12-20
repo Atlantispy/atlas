@@ -614,9 +614,6 @@ def batch_worker(directory, process, binding_bytes, requests):
                             ledger, shared = _open_ledger(new_ledger, held, input_raw, decoded)
                             baseline = ledger.reserved_bytes
                             back_boxes = {}
-                            if (len(shared['walls']) != first['walls']
-                                    or shared['args']['max_leaves'] != first['max_leaves']):
-                                raise ValueError('pressure-wall request and inputs differ')
                         begun = time.perf_counter()
                         # Only this process-local serial worker owns this root ledger.
                         from atlas_tectonics.mechanics import pressure_midpoint_values as MV

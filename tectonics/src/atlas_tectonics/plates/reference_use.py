@@ -25,7 +25,7 @@ from atlas_tectonics.plates.reference_acceptance import (
 )
 from atlas_tectonics.plates.reference_dataset import (
     PB2002Dataset, ReferenceDataError,
-    load_pb2002, lonlat_vectors, step_motion,
+    load_pb2002, step_motion,
 )
 from atlas_tectonics.integration.resources import select_budget
 from atlas_tectonics.integration.resources import json_sha256 as _hash
@@ -221,7 +221,6 @@ class ReferenceUsePlan:
         snapped. All five problematic spans are refused, including the 2 m gap.
         """
         points = np.asarray([a, b], dtype=float)
-        lonlat_vectors(points)  # Finite two-coordinate and latitude validation.
         key = _edge_key(points[0], points[1])
         if key not in self._boundary_edges:
             raise ReferenceDataError('unknown exact source boundary edge')

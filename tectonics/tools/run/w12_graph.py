@@ -183,7 +183,7 @@ def run_graph(plan, *, graph_cache_root=None):
     def restore(ident, record):
         values = record['row']['product']['values']
         if ident == 'tectonics':
-            validate_product(values['tectonics'])
+            validate_product(values['tectonics'], check_encoded=False)
         elif ident == 'inspect':
             validate_inspection(values['inspection'])
         else:

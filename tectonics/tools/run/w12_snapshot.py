@@ -107,10 +107,6 @@ def product(value, expected_context, expected_ports):
     return value
 
 
-def product_sha(value, expected_context, expected_ports):
-    return hashlib.sha256(_product_bytes(value, expected_context, expected_ports)).hexdigest()
-
-
 def emission(ctx, ports, values, *, evidence, source_status='SYNTHETIC TEST', status='MODELLED', unresolved=()):
     return product({'context': deepcopy(ctx), 'ports': deepcopy(ports), 'values': deepcopy(values),
         'status': status, 'source_status': source_status, 'evidence': evidence,

@@ -74,7 +74,7 @@ class SurfaceProjection:
         bands=np.zeros((3,shape[0]))
         for a in range(3):
             for b in range(a+1):np.add.at(bands[a-b],self.ids[:,b],local[:,a,b])
-        self.factor=cholesky_banded(bands,lower=True,check_finite=True)
+        self.factor=cholesky_banded(bands,lower=True,check_finite=False)
 
     def rate(self,height,velocity):
         h=read_array(height,'surface heights');v=read_array(velocity,'surface velocity')
@@ -84,7 +84,7 @@ class SurfaceProjection:
         rhs=np.zeros_like(self.x)
         local=np.einsum('qa,eq,eq->ea',self.N,physical_rate,self.dx_weights)
         np.add.at(rhs,self.ids,local)
-        rate=self._solve((self.factor,True),rhs,check_finite=True)
+        rate=self._solve((self.factor,True),rhs,check_finite=False)
         represented=np.einsum('qa,ea->eq',self.N,rate[self.ids])
         flux=float(np.sum(physical_rate*self.dx_weights))
         projected=float(np.sum(represented*self.dx_weights))

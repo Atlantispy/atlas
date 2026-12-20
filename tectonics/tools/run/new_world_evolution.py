@@ -58,15 +58,19 @@ def _adapter_binding():
     global _LOADED
     # by package: a bare name resolves only when this folder is on the path, which the desktop's safe-path workers remove
     modules = {name: importlib.import_module(f'tectonics.tools.run.{name}') for name in _DEPENDENCIES}
-    now = {name: hashlib.sha256(Path(m.__file__).read_bytes()).hexdigest()
-           for name, m in modules.items()}
+    native_binding = modules['new_world_native'].source_binding()
+    structure_binding = modules['new_world_structure']._source_binding()
+    motion_binding = modules['new_world_motion']._source_binding()
+    now = {name: hashlib.sha256(Path(modules[name].__file__).read_bytes()).hexdigest()
+           for name in ('new_world_contract', 'new_world_project', 'new_world_layout')}
+    now['new_world_native'] = native_binding['native_input_sha256']
+    now['new_world_structure'] = structure_binding['structure_sha256']
+    now['new_world_thermal'] = structure_binding['thermal_sha256']
+    now['new_world_motion'] = motion_binding['motion_sha256']
+    now['new_world_arcs'] = motion_binding['arcs_sha256']
     now['new_world_evolution'] = check_source_digest(_FILE, _HASH, 'Evolution adapters changed while loaded.')
     if _LOADED is not None and now != _LOADED:
         raise ContractError('SOURCE_MISMATCH', 'Evolution adapters changed while loaded.')
-    # The scientific adapters also check their own import-time hashes.
-    modules['new_world_native'].source_binding()
-    modules['new_world_structure']._source_binding()
-    modules['new_world_motion']._source_binding()
     if _LOADED is None:
         _LOADED = now.copy()
     return now

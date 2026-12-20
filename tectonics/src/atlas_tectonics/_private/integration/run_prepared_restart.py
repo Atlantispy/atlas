@@ -1095,12 +1095,15 @@ def _settle_workload_resources(record, budget, guard, *, collect=True):
     budget = budget if budget is not None else getattr(guard, 'budget', None)
     if budget is not None:
         _settle_meter(budget, record.setdefault('errors', []))
-        record['final_reserved_bytes'] = budget.reserved_bytes
         statistics = budget.statistics()
+        reserved = statistics['reserved_bytes']
+        record['final_reserved_bytes'] = reserved
         record['logical_budget_final'] = {'peak_reserved_bytes': statistics['peak_reserved_bytes'],
                                           'category_peaks': statistics['category_peaks']}
-        if budget.reserved_bytes:
-            record['errors'].append({'type': 'RetainedReservations', 'message': str(budget.reserved_bytes)})
+        if reserved:
+            record['errors'].append(
+                {'type': 'RetainedReservations', 'message': str(reserved)}
+            )
     times = os.times()
     record['parent_cpu_seconds'] = {'user': times.user, 'system': times.system}
 

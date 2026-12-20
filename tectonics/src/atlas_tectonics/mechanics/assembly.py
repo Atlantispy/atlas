@@ -32,7 +32,7 @@ def _context(value):
     if (type(value) is not dict or set(value) != CONTEXT_KEYS or
             any(type(x) is not str or not x.strip() or len(x) > 256 for x in value.values())):
         raise TectonicsError('complete explicit world/frame/datum/calendar/scenario context required')
-    return json.loads(_json(value))
+    return value
 
 
 def _canonical(a):
@@ -127,7 +127,7 @@ def read_product(store, product, *, budget=None, expected_context=None):
         if product.get('schema') != SCHEMA:
             raise TectonicsError('product schema mismatch')
         _context(product.get('context'))
-        if expected_context is not None and product['context'] != _context(expected_context):
+        if expected_context is not None and product['context'] != expected_context:
             raise TectonicsError('product context differs')
         record = {k:v for k,v in product.items() if k != 'product_id'}
         pid = json_sha256(content_record(record), _json)
@@ -155,7 +155,7 @@ class PreparedColumnAssembly:
             now = scalar(item['time_s'], 'output time')
             traction = scalar(item['top_effective_stress_pa'], 'effective traction', nonnegative=True)
             steps.append(dict(time_s=now, top_effective_stress_pa=traction))
-        self._context_record = _json(_context(context))
+        self._context = dict(_context(context))
         self._budget = store._budget if budget is None else select_budget(budget)
         weights, pressure = _canonical(reservoir_weights), _canonical(external_pressure_pa)
         policy_surface = W04SurfaceInputs(initial, initial_surface.cell_ids,
@@ -190,7 +190,7 @@ class PreparedColumnAssembly:
 
     @property
     def context(self):
-        return json.loads(self._context_record)
+        return dict(self._context)
 
     def verify(self):
         if self._closed or threading.get_ident() != self._owner:
@@ -217,7 +217,7 @@ class PreparedColumnAssembly:
     def _save(self, state, surface, result, index, cancel):
         # Persist native closure first; publish its graph-visible commit last.
         save_w03_columns(state, self.store, budget=self._budget, cancel=cancel)
-        product = publish_workflow_output(result, self.store, context=self.context,
+        product = publish_workflow_output(result, self.store, context=self._context,
             scope='stationary described columns; prescribed loads; total elastic response from initial reference',
             budget=self._budget, cancel=cancel)
         arrays = self.store.get(product['product_id'], budget=self._budget)
@@ -259,12 +259,12 @@ class PreparedColumnAssembly:
         if type(index) is not int or not 0 <= index <= len(json.loads(self._schedule)):
             raise TectonicsError('product index outside declared schedule')
         self.store.metadata(self._key(index))
-        read_product(self.store, product, budget=self._budget, expected_context=self.context)
+        read_product(self.store, product, budget=self._budget, expected_context=self._context)
         load_w03_columns(self.store, product['native_state_id'], budget=self._budget)
         self.verify()
 
     def read_fields(self, product):
-        return read_product(self.store, product, budget=self._budget, expected_context=self.context)
+        return read_product(self.store, product, budget=self._budget, expected_context=self._context)
 
     def run(self, output_index=None, *, cancel=None):
         with self._operation(cancel):

@@ -254,8 +254,6 @@ class PreparedEvolvingRegionalMechanics:
             # A cancellation callback can re-enter and clear plan retention.
             cached = self._latest
             if cached is not None and self._request_id == request.request_id:
-                with self._plan._operation(cancel):
-                    pass
                 self._stats['latest_hits'] += 1
                 return cached
             context = request.context

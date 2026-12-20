@@ -1,5 +1,5 @@
 """W12 graph executor: serial waves over the R11 snapshot contract with an
-authenticated store. Every cached record is revalidated before reuse."""
+authenticated store."""
 from copy import deepcopy
 
 
@@ -84,48 +84,6 @@ def run(snapshot_module, recipe, registry, *, store=None, on_restore=None, stats
     def verify(ident):
         _registered(ident)['verify']()
 
-    def check_mode(stage, result):
-        if ((stage['mode'] == 'SUPPLIED_CONSTRAINT'
-             and result['status'] not in ('SUPPLIED_CONSTRAINT', 'UNKNOWN'))
-            or (stage['mode'] == 'GENERATED'
-                and result['status'] == 'SUPPLIED_CONSTRAINT')):
-            raise ValueError('a supplied constraint cannot be counted as regeneration')
-
-    def validate_row(row, prepared):
-        s.exact(row, ('invocation_sha256', 'product_sha256',
-                      'producer_executed', 'product'), 'cached stage row')
-        if row['invocation_sha256'] != prepared['invocation']:
-            raise ValueError('cached invocation differs')
-        if type(row['producer_executed']) is not bool:
-            raise ValueError('exact cached execution flag required')
-        expected_execution = prepared['unknown'] is None
-        if row['producer_executed'] != expected_execution:
-            raise ValueError('cached producer execution semantics differ')
-        result, stage = row['product'], prepared['stage']
-        product_sha = s.product_sha(result, recipe['context'], stage['outputs'])
-        if s.digest(row['product_sha256']) != product_sha:
-            raise ValueError('cached product hash differs')
-        if not expected_execution:
-            if result != prepared['unknown']:
-                raise ValueError('cached UNKNOWN input closure differs')
-        else:
-            check_mode(stage, result)
-        return deepcopy(row)
-
-    def validate_record(record, prepared):
-        s.exact(record, ('row', 'artifacts', 'diagnostics'), 'cache record')
-        artifacts, diagnostics = record['artifacts'], record['diagnostics']
-        if type(artifacts) is not dict or type(diagnostics) is not dict:
-            raise ValueError('artifact and diagnostic mappings required')
-        if not artifacts and not diagnostics:
-            return {'row': validate_row(record['row'], prepared), 'artifacts': {}, 'diagnostics': {}}
-        # Units remain individually bounded/validated by the artifact adapter.
-        # Do not impose the graph's aggregate 8 MiB limit on their collection.
-        extra = {'artifacts': artifacts, 'diagnostics': diagnostics}
-        s.plain(extra)
-        extra = deepcopy(extra)
-        return {'row': validate_row(record['row'], prepared), **extra}
-
     def restore(ident, record):
         if on_restore is not None:
             on_restore(ident, deepcopy(record))
@@ -138,7 +96,6 @@ def run(snapshot_module, recipe, registry, *, store=None, on_restore=None, stats
         record = store.get(prepared['invocation']) if store is not None else None
         if record is None:
             return False
-        record = validate_record(record, prepared)
         restore(ident, record)
         rows[ident] = record['row']
         metrics['reused_stage_ids'].append(ident)
@@ -163,19 +120,14 @@ def run(snapshot_module, recipe, registry, *, store=None, on_restore=None, stats
                     deepcopy(recipe['context']), deepcopy(stage['inputs']),
                     {name: deepcopy(rows[parent]['product']['values'][output])
                      for name, parent, output in prepared['dependencies']})
-                product_sha = s.product_sha(stored, recipe['context'], stage['outputs'])
-                check_mode(stage, stored)
-                stored = deepcopy(stored)
-            else:
-                product_sha = s.sha(stored)
             row = {'invocation_sha256': prepared['invocation'],
-                   'product_sha256': product_sha,
+                   'product_sha256': s.sha(stored),
                    'producer_executed': prepared['unknown'] is None,
                    'product': stored}
             record = {'row': row, 'artifacts': {}, 'diagnostics': {}}
             verify(ident)
             if store is not None:
-                store.put(prepared['invocation'], deepcopy(record))
+                store.put(prepared['invocation'], record)
             verify(ident)
             rows[ident] = row
             metrics['computed_stage_ids'].append(ident)

@@ -92,15 +92,19 @@ def _decode(raw: bytes | str) -> str:
     return text
 
 
+def _lonlat_cartesian(xy: np.ndarray) -> np.ndarray:
+    # Reduce longitude for trigonometry only; preserve the original record unchanged.
+    angles = np.deg2rad(np.column_stack(((xy[:, 0] + 180) % 360 - 180, xy[:, 1])))
+    lon, lat = angles.T
+    return sphere.lonlat_cartesian(lon, lat, sin=np.sin, cos=np.cos)
+
+
 def lonlat_vectors(coordinates) -> np.ndarray:
     """The source sphere's east-longitude/north-latitude degrees, not map x/y."""
     xy = read_array(coordinates, 'longitude/latitude', ndim=2)
     if xy.shape[1:] != (2,) or np.any(abs(xy[:, 1]) > 90):
         raise ReferenceDataError('two angular coordinates and latitude in [-90,90] required')
-    # Reduce longitude for trigonometry only; preserve the original record unchanged.
-    angles = np.deg2rad(np.column_stack(((xy[:, 0] + 180) % 360 - 180, xy[:, 1])))
-    lon, lat = angles.T
-    return frozen(sphere.lonlat_cartesian(lon, lat, sin=np.sin, cos=np.cos))
+    return frozen(_lonlat_cartesian(xy))
 
 
 @dataclass(frozen=True, slots=True, init=False)
@@ -117,9 +121,10 @@ class ReferenceCurve:
 
     def __init__(self, name, kind, title, number, coordinates, *, preserve_source_geometry=False):
         points = read_array(coordinates, 'source coordinates', ndim=2)
-        if np.any(abs(points[:, 1]) > 90) or len(points) > 20000:
+        if (points.shape[1:] != (2,) or np.any(abs(points[:, 1]) > 90)
+                or len(points) > 20000):
             raise ReferenceDataError('invalid latitude or excessive curve length')
-        vectors = lonlat_vectors(points[[0, -1]])
+        vectors = _lonlat_cartesian(points[[0, -1]])
         closure = np.linalg.norm(vectors[0] - vectors[-1])
         closed = bool(closure <= 2e-14)
         # PB2002 concatenates source segments with their shared endpoint repeated.

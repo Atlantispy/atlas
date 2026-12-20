@@ -214,7 +214,7 @@ def _result(store, product, configuration, budget, *, execution_id=None):
     if execution_id is None:
         with ExecutionContext() as execution:
             execution_id = execution.identity
-    fields = read_product(store, product, budget=budget, expected_context=product['context'])
+    fields = read_product(store, product, budget=budget)
     plan_id = _content_hash(definition)
     index = product['output_index']
     schedule = definition['schedule']
