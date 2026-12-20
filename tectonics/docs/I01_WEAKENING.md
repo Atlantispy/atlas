@@ -5,7 +5,7 @@ atlas-i01-weakening-20260927.** This connects the reviewed
 [nonlinear column law](I01_COLUMN.md) to evolving plastic history. The column
 kernel is imported read-only; its bytes and package owner are bound and compared
 with the column receipt named in the tool. Each weakening receipt binds the
-[case](../cases/i01_weakening_v1.json), [tool](../tools/check/check_i01_weakening.py) and
+[case](../src/atlas_tectonics/_fixtures/cases/i01_weakening_v1.json), [tool](../tools/check/check_i01_weakening.py) and
 focused tests. Historically, the [column r1](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-column-r1.json) and
 [weakening r2](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-weakening-r2.json) receipts bound the layout before the
 I02.2a package move (and `i01-column-r2`/`i01-weakening-r3`+ in the archived

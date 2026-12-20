@@ -8,7 +8,7 @@ resistance and history. The reviewed helpers `check_i01_weakening.py` and
 [weakening r2 receipt](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-weakening-r2.json)
 bound the layout before the I02.2a package move (and `i01-weakening-r3`+ in the
 retired [evidence register at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md)). The
-[case](../cases/i01_column_heat_v1.json), [tool](../tools/check/check_i01_column_heat.py) and focused
+[case](../src/atlas_tectonics/_fixtures/cases/i01_column_heat_v1.json), [tool](../tools/check/check_i01_column_heat.py) and focused
 tests as first delivered were bound by the [column-heat r1 evidence](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-column-heat-r1.json).
 Review corrections (section 10) changed the tool, tests and this document. The
 [reviewed r2 receipt](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-column-heat-r2.json) recorded the corrected

@@ -4,8 +4,8 @@
 world generation or I01 completion.** This joins the reviewed
 [layered column-heat connection](I01_COLUMN_HEAT.md) to the reviewed
 [resistance-to-motion connection](I01_MOTION_COUPLING.md). The
-[case](../cases/i01_thermomechanical_motion_v1.json), [tool](../tools/check_i01_thermomechanical_motion.py)
-and [focused tests](../tests/test_i01_thermomechanical_motion.py) are new. The
+[case](../src/atlas_tectonics/_fixtures/cases/i01_thermomechanical_motion_v1.json), [tool](../tools/check/check_i01_thermomechanical_motion.py)
+and [focused tests](../tests/integration/test_i01_thermomechanical_motion.py) are new. The
 retained helpers `check_i01_column_heat.py`, `check_i01_motion_coupling.py`,
 `check_i01_weakening.py` and `check_i01_column.py` are imported read-only and
 never monkey-patched. Execution results are maintained separately from this

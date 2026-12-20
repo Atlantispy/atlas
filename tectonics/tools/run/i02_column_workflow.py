@@ -62,8 +62,10 @@ INPUTS = ('weakening_case', 'column_heat_case', 'motion_case', 'finite_strain_ca
 # Files whose bytes define what this workflow runs besides the package; the package itself and its runtime are bound
 # by the execution identity (atlas_tectonics.reuse.ExecutionContext).
 SOURCES = ('tools/run/i02_column_workflow.py', 'tools/run/tectonics_job.py', 'tools/report/read_tectonics.py', CASE,
-           'cases/i01_weakening_v1.json', 'cases/i01_column_heat_v1.json', 'cases/i01_motion_coupling_v1.json',
-           'cases/i01_finite_strain_v1.json')
+           'src/atlas_tectonics/_fixtures/cases/i01_weakening_v1.json',
+           'src/atlas_tectonics/_fixtures/cases/i01_column_heat_v1.json',
+           'src/atlas_tectonics/_fixtures/cases/i01_motion_coupling_v1.json',
+           'src/atlas_tectonics/_fixtures/cases/i01_finite_strain_v1.json')
 RUN_STATES = ('running', 'completed', 'partial', 'cancelled', 'refused', 'failed', 'interrupted')
 MAX_JSON = 64 << 10
 JobError = jobs.JobError
@@ -93,8 +95,9 @@ def case():
     if (type(spec) is not dict or spec.get('schema') != CASE_SCHEMA or set(spec.get('inputs', ())) != set(INPUTS)
             or type(spec.get('schedule')) is not dict or set(spec['schedule']) != {'duration_s', 'steps'}):
         raise JobError('INVALID_CASE', 'The workflow case is not a supported I02 column case.')
-    inputs = {name: reader._read_json(reader._path(ROOT/spec['inputs'][name], maximum=1 << 20), 1 << 20)
-              for name in INPUTS}
+    inputs = {name: reader._read_json(
+        reader._path(ROOT/'src/atlas_tectonics/_fixtures'/spec['inputs'][name], maximum=1 << 20), 1 << 20)
+        for name in INPUTS}
     return spec, inputs
 
 

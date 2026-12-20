@@ -58,8 +58,11 @@ NEW_FILES = ("tools/check/check_i01_breakup_closure.py", "cases/i01_breakup_clos
              "docs/I01_BREAKUP_CLOSURE.md", "tests/integration/test_i01_breakup_closure.py")
 RETAINED = ("tools/check/check_i01_finite_strain.py", "tools/check/check_i01_thermomechanical_motion.py",
             "tools/check/check_i01_column_heat.py", "tools/check/check_i01_motion_coupling.py", "tools/check/check_i01_weakening.py",
-            "tools/check/check_i01_column.py", "cases/i01_finite_strain_v1.json", "cases/i01_thermomechanical_motion_v1.json",
-            "cases/i01_column_heat_v1.json", "cases/i01_motion_coupling_v1.json", "cases/i01_weakening_v1.json")
+            "tools/check/check_i01_column.py", "src/atlas_tectonics/_fixtures/cases/i01_finite_strain_v1.json",
+            "src/atlas_tectonics/_fixtures/cases/i01_thermomechanical_motion_v1.json",
+            "src/atlas_tectonics/_fixtures/cases/i01_column_heat_v1.json",
+            "src/atlas_tectonics/_fixtures/cases/i01_motion_coupling_v1.json",
+            "src/atlas_tectonics/_fixtures/cases/i01_weakening_v1.json")
 _PACKAGE_IMPORTS = {name: module for name, module in fs.IMPORTED.items() if name.startswith("src/")}
 RETAINED += tuple(_PACKAGE_IMPORTS)
 IMPORTED = {"tools/check/check_i01_finite_strain.py": fs, "tools/check/check_i01_thermomechanical_motion.py": tm,

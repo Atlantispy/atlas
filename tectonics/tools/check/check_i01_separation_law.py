@@ -35,12 +35,12 @@ ROOT = Path(__file__).resolve().parents[2]
 CONTRACT = "atlas.cohesion-loss-separation.v1"
 EVIDENCE_SCHEMA = "atlas.i01-separation-law.v1"
 CASE_SCHEMA = "atlas.i01-separation-law-case.v1"
-CASE = "cases/i01_separation_law_v1.json"
-DECISION_CASE = "cases/i01_separation_decision_v1.json"
+CASE = "src/atlas_tectonics/_fixtures/cases/i01_separation_law_v1.json"
+DECISION_CASE = "src/atlas_tectonics/_fixtures/cases/i01_separation_decision_v1.json"
 PASS = "PASS_BOUNDED_CONTROLS_ONLY"
 NEW_FILES = ("tools/check/check_i01_separation_law.py", "tests/integration/test_i01_separation_law.py",
-             "cases/i01_separation_law_v1.json", "docs/I01_SEPARATION_LAW.md")
-RETAINED = ("cases/i01_separation_decision_v1.json", "docs/I01_SEPARATION_DECISION.md")
+             CASE, "docs/I01_SEPARATION_LAW.md")
+RETAINED = (DECISION_CASE, "docs/I01_SEPARATION_DECISION.md")
 CASE_FIELDS = frozenset({"schema", "status", "contract", "document", "kind", "scientific_acceptance",
                          "event_authorised", "mc01", "policy", "decision", "runnable_controls",
                          "unimplemented_resolved_comparison", "proposed_wording_corrections", "sources"})

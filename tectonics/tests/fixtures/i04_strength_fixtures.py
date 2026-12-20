@@ -1,7 +1,7 @@
 """Shared I04b control inputs (I04.3 D2 belts, I04.4 feedback): authored test inputs, labelled; no calibration.
 
 The values are those fixed in tectonics/src/atlas_tectonics/_fixtures/cases/i04_controls_v1.json ``part_b`` before the controls ran. The belt column
-is the I01 weakening case's layered lithosphere (cases/i01_weakening_v1.json: wet quartzite and wet anorthite crust over
+is the I01 weakening case's layered lithosphere (src/atlas_tectonics/_fixtures/cases/i01_weakening_v1.json: wet quartzite and wet anorthite crust over
 dry olivine, 100 km, ASPECT-form weakening over kappa in [1, 3] to factors 0.25), carried as one I03 phase 'crust' whose
 areal mass is the column's own; the oracle's single-layer column is that case's upper crust alone. The belt width 100 km
 is the I01 motion-coupling control's authored width; the D2 length 5 km is the contract's. The worlds are I03's sector
@@ -25,9 +25,8 @@ from atlas_tectonics.integration import material as M     # noqa: E402
 from atlas_tectonics.integration.geometry import sphere as S       # noqa: E402
 from atlas_tectonics.integration.coupling import strength as G     # noqa: E402
 
-CASES = Path(__file__).resolve().parents[2]/'cases'
 CASE = F4.CASE['part_b']
-WEAKENING = json.loads((CASES/'i01_weakening_v1.json').read_text(encoding='utf-8'))
+WEAKENING = json.loads((F4.CASES/'i01_weakening_v1.json').read_text(encoding='utf-8'))
 SOURCE = 'test: tectonics/tests/fixtures/i04_strength_fixtures.py (I01 weakening case layers; authored, not calibration)'
 LAYERS = WEAKENING['layers']
 SPLIT = (2, 2, 1, 5)                  # 10 km sublayers of the four case layers, top down

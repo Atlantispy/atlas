@@ -40,7 +40,9 @@ SUPPLIED_ONLY = "SUPPLIED_ACCOUNTS_ONLY"                  # fluxes were supplied
 ENDPOINT_CLOSES = "SUPPLIED_ENDPOINT_CLOSES"
 NEW_FILES = ("tools/check/check_i01_basal_closure.py", "cases/i01_basal_closure_v1.json",
              "docs/I01_BASAL_CLOSURE.md", "tests/integration/test_i01_basal_closure.py")
-RETAINED = ("cases/i01_weakening_v1.json", "cases/i01_column_heat_v1.json", "cases/i01_finite_strain_v1.json")
+RETAINED = ("src/atlas_tectonics/_fixtures/cases/i01_weakening_v1.json",
+            "src/atlas_tectonics/_fixtures/cases/i01_column_heat_v1.json",
+            "src/atlas_tectonics/_fixtures/cases/i01_finite_strain_v1.json")
 ASPECT_YEAR_S = 31556952.0                                # ASPECT: a year is 60*60*24*365.2425 s
 EPS = 2.0**-52
 

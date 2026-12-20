@@ -1146,3 +1146,12 @@ tectonics/cases/i03_controls_v2.json	tectonics/src/atlas_tectonics/_fixtures/cas
 tectonics/cases/i03_controls_v3.json	tectonics/src/atlas_tectonics/_fixtures/cases/i03_controls_v3.json
 tectonics/cases/i03_controls_v4.json	tectonics/src/atlas_tectonics/_fixtures/cases/i03_controls_v4.json
 tectonics/cases/i04_controls_v1.json	tectonics/src/atlas_tectonics/_fixtures/cases/i04_controls_v1.json
+tectonics/cases/i01_closures_v1.json	tectonics/src/atlas_tectonics/_fixtures/cases/i01_closures_v1.json
+tectonics/cases/i01_column_heat_v1.json	tectonics/src/atlas_tectonics/_fixtures/cases/i01_column_heat_v1.json
+tectonics/cases/i01_finite_strain_v1.json	tectonics/src/atlas_tectonics/_fixtures/cases/i01_finite_strain_v1.json
+tectonics/cases/i01_motion_coupling_v1.json	tectonics/src/atlas_tectonics/_fixtures/cases/i01_motion_coupling_v1.json
+tectonics/cases/i01_separation_decision_v1.json	tectonics/src/atlas_tectonics/_fixtures/cases/i01_separation_decision_v1.json
+tectonics/cases/i01_separation_feasibility_v1.json	tectonics/src/atlas_tectonics/_fixtures/cases/i01_separation_feasibility_v1.json
+tectonics/cases/i01_separation_law_v1.json	tectonics/src/atlas_tectonics/_fixtures/cases/i01_separation_law_v1.json
+tectonics/cases/i01_thermomechanical_motion_v1.json	tectonics/src/atlas_tectonics/_fixtures/cases/i01_thermomechanical_motion_v1.json
+tectonics/cases/i01_weakening_v1.json	tectonics/src/atlas_tectonics/_fixtures/cases/i01_weakening_v1.json

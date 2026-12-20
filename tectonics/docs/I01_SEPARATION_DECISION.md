@@ -2,7 +2,7 @@
 
 WORKING NON-CANON. **Selected diagnostic specification, not an implemented
 separation law or passing simulation.** This completes NA-01's decision record.
-The [case](../cases/i01_separation_decision_v1.json) is a design/test specification,
+The [case](../src/atlas_tectonics/_fixtures/cases/i01_separation_decision_v1.json) is a design/test specification,
 not runnable configuration or evidence. MC-01's physical mechanism stays open.
 
 ## 1. Four different records
@@ -142,7 +142,7 @@ thickness **1/(2e) > 0** there. At every finite opening the material is connecte
 No event or mechanical certificate follows. These are exact analytical expected
 values, not a new simulation or evidence receipt.
 
-The [case](../cases/i01_separation_decision_v1.json) also fixes expected outcomes
+The [case](../src/atlas_tectonics/_fixtures/cases/i01_separation_decision_v1.json) also fixes expected outcomes
 for disconnected crust over connected mantle, an alternating-material bridge,
 an unresolved thin bridge, the yield-plateau velocity counterexample, an inherited
 gap and a boundary whose tip ends inside a plate. Later tools must refuse the

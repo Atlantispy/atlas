@@ -35,7 +35,7 @@ import tectonics.tools.check.check_i01_weakening as weakening
 
 column = weakening.column
 ROOT = Path(__file__).resolve().parents[2]
-CASE = ROOT/"cases/i01_column_heat_v1.json"
+CASE = ROOT/"src/atlas_tectonics/_fixtures/cases/i01_column_heat_v1.json"
 SCHEMA = "atlas.i01-column-heat-case.v1"
 number, positive = weakening.number, weakening.positive
 relative_change, verdict, check_deadline = weakening.relative_change, weakening.verdict, weakening.check_deadline
@@ -292,7 +292,7 @@ def validate_case(spec):
         raise ValueError("mechanics must name the reviewed weakening case only")
     if mech["weakening_case"] != "cases/i01_weakening_v1.json":
         raise ValueError("only the reviewed weakening case is admitted")
-    weak = weakening.load_case(ROOT/mech["weakening_case"])
+    weak = weakening.load_case()
     names = [layer["name"] for layer in weak["layers"]]
     validate_thermal_layers(spec["thermal_layers"], names)
     validate_boundaries(spec["boundaries"])

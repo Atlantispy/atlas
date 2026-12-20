@@ -5,8 +5,8 @@ generation, full I05 transport, lateral localisation or rupture.** This removes
 the fixed-geometry limit of the reviewed
 [force-driven thermal/motion connection](I01_THERMOMECHANICAL_MOTION.md) by
 changing the representation, not by relabelling its small-strain guard. The
-[case](../cases/i01_finite_strain_v1.json), [tool](../tools/check_i01_finite_strain.py)
-and [focused tests](../tests/test_i01_finite_strain.py) are new. The retained
+[case](../src/atlas_tectonics/_fixtures/cases/i01_finite_strain_v1.json), [tool](../tools/check/check_i01_finite_strain.py)
+and [focused tests](../tests/integration/test_i01_finite_strain.py) are new. The retained
 `check_i01_thermomechanical_motion.py`, `check_i01_column_heat.py`,
 `check_i01_motion_coupling.py`, `check_i01_weakening.py` and `check_i01_column.py`
 are imported read-only and never monkey-patched; the retained fixed-geometry

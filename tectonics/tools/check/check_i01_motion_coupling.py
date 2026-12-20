@@ -21,7 +21,7 @@ from atlas_tectonics.integration._motion import FORCE_TOL, MAX_ITERATIONS, Drive
 import tectonics.tools.check.check_i01_weakening as w
 
 ROOT = Path(__file__).resolve().parents[2]
-CASE = ROOT / "cases/i01_motion_coupling_v1.json"
+CASE = ROOT / "src/atlas_tectonics/_fixtures/cases/i01_motion_coupling_v1.json"
 
 
 def evolve(prep, law, kappa0, drive, *, duration_s, steps, strain_bound=.05,

@@ -634,7 +634,7 @@ retained elastic stress memory with the logarithmic-objective direction below.
 ### 6.3 NA-01: selected separation diagnostics
 
 The [separation decision](I01_SEPARATION_DECISION.md) and its
-[case](../cases/i01_separation_decision_v1.json) now select the records,
+[case](../src/atlas_tectonics/_fixtures/cases/i01_separation_decision_v1.json) now select the records,
 material-support rules and mechanical comparison contract. NA-01's diagnostic
 assignment is complete; its original scope was documentation only. The later
 MC-01 resolved-strip controls are separate evidence, not a full event certificate. The exact

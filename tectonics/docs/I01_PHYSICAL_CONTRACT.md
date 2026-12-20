@@ -4,7 +4,7 @@
 This continues the research checkpoint, not a second tectonics implementation.
 [Current state](../../docs/CURRENT_STATE.md) owns progress; the
 [integration plan](INTEGRATION_PLAN.md) owns I01–I12 scope. The machine-readable
-[design record](../cases/i01_closures_v1.json) is not production configuration.
+[design record](../src/atlas_tectonics/_fixtures/cases/i01_closures_v1.json) is not production configuration.
 
 I01 freezes the interfaces below and identifies the remaining physical decisions.
 It does **not** label a numerical prototype, prescribed event, or running solver

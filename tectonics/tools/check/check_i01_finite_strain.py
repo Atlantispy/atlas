@@ -42,7 +42,7 @@ heat, motion, weakening = tm.heat, tm.motion, tm.weakening
 column = weakening.column
 
 ROOT = Path(__file__).resolve().parents[2]
-CASE = ROOT/"cases/i01_finite_strain_v1.json"
+CASE = ROOT/"src/atlas_tectonics/_fixtures/cases/i01_finite_strain_v1.json"
 SCHEMA = "atlas.i01-finite-strain-case.v1"
 PASS = "PASS_BOUNDED_FINITE_STRAIN_ONLY"
 TINY = weakening.TINY
@@ -56,12 +56,15 @@ ratio, expired, CountdownDeadline, mutated = tm.ratio, tm.expired, tm.CountdownD
 orders, in_range = tm.orders, tm.in_range
 # I02.2a: the solver is package-owned, so this tool's own sources include that package file; the retained helpers'
 # package owners must likewise have been recorded by the accepted upstream receipts before they can vouch for them.
-NEW_FILES = ("tools/check/check_i01_finite_strain.py", "cases/i01_finite_strain_v1.json", "docs/I01_FINITE_STRAIN.md",
-             "tests/integration/test_i01_finite_strain.py", "src/atlas_tectonics/integration/evolution.py")
+NEW_FILES = ("tools/check/check_i01_finite_strain.py", "src/atlas_tectonics/_fixtures/cases/i01_finite_strain_v1.json",
+             "docs/I01_FINITE_STRAIN.md", "tests/integration/test_i01_finite_strain.py",
+             "src/atlas_tectonics/integration/evolution.py")
 RETAINED = ("tools/check/check_i01_thermomechanical_motion.py", "tools/check/check_i01_column_heat.py",
             "tools/check/check_i01_motion_coupling.py", "tools/check/check_i01_weakening.py", "tools/check/check_i01_column.py",
-            "cases/i01_thermomechanical_motion_v1.json", "cases/i01_column_heat_v1.json",
-            "cases/i01_motion_coupling_v1.json", "cases/i01_weakening_v1.json",
+            "src/atlas_tectonics/_fixtures/cases/i01_thermomechanical_motion_v1.json",
+            "src/atlas_tectonics/_fixtures/cases/i01_column_heat_v1.json",
+            "src/atlas_tectonics/_fixtures/cases/i01_motion_coupling_v1.json",
+            "src/atlas_tectonics/_fixtures/cases/i01_weakening_v1.json",
             "src/atlas_tectonics/integration/_thermomechanical.py", "src/atlas_tectonics/integration/heat/_heat.py",
             "src/atlas_tectonics/integration/_motion.py", "src/atlas_tectonics/integration/_weakening.py",
             "src/atlas_tectonics/integration/_column.py")
@@ -236,7 +239,7 @@ def validate_case(spec):
         raise ValueError("temperature step guard must lie in (0, 5] K")
     if spec["inputs"] != INPUTS:
         raise ValueError("only the reviewed thermomechanical-motion case is admitted")
-    if tm.CASE.resolve() != (ROOT/INPUTS["thermomechanical_case"]).resolve():
+    if tm.CASE.resolve() != (ROOT/"src/atlas_tectonics/_fixtures"/INPUTS["thermomechanical_case"]).resolve():
         raise ValueError("the thermomechanical adapter reads a different case")
     tm_spec, ctx = tm.load_case()
     ends = ctx["heat"]["boundaries"]

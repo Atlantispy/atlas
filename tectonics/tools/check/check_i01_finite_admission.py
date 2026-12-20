@@ -64,9 +64,11 @@ NEW_FILES = ("tools/check/check_i01_finite_admission.py", "cases/i01_finite_admi
 RETAINED = ("tools/check/check_i01_finite_strain.py", "tools/check/check_i01_column_admission.py", "tools/check/check_i01_decoupling.py",
             "tools/check/check_i01_thermomechanical_motion.py", "tools/check/check_i01_column_heat.py",
             "tools/check/check_i01_motion_coupling.py", "tools/check/check_i01_weakening.py", "tools/check/check_i01_column.py",
-            "cases/i01_finite_strain_v1.json", "cases/i01_column_admission_v1.json",
-            "cases/i01_thermomechanical_motion_v1.json", "cases/i01_column_heat_v1.json",
-            "cases/i01_motion_coupling_v1.json", "cases/i01_weakening_v1.json")
+            "src/atlas_tectonics/_fixtures/cases/i01_finite_strain_v1.json", "cases/i01_column_admission_v1.json",
+            "src/atlas_tectonics/_fixtures/cases/i01_thermomechanical_motion_v1.json",
+            "src/atlas_tectonics/_fixtures/cases/i01_column_heat_v1.json",
+            "src/atlas_tectonics/_fixtures/cases/i01_motion_coupling_v1.json",
+            "src/atlas_tectonics/_fixtures/cases/i01_weakening_v1.json")
 # The compatibility tools execute these package owners; bind and check their actual imports too.
 _PACKAGE_IMPORTS = {name: module for name, module in fs.IMPORTED.items() if name.startswith("src/")}
 RETAINED += tuple(_PACKAGE_IMPORTS)
@@ -469,7 +471,7 @@ def validate_case(spec):
         raise ValueError("finite-admission case schema or top-level fields mismatch")
     if spec["inputs"] != INPUTS:
         raise ValueError("only the accepted finite-strain and column-admission cases are admitted")
-    if (fs.CASE.resolve() != (ROOT/INPUTS["finite_strain_case"]).resolve()
+    if (fs.CASE.resolve() != (ROOT/"src/atlas_tectonics/_fixtures"/INPUTS["finite_strain_case"]).resolve()
             or ca.CASE.resolve() != (ROOT/INPUTS["column_admission_case"]).resolve()):
         raise ValueError("a retained adapter reads a different case")
     fs_spec, fs_ctx = fs.load_case()

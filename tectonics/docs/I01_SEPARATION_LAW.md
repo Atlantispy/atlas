@@ -8,8 +8,8 @@ This record answers the next separation step named by the
 [separation decision](I01_SEPARATION_DECISION.md): which route of the bounded-rate argument can make stretched
 lithosphere separate, while keeping elastic memory and the actual material accounts.
 
-The [case](../cases/i01_separation_law_v1.json), [tool](../tools/check_i01_separation_law.py) and
-[focused tests](../tests/test_i01_separation_law.py) are new. The first versions were measured once by Codex and
+The [case](../src/atlas_tectonics/_fixtures/cases/i01_separation_law_v1.json), [tool](../tools/check/check_i01_separation_law.py) and
+[focused tests](../tests/integration/test_i01_separation_law.py) are new. The first versions were measured once by Codex and
 then corrected after review. Codex has run the corrected focused tests; **the corrected bounded campaign has not been
 run** (section 11).
 

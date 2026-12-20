@@ -31,12 +31,12 @@ from tectonics.tools.check.check_i01_separation_law import (
 )
 
 ROOT = Path(__file__).resolve().parents[2]
-CASE = ROOT / "cases/i01_separation_feasibility_v1.json"
+CASE = ROOT / "src/atlas_tectonics/_fixtures/cases/i01_separation_feasibility_v1.json"
 POLICY = {"refinement_relative": 0.03, "account_relative": 1e-6,
           "filter_relative": 0.01, "maximum_seconds": 60.0,
           "maximum_cells": 256, "maximum_steps": 20000}
 FILES = ("tools/check/check_i01_separation_feasibility.py", "tests/integration/test_i01_separation_feasibility.py",
-         "docs/I01_SEPARATION_FEASIBILITY.md", "cases/i01_separation_feasibility_v1.json",
+         "docs/I01_SEPARATION_FEASIBILITY.md", "src/atlas_tectonics/_fixtures/cases/i01_separation_feasibility_v1.json",
          "tools/check/check_i01_separation_law.py")
 
 

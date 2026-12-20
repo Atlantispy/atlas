@@ -5,9 +5,9 @@ feasibility route. It is not I07's resolved lithosphere neck, empirical material
 calibration, a mechanical handoff certificate, or permission to split a plate.
 Execution status belongs in [CURRENT_STATE](../../docs/CURRENT_STATE.md).
 
-The [case](../cases/i01_separation_feasibility_v1.json) fixes every synthetic
-input and numerical limit before execution. The [tool](../tools/check_i01_separation_feasibility.py)
-and [tests](../tests/test_i01_separation_feasibility.py) implement the choices
+The [case](../src/atlas_tectonics/_fixtures/cases/i01_separation_feasibility_v1.json) fixes every synthetic
+input and numerical limit before execution. The [tool](../tools/check/check_i01_separation_feasibility.py)
+and [tests](../tests/integration/test_i01_separation_feasibility.py) implement the choices
 below without modifying the retained [local law](I01_SEPARATION_LAW.md).
 
 ## 1. The selected meaning and history

@@ -13,7 +13,7 @@ SPEC = importlib.util.spec_from_file_location("i01_separation_law", PATH)
 m = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = m
 SPEC.loader.exec_module(m)
-CASE = json.loads((ROOT/"cases/i01_separation_law_v1.json").read_text(encoding="utf-8"))
+CASE = json.loads((ROOT/m.CASE).read_text(encoding="utf-8"))
 RC = CASE["runnable_controls"]
 # Fixture values written out independently of the tool: sin(phi0) = 0.6 and cos(phi0) = 0.8 by construction.
 PEAK, RESIDUAL, WIDTH, ETA, K, V, TAU0 = 7.6e7, 6.0e7, 1000.0, 1.0e19, 3.2e4, 1.0e-10, 5.0e7
@@ -728,7 +728,7 @@ class RefusalAndCaseTests(unittest.TestCase):
             m.check_case(dict(CASE, policy=dict(CASE["policy"], energy_relative=1e-6)))
         with self.assertRaises(ValueError):
             m.check_case(dict(CASE, scientific_acceptance=True))
-        decision = json.loads((ROOT/"cases/i01_separation_decision_v1.json").read_text(encoding="utf-8"))
+        decision = json.loads((ROOT/m.DECISION_CASE).read_text(encoding="utf-8"))
         for key in ("H_c_m", "a", "c", "w_m", "c_w", "u_a_m", "thickness_levels_m", "opening_levels_m",
                     "false_extrapolated_limit_m", "halved_w_m"):
             self.assertEqual(RC["negative_example"][key], decision["negative_ladder"][key])

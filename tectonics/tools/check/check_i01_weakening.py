@@ -31,7 +31,7 @@ from atlas_tectonics.integration._weakening import (
 import tectonics.tools.check.check_i01_column as column
 
 ROOT = Path(__file__).resolve().parents[2]
-CASE = ROOT/"cases/i01_weakening_v1.json"
+CASE = ROOT/"src/atlas_tectonics/_fixtures/cases/i01_weakening_v1.json"
 COLUMN_CASE = ROOT/"cases/i01_column_v1.json"
 SCHEMA = "atlas.i01-weakening-case.v1"
 REPRESENTATION = {

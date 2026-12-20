@@ -2169,7 +2169,7 @@ Inherited from existing Atlas contracts and methods, not re-read:
 - [I01 transitions](I01_TRANSITIONS.md), sections 2 and 5
   (`atlas.event-transaction.v1`, `atlas.boundary-migration.v1` and its closure
   residual), and its case file `cases/i01_transitions_v1.json`.
-- The D3 staged-lune control parameters in `cases/i01_closures_v1.json`.
+- The D3 staged-lune control parameters in `src/atlas_tectonics/_fixtures/cases/i01_closures_v1.json`.
 - W01 [foundations](FOUNDATIONS.md): the closed spherical atlas, gnomonic charts and
   finite rotations; W02 conservative remapping.
 - [I02 common state](I02_COMMON_STATE.md) and [I02 workflow](I02_WORKFLOW.md): the

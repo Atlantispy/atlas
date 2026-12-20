@@ -415,7 +415,11 @@ def source_inventory(root: Path) -> dict[str, str]:
                     found_test = True
     paths.extend((root / 'cases').glob('*.json'))
     paths.append(root / 'src/atlas_tectonics/plates/plate_reference_use_policy.json')
-    for name in ('i03_controls_v1.json', 'i03_controls_v2.json', 'i03_controls_v3.json',
+    for name in ('i01_closures_v1.json', 'i01_column_heat_v1.json', 'i01_finite_strain_v1.json',
+                 'i01_motion_coupling_v1.json', 'i01_separation_decision_v1.json',
+                 'i01_separation_feasibility_v1.json', 'i01_separation_law_v1.json',
+                 'i01_thermomechanical_motion_v1.json', 'i01_weakening_v1.json',
+                 'i03_controls_v1.json', 'i03_controls_v2.json', 'i03_controls_v3.json',
                  'i03_controls_v4.json', 'i04_controls_v1.json'):
         paths.append(root / 'src/atlas_tectonics/_fixtures/cases' / name)
     if not (root / 'cases/foundations.json').is_file():

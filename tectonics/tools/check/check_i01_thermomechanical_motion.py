@@ -40,7 +40,7 @@ if motion.w is not weakening:
     raise ImportError("column-heat and motion adapters must share the reviewed weakening module")
 
 ROOT = Path(__file__).resolve().parents[2]
-CASE = ROOT/"cases/i01_thermomechanical_motion_v1.json"
+CASE = ROOT/"src/atlas_tectonics/_fixtures/cases/i01_thermomechanical_motion_v1.json"
 SCHEMA = "atlas.i01-thermomechanical-motion-case.v1"
 PASS = "PASS_BOUNDED_THERMOMECHANICAL_MOTION_ONLY"
 TINY = weakening.TINY
@@ -48,12 +48,15 @@ number, positive = weakening.number, weakening.positive
 relative_change, verdict, check_deadline = weakening.relative_change, weakening.verdict, weakening.check_deadline
 # I02.2a: this tool's stage is package-owned, so its own sources include that package file; the retained helpers'
 # package owners must likewise have been recorded by the accepted upstream receipts before they can vouch for them.
-NEW_FILES = ("tools/check/check_i01_thermomechanical_motion.py", "cases/i01_thermomechanical_motion_v1.json",
+NEW_FILES = ("tools/check/check_i01_thermomechanical_motion.py",
+             "src/atlas_tectonics/_fixtures/cases/i01_thermomechanical_motion_v1.json",
              "docs/I01_THERMOMECHANICAL_MOTION.md", "tests/integration/test_i01_thermomechanical_motion.py",
              "src/atlas_tectonics/integration/_thermomechanical.py")
 RETAINED = ("tools/check/check_i01_column_heat.py", "tools/check/check_i01_motion_coupling.py", "tools/check/check_i01_weakening.py",
-            "tools/check/check_i01_column.py", "cases/i01_column_heat_v1.json", "cases/i01_motion_coupling_v1.json",
-            "cases/i01_weakening_v1.json", "src/atlas_tectonics/integration/heat/_heat.py",
+            "tools/check/check_i01_column.py", "src/atlas_tectonics/_fixtures/cases/i01_column_heat_v1.json",
+            "src/atlas_tectonics/_fixtures/cases/i01_motion_coupling_v1.json",
+            "src/atlas_tectonics/_fixtures/cases/i01_weakening_v1.json",
+            "src/atlas_tectonics/integration/heat/_heat.py",
             "src/atlas_tectonics/integration/_motion.py", "src/atlas_tectonics/integration/_weakening.py",
             "src/atlas_tectonics/integration/_column.py")
 IMPORTED = {"tools/check/check_i01_column_heat.py": heat, "tools/check/check_i01_motion_coupling.py": motion,
@@ -328,8 +331,8 @@ def validate_case(spec):
         raise ValueError("temperature step guard must lie in (0, 5] K")
     if spec["inputs"] != INPUTS:
         raise ValueError("only the reviewed column-heat and motion-coupling cases are admitted")
-    heat_spec, weak = heat.load_case(ROOT/INPUTS["column_heat_case"])
-    if motion.CASE.resolve() != (ROOT/INPUTS["motion_case"]).resolve():
+    heat_spec, weak = heat.load_case(ROOT/"src/atlas_tectonics/_fixtures"/INPUTS["column_heat_case"])
+    if motion.CASE.resolve() != (ROOT/"src/atlas_tectonics/_fixtures"/INPUTS["motion_case"]).resolve():
         raise ValueError("the motion adapter reads a different case")
     mspec = motion.load_case()
     drive = motion.Drive(mspec["drive_n_m"], mspec["drag_pa_s"], mspec["width_m"])

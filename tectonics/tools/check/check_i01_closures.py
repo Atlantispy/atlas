@@ -23,6 +23,7 @@ from scipy.linalg import cholesky_banded, cho_solve_banded
 YEAR_S = 365.25 * 86400.0
 MYR_S = 1e6 * YEAR_S
 ROOT = Path(__file__).resolve().parents[2]
+CASE = ROOT/"src/atlas_tectonics/_fixtures/cases/i01_closures_v1.json"
 POLICY = {
     "algebra_relative": 1e-11,
     "d2_mesh_relative": 0.03,
@@ -387,7 +388,7 @@ def water_control():
 
 
 def binding():
-    paths = [Path(__file__), ROOT/"cases/i01_closures_v1.json", ROOT/"docs/I01_PHYSICAL_CONTRACT.md"]
+    paths = [Path(__file__), CASE, ROOT/"docs/I01_PHYSICAL_CONTRACT.md"]
     return {p.relative_to(ROOT).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
 
 
@@ -403,7 +404,7 @@ def main():
         start = time.perf_counter()
         try:
             result["source_sha256"] = binding()
-            spec = json.loads((ROOT/"cases/i01_closures_v1.json").read_text(encoding="utf-8"))
+            spec = json.loads(CASE.read_text(encoding="utf-8"))
             require(spec["control_policy"] == POLICY, "case policy and executable differ")
             for name, run in (("D1", torque_control), ("D2", localisation_control),
                               ("D3", ocean_control), ("D5", water_control)):

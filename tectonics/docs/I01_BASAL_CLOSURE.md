@@ -10,8 +10,8 @@ free surface. It does not implement a separation certificate or approve a separa
 mechanism. MC-01's [bond-history method](I01_SEPARATION_FEASIBILITY.md) and
 [retained elastic memory](I01_ELASTIC_MEMORY.md) are selected separately; full
 physical-event integration and acceptance remain open. The
-[case](../cases/i01_basal_closure_v1.json), [tool](../tools/check_i01_basal_closure.py) and
-[focused tests](../tests/test_i01_basal_closure.py) are new. The contract, transitions, breakup,
+[case](../cases/i01_basal_closure_v1.json), [tool](../tools/check/check_i01_basal_closure.py) and
+[focused tests](../tests/integration/test_i01_basal_closure.py) are new. The contract, transitions, breakup,
 finite-strain and matrix records are read-only and unchanged. The tool imports no retained tool
 or native module; it reads three retained cases as JSON. Measured results stay outside this
 source-bound document (section 10).
@@ -691,8 +691,8 @@ python -B tectonics/tools/check_i01_basal_closure.py --output NEW_PATH.json
 ```
 
 The receipt is created exclusively. Before and after the controls it binds the four new files
-and the three retained cases that are read (`cases/i01_weakening_v1.json`,
-`cases/i01_column_heat_v1.json` and `cases/i01_finite_strain_v1.json`). Before any control
+and the three retained cases that are read (`src/atlas_tectonics/_fixtures/cases/i01_weakening_v1.json`,
+`src/atlas_tectonics/_fixtures/cases/i01_column_heat_v1.json` and `src/atlas_tectonics/_fixtures/cases/i01_finite_strain_v1.json`). Before any control
 runs, it checks that the case equals the executable and that the incoming state and windows
 equal the retained values. Its status is `PASS_BOUNDED_BASAL_CLOSURE_ONLY` only if every
 control passes and no bound file changed. `scientific_acceptance` and `stokes_solution` stay

@@ -1,6 +1,6 @@
 """Shared I05 control inputs: the I03 control worlds with I05 records (authored test inputs, labelled; no calibration).
 
-The worlds are tests/fixtures/i03_fixtures.py's. Their crust is the D3 control's (cases/i01_closures_v1.json: 2900 kg/m3,
+The worlds are tests/fixtures/i03_fixtures.py's. Their crust is the D3 control's (src/atlas_tectonics/_fixtures/cases/i01_closures_v1.json: 2900 kg/m3,
 7000 m), here without an I03 enthalpy basis, because I05 owns the heat of an attached moving state. The thermal
 inputs are labelled authored values in the 'test:' namespace, as I04's water inputs are: four 1750 m sublayers,
 k = 2.5 W/m/K, cp = 1000 J/kg/K, no radiogenic heat, a 273.15 K surface and a fixed 573.15 K base, and a linear
