@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev501 - 2026-12-20
+
+- Verify that a reopened partition support source matches its requested inventory binding before returning it, closing the opened partition on mismatch.
+- Verify co-resident compact mesh alias references, returned reference equality and array descriptor digests during workflow array reads, require sealed matching-scope partition supports when constructing compact mesh contexts, and verify published v3 mesh stored references and canonical root bytes (both inline and moved-header layouts) directly from the publication path before binding.
+- Reject stale current plan graphs when creating parent-geometry restart bindings, and remove the unused legacy record-patching helper referencing a retired internal module path.
+- `atlas-shared` remains at `0.1.48`. The version bump to `0.1.0.dev501` changes W12 execution identity under the `0.1.0.dev428` continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev500 - 2026-12-20
 
 - Validate nonnegative exact volume-width and positive integer leaf budgets before enclosing curved shell cells, and retain the root leaf's predicate-work charge across subdivision iterations.

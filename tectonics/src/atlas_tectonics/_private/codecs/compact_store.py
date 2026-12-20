@@ -384,13 +384,16 @@ class CompactMeshStoreV3:
         self.resolver, self.scope, self.source = resolver, scope, support_source
 
     def publish(self, view, *, producer, cancel=None):
+        return self._publish_with_root(view, producer=producer, cancel=cancel)[0]
+
+    def _publish_with_root(self, view, *, producer, cancel=None):
         from atlas_tectonics._private.codecs.content_cache import ChargeSpec
         from atlas_tectonics._private.codecs.mesh_tables import TABLES, canonical, require
         from atlas_tectonics._private.codecs.segment_store import SegmentBackend
         _cancel(cancel)
         identity = view.identity()
         if view._segment is not None:
-            return view._segment.info.ref
+            return view._segment.info.ref, None
         with_view = view.storage_payload()
         codec, arrays = with_view.value
         header_support_ids = codec['header'].pop('support_ids', None)
@@ -474,7 +477,7 @@ class CompactMeshStoreV3:
         static_owner.close()
         if header_owner is not None:
             header_owner.close()
-        return ref
+        return ref, metadata
 
     def open(self, ref, *, expected_geometry_id, cancel=None):
         from atlas_tectonics._private.codecs.content_cache import ChargeSpec

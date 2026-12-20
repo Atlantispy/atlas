@@ -286,6 +286,8 @@ def bind_parent_geometry(*, native_transfer, partition_descriptor, geometry,
     with collar._operation(None):
         evidence = native_transfer.record()
         current = N.current_plan_graph(collar._native, collar)
+        if current != evidence['input']['current_plan_graph']:
+            raise GeometryTransferRefused('actual native transfer/current plan binding differs')
         old_plan_id, clock = _transfer_scalars(evidence)
         del evidence, current, decoded
         record = dict(schema='atlas.parent-geometry-transfer.v1',
@@ -320,6 +322,8 @@ def bind_parent_geometry_compact(*, native_transfer, compact_partition, geometry
     with collar._operation(None):
         evidence = native_transfer.record()
         current = N.current_plan_graph(collar._native, collar)
+        if current != evidence['input']['current_plan_graph']:
+            raise GeometryTransferRefused('actual native transfer/current plan binding differs')
         old_plan_id, clock = _transfer_scalars(evidence)
         del evidence, current, decoded
         identity = _validate_parent_compact(compact_partition, geometry, funding, old_plan_id, clock, budget)

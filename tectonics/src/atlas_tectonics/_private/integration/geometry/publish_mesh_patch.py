@@ -57,6 +57,11 @@ def mesh_context(workflow, partition):
     supports = partition.supports
     if type(supports) is tuple:
         return {'scope': scope}
+    from atlas_tectonics._private.integration.geometry.partition_native_patch import _Supports
+    from atlas_tectonics._private.integration.geometry.partition_adapter import PartitionV2
+    require(type(supports) is _Supports and type(supports.view) is PartitionV2 and supports.view._sealed and
+            supports.view.scope is scope,
+            'the compact mesh build needs native supports or the sealed proposal partition v2 in the store scope')
     return {'scope': scope}
 
 
