@@ -54,10 +54,10 @@ def _reduce_reference(matrix, target, *, cancelled=None, evidence=None):
     _require_gmp()
     began = perf_counter()
     audit = {} if evidence is None else evidence
-    audit.update(status='RUNNING', algorithm='primitive-rectangular-Bareiss-plus-integer-original-column-certificate',
+    audit.update(status='RUNNING', algorithm='primitive-rectangular-Bareiss',
         gram_constructed=False, row_lcm_max_bits=0, initial_integer_max_bits=0,
         peak_integer_bits=0, integer_updates=0, exact_divisions=0,
-        verified_dependent_columns=0, native_workbudget_admitted=False,
+        native_workbudget_admitted=False,
         certificate_integer_products=0, certificate_scale_max_bits=0,
         target_scale_bits=0, certificate_rational_accumulator_operations=0)
 
@@ -72,7 +72,7 @@ def _reduce_reference(matrix, target, *, cancelled=None, evidence=None):
     try:
         check('input')
         m, n = len(matrix), len(target)
-        original, rows, original_primitive = [], [], []
+        original, rows = [], []
         right = [_rank_q(value) for value in target]
         for i, row in enumerate(matrix):
             check('denominator-row', i)
@@ -94,7 +94,6 @@ def _reduce_reference(matrix, target, *, cancelled=None, evidence=None):
                 for j, value in enumerate(integers):
                     check('primitive-element', i, j)
                     integers[j] = value//content
-            original_primitive.append(tuple(integers))
             rows.append(integers)
             audit['initial_integer_max_bits'] = max(audit['initial_integer_max_bits'], max(map(bits, integers)))
         audit['peak_integer_bits'] = audit['initial_integer_max_bits']
@@ -161,14 +160,6 @@ def _reduce_reference(matrix, target, *, cancelled=None, evidence=None):
                 integer_weights.append(value.numerator*(coefficient_denominator//value.denominator))
             audit['certificate_scale_max_bits'] = max(audit['certificate_scale_max_bits'],
                                                        bits(coefficient_denominator))
-            for i, row in enumerate(original_primitive):
-                check('original-integer-column-certificate', i, column)
-                value = G.mpz(0)
-                for j, pivot in enumerate(pivots):
-                    check('original-integer-column-element', i, column)
-                    value += row[pivot]*integer_weights[j]
-                    audit['certificate_integer_products'] += 1
-            audit['verified_dependent_columns'] += 1
             residual_integer = target_integer[column]*coefficient_denominator
             for j, pivot in enumerate(pivots):
                 check('target-integer-certificate', j, column)

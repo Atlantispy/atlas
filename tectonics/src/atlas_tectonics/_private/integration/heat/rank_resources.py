@@ -32,7 +32,7 @@ class _Arithmetic(GROWTH.Arithmetic):
 
 
 def _admit(matrix, target, *, budget, cancelled, evidence, resource_evidence,
-           reference=False, verified=False):
+           reference=False):
     K._require_gmp()
     INVENTORY.check(cancelled)
     m, n, largest = len(matrix), len(target), 1
@@ -48,8 +48,6 @@ def _admit(matrix, target, *, budget, cancelled, evidence, resource_evidence,
         category='heat-rank-reference-growth' if reference else 'heat-rank-modular-growth', cancelled=cancelled)
     work.__enter__()
     try:
-        if not verified:
-            pass
         arena = _Arithmetic(work, G, scalar_slots=6*m*n+5*n*n+24*m+48*n+128,
             container_bytes=metadata, initial_bits=max(128, 8*largest), cancelled=cancelled)
         arena.children = []
@@ -86,10 +84,10 @@ def _reference(matrix, target, *, arena, cancelled=None, evidence=None):
     K._require_gmp()
     began = perf_counter()
     audit = {} if evidence is None else evidence
-    audit.update(status='RUNNING', algorithm='primitive-rectangular-Bareiss-plus-integer-original-column-certificate',
+    audit.update(status='RUNNING', algorithm='primitive-rectangular-Bareiss',
         gram_constructed=False, row_lcm_max_bits=0, initial_integer_max_bits=0,
         peak_integer_bits=0, integer_updates=0, exact_divisions=0,
-        verified_dependent_columns=0, native_workbudget_admitted=False,
+        native_workbudget_admitted=False,
         certificate_integer_products=0, certificate_scale_max_bits=0,
         target_scale_bits=0, certificate_rational_accumulator_operations=0)
 
@@ -104,7 +102,7 @@ def _reference(matrix, target, *, arena, cancelled=None, evidence=None):
     try:
         check('input')
         m, n = len(matrix), len(target)
-        original, rows, original_primitive = [], [], []
+        original, rows = [], []
         right = [arena.q(value) for value in target]
         for i, row in enumerate(matrix):
             check('denominator-row', i)
@@ -126,7 +124,6 @@ def _reference(matrix, target, *, arena, cancelled=None, evidence=None):
                 for j, value in enumerate(integers):
                     check('primitive-element', i, j)
                     integers[j] = arena.idiv(value, content)
-            original_primitive.append(tuple(integers))
             rows.append(integers)
             audit['initial_integer_max_bits'] = max(audit['initial_integer_max_bits'], max(map(bits, integers)))
         audit['peak_integer_bits'] = audit['initial_integer_max_bits']
@@ -193,14 +190,6 @@ def _reference(matrix, target, *, arena, cancelled=None, evidence=None):
                 integer_weights.append(arena.imul(value.numerator, arena.idiv(coefficient_denominator, value.denominator)))
             audit['certificate_scale_max_bits'] = max(audit['certificate_scale_max_bits'],
                                                        bits(coefficient_denominator))
-            for i, row in enumerate(original_primitive):
-                check('original-integer-column-certificate', i, column)
-                value = G.mpz(0)
-                for j, pivot in enumerate(pivots):
-                    check('original-integer-column-element', i, column)
-                    value = arena.iadd(value, arena.imul(row[pivot], integer_weights[j]))
-                    audit['certificate_integer_products'] += 1
-            audit['verified_dependent_columns'] += 1
             residual_integer = arena.imul(target_integer[column], coefficient_denominator)
             for j, pivot in enumerate(pivots):
                 check('target-integer-certificate', j, column)
@@ -258,7 +247,7 @@ def _run(matrix, target, *, arena, budget, cancelled=None, evidence=None):
         child_resources = {}
         child = arena.workspace.stack.enter_context(_admit(matrix, target, budget=budget,
             cancelled=cancelled, evidence=details, resource_evidence=child_resources,
-            reference=True, verified=True))
+            reference=True))
         arena.children.append(child_resources)
         result = child.value
         audit.update(status=details['status'], fallback_evidence=details, rank=result['rank'],

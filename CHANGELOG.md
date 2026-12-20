@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev506 - 2026-12-20
+
+- Remove a discarded exact-fallback product loop, its unused primitive-row copy, its unverified column counter, and the stale algorithm label in both exact rank-reduction fallback paths while keeping exact column-identity outputs, target residual checks, and the modular path's original-row certificate intact. Remove an unused internal parameter and empty branch.
+- Update the affected certification-kernel line references in `docs/SHARED_ENGINEERING.md` and `tectonics/docs/OPTIMISATION_REFERENCE.md`.
+- `atlas-shared` remains at `0.1.48`. The version bump to `0.1.0.dev506` changes W12 execution identity under the `0.1.0.dev428` continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev505 - 2026-12-20
 
 - Restore closed-handle, closed-store and read-only pending-view lifecycle refusals, token binding on reopened and evicted interval handles, closing identity and nested-batch consistency checks on read batches, catalogue-identity, reason, normalised accepted-name, path, live-candidate and seal metadata checks on orphan quarantine, seal-token and candidate head-reference binding across candidate sealing, promotion and adoption, declared reference-closure enforcement on sealed resolution without per-chunk set allocation, and full single-pass pending-file, seal-digest, head-binding and reader-view-digest verification before adoption.
