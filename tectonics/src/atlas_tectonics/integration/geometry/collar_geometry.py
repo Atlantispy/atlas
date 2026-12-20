@@ -37,12 +37,15 @@ def _partition(bounds, total):
     [-1/2,1/2]. Every value remains in its own proved interval. This is not a
     normalisation of missing coverage, masses, or an unproved geometry union.
     """
+    if any(not 0 <= a <= b for a, b in bounds):
+        raise V.VolumeError('invalid nonnegative component volume enclosure')
     low, high = sum((a for a, _ in bounds), Q(0)), sum((b for _, b in bounds), Q(0))
+    if not low <= total <= high:
+        raise V.VolumeError('proved partition and independent volume enclosures disagree')
     if high == low:
         return tuple(a for a, _ in bounds)
     shift = (total-(low+high)/2)/(high-low)
-    values = tuple((a+b)/2+shift*(b-a) for a, b in bounds)
-    return values
+    return tuple((a+b)/2+shift*(b-a) for a, b in bounds)
 
 
 def _cone_planes(cone):
@@ -74,7 +77,9 @@ def _candidate_and_coverage(cell, groups, budget):
                 candidates.add(patch_id)
         # Coverage follows from the actual union, never from a sum of measured
         # areas or corner membership in different cones.
-        B._outside_holes(original, planes, arena)
+        uncovered = B._outside_holes(original, planes, arena)
+        if any(B._volume(part, arena) > 0 for part in uncovered):
+            raise V.VolumeError('selected actual source cones leave an uncovered full-cell region')
     return candidates
 
 
