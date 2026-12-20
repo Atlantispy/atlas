@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev464 - 2026-12-20
+
+- Move the synthetic heat finish problem into a shared fixture for serial and save-point tests. Both use the same results with one exterior branch, one time-step conversion and no redundant energy copy or unreachable neighbour fallback. No explicit tools/check source list tracks these tests.
+- IT-07 remains open with 33 package-qualified imports (21 callers, 9 targets) and 38 imports in the broader inventory (25 callers, 13 targets).
+- Package sources in tectonics/src and shared are unchanged. The version bump to 0.1.0.dev464 changes W12 execution identity under the 0.1.0.dev428 continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev463 - 2026-12-20
 
 - Move manufactured heat references and scoring helpers into heat_fixtures.py. Accuracy, curved sliver and direct HHO tests alias the public fixture names. Curved sliver imports the rational decoder directly. Both relative imports of test_heat_accuracy are gone.

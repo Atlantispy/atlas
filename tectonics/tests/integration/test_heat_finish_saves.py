@@ -29,12 +29,13 @@ from atlas_tectonics._private.integration.heat import predictor_saves as SAVES
 from atlas_tectonics._private.integration.heat.meter_policy import HEAT
 from atlas_tectonics.integration.heat import mimetic_heat as MH
 from atlas_tectonics.integration.reuse import ExecutionContext
-from .test_heat_finish_serial import _synthetic_problem
 from . import test_heat_predictor_saves as TPS
 if __package__ == 'integration':
     from fixtures.heat_fixtures import sheared_grid as _sheared_grid
+    from fixtures.heat_save_fixtures import synthetic_problem as _synthetic_problem
 else:
     from ..fixtures.heat_fixtures import sheared_grid as _sheared_grid
+    from ..fixtures.heat_save_fixtures import synthetic_problem as _synthetic_problem
 
 
 class _Stop(RuntimeError):
