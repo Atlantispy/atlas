@@ -13,6 +13,7 @@ from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics._private.codecs import mesh_tables
 from atlas_tectonics._private.integration.heat import forward_kernel, heat_interval_spec
 from atlas_tectonics.integration.coupling.exterior_mesh import _face_normal
+from atlas_tectonics.integration.coupling.regional_inventory import _q
 from atlas_tectonics.integration.geometry.differential_mesh import _radial_interpolation_errors
 from atlas_tectonics.integration.geometry import volume as V
 from atlas_tectonics.integration.geometry.wall_measures import _decode
@@ -20,7 +21,16 @@ from atlas_tectonics.integration.heat import mimetic_heat as MH
 from atlas_tectonics.mechanics.pressure_midpoint_values import _add, _divide, _dyadic_outward, _mul, _scale, _sqrt
 
 from .geometry.test_enclosure_known_answers import PI, _initial, _mesh, _shell
-from .test_heat_accuracy import _add_transfers, _classes, _errors, _flags, _outside, _q, _rate
+if __package__ == 'integration':
+    from fixtures.heat_fixtures import (
+        add_transfers as _add_transfers, classes as _classes, errors as _errors,
+        flags as _flags, outside as _outside, rate as _rate,
+    )
+else:
+    from ..fixtures.heat_fixtures import (
+        add_transfers as _add_transfers, classes as _classes, errors as _errors,
+        flags as _flags, outside as _outside, rate as _rate,
+    )
 
 # SI. k and volumetric heat capacity are both one. Choose the mode and scales
 # before solving. The mode contributes 1 K at the middle of the shell initially.

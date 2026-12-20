@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev463 - 2026-12-20
+
+- Move manufactured heat references and scoring helpers into heat_fixtures.py. Accuracy, curved sliver and direct HHO tests alias the public fixture names. Curved sliver imports the rational decoder directly. Both relative imports of test_heat_accuracy are gone.
+- The explicit gmpy2 import in reference is local to the cosine branch. The fixture adds no top-level gmpy2 import. The existing mimetic_heat to exact_arithmetic backend import path remains unchanged. No tectonics/tools/check source list names the four changed Python files.
+- IT-07 remains open with 33 package-qualified imports (21 callers, 9 targets) and 39 imports in the broader inventory (25 callers, 14 targets).
+- Package sources in tectonics/src and shared are unchanged. The version bump to 0.1.0.dev463 changes W12 execution identity under the 0.1.0.dev428 continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev462 - 2026-12-20
 
 - Share the W04 coupling policy, source, elastic parameters, cell IDs and surface inputs through w04_regional_fixtures.py. All nine callers stop importing test_w04_workflow. Acceptance and variable workflow tests reuse PERIODIC. The separate 12 Pa workflow policy retains its authored source.

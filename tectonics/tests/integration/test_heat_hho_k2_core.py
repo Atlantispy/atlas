@@ -16,11 +16,10 @@ from atlas_tectonics._private.integration.heat import forward_kernel, heat_inter
 from atlas_tectonics._private.integration.heat import hho_k2_solver as core
 from atlas_tectonics.integration.heat import mimetic_heat as MH
 from . import test_heat_curved_sliver_accuracy as shell
-from .test_heat_accuracy import _reference
 if __package__ == 'integration':
-    from fixtures.heat_fixtures import heat_fixture, sheared_grid as _sheared_grid
+    from fixtures.heat_fixtures import heat_fixture, reference as _reference, sheared_grid as _sheared_grid
 else:
-    from ..fixtures.heat_fixtures import heat_fixture, sheared_grid as _sheared_grid
+    from ..fixtures.heat_fixtures import heat_fixture, reference as _reference, sheared_grid as _sheared_grid
 
 DT = 1/3300
 
