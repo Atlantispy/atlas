@@ -234,7 +234,6 @@ def frozen_c_order(value, dtype):
 
 def frozen(value: Any) -> FloatArray:
     """Detached bytes-backed result: callers cannot re-enable write access."""
-    input_shape(value, "result")
     # A published small slice must not pin a much larger otherwise-unused owner.
     reusable = _immutable_view(value, compact=True)
     data = reusable if reusable is not None else np.asarray(value, dtype=np.float64, order="C")
