@@ -3,6 +3,25 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev433 - 2026-12-19
+
+### Unused imports and locals removed from ten geometry modules (audit GM-27)
+
+- 24 unused imports and 2 dead locals removed from `differential_coupling`,
+  `differential_ale`, `differential_geometry`, `dual_measures`,
+  `spatial_records_patch`, `spatial_transfer`, `partition_adapter`,
+  `partition_routing_patch` and `material_start`. In `exact_gmp.py` one
+  binding is renamed `_failure_owner`: the workspace owner it keeps alive in
+  the escaping frame, and the call, stay.
+- `material_family_pose.py` changes only from CRLF to LF line endings;
+  `material_start.py` changes to LF and also loses its unused `zero`. Both
+  became CRLF in `0.1.0.dev90`; nothing that release removed is restored.
+- Not changed: the eight unused imports in `differential_pressure.py` (audit
+  GM-21) and the three `wall_measures.py` names that tests read.
+- The version bump changes the package's execution identity (source edits
+  alone do not); the W12 continuation rules introduced in `0.1.0.dev428` still
+  apply. Two links in `docs/SHARED_ENGINEERING.md` follow the moved lines.
+
 ## 0.1.0.dev432 - 2026-12-19
 
 ### Unused imports and variables removed from 16 test modules (audit MD-33)

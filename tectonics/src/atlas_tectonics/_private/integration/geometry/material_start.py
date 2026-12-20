@@ -10,7 +10,6 @@ from typing import cast
 def exact_material_start(constraint, material_omega, D, W, arena):
     """Return an exact oriented (normal, offset) or None; never fit a plane."""
     omega = tuple(material_omega)
-    zero = (Q(0), Q(0), Q(0))
     kind = constraint['kind']
     if kind == 'rotated-normal':
         if tuple(map(W._decode, constraint['angular_velocity_rad_s'])) != omega:

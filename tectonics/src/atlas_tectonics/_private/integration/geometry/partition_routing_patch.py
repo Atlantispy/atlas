@@ -20,7 +20,6 @@ retained object.
 from contextlib import ExitStack, contextmanager
 import copy
 from dataclasses import dataclass
-import hashlib
 import sys
 import weakref
 from typing import cast

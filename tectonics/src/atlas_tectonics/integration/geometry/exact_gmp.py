@@ -427,7 +427,7 @@ class _NativeRetained:
         from atlas_shared.execution.budgets import _preserve_workspace
 
         # Keep the lease in this frame when only the traceback survives.
-        failure_owner = _preserve_workspace(error, self.stack)
+        _failure_owner = _preserve_workspace(error, self.stack)
         try:
             raise error.with_traceback(traceback)
         finally:

@@ -6,7 +6,6 @@ whole-record decode, parent-pool seeding or locality permutation is implied.
 """
 from hashlib import sha256
 import json
-import math
 from types import MappingProxyType
 
 from atlas_tectonics._private.codecs.compact_contracts import ContractError, LogicalIdentity

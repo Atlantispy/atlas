@@ -29,11 +29,8 @@ from atlas_tectonics.integration.parallel import selection as S
 from . import component_volume_auto as E
 from . import volume as V
 from . import wall_measures as W
-from atlas_tectonics.integration.geometry.collar_geometry import FullCellFunding
-from atlas_tectonics.integration.coupling.spatial_reservoir import FiniteStockState
 from atlas_tectonics.integration.coupling.regional_inventory import _width
 from atlas_tectonics.integration.coupling.routing_views import RoutingArena, SupportRoutingRows
-from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.integration.resources import canonical_json
 from atlas_tectonics._validation import strip_effort as _strip
 

@@ -9,7 +9,6 @@ from fractions import Fraction as Q
 
 from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics.integration.heat.mimetic_heat import _enc, _q
-from atlas_tectonics.integration.coupling.regional_inventory import _width
 from atlas_tectonics.integration.coupling.spatial_transport import (_integer_storage,
     _hex_pair_bits, _exact_bits, _rational_storage, _rational_encoding_storage,
     _difference_bits, _sum_profile_bits, _add_profile)

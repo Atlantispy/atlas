@@ -9,7 +9,6 @@ from contextlib import contextmanager
 from hashlib import sha256
 import json
 
-import numpy as np
 
 from atlas_tectonics._private.codecs.compact_contracts import ContractError, SegmentRef
 from atlas_tectonics._private.codecs.content_cache import ChargeSpec
@@ -406,7 +405,6 @@ def headers(state, exchange, refs, *, mesh_reference=None):
 def records(cls, state, exchange, budget, *, store, source_producer=None, persist=True,
             cancel=None, aliases=None, scope=None, support_source=None):
     from atlas_tectonics._private.integration.geometry import spatial_workflow_patch as Y
-    from atlas_tectonics._private.codecs.mesh_tables import CompactMesh
     scope = _scope(store, budget, scope)
     owner = state.indexed_record() if hasattr(state, 'indexed_record') else None
     saved = owner.value if owner is not None else state
@@ -442,7 +440,6 @@ def records(cls, state, exchange, budget, *, store, source_producer=None, persis
 @contextmanager
 def restore_records(cls, state_header, exchange_header, arrays, budget, *, store,
                     scope=None, support_source=None):
-    from atlas_tectonics._private.integration.geometry import spatial_workflow_patch as Y
     from atlas_tectonics._private.codecs.compact_store import CompactMeshStoreV3
     from atlas_tectonics._private.codecs.compact_contracts import proving
     scope = _scope(store, budget, scope)

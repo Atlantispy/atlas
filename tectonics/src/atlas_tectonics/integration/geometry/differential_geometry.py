@@ -4097,11 +4097,11 @@ def prepare_interval_partition(parent_partition, interval, funding, sphere, coll
     admitted only within the caller's unchanged finite work/storage budget.
     """
     from atlas_tectonics.integration import material as M
-    from atlas_tectonics._private.integration.geometry.partition_native_patch import partition_fields, partition_rows, owned_support_record, _RetainedRows
+    from atlas_tectonics._private.integration.geometry.partition_native_patch import partition_fields, partition_rows
     old_owner = partition_fields(parent_partition, ('scope', 'network_id', 'endpoint_network_id',
         'trajectory_id', 'funding_id', 'source', 'collar_plan_id', 'end_time_s', 'start_time_s', 'grid_lines'))
     old, step, original = old_owner.value, interval.record(), funding.descriptor()
-    from atlas_tectonics._private.integration.geometry.live_partition_patch import resolve_scope, ChartLifetime, parent_rows
+    from atlas_tectonics._private.integration.geometry.live_partition_patch import resolve_scope, ChartLifetime
     compact_scope = resolve_scope(budget, compact_scope, parent_partition)
     retained_rows = ChartLifetime(parent_partition, compact_scope)
     static = old['scope'] == 'initial-current'
@@ -6775,7 +6775,7 @@ def _padded_box_contained(cell, normal, error, offset, sign, arena):
     arena.work(128)
     with ExitStack() as admitted:
         n = local = absolute = maximum = threshold = None
-        low = high = column = None
+        low = high = None
         admitted.enter_context(V._work((*normal, error, offset, *cell._geometry()), arena.resource))
         try:
             absolute = Q(0)
@@ -6794,7 +6794,7 @@ def _padded_box_contained(cell, normal, error, offset, sign, arena):
             raise
         finally:
             n = local = absolute = maximum = threshold = None
-            low = high = column = cell = normal = None
+            low = high = cell = normal = None
 
 
 def _component_volume_certificate(layer, cell, literals, constraints, time, level, arena, *,

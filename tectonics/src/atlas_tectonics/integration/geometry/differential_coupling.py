@@ -20,22 +20,14 @@ import numpy as np
 from . import differential_geometry as G
 from . import differential_trace as T
 from atlas_tectonics.integration.coupling import regional_driving as D
-from . import sphere as S
-from . import volume as V
-from . import wall_measures as W
 from atlas_tectonics._validation import TectonicsError, frozen, input_shape
 from atlas_tectonics._validation import shaped_finite_array
-from atlas_tectonics.integration.geometry.collar_geometry import FullCellFunding
-from atlas_tectonics.integration.geometry.differential_pressure import DifferentialPressureForcing
 from atlas_tectonics.integration.geometry.native_faces import measure_native_faces
 from atlas_tectonics.integration.coupling.pressure_coupling import radial_gravity_field
-from atlas_tectonics.integration.coupling.radial_pressure import RadialDatum
-from atlas_tectonics.integration.coupling.spatial_owner import PreparedSpatialOwner, SpatialExteriorState
 from atlas_tectonics.integration.transfer import Motion
 from atlas_tectonics.kinematics import Rotation
-from atlas_tectonics.regional.collar3d import PreparedRegionalCollar3D, RegionalCollarState
 from atlas_tectonics.regional.execution3d import SIDES, _digest_array, _cancel
-from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
+from atlas_shared.execution.budgets import MemoryLimitError
 from atlas_tectonics.integration.resources import canonical_json
 from atlas_tectonics._validation import effort_paths as _paths, without_effort as _without
 
