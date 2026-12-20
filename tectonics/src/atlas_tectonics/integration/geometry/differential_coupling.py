@@ -180,9 +180,6 @@ class PreparedDifferentialIteration:
     accepted-start pressure/force/subspace. Geometry and material producers
     remain typed external stages, not callbacks. ``certify`` does not publish.
     """
-    def __setattr__(self, key, value):
-        object.__setattr__(self, key, value)
-
     def __init__(self, sphere, network, current_geometry, parent_partition, funding,
                  collar, state, spatial_owner, spatial_state, initial_driver, pressure, datum, *,
                  supplies, sinks, prior_interval=None, max_attempts, max_orientation_leaves,

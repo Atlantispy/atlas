@@ -530,9 +530,6 @@ class PreparedDifferentialTrace:
     all other faces are prescribed. The pressure/reservoir law is supplied to
     the actual mechanics independently, never invented by this projector.
     """
-    def __setattr__(self, key, value):
-        object.__setattr__(self, key, value)
-
     def __init__(self, native, volume_map, interval, layer, *, network, plate_ids, endpoint,
                  open_side, max_moment_width, max_volume_width, max_leaves, budget,
                  component_partition=None, interval_predictor=False, force_geometry=None,

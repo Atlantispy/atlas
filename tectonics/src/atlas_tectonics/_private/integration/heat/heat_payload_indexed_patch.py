@@ -40,9 +40,6 @@ class IndexedMetricPayload:
     """Explicit native metric adapter; neither a full record nor a Mapping."""
     __slots__ = ('geometry', 'view', 'budget', 'cancel', '_sealed')
 
-    def __setattr__(self, name, value):
-        object.__setattr__(self, name, value)
-
     def __init__(self, geometry, *, budget, cancel=None):
         self.geometry, self.view, self.budget, self.cancel = geometry, geometry._indexed, budget, cancel
         self._sealed = True

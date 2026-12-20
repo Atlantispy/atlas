@@ -294,9 +294,6 @@ class RestartSources:
     """
     __slots__ = ('profile', 'workspace', 'native_root', 'import_roots', 'historical_inputs', '_sealed')
 
-    def __setattr__(self, name, value):
-        object.__setattr__(self, name, value)
-
     def __init__(self, profile):
         profile.verify()
         self.profile = profile

@@ -457,9 +457,6 @@ class MimeticGeometry:
     cells or exact unions with cancelled internal facets and a proved kernel.
     The metric point need not equal the volume centroid (Droniou2014, §4).
     """
-    def __setattr__(self, name, value):
-        object.__setattr__(self, name, value)
-
     def __init__(self, record, *, budget):
         # Borrowed source provenance is already owned by the caller. Only
         # the immutable encoding, decoded metrics and real work are admitted.

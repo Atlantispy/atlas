@@ -3,6 +3,11 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev487 - 2026-12-20
+
+- Remove nine redundant `__setattr__` methods in integration and private modules that forwarded assignments to `object.__setattr__`. The immutable owned bytes guard in `mesh_tables.py` and all other raising overrides remain in place. Update two source links in `docs/SHARED_ENGINEERING.md`.
+- Nine modules across `tectonics/src/atlas_tectonics/{integration,_private/codecs,_private/integration}/` change (`shared/` is unchanged). The version bump to `0.1.0.dev487` changes W12 execution identity under the `0.1.0.dev428` continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev486 - 2026-12-20
 
 - Remove 17 redundant `__setattr__` methods that forwarded assignments to `object.__setattr__`. `LawResult.__setattr__` still refuses changes to constitutive results. Update six source links in `docs/SHARED_ENGINEERING.md`.

@@ -30,9 +30,6 @@ class InitialWorkloadRefused(ValueError, AtlasError):
 class _Sealed:
     __slots__ = ()
 
-    def __setattr__(self, name, value):
-        object.__setattr__(self, name, value)
-
     def __getattr__(self, name):
         raise InitialWorkloadRefused('initial workload state exposes only native_state.array() for '
                                      + ', '.join(WORKLOAD_ARRAYS) + '; refused: ' + name)

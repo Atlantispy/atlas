@@ -464,9 +464,6 @@ class PartitionV2:
     __slots__ = ('_record', '_index', '_body_fields', '_body_length', '_partition_id', '_segment_ref', '_sealed',
                  '_carrier_pool', '_proven')
 
-    def __setattr__(self, name, value):
-        object.__setattr__(self, name, value)
-
     def __init__(self, record, *, expected_partition_id, segment_ref=None, check=lambda: None,
                  _trusted_supports=None):
         from atlas_tectonics._private.codecs import partition_tables as P

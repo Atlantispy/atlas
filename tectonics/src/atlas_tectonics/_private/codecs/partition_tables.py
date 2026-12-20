@@ -311,9 +311,6 @@ class CompactPartition:
     __slots__ = ('_arrays', '_metadata', '_budget', '_check', '_body', 'partition_id',
                  'support_count', 'node_count', '_sealed', '_max_scalar')
 
-    def __setattr__(self, name, value):
-        object.__setattr__(self, name, value)
-
     def __init__(self, metadata, arrays, *, expected_partition_id, budget, check=lambda: None):
         M._budget(budget)
         scratch = M._Allocation(budget, 65536+12*M._width(metadata))

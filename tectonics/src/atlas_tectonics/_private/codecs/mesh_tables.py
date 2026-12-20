@@ -875,9 +875,6 @@ class CompactMesh:
                  '_header', 'cell_count', 'face_count', '_grids', '_tables', '_required', '_sealed',
                  '_scope', '_owner', '_segment', '_logical_identity', '_width_scan')
 
-    def __setattr__(self, name, value):
-        object.__setattr__(self, name, value)
-
     def __getitem__(self, key):
         # restore passes the bare sealed view to len(mesh['cells']) and len(mesh['faces']); counts only
         if key == 'cells':
