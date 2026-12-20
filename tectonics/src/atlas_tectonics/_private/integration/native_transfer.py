@@ -334,7 +334,6 @@ def admit_migrated_native_collar(*, native, collar, historical_graph,
         new_state = RegionalCollarState(new_fields, new_native)
         native._fields(new_native)
         collar._fields(new_state)
-        collar._exterior_bound(new_state, None)
         if new_native.result_id != new_native_id or _json(new_state.record()) != _json(new_collar_record):
             raise TransferRefused('new immutable snapshot identity differs from exact transfer calculation')
         owned = OwnedMigratedNativeCollar(new_state, _RecordBytes(encoded_record, allocation))

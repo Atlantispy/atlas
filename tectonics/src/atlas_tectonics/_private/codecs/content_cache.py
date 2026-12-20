@@ -72,9 +72,6 @@ class ChargeSpec:
     owner_bytes: int = OWNER_BYTES
     index_bytes: int = 0
 
-    def __post_init__(self):
-        pass
-
     @property
     def total_bytes(self):
         return self.backing_bytes + self.owner_bytes + self.index_bytes
@@ -754,9 +751,6 @@ class ContentCache(Generic[T]):
                 scope._cache_slots.pop(category, None)
             raise
 
-    def _validate(self, key):
-        pass
-
     def _occupancy(self):
         return self._retention_bytes
 
@@ -779,7 +773,6 @@ class ContentCache(Generic[T]):
         return owner
 
     def get(self, key, *, cancel=None):
-        self._validate(key)
         check_cancel(cancel)
         with self._lock:
             owner = self._entries.get(key) if self.enabled else None
@@ -806,7 +799,6 @@ class ContentCache(Generic[T]):
                     owner.close()
 
     def offer_verified(self, key, value, *, cancel=None):
-        self._validate(key)
         check_cancel(cancel)
         if not self.enabled:
             return False

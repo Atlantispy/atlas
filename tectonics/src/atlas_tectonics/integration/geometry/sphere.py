@@ -1029,18 +1029,7 @@ def _network(sphere, vertices, faces, plates, boundaries, epoch_id, time_s, step
         faces = tuple(sorted(faces, key=lambda face: face.face_id))
         plates = tuple(sorted(plates, key=lambda plate: plate.plate_id))
         boundaries = tuple(sorted(boundaries, key=lambda boundary: boundary.boundary_id))
-        retired_kind = None
-        for values, attribute, label, retired in ((faces, 'face_id', 'face', lineage.retired_face_ids),
-                                                 (plates, 'plate_id', 'plate', lineage.retired_plate_ids),
-                                                 (boundaries, 'boundary_id', 'boundary', lineage.retired_boundary_ids)):
-            ids = {getattr(value, attribute) for value in values}
-            if retired_kind is None and not ids.isdisjoint(retired):
-                retired_kind = label
-            if label == 'plate':
-                declared = ids
-            del ids
-        if retired_kind is not None:
-            raise SphereError('a retired %s identity stays reserved and cannot be reused' % retired_kind)
+        declared = {plate.plate_id for plate in plates}
         owning = {face.plate_id for face in faces}
         if declared-owning:
             raise SphereError('plate %r owns no face; retire it explicitly' % min(declared-owning))

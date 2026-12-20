@@ -876,8 +876,6 @@ def cached_finite_flexure(operator, load_pa, *, store=None, budget=None, context
     wait_timeout = _timeout(wait_timeout); check_event(cancel, 'caller cancelled; completed publications are not rolled back')
     if budget is None and isinstance(store, ArrayStore):
         budget = store._budget
-    shape = _shape(load_pa)
-    operator.work_bytes(shape)
     output_shape = (2*operator.grid.cells+1, 4)
     policy, control, use, key, ctx = _prepare_reuse(store, cache_policy, 8*elements(output_shape),
         controller, 'finite-region-flexure', 'fft', context)
@@ -885,6 +883,7 @@ def cached_finite_flexure(operator, load_pa, *, store=None, budget=None, context
         load = load_pa.array if type(load_pa) is PreparedInput else load_pa
         return _direct(lambda: operator.solve(load,budget=budget), control,key,policy,cancel,ctx,'reference')
     resource = select_budget(budget)
+    shape = _shape(load_pa)
     with resource.reserve(16*elements(shape)):
         load, digest = _capture(load_pa,'regional_load')
         record = _invocation_record('continuous-regional-flexure-v1',{'regional_load':load},

@@ -264,9 +264,6 @@ class RadialLayer:
     def __post_init__(self, budget):
         resource = select_budget(budget)
         with _work((self.radius_m, self.top_depth_m, self.bottom_depth_m), resource) as values:
-            radius, top, bottom = values
-            if not 0 <= top < bottom <= radius:
-                raise VolumeError('a physical radial layer requires 0 <= top < bottom <= positive radius')
             for name, value in zip(('radius_m', 'top_depth_m', 'bottom_depth_m'), values):
                 object.__setattr__(self, name, value)
         object.__setattr__(self, '_resource', resource)

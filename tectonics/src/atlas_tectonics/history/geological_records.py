@@ -240,7 +240,7 @@ class ColumnDescription:
         z = 0.
         for layer in self.layers:
             new = z + layer.bulk_thickness_m
-            if new <= z or not math.isfinite(new):
+            if new <= z:
                 raise GeologyError('layer boundary is not resolvable in binary64')
             z = new
         if self.fluid_material_id is not None:

@@ -170,7 +170,6 @@ Refinement is numerical evidence, not a rigorous continuum-error certificate.
         self.operator_id=hashlib.sha256(_json(dict(method='hermite-consistent-variable-D-banded-refined-v2',
             profile=profile.profile_id,K=k,gravity=parameters.gravity_m_s2,
             boundary=boundary if boundary=='periodic' else asdict(boundary),accuracy=asdict(accuracy)))).hexdigest()
-        self._sealed=True
 
     @property
     def setup_bytes(self):
@@ -179,7 +178,6 @@ Refinement is numerical evidence, not a rigorous continuum-error certificate.
     def _factor(self,subdivisions,budget=None):
         cholesky_banded, _ = banded_solvers('scipy backend unavailable for variable-rigidity support')
         with self._lock:
-            if self._closed: raise TectonicsError('variable support is closed')
             if subdivisions in self._levels: return self._levels[subdivisions]
             m=self.grid.cells*subdivisions
             if m > self.accuracy.max_elements:
@@ -404,8 +402,6 @@ Refinement is numerical evidence, not a rigorous continuum-error certificate.
             return frozen(out)
 
     def solve(self,packed_load_pa,*,budget=None,cancel=None):
-        with self._lock:
-            if self._closed: raise TectonicsError('variable support is closed')
         check_event(cancel, 'variable support cancelled between bounded mesh operations')
         shape=input_shape(packed_load_pa,'variable support load')
         with reserve_budgets(self.work_bytes(shape),self._budget,
@@ -476,8 +472,6 @@ Refinement is numerical evidence, not a rigorous continuum-error certificate.
                 self._levels.clear();self._stack.close()
 
     def __enter__(self):
-        with self._lock:
-            if self._closed: raise TectonicsError('variable support is closed')
         return self
 
     def __exit__(self,*args): self.close()

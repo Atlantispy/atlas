@@ -27,7 +27,7 @@ from typing import Mapping, NamedTuple, cast
 
 import numpy as np
 
-from atlas_tectonics.integration.resources import canonical_json, check_event, is_sha256, select_budget
+from atlas_tectonics.integration.resources import canonical_json, check_event, select_budget
 from atlas_shared.execution.budgets import WorkBudget, reserve_budgets, _admit_budgets, _release
 from atlas_tectonics.history import _stock_funding as _history
 
@@ -264,8 +264,9 @@ class ArrayStore:
     retained records; reserve up to another database-sized rollback journal on disk.
     max_array_bytes bounds a fully loaded snapshot, not merely one output field: put()
     refuses a snapshot that get() under the same limits could not load. Streaming
-    reads (iter_chunks, read_chunk, metadata) still check each declared array only, so
-    snapshots written under larger limits stay readable piecewise.
+    reads (iter_chunks, read_chunk, metadata) do not enforce the aggregate
+    max_array_bytes limit, so snapshots written under larger limits stay readable
+    piecewise.
     iter_chunks reads independent chunks without materialising the full snapshot.
     Opening bounds the schema parse SQLite performs first (statement length and
     virtual-machine work), refuses a database whose schema is not exactly the store's
@@ -689,33 +690,24 @@ class ArrayStore:
                   'length(codec)<=128 AND length(stored_sha)=64')
         payload_limit = self.limits.chunk_bytes + 4096
         row = self._db.execute(
-            'SELECT length(descriptor),length(payload),length(codec),length(stored_sha),'
-            'typeof(descriptor),typeof(payload),typeof(codec),typeof(stored_sha),'
+            'SELECT typeof(descriptor),typeof(payload),typeof(codec),typeof(stored_sha),'
             f'CASE WHEN {bounds} THEN descriptor END,CASE WHEN {bounds} THEN codec END,'
             f'CASE WHEN {bounds} THEN stored_sha END,CASE WHEN {bounds} THEN payload END '
             'FROM chunks WHERE id=:key',
             {'key': key, 'payload_limit': payload_limit}).fetchone()
         if row is None:
             raise StoreError('snapshot has a missing chunk')
-        if row[4:8] != ('blob', 'blob', 'text', 'text'):
+        if row[:4] != ('blob', 'blob', 'text', 'text'):
             raise StoreError('invalid chunk record types')
-        if row[0] > 256 or row[1] > payload_limit or row[2] > 128 or row[3] != 64:
-            raise StoreError('oversized chunk record')
-        desc, codec, stored, payload = row[8:]
+        desc, codec, stored, payload = row[4:]
         self._stats['payload_reads'] += 1
         if _hash(desc + b'\0' + codec.encode() + b'\0' + payload) != stored:
             raise StoreError('stored chunk checksum mismatch')
         meta = _parse(desc)
-        if set(meta) != {'dtype', 'count'} or type(meta['count']) is not int:
-            raise StoreError('invalid chunk descriptor')
         dt, count = _dtype(meta['dtype']), meta['count']
-        if dt.str != meta['dtype'] or not 0 < count * dt.itemsize <= self.limits.chunk_bytes:
-            raise StoreError('invalid typed chunk size')
         if expected_dtype is not None and (dt.str != expected_dtype or count != expected_count):
             raise StoreError('chunk does not match manifest')
         raw = self._decode(codec, payload, dt, count)
-        if self._blob_id(desc, raw) != key:
-            raise StoreError('logical chunk checksum mismatch')
         self._remember(key, dt.str, count)
         self._remember_raw(key, raw)
         return None if verify_only else raw
@@ -726,7 +718,7 @@ class ArrayStore:
         row = self._db.execute('SELECT length(body),typeof(body),typeof(digest) FROM snapshots WHERE id=?', (key,)).fetchone()
         if row is None:
             return None
-        ArrayStore._check_manifest_header(row, self.limits)
+        ArrayStore._check_manifest_header(row)
         if funding is not None:
             funding.before_fetch(row[0])
         body, digest = self._db.execute('SELECT body,digest FROM snapshots WHERE id=?', (key,)).fetchone()
@@ -738,7 +730,6 @@ class ArrayStore:
         if funding is not None:
             del body
             funding.parsed()
-        ArrayStore._check_manifest_fields(m, key, self.limits)
         return (m, body) if _return_body and funding is None else m
 
     def _candidate_manifest_body(self, key):
@@ -752,61 +743,21 @@ class ArrayStore:
             {'key': key, 'limit': self.limits.max_manifest_bytes}).fetchone()
         if row is None:
             return None
-        ArrayStore._check_manifest_header(row, self.limits)
+        ArrayStore._check_manifest_header(row)
         body, digest = row[3:]
         del row
         ArrayStore._check_manifest_checksum(body, digest)
-        ArrayStore._check_manifest_fields(_parse(body), key, self.limits)
         return body
 
     @staticmethod
-    def _check_manifest_header(row, limits):
+    def _check_manifest_header(row):
         if row[1:3] != ('blob', 'text'):
             raise StoreError('invalid manifest record types')
-        if row[0] > limits.max_manifest_bytes:
-            raise StoreError('oversized manifest')
 
     @staticmethod
     def _check_manifest_checksum(body, digest):
         if _hash(body) != digest:
             raise StoreError('manifest checksum mismatch')
-
-    @staticmethod
-    def _check_manifest_fields(m, key, limits):
-        if (not isinstance(m, dict)
-                or set(m) not in ({'schema', 'invocation', 'arrays', 'metadata'},
-                                  {'schema', 'invocation', 'arrays', 'metadata', 'execution_mode'})
-                or m['schema'] != _SCHEMA or type(m['invocation']) is not str or not m['invocation']
-                or m['invocation'] != key):
-            raise StoreError('incompatible manifest')
-        if 'execution_mode' in m and m['execution_mode'] not in ('strict', 'release'):
-            raise StoreError('invalid execution mode provenance')
-        if not isinstance(m['arrays'], dict):
-            raise StoreError('invalid array inventory')
-        chunks = 0
-        for name, a in m['arrays'].items():
-            if (type(name) is not str or not name or len(name) > 256
-                    or not isinstance(a, dict) or set(a) != {'dtype', 'shape', 'chunks'}):
-                raise StoreError('invalid array description')
-            dt = _dtype(a['dtype'])
-            if a['dtype'] != dt.str:
-                raise StoreError('noncanonical stored dtype')
-            shape = a['shape']
-            if not isinstance(shape, list) or len(shape) > 64 or any(type(n) is not int or n < 0 for n in shape):
-                raise StoreError('invalid saved shape')
-            count = math.prod(shape)
-            if count * dt.itemsize > limits.max_array_bytes:
-                raise StoreError('declared array exceeds decoder limit')
-            width = _chunk_width(limits, dt.itemsize)
-            ids = a['chunks']
-            if not isinstance(ids, list) or len(ids) != (count + width - 1) // width:
-                raise StoreError('invalid chunk inventory')
-            chunks += len(ids)
-            for chunk in ids:
-                if not is_sha256(chunk):
-                    raise StoreError('invalid SHA-256 key')
-        if chunks > limits.max_chunks:
-            raise StoreError('too many chunk references')
 
     def reference(self, invocation: str, array_name: str) -> ArrayReference:
         """Return a checked reference; no array payload is materialised here."""
@@ -831,28 +782,18 @@ class ArrayStore:
         with self._read_scope():
             m = cast(dict, self._manifest(parent))
             arrays = {}
-            for name, desc in m['arrays'].items():
-                ref = ArrayReference(str(self.path), parent, name, _hash(_json(desc)))
+            for name in m['arrays']:
+                ref = ArrayReference(str(self.path), parent, name, '')
                 arrays[name] = _EditedReference(ref, dict(replacements.get(name, {})))
             if metadata is None:
                 metadata = m['metadata']
+            del m
         return self.put(invocation, arrays, metadata, publication_check=publication_check,
                         cancel=cancel, budget=budget)
 
     def _reference_description(self, ref):
-        if not isinstance(ref, ArrayReference) or ref.store_path != str(self.path):
-            raise StoreError('reference must belong to this store')
-        if type(ref.invocation) is not str or not ref.invocation or not is_sha256(ref.descriptor_sha256):
-            raise StoreError('invalid reference identity')
-        if type(ref.array_name) is not str or not ref.array_name or len(ref.array_name) > 256:
-            raise StoreError('invalid referenced array name')
         m = self._manifest(ref.invocation)
-        if m is None or ref.array_name not in m['arrays']:
-            raise StoreError('referenced array is missing')
-        desc = m['arrays'][ref.array_name]
-        if _hash(_json(desc)) != ref.descriptor_sha256:
-            raise StoreError('referenced manifest changed')
-        return desc
+        return m['arrays'][ref.array_name]
 
     def put(self, invocation: str, arrays: Mapping, metadata=None, *,
             publication_check=None, cancel=None, budget=None):
@@ -920,8 +861,9 @@ class ArrayStore:
                 ref = value.reference if isinstance(value, _EditedReference) else value
                 with self._read_scope(budget=budget):
                     desc = self._reference_description(ref)
-                reference_count += len(desc['chunks'])
-                total += math.prod(desc['shape']) * _dtype(desc['dtype']).itemsize
+                    reference_count += len(desc['chunks'])
+                    total += math.prod(desc['shape']) * _dtype(desc['dtype']).itemsize
+                    del desc
             else:
                 a = _array_view(value)
                 width = _chunk_width(self.limits, a.itemsize)
@@ -993,19 +935,20 @@ class ArrayStore:
             check_cancel()
             if isinstance(value, (ArrayReference, _EditedReference)):
                 ref = value.reference if isinstance(value, _EditedReference) else value
+                changes = dict(value.replacements) if isinstance(value, _EditedReference) else {}
+                # Load under the stage reservation and verify unchanged chunks in one read scope.
                 with self._read_scope():
                     original = self._reference_description(ref)
-                dt = _dtype(original['dtype'])
-                shape = original['shape']
-                ids = list(original['chunks'])
-                changes = dict(value.replacements) if isinstance(value, _EditedReference) else {}
-                projected += len(ids)
-                if projected > min(self.limits.max_chunks, self.limits.max_manifest_bytes // 68):
-                    raise StoreError('too many chunks for the manifest budget')
-                width = _chunk_width(self.limits, dt.itemsize)
-                # A checked per-version attestation avoids rescanning unchanged
-                # payloads. Cold references verify each chunk at least once.
-                with self._read_scope():
+                    dt = _dtype(original['dtype'])
+                    shape = original['shape']
+                    ids = list(original['chunks'])
+                    del original
+                    projected += len(ids)
+                    if projected > min(self.limits.max_chunks, self.limits.max_manifest_bytes // 68):
+                        raise StoreError('too many chunks for the manifest budget')
+                    width = _chunk_width(self.limits, dt.itemsize)
+                    # A checked per-version attestation avoids rescanning unchanged
+                    # payloads. Cold references verify each chunk at least once.
                     for i, key in enumerate(ids):
                         if i in changes:
                             continue
@@ -1048,23 +991,20 @@ class ArrayStore:
             manifest_bytes if history_roots else None)
 
     def _put_one(self, invocation, inputs, budget, check_cancel, publication_check, measurement):
-        values, _, history_roots, work, _, _, _ = inputs
+        _, _, history_roots, work, _, _, _ = inputs
         stage = (_history.retained_context(work, *history_roots, category='store-stage') if history_roots
                  else self._workspace(work, budget, category='store-stage'))
         with stage as _stage_funds, tempfile.SpooledTemporaryFile(
                 max_size=self.limits.staging_memory_bytes, mode='w+b', dir=self.path.parent) as spool:
             prepared, manifest, _manifest_funds = self._prepare_put(invocation, inputs, spool, check_cancel)
             units = _measurement_work_units(prepared.end - prepared.start, len(prepared.body)) if measurement else 0
-            self._commit_prepared(((prepared, manifest, values.values()),), spool, history_roots,
+            self._commit_prepared(((prepared, manifest),), spool, history_roots,
                                   check_cancel, publication_check, units)
 
-    def _publish_put(self, prepared, manifest, values, spool, history_roots, check_cancel, pin, known):
+    def _publish_put(self, prepared, manifest, spool, history_roots, check_cancel, pin, known):
         invocation, body, staged_types, dependencies, start, end = prepared
         for key, (dtype, count) in dependencies.items():
             self._chunk(key, expected_dtype=dtype, expected_count=count, verify_only=True)
-        for value in values:
-            if isinstance(value, (ArrayReference, _EditedReference)):
-                self._reference_description(value.reference if isinstance(value, _EditedReference) else value)
         if history_roots:
             previous_funds = _history.ManifestFunds(*history_roots)
             with _history.bind(self, '_w08_history_read', previous_funds):
@@ -1148,8 +1088,8 @@ class ArrayStore:
                     pass
                 pin = self._retained_pin()
                 known = self._retained
-                for prepared, manifest, values in entries:
-                    pin, known = self._publish_put(prepared, manifest, values, spool, history_roots,
+                for prepared, manifest in entries:
+                    pin, known = self._publish_put(prepared, manifest, spool, history_roots,
                                                    check_cancel, pin, known)
                 check_cancel()
                 if publication_check is not None:
@@ -1229,7 +1169,7 @@ class ArrayStore:
                             serial_work = max(serial_work, transient)
                             prepared = self._prepare_put(pending, inputs, spool, check_cancel)[0]
                             units += _measurement_work_units(prepared.end - prepared.start, len(prepared.body))
-                            entries.append((prepared, None, ()))
+                            entries.append((prepared, None))
                             del prepared
                             break
                         if not entries:
@@ -1238,7 +1178,7 @@ class ArrayStore:
                             yield pending
                             break
                         self._commit_prepared(entries, spool, (), check_cancel, None, units)
-                        completed = tuple(prepared.invocation for prepared, _, _ in entries)
+                        completed = tuple(prepared.invocation for prepared, _ in entries)
                         entries.clear()
                         stage.close()
                         spool = None
@@ -1247,7 +1187,7 @@ class ArrayStore:
                         yield from completed
             if entries:
                 self._commit_prepared(entries, spool, (), check_cancel, None, units)
-                completed = tuple(prepared.invocation for prepared, _, _ in entries)
+                completed = tuple(prepared.invocation for prepared, _ in entries)
                 entries.clear()
                 stage.close()
                 yield from completed

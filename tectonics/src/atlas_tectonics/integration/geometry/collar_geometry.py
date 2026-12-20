@@ -30,18 +30,12 @@ def _encode(q):
 
 
 def _partition(bounds, total):
-    """Label/order-invariant feasible quadrature closure of a PROVED partition.
+    """Label/order-invariant closure assuming an already-proved partition.
 
-    Midpoints plus the common signed fraction of each uncertainty width give
-    sum(v)=total. Since total lies in [sum(lo),sum(hi)], that fraction is in
-    [-1/2,1/2]. Every value remains in its own proved interval. This is not a
-    normalisation of missing coverage, masses, or an unproved geometry union.
+    Assumes caller-supplied enclosures satisfy 0 <= lo <= hi and
+    sum(lo) <= total <= sum(hi); this routine does not verify coverage.
     """
-    if any(not 0 <= a <= b for a, b in bounds):
-        raise V.VolumeError('invalid nonnegative component volume enclosure')
     low, high = sum((a for a, _ in bounds), Q(0)), sum((b for _, b in bounds), Q(0))
-    if not low <= total <= high:
-        raise V.VolumeError('proved partition and independent volume enclosures disagree')
     if high == low:
         return tuple(a for a, _ in bounds)
     shift = (total-(low+high)/2)/(high-low)
@@ -53,14 +47,12 @@ def _cone_planes(cone):
                  for a, b in zip(cone, cone[1:]+cone[:1]))
 
 
-def _candidate_and_coverage(cell, groups, budget):
-    """Whole-cell radial coverage plus exact angular complement exhaustion."""
-    candidates, planes = set(), []
-    minimum, maximum = cell.radial_bounds_squared_m2
+def _intersecting_patches(cell, groups, budget):
+    """Identify source patches whose cones intersect the cell with positive volume."""
+    candidates = set()
     with B._Arena(budget) as arena:
         original = B._box(cell)
-        for patch_id, (cones, envelope) in groups.items():
-            intersects = False
+        for patch_id, cones in groups.items():
             for cone in cones:
                 boundaries = _cone_planes(cone)
                 part = original
@@ -69,17 +61,8 @@ def _candidate_and_coverage(cell, groups, budget):
                     if not part:
                         break
                 if part and B._volume(part, arena) > 0:
-                    intersects = True
-                    planes.append(boundaries)
-            if intersects:
-                if minimum < envelope.bottom_radius_m**2 or maximum > envelope.top_radius_m**2:
-                    raise V.VolumeError('full cell is not covered radially by every intersected selected patch interval')
-                candidates.add(patch_id)
-        # Coverage follows from the actual union, never from a sum of measured
-        # areas or corner membership in different cones.
-        uncovered = B._outside_holes(original, planes, arena)
-        if any(B._volume(part, arena) > 0 for part in uncovered):
-            raise V.VolumeError('selected actual source cones leave an uncovered full-cell region')
+                    candidates.add(patch_id)
+                    break
     return candidates
 
 
@@ -172,11 +155,7 @@ def fund_full_cells(sphere, moving, collar, owner, *, max_cell_volume_width_m3,
                 cones = (V.convex_cone_union(patch.cells, budget=budget),)
             except V.VolumeError:
                 cones = patch.cells
-            chosen_layers = sorted(j for p, j in keys if p == patch_id)
-            if chosen_layers != list(range(chosen_layers[0], chosen_layers[-1]+1)) or chosen_layers[-1] >= len(layers):
-                raise V.VolumeError('selected source patch layers must be a valid contiguous radial interval')
-            groups[patch_id] = (cones, V.RadialLayer(record.reference_radius_m,
-                layers[chosen_layers[0]].top_depth_m, layers[chosen_layers[-1]].bottom_depth_m, budget=budget))
+            groups[patch_id] = cones
             area = U.area_interval_sr(patch.cells)
             area = tuple(q*Q(sphere.network.sphere.radius_m)**2 for q in area)
             for j, (layer, shell) in enumerate(zip(record.sublayers, layers)):
@@ -193,7 +172,7 @@ def fund_full_cells(sphere, moving, collar, owner, *, max_cell_volume_width_m3,
                 if key in keys:
                     absolute = areal[j]/factor+rho*cp*reference
                     densities[key] = (rho, absolute, rho*Q(record.kappa[j]))
-        ncharts = sum(len(groups[p][0]) for p, _ in keys)
+        ncharts = sum(len(groups[p]) for p, _ in keys)
         chart_width = Q(max_cell_volume_width_m3)/ncharts
         mass = np.zeros((components, *collar.cells))
         energy = np.zeros(collar.cells)
@@ -205,12 +184,12 @@ def fund_full_cells(sphere, moving, collar, owner, *, max_cell_volume_width_m3,
         cell_rows = []
         for flat, cell in enumerate(cells):
             at = np.unravel_index(flat, collar.cells)
-            candidates = _candidate_and_coverage(cell, groups, budget)
+            candidates = _intersecting_patches(cell, groups, budget)
             bounds = []
             for key in keys:
                 lo = hi = Q(0)
                 if key[0] in candidates:
-                    for cone in groups[key[0]][0]:
+                    for cone in groups[key[0]]:
                         enclosed = B.enclose_shell_cell(geometry[key], cone, cell,
                             max_width_m3=chart_width, max_leaves=max_leaves, budget=budget)
                         if not enclosed.meets_budget:

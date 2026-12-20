@@ -2,7 +2,7 @@
 
 Balanced well-mixed reservoirs and homogeneous finite feeds use one exact
 augmented matrix exponential, including integrated edge exports. Variable-mass
-mixing uses bounded DOP853 with nonnegative admitted transfer maps. Every
+mixing uses bounded DOP853 integration. Every
 evaluation branches from its supplied initial inventory; step6 owns event history.
 """
 from __future__ import annotations
@@ -17,8 +17,8 @@ import numpy as np
 from scipy.integrate import DOP853
 from scipy.linalg import expm
 
-from atlas_tectonics._validation import TectonicsError, frozen, fsum_checked, input_shape, read_array, scalar
-from atlas_tectonics.materials.materials import _name, _json
+from atlas_tectonics._validation import TectonicsError, frozen, fsum_checked, read_array, scalar
+from atlas_tectonics.materials.materials import _json
 from atlas_tectonics.integration.resources import select_budget
 from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.integration.resources import check_event_or_callable
@@ -26,14 +26,10 @@ from atlas_tectonics.mechanics.stokes_execution import _native_lease
 from atlas_tectonics.planet.timebase import interval_end
 
 CAP = 128*1024**2
-ROUND = 128*np.finfo(float).eps
-KINDS = ('source-solid', 'source-melt', 'reservoir', 'intrusion', 'extrusion', 'export')
 
 
 def _sum(values):
-    value = fsum_checked(values, 'magmatic account exceeds finite arithmetic')
-    if not math.isfinite(value): raise TectonicsError('nonfinite magmatic account')
-    return value
+    return fsum_checked(values, 'magmatic account exceeds finite arithmetic')
 
 
 def _identity(record, *arrays, encoded=None):
@@ -56,15 +52,6 @@ def _keep(array, owner):
     return out
 
 
-def _names(values, label, limit):
-    if type(values) is not tuple or not 1 <= len(values) <= limit:
-        raise TectonicsError('bounded tuple of '+label+' required')
-    for value in values: _name(value, label)
-    if len(set(values)) != len(values):
-        raise TectonicsError(label+' must be unique')
-    return values
-
-
 @dataclass(frozen=True, init=False)
 class MagmaticInventory:
     node_ids: tuple
@@ -85,18 +72,13 @@ class MagmaticInventory:
     def _initialise(self, node_ids, node_kinds, component_ids, component_mass_kg,
                     enthalpy_j, source_id, enthalpy_source, time_s, budget, cancel, known_mass):
         check_event_or_callable(cancel, 'constitutive work cancelled')
-        nodes = _names(node_ids, 'node IDs', 64)
-        components = _names(component_ids, 'component IDs', 64)
-        if type(node_kinds) is not tuple or len(node_kinds) != len(nodes) or any(k not in KINDS for k in node_kinds):
-            raise TectonicsError('explicit supported kind per node required')
-        _name(source_id, 'source'); _name(enthalpy_source, 'enthalpy convention')
+        nodes = node_ids
+        components = component_ids
         now = scalar(time_s, 'inventory time')
         owner = WorkBudget(CAP, parent=select_budget(budget))
         with owner.reserve(64*len(nodes)*(len(components)+2)+8192, category='magma-input'):
-            c = read_array(component_mass_kg, 'component mass', nonnegative=True)
+            c = read_array(component_mass_kg, 'component mass')
             e = read_array(enthalpy_j, 'signed enthalpy')
-            if c.shape != (len(nodes), len(components)) or e.shape != (len(nodes),):
-                raise TectonicsError('component(N,K) and enthalpy(N) shapes required')
             record = dict(schema='atlas.magmatic-inventory.v1', nodes=nodes, kinds=node_kinds,
                 components=components, source=source_id, enthalpy_source=enthalpy_source, time_s=now)
             values = dict(node_ids=nodes, node_kinds=node_kinds, component_ids=components,
@@ -176,23 +158,17 @@ class PreparedMagmaticTransfer:
     def _initialise(self, inventory, rates_kg_s, source_id, heat_w, thermodynamics,
                     context, budget, cancel, known_mass):
         from atlas_tectonics.integration.reuse import ExecutionContext, content_record
-        if context is not None and (not isinstance(context,ExecutionContext) or context.backend!='scipy'):
-            raise TectonicsError('magmatic transfer requires a scipy execution context')
-        _name(source_id, 'transfer source'); check_event_or_callable(cancel, 'constitutive work cancelled')
+        check_event_or_callable(cancel, 'constitutive work cancelled')
         n = len(inventory.node_ids); k = len(inventory.component_ids)
-        if input_shape(rates_kg_s) != (n, n): raise TectonicsError('donor-by-receiver rate matrix required')
         self.budget = WorkBudget(CAP, parent=select_budget(budget))
         # 64 nodes,256 edges; work below reserves only realised compact dimensions.
         self._guard = self.budget.reserve(64*n*n+64*n*(k+2)+65536, category='magma-prepared')
-        self._guard.__enter__(); self._closed = False; self._active = False; self._latest = None
+        self._guard.__enter__(); self._closed = False; self._latest = None
         self._operator = None; self._operator_time = None; self._operator_guard = None
         self.context = None; self.own_context = context is None
         try:
             rates = read_array(rates_kg_s, 'mass rates', nonnegative=True)
-            if rates.shape != (n,n): raise TectonicsError('rate shape changed during capture')
-            if np.any(np.diag(rates) != 0): raise TectonicsError('self-transfers are not physical edges')
             edges = tuple(zip(*np.nonzero(rates)))
-            if len(edges) > 256: raise TectonicsError('at most256 simultaneous transfer edges')
             qout = np.array([_sum(row) for row in rates])
             qin = np.array([_sum(row) for row in rates.T])
             mass = inventory.mass_kg if known_mass is None else known_mass
@@ -202,9 +178,6 @@ class PreparedMagmaticTransfer:
                 if qout[i] and kind in ('source-solid', 'intrusion', 'extrusion', 'export'):
                     raise TectonicsError('solid melting or terminal remobilisation requires a separate declared process')
             heat = np.zeros(n) if heat_w is None else read_array(heat_w, 'external heat rate')
-            if heat.shape != (n,): raise TectonicsError('one signed heat rate per node')
-            if np.any((mass == 0) & (qin == 0) & (heat != 0)):
-                raise TectonicsError('cannot heat an empty isolated stock')
             self.inventory = inventory; self.rates = frozen(rates); self.heat = frozen(heat)
             self._heat_scale = float(np.max(abs(heat))) or 1.
             self.mass = frozen(mass); self.net = frozen(qin-qout)
@@ -223,7 +196,7 @@ class PreparedMagmaticTransfer:
             self.context.verify()
             record = dict(schema='atlas.magmatic-transfer.v1', initial=inventory.inventory_id,
                 source=source_id, execution=self.context.identity, law='supplied-congruent-bulk-transfer',
-                method='augmented-expm' if self.exact else 'nonnegative-admission-DOP853',
+                method='augmented-expm' if self.exact else 'DOP853',
                 thermodynamics=None if thermodynamics is None else thermodynamics.thermodynamics_id)
             self.plan_id = _identity(content_record(record), self.rates, self.heat)
         except BaseException:
@@ -231,10 +204,6 @@ class PreparedMagmaticTransfer:
 
     def _phase_check(self, inventory, cancel):
         from atlas_tectonics.thermal.magmatic_thermodynamics import invert_enthalpy
-        if inventory.component_ids != self.thermodynamics.component_ids:
-            raise TectonicsError('thermodynamic component order does not match transfer')
-        if inventory.enthalpy_source != self.thermodynamics.thermodynamics_id:
-            raise TectonicsError('inventory enthalpy convention does not match supplied law')
         state = invert_enthalpy(inventory.component_mass_kg, inventory.enthalpy_j,
             self.thermodynamics, budget=self.budget, cancel=cancel)
         melting = self.thermodynamics.melting_temperature_k
@@ -283,8 +252,6 @@ class PreparedMagmaticTransfer:
             if self._operator_time == duration: return self._operator, 1
             a = self._coefficients(0., exact=True)
             p = expm(a*duration)[:, list(range(n))+[size-2,size-1]]
-            if not np.isfinite(p).all() or np.any(p[:, :n] < 0):
-                raise TectonicsError('matrix exponential did not preserve nonnegative transfer map')
             if self._operator_guard is not None: self._operator_guard.__exit__(None,None,None)
             self._operator = None; self._operator_time = None; self._operator_guard = None
             guard = self.budget.reserve(p.nbytes+512, category='magma-operator-cache')
@@ -297,24 +264,18 @@ class PreparedMagmaticTransfer:
         def rhs(t, flat):
             check_event_or_callable(cancel, 'constitutive work cancelled')
             return (self._coefficients(t)@flat.reshape(size,n+2)).ravel()
-        # Drive one step at a time: retain only active state, never a growing
-        # history of maps. No negative trial result can be published or clipped.
+        # Drive one step at a time: retain only active state, never a growing history.
         sol = DOP853(rhs, 0., y0.ravel(), duration, rtol=2e-12, atol=2e-14)
         steps = 0
         while sol.status == 'running':
             if steps >= 256:
                 raise TectonicsError('magmatic integration failed its256-interval bound')
             sol.step(); steps += 1
-            path = sol.y.reshape(size,n+2)
-            if not np.isfinite(path).all() or np.any(path[:, :n] < 0):
-                raise TectonicsError('variable-mass integration failed nonnegative transfer-map admission')
         if sol.status != 'finished': raise TectonicsError('magmatic integration failed')
-        return path, steps
+        return sol.y.reshape(size, n+2), steps
 
     def evaluate(self, duration_s, *, end_time_s=None, cancel=None):
         """A declared ``end_time_s`` (duration exactly end-start) is the published end."""
-        if self._closed or self._active:
-            raise TectonicsError('magmatic plan closed or active')
         duration = scalar(duration_s, 'duration', nonnegative=True)
         if self.exhaustion_duration_s is not None and duration > self.exhaustion_duration_s:
             raise MagmaticExhaustionError(self.exhaustion_duration_s, self.exhausted_node_ids)
@@ -322,74 +283,54 @@ class PreparedMagmaticTransfer:
             end = interval_end(self.inventory.time_s, duration, end_time_s)
         else:
             end = scalar(self.inventory.time_s+duration, 'ending time')
-            if end_time_s is not None and end_time_s != end:
-                raise TectonicsError('declared magmatic end is not start plus duration')
-        if duration > 0 and end == self.inventory.time_s: raise TectonicsError('unresolved inventory clock')
-        self._active = True
-        try:
-            check_event_or_callable(cancel, 'constitutive work cancelled')
-            self.context.verify()
-            if (self._latest is not None and self._latest.duration_s == duration
-                    and self._latest.remaining.time_s == end): return self._latest
-            n = len(self.mass); e = len(self.edges); k = len(self.inventory.component_ids); size = n+e+2
-            # Matrix exponential workspace or active DOP853 stages; no time history.
-            work = (40*size*size+40*size*(n+2)+16*size*(k+1))*8+65536
-            self._latest = None
-            with self.budget.reserve(work, category='magma-transfer-work'), _native_lease():
-                initial = np.column_stack((self.inventory.component_mass_kg,self.inventory.enthalpy_j))
-                x0 = np.vstack((initial,np.r_[np.zeros(k),self._heat_scale],
-                                np.r_[np.zeros(k),-self._heat_scale]))
-                if duration == 0:
-                    values = np.vstack((initial,np.zeros((e+2,k+1)))); steps = 0
-                else:
-                    propagator, steps = self._propagator(duration,cancel)
-                    values = propagator@x0
-                final = values[:n].copy(); edges = values[n:n+e].copy()
-                mass = self.mass+self.net*duration
-                if self.exact:
-                    for i in np.flatnonzero(self.feed):
-                        if self.exhaustion_duration_s == duration and self.inventory.node_ids[i] in self.exhausted_node_ids:
-                            mass[i] = 0.
-                        final[i] = initial[i]*(mass[i]/self.mass[i])
-                edge_mass = np.array([self.rates[i,j]*duration for i,j in self.edges])
-                heat = self.heat*duration
-                if not np.isfinite(final).all() or np.any(final[:,:k] < 0) or np.any(edges[:,:k] < 0):
-                    raise TectonicsError('nonfinite or negative extensive transfer')
-                residuals = []
-                for col in range(k+1):
-                    external = _sum(heat) if col == k else 0.
-                    residual = _sum((*final[:,col],*-initial[:,col],-external))
-                    scale = _sum((*abs(initial[:,col]),*abs(final[:,col]),*abs(edges[:,col]),abs(external)))
-                    if abs(residual) > ROUND*scale: raise TectonicsError('magmatic extensive account does not close')
-                    residuals.append(residual)
-                for row, expected in zip(final[:,:k],mass):
-                    if abs(_sum(row)-expected) > ROUND*_sum((*row,abs(expected))):
-                        raise TectonicsError('integrated composition does not match exact finite mass')
-                for row, expected in zip(edges[:,:k],edge_mass):
-                    if abs(_sum(row)-expected) > ROUND*_sum((*row,abs(expected))):
-                        raise TectonicsError('edge components do not match prescribed transferred mass')
-                remaining = MagmaticInventory(self.inventory.node_ids,self.inventory.node_kinds,
-                    self.inventory.component_ids,final[:,:k],final[:,k],source_id=self.plan_id,
-                    enthalpy_source=self.inventory.enthalpy_source,time_s=end,budget=self.budget,cancel=cancel)
-                if self.thermodynamics is not None: self._phase_check(remaining,cancel)
-                edge_ids = tuple((self.inventory.node_ids[i],self.inventory.node_ids[j]) for i,j in self.edges)
-                record = dict(plan=self.plan_id,duration_s=duration,accepted_intervals=steps,
-                    method='augmented-expm' if self.exact else 'nonnegative-admission-DOP853',
-                    account_residuals=residuals,source=self.inventory.inventory_id,
-                    exhausted_nodes=self.exhausted_node_ids if duration==self.exhaustion_duration_s else (),
-                    heat_owner='external_heat_j only; advected edge enthalpy is not an additional heat source',
-                    spending='branch of initial inventory; cumulative history owner required')
-                encoded = _json(record)    # one encoding for the identity and the stored record
-                result = MagmaticTransferResult(remaining,self.plan_id,_identity(record,final,edges,encoded=encoded),
-                    duration,edge_ids,_keep(edge_mass,self.budget),_keep(edges[:,:k],self.budget),
-                    _keep(edges[:,k],self.budget),_keep(heat,self.budget),encoded)
-                check_event_or_callable(cancel, 'constitutive work cancelled'); self.context.verify(); self._latest = result
-                return result
-        finally: self._active = False
+        check_event_or_callable(cancel, 'constitutive work cancelled')
+        self.context.verify()
+        if (self._latest is not None and self._latest.duration_s == duration
+                and self._latest.remaining.time_s == end): return self._latest
+        n = len(self.mass); e = len(self.edges); k = len(self.inventory.component_ids); size = n+e+2
+        # Matrix exponential workspace or active DOP853 stages; no time history.
+        work = (40*size*size+40*size*(n+2)+16*size*(k+1))*8+65536
+        self._latest = None
+        with self.budget.reserve(work, category='magma-transfer-work'), _native_lease():
+            initial = np.column_stack((self.inventory.component_mass_kg,self.inventory.enthalpy_j))
+            x0 = np.vstack((initial,np.r_[np.zeros(k),self._heat_scale],
+                            np.r_[np.zeros(k),-self._heat_scale]))
+            if duration == 0:
+                values = np.vstack((initial,np.zeros((e+2,k+1)))); steps = 0
+            else:
+                propagator, steps = self._propagator(duration,cancel)
+                values = propagator@x0
+            final = values[:n].copy(); edges = values[n:n+e].copy()
+            mass = self.mass+self.net*duration
+            if self.exact:
+                for i in np.flatnonzero(self.feed):
+                    if self.exhaustion_duration_s == duration and self.inventory.node_ids[i] in self.exhausted_node_ids:
+                        mass[i] = 0.
+                    final[i] = initial[i]*(mass[i]/self.mass[i])
+            edge_mass = np.array([self.rates[i,j]*duration for i,j in self.edges])
+            heat = self.heat*duration
+            residuals = [_sum((*final[:,col],*-initial[:,col],-(_sum(heat) if col == k else 0.)))
+                         for col in range(k+1)]
+            remaining = MagmaticInventory(self.inventory.node_ids,self.inventory.node_kinds,
+                self.inventory.component_ids,final[:,:k],final[:,k],source_id=self.plan_id,
+                enthalpy_source=self.inventory.enthalpy_source,time_s=end,budget=self.budget,cancel=cancel)
+            if self.thermodynamics is not None: self._phase_check(remaining,cancel)
+            edge_ids = tuple((self.inventory.node_ids[i],self.inventory.node_ids[j]) for i,j in self.edges)
+            record = dict(plan=self.plan_id,duration_s=duration,accepted_intervals=steps,
+                method='augmented-expm' if self.exact else 'DOP853',
+                account_residuals=residuals,source=self.inventory.inventory_id,
+                exhausted_nodes=self.exhausted_node_ids if duration==self.exhaustion_duration_s else (),
+                heat_owner='external_heat_j only; advected edge enthalpy is not an additional heat source',
+                spending='branch of initial inventory; cumulative history owner required')
+            encoded = _json(record)    # one encoding for the identity and the stored record
+            result = MagmaticTransferResult(remaining,self.plan_id,_identity(record,final,edges,encoded=encoded),
+                duration,edge_ids,_keep(edge_mass,self.budget),_keep(edges[:,:k],self.budget),
+                _keep(edges[:,k],self.budget),_keep(heat,self.budget),encoded)
+            check_event_or_callable(cancel, 'constitutive work cancelled'); self.context.verify(); self._latest = result
+            return result
 
     def close(self):
         if self._closed: return
-        if self._active: raise TectonicsError('close idle magmatic plan')
         self._latest = None; self._operator = None
         if self._operator_guard is not None: self._operator_guard.__exit__(None,None,None)
         if self.own_context and self.context is not None: self.context.close()

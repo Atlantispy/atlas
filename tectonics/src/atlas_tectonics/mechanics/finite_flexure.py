@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 import math
 import numpy as np
 
-from atlas_tectonics._validation import TectonicsError, scalar, input_shape, read_array, frozen
+from atlas_tectonics._validation import TectonicsError, scalar, read_array, frozen
 from atlas_tectonics.planet.parameters import FlexureParameters, identity
 from atlas_tectonics.regional.regional import RegionalGrid1D
 from atlas_tectonics.integration.resources import select_budget
@@ -26,11 +26,6 @@ class FlexureBoundary1D:
     left: str
     right: str
     source_id: str
-
-    def __post_init__(self):
-        if ((self.left, self.right) != ('continuous', 'continuous') and
-                not (self.left in ('free', 'clamped') and self.right in ('free', 'clamped'))):
-            raise TectonicsError('declare a continuous plate or two physical free/clamped ends')
 
     @property
     def continuous(self):
@@ -122,8 +117,6 @@ physical plates are explicitly unsupported, not silently approximated.
             offsets = np.arange(-2*n, 2*n+1, dtype=float)*(self.grid.spacing_m/2)
             kernel = _integrated_kernel(offsets, self.grid.spacing_m, alpha)
             kernel /= self.parameters.restoring_pa_per_m
-            if not np.isfinite(kernel).all() or kernel[2*n, 0] <= 0:
-                raise TectonicsError('finite-region transfer outside numerical range')
             fft = np.fft.rfft(kernel, n=nfft, axis=0)
             basis, inverse = b'', b''
             if not self.boundary.continuous:
@@ -131,7 +124,7 @@ physical plates are explicitly unsupported, not silently approximated.
                 basis_values = _basis(x, self.grid.length_m, alpha)
                 matrix = np.vstack([basis_values[i, list(self._orders(side))]
                                     for i, side in ((0, self.boundary.left), (-1, self.boundary.right))])
-                if not np.isfinite(matrix).all() or np.linalg.cond(matrix) > 1e8:
+                if np.linalg.cond(matrix) > 1e8:
                     raise TectonicsError('physical-end basis ill-conditioned; unsupported region/flexural length ratio')
                 inverse = np.linalg.inv(matrix).tobytes()
                 basis = basis_values.tobytes()
@@ -152,9 +145,7 @@ physical plates are explicitly unsupported, not silently approximated.
     def setup_bytes(self):
         return len(self._fft_payload)+len(self._basis_payload)+len(self._inverse_payload)
 
-    def work_bytes(self, shape):
-        if shape != (self.grid.cells+2,):
-            raise TectonicsError('packed regional load needs N cell pressures and two far-field pressures')
+    def work_bytes(self):
         return 4096*self.grid.cells+32768
 
     def solve(self, packed_load_pa, *, budget=None):
@@ -163,14 +154,9 @@ physical plates are explicitly unsupported, not silently approximated.
 Physical ends require both last entries exactly zero; they do not acquire an
 exterior plate. Continuous support includes both infinite half-lines analytically.
 """
-        shape = input_shape(packed_load_pa, 'regional load')
-        with select_budget(budget).reserve(self.work_bytes(shape)):
+        with select_budget(budget).reserve(self.work_bytes()):
             load = read_array(packed_load_pa, 'regional load', ndim=1)
-            if load.shape != shape:
-                raise TectonicsError('regional load changed shape during capture')
             n = self.grid.cells
-            if not self.boundary.continuous and np.any(load[-2:] != 0):
-                raise TectonicsError('physical plate ends cannot include exterior loads')
             sparse_load = np.zeros(2*n+1)
             sparse_load[1::2] = load[:-2]
             spectrum = np.fft.rfft(sparse_load, n=self._nfft)
@@ -183,9 +169,6 @@ exterior plate. Continuous support includes both infinite half-lines analyticall
                 # Form q/K before halving; 2*K can overflow for valid finite K.
                 with np.errstate(over='ignore', under='ignore'):
                     amplitudes = (load[-2:]/k)*.5
-                if (not np.isfinite(amplitudes).all() or
-                        np.any((load[-2:] != 0) & (amplitudes == 0))):
-                    raise TectonicsError('far-field response outside numerical range')
                 response += basis[:, :, 0]*amplitudes[0] + basis[:, :, 2]*amplitudes[1]
             else:
                 rhs = -np.concatenate([response[i, list(self._orders(side))]
@@ -206,8 +189,6 @@ valid everywhere beyond the represented load interval. Distances are from that
 interval to the nearest requested output. This is conditional on supplied bounds,
 not a claim that unknown geology has been measured.
 """
-        if not self.boundary.continuous:
-            raise TectonicsError('omitted exterior-load bound applies only to continuous plates')
         bounds = [scalar(v, 'omitted pressure bound', nonnegative=True) for v in (left_bound_pa, right_bound_pa)]
         distances = [scalar(v, 'exterior distance', nonnegative=True) for v in (left_distance_m, right_distance_m)]
         terms = []

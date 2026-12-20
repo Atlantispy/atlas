@@ -128,7 +128,7 @@ class PreparedRegionalEvolution3D:
         component_shape = input_shape(composition_values)
         resource = select_budget(budget)
         with resource.reserve(4096+32*component_shape[0], category='regional-component-admission'):
-            c = _array(composition_values, component_shape, 'component composition')
+            c = _array(composition_values, component_shape)
         self._closed = self._active = False
         self._owner = threading.get_ident()
         self._resource = resource
@@ -175,7 +175,7 @@ class PreparedRegionalEvolution3D:
             self._pressure_reference_args = {}
             if pressure_reference_pa is not None:
                 _name(pressure_reference_source, 'reference pressure source')
-                reference = _array(pressure_reference_pa, (int(np.prod(np.asarray(cells)+1)),), 'reference pressure')
+                reference = _array(pressure_reference_pa, (int(np.prod(np.asarray(cells)+1)),))
                 self._pressure_reference_args = dict(pressure_reference_pa=frozen(reference),
                     pressure_reference_source=pressure_reference_source, pressure_load_partition=pressure_load_partition)
             elif pressure_reference_source is not None or pressure_load_partition is not None:
@@ -293,16 +293,16 @@ class PreparedRegionalEvolution3D:
             _construction_owner = Scratch(self._resource,
                 65536+32*len(self._composition)*self._n+32*68*self._n)
             _name(state_source, 'state source')
-            T = _array(temperature_k, self.cells, 'temperature', scalar_ok=True, positive=True)
-            f = _array(fractions, (len(self._composition), *self.cells), 'component fractions')
-            d = _array(damage, self.cells, 'damage', scalar_ok=True)
+            T = _array(temperature_k, self.cells, scalar_ok=True)
+            f = _array(fractions, (len(self._composition), *self.cells))
+            d = _array(damage, self.cells, scalar_ok=True)
             quadrature = None
             reference_mass = self._mass
             if material_quadrature_m3 is not None:
                 # Explicit fresh admission only. Continuations carry this
                 # measure as stock; Cartesian geometry remains self._volume.
                 quadrature = _array(self._volume if material_quadrature_m3 is True else material_quadrature_m3,
-                    self.cells, 'material quadrature', scalar_ok=True)
+                    self.cells, scalar_ok=True)
                 reference_mass = self._material.density_kg_m3*quadrature
             fields = dict(component_mass_kg=f*reference_mass,
                 enthalpy_j=T*(reference_mass*self._material.heat_capacity_j_kg_k),
@@ -313,7 +313,7 @@ class PreparedRegionalEvolution3D:
             if scalar_histories is not None:
                 for name, value in scalar_histories.items():
                     _name(name, 'scalar history')
-                    fields['tracer:'+name] = _array(value, self.cells, name, scalar_ok=True)*reference_mass
+                    fields['tracer:'+name] = _array(value, self.cells, scalar_ok=True)*reference_mass
             if self._radial_constitutive is not None:
                 expected = self._radial_constitutive.array('plastic_kappa')[:, 0].reshape(self.cells)*reference_mass
                 fields['tracer:source_kappa'] = expected
@@ -335,19 +335,16 @@ class PreparedRegionalEvolution3D:
             histories='mass-weighted scalar fields; no elastic tensor or free-surface state'), fields)
 
     def _fields(self, state, *, _scratch=None):
-        dual = 'material_quadrature_m3' in state.array_names
-        m = _array(state.array('component_mass_kg'), (len(self._composition), *self.cells), 'mass')
+        m = _array(state.array('component_mass_kg'), (len(self._composition), *self.cells))
         with _component_workspace(self.cells, len(self._composition), self._resource, scratch=_scratch) as (scratch, _scratch_owner):
             total = _component_sum(m, out=np.empty(self.cells), scratch=scratch)
-            if dual:
-                _array(state.array('material_quadrature_m3'), self.cells, 'material quadrature')
-            E = _array(state.array('enthalpy_j'), self.cells, 'enthalpy', positive=True)
+            E = _array(state.array('enthalpy_j'), self.cells)
             T = E/(total*self._material.heat_capacity_j_kg_k)
             td = (T-self._cs.surface_temperature_k)/self._cs.temperature_scale_k
             C = _component_sum(m, out=np.empty(self.cells), scratch=scratch, weights=self._composition)
             np.divide(C, total, out=C)
             del scratch, _scratch_owner
-        histories = {name[7:]: _array(state.array(name), self.cells, name)
+        histories = {name[7:]: _array(state.array(name), self.cells)
                      for name in state.array_names if name.startswith('tracer:')}
         d = histories['damage']/total
         return m, E, total, T, td, C, d, histories
@@ -519,17 +516,17 @@ class PreparedRegionalEvolution3D:
         _name(driving_source, 'driving source'); _name(heat_source, 'heat source')
         m, E, mass, T, td, C, damage, histories = self._fields(state)
         nv = int(np.prod(2*np.asarray(self.cells)+1))
-        velocity = _array(velocity_m_s, (nv, 3), 'velocity', scalar_ok=True)
-        force = _array(additional_body_force_n_m3, (self._n, 27, 3), 'body force', scalar_ok=True)
+        velocity = _array(velocity_m_s, (nv, 3), scalar_ok=True)
+        force = _array(additional_body_force_n_m3, (self._n, 27, 3), scalar_ok=True)
         from atlas_tectonics.integration.coupling.pressure_coupling import RadialGravityField
         gravity_binding = None
         if type(gravity_m_s2) is RadialGravityField:
             gravity_binding = gravity_m_s2.descriptor()
-            gravity = _array(gravity_m_s2.array(), (self._n, 27, 3), 'physical radial gravity')
+            gravity = _array(gravity_m_s2.array(), (self._n, 27, 3))
         else:
-            gravity = _array(gravity_m_s2, (3,), 'gravity')
+            gravity = _array(gravity_m_s2, (3,))
         tractions = {s: _array(dynamic_traction_pa[s],
-            (self._n//self.cells[i//2], 9, 3), s+' traction', scalar_ok=True)
+            (self._n//self.cells[i//2], 9, 3), scalar_ok=True)
             for i, s in enumerate(SIDES)}
         if coupling is not None:
             coupling_keys = {'boundary_modes_m', 'external_generalized_force_j', 'external_resistance_j_s', 'source'}
@@ -569,7 +566,7 @@ class PreparedRegionalEvolution3D:
             histories['damage'] = mass*next_damage
         # Source heating is attached to the donor material before its transport;
         # conduction then acts on the advected heat. Both are first-order split.
-        external_source = _array(heat_source_w_m3, self.cells, 'heat source', scalar_ok=True)
+        external_source = _array(heat_source_w_m3, self.cells, scalar_ok=True)
         source = external_source+self._material.internal_heating_w_m3
         viscous_source = np.zeros(self.cells)
         if self._heating:

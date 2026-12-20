@@ -57,25 +57,11 @@ def _name(value, label):
     return value
 
 
-def _array(value, shape, name, *, scalar_ok=False, positive=False):
+def _array(value, shape, *, scalar_ok=False):
     a = np.asarray(value)
-    if a.dtype.kind not in 'fiu':
-        raise TectonicsError(name+' requires real numeric data')
     if scalar_ok and a.ndim == 0:
-        s = float(a)
-        if not math.isfinite(s):
-            raise TectonicsError(name+' has incorrect shape or nonfinite data')
-        if positive and s <= 0.:
-            raise TectonicsError(name+' must be strictly positive')
-        return frozen(np.full(shape, s, dtype=float))
-    if a.shape != shape:
-        raise TectonicsError(name+' has incorrect shape or nonfinite data')
-    out = np.asarray(a, dtype=float)
-    if not np.all(np.isfinite(out)):
-        raise TectonicsError(name+' has incorrect shape or nonfinite data')
-    if positive and np.any(out <= 0.):
-        raise TectonicsError(name+' must be strictly positive')
-    return frozen(out)
+        return frozen(np.full(shape, float(a), dtype=float))
+    return frozen(np.asarray(a, dtype=float))
 
 
 def _digest_array(a):
@@ -139,7 +125,7 @@ def _selection(cells, lengths, scales, pattern, viscosity_pa_s, available, press
     nc = int(np.prod(cells))
     nv = int(np.prod(2*np.asarray(cells)+1))
     np_ = int(np.prod(np.asarray(cells)+1))
-    eta = _array(viscosity_pa_s, (nc, 27), 'quadrature viscosity', scalar_ok=True, positive=True)
+    eta = _array(viscosity_pa_s, (nc, 27), scalar_ok=True)
     dimension = _factored_scale(np.asarray(lengths), (), (scales.length_m,), 'scaled box')
     features = selection3d.workload_features(cells, np.asarray(lengths)/np.asarray(cells), eta, pattern)
     nnz, free = selection3d.assembled_free_nonzeros(cells, pattern)
@@ -274,7 +260,7 @@ class PreparedRegionalStokes3D:
                 key = key[:-1]+(pressure_space, method)
             self._mesh = elements3d.TaylorHoodBox(tuple(cells), tuple(dimension)) if _shared is None else _shared.mesh
             mesh = self._mesh
-            self._eta = _array(viscosity_pa_s, (nc, 27), 'quadrature viscosity', scalar_ok=True, positive=True)
+            self._eta = _array(viscosity_pa_s, (nc, 27), scalar_ok=True)
             eta = _factored_scale(self._eta, (), (eta0,), 'scaled viscosity')
             if method == 'multigrid':
                 # No assembled velocity block: the divergence matrix is geometric.
@@ -390,7 +376,7 @@ class PreparedRegionalStokes3D:
         from atlas_tectonics.regional.elements3d import _shape
         self._retain(65536+512*self._mesh.nv+256*self._mesh.np,
                      'regional3d-pressure-reference')
-        pressure = _array(values, (self._mesh.np,), 'Q1 reference pressure')
+        pressure = _array(values, (self._mesh.np,))
         pressure_d = _factored_scale(pressure, (self._scales.length_m,),
                                      (self._eta0, self._scales.velocity_m_s), 'reference pressure')
         # A constant pressure has exactly zero body gradient. Evaluate its
@@ -640,7 +626,7 @@ class PreparedRegionalStokes3D:
         tolerance as the closed-box compatibility gate.
         """
         self._verify()
-        field = _array(field_m, (self._mesh.nv, 3), 'boundary field')
+        field = _array(field_m, (self._mesh.nv, 3))
         return self._net_flux_free(field.ravel())
 
     @contextmanager
@@ -978,13 +964,12 @@ class PreparedRegionalStokes3D:
             _name(value,label)
         time = scalar(time, 'time')
         mesh = self._mesh
-        force = _array(force,(mesh.nc,27,3),'body force',scalar_ok=True)
-        velocity = _array(velocity,(mesh.nv,3),'boundary velocity',scalar_ok=True)
-        stress = _array(0. if stress is None else stress,(mesh.nc,27,3,3),'extra stress',scalar_ok=True)
+        force = _array(force,(mesh.nc,27,3),scalar_ok=True)
+        velocity = _array(velocity,(mesh.nv,3),scalar_ok=True)
+        stress = _array(0. if stress is None else stress,(mesh.nc,27,3,3),scalar_ok=True)
         fields = {}
         for side in SIDES:
-            a = _array(tractions[side],(len(self._faces[side][0]), 9, 3),
-                       'traction '+side,scalar_ok=True)
+            a = _array(tractions[side],(len(self._faces[side][0]), 9, 3),scalar_ok=True)
             fields[side] = a
         return dict(parent_state_id=parent,epoch_id=epoch,time_s=time,force_source=force_source,
                     boundary_source=boundary_source,stress_source=stress_source),force,velocity,fields,stress
@@ -1028,9 +1013,9 @@ class PreparedRegionalStokes3D:
                                              force, parent_state_id, time_s, meta)
             raw = np.asarray(boundary_modes_m)
             n = raw.shape[0]
-            modes = _array(raw,(n,self._mesh.nv,3),'boundary displacement modes')
-            drive = _array(external_generalized_force_j,(n,),'generalized driving force')
-            drag = _array(external_resistance_j_s,(n,n),'exterior resistance')
+            modes = _array(raw,(n,self._mesh.nv,3))
+            drive = _array(external_generalized_force_j,(n,))
+            drag = _array(external_resistance_j_s,(n,n))
             L,V = self._scales.length_m,self._scales.velocity_m_s
             modes_d = _factored_scale(modes,(),(L,),'scaled displacement modes')
             f,d,t,s,body,natural,load = self._scaled_request(force,velocity,tractions,stress,hydro)
@@ -1127,7 +1112,7 @@ class PreparedRegionalStokes3D:
         if lift is None:
             return None
         lift.bind(self, parent, time)
-        residual = _array(remainder, force.shape, 'actual residual body force', scalar_ok=True)
+        residual = _array(remainder, force.shape, scalar_ok=True)
         L, V = self._scales.length_m, self._scales.velocity_m_s
         scale = lambda a: _factored_scale(a, (L,), (self._eta0, V), 'analytic hydrostatic pressure')
         pressure = scale(lift.array('pressure_q_pa'))

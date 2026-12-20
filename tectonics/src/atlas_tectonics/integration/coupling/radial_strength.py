@@ -183,8 +183,8 @@ def evaluate_radial_strength(source, strain_rate_s_1, physical_mean_pressure_pa,
     """
     n = len(source._materials); shape = (n, 27)
     with select_budget(budget).reserve(65536+16384*n, category='radial-strength-evaluate'):
-        strain = _array(strain_rate_s_1, shape+(3, 3), 'full strain-rate tensor')
-        pressure = _array(physical_mean_pressure_pa, shape, 'actual physical mean pressure', scalar_ok=True)
+        strain = _array(strain_rate_s_1, shape+(3, 3))
+        pressure = _array(physical_mean_pressure_pa, shape, scalar_ok=True)
         trace = np.trace(strain, axis1=-2, axis2=-1)
         dev = strain-trace[..., None, None]*np.eye(3)/3
         rate = np.sqrt(.5*np.sum(dev*dev, axis=(-2, -1)))

@@ -194,7 +194,7 @@ class FiniteRegionFlexureTests(unittest.TestCase):
         plan = operator(budget=budget)
         self.assertGreater(plan.setup_bytes, 0)
         self.assertEqual(budget.reserved_bytes, 0)
-        self.assertGreater(plan.work_bytes((10,)), 0)
+        self.assertGreater(plan.work_bytes(), 0)
         source = np.zeros(10); source[3] = 3.
         result = plan.solve(source, budget=budget)
         before = result.copy(); source[:] = 0.

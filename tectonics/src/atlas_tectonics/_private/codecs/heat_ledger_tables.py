@@ -170,25 +170,6 @@ def own_field(raw, *, scope):
         return result
 
 
-FINITE_BLOCK = 1 << 16
-
-
-def _require_finite(value, *, scope, check):
-    """The r12 RegionalMechanicalSnapshot gate (L21), checked in fixed blocks.
-
-    Legacy frozen() refuses a non-finite field with this exact error and
-    message, in sorted field order after the metadata encoding. The boolean
-    block is the only allocation and is paid for the check.
-    """
-    flat = value.reshape(-1)
-    with scope.reserve(ChargeSpec('heat-field-finite-check', 8192+FINITE_BLOCK)):
-        for at in range(0, flat.size, FINITE_BLOCK):
-            check()
-            if not np.isfinite(flat[at:at+FINITE_BLOCK]).all():
-                from atlas_tectonics._validation import TectonicsError
-                raise TectonicsError('numerical result is outside finite binary64 range')
-
-
 def field_descriptors(fields):
     return {name: dict(shape=list(shape), sha256=sha256(raw).hexdigest())
             for name, shape, raw in fields}
@@ -213,8 +194,6 @@ class CompactHeatSnapshot:
 
     def __init__(self, record, fields, *, check=lambda: None, expected_result_id=None,
                  mesh=None, mesh_binding=None, expected_metadata_identity=None):
-        if mesh_binding is not None:
-            pass
         logical = record if mesh_binding is None else _shared_ledger(record, mesh, caller_ids=mesh_binding['caller_ids'])
         from atlas_tectonics._private.codecs.compact_contracts import proving
         # Decision 542: an ordinary open adopts the two identities the caller expects from the record.
@@ -256,7 +235,6 @@ class CompactHeatSnapshot:
         owned_fields = []
         for name, value in sorted(fields.items()):
             check()
-            _require_finite(value, scope=scope, check=check)
             # A zero-size field has no bytes to view (memoryview.cast refuses
             # zeros in the shape); r12 accepts it with sha256(b'') (Decision 5).
             raw = memoryview(value).cast('B') if value.size else b''

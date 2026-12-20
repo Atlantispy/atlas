@@ -298,11 +298,6 @@ class PreparedRegionalCollar3D:
             tuple((n-a)*h for n, a, h in zip(self.cells, self._lower, spacing, strict=True)),
             origin_m=origin, basis=basis, budget=self._budget)
 
-    def _exterior_bound(self, state, operator):
-        if state.exterior_heat is None:
-            return
-        _array(state.exterior_heat.array('enthalpy_j'), (len(operator._cells),), 'exterior heat', positive=True)
-
     def rigid_velocity(self, motion):
         with self._budget.reserve(1024*math.prod(self.cells)+65536, category='regional-collar-rigid-field'):
             local = np.stack(np.meshgrid(*(np.arange(2*n+1)*h/2-a*h
@@ -352,7 +347,7 @@ class PreparedRegionalCollar3D:
         arrays = {}
         for name in state.fields.array_names:
             shape = (len(self._native._composition), *self.cells) if name == 'component_mass_kg' else self.cells
-            arrays[name] = _array(state.fields.array(name), shape, name)
+            arrays[name] = _array(state.fields.array(name), shape)
         with _component_workspace(self.cells, len(self._native._composition), self._budget) as (scratch, _scratch_owner):
             mass = _component_sum(arrays['component_mass_kg'], out=np.empty(self.cells), scratch=scratch)
             if 'material_quadrature_m3' in arrays:
@@ -396,12 +391,12 @@ class PreparedRegionalCollar3D:
                     np.divide(quadrature, self._native._material.density_kg_m3, out=quadrature)
                     quadrature[self._inner] = native_state.array('material_quadrature_m3')
                 else:
-                    quadrature = _array(material_quadrature_m3, self.cells, 'material quadrature')
+                    quadrature = _array(material_quadrature_m3, self.cells)
                 fields['material_quadrature_m3'] = quadrature
             exterior = None
             if exterior_heat is not None:
                 _name(exterior_state_id, 'actual finite exterior thermal state')
-                energy = _array(exterior_enthalpy_j, (len(exterior_heat._cells),), 'exterior heat', positive=True)
+                energy = _array(exterior_enthalpy_j, (len(exterior_heat._cells),))
                 exterior = RegionalMechanicalSnapshot(dict(schema='atlas.regional-collar-exterior-heat.v1',
                     plan_id=exterior_heat.plan_id, source_state_id=exterior_state_id, parent_id=None,
                     time_s=native_state.descriptor()['time_s']), dict(enthalpy_j=energy))
@@ -409,10 +404,9 @@ class PreparedRegionalCollar3D:
                 plan_id=self.plan_id, source_id=source_id, parent_id=None,
                 time_s=native_state.descriptor()['time_s']), fields), native_state, exterior)
             self._fields(result)
-            self._exterior_bound(result, exterior_heat)
             return result
 
-    def restore(self, record, arrays, *, exterior_heat=None):
+    def restore(self, record, arrays):
         with self._budget.reserve(self._work_bytes, category='regional-collar-restore'):
             native_arrays = {k: v for k, v in arrays.items() if not k.startswith('exterior_heat:')}
             exterior_arrays = {k.removeprefix('exterior_heat:'): v for k, v in arrays.items() if k.startswith('exterior_heat:')}
@@ -421,7 +415,6 @@ class PreparedRegionalCollar3D:
             exterior = None if not exterior_arrays else RegionalMechanicalSnapshot(record['exterior_heat'], exterior_arrays)
             state = RegionalCollarState(fields, native, exterior)
             self._fields(state)
-            self._exterior_bound(state, exterior_heat)
             return state
 
     def _flow(self, stage, motion, cancel, wall_measures=None, outer=None):
@@ -614,7 +607,6 @@ class PreparedRegionalCollar3D:
     def _heat_from_transport(self, stage, heat_boundaries, exterior_heat, cancel):
         self._check_transport_stage(stage)
         state, transport, dt = stage.parent, stage.transport, stage.duration_s
-        self._exterior_bound(state, exterior_heat)
         exterior = None
         if exterior_heat is None:
             heat = self._heat.advance(transport.array('enthalpy_j'), dt, heat_boundaries,
@@ -745,7 +737,6 @@ class PreparedRegionalCollar3D:
         dt = scalar(duration_s, 'duration', positive=True)
         with self._operation(cancel), self._budget.reserve(self._work_bytes, category='regional-collar-advance'):
             self._fields(state)
-            self._exterior_bound(state, exterior_heat)
             stage = self._transport_stage(state, dt, rigid_motion, boundary_stocks, wall_measures, cancel, driving)
             heated = self._heat_from_transport(stage, heat_boundaries, exterior_heat, cancel)
             return self._endpoint_from_transport(stage, heated, cancel)
