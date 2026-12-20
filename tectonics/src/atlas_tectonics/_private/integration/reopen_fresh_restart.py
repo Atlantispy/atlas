@@ -886,14 +886,9 @@ def _workload(profile, *, mode, producer_receipt_sha256, review=False, start_gat
         del producer
         record['status'] = 'VERIFYING_FINALISATION'
     except BaseException as error:  # noqa: BLE001 - every failure, guard aborts included, is recorded
-        record['status'] = 'FAILED'
-        record['errors'].append(_reader_error(error))
-        reason = OR.failure_reason(error)
-        if reason is not None and overlap_spec is not None:
-            record['overlap_failure_reason'] = reason
-        if guard is not None and guard.budget is not None:
-            record['logical_budget_at_failure'] = guard.budget.statistics()
-        save()
+        RUN._record_workload_failure(
+            record, error, guard, save, format_error=_reader_error,
+            failure_reason=OR.failure_reason if overlap_spec is not None else None)
     finally:
         # Every post-work failure is retained; none may skip an acquired guard's close.
         try:
@@ -912,17 +907,7 @@ def _workload(profile, *, mode, producer_receipt_sha256, review=False, start_gat
                     record['errors'].append(_reader_error(close_error))
                 finally:
                     del scope
-            budget = budget if budget is not None else getattr(guard, 'budget', None)
-            if budget is not None:
-                RUN._settle_meter(budget, record.setdefault('errors', []))
-                record['final_reserved_bytes'] = budget.reserved_bytes
-                statistics = budget.statistics()
-                record['logical_budget_final'] = {'peak_reserved_bytes': statistics['peak_reserved_bytes'],
-                                                  'category_peaks': statistics['category_peaks']}
-                if budget.reserved_bytes:
-                    record['errors'].append({'type': 'RetainedReservations', 'message': str(budget.reserved_bytes)})
-            times = os.times()
-            record['parent_cpu_seconds'] = {'user': times.user, 'system': times.system}
+            RUN._settle_workload_resources(record, budget, guard, collect=False)
             if guard is not None:
                 guard.check(force=True)
         except BaseException as error:  # noqa: BLE001 - retain accounting and verification failures

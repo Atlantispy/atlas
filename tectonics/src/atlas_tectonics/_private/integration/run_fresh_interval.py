@@ -36,7 +36,6 @@ without that record a sealed file can only be quarantined. Every refusal is
 recorded with its first-raised exception.
 """
 import argparse
-import gc
 import json
 import os
 import subprocess
@@ -1565,30 +1564,10 @@ def _workload(profile, *, mode, stop_before_advance=False, seed=None, start_gate
                                         earlier_saves=earlier_saves)
         record['status'] = 'VERIFYING_FINALISATION'
     except BaseException as error:  # noqa: BLE001 - every failure, guard aborts included, is recorded in run.json
-        record['status'] = 'FAILED'
-        record['errors'].append(_error(error))
-        if guard is not None and guard.budget is not None:
-            record['logical_budget_at_failure'] = guard.budget.statistics()
-        save()
+        RUN._record_workload_failure(record, error, guard, save, format_error=_error)
     finally:
-        gc.collect()
-        budget = budget if budget is not None else getattr(guard, 'budget', None)
-        if budget is not None:
-            RUN._settle_meter(budget, record.setdefault('errors', []))
-            record['final_reserved_bytes'] = budget.reserved_bytes
-            statistics = budget.statistics()
-            record['logical_budget_final'] = {'peak_reserved_bytes': statistics['peak_reserved_bytes'],
-                                              'category_peaks': statistics['category_peaks']}
-            if budget.reserved_bytes:
-                record['errors'].append({'type': 'RetainedReservations', 'message': str(budget.reserved_bytes)})
-        times = os.times()
-        record['parent_cpu_seconds'] = {'user': times.user, 'system': times.system}
-        try:
-            if guard is not None:
-                guard.check(force=True)
-                guard.close()
-        except BaseException as error:  # noqa: BLE001 - a finalisation failure is recorded, never lost
-            record['errors'].append(_error(error))
+        RUN._settle_workload_resources(record, budget, guard)
+        RUN._close_workload_guard(record, guard, format_error=_error)
         query_stages.finish()
         if recorded:
             record['recorded'] = recorded

@@ -1076,6 +1076,47 @@ def _settle_meter(budget, errors=None):
                 errors.append({'type': type(error).__name__, 'message': 'process meter settle: '+str(error)})
 
 
+def _workload_error(error):
+    return {'type': type(error).__name__, 'message': str(error)}
+
+
+def _record_workload_failure(record, error, guard, save, *, format_error=_workload_error, failure_reason=None):
+    record['status'] = 'FAILED'
+    record['errors'].append(format_error(error))
+    if failure_reason is not None:
+        reason = failure_reason(error)
+        if reason is not None:
+            record['overlap_failure_reason'] = reason
+    if guard is not None and guard.budget is not None:
+        record['logical_budget_at_failure'] = guard.budget.statistics()
+    save()
+
+
+def _settle_workload_resources(record, budget, guard, *, collect=True):
+    if collect:
+        gc.collect()
+    budget = budget if budget is not None else getattr(guard, 'budget', None)
+    if budget is not None:
+        _settle_meter(budget, record.setdefault('errors', []))
+        record['final_reserved_bytes'] = budget.reserved_bytes
+        statistics = budget.statistics()
+        record['logical_budget_final'] = {'peak_reserved_bytes': statistics['peak_reserved_bytes'],
+                                          'category_peaks': statistics['category_peaks']}
+        if budget.reserved_bytes:
+            record['errors'].append({'type': 'RetainedReservations', 'message': str(budget.reserved_bytes)})
+    times = os.times()
+    record['parent_cpu_seconds'] = {'user': times.user, 'system': times.system}
+
+
+def _close_workload_guard(record, guard, *, format_error=_workload_error):
+    try:
+        if guard is not None:
+            guard.check(force=True)
+            guard.close()
+    except BaseException as error:
+        record['errors'].append(format_error(error))
+
+
 def _workload(profile, *, stop_before_advance=False, start_gate=None, run_profile=frozenset(),
               diagnostic_captures=False):
     child = SG.child_admit(start_gate, MONITOR.free_memory())
@@ -1107,30 +1148,10 @@ def _workload(profile, *, stop_before_advance=False, start_gate=None, run_profil
                                           query_stages=query_stages, diagnostic_captures=diagnostic_captures)
         record['status'] = 'VERIFYING_FINALISATION'
     except BaseException as error:
-        record['status'] = 'FAILED'
-        record['errors'].append(dict(type=type(error).__name__, message=str(error)))
-        if guard is not None and guard.budget is not None:
-            record['logical_budget_at_failure'] = guard.budget.statistics()
-        save()
+        _record_workload_failure(record, error, guard, save)
     finally:
-        gc.collect()
-        budget = budget if budget is not None else getattr(guard, 'budget', None)
-        if budget is not None:
-            _settle_meter(budget, record.setdefault('errors', []))
-            record['final_reserved_bytes'] = budget.reserved_bytes
-            statistics = budget.statistics()
-            record['logical_budget_final'] = dict(peak_reserved_bytes=statistics['peak_reserved_bytes'],
-                category_peaks=statistics['category_peaks'])
-            if budget.reserved_bytes:
-                record['errors'].append(dict(type='RetainedReservations', message=str(budget.reserved_bytes)))
-        times = os.times()
-        record['parent_cpu_seconds'] = dict(user=times.user, system=times.system)
-        try:
-            if guard is not None:
-                guard.check(force=True)
-                guard.close()
-        except BaseException as error:
-            record['errors'].append(dict(type=type(error).__name__, message=str(error)))
+        _settle_workload_resources(record, budget, guard)
+        _close_workload_guard(record, guard)
         query_stages.finish()
         record['status'] = final_status(record['errors'], stop_before_advance=stop_before_advance)
         save()

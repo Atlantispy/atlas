@@ -25,7 +25,6 @@ from contextlib import contextmanager, nullcontext
 from fractions import Fraction
 from hashlib import sha256
 import argparse
-import gc
 import inspect
 import json
 import math
@@ -820,24 +819,9 @@ def _workload(profile, *, producer_receipt_sha256, output_directory, mode, store
         del producer
         record['status'] = 'VERIFYING_FINALISATION'
     except BaseException as error:
-        record['status'] = 'FAILED'
-        record['errors'].append(dict(type=type(error).__name__, message=str(error)))
-        if guard is not None and guard.budget is not None:
-            record['logical_budget_at_failure'] = guard.budget.statistics()
-        save()
+        RUN._record_workload_failure(record, error, guard, save)
     finally:
-        gc.collect()
-        budget = budget if budget is not None else getattr(guard, 'budget', None)
-        if budget is not None:
-            RUN._settle_meter(budget, record.setdefault('errors', []))
-            record['final_reserved_bytes'] = budget.reserved_bytes
-            statistics = budget.statistics()
-            record['logical_budget_final'] = dict(peak_reserved_bytes=statistics['peak_reserved_bytes'],
-                category_peaks=statistics['category_peaks'])
-            if budget.reserved_bytes:
-                record['errors'].append(dict(type='RetainedReservations', message=str(budget.reserved_bytes)))
-        times = os.times()
-        record['parent_cpu_seconds'] = dict(user=times.user, system=times.system)
+        RUN._settle_workload_resources(record, budget, guard)
         try:
             import psutil
             children = psutil.Process().children(recursive=True)
@@ -847,7 +831,7 @@ def _workload(profile, *, producer_receipt_sha256, output_directory, mode, store
                 guard.check(force=True)
                 guard.close()
         except BaseException as error:
-            record['errors'].append(dict(type=type(error).__name__, message=str(error)))
+            record['errors'].append(RUN._workload_error(error))
         record['status'] = 'FAILED' if record['errors'] else WORKLOAD_STATUS[mode]
         save()
     return 0 if not record['errors'] else 1

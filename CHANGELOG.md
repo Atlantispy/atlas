@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev476 - 2026-12-20
+
+- Share failure recording and meter, budget and CPU accounting across the four prepared and fresh runners and readers in `run_prepared_restart.py` (CD-27). Only producers share `_close_workload_guard`. The fresh reader retains its scope release order and unconditional guard close attempt. The prepared reader checks for live children before checking and closing its guard.
+- Index the helpers in `docs/SHARED_ENGINEERING.md` and update shifted references there and in `docs/SYSTEMS_REFERENCE.md`.
+- Package sources in `tectonics/src` change in the four `_private/integration` entrypoints. `shared` remains unchanged at `0.1.47`. The version bump to `0.1.0.dev476` changes W12 execution identity under the `0.1.0.dev428` continuation rules. Development, tools and test inventories have separate bindings. Full-interval and scientific acceptance remain on hold.
+
 ## 0.1.0.dev475 - 2026-12-20
 
 - Share regional 3D Stokes verification builders (`pattern`, `quadrature`, `prepare`, `request`, `zeros`, `solve`), `_RegionalExecutionAssertions`, and `_process_memory` in `tectonics/tests/fixtures/regional_execution3d_fixtures.py` and index them in `docs/SHARED_ENGINEERING.md`. `test_optimisation_multigrid.py`, `test_regional_solver_selection3d.py`, `test_stokes3d_accuracy.py`, and `_DIRECT_PEAK` in `test_regional_execution3d.py` now import from the fixture directly, leaving all three caller modules with zero cross-test imports while retaining `cross_shear`, `RegionalExecution3DTests` subclassing in `test_regional_multigrid3d.py`, and `getTestCaseNames` checks in `test_verification_profiles.py`.
