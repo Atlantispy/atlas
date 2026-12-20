@@ -302,8 +302,8 @@ class CellMeanObligation(unittest.TestCase):
     evaluated: the obligation is the P1 representation inside the balance identity."""
 
     def test_an_endpoint_balance_with_gpe_records_its_cell_mean_points(self):
-        import tests.integration.test_i05_properties as Q
-        after, sphere = Q.PropertyPorts('test_a_mixed_face_of_identical_pieces_is_the_single_piece_column').mixed()
+        import tests.fixtures.i05_fixtures as X
+        after, sphere = X.mixed()
         interval = (sphere.network.step-1, sphere.network.step, F.START, sphere.network.time_s)
         support = P.trace_support(sphere.network)
         datum = F4.datum()

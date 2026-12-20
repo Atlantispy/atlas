@@ -212,3 +212,16 @@ def remesh(state, remove, add, step=0, **changes):
                   mesh=T.Mesh(tuple(faces.values())))
     values.update(changes)
     return T.Motion(**values)
+
+
+def mixed(two=None):
+    """The merged face s00-merged (beside the B|C boundary on meridian 0) holding pieces of cohorts one-C and
+    two-C. ``two`` is two-C's record (by default one-C's content under its own name)."""
+    network = F.three_plates()
+    cohort_of = {'s00-b01': 'one-C', 's00-b02': 'two-C'}
+    state = crust(network, cohort_of=lambda f: cohort_of.get(f, 'inherited-'+network.face_plate(f)))
+    records = tuple(two if two is not None and c.cohort_id == 'two-C' else record(c.cohort_id)
+                    for c in state.material.cohorts)
+    moving_state = moving(state, records)
+    step = stepped(state, remesh(state, ('s00-b01', 's00-b02'), (merged_face(),)))
+    return M.advance_moving(moving_state, state, step, M.MovingAdvance(0, 1)).state, step.state

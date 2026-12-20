@@ -228,18 +228,6 @@ class PropertyPorts(unittest.TestCase):
             self.p2(moving)
         self.assertEqual((caught.exception.code, caught.exception.detail), (P.MISSING_VALUE, 'pore_pressure_pa'))
 
-    def mixed(self, two=None):
-        """The merged face s00-merged (beside the B|C boundary on meridian 0) holding pieces of cohorts one-C and
-        two-C; ``two`` is two-C's record (by default one-C's content under its own name)."""
-        network = F.three_plates()
-        cohort_of = {'s00-b01': 'one-C', 's00-b02': 'two-C'}
-        state = X.crust(network, cohort_of=lambda f: cohort_of.get(f, 'inherited-'+network.face_plate(f)))
-        records = tuple(two if two is not None and c.cohort_id == 'two-C' else X.record(c.cohort_id)
-                        for c in state.material.cohorts)
-        moving = M.declare_moving(state, records, enthalpy_reference_k=X.T_REF)
-        step = X.stepped(state, X.remesh(state, ('s00-b01', 's00-b02'), (X.merged_face(),)))
-        return M.advance_moving(moving, state, step, M.MovingAdvance(0, 1)).state, step.state
-
     def mixed_points(self, sphere):
         """Every trace point whose face is s00-merged (it borders the trace on two edges)."""
         owner = R._faces_of_edges(sphere.network)
@@ -255,7 +243,7 @@ class PropertyPorts(unittest.TestCase):
     def test_a_mixed_face_of_identical_pieces_is_the_single_piece_column(self):
         """fv-cell-mean control 1 (amendment of 4 October 2026): pieces of bitwise-equal layer structure and equal
         temperatures give exactly the single piece's column, flagged with its cohort set in the port's identity."""
-        after, sphere = self.mixed()
+        after, sphere = X.mixed()
         columns = self.p1(after, sphere, allow_cell_mean=True)
         point = self.mixed_point(columns, sphere)
         self.assertEqual(columns.representation[point], ('fv-cell-mean', ('one-C', 'two-C')))
@@ -279,7 +267,7 @@ class PropertyPorts(unittest.TestCase):
     def test_a_two_piece_face_gives_the_exact_enthalpy_mean(self):
         """fv-cell-mean control 2: per sublayer, T is the caloric inverse of sum(H)/sum(rho t A), formed exactly and
         rounded once; histories and kappa stay per piece."""
-        after, sphere = self.mixed(X.record('two-C', top=600., bottom=900.))
+        after, sphere = X.mixed(X.record('two-C', top=600., bottom=900.))
         columns = self.p1(after, sphere, allow_cell_mean=True)
         point = self.mixed_point(columns, sphere)
         pieces = [(i, p) for i, p in enumerate(sphere.material.pieces()) if p.face_id == 's00-merged']
@@ -305,7 +293,7 @@ class PropertyPorts(unittest.TestCase):
         """fv-cell-mean control 3: a different layer structure (here two-C's sublayers split 1000/2500/1750/1750 m)
         still refuses unresolved column; nothing is averaged across structures."""
         split = tuple(replace(s, thickness_m=h) for s, h in zip(X.sublayers(), (1000., 2500., 1750., 1750.), strict=True))
-        after, sphere = self.mixed(replace(X.record('two-C'), sublayers=split))
+        after, sphere = X.mixed(replace(X.record('two-C'), sublayers=split))
         with self.assertRaises(P.PortRefused) as caught:
             self.p1(after, sphere, allow_cell_mean=True)
         self.assertEqual((caught.exception.code, caught.exception.detail), (P.UNRESOLVED_COLUMN, 's00-merged'))
@@ -313,7 +301,7 @@ class PropertyPorts(unittest.TestCase):
     def test_the_layer_structure_includes_the_thickness_tuple(self):
         """P1-NOTE-1 (round 2): pieces whose sublayer depths are bitwise equal but whose thicknesses differ by one ulp
         in a sublayer do not share a column, so the emitted thicknesses are every piece's, not only the first's."""
-        after, sphere = self.mixed()
+        after, sphere = X.mixed()
         held = [i for i, p in enumerate(sphere.material.pieces()) if p.face_id == 's00-merged']
         columns = [R._piece_column(after, sphere, i) for i in held]
         self.assertEqual(len(columns), 2)

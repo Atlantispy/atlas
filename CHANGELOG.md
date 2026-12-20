@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev457 - 2026-12-20
+
+- Move mixed into i05_fixtures.py and index both callers in docs/SHARED_ENGINEERING.md. I04 feedback now uses the fixture directly without constructing a PropertyPorts test case. This removes its only cross-test import and the last incoming import of test_i05_properties. No tools/check source list names that module.
+- IT-07 remains open with 73 package-qualified imports (28 callers, 14 targets) and 82 imports in the broader inventory (33 callers, 20 targets).
+- Package sources in tectonics/src and shared are unchanged. The version bump to 0.1.0.dev457 changes W12 execution identity under the 0.1.0.dev428 continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev456 - 2026-12-20
 
 - Share variable-rigidity profiles and accuracy settings through w04_regional_fixtures.py across W04 variable workflow, evolving flexure, history codec, history and validation gap tests. This removes all four imports of test_w04_variable_workflow. Evolving flexure still imports test_w03_workflow and test_w04_workflow. Update the shared engineering index.
