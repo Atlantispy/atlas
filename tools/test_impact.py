@@ -67,7 +67,6 @@ CODE_MODULES = {'marshal', 'dis'}                              # any use observe
 INTROSPECTION_MODULES = {'inspect', 'sys', 'traceback', 'gc'}    # only their CODE_FUNCTIONS observe
 EVERYTHING_NAMES = {'.gitattributes', '.gitmodules'}
 SUITE_DIR = 'tectonics/tests'
-SUITE_PATTERNS = ('test_*.py', 'check_native_transport.py')
 
 _runner_spec = importlib.util.spec_from_file_location('impact_runner', Path(__file__).with_name('run_tests_parallel.py'))
 _runner = importlib.util.module_from_spec(_runner_spec)
@@ -319,6 +318,7 @@ def _relative(root, path):
 
 def record(args):
     root = Path(args.root).resolve()
+    patterns = _runner.full_patterns(root)
     if args.from_run:
         # Rebuild the map from an earlier traced run of this same clean commit (after a change to these rules).
         run_dir = Path(args.from_run).resolve()
@@ -337,7 +337,7 @@ def record(args):
         runner = Path(__file__).with_name('run_tests_parallel.py')
         command = [args.python, '-B', str(runner), '--root', str(root), '--python', args.python, '--fresh',
                    '--trace-dir', str(trace_dir), '--run-dir', str(run_dir/'run'), '--workers', str(args.workers)]
-        for pattern in SUITE_PATTERNS:
+        for pattern in patterns:
             command += ['--pattern', pattern]
         if args.durations:
             command += ['--durations', args.durations]
@@ -361,7 +361,7 @@ def record(args):
             or (args.from_run and start['fingerprint'] != fingerprint(args.python, root))):
         raise ValueError('traced run runtime, environment or execution paths changed: re-record')
     if (not summary.get('fresh_process_per_unit') or summary.get('quick') or summary.get('only')
-            or summary.get('patterns') != list(SUITE_PATTERNS)):
+            or summary.get('patterns') != list(patterns)):
         raise ValueError('traced run is not the complete fresh-process impact selection: re-record')
     case = {os.path.normcase(p): p for p in blobs}           # traces from a case-insensitive filesystem
 
@@ -418,7 +418,7 @@ def record(args):
             row['tests'].append(test_id)
             row['complete'] = False
     numba = sorted(set(_numba_files(root, blobs)) | (compiled & set(blobs)))
-    out = dict(schema=SCHEMA, commit=source['commit'], scope=dict(tests_dir=SUITE_DIR, patterns=list(SUITE_PATTERNS)),
+    out = dict(schema=SCHEMA, commit=source['commit'], scope=dict(tests_dir=SUITE_DIR, patterns=list(patterns)),
                fingerprint=start['fingerprint'], files=blobs, provenance=provenance,
                numba_files=numba, code_observers=observers,
                units=units, recorded_with=dict(runner_exit=runner_exit, run=str(run_dir),
@@ -450,11 +450,13 @@ def changed_files(root, base, head):
 
 
 def _in_suite(the_map, path):
-    scope = the_map.get('scope', dict(tests_dir=SUITE_DIR, patterns=list(SUITE_PATTERNS)))
-    folder = PurePosixPath(path).parent.as_posix()
-    name = PurePosixPath(path).name
-    return ((folder == scope['tests_dir'] or folder.startswith(scope['tests_dir']+'/'))   # discovery descends
-            and any(fnmatch.fnmatchcase(name, p) for p in scope['patterns']))
+    scope = the_map.get('scope')
+    tests_dir = SUITE_DIR if scope is None else scope['tests_dir']
+    patterns = _runner.DEFAULT_FULL_PATTERNS if scope is None else scope['patterns']
+    file = PurePosixPath(path)
+    folder = file.parent.as_posix()
+    return ((folder == tests_dir or folder.startswith(tests_dir+'/'))   # discovery descends
+            and any(fnmatch.fnmatchcase(file.name, p) for p in patterns))
 
 
 def _suite_modules(the_map):

@@ -86,11 +86,11 @@ class QuickPartitionTests(unittest.TestCase):
 
     def test_quick_full_selection_keeps_native_checks_and_omits_only_registered_tests(self):
         def discover(_root, pattern, *, top_level_dir):
-            return selected(*DISCOVERED) if pattern == 'test_*.py' else selected('check_native_transport.Native.test_n')
+            return selected(*DISCOVERED, 'test_native_transport.Native.test_n') if pattern == 'test_*.py' else selected()
         with patch.object(profile, 'SLOW_TESTS', SYNTHETIC), \
                 patch.object(unittest.defaultTestLoader, 'discover', side_effect=discover):
             suite, selection = profile.verification_suite('', quick=True)
-        self.assertIn('check_native_transport.Native.test_n', ids(suite))
+        self.assertIn('test_native_transport.Native.test_n', ids(suite))
         self.assertEqual(len(ids(suite)), len(DISCOVERED) - 3 + 1)
 
     def test_full_patterns_are_exactly_what_the_full_run_discovers(self):
@@ -103,7 +103,7 @@ class QuickPartitionTests(unittest.TestCase):
 
     def test_the_full_run_is_unchanged_by_the_registry(self):
         def discover(_root, pattern, *, top_level_dir):
-            return selected(*DISCOVERED) if pattern == 'test_*.py' else selected('check_native_transport.Native.test_n')
+            return selected(*DISCOVERED, 'test_native_transport.Native.test_n') if pattern == 'test_*.py' else selected()
         with patch.object(profile, 'SLOW_TESTS', SYNTHETIC), \
                 patch.object(unittest.defaultTestLoader, 'discover', side_effect=discover):
             suite, selection = profile.verification_suite('')

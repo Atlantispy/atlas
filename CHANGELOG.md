@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev480 - 2026-12-20
+
+- Rename `tectonics/tests/integration/check_native_transport.py` to `tectonics/tests/integration/test_native_transport.py` (`R100`, unchanged contents), simplify `tectonics/verify.py` `FULL_PATTERNS` to `('test_*.py',)` (dropping the redundant second `discover()` pass), update `tools/test_impact.py` to reuse `_runner.full_patterns(root)` per tree and `_runner.DEFAULT_FULL_PATTERNS` for legacy maps without `scope`, make `tools/run_tests_parallel.py`'s `--pattern` help tree-relative, and update `test_verification_profiles.py`, `test_verification_quick.py`, and `docs/DEVELOPMENT_TOOLS.md` (`IT-09`). `tools/run_tests_parallel.py` retains `DEFAULT_FULL_PATTERNS` (`test_*.py`, `check_native_transport.py`) and its fallback tests in `tests/test_development_tools.py` for older trees. `docs/DEVELOPMENT_TOOLS.md:394` retains its historical run record. For this module use `--only tests.integration.test_native_transport`. Discovery order changes. No speedup or execution parity is claimed.
+- `tools/test_impact.py` and `tools/run_tests_parallel.py` change, so the development/tools binding changes. `tectonics/tests` renames one module.
+- `IT-07` counts remain `4` package-qualified (`3` callers, `3` targets) and `4` broader (`3` callers, `3` targets), with `test_native_transport.py` replacing `check_native_transport.py`.
+- Package sources in `tectonics/src` and `shared` are unchanged. The version bump to `0.1.0.dev480` changes W12 execution identity under the `0.1.0.dev428` continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev479 - 2026-12-20
 
 - Consolidate tooling source-digest checks (`check_source_digest`) and bounded canonical JSON encoding (`bounded_json_bytes`, `_plain`) in `tectonics/tools/run/new_world_contract.py` across the active `new_world_*` tools and `assess_boundary_kinematics.py`, removing unused `import json` in `new_world_native.py` and `import math` in `new_world_project.py` (`TT-16`). Unvalidated callers (`new_world_evolution`, `new_world_native`, `new_world_motion`) keep whole-record encoding before limit checks; read `OSError` propagates unchanged unless `missing_message` is supplied (`new_world_thermal`); `new_world_job` adds `new_world_contract` to its pinned `_LOADED`/`_HELPERS` set; and `new_world_boundary.py` remains untouched (`TT-14`).

@@ -212,8 +212,8 @@ python -B tools/run_tests_parallel.py --compare RUN_A/summary.json RUN_B/summary
 ```
 
 - **Default selection.** Without `--pattern`, a run uses the tree's full `verify.py` discovery. That is its
-  `FULL_PATTERNS`, `test_*.py` and `check_native_transport.py`; the same two are used for a tree whose `verify.py`
-  does not name them. A default run is therefore never narrower than the full gate's discovery. `--only ID`
+  `FULL_PATTERNS`, currently `test_*.py`. For trees without this setting the runner falls back to
+  `test_*.py` and `check_native_transport.py`. A default run is therefore never narrower than the full gate's discovery. `--only ID`
   (repeatable) restricts the run to these test, class or module IDs (`test_impact.py select --only-args` prints
   them); `--tests-dir DIR` (default `ROOT/tectonics/tests`) and `--src DIR` (default `ROOT/tectonics/src`, prepended to
   `PYTHONPATH`) name the trees.
@@ -267,7 +267,7 @@ python -B tools/test_impact.py select --map .atlas-dev/impact.json --root . --py
 python -B tools/test_impact.py select --map .atlas-dev/impact.json --root . --python <tested python> --files PATH...
 ```
 
-**Scope.** The map covers the tectonics suite (`tectonics/tests`, `test_*.py` and `check_native_transport.py`). A
+**Scope.** The map covers the tectonics suite (`tectonics/tests`, `test_*.py`). A
 changed test file elsewhere is reported as `outside_scope`, and a changed file that no recorded unit touched as
 `untouched`: some other suite (for example the repository-root `tests/`) must cover those. `atlas.py check candidate --tier
 impact` runs the root suite in that case.

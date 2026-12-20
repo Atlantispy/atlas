@@ -63,7 +63,7 @@ SLOW_TESTS = MappingProxyType({
     'tests.integration.test_w12_assembly.W12AssemblyTests.test_direct_clean_incremental_recovery_graph_and_full_fields': 86.2,
     'tests.integration.test_w12_ports.WorkflowPortTests.test_every_packed_matrix_lists_its_columns_as_name_and_units_rows': 34.2,
 })
-FULL_PATTERNS = ('test_*.py', 'check_native_transport.py')
+FULL_PATTERNS = ('test_*.py',)
 
 # Stage 8 is a focused composition of existing gates, not all tectonics physics.
 # Keep exact selections reviewable; no implicit all-tests fallback on bad names.
@@ -361,9 +361,6 @@ def verification_suite(option, quick=False):
     core_only = option == '--core'
     suite = unittest.defaultTestLoader.discover(
         str(ROOT / 'tests'), pattern='test_foundations.py' if core_only else 'test_*.py', top_level_dir=str(ROOT))
-    if not core_only:
-        suite.addTests(unittest.defaultTestLoader.discover(
-            str(ROOT / 'tests'), pattern='check_native_transport.py', top_level_dir=str(ROOT)))
     return suite, None
 
 

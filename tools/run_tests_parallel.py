@@ -853,7 +853,7 @@ def main(argv=None):
     parser.add_argument('--python', default=sys.executable, help='the tested interpreter for the workers')
     parser.add_argument('--pattern', action='append',
                         help="discovery pattern(s), e.g. 'test_i0[12]_*.py' (default: the tree's verify.py "
-                             "FULL_PATTERNS, i.e. its full discovery including check_native_transport.py)")
+                             "FULL_PATTERNS, or the two-pattern fallback for older trees)")
     parser.add_argument('--only', action='append', help='restrict to these test, class or module IDs')
     parser.add_argument('--exclude', action='append', help='leave out these test, class or module IDs')
     parser.add_argument('--workers', type=int,  # a queue ticket's booking (RUNQ_WORKERS), else this machine

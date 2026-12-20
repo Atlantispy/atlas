@@ -71,10 +71,9 @@ class ProfileSelectionTests(unittest.TestCase):
                     side_effect=lambda _root, pattern, *, top_level_dir: selected(pattern)) as discover:
                 suite, selection = profile.verification_suite(option)
             self.assertIsNone(selection)
-            self.assertEqual(suite.countTestCases(), 2)
+            self.assertEqual(suite.countTestCases(), 1)
             self.assertEqual(discover.call_args_list, [
                 call(str(ROOT / 'tests'), pattern='test_*.py', top_level_dir=str(ROOT)),
-                call(str(ROOT / 'tests'), pattern='check_native_transport.py', top_level_dir=str(ROOT)),
             ])
 
     def test_core_remains_foundations_only(self):
