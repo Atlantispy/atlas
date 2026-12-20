@@ -25,7 +25,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import tests.fixtures.i02_workflow_fixtures as F2
 import tests.fixtures.i03_fixtures as F
-import tests.history.test_i03_junctions as J
+import tests.fixtures.i03_history_fixtures as H
 
 SRC = str(Path(atlas_tectonics.__file__).resolve().parents[1])
 STEPS = F.control('clock_commit')['column_steps']
@@ -46,13 +46,13 @@ import sys, time
 sys.path.insert(0, sys.argv[1])
 import tests.fixtures.i02_workflow_fixtures as F2
 import tests.fixtures.i03_fixtures as F
-import tests.history.test_i03_junctions as J
+import tests.fixtures.i03_history_fixtures as H
 from atlas_tectonics.integration import clock as K, ledger as L
 store = F2.store(sys.argv[2])
 ledger = L.Ledger.open(store, sys.argv[3], source_id=F2.SOURCE_ID, runtime_id=F2.RUNTIME_ID)
 head = ledger.verify_chain()
 start, steps = head.accepted_steps, int(sys.argv[4])
-moves = tuple(J.north_motion(k) for k in range(start, start+steps))
+moves = tuple(H.north_motion(k) for k in range(start, start+steps))
 outcome = K.Clock(ledger).advance(steps=steps, transfers=moves,
                                   deadline=time.perf_counter()+F.CASE['resources']['clock_deadline_s'])
 state = ledger.sphere(outcome.head)
@@ -72,18 +72,18 @@ class LedgerContinuationTests(unittest.TestCase):
     def ledger(self, path):
         store = F2.store(path)
         self.addCleanup(store.close)
-        sphere = F.crust(J.rotating_north(epoch=F2.EPOCH, start=F2.START))
+        sphere = F.crust(H.rotating_north(epoch=F2.EPOCH, start=F2.START))
         ledger, _ = L.Ledger.create(store, F2.root(STEPS, prepared=FIX['prepared']), sphere=sphere)
         return store, ledger
 
     def run_steps(self, ledger, first, count):
-        outcome = advance(K.Clock(ledger), steps=count, transfers=tuple(J.north_motion(k)
+        outcome = advance(K.Clock(ledger), steps=count, transfers=tuple(H.north_motion(k)
                                                                         for k in range(first, first+count)))
         self.assertIn(outcome.status, (K.COMPLETED, K.HISTORY_COMPLETE), outcome.reason)
         return outcome
 
     def test_migrating_junctions_saved_and_continued_by_the_clock_in_a_new_process(self):
-        rule = J.control('ledger_continuation')
+        rule = H.v2_control('ledger_continuation')
         whole, saved = rule['uninterrupted_steps'], rule['saved_after_steps']
         _, uninterrupted = self.ledger(self.folder/'whole'/'ledger.sqlite')
         final = uninterrupted.sphere(self.run_steps(uninterrupted, 0, whole).head)

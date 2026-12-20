@@ -34,6 +34,7 @@ from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tests.fixtures.i03_fixtures as F
+from tests.fixtures.i03_history_fixtures import true_area, v3_control, v4_control
 
 RELATIVE = F.tolerance('relative')                              # 1e-12, existing
 ANGULAR = F.tolerance('angular_absolute_rad')                   # 2e-12, existing
@@ -730,7 +731,6 @@ class ExactConsumptionTests(unittest.TestCase):
     """M3 accuracy and refusal controls: analytical signed supports, plus the original swept-relative audit."""
 
     def test_exact_clipping_preserves_concavity_holes_and_small_intersections(self):
-        from tests.history.test_i03_thin_faces import true_area
         sphere = F.three_plates().sphere
 
         def ring(points):
@@ -880,7 +880,7 @@ class MeshChangeTests(unittest.TestCase):
         # D7-prime's exact rename carries A unchanged, including the distinct D7-double-prime allowance an event
         # left above C7's range. A legal declaration just inside rho exposes a reset even after one event.
         from atlas_tectonics.integration import events as E
-        rule = json.loads((F.CASES/'i03_controls_v3.json').read_text())['controls']['reexpression_above_range']
+        rule = v3_control('reexpression_above_range')
 
         def merged(initial):
             first = T.advance(initial, F.one_plate_motion(rule['slow_turn_deg']), end_time_s=MYR).state
@@ -895,7 +895,7 @@ class MeshChangeTests(unittest.TestCase):
         after = float(observed.network.face_area_m2[observed.network.face_ids.index(name)])
         self.assertNotEqual(before, after)
         sign = 1 if before > after else -1
-        fraction = json.loads((F.CASES/'i03_controls_v4.json').read_text())['controls']['rename_allowance']['relative_perturbation_fraction']
+        fraction = v4_control('rename_allowance')['relative_perturbation_fraction']
         pieces = tuple(replace(p, area_m2=p.area_m2*(1+sign*fraction*RELATIVE)) if p.face_id == name else p
                        for p in initial.material.pieces())
         m = initial.material

@@ -8,7 +8,6 @@ SPDX-License-Identifier: AGPL-3.0-only
 """
 from fractions import Fraction
 import dataclasses
-import json
 import math
 from pathlib import Path
 import tempfile
@@ -20,70 +19,15 @@ from threadpoolctl import threadpool_limits
 
 import tests.fixtures.i02_workflow_fixtures as F2
 import tests.fixtures.i03_fixtures as F
+from tests.fixtures.i03_history_fixtures import (
+    TRENCHES, ridge_supplies, transient_motion as motion, transient_world as world, v4_control,
+)
 from atlas_tectonics.integration import clock as K, ledger as L
-from atlas_tectonics.integration.geometry import sphere as S
 from atlas_tectonics.integration import transfer as T
 
 STOCK = F.control('finite_stock')
-CONTROL = json.loads((F.CASES/'i03_controls_v4.json').read_text(encoding='utf-8'))['controls']['transient']
+CONTROL = v4_control('transient')
 MYR = F.MYR_S
-TRENCHES = ('trench-s1', 'trench-s2-e', 'trench-s2-w')
-RIDGE_SIDES = (('ridge', 'left'), ('ridge', 'right'), ('ridge-os2', 'right'))
-
-
-def world(*, ledger=False):
-    """A small S1 wedge, not an antipodal hemisphere with an invalid far end.
-
-    O owns the north; S2 owns the south except the S1 triangle whose V-shaped
-    ridge goes (0,0) -> (45,-30) -> (90,0). The supplied rotations move both old
-    ridge ends north across the trench, with X inside both old end segments.
-    The outer O/S2 ridge/trench transitions are rotation poles, so stay fixed.
-    """
-    vertices, rings = F.sector_mesh(CONTROL['longitudes_deg'], CONTROL['latitudes_deg'])
-
-    def owner(name):
-        south = name.endswith('south') or ('-b' in name and int(name[-2:]) < 2)
-        return 'S2' if south else 'O'
-
-    faces = [S.Face(name, owner(name), ring) for name, ring in rings.items()
-             if name not in ('s00-b01', 's01-b01')]
-    v = F.vertex
-    faces.extend((S.Face('s00-b01-n', 'S1', (v(0, 2), v(1, 1), v(1, 2))),
-                  S.Face('s00-b01-s', 'S2', (v(0, 1), v(1, 1), v(0, 2))),
-                  S.Face('s01-b01-n', 'S1', (v(1, 1), v(2, 2), v(1, 2))),
-                  S.Face('s01-b01-s', 'S2', (v(1, 1), v(2, 1), v(2, 2)))))
-
-    def equator(a, b):
-        return tuple(v(i % 8, 2) for i in range(a, b+1))
-
-    boundaries = (
-        S.Boundary('trench-s1', S.TRENCH, 'O', 'S1', equator(0, 2), F.origin(), subducting_side='right'),
-        S.Boundary('trench-s2-e', S.TRENCH, 'O', 'S2', equator(2, 3), F.origin(), subducting_side='right'),
-        S.Boundary('ridge-os2', S.RIDGE, 'O', 'S2', equator(3, 7), F.origin(), accretion_fraction=0.),
-        S.Boundary('trench-s2-w', S.TRENCH, 'O', 'S2', equator(7, 8), F.origin(), subducting_side='right'),
-        S.Boundary('ridge', S.RIDGE, 'S1', 'S2', (v(0, 2), v(1, 1), v(2, 2)),
-                   F.origin(), accretion_fraction=.5),
-    )
-    return S.build_network(sphere=F.sphere(), vertices=vertices, faces=tuple(faces),
-                           plates=tuple(S.Plate(p, F.IDENTITY) for p in ('O', 'S1', 'S2')),
-                           boundaries=boundaries, epoch_id=F2.EPOCH if ledger else F.EPOCH,
-                           time_s=F2.START if ledger else F.START)
-
-
-def ridge_supplies(**changes):
-    return tuple(F.supply(ridge, side, **changes) for ridge, side in RIDGE_SIDES)
-
-
-def motion(**changes):
-    values = dict(start_step=0, end_step=1,
-                  rotations={'O': F.IDENTITY,
-                             'S1': F.Rotation.from_axis_angle(CONTROL['rotation_axis'], math.radians(CONTROL['rotation_deg'][0])),
-                             'S2': F.Rotation.from_axis_angle(CONTROL['rotation_axis'], math.radians(CONTROL['rotation_deg'][1]))},
-                  supplies=ridge_supplies(), sinks=tuple(F.sink(name) for name in TRENCHES))
-    values.update(changes)
-    return T.Motion(**values)
-
-
 def transient_births(step):
     return [record for record in step.record()['births'] if record.get('transient_consumption')]
 

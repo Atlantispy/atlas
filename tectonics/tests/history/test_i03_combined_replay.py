@@ -11,14 +11,14 @@ import unittest
 from threadpoolctl import threadpool_limits
 import tests.fixtures.i02_workflow_fixtures as F2
 import tests.fixtures.i03_fixtures as F
-import tests.history.test_i03_junction_paths as JP
+import tests.fixtures.i03_history_fixtures as H
 from atlas_tectonics.integration import clock as K, ledger as L
 from atlas_tectonics.integration import transfer as T, events as E
 from atlas_tectonics.integration.geometry import sphere as S
 
 
 def remeshed(state, end, *, rename=False, event=False):
-    proposal = JP.motion()
+    proposal = H.junction_paths_motion()
     endpoint = T.advance(state, proposal, end_time_s=end).state.network
     faces = tuple(replace(face, face_id='renamed-'+face.face_id) if rename else face
                   for face in endpoint.faces)
@@ -48,7 +48,7 @@ def remeshed(state, end, *, rename=False, event=False):
 
 class CombinedReplayTests(unittest.TestCase):
     def test_paths_with_identity_mesh_rename_and_events_restore(self):
-        state = F.crust(JP.world())
+        state = F.crust(H.junction_paths_world())
         for rename, event in ((False, False), (True, False), (False, True)):
             with self.subTest(rename=rename, event=event):
                 proposal = remeshed(state, F.MYR_S, rename=rename, event=event)
@@ -61,7 +61,7 @@ class CombinedReplayTests(unittest.TestCase):
     def test_paths_and_rename_reopen_verify_and_continue_actual_motion(self):
         with threadpool_limits(limits=1, user_api='blas'), tempfile.TemporaryDirectory() as folder:
             column = F2.root(F.control('clock_commit')['column_steps'])
-            state = F.crust(JP.world(epoch=F2.EPOCH, time_s=F2.START))
+            state = F.crust(H.junction_paths_world(epoch=F2.EPOCH, time_s=F2.START))
             path = Path(folder)/'history.sqlite'
             deadline = lambda: time.perf_counter()+F.CASE['resources']['clock_deadline_s']
             store = F2.store(path)
@@ -77,7 +77,7 @@ class CombinedReplayTests(unittest.TestCase):
                     old['sphere']['schema'] = schema
                     with self.assertRaisesRegex(L.LedgerError, 'unsupported spherical step schema.*'+schema):
                         T.restored(state, old, {})
-                follow = replace(JP.motion(), start_step=1, end_step=2)
+                follow = replace(H.junction_paths_motion(), start_step=1, end_step=2)
                 expected = T.advance(saved, follow, end_time_s=clock.time_at(2)).state.state_id
                 ledger_id = ledger.ledger_id
             finally:

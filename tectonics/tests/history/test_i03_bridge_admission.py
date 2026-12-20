@@ -1,6 +1,5 @@
 """Review bridge regressions: reconstructed records must obey fresh extraction admission."""
 from dataclasses import replace
-import json
 from pathlib import Path
 import tempfile
 import time
@@ -9,24 +8,24 @@ import unittest
 from threadpoolctl import threadpool_limits
 import tests.fixtures.i03_fixtures as F
 import tests.fixtures.i02_workflow_fixtures as F2
-import tests.history.test_i03_bridges as TB
+import tests.fixtures.i03_history_fixtures as H
 from atlas_tectonics.integration import bridges as B, transfer as T
 from atlas_tectonics.integration import clock as K, ledger as L
 
-CONTROL = json.loads((F.CASES/'i03_controls_v4.json').read_text(encoding='utf-8'))['controls']['bridge_admission']
+CONTROL = H.v4_control('bridge_admission')
 
 
 class AdmissionTests(unittest.TestCase):
     def test_self_consistent_map_and_3d_records_cannot_bypass_finite_velocity_admission(self):
         # Exact supplied review reproducer; duration is adversarial data, not a new acceptance bound.
         state = F.crust(F.three_plates(time_s=0.))
-        proposal = F.one_plate_motion(TB.control('bridge_return_commit')['turn_deg'])
+        proposal = F.one_plate_motion(H.v3_control('bridge_return_commit')['turn_deg'])
         for representation in ('3d', 'map'):
             with self.subTest(representation=representation):
-                fp = TB.footprint(TB.control('bridge_return_commit'), representation,
+                fp = H.footprint(H.v3_control('bridge_return_commit'), representation,
                                   tolerance=CONTROL['map_declared_distortion'] if representation == 'map' else None)
                 extracted = B.extract(state, fp, proposal, F.MYR_S)
-                record = B.carried(extracted, TB.unchanged(extracted)).record()
+                record = B.carried(extracted, H.unchanged(extracted)).record()
                 duration = CONTROL['duration_s']
                 record['duration_s'] = duration
                 record['extract_id'] = B._identity(state.state_id, fp, extracted.projection, proposal.motion_id, duration)
@@ -45,12 +44,12 @@ class AdmissionTests(unittest.TestCase):
             try:
                 ledger, _ = L.Ledger.create(store, column, sphere=state)
                 clock = K.Clock(ledger)
-                proposal = F.one_plate_motion(TB.control('bridge_return_commit')['turn_deg'])
-                rule = TB.control('bridge_identity') | {'centre_lon_lat_deg': CONTROL['section_centre_lon_lat_deg']}
-                fp = TB.footprint(rule, 'section', azimuth_deg=CONTROL['section_azimuth_deg'],
+                proposal = F.one_plate_motion(H.v3_control('bridge_return_commit')['turn_deg'])
+                rule = H.v3_control('bridge_identity') | {'centre_lon_lat_deg': CONTROL['section_centre_lon_lat_deg']}
+                fp = H.footprint(rule, 'section', azimuth_deg=CONTROL['section_azimuth_deg'],
                                   faces=tuple(CONTROL['section_faces']))
                 extracted = B.extract(state, fp, proposal, clock.time_at(1)-state.network.time_s)
-                carrying = replace(proposal, regional_returns=(B.carried(extracted, TB.unchanged(extracted)),))
+                carrying = replace(proposal, regional_returns=(B.carried(extracted, H.unchanged(extracted)),))
                 result = clock.advance(steps=1, deadline=deadline(), transfers=(carrying,))
                 self.assertEqual(result.status, K.COMPLETED, result.reason)
                 saved = ledger.sphere(result.head).state_id

@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 
 import tests.fixtures.i03_fixtures as F
-import tests.history.test_i03_junction_paths as J
+import tests.fixtures.i03_history_fixtures as H
 from atlas_tectonics.integration.geometry import junction_paths as P, sphere as S
 from atlas_tectonics.integration import transfer as T
 from atlas_tectonics.integration.ledger import LedgerError
@@ -15,7 +15,7 @@ from atlas_tectonics.planet.spherical_atlas import _ANGULAR_RESOLUTION
 from atlas_tectonics.planet.spherical_geometry import SphericalChart
 
 
-CONTROL = json.loads((F.CASES/'i03_controls_v4.json').read_text(encoding='utf-8'))['controls']['junction_path_contract']
+CONTROL = H.v4_control('junction_path_contract')
 C1 = json.loads((Path(__file__).resolve().parents[2]/'cases'/'i01_transitions_v1.json').read_text(encoding='utf-8'))['control_policy']['algebra_relative']
 
 
@@ -63,7 +63,7 @@ class JunctionPathContractTests(unittest.TestCase):
         self.assertEqual(len(points)-1, CONTROL['exact_small_ceiling'])
 
     def test_full_interval_normal_drift_certificate_and_c1_use_declared_history(self):
-        network, motion = J.world(), J.motion()
+        network, motion = H.junction_paths_world(), H.junction_paths_motion()
         _, _, _, _, diagnostic = P.prepare(network, motion, None, T.TransferRefused)
         junction = next(j for j in network.junctions if j.junction_id == motion.junction_paths[0].junction_id)
         x0 = network.vertex_direction[network.vertex_ids.index(junction.vertex_id)]

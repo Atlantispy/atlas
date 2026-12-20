@@ -7,7 +7,6 @@ unit in the last place, which the derivation assumes, is checked against an exac
 """
 from decimal import Decimal, localcontext
 from fractions import Fraction
-import json
 import math
 import random
 import unittest
@@ -15,10 +14,10 @@ import unittest
 import numpy as np
 
 import tests.fixtures.i03_fixtures as F
+from tests.fixtures.i03_history_fixtures import DIGITS, _atan, _decimal, true_area, v2_control as control
 from atlas_tectonics.integration.geometry import sphere as S
 from atlas_tectonics.integration import transfer as T
 
-CASE2 = json.loads((F.CASES/'i03_controls_v2.json').read_text(encoding='utf-8'))
 MYR = F.MYR_S
 
 
@@ -41,34 +40,7 @@ def forged_rider(state, index, relative):
         return S._sphere(network, forged, state.parent_state_id, state.root_state_id, I.COMPUTED)
 
 
-def control(name):
-    return CASE2['controls'][name]
-
-
-DIGITS = control('thin_face_bound')['reference_digits']
 RELATIVE = F.tolerance('relative')
-
-
-def _decimal(value):
-    """A binary64 value (or an exact Fraction) as a Decimal at the working precision."""
-    value = Fraction(value)
-    return Decimal(value.numerator)/Decimal(value.denominator)
-
-
-def _atan(t):
-    """arctan(t) of a Decimal, to the working precision: halve the argument, then sum the Taylor series."""
-    halvings = 0
-    while abs(t) > Decimal('0.01'):
-        t = t/(1+(1+t*t).sqrt())
-        halvings += 1
-    term, total, k, power = t, t, 1, t
-    eps = Decimal(10)**(-(DIGITS+5))
-    while abs(term) > eps:
-        power *= -t*t
-        k += 2
-        term = power/k
-        total += term
-    return total*(2**halvings)
 
 
 def exact_ring_area(ring, anchor):
@@ -87,30 +59,6 @@ def exact_ring_area(ring, anchor):
             assert denominator > 0
             total += 2*_atan(_decimal(numerator)/_decimal(denominator))
         return abs(total)
-
-
-def true_area(rings):
-    """The spherical area of the rings' directions normalised exactly (outer minus holes), each fanned from its first
-    vertex with the exact arctangent: the area the binary64 rows stand for, not the formula on the same numbers."""
-    def unit(v):
-        v = [_decimal(float(x)) for x in v]
-        norm = (v[0]*v[0]+v[1]*v[1]+v[2]*v[2]).sqrt()
-        return [x/norm for x in v]
-    dot = lambda a, b: a[0]*b[0]+a[1]*b[1]+a[2]*b[2]
-    cross = lambda a, b: (a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0])
-    with localcontext() as context:
-        context.prec = DIGITS+10
-        areas = []
-        for ring in rings:
-            pts = [unit(v) for v in ring]
-            total = Decimal(0)
-            for b, c in zip(pts[1:-1], pts[2:]):
-                a = pts[0]
-                denominator = 1+dot(a, b)+dot(b, c)+dot(c, a)
-                assert denominator > 0
-                total += 2*_atan(dot(a, cross(b, c))/denominator)
-            areas.append(abs(total))
-        return areas[0]-sum(areas[1:], Decimal(0))
 
 
 def regular(centre, turn, radius, count, phase, sign):

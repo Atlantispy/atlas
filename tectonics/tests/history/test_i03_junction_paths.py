@@ -5,7 +5,6 @@ plate is O. Junction rate (0.001,0.002,0.0015) rad/interval; plate rates add 0.0
 Values are retrospectively recorded in i03_controls_v4.json, not claimed as predeclared.
 Representation budgets 1e-6 and 2.5e-7 rad, ceiling 256 per end; C1/C4/area/material gates are unchanged.
 """
-import json
 import math
 from pathlib import Path
 import tempfile
@@ -18,6 +17,9 @@ from threadpoolctl import threadpool_limits
 
 import tests.fixtures.i02_workflow_fixtures as F2
 import tests.fixtures.i03_fixtures as F
+from tests.fixtures.i03_history_fixtures import (
+    junction_paths_motion as motion, junction_paths_world as world, v4_control,
+)
 from atlas_tectonics.integration.geometry import sphere as S
 from atlas_tectonics.integration import transfer as T
 from atlas_tectonics.integration import clock as K, ledger as L
@@ -25,39 +27,7 @@ from atlas_tectonics.integration.geometry import junction_paths as P
 from atlas_tectonics.planet.geometry import GeometryLimits
 from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 
-CONTROL = json.loads((F.CASES/'i03_controls_v4.json').read_text(encoding='utf-8'))['controls']['junction_paths']
-
-
-def world(tilt=None, *, epoch=F.EPOCH, time_s=F.START):
-    vertices, rings = F.sector_mesh(tuple(CONTROL['longitudes_deg']), tuple(CONTROL['latitudes_deg']), tilt=tilt)
-    def owner(name):
-        south = name.endswith('south') or ('-b' in name and int(name[-2:]) < 2)
-        return 'O' if south else 'P%d' % (F.sector_of(name)//4)
-    faces = tuple(S.Face(name, owner(name), ring) for name, ring in rings.items())
-    boundaries = []
-    for k in range(3):
-        i = 4*k
-        boundaries.append(S.Boundary('ridge%d' % k, S.RIDGE, 'P%d' % ((k-1) % 3), 'P%d' % k,
-                                     tuple(F.vertex(i, j) for j in range(2, 5))+('N',), F.origin(), accretion_fraction=.5))
-        boundaries.append(S.Boundary('trench%d' % k, S.TRENCH, 'P%d' % k, 'O',
-                                     tuple(F.vertex(j % 12, 2) for j in range(i, i+5)), F.origin(),
-                                     subducting_side='left'))
-    return S.build_network(sphere=F.sphere(), vertices=vertices, faces=faces,
-                           plates=tuple(S.Plate(p, F.IDENTITY) for p in ('O', 'P0', 'P1', 'P2')),
-                           boundaries=tuple(boundaries), epoch_id=epoch, time_s=time_s)
-
-
-def motion(accuracy=CONTROL['accuracy_rad'], ceiling=CONTROL['max_segments'], tilt=None):
-    rate = np.array(CONTROL['junction_rate_rad'])
-    turn = (lambda r: r) if tilt is None else (lambda r: tilt.inverse().then(r).then(tilt))
-    rotations = {'O': F.IDENTITY}
-    for k in range(3):
-        lon = math.radians(60+120*k)
-        rotations['P%d' % k] = turn(P.exponential(rate+CONTROL['spread_rad']*np.array((-math.sin(lon), math.cos(lon), 0.))))
-    # An initially tilted declaration has identity local plate frames, so its supplied local axes are tilted too.
-    path = T.JunctionPath('junction:N', 'O', turn(P.exponential(rate)), accuracy, ceiling)
-    return T.Motion(0, 1, rotations, supplies=tuple(s for k in range(3) for s in F.both_sides('ridge%d' % k)),
-                    sinks=tuple(F.sink('trench%d' % k) for k in range(3)), junction_paths=(path,))
+CONTROL = v4_control('junction_paths')
 
 
 class SuppliedPathTests(unittest.TestCase):

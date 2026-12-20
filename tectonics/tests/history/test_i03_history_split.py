@@ -147,17 +147,17 @@ class SplitTests(unittest.TestCase):
     def test_a_cohort_carried_by_a_real_regional_return_is_not_split(self):
         """splits-4: a real RegionalReturn through T.advance (test_i03_bridges' carried route). A split changes the
         interval's forcing identity, so the return is extracted against the split motion itself (splits-2)."""
-        import tests.history.test_i03_bridges as TB
+        import tests.fixtures.i03_history_fixtures as H
         from atlas_tectonics.integration import bridges as B
-        rule = TB.control('bridge_return_commit')
+        rule = H.v3_control('bridge_return_commit')
         state = F.crust(F.three_plates())
         end = state.network.time_s+F.MYR_S
         plain = T.advance(state, F.one_plate_motion(rule['turn_deg']), end_time_s=end)
 
         def returned(split):
             motion = F.one_plate_motion(rule['turn_deg'], history_splits=(split,))
-            extract = B.extract(state, TB.footprint(rule), motion, F.MYR_S)
-            carried = B.carried(extract, TB.unchanged(extract))
+            extract = B.extract(state, H.footprint(rule), motion, F.MYR_S)
+            carried = B.carried(extract, H.unchanged(extract))
             return carried, F.one_plate_motion(rule['turn_deg'], history_splits=(split,), regional_returns=(carried,))
         carried, motion = returned(X.HistorySplit('inherited-A', (('history-a1',
                                                                    tuple(endpoint_faces(plain, 'inherited-A')[:1])),)))

@@ -6,7 +6,6 @@ SPDX-License-Identifier: AGPL-3.0-only
 """
 import dataclasses
 from fractions import Fraction
-import json
 import math
 from pathlib import Path
 import tempfile
@@ -17,30 +16,14 @@ import warnings
 import numpy as np
 
 import tests.fixtures.i03_fixtures as F
+from tests.fixtures.i03_history_fixtures import footprint, unchanged, v3_control as control
 from atlas_tectonics.integration import bridges as B
 from atlas_tectonics.integration.geometry import sphere as S
 from atlas_tectonics.integration import support as U
 from atlas_tectonics.integration import transfer as T
 
-CASE3 = json.loads((F.CASES/'i03_controls_v3.json').read_text(encoding='utf-8'))
 MYR = F.MYR_S
 ANGULAR = F.tolerance('angular_absolute_rad')
-
-
-def control(name):
-    return CASE3['controls'][name]
-
-
-def footprint(rule, representation='3d', azimuth_deg=None, region='region', faces=None, tolerance=None):
-    lon, lat = rule['centre_lon_lat_deg']
-    top, bottom = control('bridge_identity')['depth_m']
-    return B.Footprint(region, tuple(faces or rule['footprint_faces']), math.radians(lon), math.radians(lat),
-                       math.radians(rule.get('azimuth_deg', 0.) if azimuth_deg is None else azimuth_deg), top, bottom,
-                       representation, tolerance)
-
-
-def unchanged(extract):
-    return B.RegionalResult(extract.extract_id, extract.footprint.representation, dict(extract.pieces))
 
 
 def spatial_halves(state, extract):

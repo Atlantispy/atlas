@@ -14,42 +14,18 @@ import unittest
 import numpy as np
 
 import tests.fixtures.i03_fixtures as F
+from tests.fixtures.i03_history_fixtures import (
+    CARRIED_SINKS, CARRIED_SUPPLIES, HEMISPHERE_SINKS, HEMISPHERE_SUPPLIES,
+    carried, check_state, d3_frames, four_north, hemispheres, rotating_north, sliding,
+    v2_control as control, v4_control,
+)
 from atlas_tectonics.integration.geometry import sphere as S
 from atlas_tectonics.integration import transfer as T
 from atlas_tectonics.kinematics import Rotation
 
-CASE2 = json.loads((F.CASES/'i03_controls_v2.json').read_text(encoding='utf-8'))
-CASE4 = json.loads((F.CASES/'i03_controls_v4.json').read_text(encoding='utf-8'))
 MYR = F.MYR_S
 RELATIVE = F.tolerance('relative')
 ANGULAR = F.tolerance('angular_absolute_rad')
-AREA_SR = F.tolerance('area_closure_absolute_sr')
-
-
-def control(name):
-    return CASE2['controls'][name]
-
-
-def hemispheres(tilt=None, fraction=.5):
-    rule = control('hemispheres')
-    lons, lats = rule['longitudes_deg'], rule['latitudes_deg']
-    equator, half, count = lats.index(0), len(lons)//2, len(lons)
-    vertices, rings = F.sector_mesh(lons, lats, tilt=tilt)
-
-    def owner(name):
-        south = name.endswith('south') or ('-b' in name and int(name[-2:]) < equator)
-        return 'O' if not south else ('S1' if F.sector_of(name) < half else 'S2')
-    faces = tuple(S.Face(name, owner(name), ring) for name, ring in rings.items())
-    boundaries = (
-        S.Boundary('trench-s1', S.TRENCH, 'O', 'S1', tuple(F.vertex(i, equator) for i in range(half+1)), F.origin(),
-                   subducting_side='right'),
-        S.Boundary('trench-s2', S.TRENCH, 'O', 'S2', tuple(F.vertex(i % count, equator) for i in range(half, count+1)),
-                   F.origin(), subducting_side='right'),
-        S.Boundary('ridge', S.RIDGE, 'S1', 'S2', tuple(F.vertex(0, j) for j in range(equator, -1, -1))+('S',)
-                   + tuple(F.vertex(half, j) for j in range(equator+1)), F.origin(), accretion_fraction=fraction))
-    plates = tuple(S.Plate(name, F.IDENTITY) for name in ('O', 'S1', 'S2'))
-    return S.build_network(sphere=F.sphere(), vertices=vertices, faces=faces, plates=plates, boundaries=boundaries,
-                           epoch_id=F.EPOCH, time_s=F.START)
 
 
 def about(axis, degrees, tilt=None):
@@ -80,15 +56,6 @@ def junction_positions(state, plate, tilt=None):
             local = tilt.inverse().apply(local)
         out[junction.vertex_id] = (math.degrees(math.atan2(local[1], local[0])) % 360., float(local[2]))
     return out
-
-
-def check_state(test, state):
-    network, material = state.network, state.material
-    test.assertTrue(material.closure()['identity_exact'])
-    test.assertLessEqual(abs(network.statistics['area_residual_sr']), AREA_SR)
-    for index, area in enumerate(network.face_area_m2):
-        held = math.fsum(material.stock[material.piece_face == index, 0])
-        test.assertLessEqual(abs(held-area), max(RELATIVE*area, float(material.occupancy_allowance_m2[index])))
 
 
 class PersistingJunctionTests(unittest.TestCase):
@@ -138,42 +105,6 @@ def one_plate_world(fraction=.5):
     plates = tuple(S.Plate(name, F.IDENTITY) for name in ('P', 'S', 'W'))
     return S.build_network(sphere=F.sphere(), vertices=vertices, faces=faces, plates=plates, boundaries=boundaries,
                            epoch_id=F.EPOCH, time_s=F.START)
-
-
-def rotating_north(lons=None, sectors=None, moved=None, n2_carrier='right', epoch=F.EPOCH, start=F.START):
-    rule = control('rotating_north')
-    lons, lats = lons or rule['longitudes_deg'], rule['latitudes_deg']
-    sectors = sectors or rule['plate_sectors']
-    equator, count, bands = lats.index(0), len(lons), len(lats)
-    first, last = sectors[0], sectors[-1]+1
-    vertices, rings = F.sector_mesh(lons, lats)
-    if moved is not None:
-        vertices[moved['name']] = F.direction(*moved['to_lon_lat_deg'])
-
-    def owner(name):
-        if name.endswith('south') or ('-b' in name and int(name[-2:]) < equator):
-            return 'S'
-        return 'N1' if F.sector_of(name) in sectors else 'N2'
-    faces = tuple(S.Face(name, owner(name), ring) for name, ring in rings.items())
-    boundaries = (
-        S.Boundary('seam-west', S.TRANSFORM, 'N2', 'N1', tuple(F.vertex(first, j) for j in range(equator, bands))+('N',),
-                   F.origin()),
-        S.Boundary('seam-east', S.TRANSFORM, 'N2', 'N1', ('N',)+tuple(F.vertex(last, j) for j in range(bands-1, equator-1, -1)),
-                   F.origin()),
-        S.Boundary('equator-n1', S.TRANSFORM, 'N1', 'S', tuple(F.vertex(i, equator) for i in range(first, last+1)),
-                   F.origin(), carrier_side='right'),
-        S.Boundary('equator-n2', S.TRANSFORM, 'N2', 'S',
-                   tuple(F.vertex(i % count, equator) for i in range(last, count+first+1)), F.origin(),
-                   carrier_side=n2_carrier))
-    plates = tuple(S.Plate(name, F.IDENTITY) for name in ('N1', 'N2', 'S'))
-    return S.build_network(sphere=F.sphere(), vertices=vertices, faces=faces, plates=plates, boundaries=boundaries,
-                           epoch_id=epoch, time_s=start)
-
-
-def north_motion(step):
-    """rotating_north's motion for interval ``step``: N1 and N2 turn by omega, S is fixed."""
-    turn = F.spin(control('rotating_north')['omega_deg'])
-    return T.Motion(step, step+1, {'N1': turn, 'N2': turn, 'S': F.IDENTITY})
 
 
 class MigratingJunctionTests(unittest.TestCase):
@@ -376,7 +307,7 @@ import json, sys
 import numpy as np
 sys.path.insert(0, sys.argv[3])
 import tests.fixtures.i03_fixtures as F
-import tests.history.test_i03_junctions as J
+import tests.fixtures.i03_history_fixtures as H
 from atlas_tectonics.integration.geometry import sphere as S
 from atlas_tectonics.integration import transfer as T
 folder, steps = sys.argv[1], int(sys.argv[2])
@@ -384,7 +315,7 @@ record = json.loads(open(folder+'/state.json', encoding='utf-8').read())
 with np.load(folder+'/arrays.npz', allow_pickle=False) as stored:
     arrays = {name: stored[name] for name in stored.files}
 state = S.restore_sphere(record, arrays)
-rule = J.control('rotating_north')
+rule = H.v2_control('rotating_north')
 for k in range(state.step, state.step+steps):
     turn = F.spin(rule['omega_deg'])
     state = T.advance(state, T.Motion(k, k+1, {'N1': turn, 'N2': turn, 'S': F.IDENTITY}),
@@ -417,36 +348,6 @@ class DeclarationTests(unittest.TestCase):
         self.assertEqual((summary['reshaped_faces'], summary['consumed_faces']), (2, 0))
 
 
-def four_north(tilt=None):
-    """The carried_ridge world: four northern plates over S, a ridge carried by N2 ending on S's equator line."""
-    rule = control('carried_ridge')
-    lons, lats = rule['longitudes_deg'], control('rotating_north')['latitudes_deg']
-    equator, bands, count = lats.index(0), len(lats), len(lons)
-    vertices, rings = F.sector_mesh(lons, lats, tilt=tilt)
-    ia, iw, ie, ib = (lons.index(rule[key]) for key in ('ridge_lon', 'trench_w_lon', 'trench_e_lon', 'ridge_b_lon'))
-
-    def owner(name):
-        if name.endswith('south') or ('-b' in name and int(name[-2:]) < equator):
-            return 'S'
-        sector = F.sector_of(name)
-        return 'N2' if ia <= sector < iw else 'N1' if iw <= sector < ie else 'N3' if ie <= sector < ib else 'N4'
-    faces = tuple(S.Face(name, owner(name), ring) for name, ring in rings.items())
-    north = lambda i: tuple(F.vertex(i, j) for j in range(equator, bands))+('N',)
-    line = lambda i0, i1: tuple(F.vertex(i % count, equator) for i in range(i0, i1+1))
-    boundaries = (
-        S.Boundary('ridge-a', S.RIDGE, 'N4', 'N2', north(ia), F.origin(), accretion_fraction=1.),
-        S.Boundary('trench-w', S.TRENCH, 'N2', 'N1', north(iw), F.origin(), subducting_side='right'),
-        S.Boundary('trench-e', S.TRENCH, 'N1', 'N3', north(ie), F.origin(), subducting_side='left'),
-        S.Boundary('ridge-b', S.RIDGE, 'N3', 'N4', north(ib), F.origin(), accretion_fraction=0.),
-        S.Boundary('eq-n2', S.TRANSFORM, 'N2', 'S', line(ia, iw), F.origin(), carrier_side='right'),
-        S.Boundary('eq-n1', S.TRANSFORM, 'N1', 'S', line(iw, ie), F.origin(), carrier_side='right'),
-        S.Boundary('eq-n3', S.TRANSFORM, 'N3', 'S', line(ie, ib), F.origin(), carrier_side='right'),
-        S.Boundary('eq-n4', S.TRANSFORM, 'N4', 'S', line(ib, count+ia), F.origin(), carrier_side='right'))
-    plates = tuple(S.Plate(name, F.IDENTITY) for name in ('N1', 'N2', 'N3', 'N4', 'S'))
-    return S.build_network(sphere=F.sphere(), vertices=vertices, faces=faces, plates=plates, boundaries=boundaries,
-                           epoch_id=F.EPOCH, time_s=F.START)
-
-
 def run(state, rotations, steps, supplies=(), sinks=(), frames=None, start=0):
     """``steps`` intervals; rotations(k) gives interval k's stage rotations; frames (G_1..) applies D3."""
     out = []
@@ -462,17 +363,6 @@ def run(state, rotations, steps, supplies=(), sinks=(), frames=None, start=0):
             return out, (k+1, str(exc))
         out.append(state)
     return out, None
-
-
-def d3_frames(rule):
-    return [Rotation.from_axis_angle(tuple(f['axis']), math.radians(f['angle_deg'])) for f in rule['d3_frames']]
-
-
-CARRIED_SUPPLIES, CARRIED_SINKS = (F.supply('ridge-a', 'left'),), (F.sink('trench-w'),)
-
-
-def carried(w, tilt=None):
-    return lambda k: {'N1': F.IDENTITY, 'N3': F.IDENTITY, 'N4': F.IDENTITY, 'S': F.IDENTITY, 'N2': F.spin(w, tilt)}
 
 
 class CarriedRidgeTests(unittest.TestCase):
@@ -535,24 +425,6 @@ class CarriedRidgeTests(unittest.TestCase):
             a = whole[0].network.vertex_direction[whole[0].network.vertex_ids.index(junction.vertex_id)]
             b = halves[1].network.vertex_direction[halves[1].network.vertex_ids.index(junction.vertex_id)]
             self.assertLessEqual(float(F.angle(a, b)), bound, junction.vertex_id)
-
-
-def sliding(rule, tilt=None):
-    """hemispheres_slide's rotations: every record carries each junction to one point that slides along O's line."""
-    def rotations(k):
-        z = np.array((0., 0., 1.)) if tilt is None else tilt.apply(np.array((0., 0., 1.)))
-        lon = math.radians(k*rule['delta_deg'])
-        through = np.array((math.cos(lon), math.sin(lon), 0.))
-        if tilt is not None:
-            through = tilt.apply(through)
-        spin = Rotation.from_axis_angle(tuple(z), math.radians(rule['delta_deg']))
-        return {'O': Rotation.from_axis_angle(tuple(z), math.radians(rule['gamma_deg'])),
-                'S1': Rotation.from_axis_angle(tuple(through), math.radians(rule['alpha_deg'])).then(spin),
-                'S2': Rotation.from_axis_angle(tuple(through), math.radians(-rule['alpha_deg'])).then(spin)}
-    return rotations
-
-
-HEMISPHERE_SUPPLIES, HEMISPHERE_SINKS = F.both_sides('ridge'), (F.sink('trench-s1'), F.sink('trench-s2'))
 
 
 class HemispheresSlideTests(unittest.TestCase):
@@ -669,7 +541,7 @@ class DeclaredVertexTests(unittest.TestCase):
                     self.assertLessEqual(float(T._angle(after, turn.apply(before))), ANGULAR)
 
     def test_a_junction_passes_a_declared_vertex_without_changing_its_position(self):
-        rule = CASE4['controls']['declared_vertex_ahead']
+        rule = v4_control('declared_vertex_ahead')
         turn = F.spin(control('rotating_north')['omega_deg'])
         for tilt in (F.IDENTITY, Rotation.from_axis_angle((1., 2., 3.), .37)):
             with self.subTest(tilt=tilt.quaternion):
@@ -688,7 +560,7 @@ class DeclaredVertexTests(unittest.TestCase):
                 self.assertEqual(S.restore_sphere(state.descriptor(), state.arrays()).state_id, state.state_id)
 
     def test_a_junction_can_land_on_or_pass_multiple_declared_vertices(self):
-        rule = CASE4['controls']['declared_vertex_ahead']
+        rule = v4_control('declared_vertex_ahead')
         for longitudes, degrees in ((rule['exact_landing_longitudes_deg'], rule['exact_landing_turn_deg']),
                                     (rule['multiple_longitudes_deg'], rule['multiple_turn_deg'])):
             with self.subTest(longitudes=longitudes):

@@ -5,7 +5,6 @@ K2 review's sampling vertices; all physical motions and tolerances are retained.
 SPDX-License-Identifier: AGPL-3.0-only
 """
 import dataclasses
-import json
 import math
 import unittest
 from unittest.mock import patch
@@ -13,14 +12,12 @@ from unittest.mock import patch
 import numpy as np
 
 import tests.fixtures.i03_fixtures as F
-import tests.history.test_i03_junctions as J
-import tests.history.test_i03_junction_paths as P
-import tests.history.test_i03_transient as D5
-from atlas_tectonics.integration.geometry import sphere as S
+import tests.fixtures.i03_history_fixtures as H
+from atlas_tectonics.integration.geometry import junction_paths as GP, sphere as S
 from atlas_tectonics.integration import transfer as T
 from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 
-CONTROLS = json.loads((F.CASES/'i03_controls_v4.json').read_text(encoding='utf-8'))['controls']
+CONTROLS = H.CASE4['controls']
 CONTROL = CONTROLS['vertex_traversal']
 
 
@@ -57,11 +54,11 @@ def subdivided(network, additions):
 
 def carried_world(longitudes):
     values = tuple(('mid%d' % k, longitude) for k, longitude in enumerate(longitudes))
-    return subdivided(J.four_north(), (('eq-n2', 0, values),))
+    return subdivided(H.four_north(), (('eq-n2', 0, values),))
 
 
 def trench_world(east, west):
-    world = J.hemispheres()
+    world = H.hemispheres()
     last = len(world.boundary('trench-s2').vertex_ids)-2
     return subdivided(world, (('trench-s1', 0, (('mid-e', east),)),
                               ('trench-s2', last, (('mid-w', west),))))
@@ -85,7 +82,7 @@ class DegreeTwoTraversalTests(unittest.TestCase):
                 stage = {plate: before.then(value).then(frames[k]) for plate, value in stage.items()}
             step = T.advance(state, T.Motion(k, k+1, stage, supplies=supplies, sinks=sinks),
                              end_time_s=(k+1)*F.MYR_S)
-            J.check_state(self, step.state)
+            H.check_state(self, step.state)
             restored = T.restored(state, {'sphere': step.record(), 'transfers': []}, step.arrays())
             self.assertEqual(restored.state_id, step.state.state_id)
             for name, point in samples.items():
@@ -98,13 +95,13 @@ class DegreeTwoTraversalTests(unittest.TestCase):
         return states
 
     def test_carried_ridge_strict_pass_and_landing_then_moving_continuation(self):
-        rule = J.control('carried_ridge')
+        rule = H.v2_control('carried_ridge')
         for longitudes in CONTROL['carried_ridge_midpoints_deg']:
             for label, tilt, frames in (('plain', None, None), ('tilted', F.TILT, None),
-                                         ('D3', None, J.d3_frames(rule))):
+                                         ('D3', None, H.d3_frames(rule))):
                 with self.subTest(longitudes=longitudes, frame=label):
-                    states = self.history(carried_world(longitudes), J.carried(rule['omega_deg']),
-                                          J.CARRIED_SUPPLIES, J.CARRIED_SINKS, tilt=tilt, frames=frames)
+                    states = self.history(carried_world(longitudes), H.carried(rule['omega_deg']),
+                                          H.CARRIED_SUPPLIES, H.CARRIED_SINKS, tilt=tilt, frames=frames)
                     for interval, state in enumerate(states, 1):
                         network = state.network
                         for k, longitude in enumerate(longitudes):
@@ -117,13 +114,13 @@ class DegreeTwoTraversalTests(unittest.TestCase):
                                 self.assertIn(name, network.boundary('eq-n4' if behind else 'eq-n2').vertex_ids)
 
     def test_ridge_on_trench_strict_pass_and_landing_then_moving_continuation(self):
-        rule = J.control('hemispheres_slide')
+        rule = H.v2_control('hemispheres_slide')
         for east, west in CONTROL['trench_midpoints_deg']:
             for label, tilt, frames in (('plain', None, None), ('tilted', F.TILT, None),
-                                         ('D3', None, J.d3_frames(rule))):
+                                         ('D3', None, H.d3_frames(rule))):
                 with self.subTest(east=east, frame=label):
-                    states = self.history(trench_world(east, west), J.sliding(rule),
-                                          J.HEMISPHERE_SUPPLIES, J.HEMISPHERE_SINKS, tilt=tilt, frames=frames)
+                    states = self.history(trench_world(east, west), H.sliding(rule),
+                                          H.HEMISPHERE_SUPPLIES, H.HEMISPHERE_SINKS, tilt=tilt, frames=frames)
                     last = states[-1].network
                     self.assertNotIn('mid-e', last.boundary('trench-s1').vertex_ids)
                     self.assertIn('mid-w', last.boundary('trench-s2').vertex_ids)
@@ -152,7 +149,7 @@ class TransientEndpointTests(unittest.TestCase):
         for fraction in rule['endpoint_fractions']:
             for tilt in (None, F.TILT):
                 with self.subTest(fraction=fraction, tilted=tilt is not None):
-                    world = D5.world()
+                    world = H.transient_world()
                     boundaries = tuple(dataclasses.replace(b, accretion_fraction=fraction)
                                        if b.boundary_id == 'ridge' else b for b in world.boundaries)
                     world = S.build_network(world.sphere, dict(zip(world.vertex_ids, world.vertex_direction)),
@@ -163,7 +160,7 @@ class TransientEndpointTests(unittest.TestCase):
                     state = F.crust(world)
                     zero_side = 'left' if fraction == 0. else 'right'
                     for k in range(rule['endpoint_intervals']):
-                        initial = D5.motion()
+                        initial = H.transient_motion()
                         stage = dict(initial.rotations)
                         if tilt is not None:
                             stage = {p: tilt.inverse().then(r).then(tilt) for p, r in stage.items()}
@@ -176,7 +173,7 @@ class TransientEndpointTests(unittest.TestCase):
                         except T.TransferRefused as exc:
                             exc.add_note('Endpoint-fraction continuation interval %d' % (k+1))
                             raise
-                        J.check_state(self, step.state)
+                        H.check_state(self, step.state)
                         births = step.record()['births']
                         self.assertFalse(any(b['boundary_id'] == 'ridge' and b['side'] == zero_side for b in births))
                         self.assertTrue(any(b['boundary_id'] == 'ridge' and b['side'] != zero_side for b in births))
@@ -191,11 +188,11 @@ class TransientEndpointTests(unittest.TestCase):
                 stage = {'O': F.IDENTITY}
                 for k in range(3):
                     longitude = math.radians(60+120*k)
-                    stage['P%d' % k] = P.P.exponential(rate+spread*np.array((-math.sin(longitude),
+                    stage['P%d' % k] = GP.exponential(rate+spread*np.array((-math.sin(longitude),
                                                                            math.cos(longitude), 0.)))
-                motion = dataclasses.replace(P.motion(), rotations=stage)
+                motion = dataclasses.replace(H.junction_paths_motion(), rotations=stage)
                 with self.assertRaisesRegex(T.TransferRefused, 'D5 overriding-side subdivision.*seam reorganisation'):
-                    T.advance(F.crust(P.world()), motion, end_time_s=F.MYR_S)
+                    T.advance(F.crust(H.junction_paths_world()), motion, end_time_s=F.MYR_S)
 
 
 class TransientTraversalTests(unittest.TestCase):
@@ -203,13 +200,13 @@ class TransientTraversalTests(unittest.TestCase):
     rule = CONTROLS['d5_traversal']
 
     def history(self, fraction, segment, longitude):
-        base = D5.world()
+        base = H.transient_world()
         boundaries = tuple(dataclasses.replace(b, accretion_fraction=fraction) if b.boundary_id == 'ridge' else b
                            for b in base.boundaries)
         base = S.build_network(base.sphere, dict(zip(base.vertex_ids, base.vertex_direction)), base.faces,
                                base.plates, boundaries, epoch_id=base.epoch_id, time_s=base.time_s)
         world = subdivided(base, (('trench-s1', segment, (('mid', longitude),)),))
-        initial = D5.motion()
+        initial = H.transient_motion()
         zero = {0.: 'left', 1.: 'right'}.get(float(fraction))
         supplies = tuple(s for s in initial.supplies if (s.boundary_id, s.side) != ('ridge', zero))
         return F.crust(world), dataclasses.replace(initial, supplies=supplies)
@@ -228,7 +225,7 @@ class TransientTraversalTests(unittest.TestCase):
             with self.subTest(**case):
                 state, motion = self.history(case['fraction'], case['segment'], case['longitude_deg'])
                 step = T.advance(state, motion, end_time_s=F.MYR_S)
-                J.check_state(self, step.state)
+                H.check_state(self, step.state)
                 self.assertNotIn('mid', step.state.network.boundary('trench-s1').vertex_ids)
                 again = T.restored(state, {'sphere': step.record(), 'transfers': []}, step.arrays())
                 self.assertEqual(again.state_id, step.state.state_id)

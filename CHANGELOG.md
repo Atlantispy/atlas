@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev445 - 2026-12-20
+
+- Share I03 history, bridge, junction, thin-face area and transient fixtures across 12 test modules. Remove all nine direct imports between I03 tests and both continuation script imports of sibling tests. Other IT-07 subsystems remain open.
+- Load each v2, v3 and v4 control file once per interpreter for these 12 modules. Preserve the area calculation's zip truncation with explicit strict=False and index the fixtures in docs/SHARED_ENGINEERING.md.
+- Package sources in tectonics/src and shared are unchanged. The version bump changes W12 execution identity under the dev428 continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev444 - 2026-12-20
 
 Share the R2 precursor test fixtures for spatial priors, execution policies
