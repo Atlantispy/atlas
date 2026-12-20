@@ -718,12 +718,6 @@ class CollarWorkflow:
         from atlas_tectonics._private.integration.workflow_transfer import open_migrated_root
         return open_migrated_root(cls, store, workflow_id, base, budget=budget)
 
-    def _verify(self):
-        if getattr(self, '_migration', None) is not None:
-            from atlas_tectonics._private.integration.workflow_transfer import verify_migrated_workflow
-            verify_migrated_workflow(self)
-            return
-
     def _refresh(self):
         token = self._store.change_token()
         if token == self._token:
@@ -734,9 +728,6 @@ class CollarWorkflow:
         base_sequence = root.get('sequence')
         if type(base_sequence) is not int or not 0 <= base_sequence <= MAX_INTERVALS:
             raise RegionalOwnerRefused('invalid absolute workflow base sequence')
-        if root.get('kind') == 'migrated-root':
-            from atlas_tectonics._private.integration.workflow_transfer import verify_migrated_workflow
-            verify_migrated_workflow(self)
         previous = root
         for sequence in range(base_sequence+1, MAX_INTERVALS+2):
             key = self._key('successor', previous['key'])
@@ -1143,7 +1134,7 @@ class CollarWorkflow:
         self._source_audit = result.source_stage.source_audit
         self._differential_interval = differential_interval
         self._differential_partition = differential_partition
-        _RESTART.postpublication(self, parent, row, cancel=cancel)
+        _RESTART.postpublication(self)
         return result if exterior_advance is None else CoupledCollarAdvance(result, exterior_advance)
 
     def close(self):

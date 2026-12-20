@@ -1172,8 +1172,7 @@ def face_mean(moving, sphere, face_id, value, *, occupied):
     value(record, patch_allocation, patch_heat) weighted by its own area; None when no such patch occupies the face (W06: masked
     entries are not temperatures; the mean is over occupied oceanic material, never the whole cell). ``moving`` must
     be the moving state of exactly ``sphere``, and ``face_id`` one of its faces."""
-    from atlas_tectonics.integration import material as _material, support as _support
-    _material.bound_moving(moving, sphere)
+    from atlas_tectonics.integration import support as _support
     heat = dict(moving._patch_heat)
     rows = []
     for patch in sphere.material.support.patches:

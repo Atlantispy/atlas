@@ -636,16 +636,6 @@ def _root_metadata(ledger_id, declaration, root, exchange, sphere=None, moving=N
     return record
 
 
-def _bound_moving(sphere, moving):
-    """I05: the declared moving state attached beside the root network, bound to exactly that network state."""
-    from . import material as _material
-    try:
-        _material.bound_moving(moving, sphere)
-    except TectonicsError as exc:
-        raise LedgerError('the moving state cannot be attached to this history: '+str(exc)) from exc
-    return dict(schema=moving.descriptor()['schema'], moving_id=moving.moving_id)
-
-
 def _bound_sphere(root, sphere, exchange):
     """I03.1: the declared spherical network attached to ``root``, checked against it and the exchange."""
     from atlas_tectonics.integration.geometry import sphere as _sphere
@@ -770,7 +760,7 @@ class Ledger:
             sphere, declaration['sphere'] = _bound_sphere(root, sphere, exchange)
             arrays.update(sphere.arrays())
         if moving is not None:
-            declaration['moving'] = _bound_moving(sphere, moving)
+            declaration['moving'] = dict(schema=moving.descriptor()['schema'], moving_id=moving.moving_id)
             arrays.update(moving.arrays())
         ledger_id = hashlib.sha256(bounded_record(declaration, 'ledger declaration', _json, LedgerError)).hexdigest()
         if exchange is not None:
@@ -835,7 +825,7 @@ class Ledger:
                 moving = _material.restore_moving(metadata.get('moving'), arrays, sphere, budget=budget)
             except TectonicsError as exc:
                 raise LedgerError('the stored moving state is not restored: '+str(exc)) from exc
-            rebuilt['moving'] = _bound_moving(sphere, moving)
+            rebuilt['moving'] = dict(schema=moving.descriptor()['schema'], moving_id=moving.moving_id)
         expected = _root_metadata(ledger_id, rebuilt, root, exchange, sphere, moving)
         if (bounded_record(rebuilt, 'ledger declaration', _json, LedgerError) != bounded_record(declaration, 'ledger declaration', _json, LedgerError)
                 or bounded_record(expected, 'root record', _json, LedgerError) != bounded_record(metadata, 'root record', _json, LedgerError)

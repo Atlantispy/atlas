@@ -715,11 +715,6 @@ def _check_reference_mass(record, piece, ratios, phases, intervals, *, budget=No
                                    INCOMPATIBLE, 'reference mass')
 
 
-def bound_moving(moving, sphere):
-    """``moving`` is the I05 state of exactly ``sphere`` (identity, clock and piece order)."""
-    return moving
-
-
 def restore_moving(record, arrays, sphere, *, budget=None):
     """Restore without inventing historical fields; charge parsing to the caller's shared budget."""
     from atlas_tectonics.integration.resources import select_budget
@@ -761,10 +756,8 @@ def _restore_moving(record, arrays, sphere, *, budget):
         if schema in (PATCH_SCHEMA, SCHEMA, RADIAL_SCHEMA):
             from atlas_tectonics.integration.heat import patch_heat as _patch_heat
             patch_heat = _patch_heat.restore(_sphere._unpack(arrays['moving.patch_heat'], 'patch heat'))
-        sizes = {r.cohort_id: len(r.sublayers) for r in cohorts}
         physical = None if schema not in (SCHEMA, RADIAL_SCHEMA) else _patch_heat._field_restore_stored(
-            _sphere._unpack(arrays['moving.physical_columns'], 'physical columns'),
-            expected={p.patch_id: sizes[p.cohort_id] for p in sphere.material.support.patches}, budget=budget)
+            _sphere._unpack(arrays['moving.physical_columns'], 'physical columns'), budget=budget)
         state = _issued(sphere, cohorts, heat, initial, supplied, rounding, allowance, record['enthalpy_reference_k'],
                         lateral_error, record['declared_step'], patch_heat=patch_heat, legacy=schema == LEGACY_SCHEMA,
                         physical_columns=physical, budget=budget)

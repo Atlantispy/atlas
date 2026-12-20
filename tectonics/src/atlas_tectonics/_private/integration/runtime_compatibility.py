@@ -57,7 +57,7 @@ def check_policy(policy, *, historical_source_root):
         _require(type(name) is str and name and '\\' not in name and ':' not in name,
                  'invalid reviewed change path')
         rel = Path(name)
-        _require(not rel.is_absolute() and '..' not in rel.parts,
+        _require(not rel.anchor and '..' not in rel.parts,
                  'reviewed change path escapes historical source root')
         _require(type(row) is dict and 'before' in row, 'reviewed change before hash required')
         expected = row['before']

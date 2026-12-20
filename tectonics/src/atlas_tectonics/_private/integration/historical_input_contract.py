@@ -175,8 +175,10 @@ def load(workspace, binding):
     _require(type(binding) is dict, 'Historical input binding must be an object')
     relative = binding['path']
     pin = binding['sha256']
-    _require(type(relative) is str and relative and not Path(relative).is_absolute()
-             and '\\' not in relative and ':' not in relative and '..' not in Path(relative).parts,
+    _require(type(relative) is str and relative and '\\' not in relative and ':' not in relative,
+             'Invalid historical input catalogue path')
+    rel = Path(relative)
+    _require(not rel.anchor and '..' not in rel.parts,
              'Invalid historical input catalogue path')
     path = _ordinary(workspace/relative, directory=False)
     _require(path.is_relative_to(workspace), 'Historical input catalogue escapes workspace')

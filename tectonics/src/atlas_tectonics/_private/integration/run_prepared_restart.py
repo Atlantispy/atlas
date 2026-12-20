@@ -26,7 +26,7 @@ composition, compatibility review and compact reader integration remain owners'
 work. A completed workload is still PENDING_INDEPENDENT_REOPEN, never accepted;
 --stop-before-advance ends at STOPPED_BEFORE_ADVANCE_ROOT_PUBLISHED, never PASS.
 """
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import asdict, dataclass
 from hashlib import sha256
 import argparse
@@ -50,10 +50,11 @@ if __name__ == '__main__' and Path(__file__).resolve().parent.parts[-3:] == ('at
 from atlas_shared.errors import AtlasError
 from atlas_shared.execution import profiling
 from atlas_shared.execution.run_settings import settings_differences, settings_receipt  # noqa: F401  readers call RUN.settings_differences
+from atlas_shared.execution.save_points import SavePointRefused, plain_path
 from atlas_tectonics._private.integration import start_gate as SG
 from atlas_tectonics._private.integration import route2_gate as RG
 from atlas_tectonics.integration.parallel.worker_bootstrap import bytecode_options
-from atlas_tectonics.integration.resources import require_sha256
+from atlas_tectonics.integration.resources import canonical_json, require_sha256
 from atlas_shared.machine import resources_monitor as MONITOR
 
 PROFILE_SCHEMA = 'atlas.prepared-restart-launch.v3'
@@ -107,15 +108,12 @@ def _sha(value):
 
 
 def ordinary(path, *, directory=False):
-    path = Path(path).absolute()
-    for item in (path, *path.parents):
-        item.lstat()
-    return path.resolve()
-
-
-def canonical_absolute(value, label):
-    """String identity, not Path equality: case and 8.3 aliases must not differ."""
-    return Path(value)
+    try:
+        plain_path(path, directory=True if directory else None)
+    except SavePointRefused as error:
+        raise RestartRefused(str(error)) from error
+    # Keep ordinary resolved spelling (no Windows extended-length prefix) for literal path comparisons.
+    return Path(path).resolve(strict=True)
 
 
 def file_hash(path, check=lambda: None):
@@ -129,18 +127,17 @@ def file_hash(path, check=lambda: None):
 
 
 def _json(raw):
-    def pairs(items):
-        result = {}
-        for key, value in items:
-            result[key] = value
-        return result
-    return json.loads(raw, object_pairs_hook=pairs,
+    return json.loads(raw,
         parse_constant=lambda _: (_ for _ in ()).throw(RestartRefused('nonfinite JSON')))
 
 
-def pinned_json(path, pin, limit=MAX_CONFIG):
-    path = ordinary(path)
-    raw = path.read_bytes()
+def pinned_json(path, pin, limit=MAX_CONFIG, *, verify_pin=True):
+    """Bounded JSON read; external profile callers pass already-ordinary paths with verify_pin=True."""
+    with Path(path).open('rb') as stream:
+        raw = stream.read(limit + 1)
+    require(len(raw) <= limit, 'pinned JSON exceeds byte limit')
+    if verify_pin:
+        require(sha256(raw).hexdigest() == pin, 'pinned JSON SHA-256 mismatch')
     return _json(raw)
 
 
@@ -269,7 +266,6 @@ class RestartProfile:
             _sha(row[field]['sha256'])
         driver = row['advance_driver']
         _sha(driver['sha256'])
-        canonical_absolute(row['output_directory'], 'restart output directory')
         historical = row['historical_root']
         require(type(historical) is str and historical and '\\' not in historical and ':' not in historical and
                 not Path(historical).is_absolute() and '..' not in Path(historical).parts,
@@ -278,13 +274,10 @@ class RestartProfile:
         require(type(quota) is dict and set(quota) == QUERY_LIMIT_FIELDS and
                 all(type(value) is int and value > 0 for value in quota.values()),
                 'explicit positive completed-query entry and byte limits required')
-        return cls(path, pin, json.dumps(row, sort_keys=True, separators=(',', ':')).encode())
+        return cls(path, pin, canonical_json(row))
 
     def record(self):
         return _json(self._record)
-
-    def verify(self):
-        pinned_json(self.path, self.sha256)
 
 
 class RestartSources:
@@ -295,7 +288,6 @@ class RestartSources:
     __slots__ = ('profile', 'workspace', 'native_root', 'import_roots', 'historical_inputs', '_sealed')
 
     def __init__(self, profile):
-        profile.verify()
         self.profile = profile
         row = profile.record()
         self.workspace = ordinary(row['workspace'], directory=True)
@@ -379,21 +371,31 @@ def _compatibility(sources, row):
         historical_source_root=sources.path(row['historical_source_root'], directory=True))
 
 
-def _copy_bound_file(source, expected, destination, *, budget, check):
-    """Exclusive fsynced copy whose bytes equal an existing authenticated pin."""
+def _copy_bound_file(source, expected, destination, *, budget, check, verify_pin=False):
+    """Exclusive fsynced copy; verify_pin=True stream-hashes external inputs against expected."""
     from atlas_tectonics._private.integration import native_transfer as N
     source = ordinary(source)
     destination = Path(destination).absolute()
     ordinary(destination.parent, directory=True)
-    expected = _sha(expected)
-    # Hash the source bytes as they are written to the exclusive destination.
     allocation = N._Allocation(budget, (1 << 20)+8192, category='restart-checkpoint-copy')
-    with source.open('rb') as original, destination.open('xb') as target:
-        while block := original.read(1 << 20):
-            check()
-            target.write(block)
-        target.flush()
-        os.fsync(target.fileno())
+    digest = sha256() if verify_pin else None
+    with source.open('rb') as original:
+        target = destination.open('xb')
+        try:
+            with target:
+                while block := original.read(1 << 20):
+                    check()
+                    if digest is not None:
+                        digest.update(block)
+                    target.write(block)
+                target.flush()
+                os.fsync(target.fileno())
+            if digest is not None:
+                require(digest.hexdigest() == expected, 'copied file SHA-256 mismatch')
+        except BaseException:
+            with suppress(OSError):
+                destination.unlink(missing_ok=True)
+            raise
     _ = allocation
     return source, expected
 
@@ -403,7 +405,7 @@ def _copy_original(admission, destination, *, budget, check):
     scratch = W._decode_allocation(budget, admission._binding)
     binding = admission.binding()
     result = _copy_bound_file(binding['original_database_path'], binding['database_sha256'],
-                              destination, budget=budget, check=check)
+                              destination, budget=budget, check=check, verify_pin=True)
     _ = scratch
     return result
 
@@ -578,8 +580,6 @@ def _advance_checked(driver, *, workflow, base, case, execution, guard, record, 
     _successor_checks reads the live workflow and small store metadata only.
     The independent fresh-process reader remains mandatory.
     """
-    from atlas_tectonics._private.integration import workflow_transfer as W
-    from atlas_tectonics.integration.coupling.regional_workflow import CollarWorkflow
     before = workflow.inspect()
     parent = dict(workflow._head)
     root_bytes, store = workflow._root, workflow._store

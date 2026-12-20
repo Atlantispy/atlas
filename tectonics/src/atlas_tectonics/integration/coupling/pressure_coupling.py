@@ -1400,9 +1400,7 @@ def owned_pressure_correction(sphere, moving, support, base_port, funding, colla
     Rotated or thermally changed remainder needs a new current geometry/field
     producer; this function never treats a fresh funding record as its advance.
     """
-    from atlas_tectonics.integration import material as M
     from atlas_tectonics.materials.constitutive import boussinesq_response
-    M.bound_moving(moving, sphere)
     funded, plan = funding.descriptor(), collar.descriptor()
     binding = dict(sphere_state_id=sphere.state_id, network_id=sphere.network.network_id,
                    material_id=sphere.material.material_id, moving_id=moving.moving_id)

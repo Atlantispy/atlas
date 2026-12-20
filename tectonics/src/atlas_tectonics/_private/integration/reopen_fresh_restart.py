@@ -42,7 +42,6 @@ promotes, and no width-gate result blocks the adoption of a correct interval:
 the gate decides whether the NEXT interval may run (reviewer and owner).
 """
 import argparse
-from concurrent.futures import CancelledError
 from contextlib import ExitStack
 from contextlib import contextmanager
 from functools import wraps

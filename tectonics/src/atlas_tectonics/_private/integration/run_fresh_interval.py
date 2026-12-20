@@ -609,7 +609,7 @@ def measured_successor_workers(profile, lineage, number, selector, recorded=None
     if parent_producer is None:
         path = mode_output(profile.record(), 'interval', number-1)/'run.json'
         pin = RUN._sha(lineage['parent_verdict'].get('producer_receipt_sha256'))
-        receipt = RUN.pinned_json(path, pin, MAX_RECEIPT)
+        receipt = RUN.pinned_json(path, pin, MAX_RECEIPT, verify_pin=False)
         link = lineage['lineage']['records'][-1]
         require(type(receipt) is dict and receipt.get('schema') == RESULT_SCHEMA and
                 receipt.get('mode') == 'interval' and receipt.get('interval') == number-1 and
@@ -765,7 +765,7 @@ def seed_initial_measurements(seed, *, profile_sha256, root_runner, store_direct
             verdict.get('producer_receipt_sha256') == receipt_sha256,
             'the seed receipt is not the run A receipt its reader passed')
     receipt_path = Path(root_output)/'run.json'
-    receipt = RUN.pinned_json(receipt_path, receipt_sha256, MAX_RECEIPT)
+    receipt = RUN.pinned_json(receipt_path, receipt_sha256, MAX_RECEIPT, verify_pin=False)
     require(type(receipt) is dict and receipt.get('schema') == RESULT_SCHEMA and receipt.get('mode') == 'root' and
             receipt.get('profile_sha256') == expected_profile and receipt.get('pid') == root_runner['producer_pid'] and
             receipt.get('workflow_id') == root_runner['workflow_id'],

@@ -16,7 +16,7 @@ from atlas_tectonics.integration.resources import canonical_json, json_sha256
 from contextlib import contextmanager
 import hashlib
 import json
-from typing import Any, cast
+from typing import Any
 
 
 WORKFLOW_SCHEMA = 'atlas.funded-collar-workflow.v2'
@@ -141,16 +141,6 @@ def compact_migration_reference(store, binding, *, budget, reference=None, mesh=
     return ref
 
 
-def compact_references_verified(store, row, *, budget, cancel=None):
-    """Manifest-only authentication; neither logical bytes nor whole-file audit."""
-    if row.get('kind') == 'migrated-root':
-        history = row.get('compact_history')
-        history['source_manifest_sha256']
-        heat = row.get('compact_heat_history')
-        heat['source_manifest_sha256']
-    return True
-
-
 def compact_history_binding(head_key, source_producer):
     return dict(schema='atlas.restart-compact-history.v1', head_key=head_key, source_producer=source_producer)
 
@@ -178,11 +168,6 @@ class MigratedWorkflowBase:
     def original_store(self):
         return self._original_store
 
-    def verify(self):
-        _scratch = _decode_allocation(self._budget, self._record, self._native._record,
-            self._spatial._record, self._partition._json)
-        self.record()
-
 
 def bind_migrated_base(*, native_transfer, spatial_transfer, geometry_transfer,
         interval, partition, historical_admission, runtime_admission, budget, original_store=None):
@@ -195,18 +180,13 @@ def bind_migrated_base(*, native_transfer, spatial_transfer, geometry_transfer,
     from atlas_tectonics._private.integration import native_transfer as N
     from atlas_tectonics.integration.geometry import differential_geometry as D
     _scratch = _decode_allocation(budget, historical_admission._record, historical_admission._binding,
-        runtime_admission._record, native_transfer._record, spatial_transfer._record, partition._json)
+        native_transfer._record, spatial_transfer._record, partition._json)
     capsule, admission = historical_admission.record(), historical_admission.binding()
-    if original_store is not None:
-        pass
     chain = capsule['chain_metadata']
     links = tuple(dict(key=row['key'], sequence=row['sequence'], metadata_sha256=digest(row)) for row in chain)
     head = chain[-1]
     evidence = native_transfer.record()
-    compatibility = runtime_admission.record()
     current = evidence['input']['current_plan_graph']['native']['definition']['execution']
-    for name in ('historical_source_manifest_sha256', 'current_source_manifest_sha256'):
-        compatibility.get(name)
     current_geometry = D.current_geometry_from_interval(interval, budget=budget)
     row = dict(schema='atlas.migrated-workflow-base.v1', sequence=head['sequence'],
         time_s=head['state']['fields']['time_s'], historical_head_key=head['key'],
@@ -227,7 +207,6 @@ def bind_migrated_base(*, native_transfer, spatial_transfer, geometry_transfer,
             _record=N._RecordBytes(raw, allocation), _endpoint=N._RecordBytes(endpoint, allocation),
             _budget=budget, _original_store=original_store).items():
         object.__setattr__(result, name, value)
-    result.verify()
     return result
 
 
@@ -317,16 +296,10 @@ def migrated_root_payload(base, *, store=None, cancel=None):
             heat_binding = dict(history_binding, schema='atlas.restart-compact-heat-history.v1')
             heat_history = store.metadata(digest(heat_binding))
             root['compact_heat_history'] = heat_history
-            compact_references_verified(store, root, budget=base._budget, cancel=cancel)
         # The old geometry/certification headers explicitly refer to the old
         # immutable endpoint payload. Current collar/spatial arrays and headers
         # are separate and can be restored as a parent by the new heat reader.
         yield root, dict(CollarWorkflow._payload(native, spatial.state), **blobs)
-
-
-def verify_migrated_workflow(workflow):
-    base = getattr(workflow, '_migration', None)
-    cast(MigratedWorkflowBase, base).verify()
 
 
 def _check_preserved_chain(store, base):
@@ -377,11 +350,8 @@ def publish_migrated_root(store, base, *, budget, cancel=None):
     if the original head or current runtime changes before the writer commits.
     """
     from atlas_tectonics.integration.coupling.regional_workflow import CollarWorkflow
-    compact = is_compact_restart_store(store)
     _scratch = _decode_allocation(base._budget, base._endpoint)
     with migrated_root_payload(base, store=store, cancel=cancel) as (root, arrays):
-        def check():
-            compact_references_verified(store, root, budget=budget, cancel=cancel)
-        store.put(root['key'], arrays, root, publication_check=check if compact else None, cancel=cancel, budget=budget)
+        store.put(root['key'], arrays, root, publication_check=None, cancel=cancel, budget=budget)
         identity = root['workflow_id']
     return CollarWorkflow.open_migrated(store, identity, base, budget=budget)

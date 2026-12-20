@@ -9,7 +9,6 @@ time, retaining their exact logical bytes as evidence without re-admitting them.
 from contextlib import contextmanager
 from dataclasses import dataclass
 import json
-from pathlib import Path
 from typing import cast
 
 from atlas_tectonics._private.integration import native_transfer as N
@@ -30,7 +29,6 @@ def _require(value, message):
 @contextmanager
 def partition_record(header, arrays, budget):
     """Decode only the exact canonical archived parent, retaining its charge."""
-    import numpy as np
     values = arrays['partition-record:partition']
     scratch = N._Allocation(budget, 65536+4*values.nbytes, category='restart-partition-raw')
     raw = values.tobytes()
@@ -53,7 +51,6 @@ def spatial_records(header, arrays, budget, *, compact_mesh=None, working_store=
     in the original store, not in the new current owner's state. There is no
     acceptance claim for those records under the new runtime.
     """
-    import numpy as np
     refs = header.get('record_blobs', {})
     records, allocations = {}, []
     for kind in sorted(refs):

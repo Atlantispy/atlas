@@ -78,7 +78,7 @@ def field_restore(rows, *, budget=None):
     return _restore_fields(rows, budget, _field_roundtrip)
 
 
-def _field_restore_stored(rows, *, expected=None, budget=None):
+def _field_restore_stored(rows, *, budget=None):
     """Receive the detached JSON rows from the stored moving-state loader."""
     return _restore_fields(rows, budget, _stored_field_order)
 
@@ -292,9 +292,7 @@ def routed(values, groups, book, sinks, *, allocated=None):
 
 def columns(moving, sphere, patch_ids):
     """Resolve selected local columns with one transient lookup, not one scan per trace."""
-    from atlas_tectonics.integration import material as M
     from . import thermal as H
-    M.bound_moving(moving, sphere)
     heat = dict(moving._patch_heat)
     patches = {p.patch_id: p for p in S.required(sphere.material).patches}
     records = {record.cohort_id: record for record in moving.cohorts}

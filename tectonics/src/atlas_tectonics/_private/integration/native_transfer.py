@@ -31,10 +31,6 @@ class TransferRefused(ValueError, AtlasError):
 
 # Exact, reviewable additive patch for regional_execution.py. No monkeypatch,
 # runtime identity assignment, metadata relabelling or global registry.
-def _digest(value, label):
-    return value
-
-
 def _keys(value, required, optional=(), *, label):
     if type(value) is not dict or not set(required) <= set(value) or set(value)-set(required)-set(optional):
         raise TransferRefused(label+' has missing or unknown fields')

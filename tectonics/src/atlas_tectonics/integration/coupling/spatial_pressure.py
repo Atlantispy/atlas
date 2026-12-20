@@ -707,10 +707,8 @@ def spatial_pressure_correction(sphere, moving, support, base_port, funding, col
     planar heat surrogate is never used to locate a pressure-wall intersection.
     Original profiles are subtracted references, not a second active inventory.
     """
-    from atlas_tectonics.integration import material as M
     from atlas_tectonics.integration.heat import patch_heat as PH
     from . import exterior_mesh as E
-    M.bound_moving(moving, sphere)
     # The immutable snapshot sizes admit their record/array copies. Per-cell
     # exact arithmetic is charged separately, one live operation at a time.
     size = (262144+5*spatial_state._snapshot.nbytes+8*len(base_port._record)+
