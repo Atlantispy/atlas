@@ -15,9 +15,9 @@ from atlas_tectonics.crust.extension_workflow import PreparedExtensionWorkflow
 from atlas_tectonics.integration.reuse import ExecutionContext
 from tests.integration.test_w03_workflow import workflow_fixture, initialise
 from tests.integration.test_w04_workflow import surface, POLICY as W04_POLICY
-import tests.integration.test_w05_workflow as w05_fixture
+from tests.fixtures.w05_workflow_fixtures import POLICY as W05_POLICY, extension_motion
 from tests.integration.test_w07_workflow import make_workflow_fixture as w07_fixture
-from tests.integration.test_w08_workflow import make_workflow_fixture as w08_fixture
+from tests.fixtures.w08_workflow_fixtures import make_workflow_fixture as w08_fixture
 from tests.fixtures.w06_workflow_case import route_fixture
 from tests.history.test_tectonic_history import make_history_fixture
 
@@ -97,16 +97,13 @@ class WorkflowPortTests(unittest.TestCase):
 
     def test_extension_exports_material_exchanges_and_every_support_column(self):
         budget = WorkBudget(128<<20)
-        helper = w05_fixture.W05WorkflowTests()
-        with ExecutionContext('reference') as context:
-            helper.context = context
-            with helper.motion(budget) as motion:
-                with PreparedExtensionWorkflow(motion,w05_fixture.POLICY,(0.,1.),budget=budget) as plan:
-                    out = plan.run(through=0)
-                    port = self.check_port(out,'w05-extension.v1')
-                    np.testing.assert_array_equal(port['fields']['support.cell_means'],out.support.cell_means)
-                    np.testing.assert_array_equal(port['fields']['state.exchange_m2'],out.state.exchange_m2)
-                    self.assertEqual(len(port['field_specs']['support.cell_means']['columns']),10)
+        with ExecutionContext('reference') as context, extension_motion(context, budget) as motion:
+            with PreparedExtensionWorkflow(motion, W05_POLICY, (0., 1.), budget=budget) as plan:
+                out = plan.run(through=0)
+                port = self.check_port(out,'w05-extension.v1')
+                np.testing.assert_array_equal(port['fields']['support.cell_means'],out.support.cell_means)
+                np.testing.assert_array_equal(port['fields']['state.exchange_m2'],out.state.exchange_m2)
+                self.assertEqual(len(port['field_specs']['support.cell_means']['columns']),10)
 
     def test_all_three_ocean_and_margin_output_forms(self):
         for route in ('constant','history','margin'):
@@ -145,12 +142,9 @@ class WorkflowPortTests(unittest.TestCase):
         with PreparedW04Support(reference,dry,W04_POLICY) as plan:
             check(plan.solve(reference,dry))
         budget = WorkBudget(128<<20)
-        helper = w05_fixture.W05WorkflowTests()
-        with ExecutionContext('reference') as context:
-            helper.context = context
-            with helper.motion(budget) as motion:
-                with PreparedExtensionWorkflow(motion,w05_fixture.POLICY,(0.,1.),budget=budget) as plan:
-                    check(plan.run(through=0))
+        with ExecutionContext('reference') as context, extension_motion(context, budget) as motion:
+            with PreparedExtensionWorkflow(motion, W05_POLICY, (0., 1.), budget=budget) as plan:
+                check(plan.run(through=0))
         for route in ('constant','history','margin'):
             budget = WorkBudget(128<<20)
             with route_fixture(route,budget=budget,cells=4) as (producer,policy,times):

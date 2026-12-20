@@ -18,9 +18,9 @@ from atlas_tectonics.integration.workflows.spreading_and_margin_workflow import 
 from atlas_tectonics.crust.extension_workflow import PreparedExtensionWorkflow
 from tests.integration.test_w03_workflow import workflow_fixture, initialise
 from tests.integration.test_w04_workflow import surface, POLICY as W04_POLICY
-import tests.integration.test_w05_workflow as w05_fixture
+from tests.fixtures.w05_workflow_fixtures import POLICY as W05_POLICY, extension_motion
 from tests.integration.test_w07_workflow import make_workflow_fixture as w07_fixture
-from tests.integration.test_w08_workflow import make_workflow_fixture as w08_fixture
+from tests.fixtures.w08_workflow_fixtures import make_workflow_fixture as w08_fixture
 from tests.history.test_tectonic_history import make_history_fixture
 from tests.fixtures.w06_workflow_case import route_fixture
 
@@ -117,15 +117,12 @@ class W12PublishingTests(unittest.TestCase):
 
     def test_w05_motion_exchange_support_and_execution_alias(self):
         budget = WorkBudget(128<<20)
-        helper = w05_fixture.W05WorkflowTests()
-        with ExecutionContext('reference') as context:
-            helper.context = context
-            with helper.motion(budget) as motion:
-                with PreparedExtensionWorkflow(motion,w05_fixture.POLICY,(0.,1.),budget=budget) as plan:
-                    output = plan.run(through=0)
-                    native = describe_workflow_output(output)['fields']['support.cell_means']
-                    self.assertTrue(np.any((native == 0) & np.signbit(native)))
-                    self.roundtrip(output,'w05-extension.v1',budget=budget)
+        with ExecutionContext('reference') as context, extension_motion(context, budget) as motion:
+            with PreparedExtensionWorkflow(motion, W05_POLICY, (0., 1.), budget=budget) as plan:
+                output = plan.run(through=0)
+                native = describe_workflow_output(output)['fields']['support.cell_means']
+                self.assertTrue(np.any((native == 0) & np.signbit(native)))
+                self.roundtrip(output,'w05-extension.v1',budget=budget)
 
     def test_w06_constant_history_and_inherited_margin(self):
         for route in ('constant','history','margin'):

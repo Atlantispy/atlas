@@ -3,6 +3,11 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev447 - 2026-12-20
+
+- Move W05 extension and W08 finite-stock workflow fixtures into the shared test directory and index both in docs/SHARED_ENGINEERING.md. W12 now uses them directly, removing four cross-test imports and three W05 test case constructions. This completes the W05 and W08 portion of IT-07. Other subsystems remain open.
+- Package sources in tectonics/src and shared are unchanged. The version bump changes W12 execution identity under the dev428 continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev446 - 2026-12-20
 
 - Share runtime relocation, adaptive rheology and result array fixtures across four R4.4 test modules. Remove both remaining imports between R4 tests and index the helpers in docs/SHARED_ENGINEERING.md. IT-07 remains open outside R4.
