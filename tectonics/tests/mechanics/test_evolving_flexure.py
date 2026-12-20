@@ -16,7 +16,7 @@ from atlas_tectonics.integration.workflows.drained_column_workflow import advanc
 from atlas_tectonics.integration.workflows.prescribed_support_workflow import PreparedW04Support
 from tests.integration.test_w03_workflow import initialise, workflow_fixture
 from tests.integration.test_w04_workflow import surface
-from tests.integration.test_w04_regional_workflow import CONTINUOUS, exterior
+from tests.fixtures.w04_regional_fixtures import CONTINUOUS, exterior
 from tests.integration.test_w04_variable_workflow import profile, ACCURACY
 
 

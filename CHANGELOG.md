@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev453 - 2026-12-20
+
+- Share W04 finite-region flexure settings and exterior loads across regional, combined acceptance, variable-rigidity and evolving flexure tests. This removes all three imports of test_w04_regional_workflow. The callers still import other test modules.
+- Index the fixture in docs/SHARED_ENGINEERING.md. The history measurement tool records the new fixture among its loaded sources. IT-07 remains open with 81 package-qualified imports (30 callers, 18 targets) and 90 imports in the broader inventory (35 callers, 24 targets).
+- Package sources in tectonics/src and shared are unchanged. The version bump changes W12 execution identity under the dev428 continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev452 - 2026-12-20
 
 - Share evolving regional mechanics inputs and prepared plans across mechanics, history and codec tests. Neither history test imports the evolving mechanics test module now. Use the registered test layout with tectonics on the import path.

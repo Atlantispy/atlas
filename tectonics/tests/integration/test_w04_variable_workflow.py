@@ -15,7 +15,7 @@ from atlas_tectonics.codecs.storage import ArrayStore
 from atlas_tectonics.integration.workflows.drained_column_workflow import save_w03_columns,load_w03_columns
 from tests.integration.test_w03_workflow import initialise,workflow_fixture
 from tests.integration.test_w04_workflow import surface
-from tests.integration.test_w04_regional_workflow import CONTINUOUS,exterior,ELASTIC
+from tests.fixtures.w04_regional_fixtures import CONTINUOUS,exterior,ELASTIC
 from tests.regional.test_w01_regional_forcing import store_limits
 
 

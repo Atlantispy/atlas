@@ -8,8 +8,7 @@ import unittest
 import numpy as np
 from numpy.testing import assert_allclose, assert_array_equal
 
-from atlas_tectonics import (FlexureParameters, FlexureBoundary1D, W04ExteriorLoads,
-    W04SupportPolicy, PreparedW04Support, project_w04_support)
+from atlas_tectonics import FlexureBoundary1D, PreparedW04Support, project_w04_support
 from atlas_tectonics._validation import TectonicsError
 from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.integration.reuse import CachePolicy
@@ -18,17 +17,7 @@ from atlas_tectonics.integration.workflows.drained_column_workflow import advanc
 from tests.integration.test_w03_workflow import initialise, workflow_fixture
 from tests.integration.test_w04_workflow import surface
 from tests.regional.test_w01_regional_forcing import store_limits
-
-
-SOURCE = 'synthetic finite-region integration control'
-ELASTIC = FlexureParameters('regional-control', SOURCE, 1584000., 1., 0., 3300., 10.)  # alpha=2m
-CONTINUOUS = W04SupportPolicy(SOURCE, 'continuous-plate', 'flexure', 0., 100., .1, .01,
-    ELASTIC, FlexureBoundary1D('continuous', 'continuous', SOURCE), 0.)
-
-
-def exterior(state, left=(), right=(), far=(0.,0.), bounds=(0.,0.), source=SOURCE):
-    return W04ExteriorLoads(state,left,right,far_left_pa=far[0],far_right_pa=far[1],
-        omitted_left_bound_pa=bounds[0],omitted_right_bound_pa=bounds[1],source_id=source)
+from tests.fixtures.w04_regional_fixtures import CONTINUOUS, ELASTIC, SOURCE, exterior
 
 
 class W04RegionalWorkflowTests(unittest.TestCase):
