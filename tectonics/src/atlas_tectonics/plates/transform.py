@@ -137,9 +137,6 @@ class PreparedAffineMotion:
 Producer only: material ownership/source verification is performed by the
 enclosing PreparedPlanarMaterials. Caller-owned polygons/results need allowance.
 """
-    def __setattr__(self, name, value):
-        object.__setattr__(self, name, value)
-
     def __init__(self, polygons, histories, *, parcel_ids, time_s, source_id, budget=None, cancel=None):
         check_event(cancel, 'regional transport cancelled; no candidate published'); polygons = _polygons(polygons)
         _names(parcel_ids, len(polygons), 'parcel IDs'); _name(source_id, 'motion source')
@@ -278,9 +275,6 @@ class PreparedPlanarMaterials:
     one retained latest view is derived, never silently used as a remapped state.
     Supplied motion is borrowed; close it separately after this owner is closed.
     """
-    def __setattr__(self, name, value):
-        object.__setattr__(self, name, value)
-
     def __init__(self, motion, cohorts, thickness_m, *, density_kg_m3, epoch_id,
                  datum_id, source_id, specific_enthalpy_j_kg=None, enthalpy_source=None,
                  context=None, budget=None, cancel=None):

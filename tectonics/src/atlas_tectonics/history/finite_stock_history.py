@@ -121,9 +121,6 @@ class PreparedW08Workflow:
     cannot create half-applied transitions. Reopening a store verifies the chain
     before continuing from its last endpoint, without re-evaluating its transfers.
     """
-    def __setattr__(self,name,value):
-        object.__setattr__(self,name,value)
-
     def __init__(self, initial, region, intervals, *, source_id, thermodynamics=None,
                  store=None, budget=None, cancel=None):
         if type(intervals) is not tuple or not 1 <= len(intervals) <= 256 or any(type(i) is not RegimeInterval for i in intervals):

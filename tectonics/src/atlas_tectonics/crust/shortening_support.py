@@ -106,9 +106,6 @@ class PreparedShorteningSupport:
     Replacement density must be an explicit per-column zero vector (dry air).
     Motion stays in its unflexed fixed-base frame. No Airy term is added to w.
     """
-    def __setattr__(self, name, value):
-        object.__setattr__(self, name, value)
-
     def __init__(self, motion, target_grid, policy, *, support_height_m,
                  replacement_density_kg_m3, geometry_source, budget=None, cancel=None):
         check_event(cancel, 'regional transport cancelled; no candidate published')

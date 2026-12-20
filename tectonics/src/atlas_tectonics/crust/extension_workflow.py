@@ -40,9 +40,6 @@ class PreparedExtensionWorkflow:
     one-off calculations can omit it. Returned buffers retained by callers need
     their own memory allowance, as with W02 MaterialState.
     """
-    def __setattr__(self, name, value):
-        object.__setattr__(self, name, value)
-
     def __init__(self, motion, policy, output_times_s, *, store=None, budget=None, cancel=None):
         check_event(cancel, 'regional transport cancelled; no candidate published')
         if type(output_times_s) not in (tuple, list) or not 1 <= len(output_times_s) <= MAX_EXTENSION_INTERVALS:

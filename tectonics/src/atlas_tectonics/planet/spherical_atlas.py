@@ -588,9 +588,6 @@ class SphericalAtlasIndex:
     pruning; final ownership uses local polygon and spherical boundary predicates.
     Trees are prepared once, immutable during queries, and charged until close.
     """
-    def __setattr__(self, name, value):
-        object.__setattr__(self, name, value)
-
     def __init__(self, atlas, *, limits=None, budget=None):
         from scipy.spatial import cKDTree
         import threading

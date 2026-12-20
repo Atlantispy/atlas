@@ -373,9 +373,6 @@ class PreparedPrecursor:
     Public scientific inputs are immutable. Close only after joining readers:
     an idle plan may be closed from any thread, an active one refuses the close.
     """
-    def __setattr__(self, name, value):
-        object.__setattr__(self, name, value)
-
     def __init__(self, state, *, limits=None, geometry_limits=None, budget=None, cancel=None, execution_policy=None):
         _check_cancel(cancel)
         from atlas_tectonics.crust.precursor_execution import PrecursorExecutionPolicy

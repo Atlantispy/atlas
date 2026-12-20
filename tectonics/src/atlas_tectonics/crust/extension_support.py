@@ -61,9 +61,6 @@ class ContinuousCellMeanFlexure:
     Complements FiniteRegionFlexure point diagnostics, not a second physical
     response. The caller owns the explicit exterior approximation/error.
     """
-    def __setattr__(self, name, value):
-        object.__setattr__(self, name, value)
-
     def __init__(self, operator, *, budget=None):
         self.cells = n = operator.grid.cells
         self.operator_id = hashlib.sha256(_json(dict(method='mean-cell-green-v1',
@@ -144,9 +141,6 @@ class PreparedExtensionSupport:
     Borrowed motion preparation must stay open; closing this object does not
     close it. Initial reference is fixed, never the preceding requested output.
     """
-    def __setattr__(self, name, value):
-        object.__setattr__(self, name, value)
-
     def __init__(self, motion, policy, *, budget=None, cancel=None):
         check_event(cancel, 'regional transport cancelled; no candidate published')
         motion._check(motion.initial)

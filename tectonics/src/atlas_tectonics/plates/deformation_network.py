@@ -203,9 +203,6 @@ class PreparedDeformationNetwork:
     and budget-accounted after close; dropping the final state reference releases
     its allowance. Context/source verification belongs to the integrating caller.
     """
-    def __setattr__(self, name, value):
-        object.__setattr__(self, name, value)
-
     def __init__(self, vertices_m, triangles, histories, *, time_s, frame_id,
                  source_id, triangle_ids, budget=None, cancel=None, limits=None):
         _check_cancel(cancel)

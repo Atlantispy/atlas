@@ -3,6 +3,11 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev486 - 2026-12-20
+
+- Remove 17 redundant `__setattr__` methods that forwarded assignments to `object.__setattr__`. `LawResult.__setattr__` still refuses changes to constitutive results. Update six source links in `docs/SHARED_ENGINEERING.md`.
+- Fifteen modules under `tectonics/src/atlas_tectonics/{crust,history,materials,planet,plates}/` change (`shared/` is unchanged). The version bump to `0.1.0.dev486` changes W12 execution identity under the `0.1.0.dev428` continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev485 - 2026-12-20
 
 - Remove 25 unused imports and six dead local assignments across 19 integration modules. Keep four workspace owners alive in escaping frames under the name `_failure_owner`. Retain the wall memo exports and both SciPy preloads. Update the checkpoint, transfer and heat references in `docs/SHARED_ENGINEERING.md`.

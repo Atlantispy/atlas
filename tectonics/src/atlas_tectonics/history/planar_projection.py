@@ -100,9 +100,6 @@ class PreparedPlanarProjection:
     until close. Caller-owned input arrays and returned result payloads need the
     caller's separate allowance. Join readers before closing the preparation.
     """
-    def __setattr__(self, name, value):
-        object.__setattr__(self, name, value)
-
     def __init__(self, sources: tuple[PlanarGeometry, ...],
                  targets: tuple[PlanarGeometry, ...], *, source_ids: tuple[str, ...],
                  target_ids: tuple[str, ...], source_id: str, budget=None, cancel=None):

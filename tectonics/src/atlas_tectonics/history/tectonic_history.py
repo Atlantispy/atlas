@@ -88,9 +88,6 @@ class PreparedTectonicHistory:
     output is reused, not decoded again, when it is the stored latest and the
     store's change token still matches its verified or published snapshot.
     """
-    def __setattr__(self, name, value):
-        object.__setattr__(self, name, value)
-
     def __init__(self, prepared, inputs, *, source_id, store=None, cancel=None):
         check_event_or_callable(cancel, 'constitutive work cancelled'); _name(source_id, 'tectonic history source')
         self.prepared, self.inputs, self.store = prepared, inputs, store

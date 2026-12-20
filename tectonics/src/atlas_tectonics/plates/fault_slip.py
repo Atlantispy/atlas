@@ -135,9 +135,6 @@ class PreparedFaultSlip:
     material. Cropping and any named exterior inventories belong to the material
     consumer. Source/context authentication belongs to that consumer as well.
     """
-    def __setattr__(self, name, value):
-        object.__setattr__(self, name, value)
-
     def __init__(self, polygons, histories, *, parcel_ids, sides, interface_point_m,
                  interface_normal, interface_id, time_s, source_id, budget=None,
                  cancel=None, limits=None):

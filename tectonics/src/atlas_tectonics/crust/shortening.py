@@ -153,9 +153,6 @@ class PreparedShortening:
     fed back as if they were an exact continuation. Caller-held output payloads
     outside the latest cache need the caller's retained-memory allowance.
     """
-    def __setattr__(self, name, value):
-        object.__setattr__(self, name, value)
-
     def __init__(self, initial, histories, *, density_kg_m3, width_m, datum_id,
                  source_id, specific_enthalpy_j_kg=None, enthalpy_source=None,
                  context=None, budget=None, cancel=None):

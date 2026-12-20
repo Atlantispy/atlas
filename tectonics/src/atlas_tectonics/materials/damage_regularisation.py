@@ -69,9 +69,6 @@ class PreparedDamageRegularisation:
             self._guard.__exit__(None,None,None)
             raise
 
-    def __setattr__(self,name,value):
-        object.__setattr__(self,name,value)
-
     def __enter__(self):
         return self
 

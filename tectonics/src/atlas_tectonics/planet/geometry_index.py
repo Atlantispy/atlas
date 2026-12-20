@@ -65,9 +65,6 @@ class GeometryIndex:
     predicate step. Query batches bound native candidate arrays and total output
     is limited.
     """
-    def __setattr__(self, name, value):
-        object.__setattr__(self,name,value)
-
     def __init__(self,features,*,limits=None,budget=None):
         import threading
         self.features=tuple(sorted(features,key=lambda f:f.feature_id))
