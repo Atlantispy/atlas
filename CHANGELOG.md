@@ -3,6 +3,11 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev481 - 2026-12-20
+
+- Delegate `i03_fixtures.angle` to `atlas_shared.formulas.sphere.angle_array` after conversion with `np.asarray(..., dtype=float)` (PF-09). The fixture alias and 24 direct `F.angle` calls across nine history modules and `test_i04_staircase.py` are unchanged. The comparison covers finite direction vectors and rows, including broadcasting. No caller supplies zero-dimensional scalars, which can now return an angle instead of raising `AxisError`.
+- `tectonics/src/atlas_tectonics/_fixtures/tests/i03_fixtures.py` changes (`shared/` is unchanged). The version bump to `0.1.0.dev481` changes W12 execution identity under the `0.1.0.dev428` continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev480 - 2026-12-20
 
 - Rename `tectonics/tests/integration/check_native_transport.py` to `tectonics/tests/integration/test_native_transport.py` (`R100`, unchanged contents), simplify `tectonics/verify.py` `FULL_PATTERNS` to `('test_*.py',)` (dropping the redundant second `discover()` pass), update `tools/test_impact.py` to reuse `_runner.full_patterns(root)` per tree and `_runner.DEFAULT_FULL_PATTERNS` for legacy maps without `scope`, make `tools/run_tests_parallel.py`'s `--pattern` help tree-relative, and update `test_verification_profiles.py`, `test_verification_quick.py`, and `docs/DEVELOPMENT_TOOLS.md` (`IT-09`). `tools/run_tests_parallel.py` retains `DEFAULT_FULL_PATTERNS` (`test_*.py`, `check_native_transport.py`) and its fallback tests in `tests/test_development_tools.py` for older trees. `docs/DEVELOPMENT_TOOLS.md:394` retains its historical run record. For this module use `--only tests.integration.test_native_transport`. Discovery order changes. No speedup or execution parity is claimed.

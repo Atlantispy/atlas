@@ -19,6 +19,7 @@ from atlas_tectonics.integration.geometry import sphere as S
 from atlas_tectonics.planet.coordinates import SphericalFrame
 from atlas_tectonics.kinematics import Rotation
 from atlas_shared.execution.budgets import WorkBudget
+from atlas_shared.formulas.sphere import angle_array
 
 CASES = Path(__file__).resolve().parents[1]/'cases'
 CASE = json.loads((CASES/'i03_controls_v1.json').read_text(encoding='utf-8'))
@@ -75,7 +76,7 @@ def lune(degrees):
 def angle(a, b):
     """Angle between directions (rows), stable for small separations."""
     a, b = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
-    return 2*np.arctan2(np.linalg.norm(a-b, axis=-1), np.linalg.norm(a+b, axis=-1))
+    return angle_array(a, b)
 
 
 def rotation_angle(first, second):
