@@ -105,25 +105,14 @@ def _pack(held, *, budget, scope, source=None):
     return metadata, arrays, owner, read, tuple(dependencies), stream
 
 
-def _published(context, scope, view, ref, expected_root):
-    """Keep the produced view, bound to the v3 root just published from it.
-
-    R2 principle: the in-memory object stays bound to the identity it produced.
-    Only the segment root is read here, and it must match the canonical root
-    bytes CompactMeshStoreV3._publish_with_root wrote. Stored column bytes are
-    hashed by bounded_preseal before the seal and validated in full by the fresh
-    reader (Step 9(a)).
-    """
-    from atlas_tectonics._private.codecs.segment_store import SegmentBackend, _same_canonical
+def _published(context, scope, view, ref):
+    """Keep the produced view, bound to the v3 root just published from it."""
+    from atlas_tectonics._private.codecs.segment_store import SegmentBackend
     source = context['support_source']
     # Owner convention: a refusal leaves the segment and its root borrow to the
     # failed frame, which retires them; closing here would mask the refusal
     # with the segment's own live-borrow refusal.
     segment = SegmentBackend().open(context['resolver'], ref, scope=scope)
-    M.require(_same_canonical(segment._owner.value['reference'], ref.to_wire()), 'published mesh reference differs')
-    with segment.metadata() as held:
-        M.require(held.value == expected_root,
-                  'published mesh root differs from the produced mesh')
     return M.bind_published(view, segment, source, check=view._check)
 
 
@@ -140,8 +129,8 @@ def finish(held, *, budget, context):
     if 'resolver' in context:
         from atlas_tectonics._private.codecs.compact_store import CompactMeshStoreV3
         adapter = CompactMeshStoreV3(context['resolver'], scope=scope, support_source=context['support_source'])
-        ref, expected_root = adapter._publish_with_root(view, producer=context['producer'])
-        view = _published(context, scope, view, ref, expected_root)
+        ref = adapter.publish(view, producer=context['producer'])
+        view = _published(context, scope, view, ref)
     from atlas_tectonics.integration.coupling.exterior_mesh import ExteriorMesh
     return ExteriorMesh.from_compact(view, budget=budget)
 

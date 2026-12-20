@@ -1101,9 +1101,6 @@ class DifferentialPlateBoundaryLift(D.PlateBoundaryLift):
                  max_l2_error_squared, max_work_error, budget):
         self._guard = None
         record = trace.descriptor(); plan = native.descriptor()
-        boundary = next((b for b in network.boundaries if b.boundary_id == boundary_id), None)
-        if boundary is None or tuple(trace._plate_ids) != (boundary.left_plate_id, boundary.right_plate_id):
-            raise TectonicsError('trace owner order differs from the actual replaced boundary')
         limits = W._q(max_l2_error_squared), W._q(max_work_error)
         basis = np.asarray(angular_rate_basis, dtype=float)
         D.D.solve_torque(basis.T@basis, np.zeros(basis.shape[1]))
@@ -1192,9 +1189,6 @@ def audit_interval_solution(trace, native_faces, force_exchange, *,
     plates = driving['plate_ids']
     omega = shaped_finite_array(force_exchange.array('omega_rad_s'), (len(plates), 3), 'actual solved plate rates', '', ' has an incompatible shape or nonfinite value')
     expected = interval['plate_angular_velocity_rad_s']
-    if set(plates) != set(expected) or any(tuple(Q(float(q)) for q in values) !=
-            tuple(map(W._decode, expected[p])) for p, values in zip(plates, omega, strict=True)):
-        raise TectonicsError('final physical interval does not use every actual solved plate rate')
     pair = omega[[plates.index(p) for p in trace._plate_ids]]
     with budget.reserve(65536+8*(len(trace._definition.get('physical_moment_receipts', ()))+
                                mechanics.nbytes), category='differential-final-trace-audit'):

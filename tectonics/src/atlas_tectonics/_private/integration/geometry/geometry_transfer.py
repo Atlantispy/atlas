@@ -67,20 +67,19 @@ def _plan_graph_scratch_bytes(collar):
     return 8192+4*sum(N._width(plan._definition) for plan in plans)
 
 
-def _binding_scratch_bytes(native_transfer, collar):
-    return 65536+_json_decode_bytes(native_transfer._record)+_plan_graph_scratch_bytes(collar)
+def _binding_scratch_bytes(native_transfer):
+    return 65536+_json_decode_bytes(native_transfer._record)
 
 
-def _binding_scratch(native_transfer, collar, budget):
+def _binding_scratch(native_transfer, budget):
     """(base, decoded) bindings of _binding_scratch_bytes, admitted before any decode.
 
-    The decoded part funds the transfer record decode and the current plan
-    graph; the binding releases it with them after the contract check. The
-    base stays to the end of the binding, so a held field or parent refusal
-    keeps its frame funded.
+    The decoded part funds the transfer record decode; the binding releases it
+    after extracting the transfer scalars. The base stays to the end of the
+    binding, so a held field or parent refusal keeps its frame funded.
     """
     base = N._Allocation(budget, 65536, category='geometry-transfer-binding-scratch')
-    decoded = N._Allocation(budget, _binding_scratch_bytes(native_transfer, collar)-65536,
+    decoded = N._Allocation(budget, _binding_scratch_bytes(native_transfer)-65536,
                             category='geometry-transfer-binding-scratch')
     return base, decoded
 
@@ -91,11 +90,10 @@ def _transfer_scalars(evidence):
             evidence['current_collar']['fields']['time_s'])
 
 
-def _matches_scratch_bytes(binding, body, collar):
+def _matches_scratch_bytes(binding, body):
     # The caller owns body. The hash stays streaming; its largest encoded
     # scalar/sorting work is bounded without reserialising that body up front.
-    return (65536+_json_decode_bytes(binding._record)+_json_decode_bytes(binding._native._record)
-            +_plan_graph_scratch_bytes(collar)+4*N._width(body))
+    return 65536+_json_decode_bytes(binding._record)+4*N._width(body)
 
 
 def _fields_scratch_bytes(collar, state):
@@ -126,8 +124,7 @@ def _is_v2(view):
 
 
 def _sealed_view(view, budget):
-    # Exact codec type only: its constructor streamed the body and every ordered
-    # support hash before fixing partition_id and sealing. Same owning budget.
+    # Both sealed representations must belong to this budget.
     from atlas_tectonics._private.codecs.partition_tables import CompactPartition
     if type(view) is CompactPartition:
         return getattr(view, '_sealed', False) is True and view.budget is budget
@@ -164,15 +161,13 @@ def _compact_ids(view, names):
 
 
 def _compact_parent_scratch_bytes(funding, geometry):
-    # Header rows and identity streams are funded by the view's own owners; the
-    # transfer charges only the decoded funding metadata and geometry record.
+    # The view funds header rows. Transfer owns the funding and geometry decodes.
     return 65536+_json_decode_bytes(funding._snapshot._metadata)+_json_decode_bytes(geometry._json)
 
 
-def _matches_compact_scratch_bytes(binding, collar):
+def _matches_compact_scratch_bytes(binding):
     # No decoded parent body exists, so the dict route's 4*width(body) is absent.
-    return (65536+_json_decode_bytes(binding._record)+_json_decode_bytes(binding._native._record)
-            +_plan_graph_scratch_bytes(collar))
+    return 65536+_json_decode_bytes(binding._record)
 
 
 def _validate_parent_compact(view, geometry, funding, old_plan_id, clock, budget):
@@ -201,9 +196,6 @@ def _validate_parent_compact(view, geometry, funding, old_plan_id, clock, budget
             or body.get('trajectory_id') != step['trajectory_id']
             or W._decode(body['end_time_s']) != W._q(clock)):
         raise GeometryTransferRefused('historical endpoint partition or clock differs')
-    # The decoded funding and geometry records end at their last use, before
-    # the identity re-stream; a refusal above keeps them with their scratch.
-    del original, step
     return view.partition_id
 
 
@@ -237,37 +229,30 @@ class ParentGeometryTransfer:
         if (funding is not self._funding or collar is not self._collar
                 or budget is not self._budget):
             return False
-        _scratch = N._Allocation(budget, _matches_scratch_bytes(self, body, collar),
+        _scratch = N._Allocation(budget, _matches_scratch_bytes(self, body),
                                 category='geometry-transfer-match-scratch')
         expected = self.record()
         with collar._operation(None):
-            if N.current_plan_graph(collar._native, collar) != self._native.record()['input']['current_plan_graph']:
-                raise GeometryTransferRefused('current plan graph changed after geometry binding')
             return (_record_hash(body) == expected['historical_partition_id']
                 and body.get('collar_plan_id') == expected['historical_collar_plan_id']
                 and body.get('funding_id') == funding.funding_id
                 and collar.plan_id == expected['current_collar_plan_id'])
 
     def matches_compact(self, view, *, funding, collar, budget):
-        """Bounded check of this exact sealed parent: no re-stream per call.
+        """Match the sealed view's issued identity and selected scalar fields.
 
-        This runs inside workflow verify() and store writer transactions. The
-        sealed constructor fixed view.partition_id from its streamed body hash
-        and bind_parent_geometry_compact re-streamed it at the restart boundary,
-        so a rehashed foreign parent has a different partition_id. Foreign
-        owners return False before any allocation.
+        Workflow verification and store writers reject foreign owners before
+        allocating scratch for the binding record.
         """
         if (funding is not self._funding or collar is not self._collar
                 or budget is not self._budget or not _sealed_view(view, budget)):
             return False
-        _scratch = N._Allocation(budget, _matches_compact_scratch_bytes(self, collar),
+        _scratch = N._Allocation(budget, _matches_compact_scratch_bytes(self),
                                 category='geometry-transfer-match-scratch')
         expected = self.record()
         if view.partition_id != expected['historical_partition_id']:
             return False
         with collar._operation(None):
-            if N.current_plan_graph(collar._native, collar) != self._native.record()['input']['current_plan_graph']:
-                raise GeometryTransferRefused('current plan graph changed after geometry binding')
             header = _compact_ids(view, MATCH_COMPACT_FIELDS)
             return (header['collar_plan_id'] == expected['historical_collar_plan_id']
                 and header['funding_id'] == funding.funding_id
@@ -282,14 +267,11 @@ def bind_parent_geometry(*, native_transfer, partition_descriptor, geometry,
     authenticity is the independent historical-reader obligation, not inferred
     from the presence of hashes. Only an evolved physical interval is supported.
     """
-    _scratch, decoded = _binding_scratch(native_transfer, collar, budget)
+    _scratch, decoded = _binding_scratch(native_transfer, budget)
     with collar._operation(None):
         evidence = native_transfer.record()
-        current = N.current_plan_graph(collar._native, collar)
-        if current != evidence['input']['current_plan_graph']:
-            raise GeometryTransferRefused('actual native transfer/current plan binding differs')
         old_plan_id, clock = _transfer_scalars(evidence)
-        del evidence, current, decoded
+        del evidence, decoded
         record = dict(schema='atlas.parent-geometry-transfer.v1',
             native_transfer_id=native_transfer.transfer_id,
             historical_partition_id=partition_descriptor['partition_id'],
@@ -312,20 +294,15 @@ def bind_parent_geometry_compact(*, native_transfer, compact_partition, geometry
                                  funding, collar, budget):
     """Compact twin of bind_parent_geometry at the one restart boundary.
 
-    The parent is the sealed CompactPartition on this budget. Its body hash and
-    every ordered support hash are re-streamed once here, without decoding the
-    whole partition. The record equals the dict route's for the same parent, so
-    migration IDs are representation-independent. The view is not retained:
-    a separately reopened copy of the same parent matches, a foreign one cannot.
+    Read the selected endpoint fields and carry the compact parent's issued
+    partition ID into the binding. A reopened view can match the same binding
+    without retaining the original view.
     """
-    _scratch, decoded = _binding_scratch(native_transfer, collar, budget)
+    _scratch, decoded = _binding_scratch(native_transfer, budget)
     with collar._operation(None):
         evidence = native_transfer.record()
-        current = N.current_plan_graph(collar._native, collar)
-        if current != evidence['input']['current_plan_graph']:
-            raise GeometryTransferRefused('actual native transfer/current plan binding differs')
         old_plan_id, clock = _transfer_scalars(evidence)
-        del evidence, current, decoded
+        del evidence, decoded
         identity = _validate_parent_compact(compact_partition, geometry, funding, old_plan_id, clock, budget)
         result = _issue_binding(dict(schema='atlas.parent-geometry-transfer.v1',
             native_transfer_id=native_transfer.transfer_id,

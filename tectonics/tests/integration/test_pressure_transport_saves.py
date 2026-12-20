@@ -350,7 +350,7 @@ class PressureAndTransportSaves(unittest.TestCase):
     def test_psup_trace_pressure_and_transport_chunk_stop_resume_and_parity(self):
         budget = R.WorkBudget(1 << 30, max_predicate_work_units=1 << 30)
         with RF.radial_differential_fixture(budget=budget, pressure_space='q1-p0', material_quadrature=True) as case:
-            sphere, moving = case['source'][:2]
+            sphere = case['source'][0]
             native, collar, funding, state = case['native'], case['collar'], case['funding'], case['state']
             current = G.prepare_current_geometry(sphere.network, budget=budget)
             cells = collar.cell_geometries()
@@ -470,7 +470,7 @@ class PressureAndTransportSaves(unittest.TestCase):
                             (a, ordinary_regions(*a))) or seen[-1][1]):
                         expected_force = P.differential_pressure_forcing(
                             sphere, sphere.network, current, funding, collar, state, spatial_state, prototype,
-                            datum, reservoir, source_moving=moving, supports=uninterrupted_part.supports,
+                            datum, reservoir, supports=uninterrupted_part.supports,
                             exterior_parent_state_id=sphere.state_id, max_torque_width_n_m=torque_width,
                             max_operator_error=Q(1, 10**20), max_leaves=2**15, budget=budget)
 
@@ -503,7 +503,7 @@ class PressureAndTransportSaves(unittest.TestCase):
                     ) as psaves1:
                         saved_force = P.differential_pressure_forcing(
                             sphere, sphere.network, current, funding, collar, state, spatial_state, prototype,
-                            datum, reservoir, source_moving=moving, supports=uninterrupted_part.supports,
+                            datum, reservoir, supports=uninterrupted_part.supports,
                             exterior_parent_state_id=sphere.state_id, max_torque_width_n_m=torque_width,
                             max_operator_error=Q(1, 10**20), max_leaves=2**15, budget=budget,
                             endpoint_checkpoints=psaves1)
@@ -522,7 +522,7 @@ class PressureAndTransportSaves(unittest.TestCase):
                              mock.patch.object(P, '_cut_torque', side_effect=AssertionError('cut_torque must not rerun')):
                             restored_force = P.differential_pressure_forcing(
                                 sphere, sphere.network, current, funding, collar, state, spatial_state, prototype,
-                                datum, reservoir, source_moving=moving, supports=uninterrupted_part.supports,
+                                datum, reservoir, supports=uninterrupted_part.supports,
                                 exterior_parent_state_id=sphere.state_id, max_torque_width_n_m=torque_width,
                                 max_operator_error=Q(1, 10**20), max_leaves=2**15, budget=budget,
                                 endpoint_checkpoints=psaves2)
@@ -960,7 +960,7 @@ class PressureAndTransportSaves(unittest.TestCase):
                                     self.assertEqual(c_skipped.result_id, baseline_step.result_id)
                                     p_skipped = P.differential_pressure_forcing(
                                         sphere, sphere.network, current, funding, collar, state, spatial_state,
-                                        prototype, datum, reservoir, source_moving=moving,
+                                        prototype, datum, reservoir,
                                         supports=uninterrupted_part.supports,
                                         exterior_parent_state_id=sphere.state_id, max_torque_width_n_m=torque_width,
                                         max_operator_error=Q(1, 10**20), max_leaves=2**15, budget=budget,

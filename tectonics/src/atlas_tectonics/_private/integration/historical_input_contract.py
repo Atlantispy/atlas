@@ -28,10 +28,6 @@ def _require(condition, message):
         raise HistoricalInputsRefused(message)
 
 
-def _relative(value):
-    return value
-
-
 def _ordinary(value, *, directory=False):
     path = Path(value)
     try:
@@ -40,10 +36,6 @@ def _ordinary(value, *, directory=False):
         return path.resolve(strict=True)
     except OSError as error:
         raise HistoricalInputsRefused('Ordinary input is unavailable') from error
-
-
-def _identity(info):
-    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
 
 
 def _read_fixed(path):

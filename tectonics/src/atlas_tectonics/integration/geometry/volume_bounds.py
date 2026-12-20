@@ -509,10 +509,6 @@ def enclose_shell_cell(layer, cone_vertices, cell, *, holes=(), max_width_m3, ma
     enclosure. WorkBudget refusal remains atomic. Every nonzero uncertain leaf
     participates in the result. No partial volume is silently omitted.
     """
-    if type(max_width_m3) not in (int, Q) or max_width_m3 < 0:
-        raise V.VolumeError('nonnegative exact volume-width budget required')
-    if type(max_leaves) is not int or max_leaves < 1:
-        raise V.VolumeError('positive finite integer subdivision budget required')
     resource = select_budget(budget)
     with _Arena(resource) as state:
         state.keep((Q(max_width_m3),), len(holes))

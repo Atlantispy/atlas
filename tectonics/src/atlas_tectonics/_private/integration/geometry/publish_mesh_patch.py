@@ -42,26 +42,14 @@ def require(ok, message):
 END_MESH_SUPPORTS = []    # one note per end-mesh build in this process; the runner records them
 
 
-def mesh_context(workflow, partition):
+def mesh_context(workflow):
     """compact_context for the JC 408 end-mesh build: the workflow store's retained scope.
 
-    The proposal's supports are the native tuple (interval 1, native root parent: their bodies
-    are copied into the mesh's in-memory static table) or the compact sequence over a sealed
-    in-memory PartitionV2 in that scope (from interval 2: shared). A compact sequence in another
-    scope is refused. A store without a retained scope (the native ArrayStore route) keeps its native
-    mesh.
+    A store without a retained scope (the native ArrayStore route) keeps its native mesh.
     """
     scope = getattr(workflow._store, 'scope', None)
     if scope is None:
         return None
-    supports = partition.supports
-    if type(supports) is tuple:
-        return {'scope': scope}
-    from atlas_tectonics._private.integration.geometry.partition_native_patch import _Supports
-    from atlas_tectonics._private.integration.geometry.partition_adapter import PartitionV2
-    require(type(supports) is _Supports and type(supports.view) is PartitionV2 and supports.view._sealed and
-            supports.view.scope is scope,
-            'the compact mesh build needs native supports or the sealed proposal partition v2 in the store scope')
     return {'scope': scope}
 
 
@@ -99,10 +87,10 @@ def compact_partition(partition, interval, funding, collar, budget, store):
     return DifferentialPartition.from_compact(view, funding, collar, interval, budget=budget)
 
 
-def mesh_options(workflow, partition, parallel=None):
+def mesh_options(workflow, parallel=None):
     """build_differential_mesh keywords at JC 408: the compact context (or none for a native store),
     plus any explicit parallel policy."""
-    context = mesh_context(workflow, partition)
+    context = mesh_context(workflow)
     options = {} if context is None else {'compact_context': context}
     if parallel is not None:
         options['parallel'] = parallel

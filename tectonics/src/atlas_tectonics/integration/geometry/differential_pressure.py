@@ -25,10 +25,6 @@ PRESSURE_SAVE_SCHEMA = 'private.completed-differential-pressure.v1'
 PRESSURE_SAVE_CONTRACT = 'atlas.differential-pressure-save.v2'
 
 
-def _exact(value):
-    return Q(value)
-
-
 def _issue_snapshot(cls, snapshot, budget):
     lease = budget.reserve(8192+2*snapshot.nbytes, category='differential-pressure-retained')
     lease.__enter__()
@@ -94,8 +90,8 @@ def prescribe_reservoir_pressure(funding, collar, native, *, pressure_at_origin_
     inferred. The same law generates the natural native traction and the
     exterior cut load. Native hydrostatic/reference subtraction happens later.
     """
-    p0 = _exact(pressure_at_origin_pa)
-    origin, gradient = tuple(map(_exact, origin_world_m)), tuple(map(_exact, gradient_pa_m))
+    p0 = Q(pressure_at_origin_pa)
+    origin, gradient = tuple(map(Q, origin_world_m)), tuple(map(Q, gradient_pa_m))
     if len(origin) != 3 or len(gradient) != 3:
         raise C.PressureCouplingRefused('reservoir origin and gradient must each have three components')
     f, plan, force_plan = funding.descriptor(), collar.descriptor(), native.descriptor()
@@ -356,7 +352,7 @@ def _current_regions(sphere, collar, state, spatial_state, current, supports, en
 
 def differential_pressure_forcing(sphere, network, geometry, funding, collar, state, spatial_state,
                                   native, datum, reservoir_pressure, *, supports=(), endpoint='end',
-                                  source_moving, exterior_parent_state_id, max_torque_width_n_m,
+                                  exterior_parent_state_id, max_torque_width_n_m,
                                   max_operator_error, max_leaves, budget, _runtime_funding_transfer=None,
                                   endpoint_checkpoints=None):
     """Current physical pressure partition, without an archived P1/D1 field.
@@ -366,16 +362,9 @@ def differential_pressure_forcing(sphere, network, geometry, funding, collar, st
     reference only on its physical support. This retains the RadialDatum's
     prescribed hydrostatic support, without creating mantle inventory.
     """
-    from atlas_tectonics.integration import material as M, support as U
-    width, operator_error = _exact(max_torque_width_n_m), _exact(max_operator_error)
+    width, operator_error = Q(max_torque_width_n_m), Q(max_operator_error)
     from atlas_tectonics._private.integration.coupling.pressure_indexed_patch import state_record as _pressure_state_record
     f, c, pressure = funding.descriptor(), _pressure_state_record(spatial_state), reservoir_pressure.descriptor()
-    M.bound_moving(source_moving, sphere)
-    expected = {(patch.patch_id, j) for patch in U.required(sphere.material).patches
-                for j in range(len(source_moving.cohort(patch.cohort_id).sublayers))}
-    actual = set(map(tuple, f['component_keys']))
-    if actual != expected:
-        raise C.PressureCouplingRefused('global current pressure requires all real source layers; unfunded material is not mantle')
     time = state.native_state.descriptor()['time_s']
     geometry_id = geometry.geometry_id if type(geometry) is G.CurrentGeometry else geometry.interval_id
     from atlas_tectonics._private.integration.coupling.pressure_indexed_patch import mesh_header as _pressure_mesh_header

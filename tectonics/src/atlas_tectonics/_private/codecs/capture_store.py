@@ -1,9 +1,7 @@
 """WP16 immutable, bounded, byte-exact diagnostic transport.
 
-This is storage integrity, never scientific admission. ``verify`` or a fully
-consumed stream authenticates the complete file. A partially consumed stream
-only verifies its returned chunks. Keep each CaptureBytes owner alive while
-using its ``value``; keep the reader alive while using its ``header``.
+This is storage integrity, never scientific admission. Only the atomic writer
+remains here.
 
 The existing WorkBudget owns all admissions. No retained-scope replacement,
 cache, background work, codec installation or original-file rewrite occurs.
@@ -18,13 +16,10 @@ from pathlib import Path
 import stat
 import struct
 import tempfile
-from types import MappingProxyType, SimpleNamespace
-from typing import BinaryIO, cast
+from types import SimpleNamespace
 
 from atlas_shared.execution.budgets import WorkBudget
 from atlas_shared.execution.save_points import SavePointRefused, ordinary_info
-from atlas_tectonics.integration.resources import is_sha256
-from atlas_tectonics._private.integration.historical_input_contract import _identity
 
 FORMAT = 'atlas.diagnostic-capture.v1'
 MAGIC = b'ATCP16\x00\x01'
@@ -60,37 +55,6 @@ class _Lease:
         self.close()
 
 
-class CaptureBytes:
-    """Explicit paid byte owner; raw escapes require this owner to stay alive."""
-    def __init__(self, budget, capacity):
-        self._lease = _Lease(budget, capacity + OWNER_BYTES, 'bytes')
-        self._value: bytes | None = None
-
-    @property
-    def value(self):
-        return cast(bytes, self._value)
-
-    def close(self):
-        self._value = None
-        lease, self._lease = self._lease, None
-        if lease is not None:
-            lease.close()
-
-    def __enter__(self):
-        self.value
-        return self
-
-    def __exit__(self, kind, value, traceback):
-        # Exceptions can retain the raw value in their traceback.
-        if kind is None:
-            self.close()
-        return False
-
-    def __del__(self):
-        if hasattr(self, '_lease'):
-            self.close()
-
-
 def _limits(budget, logical, stored):
     if not isinstance(budget, WorkBudget):
         raise TypeError('capture requires an existing WorkBudget')
@@ -111,27 +75,6 @@ def _plain_path(path, *, missing=False):
     elif not stat.S_ISREG(info.st_mode):
         raise CaptureError('capture must be a regular single-link file')
     return checked, info
-
-
-def _json_pairs(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise CaptureError('duplicate capture header key')
-        result[key] = value
-    return result
-
-
-def _no_constant(value):
-    raise CaptureError('nonfinite capture header constant: ' + value)
-
-
-def _freeze(value):
-    if type(value) is dict:
-        return MappingProxyType({key: _freeze(item) for key, item in value.items()})
-    if type(value) is list:
-        return tuple(_freeze(item) for item in value)
-    return value
 
 
 def _write_all(target, data, check):
@@ -159,15 +102,6 @@ def _encode(raw, backend, level, budget):
         raise CaptureError('unexpected native compression label')
     lease.close()
     return code, payload
-
-
-def _decode(payload, length, backend, level, budget):
-    label = f'wp10-zstd-v1:none:{level}:-'
-    bound = backend.inspect_decode(label, payload, 'u1', length)
-    lease = _Lease(budget, bound, 'decode')
-    raw = backend.decode(label, payload, 'u1', length)
-    lease.close()
-    return raw
 
 
 def _result(header, raw_hash, raw_bytes, stored_bytes, count, codecs, file_hash):
@@ -282,206 +216,3 @@ def write_capture(path, chunks, *, kind, representation='exact-bytes', metadata=
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
-
-
-class CaptureStream:
-    """One serial walk, holding its reader open until close or exhaustion."""
-    def __init__(self, reader):
-        self._reader = reader
-        self._lease = _Lease(reader._budget, STREAM_WORK_BYTES, 'reader-stream')
-        self._iterator = reader._walk()
-        self._failed = False
-        self.result = None
-        reader._active = self
-
-    def __iter__(self):
-        return self
-
-    def __next__(self):
-        if self._iterator is None:
-            raise StopIteration
-        try:
-            return next(self._iterator)
-        except StopIteration as end:
-            self.result = end.value
-            self.close()
-            raise
-        except BaseException:
-            self._failed = True
-            raise
-
-    def close(self):
-        if self._iterator is not None:
-            iterator, self._iterator = self._iterator, None
-            iterator.close()
-            self._reader._active = None
-            self._reader = None
-            # A failed producer frame may survive generator.close via traceback.
-            # Its stream remains charged until that traceback/owner disappears.
-            if not self._failed:
-                self._lease.close()
-                self._lease = None
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, kind, value, traceback):
-        if kind is not None:
-            self._failed = True
-        self.close()
-        return False
-
-    def __del__(self):
-        if hasattr(self, '_iterator'):
-            self.close()
-
-
-class CaptureReader:
-    """Context-owned metadata and one active bounded stream; no chunk index."""
-    def __init__(self, path, *, budget, backend=None, expected_sha256=None,
-                 check=lambda: None, max_logical_bytes=DEFAULT_MAX_BYTES,
-                 max_stored_bytes=DEFAULT_MAX_BYTES):
-        _limits(budget, max_logical_bytes, max_stored_bytes)
-        if expected_sha256 is not None and not is_sha256(expected_sha256):
-            raise ValueError('invalid expected capture SHA-256')
-        self._file = None
-        self._active = None
-        self._lease = _Lease(budget, HEADER_WORK_BYTES, 'reader-header')
-        self._budget, self._backend = budget, backend
-        self._check, self._expected = check, expected_sha256
-        self._max_logical, self._max_stored = max_logical_bytes, max_stored_bytes
-        self._header = None
-        check()
-        self._path, info = _plain_path(path)
-        self._identity = _identity(info)
-        if info.st_size > max_stored_bytes or info.st_size < PREAMBLE.size + 32 + FOOTER.size:
-            raise CaptureError('capture stored size outside limits')
-        self._file = self._path.open('rb', buffering=0)
-        self._fresh()
-        prefix = self._read(PREAMBLE.size)
-        magic, size = PREAMBLE.unpack(prefix)
-        if magic != MAGIC or not 1 <= size <= MAX_HEADER_BYTES:
-            raise CaptureError('unknown capture magic/header size')
-        encoded = self._read(size)
-        digest = self._read(32)
-        if hashlib.sha256(encoded).digest() != digest:
-            raise CaptureError('capture header hash mismatch')
-        try:
-            header = json.loads(encoded, object_pairs_hook=_json_pairs,
-                                parse_constant=_no_constant)
-        except (UnicodeError, json.JSONDecodeError, RecursionError) as error:
-            raise CaptureError('invalid capture header JSON') from error
-        self._header = _freeze(header)
-        self._prefix = prefix + encoded + digest
-        self._offset = self._file.tell()
-        self._fresh()
-
-    @property
-    def header(self):
-        return self._header
-
-    def _read(self, count):
-        data = self._file.read(count)
-        if len(data) != count:
-            raise CaptureError('truncated capture')
-        return data
-
-    def _fresh(self, *, path=True):
-        self._check()
-        if path:
-            _, info = _plain_path(self._path)
-        if ((path and _identity(info) != self._identity) or
-                _identity(os.fstat(self._file.fileno())) != self._identity):
-            raise CaptureError('capture changed during read')
-
-    def iter_bytes(self):
-        self._fresh()
-        cast(BinaryIO, self._file).seek(self._offset)
-        return CaptureStream(self)
-
-    def _walk(self):
-        raw_hash, file_hash = hashlib.sha256(), hashlib.sha256(self._prefix)
-        raw_bytes = count = 0
-        codecs = {'raw': 0, 'zstd': 0}
-        while True:
-            self._fresh(path=False)
-            tag = self._read(1)
-            if tag == b'F':
-                footer = tag + self._read(FOOTER.size - 1)
-                _, expected_count, expected_bytes, expected_raw, expected_file = FOOTER.unpack(footer)
-                if ((expected_count, expected_bytes) != (count, raw_bytes) or
-                        expected_raw != raw_hash.digest() or expected_file != file_hash.digest()):
-                    raise CaptureError('capture footer identity mismatch')
-                file_hash.update(footer)
-                if self._file.read(1):
-                    raise CaptureError('trailing bytes after capture footer')
-                if self._expected is not None and self._expected != file_hash.hexdigest():
-                    raise CaptureError('expected capture SHA-256 mismatch')
-                self._fresh()
-                return _result(self._header, raw_hash, raw_bytes, self._file.tell(),
-                               count, codecs, file_hash)
-            if tag != b'C':
-                raise CaptureError('unknown capture frame tag')
-            frame = tag + self._read(FRAME.size - 1)
-            _, sequence, code, length, stored, expected_raw, expected_stored = FRAME.unpack(frame)
-            if sequence != count:
-                raise CaptureError('capture frame sequence mismatch')
-            if (code not in (0, 1) or not 1 <= length <= MAX_CHUNK_BYTES or
-                    not 1 <= stored <= MAX_CHUNK_BYTES or
-                    (code == 0 and stored != length) or (code == 1 and stored >= length)):
-                raise CaptureError('capture frame lengths/codec outside bounds')
-            if code and self._header['codec'] != 'zstd':
-                raise CaptureError('compressed frame under raw capture policy')
-            if raw_bytes + length > self._max_logical:
-                raise CaptureError('capture exceeds logical-byte limit')
-            if self._file.tell() + stored + FOOTER.size > self._identity[2]:
-                raise CaptureError('truncated capture payload/footer')
-            owner = CaptureBytes(self._budget, length)
-            payload = self._read(stored)
-            stored_digest = hashlib.sha256(payload).digest()
-            if stored_digest != expected_stored:
-                raise CaptureError('stored capture chunk hash mismatch')
-            file_hash.update(frame)
-            file_hash.update(payload)
-            owner._value = payload if code == 0 else _decode(
-                payload, length, self._backend,
-                self._header['level'], self._budget)
-            raw_digest = stored_digest if code == 0 else hashlib.sha256(owner.value).digest()
-            if raw_digest != expected_raw:
-                raise CaptureError('raw capture chunk hash mismatch')
-            raw_hash.update(owner.value)
-            raw_bytes += length
-            count += 1
-            codecs['zstd' if code else 'raw'] += 1
-            self._fresh(path=False)
-            payload = None
-            yield owner
-            owner = None
-
-    def verify(self):
-        """Perform a complete new walk, including footer, EOF and freshness."""
-        with self.iter_bytes() as stream:
-            for owner in stream:
-                owner.close()
-        return stream.result
-
-    def close(self):
-        if self._file is not None:
-            source, self._file = self._file, None
-            source.close()
-        self._header = self._prefix = None
-        lease, self._lease = self._lease, None
-        if lease is not None:
-            lease.close()
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, kind, value, traceback):
-        if kind is None:
-            self.close()
-        return False
-
-    def __del__(self):
-        if getattr(self, '_active', None) is None and hasattr(self, '_lease'):
-            self.close()

@@ -59,7 +59,7 @@ def check_initial_pressure_force(test, case, current, partition, spatial_state, 
     Explicit leaf keywords change work ceilings only; physical/error limits
     and omitted-keyword behaviour remain the retained control's declarations.
     """
-    sphere, moving = case['source'][:2]
+    sphere = case['source'][0]
     budget, native, collar = case['budget'], case['native'], case['collar']
     state, funding = case['state'], case['funding']
     force_control.validate_case(case)
@@ -81,7 +81,7 @@ def check_initial_pressure_force(test, case, current, partition, spatial_state, 
         layer = V.RadialLayer(*case.get('radial_layer', (10, 0, 3)), budget=budget)
         torque_width = pressure_torque_width_n_m(layer)
         force = P.differential_pressure_forcing(sphere, sphere.network, current, funding,
-            collar, state, spatial_state, prototype, datum, reservoir, source_moving=moving,
+            collar, state, spatial_state, prototype, datum, reservoir,
             supports=partition.supports, exterior_parent_state_id=sphere.state_id,
             max_torque_width_n_m=torque_width, max_operator_error=Q(1, 10**20),
             max_leaves=pressure_max_leaves, budget=budget, endpoint_checkpoints=endpoint_checkpoints)

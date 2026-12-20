@@ -71,17 +71,11 @@ class ComponentVolumeQueries:
         # With _record, a callable handing over the caller's live charge of it: adopted, not reserved twice.
         self._charge = _charge
         self._record = self._owner = None
-        self._active = self._closed = False
 
     def __enter__(self):
-        if self._active or self._closed:
-            raise RuntimeError('component volume query owner cannot be re-entered')
-        self._active = True
         return self
 
     def __exit__(self, kind, error, tb):
-        self._active = False
-        self._closed = True
         # Do not forcibly release the owner: a failed query can still own its
         # decoded input after the caller catches it and exits normally here.
         # The finalizer closes its stack as soon as the last owner reference dies.
@@ -93,15 +87,11 @@ class ComponentVolumeQueries:
 
     def measure(self, logical_cell_id, *, endpoint, max_width_m3, max_leaves,
                 positive_witness=False, relative_error=None, _funded=None, _checkpoint=None, _component_index=None):
-        if not self._active:
-            raise RuntimeError('component volume query requires its active owner')
         try:
             return self._measure(logical_cell_id, endpoint=endpoint,
                 max_width_m3=max_width_m3, max_leaves=max_leaves,
                 positive_witness=positive_witness, relative_error=relative_error, _funded=_funded, _checkpoint=_checkpoint, _component_index=_component_index)
         except BaseException:
-            self._active = False
-            self._closed = True
             self._geometry = None
             raise
 

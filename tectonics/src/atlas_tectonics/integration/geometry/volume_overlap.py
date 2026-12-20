@@ -206,10 +206,6 @@ def intersect_cells(source, recipient, *, radial_layer=None, cone_vertices=None,
     The budget separately admits rational workspace and O(P^4) predicate work;
     this bounded small-overlap kernel is not a claim of bulk remap performance.
     """
-    if radial_layer is not None and type(radial_layer) is not V.RadialLayer:
-        raise V.VolumeError('radial support must be a typed RadialLayer')
-    if cone_vertices is not None and radial_layer is None:
-        raise V.VolumeError('angular source clipping requires a proved common radial layer')
     resource = select_budget(budget) if budget is not None else source._resource
     cone = (None if cone_vertices is None else
             V.convex_cone_union((cone_vertices,), budget=resource))
@@ -217,11 +213,6 @@ def intersect_cells(source, recipient, *, radial_layer=None, cone_vertices=None,
     values = (*source._geometry(), *recipient._geometry(), *radial,
               *(v for p in (cone or ()) for v in p))
     with V._work(values, resource, convert_values=False):
-        if radial_layer is not None:
-            minimum, maximum = recipient._radial_bounds()
-            radius, top, bottom = radial
-            if minimum < (radius-bottom)**2 or maximum > (radius-top)**2:
-                raise V.VolumeError('whole recipient is not inside the radial layer; curved shell clipping is unsupported')
         planes = _box_planes(source)+_box_planes(recipient)
         if cone is not None:
             planes.extend(_plane(tuple(-v for v in _cross(a, b)), 0)

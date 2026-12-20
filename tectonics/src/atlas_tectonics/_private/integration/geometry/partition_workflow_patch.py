@@ -23,7 +23,7 @@ from atlas_tectonics._private.codecs import partition_tables as P
 from atlas_tectonics._private.integration.geometry import partition_native_patch as PN
 from atlas_tectonics._private.codecs import partition_store as PS
 from atlas_tectonics._private.integration.geometry import spatial_workflow_patch as Y
-from atlas_tectonics._private.codecs.compact_store import SCHEMA as MESH_SCHEMA, _cancel, descriptor_digest
+from atlas_tectonics._private.codecs.compact_store import _cancel
 
 
 PREFIX = 'partition-dag:'
@@ -40,10 +40,6 @@ class CompactPartitionWorkflowRefused(ValueError, AtlasError):
 def require(value, message):
     if not value:
         raise CompactPartitionWorkflowRefused(message)
-
-
-def _sealed(view):
-    return view
 
 
 def throttled(check, interval=CHECK_INTERVAL_S):
@@ -384,13 +380,6 @@ def restore(cls, header, arrays, funding, collar, budget, *, interval, store, op
     return partition, interval
 
 
-def _alias_reference(metadata):
-    nested = metadata.get('differential_partition')
-    found = [ref for ref in (metadata.get('compact_partition'),
-                             nested.get('compact_partition') if type(nested) is dict else None) if ref is not None]
-    return found[0]
-
-
 def workflow_arrays(store, key, *, budget):
     """Read non-geometry operands; partition/mesh aliases authenticate, not duplicate."""
     from atlas_shared.execution.budgets import _workspace
@@ -414,22 +403,6 @@ def workflow_arrays(store, key, *, budget):
 
 def _aliased_arrays(store, key, manifest, budget):
     from atlas_shared.execution.budgets import _workspace
-    metadata = manifest['metadata']
-    ref = _alias_reference(metadata)
-    PS.CompactPartitionStore(store, budget=budget).verify_reference(ref, expected_partition_id=ref.get('partition_id'))
-    meshes = {name for name in manifest['arrays'] if name.startswith(Y.PREFIX)}
-    if meshes:
-        exterior = metadata.get('exterior_state')
-        mesh = exterior.get('compact_mesh') if type(exterior) is dict else None
-        require(type(mesh) is dict and mesh.get('schema') == MESH_SCHEMA and
-                type(mesh.get('array_bindings')) is dict,
-                'workflow compact mesh aliases require complete array bindings')
-        verified = Y.verify_reference(store, mesh, budget=budget)
-        require(verified == mesh and
-                meshes == {Y.PREFIX+n for n in verified['array_bindings']} and
-                all(descriptor_digest(manifest['arrays'][Y.PREFIX+n]) == digest
-                    for n, digest in verified['array_bindings'].items()),
-                'workflow compact mesh aliases differ from bound immutable chunks')
     selected = {n: row for n, row in manifest['arrays'].items() if not n.startswith((PREFIX, Y.PREFIX))}
     total = sum(math.prod(r['shape'])*np.dtype(r['dtype']).itemsize for r in selected.values())
     allocation = N._Allocation(budget, total+65536+1024*len(selected), category='compact-partition-workflow-arrays')

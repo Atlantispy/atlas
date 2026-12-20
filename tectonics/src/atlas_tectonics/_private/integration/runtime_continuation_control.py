@@ -149,7 +149,7 @@ def continuation_pressure_force(test, case, workflow, prepared_control, *, force
             geo['accepted_support_id'] != material_state['support_id'] or
             geo['accepted_trajectory_id'] != material_state['trajectory_id']):
         raise TectonicsError('current force continuation has stale geometry, material, trajectory or clock')
-    source_sphere, source_moving = case['source'][:2]
+    source_sphere = case['source'][0]
     force_control.boundary(source_sphere.network)
     boundary = force_control.boundary(network)
     plates = boundary.left_plate_id, boundary.right_plate_id
@@ -175,7 +175,7 @@ def continuation_pressure_force(test, case, workflow, prepared_control, *, force
         torque_width = pressure_torque_width_n_m(layer)
         pressure = P.differential_pressure_forcing(source_sphere, network, current, funding,
             collar, state, spatial_state, prototype, datum, reservoir,
-            source_moving=source_moving, supports=partition.supports, endpoint='end',
+            supports=partition.supports, endpoint='end',
             exterior_parent_state_id=state.result_id, max_torque_width_n_m=torque_width,
             endpoint_checkpoints=endpoint_checkpoints,
             max_operator_error=Q(1, 10**20), max_leaves=pressure_max_leaves, budget=budget,

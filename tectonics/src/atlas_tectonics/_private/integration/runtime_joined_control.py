@@ -456,7 +456,7 @@ def _advance_current_interval(_fresh_mode, /, test, case, workflow, *, current, 
                             end_geometry_provider_factory(interval=interval, partition=partition,
                                 funding=funding, bounds=bounds, closed_graph=solution.graph, budget=budget)}),
                         _endpoint_checkpoints=endpoint_checkpoints,
-                        **_PUBLISH_MESH.mesh_options(workflow, partition, parallel=ale_parallel))
+                        **_PUBLISH_MESH.mesh_options(workflow, parallel=ale_parallel))
             else:
                 mesh = H.build_differential_mesh(funding, bounds, partition.supports, endpoint='end',
                     max_geometry_volume_error_m3=volume_error, max_leaves=thermal_max_leaves,

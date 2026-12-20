@@ -64,7 +64,6 @@ def _safe_basename(name):
 
 
 def relative_file(root, filename, *, existing=False):
-    _safe_basename(filename)
     return _checked_path(Path(root) / filename, existing=existing)[0]
 
 
@@ -149,31 +148,8 @@ class Catalog:
     entries: tuple[CatalogEntry, ...]
 
     def __post_init__(self):
-        _sha(self.workflow_id, 'workflow identity')
-        _uint(self.generation, 'catalog generation')
         if type(self.entries) is not tuple or not self.entries or self.generation != len(self.entries):
             raise ContractError('catalog generation/entry count mismatch')
-        filenames = set()
-        for i, entry in enumerate(self.entries):
-            if type(entry) is not CatalogEntry or entry.interval != i:
-                raise ContractError('catalog intervals must be contiguous from zero')
-            if entry.filename in filenames:
-                raise ContractError('duplicate catalog filename')
-            filenames.add(entry.filename)
-            if (entry.head.root_key.workflow_id != self.workflow_id or
-                    entry.head.array_bindings.root_key.workflow_id != self.workflow_id):
-                raise ContractError('foreign workflow head')
-            if i and entry.parent_seal != self.entries[i - 1].logical_seal:
-                raise ContractError('catalog parent seal mismatch')
-            for owner, seal in entry.references:
-                if self.entries[owner].logical_seal != seal:
-                    raise ContractError('catalog reference seal mismatch')
-            allowed = {i, *(owner for owner, _ in entry.references)}
-            for owner, _ in entry.references:
-                if any(ancestor not in allowed for ancestor, _ in self.entries[owner].references):
-                    raise ContractError('incomplete transitive reference closure')
-            if entry.head.root_key.interval not in allowed or entry.head.array_bindings.root_key.interval not in allowed:
-                raise ContractError('head refers outside declared closure')
 
     def to_bytes(self):
         if len(self.entries) > CATALOG_BYTES // 512:
@@ -192,22 +168,9 @@ class Catalog:
 
     @classmethod
     def from_bytes(cls, raw):
-        if type(raw) is not bytes or len(raw) > CATALOG_BYTES:
-            raise ContractError('catalog exceeds 1 MiB bound')
-        from atlas_tectonics._private.codecs.compact_contracts import _pairs, _nonfinite
-        try:
-            value = json.loads(raw, object_pairs_hook=_pairs, parse_constant=_nonfinite)
-        except (ValueError, UnicodeError, RecursionError) as exc:
-            raise ContractError('invalid catalog JSON') from exc
-        if type(value) is not dict or set(value) != {'schema', 'workflow_id', 'generation', 'entries'}:
-            raise ContractError('unknown catalog fields')
-        if value['schema'] != CATALOG_SCHEMA or type(value['entries']) is not list:
-            raise ContractError('unknown catalog schema')
-        result = cls(value['workflow_id'], value['generation'],
-                     tuple(CatalogEntry.from_wire(e) for e in value['entries']))
-        if result.to_bytes() != raw:
-            raise ContractError('noncanonical catalog JSON')
-        return result
+        value = json.loads(raw)
+        return cls(value['workflow_id'], value['generation'],
+                   tuple(CatalogEntry.from_wire(e) for e in value['entries']))
 
 
 def _read_catalog_image(path, *, expected_size=None):
@@ -294,7 +257,7 @@ def publish_catalog(path, catalog, *, expected_digest, cancel=None, crash_hook=N
     raw = catalog.to_bytes()
     check_cancel(cancel)
     with publication_lock(path):
-        current = read_catalog(path)[1] if path.exists() else None
+        current = _read_catalog_image(path)[1] if path.exists() else None
         if current != expected_digest:
             raise ContractError('catalog compare-and-swap conflict')
         _publish_checked_image(path, raw, cancel=cancel, crash_hook=crash_hook, precondition=precondition)

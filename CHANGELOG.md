@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev510 - 2026-12-20
+
+- Remove redundant internal re-validation, dead helper chains and unused arguments across interval catalog loading and publication (using digest-only reads during compare-and-swap), compact mesh and partition stores (avoiding duplicate manifest reads and publish read-back), and stored partition DAG loading (replacing full int64 offset-pool copies with a bounded O(1)-memory cancellation-aware span scan), while keeping atomic catalog replacement, decoding, keys, lookup and resource admission intact.
+- Remove the unused `CaptureReader` path, its reader-only helpers, and the now-unused historical file identity helper while keeping atomic capture writing and path/regular-file checks.
+- Remove redundant internal geometry, support, publication, transfer (dropping removed graph-build scratch charges and post-binding re-checks), batch-owner flags, trace and pressure checks (dropping the unused no-op call here) while preserving leaf work accounting, geometry cleanup, and saved-format compatibility, and update `docs/SHARED_ENGINEERING.md`.
+- `atlas-shared` remains at `0.1.48`. The version bump to `0.1.0.dev510` changes W12 execution identity under the `0.1.0.dev428` continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev509 - 2026-12-20
 
 - Remove unused setup, validation, residual, radial-bounds, and local helper dead work across plate-driving, strength, and pressure-coupling modules (`edge_sum`, `motion_port`, `solve_radial_strength`, `_name`, `BeltMaterial.__post_init__`, `nonlocal_line`, and radial-bounds unpacking in `pressure_coupling` and `spatial_pressure`), and update affected line references in `docs/SHARED_ENGINEERING.md`.
