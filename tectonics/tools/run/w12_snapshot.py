@@ -81,7 +81,7 @@ def port(value):
     return value
 
 
-def product(value, expected_context, expected_ports):
+def _product_bytes(value, expected_context, expected_ports):
     exact(value, ('context', 'ports', 'values', 'status', 'source_status', 'evidence', 'unresolved'), 'product')
     if context(value['context']) != expected_context or value['ports'] != expected_ports:
         raise ValueError('product world/season/frame/quantity/support mismatch')
@@ -99,8 +99,16 @@ def product(value, expected_context, expected_ports):
             raise ValueError('unknown product must abstain with named gaps')
     elif value['source_status'] not in KNOWN or value['unresolved'] or any(v is None for v in value['values'].values()):
         raise ValueError('known product cannot hide unknown fields or source status')
-    encoded(value)
+    return encoded(value)
+
+
+def product(value, expected_context, expected_ports):
+    _product_bytes(value, expected_context, expected_ports)
     return value
+
+
+def product_sha(value, expected_context, expected_ports):
+    return hashlib.sha256(_product_bytes(value, expected_context, expected_ports)).hexdigest()
 
 
 def emission(ctx, ports, values, *, evidence, source_status='SYNTHETIC TEST', status='MODELLED', unresolved=()):
@@ -109,7 +117,14 @@ def emission(ctx, ports, values, *, evidence, source_status='SYNTHETIC TEST', st
         'unresolved': list(unresolved)}, ctx, ports)
 
 
-def parse(recipe, registry):
+def verify_adjacent(verifier, last_verify, shared_verify):
+    """Only an explicitly shared verifier can cover consecutive registrations in this pass."""
+    if shared_verify is None or verifier is not shared_verify or last_verify is not shared_verify:
+        verifier()
+    return verifier
+
+
+def _parse_bytes(recipe, registry, shared_verify=None):
     exact(recipe, ('schema', 'context', 'stages', 'required_categories', 'evidence'), 'snapshot recipe')
     if recipe['schema'] != 'diadem.snapshot-graph-recipe.r11':
         raise ValueError('R11 graph recipe required')
@@ -122,6 +137,7 @@ def parse(recipe, registry):
     if type(stages) is not list or not 1 <= len(stages) <= MAX_STAGES:
         raise ValueError('bounded nonempty stage graph required')
     nodes = {}
+    last_verify = None
     for stage in stages:
         exact(stage, ('stage_id', 'category', 'producer_id', 'producer_sha256', 'inputs',
             'dependencies', 'outputs', 'missing_inputs', 'mode', 'acceptance'), 'stage')
@@ -153,7 +169,7 @@ def parse(recipe, registry):
         exact(registered, ('sha256', 'run', 'verify'), 'producer registration')
         if digest(registered['sha256']) != expected or not callable(registered['run']) or not callable(registered['verify']):
             raise ValueError('actual registered execution differs')
-        registered['verify']()
+        last_verify = verify_adjacent(registered['verify'], last_verify, shared_verify)
         nodes[ident] = stage
     for stage in stages:
         for dep in stage['dependencies'].values():
@@ -167,5 +183,14 @@ def parse(recipe, registry):
         if not ready:
             raise ValueError('cyclic snapshot graph; fixed-point solver must be an explicit producer')
         order.extend(ready); remaining.difference_update(ready)
-    encoded(recipe)
+    return nodes, order, encoded(recipe)
+
+
+def parse(recipe, registry):
+    nodes, order, _ = _parse_bytes(recipe, registry)
     return nodes, order
+
+
+def parse_sha(recipe, registry, *, shared_verify=None):
+    nodes, order, raw = _parse_bytes(recipe, registry, shared_verify)
+    return nodes, order, hashlib.sha256(raw).hexdigest()

@@ -110,21 +110,23 @@ def run_graph(plan, *, graph_cache_root=None):
                            support_id=support, temporal_support=temporal)
     producer_inputs = dict(plan_id=binding.plan_id, output='final')
 
-    def validate_product(value):
+    def validate_product(value, *, check_encoded=True):
         if type(value) is not dict:
             raise ValueError('identified JSON tectonics product required')
-        snapshot.encoded(value)
+        if check_encoded:
+            snapshot.encoded(value)
         plan.verify_product(value)
         return value
 
     def validate_inspection(value):
         snapshot.exact(value, ('schema', 'source_product', 'source_product_sha256',
                               'fields', 'scope'), 'tectonics inspection')
+        source = value['source_product']
         if (value['schema'] != 'atlas.w12-field-inspection.v1'
                 or value['scope'] != 'Read-only field inspection; no downstream physics'
-                or value['source_product_sha256'] != snapshot.sha(value['source_product'])):
+                or value['source_product_sha256'] != snapshot.sha(source)):
             raise ValueError('tectonics inspection binding differs')
-        validate_product(value['source_product'])
+        validate_product(source, check_encoded=False)
         if type(value['fields']) is not dict or not value['fields']:
             raise ValueError('complete field inspection inventory required')
         for name, field in value['fields'].items():
@@ -150,7 +152,7 @@ def run_graph(plan, *, graph_cache_root=None):
             raise ValueError('exact typed tectonics dependency required')
         value = incoming['tectonics']
         inventory = _field_inventory(plan, value, snapshot)
-        inspection = dict(schema='atlas.w12-field-inspection.v1', source_product=deepcopy(value),
+        inspection = dict(schema='atlas.w12-field-inspection.v1', source_product=value,
             source_product_sha256=snapshot.sha(value), fields=inventory,
             scope='Read-only field inspection; no downstream physics')
         return snapshot.emission(context, {'inspection': inspection_port}, {'inspection': inspection},
@@ -158,10 +160,11 @@ def run_graph(plan, *, graph_cache_root=None):
             source_status='WORKING NON-CANON', status='MODELLED')
 
     registry = {}
+    verify = binding.verify
     for name, operation, port in ((PRODUCER, produce, product_port),
                                   (INSPECTOR, inspect, inspection_port)):
         registry[name] = dict(sha256=snapshot.sha(dict(binding=binding.identity,
-            operation=name, port=port)), run=operation, verify=binding.verify)
+            operation=name, port=port)), run=operation, verify=verify)
 
     def stage(ident, operation, inputs, dependencies, outputs):
         return dict(stage_id=ident, category='plate_tectonics', producer_id=operation,
@@ -189,10 +192,8 @@ def run_graph(plan, *, graph_cache_root=None):
     cache = None if graph_cache_root is None else Store(
         Path(graph_cache_root), binding.identity, max_bytes=32 << 20)
     statistics = {}
-    binding.verify()
     graph = executor.run(snapshot, recipe, registry, store=cache,
-                         on_restore=restore, stats=statistics)
-    binding.verify()
+                         on_restore=restore, stats=statistics, shared_verify=verify)
     rows = graph['state']['rows']
     return dict(schema='atlas.w12-public-graph-result.v1', source_status='WORKING NON-CANON',
         graph=graph, product=deepcopy(rows['tectonics']['product']['values']['tectonics']),

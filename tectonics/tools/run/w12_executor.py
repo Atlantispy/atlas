@@ -30,7 +30,7 @@ def _frontiers(nodes, order, completed):
         ready = sorted(released, key=rank.__getitem__)
 
 
-def run(snapshot_module, recipe, registry, *, store=None, on_restore=None, stats=None):
+def run(snapshot_module, recipe, registry, *, store=None, on_restore=None, stats=None, shared_verify=None):
     """Execute/reuse a deterministic graph through an authenticated store."""
     s = snapshot_module
     metrics = {} if stats is None else stats
@@ -41,9 +41,8 @@ def run(snapshot_module, recipe, registry, *, store=None, on_restore=None, stats
                    restored_prefix_stage_ids=[], completed=False,
                    uncached_semantic_replay=False)
     recipe = deepcopy(recipe)
-    nodes, order = s.parse(recipe, registry)
+    nodes, order, recipe_sha = s.parse_sha(recipe, registry, shared_verify=shared_verify)
     until = len(order)
-    recipe_sha = s.sha(recipe)
     rows = {}
     if store is not None and (not callable(getattr(store, 'get', None))
                               or not callable(getattr(store, 'put', None))):
@@ -74,13 +73,16 @@ def run(snapshot_module, recipe, registry, *, store=None, on_restore=None, stats
                 'invocation': invocation,
                 'unknown': unknown}
 
-    def verify(ident):
+    def _registered(ident):
         registered = registry[nodes[ident]['producer_id']]
         if registered['sha256'] != nodes[ident]['producer_sha256']:
             raise ValueError('actual registered execution differs for stage '+ident
                 +': expected '+nodes[ident]['producer_sha256']
                 +'; actual '+str(registered['sha256']))
-        registered['verify']()
+        return registered
+
+    def verify(ident):
+        _registered(ident)['verify']()
 
     def check_mode(stage, result):
         if ((stage['mode'] == 'SUPPLIED_CONSTRAINT'
@@ -100,8 +102,8 @@ def run(snapshot_module, recipe, registry, *, store=None, on_restore=None, stats
         if row['producer_executed'] != expected_execution:
             raise ValueError('cached producer execution semantics differ')
         result, stage = row['product'], prepared['stage']
-        s.product(result, recipe['context'], stage['outputs'])
-        if s.digest(row['product_sha256']) != s.sha(result):
+        product_sha = s.product_sha(result, recipe['context'], stage['outputs'])
+        if s.digest(row['product_sha256']) != product_sha:
             raise ValueError('cached product hash differs')
         if not expected_execution:
             if result != prepared['unknown']:
@@ -199,7 +201,8 @@ def run(snapshot_module, recipe, registry, *, store=None, on_restore=None, stats
         'status': 'STOPPED' if until < len(order) else 'EXECUTED' if target_complete else 'INCOMPLETE',
         'whole_generator_implemented_claim': False, 'production_authorised': False,
         'canon_changed': False, 'acceptance_declarations_are_not_verified_authority': True}
+    last_verify = None
     for ident in order:
-        verify(ident)
+        last_verify = s.verify_adjacent(_registered(ident)['verify'], last_verify, shared_verify)
     metrics['completed'] = True
     return result

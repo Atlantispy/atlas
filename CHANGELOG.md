@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev472 - 2026-12-20
+
+- Encode each W12 graph recipe, cached product and restored inspection source once per validation using parse_sha, product_sha and the existing snapshot.sha. Keep separate validation and isolated-copy hashing for live producer returns. UNKNOWN still validates its emission and encodes again for hashing only on a miss.
+- Share the W12 binding verifier across adjacent registrations during parsing and completion. Keep every stage identity check and the checks around store and producer operations. Remove duplicate checks immediately around the executor and an extra copy of the inspection input. Each removed binding check saves one plan.verify() call and one adapter-source read. In the two-stage run_graph probe, binding-driven checks fell from 15 to 11 cold and from 11 to 7 warm. The native product reads are unchanged.
+- The graph adapter, snapshot and executor changes update the cache namespace and managed-job source bindings. Old entries cannot satisfy the new namespace. Later hits require a successful write. Compatible earlier jobs can continue subject to existing input, verified native dependency and attempt limits.
+- Package sources in tectonics/src and shared are unchanged. The version bump to 0.1.0.dev472 changes W12 execution identity under the 0.1.0.dev428 continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev471 - 2026-12-20
 
 - Share the W07 geological binding fixture across regional geology and workflow tests. test_w07_workflow no longer imports another test module.
