@@ -26,7 +26,7 @@ from atlas_tectonics._validation import finite_array
 from atlas_tectonics.planet.coordinates import SphericalFrame, _label
 from atlas_tectonics.kinematics import _unit
 from atlas_tectonics.history.geological_records import GeologySource
-from atlas_tectonics.planet.geometry import GeometryLimits, _limits, _json, _check_cancel
+from atlas_tectonics.planet.geometry import _limits, _json, _check_cancel
 from atlas_tectonics.plates.boundaries import BoundaryNetwork, save_boundary_network, load_boundary_network
 from atlas_tectonics.planet.spherical_atlas import SphericalAtlas, save_spherical_atlas, load_spherical_atlas
 from atlas_tectonics.planet.geometry_index import GeometryFeature, GeometryIndex
@@ -715,7 +715,6 @@ class PreparedRegionalForcing:
                                    selections=selections, backend=backend, cancel=cancel)
             pairs = samples.owner_pairs; values = samples.components_m_s
             starts = np.r_[0, np.flatnonzero(pairs[1:, 0] != pairs[:-1, 0])+1]
-            ends = np.r_[starts[1:], len(pairs)]
             # Resolve only a common EXACT sided value, never average different
             # plate velocities. Vector reduction avoids a Python loop per face.
             same = np.minimum.reduceat(values[:, 0], starts) == np.maximum.reduceat(values[:, 0], starts)

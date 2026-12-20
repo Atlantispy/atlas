@@ -25,7 +25,7 @@ from atlas_tectonics.integration.resources import select_budget
 from atlas_shared.execution.budgets import reserve_budgets
 from atlas_tectonics.integration.resources import check_event
 from atlas_tectonics.integration.reuse import ExecutionContext, content_record
-from atlas_tectonics.thermal.thermal_support import ThermalSupportParameters, _owner, _temperature
+from atlas_tectonics.thermal.thermal_support import _owner, _temperature
 from atlas_tectonics.spreading.spreading import PreparedRidgeSpreading
 
 if TYPE_CHECKING:

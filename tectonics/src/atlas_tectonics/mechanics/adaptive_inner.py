@@ -29,9 +29,7 @@ class AdaptiveInnerPolicy:
     strict_defect_relative: float = 1e-6
 
     def __post_init__(self):
-        for key, maximum in (('defect_fraction', 0.1),
-                             ('rhs_relative_cap', 1e-4),
-                             ('strict_defect_relative', 1.0)):
+        for key in ('defect_fraction', 'rhs_relative_cap', 'strict_defect_relative'):
             value = scalar(getattr(self, key), key, positive=True)
             object.__setattr__(self, key, value)
 

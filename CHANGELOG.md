@@ -3,6 +3,28 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev434 - 2026-12-20
+
+### Unused imports, locals and loop variables removed from 23 domain modules (audit MD-32)
+
+- In the mechanics, regional, spreading, subduction, surface and thermal
+  packages: 17 unused imports and one unused array (`ends` in
+  `regional/forcing.py`) removed, and 22 unused loop variables resolved. Most
+  are renamed with a leading underscore; `zip` loops keep their traversal.
+- Four policy checks (`anderson`, `adaptive_inner`, `preconditioner_reuse`,
+  `variable_stokes`) loop over field names only. The bounds paired with those
+  names have been unused since `0.1.0.dev90`; each field is still converted
+  with `scalar`, and nothing that release removed is restored.
+- In `subduction.py` the nonlinear loop counts with `step` and sets
+  `iteration = step` first, so the error record, statistics and result read the
+  same count. Parity is by inspection; no new check was added.
+- The version bump changes the package's execution identity (source edits
+  alone do not); the W12 continuation rules introduced in `0.1.0.dev428` still
+  apply.
+  `check_w07_mechanics.py` hashes every source file, so earlier W07 reports
+  cannot be paired with these sources (intended binding). One link in the
+  physical-integration guide follows the moved line.
+
 ## 0.1.0.dev433 - 2026-12-19
 
 ### Unused imports and locals removed from ten geometry modules (audit GM-27)

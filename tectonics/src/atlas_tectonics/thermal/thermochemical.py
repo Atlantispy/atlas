@@ -23,7 +23,7 @@ try:
 except ImportError:
     dct=idct=dst=idst=None
 from atlas_tectonics._validation import TectonicsError, scalar
-from atlas_tectonics.integration.resources import check_event_or_callable, json_sha256, select_budget
+from atlas_tectonics.integration.resources import check_event_or_callable, json_sha256
 from atlas_tectonics.mechanics.stokes import StokesBox2D
 from atlas_tectonics.materials.constitutive import BoussinesqMaterial, DiffusiveScales, RheologyProfile, _json
 

@@ -8,7 +8,6 @@ physical flux intermediate. Two-dimensional work is unsplit, not two 1D sweeps.
 """
 from __future__ import annotations
 import math
-import numpy as np
 from numba import njit
 
 

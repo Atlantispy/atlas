@@ -81,7 +81,7 @@ def _validate_definition(grid, left, right, scheme, backend):
 
 def _boundaries(u, left, right):
     values = []
-    for face, boundary, inward in ((u[0], left, u[0]>0), (u[-1], right, u[-1]<0)):
+    for _face, boundary, _inward in ((u[0], left, u[0]>0), (u[-1], right, u[-1]<0)):
         # This zero is a never-consumed placeholder for an outflow-only boundary,
         # not an inferred zero-thickness inflow. Reversal is validated afresh.
         values.append(0.0 if boundary.exterior_thickness_m is None else boundary.exterior_thickness_m)

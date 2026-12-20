@@ -26,7 +26,6 @@ from atlas_tectonics.integration.resources import _retain_result
 from atlas_tectonics.integration.reuse import content_record
 if TYPE_CHECKING:
     from collections.abc import Iterable
-    from atlas_tectonics.integration.coupling.regional_inventory import ComponentRegistry
 
 
 
@@ -579,7 +578,7 @@ class PreparedRegionalCollar3D:
                     mapped = {f'component_mass_kg:{i}': a for i, a in enumerate(donor['component_mass_kg'])}
                     mapped.update({k: a for k, a in donor.items() if k != 'component_mass_kg'})
                     arrays, binary = {}, result.arrays()
-                    for name, old in mapped.items():
+                    for name, _old in mapped.items():
                         _, _ = data['exact_input_stocks'][name], data['exact_stocks'][name]
                         values = binary['stock:'+name]
                         arrays[name] = values[list(indices)].reshape(self.cells)
@@ -690,7 +689,7 @@ class PreparedRegionalCollar3D:
                             capacity_projection.append(_enc(Fraction(cp_float)*mass-Fraction(value)))
                             del mass
                         boxes = self.cell_geometries(); indices = {}
-                        for ti, (row, gi) in enumerate(zip(rows, order)):
+                        for ti, (row, _gi) in enumerate(zip(rows, order)):
                             if row['kind'] != 'collar':
                                 continue
                             at = row['index']

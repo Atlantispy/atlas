@@ -14,8 +14,8 @@ from time import perf_counter
 import numpy as np
 
 from atlas_tectonics._validation import TectonicsError, scalar, input_shape, read_array, frozen
-from atlas_tectonics.materials.constitutive import DiffusiveScales, RheologyProfile, evaluate_rheology, _json
-from atlas_tectonics.regional.execution import (PreparedRegionalStokes2D, RegionalMechanicalSnapshot,
+from atlas_tectonics.materials.constitutive import evaluate_rheology, _json
+from atlas_tectonics.regional.execution import (RegionalMechanicalSnapshot,
                                  _array_hash, _hash, _name)
 from atlas_tectonics.mechanics.stokes_execution import _factored_scale
 from atlas_tectonics.integration.resources import check_event_or_callable

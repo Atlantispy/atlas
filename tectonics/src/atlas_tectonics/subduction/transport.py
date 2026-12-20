@@ -158,7 +158,7 @@ class PreparedSubductionTransport:
                 p3[element, 3+2*edge:5+2*edge] = (first, first+1) if a < b else (first+1, first)
             p3[element, 9] = len(points); points.append(tuple(vertices[cell[:3]].mean(axis=0)))
         boundary = []; interior = []; outgoing = {}
-        for first, incidence in entries.values():
+        for _first, incidence in entries.values():
             if len(incidence) == 1:
                 element, edge, a, b = incidence[0]
                 outgoing[a] = (b, element, edge)

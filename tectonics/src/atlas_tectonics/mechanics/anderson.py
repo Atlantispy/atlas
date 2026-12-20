@@ -11,7 +11,6 @@ import math
 import numpy as np
 from numpy.linalg import lstsq as _least_squares
 from atlas_tectonics._validation import TectonicsError, scalar
-from atlas_tectonics.materials.constitutive import _json
 
 _METHOD = 'atlas.anderson-type2-velocity.v1'
 _FINAL = 'fresh-picard-image-returned-si'
@@ -30,7 +29,7 @@ class AndersonPolicy:
     warmup_maps: int = 2
 
     def __post_init__(self):
-        for key,lo,hi in (('rcond',np.finfo(float).eps,1.),('coefficient_l1_limit',1.,1000.)):
+        for key in ('rcond', 'coefficient_l1_limit'):
             value=scalar(getattr(self,key),key,positive=True)
             object.__setattr__(self,key,value)
 

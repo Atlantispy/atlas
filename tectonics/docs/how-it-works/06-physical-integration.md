@@ -2868,7 +2868,7 @@ or transverse diffusion on an irregular mesh.
 
 The owner explicitly selects implicit first-order transport. The geometry
 producer establishes discrete geometric conservation before transport.
-The legacy wording in [snapshot metadata](../../src/atlas_tectonics/regional/collar3d.py#L593)
+The legacy wording in [snapshot metadata](../../src/atlas_tectonics/regional/collar3d.py#L592)
 is bound into result identity and remains for the next identity revision.
 Docstring changes can still affect source fingerprints.
 

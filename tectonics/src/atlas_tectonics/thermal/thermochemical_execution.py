@@ -8,7 +8,6 @@ Tosi variable-viscosity/yielding feedback; full convection benchmark acceptance
 and multidimensional damage remain future work. Legacy R4.2 is not relabelled.
 """
 from __future__ import annotations
-from atlas_tectonics.mechanics import preconditioner_reuse as _pr
 from atlas_tectonics.mechanics import adaptive_inner as _ai
 from contextlib import contextmanager
 from dataclasses import asdict

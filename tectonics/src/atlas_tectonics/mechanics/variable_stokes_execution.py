@@ -22,7 +22,7 @@ try:
     from scipy.sparse.linalg import LinearOperator, gmres, spilu, splu
 except ImportError:
     LinearOperator = gmres = spilu = splu = None
-from atlas_tectonics._validation import TectonicsError, scalar, input_shape, read_array
+from atlas_tectonics._validation import TectonicsError, scalar, read_array
 from atlas_tectonics._validation import _stored_array
 from atlas_tectonics.integration.resources import select_budget
 from atlas_shared.execution.budgets import MemoryLimitError
@@ -592,7 +592,7 @@ class PreparedVariableStokes2D:
         """Bounded request-local history; every accepted output is a fresh Picard image."""
         policy=self.anderson_policy
         images=[];errors=[];history=[];accepted=rejected=0
-        for index in range(self.policy.max_picard_iterations):
+        for _index in range(self.policy.max_picard_iterations):
             check_event_or_callable(cancel, 'constitutive work cancelled');self._coefficients(ec,ev)
             image,it=self._linear(rhs,vector,cancel)
             if self._adaptive_request is not None and self._adaptive_request.rows[-1]['history_reset']:

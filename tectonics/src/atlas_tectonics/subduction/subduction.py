@@ -20,7 +20,7 @@ import numpy as np
 from scipy.sparse.linalg import splu
 from scipy.special import erf, expit
 
-from atlas_tectonics._validation import TectonicsError, scalar
+from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics.integration.resources import select_budget
 from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.integration.resources import check_event_or_callable
@@ -672,7 +672,8 @@ class PreparedSubduction:
                 mixing = _LogViscosityAnderson(self.budget)
                 nonlinear_work.callback(mixing.close)
             converged = False
-            for iteration in range(1, MAX_NONLINEAR_ITERATIONS+1 if nonlinear else 2):
+            for step in range(1, MAX_NONLINEAR_ITERATIONS+1 if nonlinear else 2):
+                iteration = step     # read after the loop
                 check_event_or_callable(cancel, 'constitutive work cancelled')
                 if case != '1a':
                     self.heat.close()

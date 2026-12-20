@@ -11,7 +11,7 @@ import hashlib
 import math
 import numpy as np
 
-from atlas_tectonics._validation import TectonicsError, scalar, frozen
+from atlas_tectonics._validation import TectonicsError, scalar
 from atlas_tectonics._validation import within_budget
 from atlas_tectonics.materials.materials import _name, _json, _immutable_bytes, _account
 from atlas_tectonics.planet.parameters import PlateCoolingParameters

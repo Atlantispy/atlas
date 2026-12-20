@@ -65,8 +65,7 @@ class NonlinearStokesPolicy:
                     'work_balance_tolerance','viscosity_rtol'):
             value=scalar(getattr(self,key),key,positive=True)
             object.__setattr__(self,key,value)
-        for key,lo,hi in (('relaxation',0.,1.),('ilu_drop_tolerance',0.,.1),
-                          ('ilu_fill_factor',1.,100.),('max_viscosity_contrast',1.,1e30)):
+        for key in ('relaxation','ilu_drop_tolerance','ilu_fill_factor','max_viscosity_contrast'):
             value=scalar(getattr(self,key),key,nonnegative=True)
             object.__setattr__(self,key,value)
 

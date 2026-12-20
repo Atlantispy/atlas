@@ -192,7 +192,7 @@ class PreparedWater:
         owner = {i: i for i in groups}
         export = _sum(water[g.basin_of < 0])
         edges = sorted(g.saddles, key=lambda e: (e[2], e[0], e[1]))
-        for iteration in range(1+4*(len(groups)+1)*(len(edges)+1)):
+        for _iteration in range(1+4*(len(groups)+1)*(len(edges)+1)):
             check_event_or_callable(cancel, 'constitutive work cancelled')
             changed = False
             for a, b, sill in edges:
@@ -472,7 +472,7 @@ class PreparedWater:
                 groups,rates=self._rates(pools,forcing)
                 dt=self._event_dt(groups,duration-elapsed)
                 candidate=np.zeros(self._n)
-                for members,cells,h,volume,rate in groups:
+                for _members,cells,_h,volume,rate in groups:
                     v=volume+rate*dt
                     # Exact event cancellation may leave only signed roundoff.
                     if v < 0:

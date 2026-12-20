@@ -420,7 +420,7 @@ class PreparedRegionalStokes2D:
             for side, components in d['boundary_types'].items():
                 given = boundary_values[side]
                 boundary[side] = {}
-                for component, kind in components.items():
+                for component, _kind in components.items():
                     x, z = boundary_coordinates(d['nx'], d['nz'], d['width_m'], d['height_m'], side, component)
                     shape = input_shape(given[component])
                     if shape == ():

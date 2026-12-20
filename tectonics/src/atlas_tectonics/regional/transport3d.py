@@ -489,7 +489,7 @@ class PreparedRegionalTransport3D:
             change = -sum(np.diff(a, axis=i+1) for i, a in enumerate(transfer_arrays.values()))
             local = new-old-change
             accounts = []; offset = 0; arrays = {}
-            for key, initial in fields:
+            for key, _initial in fields:
                 count = mshape[0] if key == 'component_mass_kg' else 1
                 final = new[offset:offset+count]
                 arrays[key] = final if count > 1 or key == 'component_mass_kg' else final[0]

@@ -95,7 +95,7 @@ class RegionalInputBlock(RegionalMechanicalSnapshot):
             _effects(effect_ids)
         else:
             raise TectonicsError('unsupported regional mechanical input kind')
-        for name, shape in shapes.items():
+        for name, _shape in shapes.items():
             input_shape(fields[name], name)
         size = sum(int(np.prod(shape)) for shape in shapes.values())
         with select_budget(budget).reserve(64*size+65536, category='mechanical-input-capture'):

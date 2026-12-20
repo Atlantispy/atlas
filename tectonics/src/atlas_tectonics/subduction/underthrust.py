@@ -308,7 +308,7 @@ class PreparedUnderthrust:
             flat = tuple(_warp(p, interface, 0., True, resource, limits, cancel) for p in originals)
             if sum(p.vertex_count for p in flat) > limits.max_vertices:
                 raise GeometryError('flattened section vertex limit exceeded')
-            for role, p in zip(self._roles, flat):
+            for _role, p in zip(self._roles, flat):
                 shapely.get_coordinates(p._geom)[:, 1]
             self._flat = flat
             self._check_hosts(cancel)

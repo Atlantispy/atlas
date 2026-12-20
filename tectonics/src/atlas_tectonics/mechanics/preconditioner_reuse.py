@@ -33,8 +33,7 @@ class PreconditionerReusePolicy:
     iteration_floor: int = 40
 
     def __post_init__(self):
-        for key, lo, hi in (('maximum_log_change', 0., math.log(10.)),
-                            ('iteration_growth', 1., 1000.)):
+        for key in ('maximum_log_change', 'iteration_growth'):
             v = scalar(getattr(self, key), key, positive=True)
             object.__setattr__(self, key, v)
 

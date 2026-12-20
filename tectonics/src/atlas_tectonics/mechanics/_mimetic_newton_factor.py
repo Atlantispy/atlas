@@ -112,7 +112,7 @@ def _build(local, blocks, capacity, dt, free, size, active, held, budget,
                     add(i,j,dt*value)
         for i,value in enumerate(capacity):
             add(i,i,value)
-        for i,j,d,branch,k,gamma in active:
+        for i,j,d,branch,_k,gamma in active:
             check_event_or_callable(cancel, 'selected-J preconditioner cancelled')
             # Same correction derivative as L, not a frozen symmetric weight.
             left = d*(1+gamma) if branch==1 else d

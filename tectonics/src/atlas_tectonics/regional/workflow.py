@@ -21,9 +21,8 @@ from atlas_tectonics.crust.precursor_sampling import (PreparedPrecursor, save_in
 from atlas_tectonics.regional.forcing import (PreparedRegionalForcing, save_regional_forcing,
                                load_regional_forcing, _source_from_record)
 from atlas_tectonics.regional.workflow_geometry import RegionalColumnSupport, build_workflow_cells
-from atlas_tectonics.materials.materials import (MaterialCohort, MaterialState, MaterialBoundary,
-    material_timestep_limit, save_material_state, load_material_state, _end_time,
-    _hash_array, _transition_record, _positive_total)
+from atlas_tectonics.materials.materials import (MaterialCohort, MaterialState,
+    material_timestep_limit, save_material_state, load_material_state, _end_time)
 from atlas_tectonics.integration.reuse import ExecutionContext, PreparedInput, ReuseController, cached_material_transport, content_record
 from atlas_tectonics.integration.resources import select_budget
 from atlas_tectonics.integration.resources import is_sha256, json_sha256
