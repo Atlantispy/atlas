@@ -39,7 +39,7 @@ try:
     if any(next(root.rglob('*.pyc'), None) is not None for root in (package, shared)):
         raise ValueError('local bytecode exists; use a clean source-only checkout')
     sys.path.insert(1, str(shared.parent))
-    from atlas_tectonics.plates.reference_dataset import (source_manifest,verify_source_bytes,
+    from atlas_tectonics.plates.reference_dataset import (source_manifest,
         load_pb2002,ReferenceDataError,PB2002_FILES)
     from atlas_tectonics.plates.reference_acceptance import reference_dataset_report
 except (ImportError, OSError, ValueError) as exc:
@@ -68,13 +68,13 @@ def acquire(destination: Path, *, opener=urlopen):
                 if final.scheme!='https' or final.hostname!='raw.githubusercontent.com':
                     raise ReferenceDataError('unexpected data-download redirect')
                 raw=stream.read(source['bytes']+1)
-            verify_source_bytes(source['path'],raw)
             path=staging/source['path'];path.parent.mkdir(parents=True,exist_ok=True)
             path.write_bytes(raw)
         dataset=load_pb2002(staging)
         (staging/'SOURCE_MANIFEST.json').write_text(json.dumps(dataset.provenance(),indent=2)+'\n',encoding='utf-8')
         if destination.exists():raise FileExistsError('destination appeared during preparation')
         staging.rename(destination)
+        return dataset
     finally:
         if staging.exists():shutil.rmtree(staging)
         claim.unlink(missing_ok=True)
@@ -89,16 +89,17 @@ def main(argv=None):
     parser.add_argument('--assess-use', action='store_true',
         help='assess reviewed limited source uses; does not pass strict consistency or geological validation')
     args=parser.parse_args(argv)
+    dataset=None
     if args.download:
         # Only the known default container directory is created as a convenience.
         if args.data==ROOT/'reference_data'/'pb2002':args.data.parent.mkdir(exist_ok=True)
-        acquire(args.data)
+        dataset=acquire(args.data)
     if args.assess_use:
-        from atlas_tectonics.plates.reference_use import prepare_reference_use
-        plan = prepare_reference_use(args.data)
+        from atlas_tectonics.plates.reference_use import ReferenceUsePlan
+        plan = ReferenceUsePlan(args.data, _dataset=dataset)
         print(json.dumps(plan.summary(), indent=2, allow_nan=False))
         return 0
-    report=reference_dataset_report(load_pb2002(args.data))
+    report=reference_dataset_report(load_pb2002(args.data) if dataset is None else dataset)
     print(json.dumps(report,indent=2,allow_nan=False))
     return 0 if report['status']=='PASS_COMPLETE_REFERENCE_CHECKS' else 1
 

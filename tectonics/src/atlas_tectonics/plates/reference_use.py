@@ -127,11 +127,11 @@ class ReferenceUsePlan:
     policy_id: str
     dataset_id: str
 
-    def __init__(self, directory, *, budget=None, cancel=None):
+    def __init__(self, directory, *, budget=None, cancel=None, _dataset=None):
         _check_cancel(cancel)
         with select_budget(budget).reserve(16 << 20, category='plate-reference-use'):
             policy = reference_use_policy()
-            dataset = load_pb2002(directory, budget=budget, cancel=cancel)
+            dataset = load_pb2002(directory, budget=budget, cancel=cancel) if _dataset is None else _dataset
             report = reference_dataset_report(dataset, budget=budget, cancel=cancel)
             frozen = _freeze(report)
             # Exact canonical keys are prepared once. Repeated eligibility

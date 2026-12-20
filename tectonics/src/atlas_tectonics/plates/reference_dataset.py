@@ -52,6 +52,13 @@ BOUNDARY_CLASSES = ('CCB', 'CTF', 'CRB', 'OSR', 'OTF', 'OCB', 'SUB')
 _END = '*** end of line segment ***'
 _COORD = re.compile(r'^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][+-]?\d+)?)\s*,\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][+-]?\d+)?)\s*$')
 _BOUNDARY = re.compile(r'^[A-Z]{2}[-/\\][A-Z]{2}$')
+_PB2002_PINS = {p: (g, n) for p, g, n in PB2002_FILES}
+
+
+def _git_blob(raw: bytes) -> str:
+    digest = hashlib.sha1(f'blob {len(raw)}\0'.encode('ascii'))
+    digest.update(raw)
+    return digest.hexdigest()
 
 
 def source_manifest() -> dict:
@@ -76,6 +83,9 @@ def verify_source_bytes(name: str, raw: bytes) -> str:
     The Git SHA-1 matches a published object, not a signature. SHA-256 then binds
     the actual bytes to downstream records. No newline or encoding repair occurs.
     """
+    expected, length = _PB2002_PINS[name]
+    if len(raw) != length or _git_blob(raw) != expected:
+        raise ReferenceDataError(f'{name}: pinned source identity mismatch')
     return hashlib.sha256(raw).hexdigest()
 
 

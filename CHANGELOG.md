@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev514 - 2026-12-20
+
+- Restore PB2002 external byte-pin checks (exact length and streaming Git blob SHA-1) in `verify_source_bytes` using a module-level pin table.
+- Remove the redundant pre-staging `verify_source_bytes` call and import in `tectonics/tools/check/prepare_plate_reference.py`, return the verified `PB2002Dataset` from `acquire()` after publication, and pass it directly into `reference_dataset_report` or `ReferenceUsePlan(..., _dataset=dataset)` on `--download` so each staged input is verified once and the dataset is parsed once while keeping `--verify-only` independent and preserving redirect, size, budget, cancellation, and all-or-none staging cleanup.
+- `atlas-shared` remains at `0.1.48`. The version bump to `0.1.0.dev514` changes W12 execution identity under the `0.1.0.dev428` continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev513 - 2026-12-20
 
 - Remove throwaway ledger decoding, redundant wrappers (`verify_live`, `validate_saved`), the `validate_collar` wrapper and unused `_grouped_account_records` parameters and dead unpacking in `joined_consumer.py` (updating `collar3d.py`), drop the no-op metadata decode in `checkpoint_consumer.validate_live_call`, defer `joined-heat:` dict construction in `spatial_owner.py` to the non-composed branch, and remove redundant binding/borrowed rechecks and uncalled helpers in `native_issuer.py` (fixing the stale comment in `mesh_patch.py`).
