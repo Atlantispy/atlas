@@ -103,12 +103,21 @@ class CompactMeshStore:
         with _workspace(self.budget, 2*expected_size+65536+8*self.store.limits.max_manifest_bytes,
                         'compact-support-read'):
             with self.store._read_scope(budget=self.budget):
-                self._manifest(key)
+                manifest = self._manifest(key)
+                if manifest is None:
+                    raise CompactStoreRefused('missing support snapshot')
+                row = manifest['arrays'].get(name)
+                if row is None or row['dtype'] != '|u1' or row['shape'] != [expected_size]:
+                    raise CompactStoreRefused('support array size or dtype differs')
                 buffer, offset = bytearray(expected_size), 0
                 for start, chunk in self.store.iter_chunks(key, name, budget=self.budget):
                     _cancel(cancel)
+                    if start != offset or offset+chunk.size > expected_size:
+                        raise CompactStoreRefused('support chunk coverage differs')
                     buffer[offset:offset+chunk.size] = memoryview(chunk).cast('B')
                     offset += chunk.size
+                if offset != expected_size or sha256(buffer).hexdigest() != content:
+                    raise CompactStoreRefused('support content hash or length differs')
                 _cancel(cancel)
                 return bytes(buffer)
 
@@ -133,6 +142,8 @@ class CompactMeshStore:
                     buffer[position:position+high-low] = raw[low:high]
                     position += high-low
                     del raw
+            if position != size or sha256(buffer).hexdigest() != content:
+                raise CompactStoreRefused('support content hash or length differs')
             _cancel(cancel)
             return bytes(buffer)
 
@@ -143,7 +154,6 @@ class CompactMeshStore:
         with _workspace(self.budget, 8*self.store.limits.max_manifest_bytes,
                         'compact-store-support-metadata'):
             with self.store._read_scope(budget=self.budget):
-                self._manifest(key)
                 return self._read_bytes(key, 'bytes', expected_nbytes, content_sha256, cancel=cancel)
 
     def publish(self, metadata, arrays, *, expected_geometry_id, source_producer=None,
@@ -204,15 +214,25 @@ class CompactMeshStore:
 
     def _root(self, key):
         manifest = self._manifest(key)
+        if manifest is None:
+            raise CompactStoreRefused('invalid compact mesh root')
         record = manifest['metadata']
-        record['geometry_id']
-        if record['parent_snapshot'] is not None:
-            record['parent_snapshot']
+        required = {'schema', 'geometry_id', 'codec_metadata', 'supports',
+                    'source_producer', 'parent_snapshot', 'authority'}
+        if (type(record) is not dict or set(record) != required or record['schema'] != SCHEMA
+                or record['authority'] != AUTHORITY or _digest(record) != key
+                or type(record['supports']) is not dict
+                or type(record['codec_metadata']) is not dict
+                or type(record['codec_metadata'].get('arrays')) is not dict):
+            raise CompactStoreRefused('invalid compact mesh root')
         expected = {'mesh:'+name for name in record['codec_metadata']['arrays']}
-        for content, size in record['supports'].items():
-            _support_record(content, size)
         if record['supports']:
             expected.add(SUPPORT_ARRAY)
+            row = manifest['arrays'].get(SUPPORT_ARRAY)
+            if row is None or row['dtype'] != '|u1' or row['shape'] != [sum(record['supports'].values())]:
+                raise CompactStoreRefused('root packed support descriptor differs')
+        if set(manifest['arrays']) != expected:
+            raise CompactStoreRefused('root array inventory differs')
         return manifest, record
 
     def open(self, key, *, expected_geometry_id, cancel=None):
@@ -222,6 +242,8 @@ class CompactMeshStore:
                         'compact-store-open-metadata'):
             with self.store._read_scope(budget=self.budget):
                 manifest, record = self._root(key)
+                if record['geometry_id'] != expected_geometry_id:
+                    raise CompactStoreRefused('independently expected geometry ID differs')
                 names = record['codec_metadata']['arrays']
                 total = sum(math.prod(manifest['arrays']['mesh:'+name]['shape'])*
                             np.dtype(manifest['arrays']['mesh:'+name]['dtype']).itemsize for name in names)

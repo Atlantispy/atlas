@@ -34,14 +34,6 @@ def _kind(plan):
     raise TectonicsError('typed prepared W06 ocean cooling plan required')
 
 
-def _parent(value, label):
-    return value
-
-
-def _count(value):
-    return value
-
-
 def _work_bytes(plan, export_count):
     # Includes captured thermal buffers, derived geometry/fields and metadata
     # identity serialisation with maximally escaped 256-character identifiers.
@@ -157,12 +149,17 @@ def restore_ocean(plan, arrays, meta, *, time_s, intervals, motion_parent_id,
     kind = _kind(plan); check_event(cancel, 'regional transport cancelled; no candidate published')
     end = scalar(time_s, 'expected checkpoint time'); count = intervals
     origin = plan.spreading.time_s
+    if type(meta) is not dict or set(meta) != _META_KEYS:
+        raise TectonicsError('invalid ocean checkpoint metadata keys')
     export_count = meta['export_count']
-    for key in ('plan_id', 'motion_plan_id', 'execution_id', 'motion_state_id', 'thermal_state_id'):
-        meta[key]
-    meta['motion_parent_id']
-    meta['thermal_parent_id']
-    if (meta['time_s'] != end or meta['intervals'] != count
+    if (type(export_count) is not int or export_count < 0
+            or (kind == 'constant' and export_count != 2)):
+        raise TectonicsError('invalid ocean checkpoint export count')
+    if (meta['schema'] != _SCHEMA or meta['kind'] != kind or meta['plan_id'] != plan.plan_id
+            or meta['motion_plan_id'] != plan.spreading.plan_id
+            or meta['execution_id'] != plan.spreading.execution_id
+            or type(meta['time_s']) is not float or meta['time_s'] != end
+            or meta['intervals'] != count
             or meta['motion_parent_id'] != motion_parent_id
             or meta['thermal_parent_id'] != thermal_parent_id):
         raise TectonicsError('incompatible ocean checkpoint source/clock/parent binding')
@@ -170,6 +167,8 @@ def restore_ocean(plan, arrays, meta, *, time_s, intervals, motion_parent_id,
     shapes = dict(cell_values=(n, p+5), centre_values=(n, p+5), heat_accounts_j=(10,), water_accounts_m3=(6,))
     if kind == 'history':
         shapes['export_accounts'] = (export_count, 2)
+    if arrays.keys() != shapes.keys():
+        raise TectonicsError('invalid ocean checkpoint array names')
     for name, shape in shapes.items():
         if (type(arrays[name]) is not np.ndarray or arrays[name].dtype != np.dtype('float64')
                 or arrays[name].shape != shape):
@@ -181,18 +180,24 @@ def restore_ocean(plan, arrays, meta, *, time_s, intervals, motion_parent_id,
         captured = {name: frozen(value) for name, value in arrays.items()}
         elapsed = scalar(end-origin, 'checkpoint elapsed time', nonnegative=True)
         motion = plan.spreading._evaluate(end, elapsed, count, motion_parent_id, resource, cancel)
+        if motion.state_id != meta['motion_state_id']:
+            raise TectonicsError('ocean checkpoint motion identity mismatch')
         occupied, fraction, valid = _geometry(plan, motion, kind)
         if kind == 'history':
+            if len(motion.exports) != export_count:
+                raise TectonicsError('ocean checkpoint first-exit count mismatch')
             values = captured['export_accounts']
             exports = tuple(HistoryThermalExport(history,
                 plan.parameters.left_export_id if history.side == 'left' else plan.parameters.right_export_id,
-                float(row[0]), float(row[1])) for history, row in zip(motion.exports, values))
+                float(row[0]), float(row[1])) for history, row in zip(motion.exports, values, strict=True))
             make = _history_state
         else:
             exports = _export_history(plan.spreading, elapsed, plan.parameters)
             make = _constant_state
         result = make(plan, motion, thermal_parent_id, exports, captured['cell_values'],
             captured['centre_values'], fraction, valid, captured['heat_accounts_j'], captured['water_accounts_m3'])
+        if result.state_id != meta['thermal_state_id']:
+            raise TectonicsError('ocean checkpoint thermal identity mismatch')
         try:
             with np.errstate(over='raise', invalid='raise', divide='raise'):
                 _fields(plan, result.cell_values, fraction > 0.)

@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev495 - 2026-12-20
+
+- Restore blockwise finiteness verification when constructing detached compact heat snapshots so non-finite floating-point entries raise `TectonicsError` instead of being admitted.
+- Restore array descriptor, chunk coverage and SHA-256 content-hash checks on compact mesh support reads, validate compact mesh root metadata, key digests, packed support descriptors and array inventories (including refusing missing roots cleanly), and verify the caller's expected geometry identifier on open.
+- Remove unused placeholder helpers from ocean checkpoint restoration, enforce schema, kind, plan, motion-plan, execution, float-clock and state-identity equality on restore, verify first-exit export counts, and pair exported accounts strictly.
+- `atlas-shared` remains at `0.1.48`. The version bump to `0.1.0.dev495` changes W12 execution identity under the `0.1.0.dev428` continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev494 - 2026-12-20
 
 - `atlas_tectonics.thermal.magmatic_transfer`: enforce thermodynamic conventions and phase rules on declared magma sources at preparation and in each published remainder, enforce execution-context and plan lifecycle checks against closed or re-entrant use (after cancellation checks), require unique node and component identifiers and supported magmatic node kinds, and refuse failed variable-mass integrations, self-transfers, empty pass-throughs, isolated empty heating, matrix and vector shape mismatches, unresolved clocks, mismatched declared end times and negative extensive transfer stocks.
