@@ -253,7 +253,7 @@ class AdditionalIntegration(unittest.TestCase):
         for i,j in hit.pairs:groups[int(i)].add(hit.owner_ids[int(j)])
         for expected,actual in zip(a.patches,groups):self.assertEqual(actual,{expected.plate_id})
     def test_stage4_geology_accepts_the_same_atlas_without_relabelling(self):
-        from tests.planet.test_w01_geological_description import make
+        from tests.fixtures.w01_geology_fixtures import make
         from atlas_tectonics import save_geological_case,load_geological_case
         case=make(self.atlas)
         with tempfile.TemporaryDirectory() as tmp,ArrayStore(Path(tmp)/'case.db',StoreLimits(65536,16<<20,64<<20)) as store:

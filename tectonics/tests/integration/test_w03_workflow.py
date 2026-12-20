@@ -23,7 +23,7 @@ from atlas_tectonics.integration.reuse import CachePolicy
 from atlas_tectonics.codecs.storage import ArrayStore
 from atlas_tectonics.integration.workflows.drained_column_workflow import (initialise_w03_columns, advance_w03_columns,
     evolve_w03_columns, save_w03_columns, load_w03_columns)
-from tests.planet.test_w01_geological_description import ROCK, WATER, SOURCE, column, layer
+from tests.fixtures.w01_geology_fixtures import ROCK, WATER, SOURCE, column, layer
 from tests.planet.test_w01_initial_sampling import initial
 from tests.regional.test_w01_regional_forcing import box, definition, motion, planar, store_limits
 from tests.fixtures.w03_thermal_fixtures import MAT, SUPPORT

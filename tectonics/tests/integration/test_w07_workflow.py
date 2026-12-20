@@ -29,7 +29,7 @@ from atlas_tectonics.codecs.storage import ArrayStore, Compression, StoreError, 
 from tests.fixtures.workflow_store import InterruptingStore
 from atlas_tectonics.planet.surface_geometry import cell_volume_and_flux
 from atlas_tectonics.integration.workflows.regional_mechanics_workflow import PreparedW07Workflow, W07BoundaryMotion
-from tests.planet.test_w01_geological_description import SOURCE
+from tests.fixtures.w01_geology_fixtures import SOURCE
 from tests.regional.test_w07_geology import geology_fixture
 
 

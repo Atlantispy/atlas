@@ -37,7 +37,7 @@ from atlas_tectonics.materials.material_library import (restore_material_library
 from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits, StoreError
 from atlas_tectonics.integration.reuse import ExecutionContext
-from tests.planet.test_w01_geological_description import regional
+from tests.fixtures.w01_geology_fixtures import regional
 
 LIB=earth_material_library()
 CASE=json.loads((Path(__file__).resolve().parents[2]/"cases/w01_earth_materials.json").read_text())

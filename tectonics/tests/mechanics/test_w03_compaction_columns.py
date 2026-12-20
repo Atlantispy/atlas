@@ -19,7 +19,7 @@ from atlas_tectonics.integration.reuse import cached_compaction_response, ReuseC
 from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits
 from tests.planet.test_w01_initial_sampling import initial
-from tests.planet.test_w01_geological_description import ingredients, column, layer, ROCK, WATER
+from tests.fixtures.w01_geology_fixtures import ingredients, column, layer, ROCK, WATER
 
 
 MODEL = CompactionParameters('test', 'synthetic, not Earth calibration', .1, .02, 1e5, 1e8, 0., .8)

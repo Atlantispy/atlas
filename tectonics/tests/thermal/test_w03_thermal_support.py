@@ -17,7 +17,7 @@ from atlas_tectonics import (ThermalParameters, PlateCoolingParameters,
 from atlas_tectonics.integration.reuse import cached_plate_thermal_response, CachePolicy, ReuseController
 from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits
-from tests.planet.test_w01_geological_description import ingredients
+from tests.fixtures.w01_geology_fixtures import ingredients
 from tests.planet.test_w01_initial_sampling import initial, regional_case
 from tests.fixtures.w03_thermal_fixtures import MAT, SUPPORT
 

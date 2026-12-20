@@ -18,7 +18,7 @@ from atlas_tectonics import (
 )
 from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits
 from atlas_shared.execution.budgets import WorkBudget
-from tests.planet.test_w01_geological_description import ingredients, column, layer, ROCK, WATER, TEMP
+from tests.fixtures.w01_geology_fixtures import ingredients, column, layer, ROCK, WATER, TEMP
 from tests.fixtures.precursor_fixtures import policy
 
 

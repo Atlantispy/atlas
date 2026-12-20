@@ -195,7 +195,7 @@ class PlanarMotionChecks(unittest.TestCase):
             with self.assertRaises(MotionReductionError): faces(p,RegionalGrid1D(1,1.,1.))
 
     def test_all_geological_description_bytes_survive_queries(self):
-        from tests.planet.test_w01_geological_description import rich
+        from tests.fixtures.w01_geology_fixtures import rich
         case=rich(); old=case.descriptor(); identity=case.definition_id
         ms=tuple(motion(x,frame='test-frame',epoch='test-epoch') for x in ('p1','p2'))
         d=definition(case.topology,ms,epoch_id='test-epoch')

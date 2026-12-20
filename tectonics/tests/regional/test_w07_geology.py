@@ -20,7 +20,7 @@ from atlas_tectonics.regional.forcing import RegionalReduction
 from atlas_tectonics.regional.workflow import PreparedRegionalWorkflow
 from atlas_tectonics.regional.workflow_geometry import RegionalColumnSupport
 from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
-from tests.planet.test_w01_geological_description import SOURCE, ROCK, TEMP, column, layer
+from tests.fixtures.w01_geology_fixtures import SOURCE, ROCK, TEMP, column, layer
 from tests.planet.test_w01_initial_sampling import initial
 from tests.regional.test_w01_regional_forcing import box, definition, motion, planar
 from tests.integration.test_w01_workflow import workflow_fixture, STEADY_LEFT, RIGHT

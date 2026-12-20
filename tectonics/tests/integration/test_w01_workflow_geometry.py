@@ -11,7 +11,7 @@ from atlas_tectonics import (BoundaryRegion, GeologicalCase, RegionalGrid1D,
 from atlas_tectonics.regional.workflow_geometry import RegionalColumnSupport, build_workflow_cells
 from atlas_tectonics.regional.forcing import PreparedRegionalForcing, MotionReductionError
 from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
-from tests.planet.test_w01_geological_description import ingredients, column, layer
+from tests.fixtures.w01_geology_fixtures import ingredients, column, layer
 from tests.planet.test_w01_initial_sampling import initial
 from tests.regional.test_w01_regional_forcing import (SOURCE, atlas, box, definition, faces,
     motion, network, planar, reduction, spherical)

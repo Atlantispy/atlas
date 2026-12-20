@@ -1,6 +1,6 @@
 # Atlas: current development state
 
-**Source baseline** — `remake` on 20 December 2026, tectonics `0.1.0.dev457` and `atlas-shared` `0.1.47`.
+**Source baseline** — `remake` on 20 December 2026, tectonics `0.1.0.dev458` and `atlas-shared` `0.1.47`.
 
 The [seeded chain](../tectonics/docs/how-it-works/06-physical-integration.md#run-the-iv1--iv2-chain-on-a-seeded-world) now reports its experimental status even on a clean `PASS`. The [kernel checks](../shared/docs/exact.md#qualification) cover selected numerical operations. Both production and scientific acceptance remain false.
 

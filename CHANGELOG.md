@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev458 - 2026-12-20
+
+- Share W01 declarative geology records and case builders through w01_geology_fixtures.py, indexed in docs/SHARED_ENGINEERING.md. All 12 callers now avoid importing test_w01_geological_description. Material library, initial sampling, plate layout revision and regional forcing tests now import no other tests. Drop the unused local YOUNG and avoid rebuilding the regional network to identify its type in rich().
+- check_w07_workflow.sources() now includes the extracted fixture alongside the existing top-level tests/test_w01*.py glob, which misses nested planet tests. This binds the extracted inputs without guaranteeing coverage of every indirect W01 dependency. Historical reports retain their original digests.
+- IT-07 remains open with 61 package-qualified imports (24 callers, 13 targets) and 70 imports in the broader inventory (29 callers, 19 targets).
+- Package sources in tectonics/src and shared are unchanged. The version bump to 0.1.0.dev458 changes W12 execution identity under the 0.1.0.dev428 continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev457 - 2026-12-20
 
 - Move mixed into i05_fixtures.py and index both callers in docs/SHARED_ENGINEERING.md. I04 feedback now uses the fixture directly without constructing a PropertyPorts test case. This removes its only cross-test import and the last incoming import of test_i05_properties. No tools/check source list names that module.
