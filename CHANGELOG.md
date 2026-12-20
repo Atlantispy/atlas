@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev455 - 2026-12-20
+
+- Share Euler plate-coupling fixtures across direct and multigrid tests. Q is now read-only. The new regional_plate_coupling_fixtures.py entry in docs/SHARED_ENGINEERING.md links both callers. This removes the sole import of test_regional_plate_coupling. Multigrid still imports test_regional_execution3d and test_regional_evolution3d.
+- The check_regional3d.bindings() list is unchanged. It computes the digest of test_regional_multigrid3d.py at runtime and never listed test_regional_plate_coupling.py. Historical reports retain their original digests.
+- IT-07 remains open with 78 package-qualified imports (29 callers, 16 targets) and 87 imports in the broader inventory (34 callers, 22 targets).
+- Package sources in tectonics/src and shared are unchanged. The version bump to 0.1.0.dev455 changes W12 execution identity under the 0.1.0.dev428 continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev454 - 2026-12-20
 
 - Share steady 2D W07 Stokes helpers (pattern, prepare, inputs and solve) across regional execution, rheology and W12 port tests. This removes both imports of test_regional_execution. Rheology now imports no other test module. The reference fields and existing Stokes fixtures are unchanged.

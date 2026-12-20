@@ -434,7 +434,7 @@ class MultigridPlanTests(unittest.TestCase):
 class MultigridConsumerTests(unittest.TestCase):
     def test_plate_torque_coupling_recovers_the_analytical_twist(self):
         import tectonics.tools.run.regional_plate_coupling as plates
-        import tests.regional.test_regional_plate_coupling as fixture
+        import tests.fixtures.regional_plate_coupling_fixtures as fixture
         boundary = {side: ('traction',)*3 for side in SIDES}
         boundary['z0'] = boundary['z1'] = ('velocity',)*3
         with PreparedRegionalStokes3D((2, 2, 2), (2., 3., 4.), 2., boundary,
