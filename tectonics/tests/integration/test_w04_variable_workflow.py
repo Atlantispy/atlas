@@ -6,8 +6,8 @@ import unittest
 import numpy as np
 from numpy.testing import assert_allclose, assert_array_equal
 
-from atlas_tectonics import (RigidityProfile1D,VariableFlexureAccuracy,FlexureBoundary1D,
-    PreparedW04Support,project_w04_support,RegionalGrid1D)
+from atlas_tectonics import (FlexureBoundary1D, PreparedW04Support,
+    project_w04_support)
 from atlas_tectonics._validation import TectonicsError
 from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.integration.reuse import CachePolicy
@@ -15,24 +15,9 @@ from atlas_tectonics.codecs.storage import ArrayStore
 from atlas_tectonics.integration.workflows.drained_column_workflow import save_w03_columns,load_w03_columns
 from tests.integration.test_w03_workflow import initialise,workflow_fixture
 from tests.integration.test_w04_workflow import surface
-from tests.fixtures.w04_regional_fixtures import CONTINUOUS,exterior,ELASTIC
+from tests.fixtures.w04_regional_fixtures import (ACCURACY, CONTINUOUS,
+    VARIABLE_SOURCE as SOURCE, exterior, profile)
 from tests.regional.test_w01_regional_forcing import store_limits
-
-
-SOURCE='synthetic variable-support integration, not geological calibration'
-ACCURACY=VariableFlexureAccuracy(SOURCE,1e-3,1e-10,1e-10,1e-10)
-
-
-def profile(state,*,halo=0,frame=None,te=None,far=True,source=SOURCE):
-    grid=state.material.grid;n=grid.cells+2*halo
-    full=RegionalGrid1D(n,n*grid.spacing_m,grid.origin_m-halo*grid.spacing_m)
-    ids=state.source_workflow.initial_samples.descriptor()
-    material=(ELASTIC.young_modulus_pa,1.,ELASTIC.poisson_ratio)
-    return RigidityProfile1D(full,np.full(n,ELASTIC.young_modulus_pa),
-        np.linspace(1.,1.5,n) if te is None else te,np.full(n,ELASTIC.poisson_ratio),
-        source_id=source,frame_id=ids['frame_id'] if frame is None else frame,
-        datum_id=state.binding.depth_reference_id,epoch_id=state.binding.epoch_id,
-        far_left=material if far else None,far_right=material if far else None)
 
 
 class W04VariableWorkflowTests(unittest.TestCase):

@@ -16,10 +16,10 @@ from atlas_tectonics.codecs.tectonic_history_codec import (
     pack_history_result, restore_history_result, history_result_id, history_result_nbytes,
 )
 from tests.fixtures.underthrust_fixtures import fixture, parcels, rectangle
-from tests.mechanics.test_evolving_flexure import supplied, datum, PERIODIC, ACCURACY
+from tests.mechanics.test_evolving_flexure import supplied, datum, PERIODIC
 from tests.integration.test_w03_workflow import initialise, workflow_fixture
 from tests.integration.test_w04_workflow import surface
-from tests.integration.test_w04_variable_workflow import profile
+from tests.fixtures.w04_regional_fixtures import ACCURACY, profile
 from tests.fixtures.evolving_mechanics_fixtures import prepare, request, context, pressure, material, boundary, block, pattern
 
 

@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev456 - 2026-12-20
+
+- Share variable-rigidity profiles and accuracy settings through w04_regional_fixtures.py across W04 variable workflow, evolving flexure, history codec, history and validation gap tests. This removes all four imports of test_w04_variable_workflow. Evolving flexure still imports test_w03_workflow and test_w04_workflow. Update the shared engineering index.
+- check_tectonic_history.source_binding() records loaded tests.* sources dynamically, including w04_regional_fixtures.py. Historical reports retain their original source digests.
+- IT-07 remains open with 74 package-qualified imports (29 callers, 15 targets) and 83 imports in the broader inventory (34 callers, 21 targets).
+- Package sources in tectonics/src and shared are unchanged. The version bump to 0.1.0.dev456 changes W12 execution identity under the 0.1.0.dev428 continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev455 - 2026-12-20
 
 - Share Euler plate-coupling fixtures across direct and multigrid tests. Q is now read-only. The new regional_plate_coupling_fixtures.py entry in docs/SHARED_ENGINEERING.md links both callers. This removes the sole import of test_regional_plate_coupling. Multigrid still imports test_regional_execution3d and test_regional_evolution3d.
