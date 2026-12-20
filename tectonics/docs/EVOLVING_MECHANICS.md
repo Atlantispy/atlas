@@ -101,8 +101,10 @@ bytes, source and producer state are bound into the resulting force input.
 `PreparedEvolvingRegionalMechanics.evaluate(request)` produces a quasi-static
 mechanical snapshot. Changing force/boundary values reuse the existing operator;
 changed viscosity refills the coefficients and factors while retaining geometry.
-Identical coefficients retain factors even when provenance changes. A latest
-identical request still verifies live source identity. Only one current operator
+Identical coefficients retain factors even when provenance changes. A repeat of
+the latest request checks regional plan ownership, availability and cancellation
+before returning the retained response. It skips the transient input reservation,
+force assembly and solve. Only one current operator
 and latest response are retained. Geometry, boundary types and pressure convention
 changes need a new plan, not a silently reused incompatible operator.
 

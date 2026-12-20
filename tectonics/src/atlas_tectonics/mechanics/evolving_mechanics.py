@@ -95,13 +95,12 @@ class RegionalInputBlock(RegionalMechanicalSnapshot):
             _effects(effect_ids)
         else:
             raise TectonicsError('unsupported regional mechanical input kind')
-        for name, _shape in shapes.items():
-            input_shape(fields[name], name)
+        dims = {name: input_shape(fields[name], name) for name in shapes}
         size = sum(int(np.prod(shape)) for shape in shapes.values())
         with select_budget(budget).reserve(64*size+65536, category='mechanical-input-capture'):
             arrays = {}
             for name, shape in shapes.items():
-                a = (np.full(shape, scalar(fields[name], name)) if input_shape(fields[name]) == ()
+                a = (np.full(shape, scalar(fields[name], name)) if dims[name] == ()
                      else read_array(fields[name], name))
                 arrays[name] = a
             metadata = dict(schema='atlas.regional-input-block.v1', context=asdict(c), kind=kind,
@@ -253,9 +252,16 @@ class PreparedEvolvingRegionalMechanics:
 
     def evaluate(self, request, *, cancel=None):
         check_event_or_callable(cancel, 'constitutive work cancelled')
-        context = request.context
         object.__setattr__(self, '_active', True)
         try:
+            # A cancellation callback can re-enter and clear plan retention.
+            cached = self._latest
+            if cached is not None and self._request_id == request.request_id:
+                with self._plan._operation(cancel):
+                    pass
+                self._stats['latest_hits'] += 1
+                return cached
+            context = request.context
             # The grid allowance covers both live force outputs; the fixed pool
             # covers their headers, immutable input views, finite mask and 8 KiB
             # scalar replay lane (at most 16 original rounded terms per entry).
@@ -296,9 +302,6 @@ class PreparedEvolvingRegionalMechanics:
                 mechanics = self._plan.solve(fu,fw,boundary,frame_id=context.frame_id,
                     epoch_id=context.epoch_id,time_s=context.time_s,force_source=request.request_id,
                     boundary_source=request.request_id,cancel=cancel)
-                if self._request_id == request.request_id and self._latest is not None:
-                    self._stats['latest_hits'] += 1
-                    return self._latest
                 record = dict(schema='atlas.evolving-mechanical-result.v1', request=request.descriptor(),
                     input_blocks=[x.descriptor() for x in (request.material,*request.body_forces,request.boundary)],
                     surface_pressure=None if request.surface_pressure is None else request.surface_pressure.descriptor(),

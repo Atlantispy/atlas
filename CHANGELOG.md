@@ -3,6 +3,20 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev438 - 2026-12-20
+
+Reuse the latest evolving mechanical response for an identical request (MD-07).
+A repeat can now succeed with too little headroom for transient inputs. It returns
+the same immutable result without rebuilding forces or entering the solver.
+The evolving plan uses the private PreparedRegionalStokes2D._operation context
+for ownership, lifecycle and cancellation checks. Changes to that context must
+also account for evolving_mechanics.py. Capture each regional input shape once.
+Exercise force cancellation and budget refusal on changed boundary inputs.
+
+The version bump changes W12 execution identity under the dev428 continuation
+rules. The W07 mechanics, evolving inputs and W11 scale check scripts bind
+package source digests separately.
+
 ## 0.1.0.dev437 - 2026-12-20
 
 ### Integration, codec and fixture cleanup (audit IT-11)

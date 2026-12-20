@@ -305,9 +305,10 @@ class EvolvingMechanicsTests(unittest.TestCase):
                 answer = original(blocks, name, cancel=cancel)
                 event.set()
                 return answer
+            miss = request(c, shear=2.)
             with mock.patch.object(evolving_mechanics, '_sum_forces', cancel_after_force_capture):
                 with self.assertRaises(CancelledError):
-                    plan.evaluate(r, cancel=event)
+                    plan.evaluate(miss, cancel=event)
             # Failure may release the latest response; it must not retain transient inputs.
             self.assertLessEqual(owner.reserved_bytes, retained)
             self.assertEqual(owner.statistics()['categories']['evolving-mechanical-inputs'], 0)
@@ -330,11 +331,12 @@ class EvolvingMechanicsTests(unittest.TestCase):
                 r = request(c)
                 accepted = plan.evaluate(r)
                 retained = owner.reserved_bytes
+                miss = request(c, shear=2.)
                 with owner.reserve(owner.available_bytes-32768, category='other-live-work'):
                     occupied = owner.reserved_bytes
                     other_work = owner.statistics()['categories']['other-live-work']
                     with self.assertRaises(MemoryLimitError):
-                        plan.evaluate(r)
+                        plan.evaluate(miss)
                     self.assertLessEqual(owner.reserved_bytes, occupied)
                     self.assertEqual(owner.statistics()['categories']['other-live-work'], other_work)
                     self.assertEqual(owner.statistics()['categories']['independent-sibling'], 4096)
