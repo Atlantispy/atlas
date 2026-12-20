@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev469 - 2026-12-20
+
+- Share predictor views, temporary save folders and the kernel harness in heat_save_fixtures.py across predictor, finish, HHO checkpoint and restored-pool tests. Keep heat and budget imports local. The resumed finish test now uses the full harness with a single callback patch. The saved pair bypasses preparation and predictor stages. The predictor interruption now shares the finish tests' Stop(RuntimeError) base. ExitStack unwinds partial patch setup.
+- No explicit tools/check source list or dedicated source_binding() caller tracks these five Python files.
+- IT-07 remains open with 22 package-qualified imports (16 callers, 7 targets) and 23 imports in the broader inventory (17 callers, 7 targets).
+- Package sources in tectonics/src and shared are unchanged. The version bump to 0.1.0.dev469 changes W12 execution identity under the 0.1.0.dev428 continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev468 - 2026-12-20
 
 - Move W01 planar and spherical workflow cases, cohort definitions, cohort values and reservoir boundaries into the indexed w01_workflow_fixtures.py. W01 acceptance and W07 geology no longer import other test modules. The cold restore subprocess imports boundaries directly from the fixture.

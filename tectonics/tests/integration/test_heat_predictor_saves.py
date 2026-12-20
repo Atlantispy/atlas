@@ -5,50 +5,28 @@ kernel's own control flow (_run) with its stages replaced by counters: a stop af
 stop after HIGH resumes without LOW or HIGH, and FINISH sees the same exact numbers as the unbroken call. A committed
 file that is damaged, of the wrong shape or that the budget cannot hold stops the heat; it is never redone.
 """
-from contextlib import contextmanager
 from fractions import Fraction as Q
 import json
 import os
-from pathlib import Path
-import tempfile
 from unittest import TestCase, mock
 
 from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget, _drop_preserved_workspaces
 
 from atlas_tectonics._private.integration.heat import door as DOOR
-from atlas_tectonics._private.integration.heat import finish_arithmetic as ARITHMETIC
 from atlas_tectonics._private.integration.heat import functionals_parallel as FP
 from atlas_tectonics._private.integration.heat import forward_kernel as F
 from atlas_tectonics._private.integration.heat import predictor_saves as SAVES
 
-ORDER, INCIDENCE = [1, 0], [[(0, 1)], [(1, 1), (0, -1)]]       # canonical cell i is original cell ORDER[i]
-
-
-def _low():
-    return {'energy': [Q(1, 3), Q(-7, 5)],
-            'evidence': {'absolute_target_decimal': Q(1, 10**9),
-                         'raw_outward_energy_decimal': [[(1, 1, Q(2, 7))], [(0, 1, Q(5, 11)), (1, -1, Q(-5, 11))]]}}
-
-
-def _high():
-    low = _low()
-    low['energy'] = [Q(1, 4), Q(-3, 2)]
-    low['evidence']['raw_outward_energy_decimal'][0][0] = (1, 1, Q(3, 7))
-    return low
-
-
-def _exact(view):
-    """A FINISH view's numbers as FINISH reads them (finish_arithmetic.rational), for comparing live and decoded."""
-    e = view['evidence']
-    return (ARITHMETIC.rational(e['absolute_target_decimal']),
-            [[(i, s, ARITHMETIC.rational(v)) for i, s, v in raw] for raw in e['raw_outward_energy_decimal']],
-            [ARITHMETIC.rational(v) for v in view.get('energy', ())])
-
-
-@contextmanager
-def _folder():
-    with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {FP.FACES_VARIABLE: folder}):
-        yield Path(folder)
+if __package__ == 'integration':
+    from fixtures.heat_save_fixtures import (
+        INCIDENCE, exact_view as _exact, faces_folder as _folder,
+        high_view as _high, low_view as _low, run_kernel_saves as _run_kernel_saves,
+    )
+else:
+    from ..fixtures.heat_save_fixtures import (
+        INCIDENCE, exact_view as _exact, faces_folder as _folder,
+        high_view as _high, low_view as _low, run_kernel_saves as _run_kernel_saves,
+    )
 
 
 class SavePoint(TestCase):
@@ -183,90 +161,19 @@ class SavePoint(TestCase):
             self.assertIsNone(SAVES.open_saves(None))
 
 
-class _Own:
-    def __init__(self, value):
-        self.value = value
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_):
-        return False
-
-    def close(self):
-        pass
-
-
-class _Stop(Exception):
-    pass
-
-
 class KernelResume(TestCase):
     """_run with every stage a counter; the control flow, the save points and the FINISH inputs are the kernel's."""
 
-    def _run(self, saves, stop_at=None):
-        calls = {'low': 0, 'reconstruct': 0, 'high': 0, 'finish': 0}
-        seen = {}
-
-        def counted(name, value):
-            def stage(*_, **__):
-                calls[name] += 1
-                if stop_at == name:
-                    raise _Stop(name)
-                return _Own(value() if callable(value) else value)
-            return stage
-
-        def finish(old, capacity, dt, source, normalized, face_ids, low, high, target, **_):
-            calls['finish'] += 1
-            seen.update(low=_exact(low), high=_exact(high))
-            return _Own(('result', {}))
-
-        assessment = _Own(None)
-        assessment.value = mock.create_autospec(F.ASSEMBLY.CertifiedAssembly, instance=True)
-        assessment.rounded_system = lambda normalized, cancel: 'system'
-        ordered = dict(prepared={'face_ids': ['f0', 'f1']}, payload='payload', old=[1.0, 2.0], capacity=[3.0, 4.0],
-                       source=[0.0, 0.0], canonical_to_original=ORDER, original_incidence=INCIDENCE,
-                       original_inputs=([1.0, 2.0], [3.0, 4.0], [0.0, 0.0]))
-        patches = [
-            mock.patch.object(F, '_direct_boundary', return_value=False),
-            mock.patch.object(F.GEOMETRY, 'prepare', lambda *a, **k: _Own({'prepared': {'boundary': {
-                'f0': ('temperature', 1.0), 'f1': ('power', 0.0)}}})),
-            mock.patch.object(F.ORDER, '_prepare_issued', lambda *a, **k: _Own(ordered)),
-            mock.patch.object(F.SMALL, 'shares', lambda *a, **k: {'exact_rows': None}),
-            mock.patch.object(F.SMALL, 'apply', lambda system, *a, **k: (system, {})),
-            mock.patch.object(F.METER, 'active', lambda *a, **k: None),
-            mock.patch.object(F.LOW, 'solve', counted('low', _low)),
-            mock.patch.object(F.FUNCTIONS, 'reconstruct', counted('reconstruct', ([], {'census': {}}))),
-            mock.patch.object(F.ASSEMBLY, 'assess', lambda *a, **k: assessment),
-            mock.patch.object(F.LIFE, 'compact', lambda owner, **k: owner),
-            mock.patch.object(F.LIFE, 'compact_assessment', lambda owner, *a, **k: owner),
-            mock.patch.object(F.SPARSE, 'solve_rounded', counted('high', _high)),
-            mock.patch.object(F.FINISH, 'finish', finish),
-            # the real views, without the owned workspace (whose custody needs the issued native objects)
-            mock.patch.object(F.ORDER, '_finish_issued_inputs', lambda order_owner, low, high, **k: _Own(dict(
-                low=F.ORDER._finish_view(low.value, ORDER, INCIDENCE, None),
-                high=F.ORDER._restore_high_without_energy(high.value, ORDER, INCIDENCE, None)))),
-            mock.patch.object(F.SPARSE.P, 'OwnedSolve', lambda value, work: (work.__exit__(None, None, None), value)[1]),
-        ]
-        geometry = mock.Mock(_face_ids=['f0', 'f1'], _incidence=INCIDENCE)
-        with _patched(patches):
-            try:
-                F._run(geometry, [1.0, 2.0], [3.0, 4.0], 1.0, [0.0, 0.0], {}, Q(1), Q(1, 10**9),
-                       WorkBudget(256 << 20), lambda: False, lambda name: None, None, saves=saves)
-            except _Stop:
-                pass
-        return calls, seen
-
     def test_stop_after_low_and_after_high(self):
         with _folder():
-            _, unbroken = self._run(None)
-            calls, _ = self._run(SAVES.open_saves('call-a'), stop_at='high')
+            _, unbroken = _run_kernel_saves(None)
+            calls, _ = _run_kernel_saves(SAVES.open_saves('call-a'), stop_at='high')
             self.assertEqual((calls['low'], calls['finish']), (1, 0))
-            calls, after_low = self._run(SAVES.open_saves('call-a'))
+            calls, after_low = _run_kernel_saves(SAVES.open_saves('call-a'))
             self.assertEqual((calls['low'], calls['high'], calls['finish']), (0, 1, 1))
             self.assertEqual(after_low, unbroken)
             saves = SAVES.open_saves('call-a')
-            calls, after_high = self._run(saves)
+            calls, after_high = _run_kernel_saves(saves)
             self.assertEqual((calls['low'], calls['reconstruct'], calls['high'], calls['finish']), (0, 0, 0, 1))
             self.assertEqual(saves.taken, ['low-high'])
             self.assertEqual(after_high, unbroken)
@@ -279,7 +186,7 @@ class KernelResume(TestCase):
 
     def test_a_refused_or_corrupt_pair_stops_before_preparation(self):
         with _folder():
-            self._run(SAVES.open_saves('call-a'))
+            _run_kernel_saves(SAVES.open_saves('call-a'))
             reserve = WorkBudget.reserve
 
             def refuse(budget, count, *, category='work'):
@@ -303,16 +210,5 @@ class KernelResume(TestCase):
                 self.assertTrue(saves._path('low-high').is_file())
 
     def test_without_saves_every_stage_runs(self):
-        calls, _ = self._run(None)
+        calls, _ = _run_kernel_saves(None)
         self.assertEqual((calls['low'], calls['high'], calls['finish']), (1, 1, 1))
-
-
-@contextmanager
-def _patched(patches):
-    for p in patches:
-        p.start()
-    try:
-        yield
-    finally:
-        for p in reversed(patches):
-            p.stop()

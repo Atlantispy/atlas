@@ -16,10 +16,10 @@ from runs import iv1_chain  # noqa: E402
 RUNS = Path(__file__).resolve().parents[1]/'tools'/'runs'
 READER = {'__name__': 'r6'}
 exec(compile((RUNS/'check3_receiving_diagnostic_r6.py').read_bytes(), 'r6', 'exec'), READER)
-_spec = importlib.util.spec_from_file_location('heat_predictor_saves_harness', Path(__file__).resolve().parents[1]
-                                               / 'tectonics'/'tests'/'integration'/'test_heat_predictor_saves.py')
-KERNEL = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(KERNEL)
+_spec = importlib.util.spec_from_file_location('heat_save_fixtures', Path(__file__).resolve().parents[1]
+                                               / 'tectonics'/'tests'/'fixtures'/'heat_save_fixtures.py')
+FIXTURES = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(FIXTURES)
 
 TOTALS = dict(calls=0, faces=0, collected=0, in_caller=0, fallbacks=0, restarts=0)
 
@@ -173,11 +173,11 @@ class JoinedRestore(unittest.TestCase):
                                                      execution_identity='x')
 
     def test_a_restored_step_passes_both_consumers(self):
-        kernel = KERNEL.KernelResume()
-        with KERNEL._folder() as folder:
-            kernel._run(KERNEL.SAVES.open_saves('call-a'))         # the pair is committed; then the restart
-            saves = KERNEL.SAVES.open_saves('call-a')
-            calls, _ = kernel._run(saves)
+        from atlas_tectonics._private.integration.heat import predictor_saves as SAVES
+        with FIXTURES.faces_folder() as folder:
+            FIXTURES.run_kernel_saves(SAVES.open_saves('call-a'))         # the pair is committed; then the restart
+            saves = SAVES.open_saves('call-a')
+            calls, _ = FIXTURES.run_kernel_saves(saves)
             self.assertEqual((calls['low'], calls['reconstruct'], calls['high']), (0, 0, 0))
             restored = dict(receipt(), f13_paths=[dict(predictor_saves=saves.record())])
             received, checked = self._received(folder, restored, 0)
@@ -189,7 +189,7 @@ class JoinedRestore(unittest.TestCase):
 
             issue_dir = folder/'issue'
             issue_dir.mkdir()
-            issue_saves = KERNEL.SAVES.open_saves('call-issue')
+            issue_saves = SAVES.open_saves('call-issue')
             issue_saves.finish_taken.append('issue')
             issue_restored = dict(receipt(), f13_paths=[dict(face_rows_reused=0, predictor_saves=issue_saves.record())])
             received_i, checked_i = self._received(issue_dir, issue_restored, 0)

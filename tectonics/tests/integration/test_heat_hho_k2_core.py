@@ -18,6 +18,7 @@ from atlas_tectonics.integration.geometry.wall_measures import _decode
 from atlas_tectonics.integration.heat import mimetic_heat as MH
 if __package__ == 'integration':
     from fixtures.heat_fixtures import heat_fixture, reference as _reference, sheared_grid as _sheared_grid
+    from fixtures.heat_save_fixtures import faces_folder as _faces_folder, low_view as _low_view
     from fixtures.shell_heat_fixtures import (
         mid as _shell_mid, polynomials as _shell_polynomials,
         radial_cells as _shell_radial_cells, radial_reference as _shell_radial_reference,
@@ -25,6 +26,7 @@ if __package__ == 'integration':
     )
 else:
     from ..fixtures.heat_fixtures import heat_fixture, reference as _reference, sheared_grid as _sheared_grid
+    from ..fixtures.heat_save_fixtures import faces_folder as _faces_folder, low_view as _low_view
     from ..fixtures.shell_heat_fixtures import (
         mid as _shell_mid, polynomials as _shell_polynomials,
         radial_cells as _shell_radial_cells, radial_reference as _shell_radial_reference,
@@ -172,15 +174,16 @@ class DirectHeat(unittest.TestCase):
         from atlas_tectonics._private.codecs.compact_contracts import proofs
         from atlas_tectonics._private.codecs.heat_ledger_tables import CompactHeatSnapshot
         from atlas_tectonics._private.codecs.interval_store_set import IntervalStoreSet
-        from atlas_tectonics._private.integration.heat import joined_consumer as joined
+        from atlas_tectonics._private.codecs.content_cache import create_retained_scope
+        from atlas_tectonics._private.integration.heat import joined_consumer as joined, predictor_saves as SAVES
         from atlas_tectonics._private.integration.heat import restored_binding as cold
-        from . import test_heat_finish_saves as saves
+        from atlas_tectonics.integration.reuse import ExecutionContext
 
         geo, budget, target, meta, arrays, plan = _direct_fixture()
         issuer = joined.I
         walls = plan['boundary']
-        with (saves._folder() as folder, saves.ExecutionContext('scipy') as execution, proofs(False),
-              closing(saves.create_retained_scope(budget, process_epoch='direct-heat-test')) as scope,
+        with (_faces_folder() as folder, ExecutionContext('scipy') as execution, proofs(False),
+              closing(create_retained_scope(budget, process_epoch='direct-heat-test')) as scope,
               closing(IntervalStoreSet.create_migration(str(folder/'catalog.json'),
                                                        workflow_id='1'*64, scope=scope)) as stores,
               closing(stores.begin_interval(None, producer_identity='2'*64, runtime_identity='3'*64)) as store):
@@ -256,8 +259,8 @@ class DirectHeat(unittest.TestCase):
                         return
                 del checked, opened, detached, live, context, restore
             # A committed untagged LOW on the default call still enters the legacy geometry stage.
-            prior = saves.SAVES.open_saves(default_id)
-            prior.save('low', dict(low=saves.TPS._low()), budget=budget)
+            prior = SAVES.open_saves(default_id)
+            prior.save('low', dict(low=_low_view()), budget=budget)
             with (patch.object(issuer.F, '_direct', side_effect=AssertionError('ignored LOW')),
                   patch.object(issuer.F.GEOMETRY, 'prepare', side_effect=CancelledError)):
                 try:

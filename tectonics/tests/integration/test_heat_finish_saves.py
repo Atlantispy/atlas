@@ -5,7 +5,6 @@ from fractions import Fraction as Q
 import json
 import os
 from pathlib import Path
-import tempfile
 from types import MethodType
 from unittest import TestCase, mock
 
@@ -22,30 +21,24 @@ from atlas_tectonics._private.integration.heat import correction_owned as C
 from atlas_tectonics._private.integration.heat import finish_issue_owned as FI
 from atlas_tectonics._private.integration.heat import finish_kernel_owned as FKO
 from atlas_tectonics._private.integration.heat import forward_kernel as F
-from atlas_tectonics._private.integration.heat import functionals_parallel as FP
 from atlas_tectonics._private.integration.heat import heat_interval_spec as HIS
 from atlas_tectonics._private.integration.heat import native_issuer as NI
 from atlas_tectonics._private.integration.heat import predictor_saves as SAVES
 from atlas_tectonics._private.integration.heat.meter_policy import HEAT
 from atlas_tectonics.integration.heat import mimetic_heat as MH
 from atlas_tectonics.integration.reuse import ExecutionContext
-from . import test_heat_predictor_saves as TPS
 if __package__ == 'integration':
     from fixtures.heat_fixtures import sheared_grid as _sheared_grid
-    from fixtures.heat_save_fixtures import synthetic_problem as _synthetic_problem
+    from fixtures.heat_save_fixtures import (
+        Own, Stop as _Stop, faces_folder as _folder, patched as _patched,
+        run_kernel_saves as _run_kernel_saves, synthetic_problem as _synthetic_problem,
+    )
 else:
     from ..fixtures.heat_fixtures import sheared_grid as _sheared_grid
-    from ..fixtures.heat_save_fixtures import synthetic_problem as _synthetic_problem
-
-
-class _Stop(RuntimeError):
-    pass
-
-
-@contextmanager
-def _folder():
-    with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {FP.FACES_VARIABLE: folder}):
-        yield Path(folder)
+    from ..fixtures.heat_save_fixtures import (
+        Own, Stop as _Stop, faces_folder as _folder, patched as _patched,
+        run_kernel_saves as _run_kernel_saves, synthetic_problem as _synthetic_problem,
+    )
 
 
 def _overflow_problem():
@@ -519,9 +512,8 @@ class FinishSubPhaseSavesTests(TestCase):
 
     def test_forward_kernel_threads_saves_preserving_predictor_taken_invariant(self):
         with _folder():
-            kernel = TPS.KernelResume()
             saves1 = SAVES.open_saves('call-fk')
-            calls1, seen1 = kernel._run(saves1)
+            calls1, _ = _run_kernel_saves(saves1)
             self.assertEqual(calls1['finish'], 1)
             self.assertEqual(saves1.written, ['low', 'low-high'])
             # On resume, forward_kernel takes 'low-high' into saves.taken and passes saves into FINISH.finish.
@@ -530,45 +522,11 @@ class FinishSubPhaseSavesTests(TestCase):
             def fake_finish(old, capacity, dt, source, normalized, face_ids, low, high, target, **kw):
                 seen_saves.append(kw.get('saves'))
                 kw['saves'].finish_taken.append('issue')
-                return mock.MagicMock(__enter__=lambda s: s, __exit__=lambda *a: False,
-                                      value=('result', {}), close=lambda: None)
+                return Own(('result', {}))
 
             saves2 = SAVES.open_saves('call-fk')
-            with mock.patch.object(F.FINISH, 'finish', fake_finish):
-                # Re-run kernel._run with real finish_kernel_owned.finish replaced by fake_finish
-                # while keeping KernelResume's other mocks.
-                calls2 = {'low': 0, 'reconstruct': 0, 'high': 0, 'finish': 0}
-
-                def counted(name, value):
-                    def stage(*_, **__):
-                        calls2[name] += 1
-                        return mock.MagicMock(value=value, __enter__=lambda s: s,
-                                              __exit__=lambda *a: False, close=lambda: None)
-                    return stage
-
-                ordered = dict(prepared={'face_ids': ['f0', 'f1']}, payload='payload', old=[1.0, 2.0],
-                               capacity=[3.0, 4.0], source=[0.0, 0.0],
-                               canonical_to_original=TPS.ORDER, original_incidence=TPS.INCIDENCE,
-                               original_inputs=([1.0, 2.0], [3.0, 4.0], [0.0, 0.0]))
-                patches = [
-                    mock.patch.object(F.GEOMETRY, 'prepare', lambda *a, **k: TPS._Own({'prepared': {'boundary': {
-                        'f0': ('temperature', 1.0), 'f1': ('power', 0.0)}}})),
-                    mock.patch.object(F.ORDER, '_prepare_issued', lambda *a, **k: TPS._Own(ordered)),
-                    mock.patch.object(F.SMALL, 'shares', lambda *a, **k: {'exact_rows': None}),
-                    mock.patch.object(F.SMALL, 'apply', lambda system, *a, **k: (system, {})),
-                    mock.patch.object(F.METER, 'active', lambda *a, **k: None),
-                    mock.patch.object(F.LOW, 'solve', counted('low', TPS._low())),
-                    mock.patch.object(F.FUNCTIONS, 'reconstruct', counted('reconstruct', ([], {'census': {}}))),
-                    mock.patch.object(F.LIFE, 'compact', lambda owner, **k: owner),
-                    mock.patch.object(F.SPARSE, 'solve_rounded', counted('high', TPS._high())),
-                    mock.patch.object(F.FINISH, 'finish', fake_finish),
-                    mock.patch.object(F.SPARSE.P, 'OwnedSolve',
-                                      lambda value, work: (work.__exit__(None, None, None), value)[1]),
-                ]
-                geometry = mock.Mock(_face_ids=['f0', 'f1'], _incidence=TPS.INCIDENCE)
-                with TPS._patched(patches):
-                    F._run(geometry, [1.0, 2.0], [3.0, 4.0], 1.0, [0.0, 0.0], {}, Q(1), Q(1, 10**9),
-                           WorkBudget(256 << 20), lambda: False, lambda name: None, None, saves=saves2)
+            calls2, _ = _run_kernel_saves(saves2, finish=fake_finish)
+            self.assertEqual(calls2['finish'], 1)
             self.assertEqual(seen_saves, [saves2])
             self.assertEqual(saves2.record()['taken'], ['low-high'])
             self.assertEqual(saves2.record()['finish_taken'], ['issue'])
@@ -665,7 +623,7 @@ class FinishSubPhaseSavesTests(TestCase):
                               source_w=np.zeros(8, dtype=np.float64))
                 call = NI._make_call(meta, arrays, geom, execution, plan, (), fixture=True, record_scope=scope)
 
-                assessment = TPS._Own(None)
+                assessment = Own(None)
                 assessment.value = mock.create_autospec(F.ASSEMBLY.CertifiedAssembly, instance=True)
                 assessment.rounded_system = lambda normalized, cancel: 'system'
                 ordered = dict(prepared={'face_ids': list(geom._face_ids)}, payload='payload', old=old,
@@ -673,19 +631,19 @@ class FinishSubPhaseSavesTests(TestCase):
                                original_incidence=geom._incidence, original_inputs=(old, cap, source))
                 seed_patches = [
                     mock.patch.object(F, '_direct_boundary', return_value=False),
-                    mock.patch.object(F.GEOMETRY, 'prepare', lambda *a, **kw: TPS._Own({'prepared': {
+                    mock.patch.object(F.GEOMETRY, 'prepare', lambda *a, **kw: Own({'prepared': {
                         'boundary': {fid: tuple(val) for fid, val in boundary.items()}}})),
-                    mock.patch.object(F.ORDER, '_prepare_issued', lambda *a, **kw: TPS._Own(ordered)),
+                    mock.patch.object(F.ORDER, '_prepare_issued', lambda *a, **kw: Own(ordered)),
                     mock.patch.object(F.SMALL, 'shares', lambda *a, **kw: {'exact_rows': None}),
                     mock.patch.object(F.SMALL, 'apply', lambda system, *a, **kw: (system, {})),
                     mock.patch.object(F.METER, 'active', lambda *a, **kw: None),
-                    mock.patch.object(F.LOW, 'solve', lambda *a, **kw: TPS._Own(low)),
-                    mock.patch.object(F.FUNCTIONS, 'reconstruct', lambda *a, **kw: TPS._Own(([], {'census': {}}))),
+                    mock.patch.object(F.LOW, 'solve', lambda *a, **kw: Own(low)),
+                    mock.patch.object(F.FUNCTIONS, 'reconstruct', lambda *a, **kw: Own(([], {'census': {}}))),
                     mock.patch.object(F.ASSEMBLY, 'assess', lambda *a, **kw: assessment),
                     mock.patch.object(F.ASSEMBLY, '_assess_owned', lambda *a, **kw: assessment),
                     mock.patch.object(F.LIFE, 'compact_assessment', lambda owner, *a, **kw: owner),
-                    mock.patch.object(F.SPARSE, 'solve_rounded', lambda *a, **kw: TPS._Own(high)),
-                    mock.patch.object(F.SPARSE, '_solve_issued', lambda *a, **kw: TPS._Own(high)),
+                    mock.patch.object(F.SPARSE, 'solve_rounded', lambda *a, **kw: Own(high)),
+                    mock.patch.object(F.SPARSE, '_solve_issued', lambda *a, **kw: Own(high)),
                 ]
                 def snap_field(res, name):
                     with res._snapshot.field(name) as owned_field:
@@ -698,7 +656,7 @@ class FinishSubPhaseSavesTests(TestCase):
                     asked_stages.append(stage)
                     return orig_take_finish(self_saves, stage, b, check=check)
 
-                with TPS._patched([*seed_patches,
+                with _patched([*seed_patches,
                                    mock.patch.object(SAVES.Saves, 'take_finish', checked_take_finish)]):
                     ref_res = NI.advance(call)
                 self.assertEqual(asked_stages, ['issue', 'correction'])
@@ -744,7 +702,7 @@ class FinishSubPhaseSavesTests(TestCase):
 
                 # A stop after correction leaves the original pair and correction, with no issue yet.
                 saves_handle._path('finish').unlink()
-                with TPS._patched(forbid_predictors):
+                with _patched(forbid_predictors):
                     check_result(NI.advance(call, cancel=cancel))
                 pair_path, = guard.record.pop('f13_paths')
                 self.assertEqual(pair_path['predictor_saves']['taken'], ['low-high'])
@@ -760,7 +718,7 @@ class FinishSubPhaseSavesTests(TestCase):
                     mock.patch.object(SAVES.Saves, 'take', _raise_stage('Saves.take')),
                     mock.patch.object(SAVES.Saves, 'take_finish', checked_take_finish),
                 ]
-                with TPS._patched(forbid_patches):
+                with _patched(forbid_patches):
                     cand_res = NI.advance(call, cancel=cancel)
 
                 self.assertEqual(asked_stages, ['issue'])
@@ -775,7 +733,7 @@ class FinishSubPhaseSavesTests(TestCase):
 
                 # Even when an unbookable/corrupt low-high exists alongside heat-finish.json, issue still wins.
                 saves_handle._path('low-high').write_bytes(b'{corrupt-unused-predictor')
-                with TPS._patched(forbid_patches):
+                with _patched(forbid_patches):
                     cand_tight = NI.advance(call)
                 self.assertEqual(cand_tight.result_id, ref_id)
                 saves_handle._path('low-high').unlink()
@@ -790,7 +748,7 @@ class FinishSubPhaseSavesTests(TestCase):
                     return orig_reserve(b_self, count, category=category)
 
                 with mock.patch.object(WorkBudget, 'reserve', refuse_predictor_reserve), \
-                        TPS._patched(forbid_patches):
+                        _patched(forbid_patches):
                     cand_budget = NI.advance(call)
                 self.assertEqual(cand_budget.result_id, ref_id)
                 del cand_budget
@@ -798,14 +756,14 @@ class FinishSubPhaseSavesTests(TestCase):
                 # Corrupt heat-finish.json stops directly without falling back to predictors or recomputing.
                 finish_orig = saves_handle._path('finish').read_bytes()
                 saves_handle._path('finish').write_bytes(b'[]')
-                with TPS._patched(forbid_patches), self.assertRaises(ValueError):
+                with _patched(forbid_patches), self.assertRaises(ValueError):
                     NI.advance(call)
                 saves_handle._path('finish').write_bytes(finish_orig)
 
                 # Direct F._run observe check: only 'finish-conservative-ledger' stage fires on complete-issue bypass.
                 observed = []
                 saves_obs = SAVES.open_saves(call.call_id)
-                with TPS._patched(forbid_patches):
+                with _patched(forbid_patches):
                     with F._run(geom, old, cap, dt, source, boundary, Q(k), target_text, budget,
                                 lambda: False, lambda name: observed.append(name), None,
                                 saves=saves_obs) as owned_obs:
