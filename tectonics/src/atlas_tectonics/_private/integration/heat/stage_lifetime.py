@@ -53,14 +53,6 @@ def _check(cancel):
         raise CancelledError('Completed heat stage transfer cancelled')
 
 
-def _size(value):
-    return value
-
-
-def _sources(cancel):
-    pass
-
-
 class OwnedValue(P.OwnedSolve):
     @property
     def accounted_bytes(self):
@@ -115,9 +107,8 @@ def _select(value, path):
     return value
 
 
-def _transfer(owner, *, path, boundary, assessment, budget, cancelled, category, source=None):
+def _transfer(owner, *, path, boundary, assessment, budget, cancelled, category):
     _check(cancelled)
-    _sources(cancelled)
     from atlas_tectonics._private.integration.heat import gmp_resources as R
     from atlas_tectonics._exact_runtime import selected
     G = selected.library()
@@ -259,7 +250,7 @@ def _transfer(owner, *, path, boundary, assessment, budget, cancelled, category,
         raise
 
 
-def compact(owner, *, budget, path=(), cancelled=None, category='heat-completed-stage-output', source=None):
+def compact(owner, *, budget, path=(), cancelled=None, category='heat-completed-stage-output'):
     """Own a complete output (or fixed projection), atomically retire producer.
 
     For example FUNCTIONS.value=(rows,proof): compact(...,path=(1,)) retains
@@ -269,7 +260,7 @@ def compact(owner, *, budget, path=(), cancelled=None, category='heat-completed-
     Use compact_assessment for a certificate whose rounded-system view is needed.
     """
     return _transfer(owner, path=path, boundary=None, assessment=False, budget=budget,
-                     cancelled=cancelled, category=category, source=source)
+                     cancelled=cancelled, category=category)
 
 
 def compact_assessment(owner, boundary, *, budget, cancelled=None):

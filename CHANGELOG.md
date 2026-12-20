@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev497 - 2026-12-20
+
+- Validate declared lateral-heat node face membership, 3-vector shape, finite nonzero direction and containment using each patch's issued spherical chart (including holes) with a shared vertex map, and drop unused contact pair tracking in the internal lateral network helper.
+- Validate geological limit fields as nonnegative integers, enforce geological case limits, catalogue typing and uniqueness, selector geometry rules, snapshot array inventory and digest checks, and column layer-stack closure and resolvable-boundary checks, reusing shared SHA-256 validation.
+- Remove unused private heat sizing/cancellation stubs, an unused import and parameter in the heat forward kernel, dead no-op blocks in mesh construction, shortening teardown and precursor execution policy, and redundant attribute/loop code in geological case assembly.
+- `atlas-shared` remains at `0.1.48`. The version bump to `0.1.0.dev497` changes W12 execution identity under the `0.1.0.dev428` continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev496 - 2026-12-20
 
 - Enforce vector dimensions across `Rotation`, `rigid_velocity` and `boundary_motion`, require a `Rotation` operand in `Rotation.then`, validate `Rotation.apply` backends, positive integer batch sizes, non-empty 3-vector shapes and stable capture shapes, restore the 16-epsilon unit-norm bound when rebuilding stored rotations, and raise `TectonicsError` on overflow or invalid operations in `rigid_velocity` and `boundary_motion` while removing redundant array wraps on returned boundary-motion tuples.

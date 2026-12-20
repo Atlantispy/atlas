@@ -41,11 +41,6 @@ class PrecursorExecutionPolicy:
     min_parallel_points: int = 262_144
     min_parallel_cells: int | None = None
 
-    def __post_init__(self):
-        for name in ('point_batch_size', 'cell_batch_size', 'min_parallel_points', 'min_parallel_cells'):
-            if name == 'min_parallel_cells' and getattr(self, name) is None:
-                continue
-
     def parallel(self, kind, count, *, indexed_points=True):
         if self.kernel.mode == 'serial' or self.kernel.max_workers == 1:
             return False

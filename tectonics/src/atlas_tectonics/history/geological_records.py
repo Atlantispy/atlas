@@ -229,11 +229,19 @@ class ColumnDescription:
     def __post_init__(self):
         for field in ('column_id','thermal_profile_id','source_id'):
             _name(getattr(self, field), field)
-        _float(self, 'lithosphere_thickness_m', positive=True)
+        try:
+            total = math.fsum(x.bulk_thickness_m for x in self.layers)
+        except OverflowError as exc:
+            raise GeologyError('layer thickness total exceeds numerical range') from exc
+        litho = _float(self, 'lithosphere_thickness_m', positive=True)
+        if not math.isclose(total, litho, rel_tol=STACK_RELATIVE_TOLERANCE, abs_tol=0):
+            raise GeologyError('layer stack differs from declared lithosphere thickness')
         # Check that even a very thin layer remains a distinct represented interval.
         z = 0.
         for layer in self.layers:
             new = z + layer.bulk_thickness_m
+            if new <= z or not math.isfinite(new):
+                raise GeologyError('layer boundary is not resolvable in binary64')
             z = new
         if self.fluid_material_id is not None:
             _name(self.fluid_material_id, 'pore-fluid material')

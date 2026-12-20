@@ -72,7 +72,7 @@ from atlas_tectonics._private.integration.heat import physical_order as ORDER
 from atlas_tectonics._private.integration.heat import door as DOOR
 from atlas_tectonics._private.integration.heat import predictor_saves as SAVES
 from atlas_tectonics._private.integration.heat import small_cell_rule as SMALL
-from atlas_shared.execution.budgets import MemoryLimitError, _drop_preserved_workspaces
+from atlas_shared.execution.budgets import _drop_preserved_workspaces
 
 # What a returned stage leaves that is in no result graph: tuple and other free
 # lists of the interpreter (at most about 5.5 MB), the exact library's object
@@ -477,7 +477,7 @@ frame disappears before the returned result graph replaces its entire stack.
                             for event in events:
                                 observe(*event)
                         # Errata r3: the run's ledger takes the result before the side lease is released.
-                        low = retain(LIFE.compact(item, budget=budget, source=side, cancelled=check))
+                        low = retain(LIFE.compact(item, budget=budget, cancelled=check))
                 if saves is not None and saved_low is None:
                     saves.save('low', lambda: dict(low=ORDER._finish_view(low.value, order, incidence, check)),
                                budget=budget, view_bytes=SAVES.held(dict(low=low.value)), check=check)

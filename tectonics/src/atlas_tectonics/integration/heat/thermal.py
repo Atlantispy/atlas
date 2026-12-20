@@ -18,6 +18,7 @@ from . import _heat as _heat
 from atlas_shared.formulas import sphere
 from atlas_tectonics.integration.geometry import sphere as _sphere
 from atlas_tectonics._validation import TectonicsError, _float_quanta
+from atlas_tectonics.planet.geometry import GeometryError
 
 
 class LateralRefused(TectonicsError):
@@ -69,11 +70,9 @@ class LateralNetwork:
         capacities = tuple(_rational(c, 'heat capacity', positive=True) for c in capacities_j_k)
         if type(contacts) is not list or len(contacts) > LATERAL_POLICY['max_contacts']:
             raise LateralRefused('bounded contact list required')
-        pairs, prepared = set(), []
+        prepared = []
         for item in contacts:
             i, j = item['left'], item['right']
-            pair = tuple(sorted((i, j)))
-            pairs.add(pair)
             k = _rational(item['conductivity_w_m_k'], 'conductivity', positive=True)
             area = _rational(item['area_m2'], 'area', positive=True)
             distance = _rational(item['distance_m'], 'distance', positive=True)
@@ -297,11 +296,42 @@ def _edges(network):
     return {pair: tuple(edges) for pair, edges in shared.items()}
 
 
-def _checked_nodes(network, conduction):
+def _inside_face(patch, node, direction):
+    """True when unit ``node`` lies inside ``patch`` (outer ring, outside holes) using its issued chart."""
+    try:
+        x, y = patch.chart._project(node)
+        rings = [patch.chart._project(np.asarray([direction[v] for v in ring])).tolist()
+                 for ring in (patch.vertex_ids, *patch.holes)]
+    except GeometryError:
+        return False
+
+    def within(points):
+        inside = False
+        for (x1, y1), (x2, y2) in zip(points, points[1:]+points[:1], strict=True):
+            if (y1 > y) != (y2 > y) and x < x1+(y-y1)*(x2-x1)/(y2-y1):
+                inside = not inside
+        return inside
+    return within(rings[0]) and not any(within(hole) for hole in rings[1:])
+
+
+def _checked_nodes(network, conduction, direction):
     """The declared unit nodes, each of a face of this network and inside that face; refused otherwise."""
+    patches = {p.patch_id: p for p in network.atlas.patches}
     nodes = {}
     for face, declared in conduction.nodes:
-        node = np.asarray(declared, dtype=float)/np.linalg.norm(declared)
+        if face not in patches:
+            raise ThermalRefused('a node is declared for %r, which is not a face of this network' % face,
+                                 INCOMPATIBLE, face)
+        raw = np.asarray(declared, dtype=float)
+        if raw.shape != (3,):
+            raise ThermalRefused('the declared node of %r must be a 3-vector' % face, INCOMPATIBLE, face)
+        norm = float(np.linalg.norm(raw))
+        if not math.isfinite(norm) or norm <= 0:
+            raise ThermalRefused('the declared node of %r has no finite nonzero direction' % face,
+                                 INCOMPATIBLE, face)
+        node = raw/norm
+        if not _inside_face(patches[face], node, direction):
+            raise ThermalRefused('the declared node of %r lies outside its face' % face, INCOMPATIBLE, face)
         nodes[face] = node
     return nodes
 
@@ -317,8 +347,8 @@ def _contacts(endpoint, records, conduction, physical_columns=None, *, budget=No
     """
     network, material = endpoint.network, endpoint.material
     radius = network.sphere.radius_m
-    nodes = _checked_nodes(network, conduction)
-    direction = dict(zip(network.vertex_ids, np.asarray(network.vertex_direction)))
+    direction = dict(zip(network.vertex_ids, np.asarray(network.vertex_direction), strict=True))
+    nodes = _checked_nodes(network, conduction, direction)
     pieces = {}
     for index, piece in enumerate(material.pieces()):
         pieces.setdefault(piece.face_id, []).append((index, piece))

@@ -25,8 +25,6 @@ class ColumnGrid1D:
         shape=input_shape(edges_m, 'mesh edges')
         with select_budget(budget).reserve(48*shape[0]+4096, category='column-geometry'):
             edges=snapshot(edges_m, 'mesh edges')
-            with np.errstate(over='ignore',invalid='ignore'):
-                pass
             owner=edges
             while type(owner) is np.ndarray:owner=owner.base
             payload=cast(bytes, owner)

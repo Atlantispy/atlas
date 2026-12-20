@@ -28,14 +28,6 @@ HERE = Path(__file__).resolve().parent
 from atlas_shared.execution.budgets import _preserve_workspace, _ResizableLease
 
 
-def _count(value, name):
-    return value
-
-
-def _integer(value):
-    return value
-
-
 @dataclass(frozen=True)
 class RationalShape:
     numerator_bits: int

@@ -29,7 +29,7 @@ from atlas_tectonics.planet.geometry import PlanarGeometry, _limits, _check_canc
 from atlas_tectonics.planet.spherical_geometry import SphericalGeometry, SphericalChart
 from atlas_tectonics.planet.spherical_atlas import SphericalAtlas, _restore_atlas
 from atlas_tectonics.plates.boundaries import BoundaryNetwork, BoundaryRegion, build_boundary_network
-from atlas_tectonics.integration.resources import select_budget
+from atlas_tectonics.integration.resources import require_sha256, select_budget
 from atlas_tectonics.integration.resources import _immutable_deepcopy
 from atlas_tectonics.history.geological_domain import GeologicalDomain, restore_geological_domain
 
@@ -48,7 +48,7 @@ def _json(value):
 
 
 def _sha(text):
-    return text
+    return require_sha256(text, GeologyError, 'lowercase SHA256 identity required')
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,9 +59,16 @@ class GeologyLimits:
     max_definition_bytes: int = 4*1024**2
     max_geometry_bytes: int = 64*1024**2
 
+    def __post_init__(self):
+        for name in ('max_records', 'max_profile_points', 'max_definition_bytes', 'max_geometry_bytes'):
+            value = getattr(self, name)
+            if type(value) is not int or value < 0:
+                raise GeologyError(name + ' must be a nonnegative integer')
+
 
 def _case_limits(value):
     if value is None: return GeologyLimits()
+    if type(value) is not GeologyLimits: raise GeologyError('typed GeologyLimits required')
     return value
 
 
@@ -95,8 +102,13 @@ class UnresolvedGeology:
 
 
 def _catalogue(values, cls, label, key, limit):
-    [key(x) for x in values]
-    return tuple(sorted(values,key=key))
+    if type(values) is not tuple or len(values) > limit or any(type(x) is not cls for x in values):
+        raise GeologyError('bounded typed '+label+' catalogue required')
+    ordered = tuple(sorted(values,key=key))
+    for prev, curr in zip(ordered, ordered[1:], strict=False):
+        if key(prev) == key(curr):
+            raise GeologyError('duplicate '+label+' ID')
+    return ordered
 
 
 def _record_text_bytes(value):
@@ -184,13 +196,19 @@ class GeologicalCase:
                  ('weak_zones',weak_zones,WeakZoneDescription,lambda x:x.zone_id))
         # Count before making maps or serialising. Nested records are charged too.
         count = sum(len(x[1]) for x in specs)
+        if count > limits.max_records:
+            raise GeologyError('description record count exceeds limit')
         for c in columns:
             count += len(c.layers) + sum(len(x.components) for x in c.layers)
         points = sum(len(p.depths_m)+len(p.temperatures_k) for p in thermal_profiles
                      if type(p) is ThermalInitialProfile)
+        if count > limits.max_records or points > limits.max_profile_points:
+            raise GeologyError('nested records/profile samples exceed description limit')
         # Include retained source strings in preflight; bounded strings live in
         # records, but their total must not be omitted from conversion workspace.
         text_bytes = sum(_record_text_bytes(values) for _,values,_,_ in specs)
+        if text_bytes > limits.max_definition_bytes:
+            raise GeologyError('source/record strings exceed definition byte limit')
         estimate = 8192*count + 128*points + 8*text_bytes + 65536
         with select_budget(budget).reserve(estimate,category='geological-case'):
             catalogues = {}; maps = {}
@@ -210,14 +228,11 @@ class GeologicalCase:
                     raise GeologyError('W02 geological cohorts must describe solids, not pore fluid')
                 if c.cohort.formation_time_s is not None and c.cohort.formation_time_s > time_s:
                     raise GeologyError('material formation lies after case time')
-            for p in catalogues['thermal_profiles']:
-                if p.cooling_start_time_s is not None:
-                    pass
             for c in catalogues['columns']:
                 for layer in c.layers:
                     ref('sources',layer.source_id)
                     for component in layer.components:
-                        ref('cohorts',component.cohort_id).cohort
+                        ref('cohorts',component.cohort_id)
             unique_geometries = {g.geometry.geometry_id:g.geometry for g in catalogues['geometries']}
             stored_geometries = dict(unique_geometries)
             if type(topology) is BoundaryNetwork or (type(topology) is GeologicalDomain and not topology.full_sphere):
@@ -226,13 +241,27 @@ class GeologicalCase:
             geometry_bytes = sum(len(g.wkb if type(g) is PlanarGeometry else g._projected.wkb) for g in stored_geometries.values())
             if type(topology) is SphericalAtlas:
                 geometry_bytes += topology.vertex_directions.nbytes
+            if geometry_bytes > limits.max_geometry_bytes:
+                raise GeologyError('feature geometry payload exceeds limit')
             for _geometry in unique_geometries.values():
                 _check_cancel(cancel)
+            plate_ids = set(topology.plate_ids); region_ids = set(topology.region_ids)
             def selector(s, *, area=False, half_width=None):
+                if type(topology) is GeologicalDomain and s.kind in ('plates','regions'):
+                    raise GeologyError('pre-partition geology cannot select physical plates or topology regions')
+                if s.kind == 'plates' and not set(s.keys) <= plate_ids:
+                    raise GeologyError('selector names unknown plates')
+                if s.kind == 'regions' and not set(s.keys) <= region_ids:
+                    raise GeologyError('selector names unknown topology regions')
                 kinds = set()
                 if s.kind == 'geometry':
                     for key in s.keys:
                         kinds.add(ref('geometries',key).geometry.kind)
+                    if area and not kinds <= {'Polygon','MultiPolygon'}:
+                        raise GeologyError('province selectors require areal geometry')
+                line = bool(kinds & {'LineString','MultiLineString'})
+                if not area and (line != (half_width is not None) or (line and kinds & {'Polygon','MultiPolygon'})):
+                    raise GeologyError('line weak zones need a half-width; areal zones must not have one')
             for province in catalogues['provinces']:
                 ref('columns',province.column_id); selector(province.selector,area=True)
             for fault in catalogues['faults']:
@@ -248,6 +277,8 @@ class GeologicalCase:
                 data[name] = ([{'key':v.key,'source_id':v.source_id,'geometry_id':v.geometry.geometry_id} for v in values]
                               if name == 'geometries' else [asdict(v) for v in values])
             definition = _json(data)
+            if len(definition) > limits.max_definition_bytes:
+                raise GeologyError('description metadata exceeds byte limit')
             for key,value in dict(case_id=case_id,topology=topology,time_s=time_s,epoch_id=epoch_id,
                                   depth_reference_id=depth_reference_id,source_id=source_id,precedence=precedence,**catalogues).items():
                 object.__setattr__(self,key,value)
@@ -352,35 +383,46 @@ def restore_geological_case(metadata, arrays, expected_id, *, limits=None, geome
     This function never runs code supplied in metadata. Limits precede native
     geometry reconstruction; stored derived indexes are not accepted.
     """
-    _check_cancel(cancel)
+    _sha(expected_id); _check_cancel(cancel)
     limits = _case_limits(limits); gl = _limits(geometry_limits)
+    if metadata['definition_id'] != expected_id or 'definition' not in arrays:
+        raise GeologyError('snapshot definition identity/payload mismatch')
     raw_value = arrays['definition']
     if type(raw_value) is tuple:
         raw = raw_value[2]
     elif type(raw_value) is np.ndarray and raw_value.dtype == np.dtype('u1') and raw_value.ndim == 1:
+        if raw_value.nbytes > limits.max_definition_bytes:
+            raise GeologyError('saved definition exceeds byte limit')
         raw = raw_value.tobytes()
     else: raise GeologyError('definition must be a one-dimensional uint8 dataset')
+    if len(raw) > limits.max_definition_bytes or hashlib.sha256(raw).hexdigest() != expected_id:
+        raise GeologyError('geological definition identity or size mismatch')
     try:
         d = json.loads(raw)
     except (ValueError,UnicodeError,RecursionError) as exc:
         raise GeologyError('invalid geological definition JSON') from exc
-    for name in ('sources','materials','cohorts','thermal_profiles','columns','geometries','provinces','faults','weak_zones'):
-        d.get(name)
-    record_count = sum(len(d[name]) for name in ('sources','materials','cohorts','thermal_profiles','columns','geometries','provinces','faults','weak_zones'))
+    tables = ('sources','materials','cohorts','thermal_profiles','columns','geometries','provinces','faults','weak_zones')
+    record_count = sum(len(d[name]) for name in tables)
     for row in d['columns']:
         layers = row.get('layers')
         record_count += len(layers)
         for l in layers: record_count += len(l.get('components'))
+    if record_count > limits.max_records:
+        raise GeologyError('saved nested record count exceeds limit')
     points = 0
     for row in d['thermal_profiles']:
         for key in ('depths_m','temperatures_k'):
             values = row.get(key)
             points += len(values)
+    if points > limits.max_profile_points:
+        raise GeologyError('stored profile samples exceed limit')
     expected_arrays = {'definition'}
     for row in metadata['geometries'].values():
         expected_arrays.add(row['array'])
     if d.get('topology_kind') == 'sphere': expected_arrays.add('topology_directions')
     elif d.get('topology_kind') not in ('regional','pre-partition'): raise GeologyError('unsupported topology kind')
+    if set(arrays) != expected_arrays:
+        raise GeologyError('geological snapshot array inventory mismatch')
     # Decode typed bytes without trusting shape arithmetic or mutable array flags.
     views = {}
     total = 0
@@ -397,6 +439,7 @@ def restore_geological_case(metadata, arrays, expected_id, *, limits=None, geome
             if a.dtype != np.dtype('f8') or a.ndim != 2 or a.shape[1] != 3: raise GeologyError('invalid atlas directions')
         elif a.dtype != np.dtype('u1') or a.ndim != 1: raise GeologyError('invalid WKB array')
         total += a.nbytes; views[key] = a
+    if total > limits.max_geometry_bytes: raise GeologyError('saved geometry exceeds byte limit')
     with select_budget(budget).reserve(8*len(raw)+4*total+4096*record_count+65536,category='geological-restore'):
         try:
             geometry = {}
@@ -471,7 +514,7 @@ def save_geological_case(case, store, *, budget=None, cancel=None):
 
 
 def load_geological_case(store, definition_id, *, limits=None, geometry_limits=None, budget=None, cancel=None):
-    _check_cancel(cancel)
+    _sha(definition_id); _check_cancel(cancel)
     policy = store._budget if budget is None else budget
     arrays = store.get(definition_id,budget=policy)
     if arrays is None: return None

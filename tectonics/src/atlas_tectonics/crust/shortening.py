@@ -324,14 +324,11 @@ class PreparedShortening:
 
     def close(self):
         if not self._closed:
-            try:
-                pass
-            finally:
-                if self._cache_lease is not None: self._cache_lease.__exit__(None, None, None)
-                object.__setattr__(self, '_cache', None)
-                object.__setattr__(self, '_closed', True)
-                self._lease.__exit__(None, None, None)
-                if self._owns_context: self._context.close()
+            if self._cache_lease is not None: self._cache_lease.__exit__(None, None, None)
+            object.__setattr__(self, '_cache', None)
+            object.__setattr__(self, '_closed', True)
+            self._lease.__exit__(None, None, None)
+            if self._owns_context: self._context.close()
 
     def __enter__(self):
         self._live(); return self
