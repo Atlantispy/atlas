@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev505 - 2026-12-20
+
+- Restore closed-handle, closed-store and read-only pending-view lifecycle refusals, token binding on reopened and evicted interval handles, closing identity and nested-batch consistency checks on read batches, catalogue-identity, reason, normalised accepted-name, path, live-candidate and seal metadata checks on orphan quarantine, seal-token and candidate head-reference binding across candidate sealing, promotion and adoption, declared reference-closure enforcement on sealed resolution without per-chunk set allocation, and full single-pass pending-file, seal-digest, head-binding and reader-view-digest verification before adoption.
+- Bound native chunk counts before decoding. Restore duplicate JSON key rejection, shared unsigned 64-bit integer and lowercase SHA-256 validation, UTF-8 text checks, accepted-head and retained-scope validation for segmented records, along with root schema, identity, reference, key and index checks, binding-page schema, bounds and SHA-256 verification, opening-walk Merkle branch and leaf structural validation, depth limits, pre-bounds entry shape checks, ordinal/coverage continuity and content Merkle root verification.
+- `atlas-shared` remains at `0.1.48`. The version bump to `0.1.0.dev505` changes W12 execution identity under the `0.1.0.dev428` continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev504 - 2026-12-20
 
 - Restore the documented basal-closure endpoint, open-base strip window and depth, exterior mapping, component-row, and whole-stock transfer admission checks so they match the reference checking tool's refusal rules.

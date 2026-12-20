@@ -22,7 +22,6 @@ import threading
 import time
 import uuid
 from functools import wraps
-from typing import cast
 
 import numpy as np
 
@@ -30,7 +29,7 @@ from atlas_tectonics.codecs import storage as native
 from atlas_shared.execution.budgets import _workspace
 from atlas_tectonics._private.codecs.compact_contracts import (CATALOG_BYTES, ContractError, MAX_OPEN_FILES, NATIVE_CHUNK_BYTES,
                                ROOT_METADATA_MAX, SEGMENT_MANIFEST_BYTES,
-                               SnapshotLocator, _sha)
+                               SegmentRef, SnapshotLocator, _sha)
 from atlas_tectonics._private.codecs.content_cache import ChargeSpec
 from atlas_shared.execution.save_points import durable_move, flush_file
 from atlas_tectonics._private.integration.interval_admission import admitted
@@ -156,6 +155,9 @@ def pending_view_digest(accepted_catalog_digest, entry):
 def typed_descriptor(raw):
     value = native._parse(raw)
     dt = native._dtype(value['dtype'])
+    count = value.get('count')
+    if type(count) is not int or not 0 < count <= NATIVE_CHUNK_BYTES // dt.itemsize:
+        raise ContractError('invalid native chunk count')
     return value, dt
 
 
@@ -351,7 +353,8 @@ class ReadOnlyNative:
             raise
 
     def _usable(self):
-        pass
+        if self._closed:
+            raise ContractError('interval handle is closed')
 
     def _check_identity(self):
         self._usable()
@@ -557,6 +560,8 @@ def _seal_inventory_digest(reader, *, workflow_id, interval, parent_seal, refere
     for cid, length, kind, descriptor in rows:
         check_cancel(cancel)
         _sha(cid, 'local chunk identity')
+        if kind != 'blob' or length > 256:
+            raise ContractError('invalid descriptor in seal inventory')
         meta, _ = typed_descriptor(descriptor)
         if not first:
             h.update(b',')
@@ -597,6 +602,24 @@ def _manifest_bytes(key, metadata, arrays=None):
                          'arrays': arrays, 'metadata': metadata})
 
 
+def _check_head_root_metadata(metadata, head):
+    if (type(metadata) is not dict or metadata.get('schema') != 'atlas.segment-root.v1' or
+            'reference' not in metadata or canonical(metadata['reference']) != canonical(head.to_wire())):
+        raise ContractError('head root does not bind the supplied SegmentRef')
+
+
+def _verify_seal(reader, entry, workflow_id, cancel=None, *, manifest):
+    key = seal_key(workflow_id, entry.interval)
+    # L8: the stored seal manifest is canonical native JSON; compare bytes.
+    if manifest != _manifest_bytes(key, _seal_metadata(entry, workflow_id)):
+        raise ContractError('reserved seal metadata/carrier mismatch')
+    actual = _seal_digest(reader, workflow_id=workflow_id, interval=entry.interval,
+                          parent_seal=entry.parent_seal, references=entry.references,
+                          cancel=cancel)
+    if actual != entry.logical_seal:
+        raise ContractError('interval logical seal mismatch')
+
+
 @dataclass(frozen=True, slots=True)
 class SealedCandidate:
     entry: CatalogEntry
@@ -624,6 +647,7 @@ class IntervalStoreSet:
         self._catalog, self.catalog_digest, self._owner = catalog, catalog_digest, owner
         self._handles = OrderedDict()
         self._verified_tokens = {}
+        self._closures = {}
         self._candidate = None
         self._closed = False
         self._lock = threading.RLock()
@@ -730,6 +754,7 @@ class IntervalStoreSet:
             previous, result._owner = result._owner, owner
             previous.close()
             result._catalog, result.catalog_digest = catalog, view
+            result._closures.clear()
             result.pending_entry, result._accepted_digest = entry, expected_catalog_digest
             # The seal was fully verified above on this exact file token
             # (S4W-5 trust): the handle open checks the token and skips only
@@ -758,21 +783,33 @@ class IntervalStoreSet:
         return self._accepted_digest if self.pending_entry is not None else self.catalog_digest
 
     def _live(self):
-        pass
+        if self._closed:
+            raise ContractError('interval store set is closed')
 
     def _not_pending(self):
-        pass
+        if self.pending_entry is not None:
+            raise ContractError('a pending-interval view is read-only')
 
     def _entries(self):
         return self._catalog.entries if self._catalog else ()
 
     def _entry(self, interval):
         self._live()
+        if type(interval) is not int or interval < 0:
+            raise ContractError('invalid interval index')
         return self._entries()[interval]
 
     def _allowed(self, requester, owner):
-        self._entry(requester)
-        self._entry(owner)
+        with self._lock:
+            request = self._entry(requester)
+            self._entry(owner)
+            if owner != requester:
+                allowed = self._closures.get(requester)
+                if allowed is None:
+                    allowed = frozenset(i for i, _ in request.references)
+                    self._closures[requester] = allowed
+                if owner not in allowed:
+                    raise ContractError('reference owner outside declared closure')
 
     def _handle(self, interval, *, cancel=None, validate=True):
         self._live()
@@ -806,6 +843,8 @@ class IntervalStoreSet:
                 reader = ReadOnlyNative(path, scope=self.scope)
                 try:
                     previous_token = self._verified_tokens.get(interval)
+                    if previous_token is not None and reader.token != previous_token:
+                        raise ContractError('previously verified interval file identity changed')
                     if previous_token is None and len(self._verified_tokens) >= VERIFIED_TOKEN_ENTRIES:
                         raise ContractError('verified file-token capacity exceeded')
                     check_cancel(cancel)
@@ -842,7 +881,10 @@ class IntervalStoreSet:
             if handle is not None:
                 handle.value._check_identity()
             else:
-                self._entry(interval)
+                entry = self._entry(interval)
+                path = relative_file(self.catalog_path.parent, entry.filename)
+                if file_token(path, reject_sidecars=True) != expected:
+                    raise ContractError('previously verified interval file identity changed')
         check_cancel(cancel)
 
     def _batched(self):
@@ -895,13 +937,18 @@ class IntervalStoreSet:
         try:
             yield
         except Exception as error:
-            self._end_batch(state, token)
+            consistent = self._end_batch(state, token)
             _closing_check_after_failure(self.assert_cached_read_safe, error)
+            if not consistent:
+                raise ContractError(_NESTED_STILL_OPEN) from error
             raise
         except BaseException:
             self._end_batch(state, token)
             raise
-        self._end_batch(state, token)
+        consistent = self._end_batch(state, token)
+        self.assert_cached_read_safe(cancel=cancel)
+        if not consistent:
+            raise ContractError(_NESTED_STILL_OPEN)
 
     @staticmethod
     def _end_batch(state, token):
@@ -993,6 +1040,10 @@ class IntervalStoreSet:
         self._live()
         self._not_pending()
         check_cancel(cancel)
+        if type(reason) is not str or not 0 < len(reason) <= 512 or not reason.isprintable():
+            raise ContractError('quarantine requires a bounded printable reason')
+        if self._candidate is not None and not self._candidate._closed:
+            raise ContractError('a live candidate of this store set owns the next interval file')
         interval = len(self._entries())
         main = relative_file(self.catalog_path.parent, f'interval-{interval:04d}.sqlite')
         paths = [Path(str(main) + suffix) for suffix in _SIDECAR_SUFFIXES] + [main]
@@ -1004,13 +1055,19 @@ class IntervalStoreSet:
                                 'quarantine-catalog-read'):
                     accepted, identity = read_catalog(self.catalog_path, expected_size=size)
             else:
-                _, identity = None, None
+                accepted, identity = None, None
+            if identity != self.catalog_digest:
+                raise ContractError('accepted catalog changed; reopen it before quarantine')
+            listed = {os.path.normcase(entry.filename) for entry in accepted.entries} if accepted else set()
+            if os.path.normcase(main.name) in listed:
+                raise ContractError('refusing to quarantine a file named by the accepted catalog')
             present = []
             for path in paths:
                 try:
                     path.lstat()
                 except FileNotFoundError:
                     continue
+                file_token(path)
                 present.append(path)
             if not present:
                 return None
@@ -1092,6 +1149,7 @@ class IntervalStoreSet:
         if not _immutable(main):
             return
         refusal = 'refusing to quarantine a sealed file that is not this catalog\'s candidate'
+        parent_seal = self.head.logical_seal if self.head else None
         with _workspace(self.scope.run_budget, HANDLE_CHARGE + 8 * LIMITS.max_manifest_bytes,
                         'quarantine-seal-check'):
             try:
@@ -1105,6 +1163,11 @@ class IntervalStoreSet:
                     raise ContractError(refusal) from None
                 check_cancel(cancel)
                 metadata = native._parse(body).get('metadata')
+                if type(metadata) is not dict or canonical(
+                        [metadata.get('schema'), metadata.get('workflow_id'),
+                         metadata.get('interval'), metadata.get('parent_seal')]) != canonical(
+                        [SEAL_SCHEMA, self.workflow_id, interval, parent_seal]):
+                    raise ContractError(refusal)
                 del metadata, body
             finally:
                 reader.close()
@@ -1113,10 +1176,14 @@ class IntervalStoreSet:
     def promote(self, sealed, *, expected_catalog_digest, cancel=None):
         self._live()
         self._not_pending()
+        if type(sealed) is not SealedCandidate or sealed._owner is not self:
+            raise ContractError('foreign sealed candidate')
         if expected_catalog_digest != self.catalog_digest or expected_catalog_digest != sealed.expected_catalog_digest:
             raise ContractError('stale expected catalog digest')
         entry = sealed.entry
-        candidate = cast('UnlistedCandidate', self._candidate)
+        candidate = self._candidate
+        if candidate is None or candidate._state != 'SEALED' or candidate._sealed != sealed:
+            raise ContractError('candidate is not sealed')
         for owner, _ in entry.references:
             self._handle(owner, cancel=cancel)
         catalog = Catalog(self.workflow_id, entry.interval + 1, (*self._entries(), entry))
@@ -1128,11 +1195,14 @@ class IntervalStoreSet:
         new_size = min(old_size + len(canonical(entry.to_wire())) + 64, CATALOG_BYTES)
         def still_sealed():
             # A2: under the publication lock just before the durable replace; a
-            # file quarantine_orphan moved is refused here.
+            # file quarantine_orphan moved (or any later change) is refused here.
             try:
-                file_token(candidate.path, reject_sidecars=True)
+                unchanged = (file_token(candidate.path, reject_sidecars=True) == candidate._sealed_token
+                             and _immutable(candidate.path))
             except (OSError, ContractError) as exc:
                 raise ContractError('sealed candidate changed before promotion') from exc
+            if not unchanged:
+                raise ContractError('sealed candidate changed before promotion')
 
         _publication_boundary()
         with self.scope.reserve(ChargeSpec('interval-owned', catalog_retained_charge(catalog)),
@@ -1146,6 +1216,7 @@ class IntervalStoreSet:
         previous_owner, self._owner = self._owner, owner
         previous_owner.close()
         self._catalog, self.catalog_digest = catalog, identity
+        self._closures.clear()
         candidate._state = 'CATALOG_PROMOTED'
         candidate.close()
         return entry
@@ -1160,14 +1231,31 @@ class IntervalStoreSet:
         check_cancel(cancel)
         _sha(expected_sha256, 'expected interval file SHA-256')
         _sha(expected_logical_seal, 'expected logical seal')
+        if not isinstance(file, (str, os.PathLike)):
+            raise ContractError('pending interval file must be a path')
         interval = len(self._entries())
         name = f'interval-{interval:04d}.sqlite'
+        given = Path(file)
         listed = {os.path.normcase(entry.filename) for entry in self._entries()}
-        _other_unlisted_interval_file(self.catalog_path.parent, listed, os.path.normcase(name), cancel)
+        if os.path.normcase(given.name) in listed:
+            raise ContractError('refusing to adopt a file named by the accepted catalog')
+        if os.path.normcase(given.name) != os.path.normcase(name):
+            raise ContractError('pending file is not the next interval file')
+        if given.parent != Path() and (os.path.normcase(str(given.parent.absolute())) !=
+                                       os.path.normcase(str(self.catalog_path.parent))):
+            raise ContractError('pending file is outside the catalog directory')
+        other = _other_unlisted_interval_file(self.catalog_path.parent, listed, os.path.normcase(name), cancel)
+        if other is not None:
+            raise ContractError(f'refusing: another unlisted interval file or sidecar is present ({other!r})')
+        if (type(head) is not SegmentRef or head.root_key.workflow_id != self.workflow_id or
+                head.root_key.interval > interval):
+            raise ContractError('invalid pending interval head')
         path = relative_file(self.catalog_path.parent, name)
         # The whole-file SHA-256 is bound to one file token (which carries the
         # read-only mode/attribute): token, read-only, hash, the same token.
         token = file_token(path, reject_sidecars=True)
+        if not _immutable(path):
+            raise ContractError('pending interval file is not sealed read-only')
         with _workspace(self.scope.run_budget, 2 * NATIVE_CHUNK_BYTES, 'pending-file-hash'):
             h = hashlib.sha256()
             with path.open('rb') as stream:
@@ -1177,6 +1265,8 @@ class IntervalStoreSet:
                     if not block:
                         break
                     h.update(block)
+        if file_token(path, reject_sidecars=True) != token:
+            raise ContractError('pending interval file changed while hashing')
         if h.hexdigest() != expected_sha256:
             raise ContractError('pending interval file SHA-256 mismatch')
         parent_seal = self.head.logical_seal if self.head else None
@@ -1184,6 +1274,8 @@ class IntervalStoreSet:
                         'pending-seal-verify'):
             verifier = ReadOnlyNative(path, scope=self.scope)
             try:
+                if verifier.token != token:
+                    raise ContractError('pending interval file changed before seal verification')
                 try:
                     body = verifier.manifest(seal_key(self.workflow_id, interval), memo=False)
                 except KeyError:
@@ -1191,11 +1283,15 @@ class IntervalStoreSet:
                                         'for the next interval') from None
                 metadata = native._parse(body).get('metadata')
                 pairs = metadata.get('references') if type(metadata) is dict else None
+                if type(pairs) is not list or any(type(p) is not list or len(p) != 2 for p in pairs):
+                    raise ContractError('invalid pending seal metadata')
                 entry = CatalogEntry(interval, name, expected_sha256, expected_logical_seal,
                                      interval - 1 if interval else None, parent_seal, head,
                                      producer_identity, runtime_identity,
-                                     tuple(tuple(p) for p in cast(list, pairs)))
-                del metadata, pairs, body
+                                     tuple(tuple(p) for p in pairs))
+                del metadata, pairs
+                _verify_seal(verifier, entry, self.workflow_id, cancel, manifest=body)
+                del body
                 self._check_pending_head(verifier, entry, cancel)
                 verifier._check_identity()
             finally:
@@ -1204,10 +1300,14 @@ class IntervalStoreSet:
 
     def _check_pending_head(self, verifier, entry, cancel):
         """The head root binds entry.head and its binding index root exists (as seal())."""
-        head, _ = entry.head, {i for i, _ in entry.references}
+        head, closure = entry.head, {i for i, _ in entry.references}
 
         def body(locator):
             check_cancel(cancel)
+            if type(locator) is not SnapshotLocator or locator.workflow_id != self.workflow_id:
+                raise ContractError('foreign pending head locator')
+            if locator.interval != entry.interval and locator.interval not in closure:
+                raise ContractError('pending head refers outside its declared closure')
             try:
                 if locator.interval == entry.interval:
                     return verifier.manifest(locator.snapshot_key, memo=False)
@@ -1215,6 +1315,7 @@ class IntervalStoreSet:
             except KeyError:
                 raise ContractError('pending head manifest is missing') from None
         metadata = native._parse(body(head.root_key)).get('metadata')
+        _check_head_root_metadata(metadata, head)
         del metadata
         body(head.array_bindings.root_key)
 
@@ -1252,6 +1353,8 @@ class IntervalStoreSet:
         self._live()
         self._not_pending()
         check_cancel(cancel)
+        if self._candidate is not None and not self._candidate._closed and self._candidate._state != 'SEALED':
+            raise ContractError('a live candidate of this store set owns the next interval file')
         if expected_catalog_digest != self.catalog_digest:
             raise ContractError('stale expected catalog digest')
         _sha(reader_view_digest, 'reader view digest')
@@ -1259,6 +1362,8 @@ class IntervalStoreSet:
             file, expected_sha256=expected_sha256, expected_logical_seal=expected_logical_seal,
             head=head, producer_identity=producer_identity, runtime_identity=runtime_identity,
             cancel=cancel)
+        if reader_view_digest != pending_view_digest(expected_catalog_digest, entry):
+            raise ContractError('the reader verified a different pending entry')
         for owner, _ in entry.references:
             self._handle(owner, cancel=cancel)
         catalog = Catalog(self.workflow_id, entry.interval + 1, (*self._entries(), entry))
@@ -1270,11 +1375,14 @@ class IntervalStoreSet:
 
         def still_verified():
             # Under the publication lock (shared with quarantine_orphan), just
-            # before the durable replace: the file must still exist.
+            # before the durable replace: the file must still carry the token
+            # every check above was bound to.
             try:
-                file_token(path, reject_sidecars=True)
+                unchanged = file_token(path, reject_sidecars=True) == token
             except (OSError, ContractError) as exc:
                 raise ContractError('pending interval file changed before adoption') from exc
+            if not unchanged:
+                raise ContractError('pending interval file changed before adoption')
 
         _publication_boundary()
         with self.scope.reserve(ChargeSpec('interval-owned', catalog_retained_charge(catalog)),
@@ -1288,6 +1396,7 @@ class IntervalStoreSet:
         previous_owner, self._owner = self._owner, owner
         previous_owner.close()
         self._catalog, self.catalog_digest = catalog, identity
+        self._closures.clear()
         return entry
 
     @_serial
@@ -1303,6 +1412,7 @@ class IntervalStoreSet:
             del self._handles[interval]
         self._catalog = None
         self._verified_tokens.clear()
+        self._closures.clear()
         self._owner.close()
         self._closed = True
         self._home_access.close()
@@ -1553,10 +1663,16 @@ class UnlistedCandidate:
     @_serial
     def seal(self, head, *, cancel=None):
         self._writing(cancel)
+        if (type(head) is not SegmentRef or head.root_key.workflow_id != self.workflow_id or
+                head.root_key.interval > self.interval or
+                head.array_bindings.root_key.workflow_id != self.workflow_id or
+                head.array_bindings.root_key.interval > self.interval):
+            raise ContractError('invalid candidate interval head')
         # Root existence and exact reference binding; domain/science admission is caller-owned.
         with _workspace(self.scope.run_budget, 8 * LIMITS.max_manifest_bytes, 'candidate-head-verify'):
             with self.resolve_manifest(head.root_key, cancel=cancel) as body:
-                metadata = native._parse(body.value)['metadata']
+                metadata = native._parse(body.value).get('metadata')
+                _check_head_root_metadata(metadata, head)
                 del metadata
         self._reference(head.array_bindings.root_key.interval)
         with self.resolve_manifest(head.array_bindings.root_key, cancel=cancel):
@@ -1606,9 +1722,11 @@ class UnlistedCandidate:
                 flush_file(stream)
             if self.stores.crash_hook:
                 self.stores.crash_hook('seal_written')
-            # L17: read-only first, then hash.
+            # L17: read-only first and capture the token, hash, then require
+            # the same token, so no later writer can pass between the hash and
+            # the read-only attribute.
             os.chmod(self.path, stat.S_IREAD)
-            file_token(self.path, reject_sidecars=True)
+            sealed_token = file_token(self.path, reject_sidecars=True)
             h = hashlib.sha256()
             with self.path.open('rb') as stream:
                 while True:
@@ -1617,6 +1735,9 @@ class UnlistedCandidate:
                     if not raw:
                         break
                     h.update(raw)
+            if file_token(self.path, reject_sidecars=True) != sealed_token:
+                raise ContractError('sealed candidate changed while hashing')
+            self._sealed_token = sealed_token
         entry = CatalogEntry(self.interval, self.path.name, h.hexdigest(), logical_seal,
                              self.interval - 1 if self.interval else None, parent_seal,
                              head, self.producer_identity, self.runtime_identity, references)
