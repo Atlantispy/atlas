@@ -3,6 +3,11 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev520 - 2026-12-20
+
+- Return immediately after the initial `hho_k2_solver.solve` recovery sweep (`k=0`) when all convergence tolerances pass and the face-residual column `state.r[:,0]` is identically zero, avoiding a duplicate `_sweep` pass on the unchanged solution while preserving the `k=1` compensated refinement whenever `state.r[:,0]` is nonzero; `k_used` records `0` on those zero-residual exits.
+- `atlas-shared` remains at `0.1.48`. The version bump to `0.1.0.dev520` changes W12 execution identity under the `0.1.0.dev428` continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev519 - 2026-12-20
 
 - Enforce bounded sentinel byte limits and literal `NaN`/`Infinity` rejection (via `parse_constant`, without the no-op `pairs` dict-copy hook; numeric overflow such as `1e999` is unaffected) in `run_prepared_restart.pinned_json`, checking SHA-256 once on external profile loads (`RestartProfile.read`, `FreshProfile.read`; dropping duplicate `RestartProfile.verify` and `ordinary` inside `pinned_json`) while skipping full receipt re-hashing on internal `run_fresh_interval.py` `run.json` reads (`verify_pin=False`). Stream-hash external historical database copies in `_copy_original` (`_copy_bound_file(..., verify_pin=True)`, dropping the redundant `_sha` pre-check and attempting best-effort destination cleanup under `suppress(OSError)` on mismatch or error) without hashing internal producer/checkpoint copies in `reopen_prepared_restart.py`.

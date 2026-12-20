@@ -2017,9 +2017,9 @@ def _sweep(p,job,x,cancel):
         actions[side,cells.ids_view(i)] = -y[10::6]
     r = dd_rows(*sides)
     pair = p.dt*abs(r[::6,0]).max(initial=0.)
-    bw = quotient(abs(r[:,0]).max(initial=0.),scale_e.max(initial=0.))
-    return NS(r=r,actions=actions,linear_T=linear,local_dd_bw=local_bw,
-              max_pair_J=float(pair),g2_bw=float(bw))
+    residual_max = abs(r[:,0]).max(initial=0.)
+    return NS(r=r,actions=actions,linear_T=linear,local_dd_bw=local_bw,zero_residual=residual_max==0.,
+              max_pair_J=float(pair),g2_bw=float(quotient(residual_max,scale_e.max(initial=0.))))
 
 
 def _transfer(p,actions):
@@ -2074,7 +2074,7 @@ def solve(prepared,old_energy,source_power,wall_values,*,cancel=None):
         del initial
         for k in range(5):
             state = _sweep(p,job,x,cancel)
-            if k and state.max_pair_J<=1e-14 and state.g2_bw<=TOL and state.local_dd_bw<=1e-18:
+            if state.max_pair_J<=1e-14 and state.g2_bw<=TOL and state.local_dd_bw<=1e-18 and (k or state.zero_residual):
                 break
             if k==4:
                 raise Refused(('pair convergence',state.max_pair_J,state.g2_bw))

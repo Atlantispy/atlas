@@ -1034,7 +1034,7 @@ class DirectHeat(unittest.TestCase):
         self.assertLessEqual(r.local_dd_bw,1e-30)
         self.assertLessEqual(r.max_pair_J,1e-14)
         self.assertLessEqual(max(r.schur_back,r.original_bw,r.g2_bw),1e-11)
-        self.assertIn(r.k_used,range(1,5))
+        self.assertIn(r.k_used,range(5))
         load = np.asarray(old)+dt*np.asarray(source)
         np.testing.assert_allclose((load-_net(geo,r.F))/cap,r.linear_T,rtol=0,atol=1e-12)
 
@@ -1348,7 +1348,7 @@ class DirectHeat(unittest.TestCase):
                 self.check_local_bytes(p)
                 with core.solve(p,[300.],[2.],{}) as r:
                     self.check_result(r,geo,[300.],np.ones(1),[2.],.5)
-                    self.assertEqual(r.direct_coarse_solver['route'], 'empty')
+                    self.assertEqual((r.k_used, r.direct_coarse_solver['route']), (0, 'empty'))
                     self.assertTrue(np.all(r.F==0.))
                     self.assertAlmostEqual(r.linear_T[0],301.,places=12)
 
