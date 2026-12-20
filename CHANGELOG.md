@@ -6,7 +6,7 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 ## 0.1.0.dev459 - 2026-12-20
 
 - Share the evolving flexure source, periodic policy, supplied rigidity and absolute reference load in w04_regional_fixtures.py. Evolving flexure, history codec, history and validation gap tests use the indexed helpers directly. This removes the three imports of test_evolving_flexure and its unused class imports. Evolving flexure still imports test_w03_workflow and test_w04_workflow.
-- check_tectonic_history.source_binding() records loaded tests.* sources dynamically, including w04_regional_fixtures.py. Earlier reports retain their original digests.
+- check_tectonic_history.source_binding() no longer records tests/mechanics/test_evolving_flexure.py because the history tests stop importing it. It still records w04_regional_fixtures.py. Earlier reports retain their original digests.
 - IT-07 remains open with 58 package-qualified imports (24 callers, 12 targets) and 67 imports in the broader inventory (29 callers, 18 targets).
 - Package sources in tectonics/src and shared are unchanged. The version bump to 0.1.0.dev459 changes W12 execution identity under the 0.1.0.dev428 continuation rules. Development, tools and test inventories have separate bindings.
 
