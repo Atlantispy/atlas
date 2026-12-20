@@ -17,9 +17,9 @@ from atlas_tectonics.codecs.tectonic_history_codec import (
 )
 from tests.fixtures.underthrust_fixtures import fixture, parcels, rectangle
 from tests.integration.test_w03_workflow import initialise, workflow_fixture
-from tests.integration.test_w04_workflow import surface
 from tests.fixtures.w04_regional_fixtures import (ACCURACY, PERIODIC,
-    datum, profile, supplied)
+    datum, profile,
+    supplied, surface)
 from tests.fixtures.evolving_mechanics_fixtures import prepare, request, context, pressure, material, boundary, block, pattern
 
 

@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev462 - 2026-12-20
+
+- Share the W04 coupling policy, source, elastic parameters, cell IDs and surface inputs through w04_regional_fixtures.py. All nine callers stop importing test_w04_workflow. Acceptance and variable workflow tests reuse PERIODIC. The separate 12 Pa workflow policy retains its authored source.
+- check_tectonic_history.source_binding() no longer records tests/integration/test_w04_workflow.py because history now imports surface directly from the fixture. It still records tests/fixtures/w04_regional_fixtures.py. Earlier reports retain their original digests.
+- IT-07 remains open with 33 package-qualified imports (21 callers, 9 targets) and 41 imports in the broader inventory (25 callers, 15 targets).
+- Package sources in tectonics/src and shared are unchanged. The version bump to 0.1.0.dev462 changes W12 execution identity under the 0.1.0.dev428 continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev461 - 2026-12-20
 
 - Move PLASTIC, prepare, initial, advance and full_stocks to regional_evolution3d_fixtures.py. The multigrid, solver selection and time accuracy tests and the regional evolution checker now use the indexed fixture directly. This removes ten cross-test imports and leaves time accuracy independent of other test modules. The advance helper builds empty stocks only when not supplied and preserves the same results.

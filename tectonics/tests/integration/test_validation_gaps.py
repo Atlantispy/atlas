@@ -27,8 +27,8 @@ from tests.history.test_tectonic_history import (SOURCE as HISTORY_SOURCE, make_
                                    open_store, result_arrays)
 from tests.integration.test_w03_workflow import initialise, workflow_fixture
 from tests.fixtures.w04_regional_fixtures import (ACCURACY, PERIODIC,
-    datum, profile, supplied)
-from tests.integration.test_w04_workflow import surface
+    datum, profile,
+    supplied, surface)
 
 CAP = 128 << 20
 EVIDENCE = {}

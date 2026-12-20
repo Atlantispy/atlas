@@ -27,8 +27,8 @@ from tests.fixtures.evolving_mechanics_fixtures import context, prepare as prepa
 from tests.fixtures.underthrust_fixtures import fixture as prepare_underthrust
 from tests.integration.test_w03_workflow import initialise, workflow_fixture
 from tests.fixtures.w04_regional_fixtures import (ACCURACY, PERIODIC,
-    datum, profile, supplied)
-from tests.integration.test_w04_workflow import surface
+    datum, profile,
+    supplied, surface)
 
 
 CAP = 128 * 1024**2

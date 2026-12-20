@@ -17,7 +17,7 @@ from atlas_tectonics.integration.workflows.prescribed_support_workflow import Pr
 from atlas_tectonics.integration.workflows.spreading_and_margin_workflow import PreparedW06Workflow
 from atlas_tectonics.crust.extension_workflow import PreparedExtensionWorkflow
 from tests.integration.test_w03_workflow import workflow_fixture, initialise
-from tests.integration.test_w04_workflow import surface, POLICY as W04_POLICY
+from tests.fixtures.w04_regional_fixtures import WORKFLOW_POLICY as W04_POLICY, surface
 from tests.fixtures.w05_workflow_fixtures import POLICY as W05_POLICY, extension_motion
 from tests.integration.test_w07_workflow import make_workflow_fixture as w07_fixture
 from tests.fixtures.w08_workflow_fixtures import make_workflow_fixture as w08_fixture

@@ -6,12 +6,17 @@ from dataclasses import replace
 import numpy as np
 
 from atlas_tectonics import (FlexureBoundary1D, FlexureParameters, RegionalGrid1D,
-    RigidityProfile1D, VariableFlexureAccuracy, W04ExteriorLoads, W04SupportPolicy)
+    RigidityProfile1D, VariableFlexureAccuracy, W04ExteriorLoads, W04SupportPolicy,
+    W04SurfaceInputs)
 from atlas_tectonics.mechanics.evolving_flexure import W04AbsoluteReferenceLoad, W04RigidityState
 
 SOURCE = 'synthetic finite-region integration control'
 VARIABLE_SOURCE = 'synthetic variable-support integration, not geological calibration'
 EVOLVING_SOURCE = 'explicit synthetic absolute support datum and supplied property history'
+WORKFLOW_SOURCE = 'authored synthetic W04 coupling control, not a physical calibration'
+WORKFLOW_ELASTIC = FlexureParameters('w04-analytic', WORKFLOW_SOURCE, 12., 1., 0., 3300., 10.)
+WORKFLOW_POLICY = W04SupportPolicy(WORKFLOW_SOURCE, 'periodic-repetition', 'flexure', 0.,
+    100., .1, .01, WORKFLOW_ELASTIC)
 ELASTIC = FlexureParameters('regional-control', SOURCE, 1584000., 1., 0., 3300., 10.)  # alpha=2m
 CONTINUOUS = W04SupportPolicy(SOURCE, 'continuous-plate', 'flexure', 0., 100., .1, .01,
     ELASTIC, FlexureBoundary1D('continuous', 'continuous', SOURCE), 0.)
@@ -42,3 +47,17 @@ def supplied(state, p):
 
 def datum(state, surface_input, pressure, policy=PERIODIC, **kwargs):
     return W04AbsoluteReferenceLoad(state, surface_input, policy, pressure, source_id=EVOLVING_SOURCE, **kwargs)
+
+
+def cell_ids(state):
+    return tuple(cell['cell_id'] for cell in
+        state.source_workflow.initial_samples.descriptor()['cells'])
+
+
+def surface(state, volumes=None, pressure=None, *, source=WORKFLOW_SOURCE):
+    n = state.material.grid.cells
+    if volumes is None:
+        volumes = np.full(n, state.reservoir_fluid_m3/n)
+    if pressure is None:
+        pressure = np.zeros(n)
+    return W04SurfaceInputs(state, cell_ids(state), volumes, pressure, source_id=source)

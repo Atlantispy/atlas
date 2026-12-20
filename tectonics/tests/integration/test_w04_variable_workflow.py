@@ -14,9 +14,9 @@ from atlas_tectonics.integration.reuse import CachePolicy
 from atlas_tectonics.codecs.storage import ArrayStore
 from atlas_tectonics.integration.workflows.drained_column_workflow import save_w03_columns,load_w03_columns
 from tests.integration.test_w03_workflow import initialise,workflow_fixture
-from tests.integration.test_w04_workflow import surface
-from tests.fixtures.w04_regional_fixtures import (ACCURACY, CONTINUOUS,
-    VARIABLE_SOURCE as SOURCE, exterior, profile)
+from tests.fixtures.w04_regional_fixtures import (ACCURACY, CONTINUOUS, PERIODIC,
+    VARIABLE_SOURCE as SOURCE, exterior,
+    profile, surface)
 from tests.regional.test_w01_regional_forcing import store_limits
 
 
@@ -69,7 +69,7 @@ class W04VariableWorkflowTests(unittest.TestCase):
         p=profile(self.ref,far=False)
         applied=surface(self.ref,pressure=np.full(8,100.))
         for mode in ('periodic','free','clamped'):
-            policy=(replace(CONTINUOUS,boundary='periodic-repetition',region_boundary=None) if mode=='periodic'
+            policy=(PERIODIC if mode=='periodic'
                     else replace(CONTINUOUS,boundary='physical-edges',region_boundary=FlexureBoundary1D(mode,mode,SOURCE)))
             with PreparedW04Support(self.ref,self.zero,policy,rigidity=p,accuracy=ACCURACY) as plan:
                 result=plan.solve(self.ref,applied)

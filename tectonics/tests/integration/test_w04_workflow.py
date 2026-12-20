@@ -13,36 +13,17 @@ import numpy as np
 from numpy.testing import assert_allclose, assert_array_equal
 
 from atlas_tectonics._validation import TectonicsError
-from atlas_tectonics.planet.parameters import FlexureParameters
 from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.integration.reuse import CachePolicy
 from atlas_tectonics.codecs.storage import ArrayStore
 from atlas_tectonics.integration.workflows.drained_column_workflow import (advance_w03_columns,
     save_w03_columns, load_w03_columns)
-from atlas_tectonics.integration.workflows.prescribed_support_workflow import (W04SurfaceInputs, W04SupportPolicy,
+from atlas_tectonics.integration.workflows.prescribed_support_workflow import (W04SurfaceInputs,
     PreparedW04Support, project_w04_support)
 from tests.integration.test_w03_workflow import initialise, workflow_fixture, STEP
+from tests.fixtures.w04_regional_fixtures import (WORKFLOW_POLICY as POLICY,
+    WORKFLOW_SOURCE as SOURCE, cell_ids, surface)
 from tests.regional.test_w01_regional_forcing import store_limits
-
-
-SOURCE = 'authored synthetic W04 coupling control, not a physical calibration'
-ELASTIC = FlexureParameters('w04-analytic', SOURCE, 12., 1., 0., 3300., 10.)
-POLICY = W04SupportPolicy(SOURCE, 'periodic-repetition', 'flexure', 0.,
-    100., .1, .01, ELASTIC)
-
-
-def cell_ids(state):
-    return tuple(cell['cell_id'] for cell in
-        state.source_workflow.initial_samples.descriptor()['cells'])
-
-
-def surface(state, volumes=None, pressure=None, *, source=SOURCE):
-    n = state.material.grid.cells
-    if volumes is None:
-        volumes = np.full(n, state.reservoir_fluid_m3/n)
-    if pressure is None:
-        pressure = np.zeros(n)
-    return W04SurfaceInputs(state, cell_ids(state), volumes, pressure, source_id=source)
 
 
 class W04WorkflowTests(unittest.TestCase):
