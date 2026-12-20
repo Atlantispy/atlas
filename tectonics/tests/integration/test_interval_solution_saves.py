@@ -121,7 +121,10 @@ class SavedSolution(unittest.TestCase):
         from atlas_tectonics._private.integration.heat.runtime_radial_fixture import differential_fixture_for_world
         from atlas_tectonics.integration.coupling.radial_pressure import RadialDatum
         from atlas_tectonics.regional import radial_hydrostatic as lift
-        from .test_seeded_world_admission import world
+        if __package__ == 'integration':
+            from fixtures.seeded_world_fixtures import world
+        else:
+            from ..fixtures.seeded_world_fixtures import world
 
         # Freeze the exterior and geometry. Only the real source stage and its audit
         # can change the proposal on this same parent. Fresh plans prevent in-process reuse.

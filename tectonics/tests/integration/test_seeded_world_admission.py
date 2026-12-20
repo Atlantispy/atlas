@@ -13,7 +13,7 @@ from unittest import mock
 import numpy as np
 
 from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
-from atlas_shared.execution.world_spec import RULES, validate_world_spec
+from atlas_shared.execution.world_spec import validate_world_spec
 from atlas_tectonics._private.integration import run_fresh_interval as F
 from atlas_tectonics._private.integration import fresh_interval_driver as DRIVER
 from atlas_tectonics._private.integration import runtime_collar_funding as FUNDING
@@ -28,11 +28,10 @@ from atlas_tectonics._private.integration.world_preflight import world_preflight
 from atlas_tectonics._private.regional import runtime_regional_source as S
 
 
-def world(plates=3, radius=100.0, **changes):
-    raw = dict(kind='seeded-planetary-partition', radius_m=radius, seed=42, plate_count=plates,
-               collar_cells=[2, 2, 2], boundary_classification_rule=RULES[plates])
-    raw.update(changes)
-    return raw
+if __package__ == 'integration':
+    from fixtures.seeded_world_fixtures import world
+else:
+    from ..fixtures.seeded_world_fixtures import world
 
 
 class ProfileAdmission(unittest.TestCase):

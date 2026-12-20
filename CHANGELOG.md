@@ -3,6 +3,15 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev450 - 2026-12-20
+
+- Share the raw seeded-world settings builder across admission, solution save
+  and Stokes tests. This removes both cross-test imports of
+  `test_seeded_world_admission`. The solution save tests now import no other
+  test module. Stokes accuracy still uses `.test_regional_execution3d`.
+- Index the fixture in `docs/SHARED_ENGINEERING.md`. IT-07 remains open with 87 package-qualified imports (30 callers, 21 targets) and 96 imports in the broader inventory (35 callers, 27 targets).
+- Package sources in tectonics/src and shared are unchanged. The version bump changes W12 execution identity under the dev428 continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev449 - 2026-12-20
 
 - Share spherical octant fixtures across W01, optimisation kernels and the New World builder. Remove the remaining imports of test modules from tectonics/tests/fixtures and index the shared builder in docs/SHARED_ENGINEERING.md. IT-07 remains open for other test modules.
