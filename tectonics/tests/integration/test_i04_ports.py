@@ -7,7 +7,6 @@ import numpy as np
 import tests.fixtures.i04_fixtures as X
 from atlas_tectonics.integration.coupling import driving as D
 from atlas_tectonics.integration import ports as P
-from atlas_tectonics._validation import TectonicsError
 
 
 class HeaderRules(unittest.TestCase):

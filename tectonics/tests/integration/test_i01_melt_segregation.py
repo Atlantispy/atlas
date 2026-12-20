@@ -12,7 +12,6 @@ Synthetic values only. The bounded controls are called directly, no receipt is w
 for exclusive creation.
 SPDX-License-Identifier: AGPL-3.0-only
 """
-import copy
 import dataclasses
 import math
 from pathlib import Path

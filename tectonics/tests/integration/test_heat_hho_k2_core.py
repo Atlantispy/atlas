@@ -1427,11 +1427,12 @@ class DirectHeat(unittest.TestCase):
                 # Force a resolvable jump by perturbing one donor, outside the
                 # span of the fitted columns, without changing the geometry.
                 for route,threshold in (('fcell2',.05),('p2',.25)):
-                    for j,s in p.stencils.items():
+                    for key,s in p.stencils.items():
                         if not s or s.route!=route or s.detector is None:
                             continue
                         residual = np.eye(len(s.support))-s.detector.X@s.detector.A
                         if abs(residual).max()>threshold:
+                            j = key
                             donor = s.support[np.unravel_index(abs(residual).argmax(),residual.shape)[1]]
                             break
                     else:

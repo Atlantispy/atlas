@@ -450,7 +450,7 @@ class IntegratedW02Tests(unittest.TestCase):
         self.assertEqual(second.ages_s(),(1.4,None))
     def test_random_valid_moving_cases_conserve_each_cohort(self):
         rng=np.random.default_rng(4731)
-        for trial in range(12):
+        for _trial in range(12):
             x=np.r_[0,np.cumsum(rng.uniform(.5,1.5,24))];x=x/x[-1]
             g=ColumnGrid1D(x,frame_id='test-frame');h=rng.uniform(.01,5,(2,24))
             s=MaterialState(g,COHORTS,h,time_s=1,epoch_id='test-epoch')
@@ -519,7 +519,7 @@ class JointMeshReconstructionTests(unittest.TestCase):
         close(*results)
 
     def test_joint_traces_follow_scalar_for_each_geometry_and_stage(self):
-        from atlas_tectonics.planet.remapping import _joint_slopes_reference,_slopes_reference,_ale_reference
+        from atlas_tectonics.planet.remapping import _joint_slopes_reference,_slopes_reference
         from atlas_tectonics.planet._mesh_native import joint_slopes
         h=self.source().thickness_m;x=np.array([0.,1.,2.,3.]);y=np.array([0.,1.05,1.98,3.])
         # Independent first-stage finite-volume balance from reconstructed traces.

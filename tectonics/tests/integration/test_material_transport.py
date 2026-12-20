@@ -150,7 +150,7 @@ class MaterialTransportTests(unittest.TestCase):
         rng=np.random.default_rng(2507);s=state(rng.uniform(.1,10,(2,31)));u=rng.uniform(-1,1,32)
         for scheme in ('upwind',):
             result=step(s,u,scheme=scheme)
-            for k,c in enumerate(s.cohorts):
+            for k,_c in enumerate(s.cohorts):
                 amount=1 if k==0 else 2
                 r=advect_regional(s.thickness_m[k],u,s.grid,.2,left=TransportBoundary('open',amount),
                                   right=TransportBoundary('open',amount),scheme=scheme)

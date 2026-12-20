@@ -232,7 +232,7 @@ class PiecewiseHistoryReference:
         time_s = self._time(time_s)
         result = []
         current = self._event_index(time_s)
-        for index, side, begin, end, rate in self._births(time_s):
+        for index, side, begin, end, _rate in self._births(time_s):
             row = self.events[index]
             xa, xb = self._path(side, begin, time_s, index), self._path(side, end, time_s, index)
             left, right = sorted(((xa, begin), (xb, end)))
@@ -379,7 +379,7 @@ class PiecewiseHistoryReference:
         n, p = len(edges_m)-1, len(cooling_reference.phases)
         cell, centre = np.zeros((n, p+5)), np.zeros((n, p+5))
         occupied_width = projection['ocean_fraction']*np.diff(edges_m)
-        for cell_index, strip_index, width, young, old in projection['intersections']:
+        for cell_index, _strip_index, width, young, old in projection['intersections']:
             i = int(cell_index)
             cell[i] += (width/occupied_width[i])*cooling_reference.mean(young, old)
         for i in np.flatnonzero(projection['centre_valid']):

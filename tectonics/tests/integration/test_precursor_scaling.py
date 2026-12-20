@@ -16,14 +16,13 @@ from pathlib import Path
 import unittest
 
 import numpy as np
-import shapely
 
 from atlas_tectonics import (
     PreparedPrecursor, PrecursorExecutionPolicy, PrecursorSamplingLimits,
-    InitialSamplingCell, SphericalFrame, SphericalChart, SphericalGeometry,
-    GeometryLimits, GeologyError, InitialScalarField,
-    ThermalInitialProfile, FeatureGeometry, GeologicalProvince, SurfaceSelector,
-    FeaturePrecedence, save_initial_samples, load_initial_samples,
+    SphericalFrame, SphericalChart, SphericalGeometry,
+    GeometryLimits, GeologyError,
+    ThermalInitialProfile,
+    save_initial_samples, load_initial_samples,
 )
 import atlas_tectonics.integration.parallel.execution as execution
 from atlas_tectonics.integration.parallel.execution import ExecutionPolicy, KernelExecutor, _AdmittedCall
@@ -32,7 +31,7 @@ from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits
 from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics.planet._spherical_candidates import SphericalCandidateIndex, spherical_cap
 from atlas_tectonics.crust.precursor_sampling import _check_cell_overlaps, _check_cell_overlaps_reference
-from tests.fixtures.precursor_fixtures import state, case, mixed_case, cell, rectangle, REQUEST, SOURCE
+from tests.fixtures.precursor_fixtures import state, case, mixed_case, cell, rectangle, REQUEST
 from tests.crust.test_precursor_sampling import prior_state
 
 
@@ -133,7 +132,6 @@ class ThreadedSampling(unittest.TestCase):
                      fields=('perturbation',))
 
     def test_half_space_points_identical(self):
-        from atlas_tectonics import CoolingHistory
         t = ThermalInitialProfile('initial','fixture','half_space',temperatures_k=(300.,1400.),diffusivity_m2_s=1e-6,cooling_start_time_s=-100.)
         s=state(case(thermal_profiles=(t,)))
         self.compare(s,'points',(np.full((10,2),5.),np.linspace(0.,29.,10)))

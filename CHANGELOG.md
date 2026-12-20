@@ -3,6 +3,21 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev437 - 2026-12-20
+
+### Integration, codec and fixture cleanup (audit IT-11)
+
+- Removed 38 unused imports and marked or narrowed 10 loop bindings in 26
+  test and fixture files. The heat jump test retains the selected stencil key.
+  The precursor test still loads SciPy before recording thread pool limits.
+  Other lint findings remain outside this partial cleanup.
+- The version bump changes execution identity. The W12 continuation rules
+  from `0.1.0.dev428` still apply. No package source changed.
+- `check_w07_workflow.py`, `check_i01_column_admission.py`,
+  `check_i01_melt_segregation.py` and `check_i01_water_flexure.py` bind
+  reports to test files changed here. Earlier reports cannot be paired with
+  the new test files.
+
 ## 0.1.0.dev436 - 2026-12-20
 
 ### Unused imports and loop variables in five domain packages and their tests (audit MF-18)

@@ -2,7 +2,7 @@
 SPDX-License-Identifier: AGPL-3.0-only
 """
 from pathlib import Path
-import sys, json, unittest, threading
+import sys, unittest, threading
 from dataclasses import FrozenInstanceError, asdict
 from concurrent.futures import CancelledError
 import numpy as np

@@ -168,7 +168,7 @@ class PressureAndTransportSaves(unittest.TestCase):
             budget=budget,
         ) as saves:
             with self.assertRaises(_Stop):
-                for idx, row in enumerate(PW.wall_results(
+                for idx, _row in enumerate(PW.wall_results(
                     walls, regions, profiles, native_box, reservoirs, args, endpoint_checkpoints=saves
                 )):
                     completed.append(idx)
@@ -1294,7 +1294,6 @@ class PressureAndTransportSaves(unittest.TestCase):
         from atlas_shared.execution import byte_frames
         from atlas_tectonics._private.codecs.content_cache import create_retained_scope
         from atlas_tectonics._private.integration.geometry import live_spatial_patch as LIVE_SPATIAL
-        from atlas_tectonics.integration.coupling.regional_inventory import _width
         from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
 
         ctx = SimpleNamespace(identity='a' * 64, backend='serial', _runtime={'versions': {}, 'binaries': {}})

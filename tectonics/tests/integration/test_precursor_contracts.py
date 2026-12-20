@@ -8,18 +8,18 @@ import unittest
 import numpy as np
 
 from atlas_tectonics import (
-    GeologicalDomain, GeologicalCase, GeologyError, TectonicsError,
+    GeologicalDomain, GeologyError, TectonicsError,
     SphericalFrame, SphericalChart, SphericalGeometry,
-    SurfaceSelector, FeaturePrecedence,
-    InputOrigin, CoolingHistory, PrecursorState,
+    SurfaceSelector,
+    InputOrigin, CoolingHistory,
     SeededSpatialPrior, InitialScalarField, SubsurfaceBody, ThermalInitialProfile,
-    GeologySource, MaterialCohort, CohortDescription, LayerComponent,
+    GeologySource, MaterialCohort, CohortDescription,
     earth_material_library,
 )
 from atlas_tectonics import ColumnDescription
 from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
-from tests.fixtures.precursor_fixtures import (case, state, ingredients, rectangle, column, layer,
-    REQUEST, FRAME, SOURCE, ROCK_B, OLD, YOUNG, TEMP)
+from tests.fixtures.precursor_fixtures import (case, state, rectangle, column, layer,
+    FRAME, SOURCE, ROCK_B)
 
 
 class DomainContracts(unittest.TestCase):

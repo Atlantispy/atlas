@@ -104,7 +104,7 @@ class MovingTransport(unittest.TestCase):
         self.assertLess(supplied['slab'], 0)                                 # consumed heat left through the trench
         # A born piece holds exactly its birth column's declared heat per area times its area, rounded once.
         column = X.birth_column()
-        for i, (face, cohort) in enumerate(after.pieces):
+        for i, (_face, cohort) in enumerate(after.pieces):
             if cohort.startswith('boundary-m02|'):
                 area = step.state.material.pieces()[i].area_m2
                 expected = [float(Fraction(s.declared_heat_per_area(X.T_REF))*Fraction(area)) for s in column.sublayers]

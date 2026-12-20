@@ -29,7 +29,6 @@ import atlas_tectonics
 from atlas_tectonics.integration import clock as K, evolution as E, ledger as L
 from atlas_tectonics.integration import state as I
 from atlas_tectonics._validation import TectonicsError
-from atlas_tectonics.codecs.storage import StoreError
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -304,7 +303,7 @@ else:
         env = dict(os.environ, PYTHONPATH=os.pathsep.join((SRC, str(HERE.parents[2]/'shared/src'))))
         rng = random.Random(20260929)
         seen = set()
-        for trial in range(4):
+        for _trial in range(4):
             process = subprocess.Popen([sys.executable, '-B', '-c', self.KILLER % STEPS, str(HERE.parents[1]), str(self.path),
                                         FIX['ledger_id'], 'loop'], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                        text=True, env=env)

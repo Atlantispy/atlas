@@ -10,7 +10,6 @@ import unittest
 from unittest import mock
 
 from atlas_tectonics._exact_runtime import BACKEND, selected
-from atlas_tectonics._private.integration.heat import rational_decimal_kernel as K
 from atlas_tectonics._private.integration.heat import small_cell_rule as S
 from atlas_tectonics._private.integration.heat.decimal_sparse_core import RoundedFace, RoundedSystem
 

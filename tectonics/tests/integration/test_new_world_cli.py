@@ -4,7 +4,6 @@ SPDX-License-Identifier: AGPL-3.0-only
 """
 import io
 import json
-import os
 from pathlib import Path
 import stat
 import subprocess

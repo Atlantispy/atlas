@@ -1,6 +1,5 @@
 """Copy/alias regression checks: no timing thresholds or new simulation cases."""
 from concurrent.futures import ThreadPoolExecutor
-import copy
 from pathlib import Path
 import tempfile
 import unittest

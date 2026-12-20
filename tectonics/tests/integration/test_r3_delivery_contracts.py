@@ -1,7 +1,6 @@
 """Frozen case, real visual-data joins, source dependencies and publication rules.
 SPDX-License-Identifier: AGPL-3.0-only
 """
-import hashlib
 import contextlib
 import io
 import importlib.util
@@ -12,7 +11,7 @@ import unittest
 from unittest import mock
 
 import numpy as np
-from numpy.testing import assert_allclose,assert_array_equal
+from numpy.testing import assert_allclose
 from atlas_tectonics import reference_rheology
 from atlas_tectonics.integration import reuse
 ROOT=Path(__file__).resolve().parents[2]

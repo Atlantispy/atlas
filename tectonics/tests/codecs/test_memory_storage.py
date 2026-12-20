@@ -333,7 +333,7 @@ class StorageTests(unittest.TestCase):
     def test_hostile_schema_refuses_at_open_without_running_its_sql(self):
         # Probe-style databases: recursive views and triggers would never finish, a generated column would
         # allocate about 0.9 GB. A child process bounds the check, so a regression fails instead of hanging.
-        import os,subprocess,sys,time
+        import os,subprocess,sys
         loop="(WITH RECURSIVE r(n) AS (SELECT 0 UNION ALL SELECT n+1 FROM r) SELECT count(*) FROM r)"
         genuine=("CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK(id=1), body BLOB NOT NULL)",
                  "CREATE TABLE chunks (id TEXT PRIMARY KEY, descriptor BLOB NOT NULL, codec TEXT NOT NULL, stored_sha TEXT NOT NULL, payload BLOB NOT NULL)",

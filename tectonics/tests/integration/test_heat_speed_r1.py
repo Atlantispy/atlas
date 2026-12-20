@@ -276,7 +276,7 @@ class EncodedEqual(unittest.TestCase):
                 if pair != FK._encode_rational(G.mpq(value)):
                     raise ValueError('Returned '+label+' differs from the actual original values')
         def skip_second_path(self, values, encoded, label):
-            for value, pair in zip(values, encoded, strict=True):
+            for value, _pair in zip(values, encoded, strict=True):
                 self.equal(value, value)
         for mutant, test in ((refuse_on_string_difference, 'test_b_unreduced_pair_second_path'),
                              (skip_second_path, 'test_c_changed_pair_refused')):

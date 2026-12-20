@@ -6,7 +6,6 @@ from unittest import mock
 import unittest
 
 import numpy as np
-from numpy.testing import assert_array_equal
 import tests.integration.test_foundations as foundations
 from atlas_tectonics import advect_thickness, PeriodicGrid1D, TectonicsError
 from atlas_tectonics._validation import frozen
@@ -57,7 +56,7 @@ class ExactSumTests(unittest.TestCase):
 class NativeTransportTests(unittest.TestCase):
     def test_varied_fields_bit_equal(self):
         rng = np.random.default_rng(11684)
-        for case in range(100):
+        for _case in range(100):
             n = int(rng.integers(5,2049))
             h = np.ldexp(rng.uniform(.5,1.,n),rng.integers(-1050,800,n))
             u = rng.uniform(-1.,1.,n)

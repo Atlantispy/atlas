@@ -18,7 +18,7 @@ from unittest import mock
 import numpy as np
 from numpy.testing import assert_array_equal
 
-from atlas_tectonics.codecs.storage import (ArrayStore, ArrayReference, StoreLimits,
+from atlas_tectonics.codecs.storage import (ArrayStore, StoreLimits,
     Compression, StoreError, StoreConflict, storage_profile)
 from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 

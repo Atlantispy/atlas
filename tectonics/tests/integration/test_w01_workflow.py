@@ -21,7 +21,7 @@ from numpy.testing import assert_allclose, assert_array_equal
 
 from atlas_tectonics import (
     BoundaryRegion, CohortDescription, FeatureGeometry, FeaturePrecedence,
-    GeologicalCase, GeologicalProvince, GeologySource, LayerComponent,
+    GeologicalCase, GeologicalProvince, LayerComponent,
     MaterialBoundary, MaterialCohort, RegionalGrid1D, SphericalFrame,
     SurfaceSelector, TectonicsError, build_boundary_network,
 )
