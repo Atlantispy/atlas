@@ -9,8 +9,7 @@ import sys
 import numpy as np
 
 from atlas_tectonics import (
-    InitialConditionState, PreparedPrecursor, InitialSamplingCell,
-    InputOrigin, CoolingHistory, MaterialVolumeBasis, GeologicalCase,
+    InitialConditionState, PreparedPrecursor, InitialSamplingCell, GeologicalCase,
     GeologicalProvince, SurfaceSelector, FeaturePrecedence, ThermalInitialProfile,
     WeakZoneDescription, InitialScalarField, SphericalFrame, PlanetPartitionSettings,
     generate_planetary_partition, GeologyError, save_initial_samples, load_initial_samples,
@@ -18,31 +17,9 @@ from atlas_tectonics import (
 )
 from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits
 from atlas_shared.execution.budgets import WorkBudget
-from tests.fixtures.w01_geology_fixtures import ingredients, column, layer, ROCK, WATER, TEMP
+from tests.fixtures.w01_geology_fixtures import (ROCK, TEMP, WATER, column,
+    ingredients, initial, layer, regional_case)
 from tests.fixtures.precursor_fixtures import policy
-
-
-def initial(case, **changes):
-    args = dict(
-        origins=tuple(InputOrigin(s.source_id, 'authored', 'stage5-synthetic') for s in case.sources),
-        cooling_history=tuple(CoolingHistory(t.profile_id, t.source_id,
-            t.cooling_start_time_s if t.mode == 'half_space' else None,
-            None if t.mode == 'half_space' else 'not supplied') for t in case.thermal_profiles),
-        material_bases=tuple(MaterialVolumeBasis(m.material_id,
-            'fluid' if m.material_class == 'fluid' else 'grain', m.source_id) for m in case.materials))
-    args.update(changes)
-    return InitialConditionState(case, **args)
-
-
-def regional_case(**changes):
-    args = ingredients()
-    args.update(columns=(column(), column('other', profile='hot')),
-        thermal_profiles=(TEMP, replace(TEMP, profile_id='hot', temperatures_k=(500.,))),
-        provinces=(args['provinces'][0], GeologicalProvince('left-province', 'other',
-            SurfaceSelector('plates', ('p1',)), 'synthetic')),
-        precedence=FeaturePrecedence(('left-province', 'background')))
-    args.update(changes)
-    return GeologicalCase(**args)
 
 
 def request(state):

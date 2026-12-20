@@ -18,8 +18,8 @@ from atlas_tectonics import (CompactionParameters, GrainComponent, CompactionPar
 from atlas_tectonics.integration.reuse import cached_compaction_response, ReuseController, CachePolicy
 from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits
-from tests.planet.test_w01_initial_sampling import initial
-from tests.fixtures.w01_geology_fixtures import ingredients, column, layer, ROCK, WATER
+from tests.fixtures.w01_geology_fixtures import (ROCK, WATER, column,
+    ingredients, initial, layer)
 
 
 MODEL = CompactionParameters('test', 'synthetic, not Earth calibration', .1, .02, 1e5, 1e8, 0., .8)

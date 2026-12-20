@@ -34,8 +34,8 @@ from atlas_tectonics.regional.workflow_geometry import RegionalColumnSupport
 from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 from atlas_tectonics.integration.reuse import CachePolicy
 from atlas_tectonics.codecs.storage import ArrayStore
-from tests.fixtures.w01_geology_fixtures import ROCK, SOURCE, TEMP, WATER, column, layer
-from tests.planet.test_w01_initial_sampling import initial
+from tests.fixtures.w01_geology_fixtures import (ROCK, SOURCE, TEMP, WATER,
+    column, initial, layer)
 from tests.regional.test_w01_regional_forcing import (
     atlas, box, definition, motion, planar, spherical, store_limits,
 )

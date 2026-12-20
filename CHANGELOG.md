@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev460 - 2026-12-20
+
+- Share initial and regional_case through w01_geology_fixtures.py and index both builders. All seven callers stop importing test_w01_initial_sampling. Compaction columns, plate cooling and thermal support now import no other tests. Build defaults only when not supplied, preserving identical states and explicit overrides.
+- check_evolving_inputs.source_binding() no longer records tests/planet/test_w01_initial_sampling.py because the W03 workflow tests stop importing it. It still records w01_geology_fixtures.py. Earlier reports retain their original digests.
+- IT-07 remains open with 51 package-qualified imports (21 callers, 11 targets) and 60 imports in the broader inventory (26 callers, 17 targets).
+- Package sources in tectonics/src and shared are unchanged. The version bump to 0.1.0.dev460 changes W12 execution identity under the 0.1.0.dev428 continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev459 - 2026-12-20
 
 - Share the evolving flexure source, periodic policy, supplied rigidity and absolute reference load in w04_regional_fixtures.py. Evolving flexure, history codec, history and validation gap tests use the indexed helpers directly. This removes the three imports of test_evolving_flexure and its unused class imports. Evolving flexure still imports test_w03_workflow and test_w04_workflow.

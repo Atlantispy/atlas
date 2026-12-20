@@ -2,9 +2,11 @@
 SPDX-License-Identifier: AGPL-3.0-only
 """
 import math
+from dataclasses import replace
 
 from atlas_tectonics import (BoundaryNetwork, BoundaryRegion, CohortDescription,
     ColumnDescription, FaultDescription, FeatureGeometry, FeaturePrecedence,
+    CoolingHistory, InitialConditionState, InputOrigin, MaterialVolumeBasis,
     GeologicalCase, GeologicalLayer, GeologicalProvince, GeologySource,
     LayerComponent, MaterialCohort, MaterialDefinition, PlanarGeometry,
     SphericalChart, SphericalGeometry, SurfaceSelector, ThermalInitialProfile,
@@ -63,3 +65,27 @@ def rich(topology=None):
         weak_zones=(WeakZoneDescription('zone',SurfaceSelector('geometry',('trace',)),0.,20.,.1,.5,'synthetic'),),
         precedence=FeaturePrecedence(('island','background')))
     return GeologicalCase(**d)
+
+
+def initial(case, **changes):
+    if 'origins' not in changes:
+        changes['origins'] = tuple(InputOrigin(s.source_id, 'authored', 'stage5-synthetic') for s in case.sources)
+    if 'cooling_history' not in changes:
+        changes['cooling_history'] = tuple(CoolingHistory(t.profile_id, t.source_id,
+            t.cooling_start_time_s if t.mode == 'half_space' else None,
+            None if t.mode == 'half_space' else 'not supplied') for t in case.thermal_profiles)
+    if 'material_bases' not in changes:
+        changes['material_bases'] = tuple(MaterialVolumeBasis(m.material_id,
+            'fluid' if m.material_class == 'fluid' else 'grain', m.source_id) for m in case.materials)
+    return InitialConditionState(case, **changes)
+
+
+def regional_case(**changes):
+    args = ingredients(changes.get('topology'))
+    args.update(columns=(args['columns'][0], column('other', profile='hot')),
+        thermal_profiles=(TEMP, replace(TEMP, profile_id='hot', temperatures_k=(500.,))),
+        provinces=(args['provinces'][0], GeologicalProvince('left-province', 'other',
+            SurfaceSelector('plates', ('p1',)), 'synthetic')),
+        precedence=FeaturePrecedence(('left-province', 'background')))
+    args.update(changes)
+    return GeologicalCase(**args)
