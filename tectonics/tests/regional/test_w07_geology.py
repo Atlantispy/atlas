@@ -22,7 +22,7 @@ from atlas_tectonics.regional.workflow_geometry import RegionalColumnSupport
 from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from tests.fixtures.w01_geology_fixtures import (ROCK, SOURCE, TEMP, column,
     initial, layer)
-from tests.regional.test_w01_regional_forcing import box, definition, motion, planar
+from tests.fixtures.w01_forcing_fixtures import box, definition, motion, planar
 from tests.integration.test_w01_workflow import workflow_fixture, STEADY_LEFT, RIGHT
 
 

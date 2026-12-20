@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev465 - 2026-12-20
+
+- Move Stage-6 W01 forcing, networks, planar and spherical sections, reductions and store limits to the indexed w01_forcing_fixtures.py. Nine callers switch without line shifts, including the cold restore subprocess. test_w01_workflow, test_w01_workflow_geometry and test_w03_workflow no longer import other test modules.
+- check_w07_workflow.sources() includes tests/fixtures/w01_forcing_fixtures.py alongside w01_geology_fixtures.py. Fresh check_evolving_inputs.py and check_tectonic_history.py source_binding() inventories replace tests/regional/test_w01_regional_forcing.py and tests/regional/__init__.py with the new fixture through test_w03_workflow.py. Earlier reports retain their original digests.
+- IT-07 remains open with 24 package-qualified imports (18 callers, 8 targets) and 29 imports in the broader inventory (22 callers, 12 targets).
+- Package sources in tectonics/src and shared are unchanged. The version bump to 0.1.0.dev465 changes W12 execution identity under the 0.1.0.dev428 continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev464 - 2026-12-20
 
 - Move the synthetic heat finish problem into a shared fixture for serial and save-point tests. Both use the same results with one exterior branch, one time-step conversion and no redundant energy copy or unreachable neighbour fallback. No explicit tools/check source list tracks these tests.

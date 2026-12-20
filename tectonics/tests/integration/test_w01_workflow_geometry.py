@@ -13,7 +13,7 @@ from atlas_tectonics.regional.forcing import PreparedRegionalForcing, MotionRedu
 from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from tests.fixtures.w01_geology_fixtures import (column, ingredients, initial,
     layer)
-from tests.regional.test_w01_regional_forcing import (SOURCE, atlas, box, definition, faces,
+from tests.fixtures.w01_forcing_fixtures import (SOURCE, atlas, box, definition, faces,
     motion, network, planar, reduction, spherical)
 
 

@@ -36,7 +36,7 @@ from atlas_tectonics.integration.reuse import CachePolicy
 from atlas_tectonics.codecs.storage import ArrayStore
 from tests.fixtures.w01_geology_fixtures import (ROCK, SOURCE, TEMP, WATER,
     column, initial, layer)
-from tests.regional.test_w01_regional_forcing import (
+from tests.fixtures.w01_forcing_fixtures import (
     atlas, box, definition, motion, planar, spherical, store_limits,
 )
 
@@ -308,7 +308,7 @@ class RegionalWorkflowTests(unittest.TestCase):
 from atlas_tectonics.regional.workflow import load_regional_workflow, PreparedRegionalWorkflow
 from atlas_tectonics.codecs.storage import ArrayStore
 from tests.integration.test_w01_workflow import LEFT, RIGHT
-from tests.regional.test_w01_regional_forcing import store_limits
+from tests.fixtures.w01_forcing_fixtures import store_limits
 with ArrayStore(sys.argv[1], store_limits()) as store:
     restored = load_regional_workflow(store, sys.argv[2])
 with PreparedRegionalWorkflow.from_state(restored) as plan:

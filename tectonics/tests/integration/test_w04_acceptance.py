@@ -23,7 +23,7 @@ from atlas_tectonics.integration.workflows.drained_column_workflow import (advan
 from tests.integration.test_w03_workflow import initialise, workflow_fixture
 from tests.fixtures.w04_regional_fixtures import (CONTINUOUS, ELASTIC, PERIODIC,
     exterior, surface)
-from tests.regional.test_w01_regional_forcing import store_limits
+from tests.fixtures.w01_forcing_fixtures import store_limits
 
 
 SOURCE='synthetic assembled W04 acceptance; not calibrated geology'

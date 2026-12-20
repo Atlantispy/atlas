@@ -23,7 +23,7 @@ from atlas_tectonics.integration.workflows.prescribed_support_workflow import (W
 from tests.integration.test_w03_workflow import initialise, workflow_fixture, STEP
 from tests.fixtures.w04_regional_fixtures import (WORKFLOW_POLICY as POLICY,
     WORKFLOW_SOURCE as SOURCE, cell_ids, surface)
-from tests.regional.test_w01_regional_forcing import store_limits
+from tests.fixtures.w01_forcing_fixtures import store_limits
 
 
 class W04WorkflowTests(unittest.TestCase):

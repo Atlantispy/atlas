@@ -17,7 +17,7 @@ from tests.integration.test_w03_workflow import initialise,workflow_fixture
 from tests.fixtures.w04_regional_fixtures import (ACCURACY, CONTINUOUS, PERIODIC,
     VARIABLE_SOURCE as SOURCE, exterior,
     profile, surface)
-from tests.regional.test_w01_regional_forcing import store_limits
+from tests.fixtures.w01_forcing_fixtures import store_limits
 
 
 class W04VariableWorkflowTests(unittest.TestCase):

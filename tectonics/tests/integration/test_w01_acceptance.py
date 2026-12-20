@@ -23,7 +23,7 @@ from atlas_tectonics.regional.workflow import (
 from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.integration.reuse import CachePolicy, cached_material_transport
 from atlas_tectonics.codecs.storage import ArrayStore
-from tests.regional.test_w01_regional_forcing import store_limits
+from tests.fixtures.w01_forcing_fixtures import store_limits
 from tests.integration.test_w01_workflow import (
     LEFT, RIGHT, cohort_values, spherical_fixture, workflow_fixture,
 )

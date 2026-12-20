@@ -25,7 +25,7 @@ from atlas_tectonics.integration.workflows.drained_column_workflow import (initi
     evolve_w03_columns, save_w03_columns, load_w03_columns)
 from tests.fixtures.w01_geology_fixtures import (ROCK, SOURCE, WATER, column,
     initial, layer)
-from tests.regional.test_w01_regional_forcing import box, definition, motion, planar, store_limits
+from tests.fixtures.w01_forcing_fixtures import box, definition, motion, planar, store_limits
 from tests.fixtures.w03_thermal_fixtures import MAT, SUPPORT
 
 
