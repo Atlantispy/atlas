@@ -3,6 +3,24 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev440 - 2026-12-20
+
+Reuse the shared longitude and latitude conversion and import it once for
+plate reference edge validation (MF-16). Convert only the two endpoints for
+curve closure while retaining all source coordinates and the existing threshold.
+The separate MF-13 parser work remains open. Optional plate layout plots now
+use the shared chord angle. Sampling and interpolated coordinates may change
+after the comparison JSON has already been written.
+
+SurfaceProjection retains the solve callable returned with its factorisation
+routine. VariableRigidityFlexure still uses banded_solvers on demand to avoid
+extra plan state for a cached import. Consider both callers when changing
+banded_solvers.
+
+The version bump changes W12 execution identity under the dev428 continuation
+rules. The W07 mechanics, evolving inputs and W11 scale checks bind package
+source digests separately.
+
 ## 0.1.0.dev439 - 2026-12-20
 
 Build the belt declaration map once per non-empty boundary report (CP-15).

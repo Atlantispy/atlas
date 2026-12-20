@@ -100,7 +100,7 @@ def lonlat_vectors(coordinates) -> np.ndarray:
     # Reduce longitude for trigonometry only; preserve the original record unchanged.
     angles = np.deg2rad(np.column_stack(((xy[:, 0] + 180) % 360 - 180, xy[:, 1])))
     lon, lat = angles.T
-    return frozen(np.column_stack((np.cos(lat)*np.cos(lon), np.cos(lat)*np.sin(lon), np.sin(lat))))
+    return frozen(sphere.lonlat_cartesian(lon, lat, sin=np.sin, cos=np.cos))
 
 
 @dataclass(frozen=True, slots=True, init=False)
@@ -119,7 +119,7 @@ class ReferenceCurve:
         points = read_array(coordinates, 'source coordinates', ndim=2)
         if np.any(abs(points[:, 1]) > 90) or len(points) > 20000:
             raise ReferenceDataError('invalid latitude or excessive curve length')
-        vectors = lonlat_vectors(points)
+        vectors = lonlat_vectors(points[[0, -1]])
         closure = np.linalg.norm(vectors[0] - vectors[-1])
         closed = bool(closure <= 2e-14)
         # PB2002 concatenates source segments with their shared endpoint repeated.

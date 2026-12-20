@@ -23,6 +23,7 @@ def main():
     from atlas_tectonics.plates.reference import (plate_reference_record,reference_area_fractions,
         reference_motion_sample,COCOS_COORDINATES,lonlat_directions,spherical_ring_metrics,outline_reference_record)
     from atlas_shared.execution.budgets import WorkBudget
+    from atlas_shared.formulas.sphere import angle_scalar
     targets=reference_area_fractions(12);sphere=SphericalFrame(6371000.,'comparison-not-Earth-reconstruction')
     rows=[];maps=[]
     for seed in (41,42,43):
@@ -78,7 +79,7 @@ def main():
             pieces=[]
             for edge in world.interplate_edges:
                 v,w=world.vertex_directions[world.edge_vertices[edge]]
-                theta=math.atan2(np.linalg.norm(np.cross(v,w)),v@w)
+                theta=angle_scalar(v,w)
                 t=np.linspace(0,1,max(2,int(math.ceil(theta/.01))))
                 q=(np.sin((1-t)*theta)[:,None]*v+np.sin(t*theta)[:,None]*w)/math.sin(theta)
                 ll=np.rad2deg(np.column_stack((np.arctan2(q[:,1],q[:,0]),np.arcsin(np.clip(q[:,2],-1,1)))))

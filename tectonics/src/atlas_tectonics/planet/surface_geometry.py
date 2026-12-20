@@ -61,7 +61,7 @@ def cell_volume_and_flux(mesh,velocity=None,*,order=5):
 class SurfaceProjection:
     """One fixed-x Q2 surface mass factor; O(nx) solve, geometry-independent."""
     def __init__(self,x_m,*,order=5):
-        cholesky_banded, _ = banded_solvers('scipy backend unavailable for surface projection')
+        cholesky_banded, self._solve = banded_solvers('scipy backend unavailable for surface projection')
         shape=input_shape(x_m)
         self.x=frozen(read_array(x_m,'surface x'))
         self.nx=(shape[0]-1)//2;self.order=order
@@ -77,7 +77,6 @@ class SurfaceProjection:
         self.factor=cholesky_banded(bands,lower=True,check_finite=True)
 
     def rate(self,height,velocity):
-        _, cho_solve_banded = banded_solvers('scipy backend unavailable for surface projection')
         h=read_array(height,'surface heights');v=read_array(velocity,'surface velocity')
         slope=np.einsum('qa,ea->eq',self.dN,h[self.ids])/(.5*(self.x[2::2]-self.x[:-2:2]))[:,None]
         vq=np.einsum('qa,eac->eqc',self.N,v[self.ids])
@@ -85,7 +84,7 @@ class SurfaceProjection:
         rhs=np.zeros_like(self.x)
         local=np.einsum('qa,eq,eq->ea',self.N,physical_rate,self.dx_weights)
         np.add.at(rhs,self.ids,local)
-        rate=cho_solve_banded((self.factor,True),rhs,check_finite=True)
+        rate=self._solve((self.factor,True),rhs,check_finite=True)
         represented=np.einsum('qa,ea->eq',self.N,rate[self.ids])
         flux=float(np.sum(physical_rate*self.dx_weights))
         projected=float(np.sum(represented*self.dx_weights))
