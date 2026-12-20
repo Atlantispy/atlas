@@ -1,7 +1,6 @@
 """#91 Slice 3: the final trace and exact closure are a save game (PreparedDifferentialIteration.saved_certify)."""
 import json
 import os
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -14,6 +13,10 @@ from atlas_tectonics.integration import endpoint_checkpoints as EC
 from atlas_tectonics.integration.coupling import spatial_ale as A
 from atlas_tectonics.integration.geometry import differential_coupling as DC
 from atlas_tectonics.integration.geometry import differential_trace as T
+if __package__ == 'integration':
+    from fixtures.differential_fixtures import assert_seeded_run
+else:
+    from ..fixtures.differential_fixtures import assert_seeded_run
 
 SEEDED = os.environ.get('PYTHONHASHSEED') == '0' and sys.flags.hash_randomization == 0
 SURFACES = {'face-a': (1, 'top')}
@@ -216,12 +219,7 @@ class Wiring(unittest.TestCase):
 
     @unittest.skipIf(SEEDED, 'already seeded')
     def test_seeded_run(self):
-        env = dict(os.environ, PYTHONHASHSEED='0',
-                   PYTHONPATH=os.pathsep.join(dict.fromkeys(p or os.getcwd() for p in sys.path)))
-        done = subprocess.run([sys.executable, '-B', '-m', 'unittest', '-q', f'{__name__}.SavedSolution'],
-                              env=env, capture_output=True, text=True, timeout=600)
-        self.assertEqual(done.returncode, 0, done.stderr[-2000:])
-        self.assertIn('Ran 7 tests', done.stderr)
+        assert_seeded_run(self, f'{__name__}.SavedSolution', 7)
 
 
 if __name__ == '__main__':

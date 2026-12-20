@@ -22,9 +22,10 @@ from atlas_tectonics.integration.geometry import volume as V
 from atlas_tectonics.integration.geometry import volume_bounds as B
 from atlas_tectonics.integration.geometry import volume_overlap as O
 
-
-def _ident(text):
-    return hashlib.sha256(text.encode()).hexdigest()
+if __package__ == 'integration':
+    from fixtures.differential_fixtures import ident as _ident
+else:
+    from ..fixtures.differential_fixtures import ident as _ident
 
 
 def _qenc(val):

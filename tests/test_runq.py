@@ -220,16 +220,13 @@ class StrictAdmissionTests(unittest.TestCase):
     def test_strict_mutex_busy_does_not_sleep_or_touch_a_queue(self):
         namespace = definitions()
         clock = Clock()
-        mkdir = Mock(side_effect=FileExistsError)
-        namespace.update(
-            time=clock, os=SimpleNamespace(mkdir=mkdir),
-            MUTEX=SimpleNamespace(stat=lambda: SimpleNamespace(st_mtime=clock.current)),
-        )
-        with (self.assertRaisesRegex(SystemExit, 'strict admission; no wait'),
-              namespace['Mutex'](wait=False)):
-            self.fail('busy mutex was admitted')
+        with tempfile.TemporaryDirectory() as tmp:
+            namespace.update(time=clock, os=os, MUTEX=Path(tmp) / '.mutex')
+            with (namespace['Mutex'](wait=True),
+                  self.assertRaisesRegex(SystemExit, 'strict admission; no wait'),
+                  namespace['Mutex'](wait=False)):
+                self.fail('busy mutex was admitted')
         self.assertEqual(clock.sleeps, [])
-        mkdir.assert_called_once()
 
     def test_default_wait_policy_and_warning_report_actual_samples(self):
         fixture = RunFixture((5.5, 7.2, 5.3))

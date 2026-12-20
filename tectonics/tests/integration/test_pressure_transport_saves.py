@@ -5,7 +5,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -39,6 +38,10 @@ from atlas_tectonics.integration.geometry import (
     volume as V,
 )
 from atlas_tectonics.regional.execution3d import PreparedRegionalStokes3D, SIDES
+if __package__ == 'integration':
+    from fixtures.differential_fixtures import assert_seeded_run
+else:
+    from ..fixtures.differential_fixtures import assert_seeded_run
 
 SEEDED = os.environ.get('PYTHONHASHSEED') == '0' and sys.flags.hash_randomization == 0
 
@@ -1619,14 +1622,8 @@ class DerivedControlsWiring(unittest.TestCase):
 
     @unittest.skipIf(SEEDED, 'already seeded')
     def test_seeded_run(self):
-        env = dict(os.environ, PYTHONHASHSEED='0',
-                   PYTHONPATH=os.pathsep.join(dict.fromkeys(p or os.getcwd() for p in sys.path)))
-        done = subprocess.run(
-            [sys.executable, '-B', '-m', 'unittest', '-q', f'{__name__}.PressureAndTransportSaves'],
-            env=env, capture_output=True, text=True, timeout=600)
-        self.assertEqual(done.returncode, 0, done.stderr[-2000:])
         expected = len(unittest.defaultTestLoader.getTestCaseNames(PressureAndTransportSaves))
-        self.assertIn(f'Ran {expected} tests', done.stderr)
+        assert_seeded_run(self, f'{__name__}.PressureAndTransportSaves', expected)
 
 
 if __name__ == '__main__':

@@ -2,7 +2,6 @@
 from collections import deque
 from fractions import Fraction as Q
 import gc
-from hashlib import sha256
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -20,9 +19,10 @@ from atlas_tectonics._private.codecs.content_cache import create_retained_scope
 from atlas_tectonics._private.integration.geometry import partition_adapter as PA
 from atlas_tectonics._private.integration.geometry import partition_routing_patch as RP
 
-
-def _ident(text):
-    return sha256(text.encode()).hexdigest()
+if __package__ == 'integration':
+    from fixtures.differential_fixtures import ident as _ident
+else:
+    from ..fixtures.differential_fixtures import ident as _ident
 
 
 def _q(val):

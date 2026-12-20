@@ -642,32 +642,57 @@ def now():
 
 
 class Mutex:
+    """Exclusive OS file lock on ``MUTEX``; unlocked and closed on exit, never deleted."""
+
     def __init__(self, *, wait=True):
         self.wait = wait
+        self._file = None
 
     def __enter__(self):
-        for _ in range(600 if self.wait else 1):
-            try:
-                os.mkdir(MUTEX)
-                return self
-            except FileExistsError:
+        import errno
+        if os.path.isdir(MUTEX):
+            raise SystemExit(f'Legacy queue mutex directory at {MUTEX}. Check for an active legacy writer before removal.')
+        self._file = open(MUTEX, 'a+b', buffering=0)
+        busy = (errno.EACCES, errno.EDEADLOCK, errno.EAGAIN, errno.EWOULDBLOCK)
+        try:
+            for _ in range(600 if self.wait else 1):
                 try:
-                    if time.time() - MUTEX.stat().st_mtime > 120:
-                        os.rmdir(MUTEX)
-                        continue
-                except OSError:
-                    pass
-                if not self.wait:
-                    raise SystemExit('queue mutex busy (strict admission; no wait)')
-                time.sleep(0.2)
-        raise SystemExit('queue mutex busy for 2 min' if self.wait else
-                         'queue mutex unavailable (strict admission; no wait)')
+                    if os.name == 'nt':
+                        import msvcrt
+                        self._file.seek(0)
+                        msvcrt.locking(self._file.fileno(), msvcrt.LK_NBLCK, 1)
+                    else:
+                        import fcntl
+                        fcntl.flock(self._file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    return self
+                except OSError as exc:
+                    if exc.errno not in busy:
+                        raise
+                    if not self.wait:
+                        raise SystemExit('queue mutex busy (strict admission; no wait)') from None
+                    time.sleep(0.2)
+            raise SystemExit('queue mutex busy for 2 min')
+        except BaseException:
+            self._close()
+            raise
+
+    def _close(self):
+        if self._file is not None:
+            self._file.close()
+            self._file = None
 
     def __exit__(self, *exc):
-        try:
-            os.rmdir(MUTEX)
-        except OSError:
-            pass
+        if self._file is not None:
+            try:
+                if os.name == 'nt':
+                    import msvcrt
+                    self._file.seek(0)
+                    msvcrt.locking(self._file.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(self._file.fileno(), fcntl.LOCK_UN)
+            finally:
+                self._close()
 
 
 def load():

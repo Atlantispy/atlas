@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev515 - 2026-12-20
+
+- Replace `tools/runs/runq.py` `Mutex` directory creation and 120 s `rmdir` steal with a persistent non-blocking OS file lock on `MUTEX` (`msvcrt.locking` on Windows, `fcntl.flock` elsewhere, unlocked and closed on exit, never unlinked), matching the `DirectoryLock` pattern without adding a `shared/` dependency so process exit or kill releases the lock immediately; update `tests/test_runq.py` to contend on a real held lock without sleeping; `save()` and `record_peak()` already delegate to `_write_json_atomic` with `flush`, `fsync` and Windows `PermissionError` retries.
+- Deduplicate inline `_ident` helpers in `test_differential_mesh_support_reuse.py`, `test_mesh_mpq_migration.py` (keeping `hashlib`) and `test_wall_screen_cache.py` (dropping unused `sha256`) onto `differential_fixtures.ident`, and extract `differential_fixtures.assert_seeded_run` for `test_end_mesh_query_saves.py`, `test_interval_solution_saves.py` and `test_pressure_transport_saves.py` (dropping unused `subprocess` imports while retaining each `TestCase` and `test_seeded_run` method); keep `test_run_exact_r9.declared_grid` inline because its schema, plain IDs and cell metadata differ from `heat_fixtures.sheared_grid`.
+- Update `docs/SHARED_ENGINEERING.md` to index `assert_seeded_run` and align `test_interval_solution_saves.py` and `tools/runs/runq.py` line anchors. Leave `shared/src/atlas_shared/execution/save_points.py` for the next `atlas-shared` release, `tectonics/tools/check/check_i01_*.py` for a dedicated tooling change, and `tools/native/rust_mi_kernel` / `atlas_mi_kernel.dll` unchanged (no Atlas caller passes aliased or partially overlapping buffers to the native kernel).
+- `atlas-shared` remains at `0.1.48`. The version bump to `0.1.0.dev515` changes W12 execution identity under the `0.1.0.dev428` continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev514 - 2026-12-20
 
 - Restore PB2002 external byte-pin checks (exact length and streaming Git blob SHA-1) in `verify_source_bytes` using a module-level pin table.

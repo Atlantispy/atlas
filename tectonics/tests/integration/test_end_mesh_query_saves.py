@@ -1,7 +1,6 @@
 """#91 Slice 1 part A: the END mesh's certified measures save to, and resume from, the completed-query store."""
 from fractions import Fraction as Q
 import os
-import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -11,9 +10,9 @@ from atlas_shared.execution import budgets as R
 from atlas_tectonics.integration import endpoint_checkpoints as EC
 from atlas_tectonics.integration.geometry import differential_mesh as H
 if __package__ == 'integration':
-    from fixtures.differential_fixtures import end_octant
+    from fixtures.differential_fixtures import assert_seeded_run, end_octant
 else:
-    from ..fixtures.differential_fixtures import end_octant
+    from ..fixtures.differential_fixtures import assert_seeded_run, end_octant
 
 SEEDED = os.environ.get('PYTHONHASHSEED') == '0' and sys.flags.hash_randomization == 0
 
@@ -83,12 +82,7 @@ class SelectedRouteForwardsTheStore(unittest.TestCase):
 
     @unittest.skipIf(SEEDED, 'already seeded')
     def test_seeded_run(self):
-        env = dict(os.environ, PYTHONHASHSEED='0',
-                   PYTHONPATH=os.pathsep.join(dict.fromkeys(p or os.getcwd() for p in sys.path)))
-        done = subprocess.run([sys.executable, '-B', '-m', 'unittest', '-q', f'{__name__}.EndMeshQuerySaves'],
-                              env=env, capture_output=True, text=True, timeout=600)
-        self.assertEqual(done.returncode, 0, done.stderr[-2000:])
-        self.assertIn('Ran 2 tests', done.stderr)
+        assert_seeded_run(self, f'{__name__}.EndMeshQuerySaves', 2)
 
 
 if __name__ == '__main__':

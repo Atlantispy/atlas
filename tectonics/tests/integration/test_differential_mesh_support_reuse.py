@@ -15,9 +15,10 @@ from atlas_tectonics.integration.geometry import differential_mesh as H
 from atlas_tectonics.integration.geometry import volume as V
 from atlas_tectonics.integration.geometry.component_volume_batch import ComponentVolumeQueries
 
-
-def _ident(text):
-    return sha256(text.encode()).hexdigest()
+if __package__ == 'integration':
+    from fixtures.differential_fixtures import ident as _ident
+else:
+    from ..fixtures.differential_fixtures import ident as _ident
 
 
 def _q(val):
