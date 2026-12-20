@@ -102,7 +102,7 @@ class FreshReaderTests(unittest.TestCase):
         snap = NS(_fields=[('x', (1,), values['x'].tobytes())], result_id='n', descriptor=lambda: {'time_s': 1})
         state = NS(result_id='c', native_state=snap, fields=snap, arrays=lambda: values)
         head = dict(exterior_advance=dict(joined_heat_id='h'), state=dict(fields=dict(time_s=1)), funding_id='f',
-                    differential_geometry=dict(interval_id='i', start_time_s=['0','1'], end_time_s=['1','1']),
+                    differential_geometry=dict(interval_id='i', start_time_s=['0x0','0x1'], end_time_s=['0x1','0x1']),
                     differential_partition=dict(partition_id='p'))
         workflow = NS(_head=head, state=state, exterior_state=NS(state_id='e', time_s=1, _snapshot=snap),
                       source_audit=snap, differential_interval=NS(interval_id='i'),
@@ -128,12 +128,14 @@ class FreshReaderTests(unittest.TestCase):
         with _scope() as scope:
             before = reader.RO.retained_accounting(scope)
         retained = dict(before_close=before, after_close=reader.RO.retained_accounting(scope))
+        identities = {name: dict(sha256='1'*64, nbytes=1) for name in (
+            'state', 'partition', 'mesh', 'exchange', 'graph', 'transport', 'heat', 'certification', 'differential')}
         for mode, review in (('root', False), ('interval', False), ('interval', True)):
             checks = dict.fromkeys(reader.REVIEW_CHECKS if review else reader.CHECKS[mode], True)
-            producer = dict(review=review, runner=dict(record_identities={'state': 'id'}, widths={}))
+            producer = dict(review=review, runner=dict(record_identities=identities, widths={}))
             receipt = dict(reader_core='full', independent_checks=checks, status=reader.WORKLOAD_STATUS[mode],
                            retained_balance={'status': 'not_applicable'},
-                           errors=[], final_reserved_bytes=0, record_identities={'state': 'id'}, retained_scope=retained)
+                           errors=[], final_reserved_bytes=0, record_identities=identities, retained_scope=retained)
             def validate(**changes):
                 reader.validate_reopen_receipt(dict(receipt, **changes), guard_receipt={}, guard_control={},
                     profile=_profile(), producer=producer, mode=mode, recorded=[], full_core=True)

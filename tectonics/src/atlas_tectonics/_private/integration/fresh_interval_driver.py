@@ -428,9 +428,18 @@ def advance_first_interval(m, *, store, expected_root, budget, artifacts, phase,
                         datum=datum, network=a.case['source'][0].network, force_control=a.case.get('force_control', m.ACTUATED_CONTROL),
                         heat_execution=a.heat_execution, absolute_heat_residual_target=m.D.TARGET,
                         cancel=m.D._Cancel(guard.check),
-                        before_advance=_before_advance(m, a, guard, artifacts, record, save, phase,
-                            store_limits=asdict(store.limits)),
-                        completed_observer=_completed(m, a, workflow, record, phase, artifacts=artifacts),
+                        before_advance=_before_advance(D=m.D, J=m.J, budget=a.case['budget'], guard=guard,
+                            artifacts=artifacts, record=record, save=save, phase=phase,
+                            store_limits=asdict(store.limits),
+                            receiving_capture=m.prepared_interval_driver.P26ReceivingCapture,
+                            door_provenance=a.heat_execution.provenance, save_after=True),
+                        completed_observer=_completed(D=m.D, J=m.J, meter=m.J.I.F.METER,
+                            meter_policy=m.J.I.F.METER_POLICY, note=m.prepared_interval_driver._note,
+                            workflow=workflow, case=a.case, owner=a.owner,
+                            execution_provenance=a.heat_execution.provenance, budget=a.case['budget'],
+                            record=record, phase=phase, artifacts=artifacts,
+                            receiving_capture=m.prepared_interval_driver.P26ReceivingCapture,
+                            strict_heat_reports=True, record_door=True),
                         endpoint_checkpoints=checkpoints,
                         # The end mesh always runs unmonitored, or the instrumentation gate keeps its endpoints serial.
                         end_mesh_scope=end_mesh_scope,
@@ -677,39 +686,46 @@ def retain_closed_graph(artifacts, record, sequence, budget):
         TIMING.checkpoint('closed-graph-capture-complete')
 
 
-def _before_advance(m, a, guard, artifacts, record, save, phase, *, store_limits):
+def _before_advance(*, D, J, budget, guard, artifacts, record, save, phase, store_limits,
+                    receiving_capture, door_provenance=None, preheat_extra=None, save_after=False):
     from atlas_shared.execution import profiling as TIMING
-    budget = a.case['budget']
-    # Heat door record (design heat-finish-save-point-r1 part 1): FINISH's inputs written just before it runs.
-    door = m.J.I.F.DOOR
-    if TIMING.diagnostic_captures_enabled():
-        door.folder, door.context, door.last = str(artifacts), {'execution_provenance': a.heat_execution.provenance}, None
-    else:
-        door.folder = door.context = door.last = None
+    if door_provenance is not None:
+        # Heat door record (design heat-finish-save-point-r1 part 1): FINISH's inputs written just before it runs.
+        door = J.I.F.DOOR
+        if TIMING.diagnostic_captures_enabled():
+            door.folder, door.context, door.last = str(artifacts), {'execution_provenance': door_provenance}, None
+        else:
+            door.folder = door.context = door.last = None
 
     def before_advance(source, end_bounds, end_mesh, solution):
         TIMING.checkpoint('geometry-advance-arguments-and-cancel-control-complete')
         hold_closed_graph(solution)
         if getattr(end_mesh, 'is_compact', False):
             from atlas_tectonics._private.codecs.compact_restart_patch import inspect_compact_preadvance
-            coverage = inspect_compact_preadvance(m.D.physical_control, end_mesh, solution.graph,
-                end_bounds, m.J.R, budget, guard.check, artifacts, record, save)
+            coverage = inspect_compact_preadvance(D.physical_control, end_mesh, solution.graph,
+                end_bounds, J.R, budget, guard.check, artifacts, record, save)
         else:
-            coverage = m.D.physical_control.inspect_preadvance(end_mesh, solution.graph,
-                end_bounds, m.J.R, budget, guard.check, artifacts, record, save)
+            coverage = D.physical_control.inspect_preadvance(end_mesh, solution.graph,
+                end_bounds, J.R, budget, guard.check, artifacts, record, save)
         duration = source.source_stage.source_audit.descriptor()['duration_s']
-        record['preheat_gate'] = {'cells': coverage['cells'], 'faces': coverage['faces'], 'duration_s': duration,
-            'coverage': coverage, 'absolute_residual_target': m.D.TARGET}
+        gate = {'cells': coverage['cells'], 'faces': coverage['faces'], 'duration_s': duration,
+                'coverage': coverage, 'absolute_residual_target': D.TARGET}
+        if preheat_extra:
+            gate.update(preheat_extra)
+        record['preheat_gate'] = gate
         TIMING.checkpoint('geometry-and-pre-advance-coverage-complete')
         phase('current-physical-coverage-confirmed-before-advance')
         if TIMING.diagnostic_captures_enabled():
-            m.prepared_interval_driver.P26ReceivingCapture.capture_certification(
+            receiving_capture.capture_certification(
                 solution, end_bounds, record, output_directory=artifacts, limits=store_limits)
-        save()
+        if save_after:
+            save()
     return before_advance
 
 
-def _completed(m, a, workflow, record, phase, *, artifacts):
+def _completed(*, D, J, meter, meter_policy, note, workflow, case, owner, execution_provenance,
+               budget, record, phase, artifacts, receiving_capture,
+               strict_heat_reports=False, record_door=False):
     def completed(result):
         store = workflow._store
         root_key = json.loads(workflow._root)['key']
@@ -721,29 +737,33 @@ def _completed(m, a, workflow, record, phase, *, artifacts):
             'collar_result_id': result.state.result_id, 'native_result_id': result.state.native_state.result_id,
             'exterior_state_id': result.exterior.state.state_id, 'source_audit_id': audit.result_id,
             'joined_heat_id': result.exterior._heat.result_id,
-            'array_records': {'collar': m.D.snapshots(result.state.fields),
-                'native': m.D.snapshots(result.state.native_state),
-                'exterior': m.D.snapshots(result.exterior.state._snapshot), 'source_audit': m.D.snapshots(audit),
-                'full_collar': m.D.arrays(result.state.arrays()),
-                'spatial_audit': m.D.arrays(result.exterior.audit_arrays())},
-            'preparation_ids': preparation_ids(a.case, a.owner),
-            'execution_provenance': a.heat_execution.provenance, 'sequence': workflow._head.get('sequence')}
+            'array_records': {'collar': D.snapshots(result.state.fields),
+                'native': D.snapshots(result.state.native_state),
+                'exterior': D.snapshots(result.exterior.state._snapshot), 'source_audit': D.snapshots(audit),
+                'full_collar': D.arrays(result.state.arrays()),
+                'spatial_audit': D.arrays(result.exterior.audit_arrays())},
+            'preparation_ids': preparation_ids(case, owner),
+            'execution_provenance': execution_provenance, 'sequence': workflow._head.get('sequence')}
         temperatures = result.exterior._heat._result.array('temperature_k')
         record['public_temperature_k'] = {'minimum': float(temperatures.min()),
             'maximum': float(temperatures.max()), 'count': int(temperatures.size),
             'array_sha256': sha256(temperatures.tobytes()).hexdigest()}
-        m.prepared_interval_driver._note(record, 'heat_forward_memory',
-            lambda: m.J.I.F.METER.record(a.case['budget'], m.J.I.F.METER_POLICY))
-        record['heat_first_pass'] = m.J.I.F.FUNCTIONS.PARALLEL.report()
-        record['heat_low_predictor'] = m.J.I.F.LOW.report()
-        door = m.J.I.F.DOOR
-        record['heat_door'] = dict(door.last or {'written': False})
-        door.folder = door.context = None
+        note(record, 'heat_forward_memory', lambda: meter.record(budget, meter_policy))
+        if strict_heat_reports:
+            record['heat_first_pass'] = J.I.F.FUNCTIONS.PARALLEL.report()
+            record['heat_low_predictor'] = J.I.F.LOW.report()
+        else:
+            note(record, 'heat_first_pass', lambda: J.I.F.FUNCTIONS.PARALLEL.report())
+            note(record, 'heat_low_predictor', lambda: J.I.F.LOW.report())
+        if record_door:
+            door = J.I.F.DOOR
+            record['heat_door'] = dict(door.last or {'written': False})
+            door.folder = door.context = None
         from atlas_shared.execution import profiling as TIMING
         TIMING.checkpoint('heat-projection-and-endpoint-publication-complete')
         phase('actual-heat-endpoint-committed')
         if TIMING.diagnostic_captures_enabled():
-            record['receiving_preimages'] = m.prepared_interval_driver.P26ReceivingCapture.capture(result,
+            record['receiving_preimages'] = receiving_capture.capture(result,
                 output_directory=artifacts, limits=asdict(workflow._store.limits))
-        retain_closed_graph(artifacts, record, workflow._head.get('sequence'), a.case['budget'])
+        retain_closed_graph(artifacts, record, workflow._head.get('sequence'), budget)
     return completed

@@ -22,10 +22,8 @@ commit-window stages. The migrated route above is unchanged.
 """
 from contextlib import ExitStack
 from dataclasses import asdict
-from hashlib import sha256
 import inspect
 import json
-import os
 import sys
 from types import SimpleNamespace
 from typing import cast
@@ -398,64 +396,17 @@ def advance_prepared_interval(*, case, workflow, base, execution, guard, record,
         TIMING.checkpoint('pressure-and-force-selection-complete')
         guard.phase('prepare-actual-force-selected-interval')
 
-        def before_advance(source, end_bounds, end_mesh, solution):
-            TIMING.checkpoint('geometry-advance-arguments-and-cancel-control-complete')
-            from atlas_tectonics._private.integration.fresh_interval_driver import hold_closed_graph
-            hold_closed_graph(solution)
-            if getattr(end_mesh, 'is_compact', False):
-                from atlas_tectonics._private.codecs.compact_restart_patch import inspect_compact_preadvance
-                coverage = inspect_compact_preadvance(D.physical_control, end_mesh, solution.graph,
-                    end_bounds, J.R, budget, guard.check, artifacts, record, save)
-            else:
-                coverage = D.physical_control.inspect_preadvance(end_mesh, solution.graph,
-                    end_bounds, J.R, budget, guard.check, artifacts, record, save)
-            source_duration = source.source_stage.source_audit.descriptor()['duration_s']
-            record['preheat_gate'] = dict(cells=coverage['cells'], faces=coverage['faces'],
-                duration_s=source_duration, coverage=coverage, absolute_residual_target=D.TARGET,
-                uniform_conductivity_w_m_k=.1,
-                boundary='zero prescribed power on every declared boundary face',
-                geometry_scope='original coarse construction contract; not arbitrary-mesh accuracy')
-            TIMING.checkpoint('geometry-and-pre-advance-coverage-complete')
-            guard.phase('current-physical-coverage-confirmed-before-advance')
-            if TIMING.diagnostic_captures_enabled():
-                P26ReceivingCapture.capture_certification(
-                    solution, end_bounds, record, output_directory=artifacts, limits=asdict(workflow._store.limits))
-
-        def completed(result):
-            store = workflow._store
-            root_key = json.loads(workflow._root)['key']
-            audit = result.collar.source_stage.source_audit
-            record['completed_endpoint'] = dict(workflow_id=workflow.workflow_id,
-                root_key=root_key, root_metadata=store.metadata(root_key), head_key=workflow._head['key'],
-                producer_pid=os.getpid(), store_limits=asdict(store.limits),
-                store_compression=asdict(store.compression),
-                collar_result_id=result.state.result_id, native_result_id=result.state.native_state.result_id,
-                exterior_state_id=result.exterior.state.state_id, source_audit_id=audit.result_id,
-                joined_heat_id=result.exterior._heat.result_id,
-                array_records=dict(collar=D.snapshots(result.state.fields),
-                    native=D.snapshots(result.state.native_state),
-                    exterior=D.snapshots(result.exterior.state._snapshot), source_audit=D.snapshots(audit),
-                    full_collar=D.arrays(result.state.arrays()), spatial_audit=D.arrays(result.exterior.audit_arrays())),
-                # A fresh reader rebuilds these plans/owner and must compare them.
-                preparation_ids=dict(owner=case['owner'].owner_id, spatial_owner=owner.owner_id,
-                    native=case['collar']._native.plan_id, collar=case['collar'].plan_id,
-                    map=case['collar']._map.volume_map_id, funding=case['funding'].funding_id),
-                execution_provenance=execution.provenance, sequence=workflow._head.get('sequence'))
-            temperatures = result.exterior._heat._result.array('temperature_k')
-            record['public_temperature_k'] = dict(minimum=float(temperatures.min()),
-                maximum=float(temperatures.max()), count=int(temperatures.size),
-                array_sha256=sha256(temperatures.tobytes()).hexdigest())
-            _note(record, 'heat_forward_memory', lambda: METER.record(budget, METER_POLICY))
-            _note(record, 'heat_first_pass', lambda: J.I.F.FUNCTIONS.PARALLEL.report())
-            _note(record, 'heat_low_predictor', lambda: J.I.F.LOW.report())
-            TIMING.checkpoint('heat-projection-and-endpoint-publication-complete')
-            guard.phase('actual-heat-endpoint-committed')
-            if TIMING.diagnostic_captures_enabled():
-                record['receiving_preimages'] = P26ReceivingCapture.capture(result,
-                    output_directory=artifacts, limits=asdict(workflow._store.limits))
-            from atlas_tectonics._private.integration.fresh_interval_driver import retain_closed_graph
-            retain_closed_graph(artifacts, record, workflow._head.get('sequence'), budget)
-
+        from atlas_tectonics._private.integration.fresh_interval_driver import _before_advance, _completed
+        before_advance = _before_advance(D=D, J=J, budget=budget, guard=guard, artifacts=artifacts,
+            record=record, save=save, phase=guard.phase, store_limits=asdict(workflow._store.limits),
+            receiving_capture=P26ReceivingCapture,
+            preheat_extra={'uniform_conductivity_w_m_k': .1,
+                           'boundary': 'zero prescribed power on every declared boundary face',
+                           'geometry_scope': 'original coarse construction contract; not arbitrary-mesh accuracy'})
+        completed = _completed(D=D, J=J, meter=METER, meter_policy=METER_POLICY, note=_note,
+            workflow=workflow, case=case, owner=owner, execution_provenance=execution.provenance,
+            budget=budget, record=record, phase=guard.phase, artifacts=artifacts,
+            receiving_capture=P26ReceivingCapture)
         options = dict(D.ADVANCE_OPTIONS)
         if 'predictor' in extra:
             options['predictor'] = extra['predictor']
