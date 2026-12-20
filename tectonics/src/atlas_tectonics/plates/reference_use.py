@@ -30,12 +30,7 @@ from atlas_tectonics.plates.reference_dataset import (
 from atlas_tectonics.integration.resources import select_budget
 from atlas_tectonics.integration.resources import json_sha256 as _hash
 
-_module_path = Path(__file__).resolve()
-_package_parent = _module_path.parents[2]
-if _package_parent.name == 'src' and _package_parent.parent.name == 'tectonics':
-    _POLICY_PATH = _package_parent.parent / 'cases' / 'plate_reference_use_policy.json'
-else:
-    _POLICY_PATH = _module_path.with_name('plate_reference_use_policy.json')
+_POLICY_PATH = Path(__file__).resolve().with_name('plate_reference_use_policy.json')
 _POLICY_SHA256 = '89c7ad4421b0a796234f24650b1e0fa9c27e520eb4caaf85fd5988fb9aa6b26d'
 _SHAPE_FIELDS = {
     'compactness': 'sampled_compactness',

@@ -414,6 +414,7 @@ def source_inventory(root: Path) -> dict[str, str]:
                 if folder == 'tests' and path.name.startswith('test_'):
                     found_test = True
     paths.extend((root / 'cases').glob('*.json'))
+    paths.append(root / 'src/atlas_tectonics/plates/plate_reference_use_policy.json')
     if not (root / 'cases/foundations.json').is_file():
         raise ValueError('foundation case is missing')
     paths.extend((root / 'tools').rglob('*.py'))

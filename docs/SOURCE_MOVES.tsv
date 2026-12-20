@@ -1122,3 +1122,4 @@ tectonics/src/atlas_tectonics/integration/geometry/filtered_predicates.py	shared
 tectonics/src/atlas_tectonics/integration/parallel/owner.py	shared/src/atlas_shared/execution/owner.py
 tectonics/src/atlas_tectonics/_private/integration/heat/counted_blocks.py	shared/src/atlas_shared/exact/counted_blocks.py
 tectonics/src/atlas_tectonics/_private/integration/heat/process_meter.py	shared/src/atlas_shared/execution/process_meter.py
+tectonics/cases/plate_reference_use_policy.json	tectonics/src/atlas_tectonics/plates/plate_reference_use_policy.json

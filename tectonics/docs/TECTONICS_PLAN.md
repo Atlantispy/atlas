@@ -287,7 +287,7 @@ scientific acceptance. [Experimental dynamics](how-it-works/05-experimental-dyna
 explains the route; exact registered cases govern reproduction.
 
 R1's [reference-use contract](FOUNDATIONS.md#3c-r1-reviewed-source-use-contract-18-september-2026)
-and [policy](../cases/plate_reference_use_policy.json) distinguish
+and [policy](../src/atlas_tectonics/plates/plate_reference_use_policy.json) distinguish
 ACCEPTED_FOR_SCOPED_REFERENCE_USE from strict
 REFERENCE_DISCREPANCIES_REQUIRE_REVIEW (exit 1). Keep ON's table/outline areas
 separate; MS coincident subsurface traces are not ordinary simple rings. Three

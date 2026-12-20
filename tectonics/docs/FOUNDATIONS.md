@@ -1283,7 +1283,7 @@ None accepts a generated planet or claims present-day poles specify past history
 ## 3C-R1 reviewed source-use contract (18 September 2026)
 
 The original numerical/source protocol above is unchanged. The separately pinned
-`cases/plate_reference_use_policy.json` is a **post-audit** policy bound to the exact
+`src/atlas_tectonics/plates/plate_reference_use_policy.json` is a **post-audit** policy bound to the exact
 PB2002 dataset and original protocol; it is not retrospective preregistration or a
 numerical waiver. `plate_reference_use.py` supplies the qualified observation route.
 

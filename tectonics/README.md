@@ -170,7 +170,7 @@ python -I -B tectonics/tools/check/prepare_plate_reference.py --verify-only --as
 
 Both return exit 2 for unavailable/changed inputs. `--assess-use` does not waive
 strict checks. [Source-use contract](docs/FOUNDATIONS.md#3c-r1-reviewed-source-use-contract-18-september-2026)
-and [policy](cases/plate_reference_use_policy.json) define the different populations,
+and [policy](src/atlas_tectonics/plates/plate_reference_use_policy.json) define the different populations,
 scale/phase restrictions, source discrepancies and reserved holdouts. Raw diagnostics
 are not qualified morphology or geological acceptance.
 
