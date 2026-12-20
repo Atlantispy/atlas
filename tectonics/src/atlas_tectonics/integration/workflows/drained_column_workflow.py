@@ -235,8 +235,6 @@ def _state(material, compaction, pore, width, reservoir, total_fluid, heights, b
         if parent is None:
             if transition is not None or material.state_id != source_workflow.material.state_id:
                 raise TectonicsError('invalid W03 root material/transition')
-        else:
-            pass
     result = object.__new__(W03ColumnState)
     for k, v in dict(material=material, compaction=compaction, pore_fluid_cohort=pore,
             reference_width_m=width, reservoir_fluid_m3=reservoir, total_fluid_m3=total_fluid,

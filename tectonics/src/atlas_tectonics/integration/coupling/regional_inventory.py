@@ -373,9 +373,6 @@ class HaloReservoir:
 class RegionalBoundaryFunding:
     """Prepared finite funding; each successor owns remaining and exported fields."""
 
-    def __setattr__(self, name, value):
-        object.__setattr__(self, name, value)
-
     def __init__(self, volume_map, sphere, moving, native, layout, remainder, reservoirs, *, budget):
         self._guard = None
         self._budget, self._native = budget, native

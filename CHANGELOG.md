@@ -3,6 +3,11 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev482 - 2026-12-20
+
+- Remove dead boilerplate left after check removal across eight integration coupling and workflow modules (`CP-19`, `-34` net lines, `+0` added). This removes eight no-op `def __setattr__` pass-through overrides (`PreparedExteriorOwner`, `PlateBoundaryLift`, `PreparedRegionalDriving`, `PreparedRegionalOwner`, `RegionalBoundaryFunding`, `PreparedW04Support`, `PreparedW07Workflow`, `PreparedW06Workflow`), two unread `self._sealed = True` assignments (`PreparedW04Support`, `PreparedW06Workflow`), and four empty `if`/`else: pass` branches (`drained_column_workflow.py`, `regional_evolution.py`, `regional_mechanics_workflow.py`). The two raising `__setattr__` overrides in `regional_evolution.py`, all cleanup `except BaseException:` handlers, and called emptied stubs remain intact. Updates `docs/SHARED_ENGINEERING.md` anchors `exterior_state.py#L221 -> #L218` and `spreading_and_margin_workflow.py#L198 -> #L194`.
+- Eight modules under `tectonics/src/atlas_tectonics/integration/` change (`shared/` is unchanged). The version bump to `0.1.0.dev482` changes W12 execution identity under the `0.1.0.dev428` continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev481 - 2026-12-20
 
 - Delegate `i03_fixtures.angle` to `atlas_shared.formulas.sphere.angle_array` after conversion with `np.asarray(..., dtype=float)` (PF-09). The fixture alias and 24 direct `F.angle` calls across nine history modules and `test_i04_staircase.py` are unchanged. The comparison covers finite direction vectors and rows, including broadcasting. No caller supplies zero-dimensional scalars, which can now return an angle instead of raising `AxisError`.

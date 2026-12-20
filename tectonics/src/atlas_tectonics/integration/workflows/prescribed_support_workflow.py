@@ -220,9 +220,6 @@ class PreparedW04Support:
     Closing releases prepared-budget reservations, not caller-owned source states.
     A solve spans the complete support/load domain; no independent spatial tiles.
     """
-    def __setattr__(self,name,value):
-        object.__setattr__(self,name,value)
-
     def __init__(self,reference,reference_surface,policy,*,exterior=None,rigidity=None,accuracy=None,budget=None,cancel=None):
         _cancel(cancel)
         self._check_surface(reference,reference_surface)
@@ -291,7 +288,6 @@ class PreparedW04Support:
                 exterior=None if exterior is None else exterior.input_id,
                 operator=self.operator.operator_id,execution=self._context.identity)))
             _cancel(cancel)
-            self._sealed = True
         except BaseException:
             self._stack.close()
             raise

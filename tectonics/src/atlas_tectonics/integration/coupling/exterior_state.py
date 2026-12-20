@@ -133,9 +133,6 @@ class PreparedExteriorOwner:
     unresolved mixing accuracy. A geometry-issued spatial refinement is required
     before these coarse cells can be represented as finer material support.
     """
-    def __setattr__(self, name, value):
-        object.__setattr__(self, name, value)
-
     def __init__(self, funding, collar, *, budget):
         definition = funding.descriptor()
         self._collar, self._funding, self._budget = collar, funding, budget

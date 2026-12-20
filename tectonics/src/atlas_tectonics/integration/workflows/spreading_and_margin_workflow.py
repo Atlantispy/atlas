@@ -101,9 +101,6 @@ class PreparedW06Workflow:
     Independent runs are alternative scenarios, not permission to debit a shared
     real-world reservoir twice. Caller-retained outputs need their own allowance.
     """
-    def __setattr__(self, name, value):
-        object.__setattr__(self, name, value)
-
     def __init__(self, prepared, output_times_s, *, margin_policy=None, store=None, budget=None, cancel=None):
         check_event(cancel, 'regional transport cancelled; no candidate published')
         self.is_margin = type(prepared) is PreparedMarginCooling
@@ -132,7 +129,6 @@ class PreparedW06Workflow:
                 prepared=prepared.plan_id, times_s=times, execution=self.execution_id,
                 margin_policy=None if margin_policy is None else asdict(margin_policy))
             self.plan_id = hashlib.sha256(_json(content_record(descriptor))).hexdigest()
-            self._sealed = True
         except BaseException:
             self._lease.__exit__(None, None, None)
             raise

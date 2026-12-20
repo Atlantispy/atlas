@@ -167,9 +167,6 @@ class PlateBoundaryLift:
     boundary-point kinematic map, not a volume/material allocation or a claim
     that the box represents the whole footprint.
     """
-    def __setattr__(self, name, value):
-        object.__setattr__(self, name, value)
-
     def __init__(self, network, native, footprint, boundary_id, *, origin_local_m,
                  node_face_ids, angular_rate_basis, map_source, constraint_source, budget, volume_map=None,
                  current_pose=None):
@@ -302,9 +299,6 @@ class PreparedRegionalDriving:
     or heating operation. Geometry and material-source identities must match;
     viscosity may change under that same source's declared thermal law.
     """
-    def __setattr__(self, name, value):
-        object.__setattr__(self, name, value)
-
     def __init__(self, network, forcing, exterior, prepared, lift, *, budget,
                  pressure_correction=None, pressure_native=None, viscous_only_radial_increment=False,
                  current_background=None, differential_pressure=None,

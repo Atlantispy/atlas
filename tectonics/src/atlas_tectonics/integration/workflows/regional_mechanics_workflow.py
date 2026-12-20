@@ -75,9 +75,6 @@ class PreparedW07Workflow:
     and drops such a plan, and its next operation prepares a replacement from the same
     geology, under this workflow's execution identity or not at all.
     """
-    def __setattr__(self,name,value):
-        object.__setattr__(self,name,value)
-
     def __init__(self, geology, output_times_s, *, route, scales, boundary_motion=None,
                  physical_mean_pressure_pa=None, reference_pressure=None, strength_profile=None,
                  interval_steps=None, heat_boundaries=None, heat_boundary_source=None,
@@ -482,8 +479,6 @@ class PreparedW07Workflow:
         for key in expected:
             if self._strength is not None and key in ('material_source','stress_site_viscosity'):
                 continue
-        if self._strength is not None:
-            pass
 
     def _adopt(self,result):
         guard=self._resource.reserve(result.state.nbytes+result.mechanics.nbytes+len(result._receipt)+65536,category='w07-latest-output')

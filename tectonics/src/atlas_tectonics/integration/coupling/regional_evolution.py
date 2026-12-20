@@ -295,9 +295,6 @@ class PreparedRegionalOwner:
     reservoirs fund this owner. Declared boundary heat conduction is allowed.
     """
 
-    def __setattr__(self, name, value):
-        object.__setattr__(self, name, value)
-
     def __init__(self, native_plan, sphere, moving, footprint, allocations=None, *,
                  plate_ids, creep_match, map_source=None, budget, volume_map=None, boundary_reservoirs=(),
                  component_registry=None, basal_side=None, material_quadrature=False):
@@ -450,8 +447,6 @@ class PreparedRegionalOwner:
         definition = _native_contract(native, self._basal_side)
         mapped = volume_map.record()
         radial = definition['rheology']['family'] == 'radial-3d-creep-plastic'
-        if radial:
-            pass
         binding = volume_map._bind_native(native, mapped)
         rows = mapped['cell_sources']
         mapped_keys = tuple(sorted({(row['patch_id'], row['sublayer']) for row in rows}))
@@ -493,8 +488,6 @@ class PreparedRegionalOwner:
             phase_weights = M.phase_volume_per_area(record, heights, budget=budget)
             for j, (layer, shell) in enumerate(zip(record.sublayers, layers)):
                 key = patch_id, j
-                if self._registry is not None and key in keys:
-                    pass
                 phase = sphere.material.phases.index(layer.phase)
                 factor = shell.volume_per_area_m
                 share = factor/phase_weights[layer.phase]
