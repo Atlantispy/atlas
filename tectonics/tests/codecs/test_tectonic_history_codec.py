@@ -15,7 +15,7 @@ from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 from atlas_tectonics.codecs.tectonic_history_codec import (
     pack_history_result, restore_history_result, history_result_id, history_result_nbytes,
 )
-from tests.subduction.test_underthrust import fixture, parcels, rectangle
+from tests.fixtures.underthrust_fixtures import fixture, parcels, rectangle
 from tests.mechanics.test_evolving_flexure import supplied, datum, PERIODIC, ACCURACY
 from tests.integration.test_w03_workflow import initialise, workflow_fixture
 from tests.integration.test_w04_workflow import surface

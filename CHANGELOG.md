@@ -3,6 +3,11 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev448 - 2026-12-20
+
+- Share synthetic underthrust fixtures between subduction, history and codec tests and index them in docs/SHARED_ENGINEERING.md. Both imports of the underthrust test module are removed. IT-07 remains open for other modules.
+- The history measurement tool records loaded test sources, including the new fixture. Package sources in tectonics/src and shared are unchanged. The version bump changes W12 execution identity under the dev428 continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev447 - 2026-12-20
 
 - Move W05 extension and W08 finite-stock workflow fixtures into the shared test directory and index both in docs/SHARED_ENGINEERING.md. W12 now uses them directly, removing four cross-test imports and three W05 test case constructions. This completes the W05 and W08 portion of IT-07. Other subsystems remain open.
