@@ -209,9 +209,6 @@ The plan admits its retained preparation for its lifetime. Advance admits all
 new linked candidate states during the call, then transfers ownership to caller.
     Consecutive steps are sequential; independent branches may use separate plans.
 """
-    def __setattr__(self, name, value):
-        object.__setattr__(self, name, value)
-
     def __init__(self, initial, definition, section, reduction, grid, support, *,
                  fluid_cohorts=(), include_temperature=True, scheme='muscl',
                  backend='numba', max_steps=256, budget=None, cancel=None):

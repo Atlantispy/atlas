@@ -103,9 +103,6 @@ class PreparedRegionalEvolution3D:
     Explicit methods are recorded and honoured unchanged.
     """
 
-    def __setattr__(self, key, value):
-        object.__setattr__(self, key, value)
-
     def __init__(self, cells, lengths_m, material, profile, constitutive_scales,
                  mechanical_scales, boundary_types, *, composition_values,
                  frame_id, vertical_datum, include_viscous_heating,

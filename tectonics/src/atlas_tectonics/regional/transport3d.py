@@ -143,9 +143,6 @@ class PreparedRegionalTransport3D:
     caller-declared method controls, never inferred from the supplied velocity.
     The relative correction is max(abs(delta normal velocity))/max(abs(raw)).
     """
-    def __setattr__(self, key, value):
-        object.__setattr__(self, key, value)
-
     def __init__(self, cells, lengths_m, *, divergence_rtol,
                  max_velocity_correction_m_s, max_relative_correction,
                  budget=None, cancel=None, transport_method='donor-cell'):

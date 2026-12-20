@@ -100,9 +100,6 @@ class PreparedWater:
     Methods return complete candidates: cancellation/failure never mutate an
     accepted input. Persistence is explicit through the existing ArrayStore.
     """
-    def __setattr__(self, name, value):
-        object.__setattr__(self, name, value)
-
     def __init__(self, bed_m, areas_m2, links, link_lengths_m, outlet_nodes, *,
                  frame_id, datum_id, source_id, budget=None, store=None):
         self._closed = self._active = False

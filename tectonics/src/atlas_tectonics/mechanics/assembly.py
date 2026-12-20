@@ -144,9 +144,6 @@ class PreparedColumnAssembly:
     inferred hydrology. Deflections are totals from the fixed reference, never
     incrementally added to a previous output. The initial state retains W01/W02.
     """
-    def __setattr__(self, key, value):
-        object.__setattr__(self, key, value)
-
     def __init__(self, initial, initial_surface, support_policy, schedule, *, store,
                  context, source_id, reservoir_weights, external_pressure_pa,
                  budget=None, cancel=None):

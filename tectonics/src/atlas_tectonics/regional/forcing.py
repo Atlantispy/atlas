@@ -459,9 +459,6 @@ class PreparedRegionalForcing:
     callable verification surrounds every query. Published arrays outlive their
     temporary reservations and are thereafter caller-owned, as in other adapters.
     """
-    def __setattr__(self, name, value):
-        object.__setattr__(self, name, value)
-
     def __init__(self, definition, section, reduction, *, limits=None, budget=None, cancel=None):
         _check_cancel(cancel)
         self.definition = definition; self.section = section; self.reduction = reduction

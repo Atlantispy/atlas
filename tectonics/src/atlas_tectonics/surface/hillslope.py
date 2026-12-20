@@ -163,9 +163,6 @@ class PreparedHillslope:
                   'boundary_elevations_m', 'diffusivity_m2_s', 'critical_slope',
                   'plan_id', 'execution_id', 'frame_id', 'datum_id', 'source_id')
 
-    def __setattr__(self, name, value):
-        object.__setattr__(self, name, value)
-
     def __init__(self, areas_m2, faces, distances_m, widths_m, *,
                  diffusivity_m2_s, critical_slope, frame_id, datum_id, source_id,
                  boundary_elevations_m=None, budget=None):

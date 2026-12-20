@@ -202,9 +202,6 @@ class PreparedRegionalCollar3D:
     must supply every cell and all six outer finite stocks; no refill or geometry
     inference occurs. Native source heating/history is applied only inside.
     """
-    def __setattr__(self, key, value):
-        object.__setattr__(self, key, value)
-
     def __init__(self, native, volume_map, collar_cells, *, budget, component_registry=None,
                  mechanics_scope='rigid-collar'):
         self._mechanics_scope = mechanics_scope

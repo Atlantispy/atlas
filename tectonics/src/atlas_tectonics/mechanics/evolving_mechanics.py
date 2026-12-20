@@ -229,9 +229,6 @@ class PreparedEvolvingRegionalMechanics:
     label back from the usable operator's own record. ``statistics()['mechanics']``
     is None while no operator is held, and a new operator starts its own counters.
     """
-    def __setattr__(self, name, value):
-        object.__setattr__(self, name, value)
-
     def __init__(self, context, boundary_types, *, scales, viscosity_scale_pa_s,
                  physical_mean_pressure_pa=None, reference_pressure=None, rigid_constraints=None,
                  budget=None, cancel=None):

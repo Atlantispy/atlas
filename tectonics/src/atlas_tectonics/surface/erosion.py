@@ -171,9 +171,6 @@ class PreparedErosion:
     cover layer can contain many provenance cohorts, all obeying one soil law.
     The graph is an explicit frozen operator, not a claim of evolving drainage.
     """
-    def __setattr__(self, name, value):
-        object.__setattr__(self, name, value)
-
     def __init__(self, areas_m2, receivers, receiver_lengths_m, basal_m, tags, *,
                  rock_erodibility, sediment_erodibility, rock_threshold_m_s=0.,
                  sediment_threshold_m_s=0., roughness_m=1., porosity=0.4,

@@ -157,9 +157,6 @@ solve returns (source cells,5,4). Rows 0/1/2: one-sided left/centre/right
 Row4: mesh-change plus numerical-error estimates (w,slope,curvature,subdivisions).
 Refinement is numerical evidence, not a rigorous continuum-error certificate.
 """
-    def __setattr__(self,name,value):
-        object.__setattr__(self,name,value)
-
     def __init__(self,profile,parameters,boundary,accuracy,*,budget=None):
         self.profile=profile;self.parameters=parameters;self.boundary=boundary;self.accuracy=accuracy
         self.grid=profile.grid;self._budget=select_budget(budget)

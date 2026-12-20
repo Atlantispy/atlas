@@ -158,9 +158,6 @@ class PreparedSubductionRetirement:
     Every evaluate() starts from the original inventory. Publication/continuation
     owners must serialise spending and perform complete source verification.
     """
-    def __setattr__(self, name, value):
-        object.__setattr__(self, name, value)
-
     def __init__(self, inventory, *, density_kg_m3, thickness_m, material_velocity_m_s,
                  boundary_velocity_m_s, outward_normal, strike_direction, section_width_m,
                  frame_id, section_policy, destination_kinds, destination_ids,

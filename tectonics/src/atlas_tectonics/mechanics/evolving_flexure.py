@@ -119,9 +119,6 @@ class PreparedEvolvingW04Support:
     accumulate across property history. All work shares a 128 MiB child budget
     and the existing one-native-thread lease; accounted bytes are not an RSS cap.
     """
-    def __setattr__(self, name, value):
-        object.__setattr__(self,name,value)
-
     def __init__(self,reference,reference_surface,policy,*,reference_rigidity,
                  reference_absolute_load,accuracy,reference_exterior=None,
                  budget=None,cancel=None):

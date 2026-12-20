@@ -97,8 +97,6 @@ class ThermochemicalState:
                     h.update(next_initial_guess.array(key).tobytes())
             self.state_id=h.hexdigest()
 
-    def __setattr__(self,k,v):
-        object.__setattr__(self,k,v)
     def descriptor(self): return json.loads(self._metadata)
     @property
     def time_s(self): return self.descriptor()['time_s']
@@ -153,8 +151,6 @@ class PrescribedMACVelocity:
             u=read_array(u_m_s,'u');w=read_array(w_m_s,'w')
             self.box=box;self.source=source;self._u=u.tobytes();self._w=w.tobytes()
             self.velocity_id=hashlib.sha256(_json([asdict(box),source])+self._u+self._w).hexdigest()
-    def __setattr__(self,k,v):
-        object.__setattr__(self,k,v)
     def array(self,name):
         if name=='u_m_s': return np.frombuffer(self._u,dtype='f8').reshape(self.box.nz,self.box.nx+1)
         if name=='w_m_s': return np.frombuffer(self._w,dtype='f8').reshape(self.box.nz+1,self.box.nx)
@@ -186,8 +182,6 @@ class ThermochemicalStep:
         h=hashlib.sha256(self._metadata+before.state_id.encode()+state.state_id.encode())
         for k,shape,raw in owned: h.update(_json([k,shape]));h.update(raw)
         self.result_id=h.hexdigest()
-    def __setattr__(self,k,v):
-        object.__setattr__(self,k,v)
     def descriptor(self): return json.loads(self._metadata)
     @property
     def array_names(self): return tuple(k for k,_,_ in self._arrays)
@@ -270,8 +264,6 @@ class PreparedThermochemical2D:
             self._context=None;self._diffusion=None;self._closed=True
             self._guard.__exit__(None,None,None)
             raise
-    def __setattr__(self,k,v):
-        object.__setattr__(self,k,v)
     def __enter__(self):
         return self
     def __exit__(self,*_): self.close()

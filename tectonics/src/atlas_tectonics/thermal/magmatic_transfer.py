@@ -167,9 +167,6 @@ class PreparedMagmaticTransfer:
         'edges','feed','exact','exhaustion_duration_s','exhausted_node_ids',
         'thermodynamics','context','plan_id','budget','own_context','_heat_scale'))
 
-    def __setattr__(self, name, value):
-        object.__setattr__(self,name,value)
-
     def __init__(self, inventory, rates_kg_s, *, source_id, heat_w=None,
                  thermodynamics=None, context=None, budget=None, cancel=None):
         self._initialise(inventory, rates_kg_s, source_id, heat_w, thermodynamics,

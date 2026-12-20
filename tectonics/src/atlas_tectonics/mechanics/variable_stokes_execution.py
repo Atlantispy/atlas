@@ -137,8 +137,6 @@ class VariableStokesSolution:
         h=hashlib.sha256(_json(content_record(metadata)))
         for k,s,v in data:h.update(_json([k,s,'binary64']));h.update(v)
         self.result_id=h.hexdigest()
-    def __setattr__(self,k,v):
-        object.__setattr__(self,k,v)
     def descriptor(self):return json.loads(self._metadata)
     @property
     def array_names(self):return tuple(k for k,_,_ in self._arrays)
@@ -185,9 +183,6 @@ class NonlinearStokesGuess:
             raise
         except (KeyError,TypeError,ValueError) as exc:
             raise TectonicsError('invalid nonlinear initial guess') from exc
-
-    def __setattr__(self,k,v):
-        object.__setattr__(self,k,v)
 
     def descriptor(self):return json.loads(self._metadata)
 
@@ -266,8 +261,6 @@ class PreparedVariableStokes2D:
         except BaseException:
             self._op=None;self._context=None;self._closed=True;self._guard.__exit__(None,None,None)
             raise
-    def __setattr__(self,k,v):
-        object.__setattr__(self,k,v)
     def __enter__(self):
         return self
     def __exit__(self,*_):self.close()

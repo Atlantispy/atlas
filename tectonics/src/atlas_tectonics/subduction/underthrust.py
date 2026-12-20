@@ -260,9 +260,6 @@ class PreparedUnderthrust:
     The separately named exterior retains its material; a crop never deletes it.
     Caller-held old outputs require their own memory allowance after replacement.
     """
-    def __setattr__(self, name, value):
-        object.__setattr__(self, name, value)
-
     def __init__(self, interface, parcels, histories, *, time_s, epoch_id, width_m,
                  gravity_m_s2, receiver_regions, exterior_id, source_id,
                  host_space_source_id, budget=None, cancel=None):

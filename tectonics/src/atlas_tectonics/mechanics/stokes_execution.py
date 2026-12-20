@@ -223,9 +223,6 @@ class StokesSolution:
             h.update(_json([name,shape,'binary64'])); h.update(raw)
         self.result_id=h.hexdigest()
 
-    def __setattr__(self,key,value):
-        object.__setattr__(self,key,value)
-
     def descriptor(self):
         return json.loads(self._metadata)
 
@@ -292,9 +289,6 @@ class PreparedStokes2D:
             self._factor=None; self._inverse=None; self._context=None; self._closed=True
             self._guard.__exit__(None,None,None)
             raise
-
-    def __setattr__(self,name,value):
-        object.__setattr__(self,name,value)
 
     def __enter__(self):
         return self
