@@ -3,6 +3,20 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev439 - 2026-12-20
+
+Build the belt declaration map once per non-empty boundary report (CP-15).
+Reuse the temperature, depth and damage grids when publishing Picard and
+Anderson solutions (MD-19). This saves one reconstruction per successful
+nonlinear solve. Rejected refinement attempts already exit before that step.
+The returned fields still determine the final rheology and certification.
+Both changes preserve the arithmetic and leave the separate validation
+questions open.
+
+The version bump changes W12 execution identity under the dev428 continuation
+rules. The W07 mechanics, evolving inputs and W11 scale checks bind package
+source digests separately.
+
 ## 0.1.0.dev438 - 2026-12-20
 
 Reuse the latest evolving mechanical response for an identical request (MD-07).

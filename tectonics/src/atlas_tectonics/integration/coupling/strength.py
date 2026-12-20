@@ -1236,9 +1236,10 @@ class BeltTerm:
                     item['work'].append(area*math.fsum(2*w*local['stress']*(local['plastic_rate']
                                                                              + local['creep_rate'])))
         out, labels = {}, {THIN_SHEET}
+        belts = self.declaration_belts() if per else {}
         for name, item in sorted(per.items()):
             work = math.fsum(item['work'])
-            belt = self.declaration_belts()[name]
+            belt = belts[name]
             # End members within I03's rounding band (64 eps) are classed as end members for this label only; the
             # computation always uses the c it is given.
             oblique = any(S.ATTACHMENT_BAND_RAD < abs(c) < 1-S.ATTACHMENT_BAND_RAD for c in item['c'])

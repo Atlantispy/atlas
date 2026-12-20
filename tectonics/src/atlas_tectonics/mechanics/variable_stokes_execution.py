@@ -577,7 +577,7 @@ class PreparedVariableStokes2D:
                         continue
                     _check_diagnostics(d,self.policy)
                     try:
-                        return self._publish(vector,rhs,fx,fz,F,eta,profile,T,damage,history,epoch_id,time_s,source,cancel,initial_guess=initial_guess)
+                        return self._publish(vector,rhs,fx,fz,F,eta,profile,T,damage,history,epoch_id,time_s,source,cancel,initial_guess=initial_guess,law=law)
                     except _PublicationRefinementRequired:
                         # The actual SI round-trip is the next strict iterate.
                         # Its fresh solve remains inside the original envelope
@@ -617,7 +617,7 @@ class PreparedVariableStokes2D:
                 acceleration=_aa.summary(policy,len(history),accepted,rejected)
                 try:
                     return self._publish(image,rhs,fx,fz,F,eta,profile,T,None,history,epoch,time,source,cancel,
-                                         initial_guess=initial_guess,acceleration=acceleration)
+                                         initial_guess=initial_guess,acceleration=acceleration,law=law)
                 except _PublicationRefinementRequired:
                     # A rounded publication attempt is not an Anderson image.
                     images.clear();errors.clear();vector=image
@@ -678,7 +678,7 @@ class PreparedVariableStokes2D:
         c=_native_law(profile,tc,zc,ec,dc);v=_native_law(profile,tv,zv,ev,dv)
         return c[0],v[0],c[-1],v[-1]
 
-    def _publish(self,vector,rhs,fx,fz,F,eta,profile,T,damage,history,epoch,time,source,cancel,*,initial_guess=None,acceleration=None):
+    def _publish(self,vector,rhs,fx,fz,F,eta,profile,T,damage,history,epoch,time,source,cancel,*,initial_guess=None,acceleration=None,law=None):
         op=self._op;L=self.scales.length_m
         request=self._adaptive_request
         if request is not None:
@@ -710,7 +710,7 @@ class PreparedVariableStokes2D:
                 returned_residual_l2=request.returned_residual,
                 target_l2=self.policy.linear_rtol*float(np.linalg.norm(rhs)))
         if profile is not None:
-            ec,ev,clipc,clipv=self._law(vector,F,eta,profile,self._law_inputs(T,damage))
+            ec,ev,clipc,clipv=self._law(vector,F,eta,profile,self._law_inputs(T,damage) if law is None else law)
             self._coefficients(ec,ev)
         ecsi=_factored_scale(op.eta_c,(eta,),(),'published centre viscosity')
         evsi=_factored_scale(op.eta_v,(eta,),(),'published vertex viscosity')
