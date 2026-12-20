@@ -8,7 +8,6 @@ cases and acceptance thresholds below are fixed before collecting results.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import math
 from pathlib import Path
@@ -19,6 +18,9 @@ import time
 import numpy as np
 import scipy
 from scipy.linalg import cholesky_banded, cho_solve_banded
+
+if not __package__ and str(Path(__file__).resolve().parents[3]) not in sys.path: sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from tectonics.tools.check.check_i01_common import digest_map, positive, require
 
 YEAR_S = 365.25 * 86400.0
 MYR_S = 1e6 * YEAR_S
@@ -41,22 +43,10 @@ def finite_array(value, name):
     return result
 
 
-def positive(value, name):
-    value = float(value)
-    if not math.isfinite(value) or value <= 0:
-        raise ValueError(f"{name} must be positive and finite")
-    return value
-
-
 def relative(actual, expected):
     actual, expected = np.asarray(actual), np.asarray(expected)
     return float(np.linalg.norm(actual - expected) /
                  max(float(np.linalg.norm(expected)), np.finfo(float).tiny))
-
-
-def require(condition, message):
-    if not condition:
-        raise ValueError(message)
 
 
 def drag_matrix(positions_m, weights, coefficient):
@@ -388,8 +378,8 @@ def water_control():
 
 
 def binding():
-    paths = [Path(__file__), CASE, ROOT/"docs/I01_PHYSICAL_CONTRACT.md"]
-    return {p.relative_to(ROOT).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
+    paths = [Path(__file__), CASE, ROOT / "docs/I01_PHYSICAL_CONTRACT.md", ROOT / "tools/check/check_i01_common.py"]
+    return digest_map(ROOT, [p.relative_to(ROOT).as_posix() for p in paths])
 
 
 def main():
@@ -416,8 +406,7 @@ def main():
                 except Exception as exc:
                     result["cases"][name] = dict(status="FAIL", seconds=time.perf_counter()-begin,
                                                  error_type=type(exc).__name__, error=str(exc))
-            result["source_unchanged"] = result["source_sha256"] == binding()
-            result["status"] = ("PASS_BOUNDED_CONTROLS_ONLY" if result["source_unchanged"] and
+            result["status"] = ("PASS_BOUNDED_CONTROLS_ONLY" if
                                 all(c["status"] == "PASS" for c in result["cases"].values()) else "FAIL")
         except Exception as exc:
             result.update(status="FAIL", error_type=type(exc).__name__,

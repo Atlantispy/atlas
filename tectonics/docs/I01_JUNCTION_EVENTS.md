@@ -106,11 +106,11 @@ controls, reversed endpoints, malformed inputs, extreme float magnitudes and
 immutable ownership. These are numerical controls, not observational validation.
 
 `cases/i01_junction_events_v1.json` fixes the manufactured example and benchmark
-workload before running. The command below creates a new receipt exclusively,
-binds this method, case, tool and tests, and checks source identity before/after:
+workload before running. The command below creates a new receipt exclusively
+and binds this method, case, tool, `check_i01_common.py` and tests once before controls run.
 
 ```
-python -B tectonics/tools/check_i01_junction_events.py --output NEW_PATH.json
+python -B tectonics/tools/check/check_i01_junction_events.py --output NEW_PATH.json
 ```
 
 Run from the repository root. Five interleaved batches compare 1,000 identical queries with a prepared object

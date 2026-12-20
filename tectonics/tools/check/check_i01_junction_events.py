@@ -5,15 +5,15 @@ No native imports, graph writes, physical thresholds or historical repinning.
 """
 from __future__ import annotations
 
-import argparse
 from dataclasses import dataclass
 from fractions import Fraction
-import hashlib
-import json
 import math
 from pathlib import Path
+import sys
 import platform
-import time
+
+if not __package__ and str(Path(__file__).resolve().parents[3]) not in sys.path: sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from tectonics.tools.check.check_i01_common import digest_map, run_control_cli
 
 ROOT = Path(__file__).resolve().parents[2]
 MODEL = "affine_planar_junction_paths_v1"
@@ -127,8 +127,8 @@ def fixture(**changes):
 
 def bindings():
     names = ("tools/check/check_i01_junction_events.py", "tests/integration/test_i01_junction_events.py",
-             "cases/i01_junction_events_v1.json", "docs/I01_JUNCTION_EVENTS.md")
-    return {p: hashlib.sha256((ROOT/p).read_bytes()).hexdigest() for p in names}
+             "cases/i01_junction_events_v1.json", "docs/I01_JUNCTION_EVENTS.md", "tools/check/check_i01_common.py")
+    return digest_map(ROOT, names)
 
 
 def controls(spec):
@@ -152,28 +152,10 @@ def controls(spec):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, required=True)
-    args = parser.parse_args()
-    with args.output.open("x", encoding="utf-8", newline="\n") as stream:
-        start = time.perf_counter()
-        result = {"schema": "atlas.i01-junction-events-control.v1", "status": "INCOMPLETE",
-                  "scientific_acceptance": False, "generated_reorganisation": False,
-                  "runtime": {"python": platform.python_version(), "system": platform.system()}}
-        try:
-            result["source_sha256"] = bindings()
-            spec = json.loads((ROOT/"cases/i01_junction_events_v1.json").read_text(encoding="utf-8"))
-            result.update(controls(spec))
-            result["source_unchanged"] = result["source_sha256"] == bindings()
-            result["status"] = "PASS_BOUNDED_CONTROLS_ONLY" if (result["passed"] and result["source_unchanged"]
-                and time.perf_counter()-start <= POLICY["maximum_seconds"]) else "FAIL"
-        except Exception as exc:
-            result.update(status="FAIL", error_type=type(exc).__name__)
-        result["elapsed_seconds"] = time.perf_counter()-start
-        json.dump(result, stream, indent=2, allow_nan=False)
-        stream.write("\n")
-    print(json.dumps({k: result[k] for k in ("status", "elapsed_seconds")}))
-    return 0 if result["status"] == "PASS_BOUNDED_CONTROLS_ONLY" else 1
+    return run_control_cli(__doc__, "atlas.i01-junction-events-control.v1",
+        {"python": platform.python_version(), "system": platform.system()},
+        bindings, ROOT / "cases/i01_junction_events_v1.json", controls,
+        header={"scientific_acceptance": False, "generated_reorganisation": False}, max_seconds=POLICY["maximum_seconds"])
 
 
 if __name__ == "__main__":

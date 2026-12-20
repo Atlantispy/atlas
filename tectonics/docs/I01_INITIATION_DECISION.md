@@ -220,7 +220,7 @@ Three further distinctions matter:
 
 ### One case reconstructed as far as the sources support
 
-The [bounded reconstruction tool](../tools/reconstruct_i01_initiation_case.py)
+The [bounded reconstruction tool](../tools/run/reconstruct_i01_initiation_case.py)
 now reads only the three hash-pinned archive files, without executing the
 downloaded Python. Its [retained output](../cases/i01_li_gurnis_reconstruction_v1.json)
 keeps all 24 finite pairs from zero-based row 2, whose nominal speed is 4 cm/year.
@@ -275,7 +275,7 @@ Raw histories avoid reading error but not numerical error; lock allowances only
 after the case is coherent. All 15 active input/curve/policy groups stay unfilled.
 
 ```text
-python -B tectonics/tools/reconstruct_i01_initiation_case.py ARCHIVE_FOLDER --output NEW.json
+python -B tectonics/tools/run/reconstruct_i01_initiation_case.py ARCHIVE_FOLDER --output NEW.json
 python -B -m unittest discover -s tectonics/tests -p test_i01_initiation_reconstruction.py
 ```
 
@@ -322,7 +322,7 @@ Important missing definitions remain explicit:
   J2 equivalent plastic strain would instead be kappa/sqrt(3). These conditional
   identities do not establish which conversion applies to the paper's 0.5.
 
-The new [executable extraction](../tools/extract_i01_initiation_curves.py) and
+The new [executable extraction](../tools/report/extract_i01_initiation_curves.py) and
 [complete output](../cases/i01_initiation_digitisation_v1.json) retain 28 graphical
 force intervals across Figures 8b and 13a. They include the source PDF hash,
 panel/tick coordinates, PDF-to-axis transforms, exact vector selectors and path
@@ -336,7 +336,7 @@ Local review checked the complete script/output, source hash, units, Figure 8b
 case colours and Figure 13a left/right plate identities visually. The exact PDF
 parser is not installed locally; no rerun or substitute-parser parity is claimed.
 
-Run `python -I -B tectonics/tools/extract_i01_initiation_curves.py INPUT.pdf NEW.json`
+Run `python -I -B tectonics/tools/report/extract_i01_initiation_curves.py INPUT.pdf NEW.json`
 in the recorded parser environment. It refuses a changed PDF, changed parser,
 ambiguous vector selection, unsupported clipping/strokes or existing output.
 It clips every original line segment against a half-stroke-width horizontal
@@ -357,7 +357,7 @@ null. No solver profile, scientific gate or numerical allowance was invented.
 
 ### Implemented input coverage and curve comparison
 
-[`check_i01_initiation_inputs.py`](../tools/check_i01_initiation_inputs.py) now
+[`check_i01_initiation_inputs.py`](../tools/check/check_i01_initiation_inputs.py) now
 provides a standard-library-only preparation/comparison tool. It does not import
 the native solver, alter its identity or launch a run. The existing companion
 record's `benchmark_protocol` stores the outstanding definitions, reference curve
@@ -409,9 +409,9 @@ proof of chronology. The future runner must retain the pre-run plan identity.
 From the repository root, using the existing Python environment:
 
 ```text
-python -B tectonics/tools/check_i01_initiation_inputs.py inspect
-python -B tectonics/tools/check_i01_initiation_inputs.py prepare --spec reviewed.json --output plan.json
-python -B tectonics/tools/check_i01_initiation_inputs.py compare --plan plan.json --candidate candidate.json --output comparison.json
+python -B tectonics/tools/check/check_i01_initiation_inputs.py inspect
+python -B tectonics/tools/check/check_i01_initiation_inputs.py prepare --spec reviewed.json --output plan.json
+python -B tectonics/tools/check/check_i01_initiation_inputs.py compare --plan plan.json --candidate candidate.json --output comparison.json
 python -B -m unittest discover -s tectonics/tests -p test_i01_initiation_inputs.py
 ```
 

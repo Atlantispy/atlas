@@ -291,7 +291,7 @@ into the Airy class, consistent with the join's structural classification.
 
 ## 6. Producer and atomic refusal
 
-The public functions in `tools/check_i01_elastic_core.py` are:
+The public functions in `tools/check/check_i01_elastic_core.py` are:
 
 - `elastic_core(declaration)`: returns a validated `ElasticCore`.
 - `core_plate(core, datum, shape, length_x_m, length_y_m, *, rho_w_kg_m3)`: the retained `Plate` whose stiffness

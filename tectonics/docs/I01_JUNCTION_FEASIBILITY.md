@@ -91,7 +91,7 @@ From the repository root, using the existing compatible numerical environment:
 
 ```text
 python -B -m unittest discover -s tectonics/tests -p test_i01_junction_feasibility.py -v
-python -B tectonics/tools/check_i01_junction_feasibility.py --output NEW_REPORT.json
+python -B tectonics/tools/check/check_i01_junction_feasibility.py --output NEW_REPORT.json
 ```
 
 The optional report is exclusively created and binds this control, case, method,

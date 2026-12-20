@@ -97,7 +97,7 @@ From the repository root:
 
 ```text
 python -B -m unittest discover -s tectonics/tests -p test_i01_magma_receiver.py -v
-python -B tectonics/tools/check_i01_magma_receiver.py --output NEW_PATH.json
+python -B tectonics/tools/check/check_i01_magma_receiver.py --output NEW_PATH.json
 ```
 
 The exclusive-create evidence binds this tool, test, method, case and the unchanged

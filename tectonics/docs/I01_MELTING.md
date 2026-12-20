@@ -113,7 +113,7 @@ A compatible extraction/transport handoff follows the separately
 This control produces a defensible parcel melt amount; it does not yet deliver
 that melt, grow crust, diagnose breakup or alter a generated world.
 
-Run `python -B tectonics/tools/check_i01_melting.py --output <new-receipt.json>`
+Run `python -B tectonics/tools/check/check_i01_melting.py --output <new-receipt.json>`
 from the repository root. The exclusive-create receipt binds this document,
 the tool, focused test and case bytes. It records the observed runtime rather
 than pretending to be a sealed native execution identity. Existing evidence is

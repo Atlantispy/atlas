@@ -603,7 +603,7 @@ From the repository root, with the existing scientific environment:
 
 ```text
 python -B -m unittest discover -s tectonics/tests -p test_i01_separation_law.py -v
-python -B tectonics/tools/check_i01_separation_law.py --output NEW_PATH.json
+python -B tectonics/tools/check/check_i01_separation_law.py --output NEW_PATH.json
 python -B tools/check_public_paths.py
 python -B tools/check_coding_safety.py
 ```

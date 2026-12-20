@@ -172,10 +172,10 @@ receipts or implies that every item in the table is complete.
 
 ## 8. Implemented common-Gibbs connection
 
-The source-only [provider](../tools/i01_gibbs_provider.py) accepts a closed-system
+The source-only [provider](../tools/run/i01_gibbs_provider.py) accepts a closed-system
 equilibrium calculation: component amounts, stable phases and their common
-chemical potentials. Its [MAGEMin process adapter](../tools/magemin_g25.py) and
-[Julia worker](../tools/magemin_g25.jl) select the corrected Green et al. (2025)
+chemical potentials. Its [MAGEMin process adapter](../tools/run/magemin_g25.py) and
+[Julia worker](../tools/run/magemin_g25.jl) select the corrected Green et al. (2025)
 igneous model (`ig`, `tc_ds636`), MAGEMin_C 2.3.7 at commit
 `99d71b51171d85a1e37d41430d5f8c99a7bd0917`, and native MAGEMin 2.0.4.
 The isolated test environment is not an Atlas release dependency or installer.
@@ -297,7 +297,7 @@ component basis and declared numerical domain. There is no timestep-history
 accumulation or hidden network/install on use. Cancellation/timeouts terminate
 the owned worker, and no failed response becomes a later request's result.
 
-[Focused tests](../tests/test_i01_gibbs_provider.py) independently calculate phase
+[Focused tests](../tests/integration/test_i01_gibbs_provider.py) independently calculate phase
 H/S/V for a binary mixture with unequal molar masses, variable equilibrium
 compositions and known latent heat. They also cover stoichiometric multiplier
 ambiguity, absent components, branch/noise refusal, finite extraction, depleted

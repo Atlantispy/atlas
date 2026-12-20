@@ -103,7 +103,7 @@ rebuilt queries with exact parity. This measures preparation reuse only, never
 end-to-end generator speedup. A bounded campaign creates a new receipt:
 
 ```
-python -B tectonics/tools/check_i01_ridge_junction.py --output NEW_PATH.json
+python -B tectonics/tools/check/check_i01_ridge_junction.py --output NEW_PATH.json
 ```
 
 Run from the repository root. The receipt binds this method, tool, tests, case and imported exact-number/contact

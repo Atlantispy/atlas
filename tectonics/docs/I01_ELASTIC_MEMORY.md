@@ -149,8 +149,8 @@ Energy sent to heating must be viscous/plastic dissipation, not reversible
 stored-energy change. The present control neither implements those steps nor
 changes the retained basal ledger that expressly excludes elastic storage.
 
-Code: [helper](../tools/check_i01_elastic_memory.py),
-[tests](../tests/test_i01_elastic_memory.py), [case](../cases/i01_elastic_memory_v1.json).
-The exclusive-output CLI binds these files and this method before/after execution:
-`python -B tectonics/tools/check_i01_elastic_memory.py --output NEW_PATH.json`.
+Code: [helper](../tools/check/check_i01_elastic_memory.py),
+[tests](../tests/integration/test_i01_elastic_memory.py), [case](../cases/i01_elastic_memory_v1.json).
+The CLI creates a receipt exclusively and binds these files, this method and `check_i01_common.py` once before controls run.
+`python -B tectonics/tools/check/check_i01_elastic_memory.py --output NEW_PATH.json`.
 Results belong in the current evidence register, not this source-bound document.

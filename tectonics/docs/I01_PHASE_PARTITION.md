@@ -104,7 +104,7 @@ Run from repository root:
 
 ```text
 python -B -m unittest discover -s tectonics/tests -p test_i01_phase_partition.py -v
-python -B tectonics/tools/check_i01_phase_partition.py --output NEW_PATH.json
+python -B tectonics/tools/check/check_i01_phase_partition.py --output NEW_PATH.json
 ```
 
 The exclusive-create receipt binds the tool, tests, case and method, recording

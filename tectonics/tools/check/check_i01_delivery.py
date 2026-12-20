@@ -6,16 +6,16 @@ SPDX-License-Identifier: AGPL-3.0-only
 """
 from __future__ import annotations
 
-import argparse
 from concurrent.futures import CancelledError
 from dataclasses import dataclass
-import hashlib
-import json
 import math
 from pathlib import Path
 import platform
 import sys
 import time
+
+if not __package__ and str(Path(__file__).resolve().parents[3]) not in sys.path: sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from tectonics.tools.check.check_i01_common import digest_map, run_control_cli
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
@@ -203,37 +203,18 @@ def controls(spec):
 
 def source_binding():
     names = ["tools/check/check_i01_delivery.py", "tests/integration/test_i01_delivery.py",
-             "cases/i01_delivery_v1.json", "docs/I01_DELIVERY.md"]
+             "cases/i01_delivery_v1.json", "docs/I01_DELIVERY.md", "tools/check/check_i01_common.py"]
     # Normal package imports execute __init__, so bind the full unchanged native
     # source tree rather than pretending only the two directly used files matter.
-    names += [p.relative_to(ROOT).as_posix() for p in sorted((ROOT/"src/atlas_tectonics").rglob("*.py"))]
-    return {name: hashlib.sha256((ROOT/name).read_bytes()).hexdigest() for name in names}
+    names += [p.relative_to(ROOT).as_posix() for p in sorted((ROOT / "src/atlas_tectonics").rglob("*.py"))]
+    return digest_map(ROOT, names)
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, required=True)
-    args = parser.parse_args()
-    with args.output.open("x", encoding="utf-8", newline="\n") as output:
-        start = time.perf_counter()
-        report = dict(schema="atlas.i01-delivery-control.v1", status="INCOMPLETE",
-            scientific_acceptance=False, runtime=dict(python=platform.python_version(),
-            numpy=np.__version__, system=platform.system(), machine=platform.machine()))
-        try:
-            report["source_sha256"] = source_binding()
-            spec = json.loads((ROOT/"cases/i01_delivery_v1.json").read_text(encoding="utf-8"))
-            if spec["policy"] != POLICY:
-                raise ValueError("case policy differs from executable")
-            report.update(controls(spec))
-            report["source_unchanged"] = report["source_sha256"] == source_binding()
-            report["status"] = "PASS_BOUNDED_CONTROLS_ONLY" if report["passed"] and report["source_unchanged"] else "FAIL"
-        except Exception as exc:
-            report.update(status="FAIL", error_type=type(exc).__name__)
-        report["elapsed_seconds"] = time.perf_counter()-start
-        json.dump(report, output, indent=2, allow_nan=False)
-        output.write("\n")
-    print(json.dumps({k: report[k] for k in ("status", "elapsed_seconds")}))
-    return 0 if report["status"] == "PASS_BOUNDED_CONTROLS_ONLY" else 1
+    return run_control_cli(__doc__, "atlas.i01-delivery-control.v1",
+        dict(python=platform.python_version(), numpy=np.__version__, system=platform.system(), machine=platform.machine()),
+        source_binding, ROOT / "cases/i01_delivery_v1.json", controls,
+        header={"scientific_acceptance": False}, policy=POLICY)
 
 
 if __name__ == "__main__":

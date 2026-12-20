@@ -14,10 +14,13 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import sys
 import time
 
 import numpy as np
 
+if not __package__ and str(Path(__file__).resolve().parents[3]) not in sys.path: sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from tectonics.tools.check.check_i01_common import check_deadline, finish, sha256_file
 import tectonics.tools.check.check_i01_gpe as gpe                  # retained dry columns (imports the D1 torque helpers)
 import tectonics.tools.check.check_i01_closures as closures        # bound because the GPE helper imports it; not called here
 import tectonics.tools.check.check_i01_water_flexure as water      # retained periodic plate and finite connected water
@@ -29,7 +32,7 @@ CASE_SCHEMA = "atlas.i01-water-gpe-case.v1"
 CASE = "cases/i01_water_gpe_v1.json"
 PASS = "PASS_BOUNDED_CONTROLS_ONLY"
 NEW_FILES = ("tools/check/check_i01_water_gpe.py", "cases/i01_water_gpe_v1.json",
-             "docs/I01_WATER_GPE.md", "tests/integration/test_i01_water_gpe.py")
+             "docs/I01_WATER_GPE.md", "tests/integration/test_i01_water_gpe.py", "tools/check/check_i01_common.py")
 RETAINED = ("tools/check/check_i01_gpe.py", "tools/check/check_i01_closures.py", "tools/check/check_i01_water_flexure.py",
             "cases/i01_gpe_v1.json", "cases/i01_water_flexure_v1.json")
 IMPORTED = {"tools/check/check_i01_gpe.py": gpe, "tools/check/check_i01_closures.py": closures,
@@ -432,16 +435,6 @@ def attempt(expected, datum, columns_args, plate, state, volume, shear, **contra
                                                  shear_level=shear, **arguments))
     return dict(expected=expected, code=code, refused_as_expected=code == expected,
                 inputs_unchanged=before == fingerprint(inputs))
-
-
-def check_deadline(deadline):
-    if deadline is not None and time.perf_counter() > deadline:
-        raise RuntimeError("cooperative time budget exhausted; nothing further run")
-
-
-def finish(checks, **data):
-    checks = {name: bool(value) for name, value in checks.items()}
-    return dict(passed=all(checks.values()), checks=checks, **data)
 
 
 def _span(values):
@@ -866,7 +859,7 @@ def retained_inputs(spec):
 
 
 def digest(name):
-    return hashlib.sha256((ROOT/name).read_bytes()).hexdigest()
+    return sha256_file(ROOT, name)
 
 
 def bindings():

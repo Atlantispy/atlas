@@ -4,22 +4,16 @@ SPDX-License-Identifier: AGPL-3.0-only
 """
 from __future__ import annotations
 
-if __name__ == '__main__' and not __package__:
-    import sys as _script_sys
-    from pathlib import Path as _ScriptPath
 
-    _script_sys.path.insert(0, str(_ScriptPath(__file__).resolve().parents[3]))
-
-import argparse
 from dataclasses import dataclass
-import hashlib
 import json
 import math
 from pathlib import Path
 import platform
 import sys
-import time
 
+if not __package__ and str(Path(__file__).resolve().parents[3]) not in sys.path: sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from tectonics.tools.check.check_i01_common import digest_map, run_control_cli
 import tectonics.tools.check.check_i01_phase_energy as energy
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -236,37 +230,21 @@ def campaign(spec, deadline):
 
 
 def bindings():
-    names = ('tools/check/check_i01_phase_pressure.py','tests/integration/test_i01_phase_pressure.py',
-        'docs/I01_PHASE_PRESSURE.md','cases/i01_phase_pressure_v1.json',
-        'tools/check/check_i01_phase_energy.py','tools/check/check_i01_phase_partition.py',
-        'cases/i01_phase_energy_v1.json','tools/check/check_i01_magma_receiver.py')
-    return {'tectonics/'+p:hashlib.sha256((ROOT/p).read_bytes()).hexdigest() for p in names}
+    names = ('tools/check/check_i01_phase_pressure.py', 'tests/integration/test_i01_phase_pressure.py',
+             'docs/I01_PHASE_PRESSURE.md', 'cases/i01_phase_pressure_v1.json',
+             'tools/check/check_i01_phase_energy.py', 'tools/check/check_i01_phase_partition.py',
+             'cases/i01_phase_energy_v1.json', 'tools/check/check_i01_magma_receiver.py',
+             'tools/check/check_i01_common.py')
+    return digest_map(ROOT, names, prefix='tectonics/')
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--output', required=True, type=Path)
-    args = parser.parse_args()
-    with args.output.open('x', encoding='utf-8', newline='\n') as output:
-        report = dict(schema='atlas.i01-phase-pressure-evidence.v1',status='FAIL',
-            runtime=dict(python=platform.python_version(),platform=platform.system()))
-        started = time.perf_counter()
-        try:
-            report['source_sha256'] = bindings()
-            spec = json.loads((ROOT/'cases/i01_phase_pressure_v1.json').read_text(encoding='utf-8'))
-            if spec['policy'] != POLICY:
-                raise ValueError('case/executable policy differs')
-            report.update(campaign(spec, started+POLICY['maximum_seconds']))
-            report['source_unchanged'] = report['source_sha256'] == bindings()
-            if report['passed'] and report['source_unchanged']:
-                report['status'] = 'PASS_BOUNDED_PHASE_PRESSURE_ONLY'
-        except Exception as error:
-            report.update(error_type=type(error).__name__,error=str(error))
-        report['elapsed_seconds'] = time.perf_counter()-started
-        json.dump(report,output,indent=2,allow_nan=False)
-        output.write('\n')
-    print(json.dumps({k:report[k] for k in ('status','elapsed_seconds')}))
-    return 0 if report['status'] == 'PASS_BOUNDED_PHASE_PRESSURE_ONLY' else 1
+    return run_control_cli(__doc__, 'atlas.i01-phase-pressure-evidence.v1',
+        dict(python=platform.python_version(), platform=platform.system()),
+        bindings, ROOT / 'cases/i01_phase_pressure_v1.json',
+        lambda spec, started: campaign(spec, started + POLICY['maximum_seconds']),
+        initial_status='FAIL', pass_status='PASS_BOUNDED_PHASE_PRESSURE_ONLY',
+        policy=POLICY, policy_error='case/executable policy differs', pass_start=True, include_error=True)
 
 
 if __name__ == '__main__':

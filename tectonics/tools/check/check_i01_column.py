@@ -7,11 +7,10 @@ SPDX-License-Identifier: AGPL-3.0-only
 """
 from __future__ import annotations
 
-import argparse
-import hashlib
 import json
 import math
 from pathlib import Path
+import sys
 import platform
 import time
 
@@ -20,6 +19,9 @@ import numpy as np
 from atlas_tectonics.integration import _column as _integration_column
 # The package-owned kernel, re-exported: these are the same objects, not copies.
 from atlas_tectonics.integration._column import R, POLICY, number, check_cancel, Creep, LocalLaw, Column
+
+if not __package__ and str(Path(__file__).resolve().parents[3]) not in sys.path: sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from tectonics.tools.check.check_i01_common import digest_map, run_control_cli
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -72,34 +74,16 @@ def campaign(spec):
 def bindings():
     # The executed kernel is bound where it was actually imported from; a copy outside this checkout refuses.
     names = ["tools/check/check_i01_column.py", "tests/integration/test_i01_column.py",
-             "cases/i01_column_v1.json", "docs/I01_COLUMN.md",
+             "cases/i01_column_v1.json", "docs/I01_COLUMN.md", "tools/check/check_i01_common.py",
              Path(_integration_column.__file__).resolve().relative_to(ROOT).as_posix()]
-    return {name: hashlib.sha256((ROOT/name).read_bytes()).hexdigest() for name in names}
+    return digest_map(ROOT, names)
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, required=True)
-    args = parser.parse_args()
-    with args.output.open("x", encoding="utf-8", newline="\n") as output:
-        start = time.perf_counter()
-        report = dict(schema="atlas.i01-column.v1", status="INCOMPLETE", scientific_acceptance=False,
-            runtime=dict(python=platform.python_version(), numpy=np.__version__, system=platform.system()))
-        try:
-            report["source_sha256"] = bindings()
-            spec = json.loads((ROOT/"cases/i01_column_v1.json").read_text(encoding="utf-8"))
-            if spec["policy"] != POLICY:
-                raise ValueError("case policy differs from executable")
-            report.update(campaign(spec))
-            report["source_unchanged"] = report["source_sha256"] == bindings()
-            report["status"] = "PASS_BOUNDED_CONTROLS_ONLY" if report["passed"] and report["source_unchanged"] else "FAIL"
-        except Exception as exc:
-            report.update(status="FAIL", error_type=type(exc).__name__)
-        report["elapsed_seconds"] = time.perf_counter()-start
-        json.dump(report, output, indent=2, allow_nan=False)
-        output.write("\n")
-    print(json.dumps({k: report[k] for k in ("status", "elapsed_seconds")}))
-    return 0 if report["status"] == "PASS_BOUNDED_CONTROLS_ONLY" else 1
+    return run_control_cli(__doc__, "atlas.i01-column.v1",
+        dict(python=platform.python_version(), numpy=np.__version__, system=platform.system()),
+        bindings, ROOT / "cases/i01_column_v1.json", campaign,
+        header={"scientific_acceptance": False}, policy=POLICY)
 
 
 if __name__ == "__main__":

@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev527 - 2026-12-20
+
+- Update nine I01 receipt guides to describe the single source binding before controls run. Correct example commands for the relocated check, report and reconstruction tools.
+- Extract shared CLI, exclusive LF JSON-receipt writing, single-pass source-digest binding, deadline, positivity, and requirement helpers into `tectonics/tools/check/check_i01_common.py` (outside source-bound `tectonics/src/` and covered by `test_digest_line_endings.py`'s `check_i01_*.py` glob) across 14 single-campaign `check_i01_*.py` CLI scripts and 5 helper-sharing scripts (`breakup_closure`, `closures`, `melt_segregation`, `transitions`, `water_gpe`). Adopting scripts include `tools/check/check_i01_common.py` (preserving `"tectonics/"` prefixes on the 4 prefixed scripts) in their own `bindings()`/`source_binding()`/`binding()`/`NEW_FILES` maps; `breakup_closure` and `water_gpe` expose `bindings()` for tests without a CLI receipt, and `elastic_core` imports `finish` via `water_gpe` rather than adding `check_i01_common.py` to its own map. Index `check_i01_common.py` in `docs/SHARED_ENGINEERING.md`.
+- Remove the redundant second `bind()` call and unconsumed `source_unchanged` field/pass gate from `run_control_cli` and the three touched multi-control receipt writers (`check_i01_closures.py`, `check_i01_transitions.py`, `check_i01_melt_segregation.py`), carrying `source_sha256` once while preserving exclusive creation, policy checks, deadlines, cancellation, and scientific control pass conditions.
+- Repair 27 stale relative documentation links across 9 docs (`I01_BREAKUP_CLOSURE.md`, `I01_ELASTIC_MEMORY.md`, `I01_FINITE_ADMISSION.md`, `I01_INITIATION_DECISION.md`, `I01_INITIATION_VERIFICATION.md`, `I01_PHASE_PRESSURE.md`, `I01_THERMO_PROVIDER_CONTRACT.md`, `REGIONAL_MECHANICS_3D.md`, and `W07_REGIONAL_MECHANICS.md`) to their current `tools/{check,report,run}/`, `tests/integration/`, and `src/atlas_tectonics/{mechanics,integration,codecs}/` paths, and remove the now-stale `before/after` wording on the edited `I01_ELASTIC_MEMORY.md` CLI line.
+- `atlas-shared` remains at `0.1.49`. The version bump to `0.1.0.dev527` changes W12 execution identity under the `0.1.0.dev428` continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev526 - 2026-12-20
 
 - Use `angle_scalar` for the endpoint branch of `strength._point_arc_distance` to reduce small-angle cancellation. This can change missed-face classification near the belt boundary. Mesh construction and the balance calculation for inputs admitted by both versions are unchanged.

@@ -4,22 +4,17 @@ WORKING NON-CANON. No native world evolution or extra ridge-push force.
 SPDX-License-Identifier: AGPL-3.0-only
 """
 from __future__ import annotations
-if __name__ == '__main__' and not __package__:
-    import sys as _script_sys
-    from pathlib import Path as _ScriptPath
 
-    _script_sys.path.insert(0, str(_ScriptPath(__file__).resolve().parents[3]))
-
-import argparse
 from dataclasses import dataclass, field
-import hashlib
-import json
 import math
 from pathlib import Path
+import sys
 import platform
 import time
 import numpy as np
 import scipy
+if not __package__ and str(Path(__file__).resolve().parents[3]) not in sys.path: sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from tectonics.tools.check.check_i01_common import digest_map, run_control_cli
 from tectonics.tools.check.check_i01_closures import drag_matrix, solve_torque
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -249,34 +244,15 @@ def campaign(spec):
 
 def bindings():
     names = ["tools/check/check_i01_gpe.py", "tests/integration/test_i01_gpe.py", "cases/i01_gpe_v1.json",
-             "docs/I01_GPE.md", "tools/check/check_i01_closures.py"]
-    return {name: hashlib.sha256((ROOT/name).read_bytes()).hexdigest() for name in names}
+             "docs/I01_GPE.md", "tools/check/check_i01_closures.py", "tools/check/check_i01_common.py"]
+    return digest_map(ROOT, names)
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, required=True)
-    args = parser.parse_args()
-    with args.output.open("x", encoding="utf-8", newline="\n") as output:
-        start = time.perf_counter()
-        report = dict(schema="atlas.i01-gpe.v1", status="INCOMPLETE", scientific_acceptance=False,
-            runtime=dict(python=platform.python_version(), numpy=np.__version__, scipy=scipy.__version__,
-                         system=platform.system()))
-        try:
-            report["source_sha256"] = bindings()
-            spec = json.loads((ROOT/"cases/i01_gpe_v1.json").read_text(encoding="utf-8"))
-            if spec["policy"] != POLICY:
-                raise ValueError("case policy differs from executable")
-            report.update(campaign(spec))
-            report["source_unchanged"] = report["source_sha256"] == bindings()
-            report["status"] = "PASS_BOUNDED_CONTROLS_ONLY" if report["passed"] and report["source_unchanged"] else "FAIL"
-        except Exception as exc:
-            report.update(status="FAIL", error_type=type(exc).__name__, error=str(exc))
-        report["elapsed_seconds"] = time.perf_counter()-start
-        json.dump(report, output, indent=2, allow_nan=False)
-        output.write("\n")
-    print(json.dumps({k: report[k] for k in ("status", "elapsed_seconds")}))
-    return 0 if report["status"] == "PASS_BOUNDED_CONTROLS_ONLY" else 1
+    return run_control_cli(__doc__, "atlas.i01-gpe.v1",
+        dict(python=platform.python_version(), numpy=np.__version__, scipy=scipy.__version__, system=platform.system()),
+        bindings, ROOT / "cases/i01_gpe_v1.json", campaign,
+        header={"scientific_acceptance": False}, policy=POLICY, include_error=True)
 
 
 if __name__ == "__main__":

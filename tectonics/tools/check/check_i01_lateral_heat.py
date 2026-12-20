@@ -6,15 +6,15 @@ SPDX-License-Identifier: AGPL-3.0-only
 """
 from __future__ import annotations
 
-import argparse
 from dataclasses import dataclass
 from fractions import Fraction
-import hashlib
-import json
 import math
 from pathlib import Path
+import sys
 import platform
-import time
+
+if not __package__ and str(Path(__file__).resolve().parents[3]) not in sys.path: sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from tectonics.tools.check.check_i01_common import digest_map, run_control_cli
 
 ROOT = Path(__file__).resolve().parents[2]
 POLICY = {"max_cells": 256, "max_contacts": 1024, "max_windows": 64,
@@ -145,8 +145,8 @@ def admission(network, windows, *, temperature_allowance_k, initial_error_bound_
 
 def source_binding():
     names = ["tools/check/check_i01_lateral_heat.py", "tests/integration/test_i01_lateral_heat.py",
-             "cases/i01_lateral_heat_v1.json", "docs/I01_LATERAL_HEAT.md"]
-    return {name: hashlib.sha256((ROOT/name).read_bytes()).hexdigest() for name in names}
+             "cases/i01_lateral_heat_v1.json", "docs/I01_LATERAL_HEAT.md", "tools/check/check_i01_common.py"]
+    return digest_map(ROOT, names)
 
 
 def controls(spec):
@@ -201,29 +201,10 @@ def controls(spec):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, required=True)
-    args = parser.parse_args()
-    with args.output.open("x", encoding="utf-8", newline="\n") as output:
-        started = time.perf_counter()
-        result = dict(schema="atlas.i01-lateral-heat-control.v1", status="INCOMPLETE",
-                      scientific_acceptance=False, coupled_neck_certified=False,
-                      runtime={"python": platform.python_version(), "system": platform.system(),
-                               "machine": platform.machine()})
-        try:
-            result["source_sha256"] = source_binding()
-            spec = json.loads((ROOT/"cases/i01_lateral_heat_v1.json").read_text(encoding="utf-8"))
-            result.update(controls(spec))
-            result["source_unchanged"] = result["source_sha256"] == source_binding()
-            result["status"] = "PASS_BOUNDED_CONTROLS_ONLY" if result["passed"] and result["source_unchanged"] else "FAIL"
-        except Exception as exc:
-            result.update(status="FAIL", error_type=type(exc).__name__,
-                          error=str(exc).replace(str(ROOT), "TECTONICS_ROOT"))
-        result["elapsed_seconds"] = time.perf_counter()-started
-        json.dump(result, output, indent=2, allow_nan=False)
-        output.write("\n")
-    print(json.dumps({k: result[k] for k in ("status", "elapsed_seconds")}))
-    return 0 if result["status"] == "PASS_BOUNDED_CONTROLS_ONLY" else 1
+    return run_control_cli(__doc__, "atlas.i01-lateral-heat-control.v1",
+        {"python": platform.python_version(), "system": platform.system(), "machine": platform.machine()},
+        source_binding, ROOT / "cases/i01_lateral_heat_v1.json", controls,
+        header={"scientific_acceptance": False, "coupled_neck_certified": False}, include_error=True, redact_root=ROOT)
 
 
 if __name__ == "__main__":

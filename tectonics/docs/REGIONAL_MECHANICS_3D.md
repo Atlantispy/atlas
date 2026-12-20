@@ -899,7 +899,7 @@ connections, not implicitly supplied by a linear mechanical solve.
 
 ### Planet-centred plate motion and returned torques
 
-[`PreparedPlateBoundary3D`](../tools/regional_plate_coupling.py) connects existing
+[`PreparedPlateBoundary3D`](../tools/run/regional_plate_coupling.py) connects existing
 native `PrescribedPlateMotion` records to this solver. The caller supplies a
 stationary, right-handed orthonormal local frame Q, a planet-centred origin r0
 and one owner for each plate-controlled velocity node. With column-vector notation:

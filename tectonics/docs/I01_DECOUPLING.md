@@ -93,9 +93,9 @@ decision parity. It retains only active scalars, needs neither parallel workers
 nor a new cache store, and reuses prepared powers. This is one tiny comparison,
 not a world-runtime estimate or a claim to beat every possible solver.
 
-Run `python -B tectonics/tools/check_i01_decoupling.py --output NEW.json`.
-The output is exclusive, preserves failures, binds tool/case/method/tests before
-and after, and records runtime versions and elapsed time. See the
+Run `python -B tectonics/tools/check/check_i01_decoupling.py --output NEW.json`.
+The command binds the tool, `check_i01_common.py`, case, method and tests once before controls run.
+It creates a receipt exclusively and records failures, runtime versions and elapsed time. See the
 [source-bound result at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-decoupling-r1.json).
 
 ## Papers and existing software checked

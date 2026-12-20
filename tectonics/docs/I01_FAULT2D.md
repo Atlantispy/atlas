@@ -53,7 +53,7 @@ and geological boundary conditions remain open; these checks do not close them.
 The runner refuses overwrite, binds these files before/after execution, records
 failures, and caps the numerical campaign at 180 seconds with cooperative checks.
 No full-world or native-package calculation is run. The old r1 evidence remains
-unchanged. Run `python -B tectonics/tools/check_i01_fault2d.py --output NEW.json`
+unchanged. Run `python -B tectonics/tools/check/check_i01_fault2d.py --output NEW.json`
 with the existing scientific environment.
 
 ## Efficiency and research consulted

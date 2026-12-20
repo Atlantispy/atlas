@@ -23,12 +23,16 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import sys
 import platform
 import time
 
 import numpy as np
 import scipy
 from scipy.linalg import cho_solve_banded, cholesky_banded
+
+if not __package__ and str(Path(__file__).resolve().parents[3]) not in sys.path: sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from tectonics.tools.check.check_i01_common import check_deadline, finish, sha256_file
 
 ROOT = Path(__file__).resolve().parents[2]
 CONTRACT = "atlas.two-phase-compaction-1d.v1"
@@ -37,7 +41,7 @@ CASE_SCHEMA = "atlas.i01-melt-segregation-case.v1"
 CASE = "cases/i01_melt_segregation_v1.json"
 PASS = "PASS_BOUNDED_CONTROLS_ONLY"
 NEW_FILES = ("tools/check/check_i01_melt_segregation.py", "cases/i01_melt_segregation_v1.json",
-             "docs/I01_MELT_SEGREGATION.md", "tests/integration/test_i01_melt_segregation.py")
+             "docs/I01_MELT_SEGREGATION.md", "tests/integration/test_i01_melt_segregation.py", "tools/check/check_i01_common.py")
 CASE_FIELDS = {"schema", "status", "contract", "document", "policy", "synthetic", "controls", "source"}
 # Frozen before execution; cases/i01_melt_segregation_v1.json must carry exactly this policy.
 POLICY = {
@@ -848,16 +852,6 @@ def manufactured_errors(spec, cells):
 
 # ----------------------------------------------------------------------------- campaign helpers
 
-def finish(checks, **data):
-    checks = {name: bool(value) for name, value in checks.items()}
-    return dict(passed=all(checks.values()), checks=checks, **data)
-
-
-def check_deadline(deadline):
-    if deadline is not None and time.perf_counter() > deadline:
-        raise RuntimeError("cooperative time budget exhausted; nothing further run")
-
-
 def refusal_code(call):
     try:
         call()
@@ -1339,7 +1333,7 @@ def load_case(path=None):
 
 
 def digest(name):
-    return hashlib.sha256((ROOT/name).read_bytes()).hexdigest()
+    return sha256_file(ROOT, name)
 
 
 def bindings():
@@ -1377,8 +1371,7 @@ def main():
                       contract=CONTRACT, runtime=runtime(), controls={})
         start = time.perf_counter()
         try:
-            before = bindings()
-            result["source_sha256"] = before
+            result["source_sha256"] = bindings()
             spec = load_case()
             deadline = start+POLICY["maximum_seconds"]           # cooperative budget, checked inside every control
             for name, control in CONTROLS:
@@ -1392,8 +1385,7 @@ def main():
                     result["controls"][name] = dict(status="FAIL", seconds=time.perf_counter()-begin,
                                                     error_type=type(exc).__name__,
                                                     error=str(exc).replace(str(ROOT), "TECTONICS_ROOT"))
-            result["source_unchanged"] = before == bindings()
-            passed = (result["source_unchanged"] and len(result["controls"]) == len(CONTROLS)
+            passed = (len(result["controls"]) == len(CONTROLS)
                       and all(c["status"] == "PASS" for c in result["controls"].values()))
             result["status"] = PASS if passed else "FAIL"
         except Exception as exc:

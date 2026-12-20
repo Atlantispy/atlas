@@ -56,7 +56,7 @@ resource peaks are operational records and never enter an identity.
 
 Package code never imports a campaign tool or edits `sys.path`. The caller hands
 over the retained preparation's own values; the focused test builds them from
-`tools/check_i01_finite_strain.py` fixtures.
+`tools/check/check_i01_finite_strain.py` fixtures.
 
 `ColumnReference(mechanical=..., thermal=...)` takes two mappings with exactly these
 keys:
@@ -422,7 +422,7 @@ so `evolve` and the tools execute exactly the package modules they did before.
 Remaining duplicates need files outside this assignment: the thermal-support
 fingerprint is inline in `_integration_heat.prepare_thermal` (there is no owner
 function to call), the 256-step ceiling is a literal in
-`_integration_heat.policy_limits`, and `tools/check_i01_finite_admission.py` keeps
+`_integration_heat.policy_limits`, and `tools/check/check_i01_finite_admission.py` keeps
 its own `1e14 s` horizon.
 
 ```python

@@ -203,12 +203,12 @@ a new test execution or a claim that the regional interfaces already exist.
 
 | Existing source | Reuse | New work / restriction |
 | --- | --- | --- |
-| [stokes.py](../src/atlas_tectonics/stokes.py), [stokes_execution.py](../src/atlas_tectonics/stokes_execution.py) | MAC layout, scaling, gauge, independent sparse reference and checks | Closed free-slip walls only; separable FFT inverse is not valid for arbitrary new boundaries |
-| [variable_stokes.py](../src/atlas_tectonics/variable_stokes.py), [variable_stokes_execution.py](../src/atlas_tectonics/variable_stokes_execution.py) | Full symmetric-stress operator, explicit centre/vertex eta, updated-law checks, GMRES | Boundary lifts/reactions and pressure-sensitive material interface are missing; current thermal coupling is closed-box |
-| [_mechanics_native.py](../src/atlas_tectonics/_mechanics_native.py) | Fused binary64 stencil and symbolic sparse refill | Kernels encode old boundary layout; extend rather than bypass checks |
-| [_velocity_multigrid.py](../src/atlas_tectonics/_velocity_multigrid.py) | Existing assessed GMG option | Square power-of-two isotropic support; not a general rectangular/ALE preconditioner |
-| [preconditioner_reuse.py](../src/atlas_tectonics/preconditioner_reuse.py) | Bounded optional lagged helper with exact current-operator checks | Never reuse stale physics; existing optional Tosi policy is not automatically enabled for new rheology/boundaries |
-| [reuse.py](../src/atlas_tectonics/reuse.py), [resources.py](../src/atlas_tectonics/resources.py), [storage.py](../src/atlas_tectonics/storage.py) | Live identity, admission, cancellation, atomic lossless snapshots | New prepared identities bind boundary support, pressure datum, material sampling and mesh metrics |
+| [stokes.py](../src/atlas_tectonics/mechanics/stokes.py), [stokes_execution.py](../src/atlas_tectonics/mechanics/stokes_execution.py) | MAC layout, scaling, gauge, independent sparse reference and checks | Closed free-slip walls only; separable FFT inverse is not valid for arbitrary new boundaries |
+| [variable_stokes.py](../src/atlas_tectonics/mechanics/variable_stokes.py), [variable_stokes_execution.py](../src/atlas_tectonics/mechanics/variable_stokes_execution.py) | Full symmetric-stress operator, explicit centre/vertex eta, updated-law checks, GMRES | Boundary lifts/reactions and pressure-sensitive material interface are missing; current thermal coupling is closed-box |
+| [_mechanics_native.py](../src/atlas_tectonics/mechanics/_mechanics_native.py) | Fused binary64 stencil and symbolic sparse refill | Kernels encode old boundary layout; extend rather than bypass checks |
+| [_velocity_multigrid.py](../src/atlas_tectonics/mechanics/_velocity_multigrid.py) | Existing assessed GMG option | Square power-of-two isotropic support; not a general rectangular/ALE preconditioner |
+| [preconditioner_reuse.py](../src/atlas_tectonics/mechanics/preconditioner_reuse.py) | Bounded optional lagged helper with exact current-operator checks | Never reuse stale physics; existing optional Tosi policy is not automatically enabled for new rheology/boundaries |
+| [reuse.py](../src/atlas_tectonics/integration/reuse.py), [resources.py](../src/atlas_tectonics/integration/resources.py), [storage.py](../src/atlas_tectonics/codecs/storage.py) | Live identity, admission, cancellation, atomic lossless snapshots | New prepared identities bind boundary support, pressure datum, material sampling and mesh metrics |
 
 The regional input contract must identify geometry/support; x/z transform; epoch;
 source W01/W02/W03/W06 state IDs; conserved phase inventories versus buoyancy

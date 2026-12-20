@@ -95,9 +95,9 @@ the starting enthalpy. No mass, sensible heat or latent heat appears for free.
 
 Run `python -B -m unittest discover -s tectonics/tests -p test_i01_delivery.py -v`
 from the repository root. Produce a NEW receipt with
-`python -B tectonics/tools/check_i01_delivery.py --output NEW_PATH.json`.
-The receipt binds this tool, case, tests, document and the unchanged entire native
-source tree before/after execution because package imports traverse `__init__`.
+`python -B tectonics/tools/check/check_i01_delivery.py --output NEW_PATH.json`.
+Before controls run, the receipt binds the tool, `check_i01_common.py`, case, tests,
+this document and the entire native source tree once. Package imports traverse `__init__`.
 Installed binaries/external publications are not sealed. Timings exclude imports.
 
 ## Software/research consulted

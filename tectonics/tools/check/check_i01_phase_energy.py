@@ -4,16 +4,15 @@ SPDX-License-Identifier: AGPL-3.0-only
 """
 from __future__ import annotations
 
-import argparse
 from dataclasses import dataclass
-import hashlib
 import importlib.util
-import json
 import math
 from pathlib import Path
 import platform
 import sys
-import time
+
+if not __package__ and str(Path(__file__).resolve().parents[3]) not in sys.path: sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from tectonics.tools.check.check_i01_common import digest_map, run_control_cli
 
 ROOT = Path(__file__).resolve().parents[2]
 _spec = importlib.util.spec_from_file_location(
@@ -360,34 +359,16 @@ def campaign(spec):
 def bindings():
     names = ('tools/check/check_i01_phase_energy.py', 'tests/integration/test_i01_phase_energy.py',
              'docs/I01_PHASE_ENERGY.md', 'cases/i01_phase_energy_v1.json',
-             'tools/check/check_i01_phase_partition.py')
-    return {'tectonics/'+p: hashlib.sha256((ROOT/p).read_bytes()).hexdigest() for p in names}
+             'tools/check/check_i01_phase_partition.py', 'tools/check/check_i01_common.py')
+    return digest_map(ROOT, names, prefix='tectonics/')
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--output', required=True, type=Path)
-    args = parser.parse_args()
-    with args.output.open('x', encoding='utf-8', newline='\n') as out:
-        report = dict(schema='atlas.i01-phase-energy-evidence.v1', status='FAIL',
-            runtime=dict(python=platform.python_version(), platform=platform.system()))
-        start = time.perf_counter()
-        try:
-            report['source_sha256'] = bindings()
-            spec = json.loads((ROOT/'cases/i01_phase_energy_v1.json').read_text(encoding='utf-8'))
-            if spec['policy'] != POLICY:
-                raise ValueError('case and executable policy differ')
-            report.update(campaign(spec))
-            report['source_unchanged'] = report['source_sha256'] == bindings()
-            if report['passed'] and report['source_unchanged']:
-                report['status'] = 'PASS_BOUNDED_PHASE_ENERGY_ONLY'
-        except Exception as exc:
-            report.update(error_type=type(exc).__name__, error=str(exc))
-        report['elapsed_seconds'] = time.perf_counter()-start
-        json.dump(report, out, indent=2, allow_nan=False)
-        out.write('\n')
-    print(json.dumps({k:report[k] for k in ('status', 'elapsed_seconds')}))
-    return 0 if report['status'] == 'PASS_BOUNDED_PHASE_ENERGY_ONLY' else 1
+    return run_control_cli(__doc__, 'atlas.i01-phase-energy-evidence.v1',
+        dict(python=platform.python_version(), platform=platform.system()),
+        bindings, ROOT / 'cases/i01_phase_energy_v1.json', campaign,
+        initial_status='FAIL', pass_status='PASS_BOUNDED_PHASE_ENERGY_ONLY',
+        policy=POLICY, policy_error='case and executable policy differ', include_error=True)
 
 
 if __name__ == '__main__':

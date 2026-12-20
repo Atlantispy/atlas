@@ -127,7 +127,7 @@ time-dependent relaxation. Constant elastic thickness is supplied, not inferred
 from the separate mechanical-strength calculation. Small-deflection thin-plate
 validity and reservoir connectivity still require admission for real applications.
 
-The CLI `python -B tectonics/tools/check_i01_water_flexure.py --output <new.json>`
+The CLI `python -B tectonics/tools/check/check_i01_water_flexure.py --output <new.json>`
 exclusively creates a receipt binding the new tool, case, method and tests. No
 old evidence is overwritten, no native execution identity changed, and no
 existing world or desktop result regenerated.

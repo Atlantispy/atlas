@@ -5,15 +5,15 @@ No native imports, source rewrites, installations or implicit campaigns.
 """
 from __future__ import annotations
 
-import argparse
 from dataclasses import dataclass
 from fractions import Fraction
-import hashlib
-import json
 import math
 from pathlib import Path
+import sys
 import platform
-import time
+
+if not __package__ and str(Path(__file__).resolve().parents[3]) not in sys.path: sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from tectonics.tools.check.check_i01_common import digest_map, run_control_cli
 
 ROOT = Path(__file__).resolve().parents[2]
 POLICY = {"max_stress_exponent": 8, "oracle_bracket_bits": 44,
@@ -153,8 +153,8 @@ def window_admission(current, maximum, *, duration_s, relative_tolerance,
 
 def source_binding():
     names = ["tools/check/check_i01_decoupling.py", "tests/integration/test_i01_decoupling.py",
-             "cases/i01_decoupling_v1.json", "docs/I01_DECOUPLING.md"]
-    return {name: hashlib.sha256((ROOT/name).read_bytes()).hexdigest() for name in names}
+             "cases/i01_decoupling_v1.json", "docs/I01_DECOUPLING.md", "tools/check/check_i01_common.py"]
+    return digest_map(ROOT, names)
 
 
 def controls(spec):
@@ -191,30 +191,10 @@ def controls(spec):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, required=True)
-    args = parser.parse_args()
-    with args.output.open("x", encoding="utf-8", newline="\n") as output:
-        start = time.perf_counter()
-        result = dict(schema="atlas.i01-decoupling-control.v1", status="INCOMPLETE",
-                      scientific_acceptance=False, runtime={"python": platform.python_version(),
-                      "system": platform.system(), "machine": platform.machine()})
-        try:
-            result["source_sha256"] = source_binding()
-            spec = json.loads((ROOT/"cases/i01_decoupling_v1.json").read_text(encoding="utf-8"))
-            if spec["policy"] != POLICY:
-                raise ValueError("case policy differs from executable")
-            result.update(controls(spec))
-            result["source_unchanged"] = result["source_sha256"] == source_binding()
-            result["status"] = "PASS_BOUNDED_CONTROLS_ONLY" if result["passed"] and result["source_unchanged"] else "FAIL"
-        except Exception as exc:
-            result.update(status="FAIL", error_type=type(exc).__name__,
-                          error=str(exc).replace(str(ROOT), "TECTONICS_ROOT"))
-        result["elapsed_seconds"] = time.perf_counter()-start
-        json.dump(result, output, indent=2, allow_nan=False)
-        output.write("\n")
-    print(json.dumps({k: result[k] for k in ("status", "elapsed_seconds")}))
-    return 0 if result["status"] == "PASS_BOUNDED_CONTROLS_ONLY" else 1
+    return run_control_cli(__doc__, "atlas.i01-decoupling-control.v1",
+        {"python": platform.python_version(), "system": platform.system(), "machine": platform.machine()},
+        source_binding, ROOT / "cases/i01_decoupling_v1.json", controls,
+        header={"scientific_acceptance": False}, policy=POLICY, include_error=True, redact_root=ROOT)
 
 
 if __name__ == "__main__":

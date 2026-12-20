@@ -40,7 +40,7 @@ parameter support are retained, not translated to Katz/W08 parameters.
 
 ## Efficient equilibrium at entropy and pressure
 
-`flash_s` in [the implementation](../tools/check_i01_phase_pressure.py) inverts
+`flash_s` in [the implementation](../tools/check/check_i01_phase_pressure.py) inverts
 S(T,P,masses) at the target P. There is no timestep sequence to store or replay.
 At smooth equilibrium, S_T = H_T/T >= M cp/Tmax. Bracketed Newton uses that
 derivative; non-progressing or out-of-bracket proposals use bisection. At most
@@ -93,7 +93,7 @@ new physical source for the next reversible segment.
 ## How we know it is right
 
 The [fixed case](../cases/i01_phase_pressure_v1.json) declares bounds and comparison
-tolerances before execution. [Focused tests](../tests/test_i01_phase_pressure.py)
+tolerances before execution. [Focused tests](../tests/integration/test_i01_phase_pressure.py)
 cover independent pure melting/freezing, full phase crossings, congruent mixtures,
 binary inversion/reversal, vanishing phases, signed references, scaling, component
 permutation, unchanged inputs and explicit refusal/cancellation cases.

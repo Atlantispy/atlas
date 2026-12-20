@@ -18,10 +18,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import functools
-import hashlib
 import json
 import math
 from pathlib import Path
+import sys
 import time
 
 import numpy as np
@@ -29,6 +29,8 @@ from scipy.integrate import solve_ivp
 from scipy.optimize import brentq
 from scipy.special import hyp2f1
 
+if not __package__ and str(Path(__file__).resolve().parents[3]) not in sys.path: sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from tectonics.tools.check.check_i01_common import finish, require, sha256_file
 import tectonics.tools.check.check_i01_finite_strain as fs
 
 tm, heat, motion, weakening = fs.tm, fs.heat, fs.motion, fs.weakening
@@ -55,7 +57,7 @@ EPS = float(np.finfo(float).eps)
 TINY = float(np.finfo(float).tiny)
 FAULT_CASE = "cases/i01_fault2d_v1.json"
 NEW_FILES = ("tools/check/check_i01_breakup_closure.py", "cases/i01_breakup_closure_v1.json",
-             "docs/I01_BREAKUP_CLOSURE.md", "tests/integration/test_i01_breakup_closure.py")
+             "docs/I01_BREAKUP_CLOSURE.md", "tests/integration/test_i01_breakup_closure.py", "tools/check/check_i01_common.py")
 RETAINED = ("tools/check/check_i01_finite_strain.py", "tools/check/check_i01_thermomechanical_motion.py",
             "tools/check/check_i01_column_heat.py", "tools/check/check_i01_motion_coupling.py", "tools/check/check_i01_weakening.py",
             "tools/check/check_i01_column.py", "src/atlas_tectonics/_fixtures/cases/i01_finite_strain_v1.json",
@@ -133,11 +135,6 @@ PARAMETERS = {
 
 # ----------------------------------------------------------------------------- small validated helpers
 
-def require(condition, message):
-    if not condition:
-        raise ValueError(message)
-
-
 def number(value, name):
     if isinstance(value, bool) or not isinstance(value, (int, float, np.integer, np.floating)):
         raise ValueError(name+" must be a real number")
@@ -182,11 +179,6 @@ def max_relative(values, reference):
 def check_deadline(deadline):
     if deadline is not None and time.perf_counter() > deadline:
         raise RuntimeError("cooperative time budget exhausted; nothing further committed")
-
-
-def finish(checks, **data):
-    checks = {name: bool(value) for name, value in checks.items()}
-    return dict(passed=all(checks.values()), checks=checks, **data)
 
 
 @functools.lru_cache(maxsize=len(POLICY["gauss_orders"]))           # one entry per declared order
@@ -1132,7 +1124,7 @@ def load_case(path=CASE):
 # ----------------------------------------------------------------------------- evidence
 
 def digest(name):
-    return hashlib.sha256((ROOT/name).read_bytes()).hexdigest()
+    return sha256_file(ROOT, name)
 
 
 def bindings():

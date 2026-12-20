@@ -118,11 +118,12 @@ From the repository root:
 
 ```text
 python -B -m unittest discover -s tectonics/tests -p test_i01_column.py -v
-python -B tectonics/tools/check_i01_column.py --output NEW_PATH.json
+python -B tectonics/tools/check/check_i01_column.py --output NEW_PATH.json
 ```
 
-Only a new receipt is written; the tool/case/test/this document are bound before
-and after execution. Installed binaries and external publications are not sealed.
+The command creates a receipt exclusively. It binds the tool, `check_i01_common.py`, the imported
+`_column.py` kernel, case, test and this document once before controls run.
+Installed binaries and external publications are not sealed.
 
 ## Papers and software checked
 

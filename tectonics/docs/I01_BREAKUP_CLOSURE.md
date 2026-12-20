@@ -5,8 +5,8 @@ feasibility controls; not I05/I06 implementation, a resolved breakup certificate
 rift solver, world generation or physical acceptance.** This refines D2 and D6 of the
 [I01 physical contract](I01_PHYSICAL_CONTRACT.md) and the continental-separation row of
 the [D6 transitions](I01_TRANSITIONS.md#3-continental-separation-atlasrift-decoupling-handoffv1).
-The [case](../cases/i01_breakup_closure_v1.json), [tool](../tools/check_i01_breakup_closure.py)
-and [focused tests](../tests/test_i01_breakup_closure.py) are new. The accepted
+The [case](../cases/i01_breakup_closure_v1.json), [tool](../tools/check/check_i01_breakup_closure.py)
+and [focused tests](../tests/integration/test_i01_breakup_closure.py) are new. The accepted
 [finite-strain strip](I01_FINITE_STRAIN.md) and its retained imports are used
 read-only; no retained source, case, receipt or tolerance changes. Measured results
 stay outside this source-bound document (section 12).

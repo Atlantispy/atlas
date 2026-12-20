@@ -121,7 +121,7 @@ lease avoids nested teams for these small solves and restores the caller's polic
 The whole control campaign has a cooperative 120 s budget. The output retains
 completed cases on a later failure and is created exclusively, without overwrite.
 
-Run `python -B tectonics/tools/check_i01_strength.py --output NEW.json` using the
+Run `python -B tectonics/tools/check/check_i01_strength.py --output NEW.json` using the
 existing scientific environment. The receipt includes source/case/method/test
 hashes, library versions, each solve's iterations and raw times after imports.
 Warm-versus-cold timings are one local comparison, not a general performance

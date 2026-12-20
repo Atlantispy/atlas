@@ -753,7 +753,7 @@ supplied, labelled swept volume (I08).
 ## 9. The lateral-heat certificate (MC-06 reproduction)
 
 `LateralNetwork` and `lateral_admission` reproduce the exact `Fraction` admission of
-`tools/check_i01_lateral_heat.py`:
+`tools/check/check_i01_lateral_heat.py`:
 - the same assumptions and policy;
 - `REFUSED_UNCERTIFIED_ENVELOPE` for sample-only or unknown envelopes;
 - the initial error bound carried across windows.

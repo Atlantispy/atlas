@@ -412,8 +412,8 @@ From the repository root; consult [CURRENT_STATE](../../docs/CURRENT_STATE.md) f
 
 ```text
 python -B -m unittest discover -s tectonics/tests -p test_i01_melt_segregation.py -v
-python -B tectonics/tools/check_i01_melt_segregation.py --timing
-python -B tectonics/tools/check_i01_melt_segregation.py --output NEW_PATH.json
+python -B tectonics/tools/check/check_i01_melt_segregation.py --timing
+python -B tectonics/tools/check/check_i01_melt_segregation.py --output NEW_PATH.json
 ```
 
 The campaign binds this document, the tool, the case and the tests. It writes only a new, never-overwritten

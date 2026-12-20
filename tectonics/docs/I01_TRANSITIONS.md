@@ -427,10 +427,10 @@ through-lithosphere rupture.
 
 ## 12. Controls and predeclared acceptance
 
-Run `python -B tectonics/tools/check_i01_transitions.py --output NEW.json` with the
+Run `python -B tectonics/tools/check/check_i01_transitions.py --output NEW.json` with the
 existing scientific environment. The tool claims its output file without
 overwriting, requires the case policy and parameters to equal the executable's,
-binds the tool, case, focused tests and this document before and after running, and records raw
+binds the tool, `check_i01_common.py`, case, focused tests and this document once before controls run, and records raw
 seconds per control after library imports. All six controls must pass for
 `PASS_BOUNDED_CONTROLS_ONLY`; `scientific_acceptance` stays false.
 

@@ -687,7 +687,7 @@ tests use the standard library only):
 
 ```text
 python -B -m unittest discover -s tectonics/tests -p test_i01_basal_closure.py -v
-python -B tectonics/tools/check_i01_basal_closure.py --output NEW_PATH.json
+python -B tectonics/tools/check/check_i01_basal_closure.py --output NEW_PATH.json
 ```
 
 The receipt is created exclusively. Before and after the controls it binds the four new files

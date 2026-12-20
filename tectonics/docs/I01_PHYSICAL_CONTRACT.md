@@ -379,9 +379,9 @@ subduction for a promised generated initiation experiment.
 
 ## 9. Predeclared acceptance and efficiency
 
-Run `python -B tectonics/tools/check_i01_closures.py --output NEW.json` with the
+Run `python -B tectonics/tools/check/check_i01_closures.py --output NEW.json` with the
 existing scientific environment. It claims its file without overwrite, records
-each control failure, binds source/spec bytes before and after, and reports raw
+each control failure, binds the tool, `check_i01_common.py`, case and this document once before controls run, and reports raw
 elapsed seconds for the controls after library imports. All four controls must
 pass for `PASS_BOUNDED_CONTROLS_ONLY`;
 scientific acceptance remains false. Focused tests cover malformed inputs and

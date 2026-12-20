@@ -203,7 +203,7 @@ Run from the repository root in the existing scientific environment:
 
 ```text
 python -B -m unittest discover -s tectonics/tests -p test_i01_separation_feasibility.py -v
-python -B tectonics/tools/check_i01_separation_feasibility.py --output NEW_PATH.json
+python -B tectonics/tools/check/check_i01_separation_feasibility.py --output NEW_PATH.json
 ```
 
 The writer reserves a new output exclusively before calculating, refuses an

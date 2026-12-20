@@ -3,8 +3,8 @@
 **27 September 2026; restoration of I02 ledger commits added 29 September 2026. One bounded I01 connection, which also admits states the I02 ledger restores
 (section 5) but is not itself I02; not rupture or topology, a whole-world run or an
 automatic solver switch.** The
-[case](../cases/i01_finite_admission_v1.json), [tool](../tools/check_i01_finite_admission.py)
-and [focused tests](../tests/test_i01_finite_admission.py) are new. The accepted
+[case](../cases/i01_finite_admission_v1.json), [tool](../tools/check/check_i01_finite_admission.py)
+and [focused tests](../tests/integration/test_i01_finite_admission.py) are new. The accepted
 [finite-strain strip](I01_FINITE_STRAIN.md), [column admission](I01_COLUMN_ADMISSION.md)
 and [exact decoupling gate](I01_DECOUPLING.md) are imported read-only; no retained
 source, case, receipt or tolerance changes. Measured results stay outside this

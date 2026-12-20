@@ -117,11 +117,11 @@ Run from the repository root:
 
 ```text
 python -B -m unittest discover -s tectonics/tests -p test_i01_phase_energy.py -v
-python -B tectonics/tools/check_i01_phase_energy.py --output NEW_PATH.json
+python -B tectonics/tools/check/check_i01_phase_energy.py --output NEW_PATH.json
 ```
 
-The exclusive-create campaign binds this document, the new tool/test/case and
-the unchanged partition helper before and after execution. It records analytical
+The campaign creates a receipt exclusively and binds this document, the tool, tests, case,
+partition helper and `check_i01_common.py` once before controls run. It records analytical
 account residuals and three interleaved 40-call timing batches. Tests of the
 thermodynamic identities are in the focused suite; the campaign records the
 binary extraction/cooling case and timing, not a mantle simulation. Runtime

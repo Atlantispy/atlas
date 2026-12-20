@@ -20,7 +20,7 @@ This does not waive the eventual resolved initiation/force-release experiment.
 The [case](../cases/i01_initiation_verification_v1.json) declares synthetic SI
 coefficients and numerical limits **before the candidate is evaluated**. None
 is claimed as a calibrated Earth or fictional-world default. The
-[tool](../tools/check_i01_initiation_verification.py) solves a spatial mechanical
+[tool](../tools/check/check_i01_initiation_verification.py) solves a spatial mechanical
 boundary-value problem, not a fitted resistance law or a drawn force curve.
 
 For velocity u parallel to an inclined layer, with cross-layer position s:
@@ -100,7 +100,7 @@ No unmeasured speedup is claimed. Existing output files cannot be overwritten.
 
 ```text
 python -B -m unittest discover -s tectonics/tests -p test_i01_initiation_verification.py
-python -B tectonics/tools/check_i01_initiation_verification.py --output NEW.json
+python -B tectonics/tools/check/check_i01_initiation_verification.py --output NEW.json
 ```
 
 ## Papers and software checked
