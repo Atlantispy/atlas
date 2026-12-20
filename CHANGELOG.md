@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev473 - 2026-12-20
+
+- Share W07 workflow preparation, store policy and output signatures in w07_workflow_fixtures.py. W07 workflow tests, W12 ports and publishing tests now import the fixture directly.
+- check_w07_workflow no longer imports any test module. Its sources() inventory replaces tests/integration/test_w07_workflow.py with tests/fixtures/w07_workflow_fixtures.py. Earlier reports retain their original digests.
+- IT-07 remains open with 9 package-qualified imports (8 callers, 4 targets) and 10 imports in the broader inventory (9 callers, 4 targets).
+- Package sources in tectonics/src and shared are unchanged. The version bump to 0.1.0.dev473 changes W12 execution identity under the 0.1.0.dev428 continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev472 - 2026-12-20
 
 - Encode each W12 graph recipe, cached product and restored inspection source once per validation using parse_sha, product_sha and the existing snapshot.sha. Keep separate validation and isolated-copy hashing for live producer returns. UNKNOWN still validates its emission and encodes again for hashing only on a miss.

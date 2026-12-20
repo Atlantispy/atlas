@@ -38,7 +38,7 @@ def sources():
              ROOT/'tests/fixtures/w01_geology_fixtures.py',
              ROOT/'tests/fixtures/w01_workflow_fixtures.py',
              ROOT/'tests/fixtures/w07_geology_fixtures.py',
-             ROOT/'tests/integration/test_w07_workflow.py', ROOT/'tools/check/check_w07_mechanics.py',
+             ROOT/'tests/fixtures/w07_workflow_fixtures.py', ROOT/'tools/check/check_w07_mechanics.py',
              ROOT/'docs/W07_REGIONAL_MECHANICS.md', ROOT/'cases/w07_mechanics.json',
              Path(__file__)]
     return {p.relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
@@ -51,7 +51,7 @@ class WorkflowRecorder(Recorder):
 
 
 def complete_identity(output):
-    from tests.integration.test_w07_workflow import output_signature
+    from tests.fixtures.w07_workflow_fixtures import output_signature
     result = output_signature(output)
     result['arrays'] = {
         role: {name: dict(shape=snapshot.array(name).shape,
@@ -71,7 +71,7 @@ def thermal_reference(nz, steps):
     """
     import numpy as np
     from atlas_shared.execution.budgets import WorkBudget
-    from tests.integration.test_w07_workflow import make_workflow_fixture
+    from tests.fixtures.w07_workflow_fixtures import make_workflow_fixture
     duration = .02/(3./2000.)
     owner = WorkBudget(128*1024**2)
     with owner.reserve(4*1024**2, category='acceptance-caller-allowance'):
@@ -104,7 +104,7 @@ def thermal_reference(nz, steps):
 
 def recovery_timing():
     from atlas_shared.execution.budgets import WorkBudget
-    from tests.integration.test_w07_workflow import make_workflow_fixture, open_store
+    from tests.fixtures.w07_workflow_fixtures import make_workflow_fixture, open_store
     from threadpoolctl import threadpool_info
     rows = []
     identity = None
