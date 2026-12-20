@@ -20,7 +20,7 @@ import numpy as np
 from scipy.sparse.linalg import splu
 from scipy.special import erf, expit
 
-from atlas_tectonics._validation import TectonicsError
+from atlas_tectonics._validation import TectonicsError, frozen_asarray as _freeze
 from atlas_tectonics.integration.resources import select_budget
 from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.integration.resources import check_event_or_callable
@@ -44,11 +44,6 @@ def diagnostic_points_km():
     """Paper one-based T_ij is at (6*(i-1),6*(j-1)) km, not (6*i,6*j)."""
     return np.array([[60.,60.]]+[[6.*i,6.*i] for i in range(36)]+
                     [[6.*i,6.*j] for i in range(9,21) for j in range(9,i+1)])
-
-
-def _freeze(a):
-    a = np.ascontiguousarray(a)
-    return np.frombuffer(a.tobytes(), dtype=a.dtype).reshape(a.shape)
 
 
 def corner_flow(xy_km):

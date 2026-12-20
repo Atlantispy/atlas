@@ -20,7 +20,6 @@ https://landlab.readthedocs.io/en/latest/generated/api/landlab.components.nonlin
 https://docs.scipy.org/doc/scipy/reference/generated/scipy.sparse.linalg.spsolve.html
 """
 from dataclasses import asdict, dataclass
-import hashlib
 import json
 import math
 import threading
@@ -39,20 +38,12 @@ from atlas_tectonics.integration.resources import check_event_or_callable
 from atlas_tectonics.integration.reuse import ExecutionContext
 from atlas_tectonics.mechanics.stokes_execution import _native_operation
 from atlas_tectonics.planet.timebase import interval_end, interval_partition
-from atlas_tectonics.surface.erosion import PreparedErosion
+from atlas_tectonics.surface.erosion import PreparedErosion, _hash
 from atlas_tectonics.surface.erosion import LIMIT
 
 
 CAP = 128 * 1024**2
 EPS = np.finfo(float).eps
-
-
-def _hash(record, *arrays):
-    h = hashlib.sha256(_json(record))
-    for a in arrays:
-        h.update(str(a.shape).encode('ascii'))
-        h.update(a.tobytes())
-    return h.hexdigest()
 
 
 @dataclass(frozen=True)

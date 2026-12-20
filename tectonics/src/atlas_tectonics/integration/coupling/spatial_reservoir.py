@@ -26,7 +26,7 @@ _MPQ = None if _EXACT_LIB is None else _EXACT_LIB.mpq
 from atlas_tectonics.integration.coupling.regional_inventory import _width
 from atlas_tectonics.integration.coupling.spatial_transport import _json_encoding_capacity
 from atlas_shared.execution.budgets import _workspace, _preserve_workspace, _ResizableLease
-from atlas_tectonics.integration.resources import canonical_json as _json
+from atlas_tectonics.integration.resources import canonical_json as _json, json_sha256
 from atlas_tectonics.integration.reuse import content_record
 from atlas_tectonics.integration.coupling.routing_views import _decoded_json_capacity, _decode_workspace
 
@@ -34,11 +34,7 @@ _MATERIAL_QUADRATURE = 'material_quadrature_m3'
 
 
 def _hash(value):
-    return LIVE_FINITE.graph_hash(value, _legacy_hash)
-
-
-def _legacy_hash(value):
-    return hashlib.sha256(_json(value)).hexdigest()
+    return LIVE_FINITE.graph_hash(value, json_sha256)
 
 
 def _name(value):

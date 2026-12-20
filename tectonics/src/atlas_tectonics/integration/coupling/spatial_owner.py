@@ -9,7 +9,6 @@ SPDX-License-Identifier: AGPL-3.0-only
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 from fractions import Fraction as Q
-import hashlib
 import json
 import weakref
 import sys
@@ -34,7 +33,7 @@ from atlas_tectonics.integration.coupling.spatial_transport import PreparedSpati
 from atlas_tectonics.integration.coupling.spatial_reservoir import FiniteStockProposal, PreparedFiniteStocks
 from atlas_tectonics.regional.collar3d import RegionalCollarSourceFlowStage
 from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
-from atlas_tectonics.integration.resources import _retain_result, canonical_json as _json
+from atlas_tectonics.integration.resources import _retain_result, canonical_json as _json, json_sha256 as _hash
 from atlas_tectonics.integration.reuse import content_record
 from atlas_tectonics.integration.geometry.dual_measures import B_NAME, policy_record, transport_audit
 
@@ -85,10 +84,6 @@ def _capacity_pair_bytes(shape):
     # Four simultaneous string/list/encoded-metadata generations, with the
     # existing conservative four-byte character and scalar-header policy.
     return 4*(256+4*((shape[0]+3)//4+(shape[1]+3)//4+8))
-
-
-def _hash(record):
-    return hashlib.sha256(_json(record)).hexdigest()
 
 
 def _retain(obj, size, budget):
@@ -495,7 +490,7 @@ class PreparedSpatialOwner:
             from atlas_tectonics.integration.coupling import spatial_transport as ST
 
             exchanges_digest = (None if finite_exchanges is None
-                                else hashlib.sha256(_json(finite_exchanges)).hexdigest())
+                                else _hash(finite_exchanges))
             transport_request = dict(
                 parent_state_id=state.state_id,
                 source_id=source.result_id,

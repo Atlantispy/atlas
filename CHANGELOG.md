@@ -3,6 +3,21 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev442 - 2026-12-20
+
+Complete the MD-24 helper consolidation with the preceding dev441 changes.
+Use json_sha256 for ordinary spatial records while preserving graph and restore
+identity handling. Hillslope now shares the erosion record and array hash.
+Subduction uses frozen_asarray for its non-scalar arrays, avoiding a separate
+contiguous copy for non-contiguous inputs. Update the three affected shared
+engineering links. Keep the 3D transport cancellation helper local because it
+calls a callable token first even when the token also provides is_set.
+
+The version changes W12 execution identity under the dev428 continuation
+rules. Separate recursive package source inventories apply to the W07 mechanics
+and workflow, W08 shortening, I01 delivery, evolving inputs, tectonic history,
+W11 scale and underthrust checks.
+
 ## 0.1.0.dev441 - 2026-12-20
 
 Share the regional vertex reconstruction between rheology and dry strength
