@@ -21,7 +21,7 @@ from scipy import sparse
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT/'tools'), str(ROOT/'src'), str(Path(__file__).resolve().parent)]
-import tests.regional.test_regional_execution3d as reference
+import tests.fixtures.regional_execution3d_fixtures as reference
 from atlas_tectonics.regional import multigrid3d as multigrid3d
 from atlas_tectonics.regional import solver_selection3d as selection
 from atlas_tectonics._validation import TectonicsError

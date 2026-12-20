@@ -22,7 +22,7 @@ from atlas_tectonics.materials.constitutive import strain_rate_invariant
 from atlas_tectonics.regional.elements3d import _shape
 
 from tests.fixtures.seeded_world_fixtures import world
-from .test_regional_execution3d import (
+from tests.fixtures.regional_execution3d_fixtures import (
     _RegionalExecutionAssertions, _process_memory, pattern, prepare, quadrature, request, solve, zeros,
 )
 

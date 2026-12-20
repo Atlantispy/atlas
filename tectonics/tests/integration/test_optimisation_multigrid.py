@@ -19,7 +19,7 @@ from atlas_tectonics.regional import solver_selection3d as selection
 from atlas_tectonics.regional.elements3d import TaylorHoodBox
 from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 from atlas_tectonics.mechanics.stokes_execution import _native_lease
-from tests.regional.test_regional_execution3d import pattern, prepare
+from tests.fixtures.regional_execution3d_fixtures import pattern, prepare
 
 
 def reference_apply(operator, velocity, pressure=None, divergence=False):

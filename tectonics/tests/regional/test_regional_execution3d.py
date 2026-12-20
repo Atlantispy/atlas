@@ -19,58 +19,28 @@ from numpy.testing import assert_allclose, assert_array_equal
 from atlas_tectonics.regional import execution3d as regional_execution3d
 from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics.regional.execution import RegionalMechanicsScales
-from atlas_tectonics.regional.execution3d import PreparedRegionalStokes3D, SIDES
+from atlas_tectonics.regional.execution3d import SIDES
 from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
-
-
-def pattern():
-    return {side: ('velocity',)*3 for side in SIDES}
-
-
-def quadrature(cells=(2, 2, 2), lengths=(1., 1., 1.)):
-    """Sample the declared tensor Gauss rule without preparing a solver."""
-    index = np.indices(cells).reshape(3, -1).T
-    points, _ = np.polynomial.legendre.leggauss(3)
-    reference = points[np.indices((3, 3, 3)).reshape(3, -1).T]
-    spacing = np.asarray(lengths)/cells
-    return (index[:, None, :]+(reference[None, :, :]+1)/2)*spacing
-
-
-def prepare(*, cells=(2, 2, 2), lengths=(1., 1., 1.), eta=2., boundary=None, **kwargs):
-    defaults = dict(scales=RegionalMechanicsScales(1., 1.), reference_viscosity_pa_s=2.,
-                    frame_id='synthetic-Cartesian-right-handed', vertical_datum='box-bottom-z-zero',
-                    material_source='analytical-test-material', physical_mean_pressure_pa=0.)
-    defaults.update(kwargs)
-    return PreparedRegionalStokes3D(cells, lengths, eta, pattern() if boundary is None else boundary, **defaults)
-
-
-def request(**kwargs):
-    values = dict(parent_state_id='analytical-parent', epoch_id='same-time', time_s=0.,
-                  force_source='continuous-analytical-force', boundary_source='analytical-trace')
-    values.update(kwargs)
-    return values
-
-
-def zeros():
-    return {side: 0. for side in SIDES}
-
-
-def solve(plan, force=0., velocity=0., tractions=None, **kwargs):
-    return plan.solve(force, velocity, zeros() if tractions is None else tractions, **request(**kwargs))
+if __package__ == 'regional':
+    from fixtures.regional_execution3d_fixtures import (
+        _RegionalExecutionAssertions, _process_memory, pattern, prepare,
+        quadrature, request, solve, zeros,
+    )
+elif __package__ == 'tectonics.tests.regional':
+    from tectonics.tests.fixtures.regional_execution3d_fixtures import (
+        _RegionalExecutionAssertions, _process_memory, pattern, prepare,
+        quadrature, request, solve, zeros,
+    )
+else:
+    from tests.fixtures.regional_execution3d_fixtures import (
+        _RegionalExecutionAssertions, _process_memory, pattern, prepare,
+        quadrature, request, solve, zeros,
+    )
 
 
 def cross_shear(points):
     x, y, z = np.moveaxis(points, -1, 0)
     return np.stack((y*z, z*x, x*y), axis=-1)
-
-
-class _RegionalExecutionAssertions:
-    def assert_gates(self, result):
-        d = result.descriptor()
-        self.assertLessEqual(d['linear_relative_residual'], 2e-9)
-        self.assertLessEqual(d['work_relative_residual'], 5e-9)
-        self.assertLess(d['weak_divergence_max'], 2e-8)
-        self.assertFalse(d['scientific_acceptance'])
 
 
 class RegionalExecution3DTests(_RegionalExecutionAssertions, unittest.TestCase):
@@ -560,42 +530,9 @@ class DirectGmresRegionalExecution3DTests(_RegionalExecutionAssertions, unittest
                     assert_allclose(shift, datum, rtol=1e-9)
 
 
-def _process_memory():
-    """Current and peak process memory in bytes, from the operating system."""
-    if sys.platform == 'win32':
-        import ctypes
-        from ctypes import wintypes
-
-        class Counters(ctypes.Structure):
-            _fields_ = [('cb', wintypes.DWORD), ('PageFaultCount', wintypes.DWORD),
-                        ('PeakWorkingSetSize', ctypes.c_size_t), ('WorkingSetSize', ctypes.c_size_t),
-                        ('QuotaPeakPagedPoolUsage', ctypes.c_size_t), ('QuotaPagedPoolUsage', ctypes.c_size_t),
-                        ('QuotaPeakNonPagedPoolUsage', ctypes.c_size_t),
-                        ('QuotaNonPagedPoolUsage', ctypes.c_size_t),
-                        ('PagefileUsage', ctypes.c_size_t), ('PeakPagefileUsage', ctypes.c_size_t),
-                        ('PrivateUsage', ctypes.c_size_t)]
-        counters = Counters()
-        counters.cb = ctypes.sizeof(Counters)
-        kernel = ctypes.WinDLL('kernel32', use_last_error=True)
-        kernel.GetCurrentProcess.restype = wintypes.HANDLE
-        query = kernel.K32GetProcessMemoryInfo
-        query.argtypes = (wintypes.HANDLE, ctypes.POINTER(Counters), wintypes.DWORD)
-        query.restype = wintypes.BOOL
-        if not query(kernel.GetCurrentProcess(), ctypes.byref(counters), counters.cb):
-            raise OSError(ctypes.get_last_error(), 'GetProcessMemoryInfo failed')
-        return dict(private_bytes=int(counters.PrivateUsage),
-                    peak_private_bytes=int(counters.PeakPagefileUsage),
-                    working_set_bytes=int(counters.WorkingSetSize),
-                    peak_working_set_bytes=int(counters.PeakWorkingSetSize))
-    import resource
-    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    peak *= 1 if sys.platform == 'darwin' else 1024
-    return dict(peak_working_set_bytes=int(peak))
-
-
 _DIRECT_PEAK = '''
 import gc, json
-from tectonics.tests.regional.test_regional_execution3d import _process_memory as process_memory
+from tectonics.tests.fixtures.regional_execution3d_fixtures import _process_memory as process_memory
 from atlas_tectonics.regional.execution import RegionalMechanicsScales
 from atlas_tectonics.regional.execution3d import PreparedRegionalStokes3D, SIDES
 from atlas_shared.execution.budgets import WorkBudget

@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev475 - 2026-12-20
+
+- Share regional 3D Stokes verification builders (`pattern`, `quadrature`, `prepare`, `request`, `zeros`, `solve`), `_RegionalExecutionAssertions`, and `_process_memory` in `tectonics/tests/fixtures/regional_execution3d_fixtures.py` and index them in `docs/SHARED_ENGINEERING.md`. `test_optimisation_multigrid.py`, `test_regional_solver_selection3d.py`, `test_stokes3d_accuracy.py`, and `_DIRECT_PEAK` in `test_regional_execution3d.py` now import from the fixture directly, leaving all three caller modules with zero cross-test imports while retaining `cross_shear`, `RegionalExecution3DTests` subclassing in `test_regional_multigrid3d.py`, and `getTestCaseNames` checks in `test_verification_profiles.py`.
+- Append `tests/fixtures/regional_execution3d_fixtures.py` to `check_regional3d.bindings()` alongside the existing regional 3D test paths. Earlier reports retain their original digests.
+- `IT-07` remains partially open with `4` package-qualified imports (`3` callers, `3` targets) and `4` imports in the broader inventory (`3` callers, `3` targets), all `TestCase` subclass or class-inspection references (`check_native_transport.py`, `test_regional_multigrid3d.py`, `test_verification_profiles.py`).
+- Package sources in `tectonics/src` and `shared` are unchanged. The version bump to `0.1.0.dev475` changes W12 execution identity under the `0.1.0.dev428` continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev474 - 2026-12-20
 
 - Share tectonic-history case builders, raw temporary store policy, constants, and array reader in `tectonic_history_fixtures.py` (with `strict=True` on its `zip` call). `test_validation_gaps`, `test_w12_ports`, `test_w12_publishing`, and `check_tectonic_history` now import the fixture directly. `test_tectonic_history.py` retains `evaluate`, `InterruptingStore`, and `TectonicHistoryTests`.
