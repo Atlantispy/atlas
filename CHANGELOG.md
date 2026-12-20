@@ -3,6 +3,11 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev449 - 2026-12-20
+
+- Share spherical octant fixtures across W01, optimisation kernels and the New World builder. Remove the remaining imports of test modules from tectonics/tests/fixtures and index the shared builder in docs/SHARED_ENGINEERING.md. IT-07 remains open for other test modules.
+- Package sources in tectonics/src and shared are unchanged. The version bump changes W12 execution identity under the dev428 continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev448 - 2026-12-20
 
 - Share synthetic underthrust fixtures between subduction, history and codec tests and index them in docs/SHARED_ENGINEERING.md. Both imports of the underthrust test module are removed. IT-07 remains open for other modules.

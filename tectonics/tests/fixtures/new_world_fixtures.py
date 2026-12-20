@@ -28,10 +28,7 @@ def world(ring, *, rotation=None, subdivide=False, sphere=SPHERE, second=None):
                                  build_spherical_atlas)
     from tectonics.tools.run.new_world_structure import WorldStructure
     from . import precursor_fixtures as native
-    if __package__ == 'fixtures':
-        from planet.test_w01_spherical_atlas import octants
-    else:
-        from ..planet.test_w01_spherical_atlas import octants
+    from .spherical_atlas_fixtures import octants
     rotation = np.eye(3) if rotation is None else rotation
     vertices, patches = octants(sphere=sphere)
     vertices = {name: rotation@value for name, value in vertices.items()}

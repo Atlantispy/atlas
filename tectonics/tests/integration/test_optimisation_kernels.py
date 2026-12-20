@@ -20,7 +20,7 @@ from atlas_tectonics.plates import cooling as cooling
 from atlas_tectonics.materials.materials import _positive_total
 from atlas_tectonics.plates.integrals import _deficit
 from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
-from tests.planet.test_w01_spherical_atlas import SPHERE, octants
+from tests.fixtures.spherical_atlas_fixtures import SPHERE, octants
 
 
 class BitwiseKernelTests(unittest.TestCase):
