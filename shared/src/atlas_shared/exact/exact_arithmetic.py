@@ -226,17 +226,13 @@ def _mapped_file(name, refusal_type):
     if sys.platform != 'win32':
         return None
     import ctypes
-    from ctypes import wintypes
-    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
-    kernel.GetModuleHandleW.restype = wintypes.HMODULE
-    kernel.GetModuleHandleW.argtypes = (wintypes.LPCWSTR,)
-    kernel.GetModuleFileNameW.restype = wintypes.DWORD
-    kernel.GetModuleFileNameW.argtypes = (wintypes.HMODULE, wintypes.LPWSTR, wintypes.DWORD)
-    handle = kernel.GetModuleHandleW(name)
+    from atlas_shared.machine.windows_process import kernel
+    api = kernel()
+    handle = api.GetModuleHandleW(name)
     if not handle:
         return ''
     buffer = ctypes.create_unicode_buffer(32768)
-    length = kernel.GetModuleFileNameW(handle, buffer, len(buffer))
+    length = api.GetModuleFileNameW(handle, buffer, len(buffer))
     if not 0 < length < len(buffer):
         raise refusal_type('the loader did not name the file mapped as '+name)
     return buffer.value

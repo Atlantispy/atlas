@@ -114,7 +114,7 @@ def rows(raw, root, out, notes):
         rows += rows_of(code, p, known)
     want_line, want_func, rfunc, amb = defaultdict(set), defaultdict(set), {}, {}
     cache = {}
-    for i, (rid, site, refs) in enumerate(rows):
+    for i, (_rid, _site, refs) in enumerate(rows):
         fs = set()
         for f, x in refs:
             want_line[(f, x)].add(i)
@@ -122,7 +122,7 @@ def rows(raw, root, out, notes):
                 if f not in cache:
                     candidates = paths[f]
                     amb[f] = len(candidates)
-                    first = min(candidates, key=lambda p: ('working-snapshot-20261113' not in p, len(p), p))
+                    first = min(candidates, key=lambda p: (len(p), p))
                     try:
                         cache[f] = defs(first)
                     except (SyntaxError, OSError):

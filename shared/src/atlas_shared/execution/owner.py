@@ -54,6 +54,10 @@ class RevocableOwner:
 
     def __enter__(self):
         with _BudgetLocks(self.nodes):
+            if self._entered or self._exited:
+                raise RuntimeError('RevocableOwner may only be entered once')
+            if any(node._revoker is not None for node in self.nodes):
+                raise RuntimeError('budget ancestry already has a registered RevocableOwner')
             try:
                 for node in self.nodes:
                     node._revoker = self
@@ -76,6 +80,8 @@ class RevocableOwner:
                 self.condition.wait()
             if self.state == 'REVOKED':
                 return
+            if self.state == 'FAILED' or (self.state == 'INTERRUPTED' and not _retry_interrupted):
+                raise self.failure.with_traceback(self._failure_tb)
             self.state, self.owner_thread = 'REVOKING', threading.get_ident()
             self.calls += 1
         try:
@@ -83,6 +89,7 @@ class RevocableOwner:
         except BaseException as error:
             with self.condition:
                 self.failure = error
+                self._failure_tb = error.__traceback__
                 self.state = 'INTERRUPTED' if isinstance(error, (KeyboardInterrupt, SystemExit)) else 'FAILED'
                 self.owner_thread = None
                 self.condition.notify_all()
@@ -90,7 +97,7 @@ class RevocableOwner:
         else:
             with self.condition:
                 self.state, self.owner_thread = 'REVOKED', None
-                self.failure = None
+                self.failure = self._failure_tb = None
                 self.condition.notify_all()
 
     def __exit__(self, *args):
@@ -100,6 +107,7 @@ class RevocableOwner:
         with _BudgetLocks(self.nodes):
             self._unregistering = True
             for node in self.nodes:
-                node._revoker = None
+                if node._revoker is self:
+                    node._revoker = None
             self._exited = True
         return False

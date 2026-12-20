@@ -20,6 +20,8 @@ def kernel():
     dll = ctypes.WinDLL('kernel32', use_last_error=True)
     filetime = ctypes.POINTER(W.FILETIME)
     definitions = {
+        'GetModuleHandleW': ([W.LPCWSTR], W.HMODULE),
+        'GetModuleFileNameW': ([W.HMODULE, W.LPWSTR, W.DWORD], W.DWORD),
         'CreateJobObjectW': ([ctypes.c_void_p, W.LPCWSTR], W.HANDLE),
         'OpenJobObjectW': ([W.DWORD, W.BOOL, W.LPCWSTR], W.HANDLE),
         'SetInformationJobObject': ([W.HANDLE, ctypes.c_int, ctypes.c_void_p, W.DWORD], W.BOOL),

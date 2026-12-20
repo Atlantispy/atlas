@@ -3,6 +3,20 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev490 - 2026-12-20
+
+### Shared 0.1.48
+
+- Prevent repeated entry and competing registrations of a revocable owner. Preserve shutdown failures and retry interrupted cleanup only on explicit exit.
+- Reuse the Windows kernel bindings for module lookup and the counted-block allocator selection rule for metering.
+- Ignore delayed burst cleanup from an earlier meter period so a borrowed mapping cannot release a new burst after a reset.
+- Select profile source paths by length and then by name without preferring an obsolete snapshot.
+
+### Tectonics
+
+- Pin `atlas-shared[storage]==0.1.48`. Remove redundant record helper calls while preserving descriptor access, document the capture buffer requirement and pair history columns and blocks strictly.
+- The version bump to `0.1.0.dev490` changes W12 execution identity under the `0.1.0.dev428` continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev489 - 2026-12-20
 
 - Keep the prepared MAGEMin worker available after a synchronised point refusal or a request encoding failure. Close it on detected transport, protocol or unpacking errors and on in-flight cancellation or timeout. Keep the previous metadata until the new point is assembled.

@@ -28,7 +28,7 @@ Execution only: nothing here enters a scientific result.
 
 [`windows_process.py`](../src/atlas_shared/machine/windows_process.py): Windows processes, jobs and durable file calls
 
-- `kernel()`: kernel32 with typed process, job and durable-file (`FlushFileBuffers`, `MoveFileExW`) functions, bound once per process; `checked(result)` raises the last Win32 error for a zero result.
+- `kernel()`: kernel32 with typed process, job, module lookup (`GetModuleHandleW`, `GetModuleFileNameW`) and durable-file (`FlushFileBuffers`, `MoveFileExW`) functions, bound once per process; `checked(result)` raises the last Win32 error for a zero result.
 - `process_snapshot(pid, refuse)`: creation FILETIME and running state from one handle, or `None` when no process has that pid.
 - `QUERY_LIMITED_INFORMATION`, `SYNCHRONIZE`: the process access rights the snapshot opens with.
 - `process_identity(pid, refuse)`, `process_alive(identity, refuse)`: `{pid, created_ticks}` and whether that very process still runs.

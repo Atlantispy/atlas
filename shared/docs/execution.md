@@ -43,7 +43,7 @@ must be released before either transfer. Closing provides no durability guarante
 
 [`owner.py`](../src/atlas_shared/execution/owner.py)
 
-- `RevocableOwner`: revocable ownership of funded optional work; `nodes_for(budgets)`: a budget set's unique ancestry in the ledger's lock order.
+- `RevocableOwner`: enter once to register funded optional work on unclaimed budget ancestry. Failed stops remain registered and re-raise the original error. Only explicit exit retries interrupted cleanup. `nodes_for(budgets)`: a budget set's unique ancestry in the ledger's lock order.
 
 [`process_meter.py`](../src/atlas_shared/execution/process_meter.py): measured memory admission
 

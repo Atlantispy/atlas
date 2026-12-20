@@ -73,10 +73,11 @@ every budget that is not metered. No physical value, precision, order or certifi
 changed here.
 """
 from contextlib import contextmanager
-import os
 import sys
 from time import perf_counter
 from typing import NamedTuple
+
+from atlas_shared.exact.counted_blocks import _default_allocator
 
 
 class Policy(NamedTuple):
@@ -99,14 +100,6 @@ RETAINED = '-retained'           # ... which is named so
 STEP_FLOOR = 64 << 20            # a re-read's reservation at least this large is followed as one step
 SIDE_BYTES = 1 << 62             # the side ledger never refuses
 KEPT_REPORTS = 16                # of the scopes that returned, for the record
-
-
-def _default_allocator():
-    """No allocator debug hooks or replacement were requested for this process."""
-    if sys.flags.dev_mode or hasattr(sys, 'gettotalrefcount'):
-        return False
-    return (bool(sys.flags.ignore_environment)
-            or os.environ.get('PYTHONMALLOC', '') in ('', 'default', 'pymalloc'))
 
 
 def _resources(budget):
@@ -162,10 +155,11 @@ def burst(budget, count):
         yield
         return
     entry = meter.begin_burst(count)
+    epoch = meter._burst_epoch
     try:
         yield
     finally:
-        meter.end_burst(entry)
+        meter.end_burst(entry, _epoch=epoch)
 
 
 class Meter:
@@ -196,6 +190,7 @@ class Meter:
         self.reading_now = False
         self.next = 0.
         self.last = None             # the parent's last reading
+        self._burst_epoch = 0
         self.bursts = []             # [count, reading when declared, other reservations when declared]
         self.children = {}           # pid -> dict(process, last, peak)
         self.expected = 0            # workers charged at CHILD_START, not yet read
@@ -466,9 +461,11 @@ class Meter:
             raise
         return entry
 
-    def end_burst(self, entry):
+    def end_burst(self, entry, *, _epoch=None):
         # The ledger holds the step's count until the next reading has judged the step
         # against it; that same reading then gives back what the step did not keep.
+        if _epoch is not None and _epoch != self._burst_epoch:
+            return
         self.bursts.remove(entry)
         if not self.failed:
             self.read()
@@ -637,6 +634,7 @@ def open(budget, policy, *, categories=None, name='forward-call'):
             current.categories |= frozenset(categories)
         current.failed = False
         current.bursts.clear()
+        current._burst_epoch += 1
         # What the failed scope did to the process is not this one's to be judged for: the next
         # reading starts afresh, as a new meter's first reading does.
         current.last = current.last_time = None
@@ -761,6 +759,7 @@ def settle(budget, policy=None):
             or (policy is not None and meter.policy != policy)):
         return False
     meter.bursts.clear()
+    meter._burst_epoch += 1
     for pid in tuple(meter.children):
         if not meter.children[pid]['process'].is_running():
             del meter.children[pid]

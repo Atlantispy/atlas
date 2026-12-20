@@ -128,7 +128,7 @@ def _under_arrays(out, d):
     f = arrays['fields']
     if np.any(f[:2] < 0): _fail('negative volume/mass')
     current_ids, vertices = [], 0
-    for i, (p, row) in enumerate(zip(out.polygons, d['parcels'])):
+    for i, (p, row) in enumerate(zip(out.polygons, d['parcels'], strict=True)):
         _keys(row, {'parcel_id','block_id','role','cohort','geometry_id','density_kg_m3',
                     'specific_enthalpy_j_kg','enthalpy_source_id'}, 'underthrust parcel')
         if (type(p) is not PlanarGeometry or p.frame_id != d['frame_id'] or p.is_empty or
@@ -242,7 +242,7 @@ def _regional_validate(out, d):
             type(r['body_forces']) is not list or len(r['body_forces']) != len(blocks)-2):
         _fail('regional input catalogue mismatch')
     kinds = ['material']+['body-force']*(len(blocks)-2)+['boundary']
-    supplied = list(zip(blocks,kinds))
+    supplied = list(zip(blocks, kinds, strict=True))
     if d['surface_pressure'] is not None: supplied.append((d['surface_pressure'],'surface-pressure'))
     if (d['surface_pressure'] is None) != (r['surface_pressure'] is None):
         _fail('regional pressure binding mismatch')

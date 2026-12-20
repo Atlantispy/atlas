@@ -336,9 +336,6 @@ def _owned(scope, count, factory, purpose='record-output', dependencies=()):
         return reservation.commit(factory(), dependencies=dependencies)
 
 
-def _bound(value, name, maximum=(1 << 64)-1):
-    pass
-
 
 class _Memory:
     def __init__(self, arrays):
@@ -1142,9 +1139,8 @@ def _metadata(raw):
     except (ValueError, UnicodeError) as exc:
         raise ContractError('invalid record metadata') from exc
     identity = LogicalIdentity.from_wire(value['identity'])
-    descriptors = value['arrays']
-    for name, row in descriptors.items():
-        _bound(row['shape'][0], 'column length')
+    for descriptor in value['arrays'].values():
+        _ = descriptor['shape'][0]
     return value, identity
 
 
@@ -1636,7 +1632,6 @@ class CompactRecord:
                                     int_offsets, magnitudes, column('float.value'), identities, get)
 
     def _stream(self, node, max_chunk_bytes, parent_owner=None):
-        _bound(max_chunk_bytes, 'chunk bound', T.CHUNK)
         self._live()
         anchor = (self._owner if parent_owner is None else parent_owner).retain()
         def chunks():
@@ -1930,7 +1925,6 @@ class RecordRef:
     def keys(self, *, max_owned_bytes=4 << 20):
         """Explicit paid object-key inventory, never a Mapping protocol."""
         self._live()
-        _bound(max_owned_bytes, 'key inventory bound')
         with self._view._read_batch():
             view = self._view
             start, stop = view._range('shape', view._v('node.shape', self.index))
@@ -2028,14 +2022,11 @@ class RecordRef:
             return self._scalar_batch(max_owned_bytes=max_owned_bytes)
 
     def _scalar_batch(self, *, max_owned_bytes):
-        _bound(max_owned_bytes, 'scalar allocation bound')
         charge = self._view._v('node.charge', self.index)
         T.require(charge+OWNER_BYTES <= max_owned_bytes, 'scalar allocation bound exceeded before decode')
         return _owned(self.scope, charge, lambda: json.loads(b''.join(self._view._parts(self.index))), 'record-scalar')
 
     def iter_rows(self, *, max_rows, max_owned_bytes, fields=None):
-        _bound(max_rows, 'row count', T.MAX_ITEMS)
-        _bound(max_owned_bytes, 'row byte bound')
         selection = None
         if fields is not None:
             field_charge = 4096+128*len(fields)+sum(16*len(f) for f in fields)
@@ -2333,7 +2324,6 @@ class _ObjectRecordRef(LogicalExchange):
 
     def keys(self, *, max_owned_bytes=4 << 20):
         self._live()
-        _bound(max_owned_bytes, 'key inventory bound')
         names = self._owner.value[2]
         charge = 4096+128*len(names)+32*sum(map(len, names))
         T.require(charge+OWNER_BYTES <= max_owned_bytes, 'object keys exceed owned byte bound')
@@ -2628,8 +2618,6 @@ def _decode_ref(ref):
 
 
 def _export_ref(ref, *, max_logical_bytes, max_owned_bytes):
-    _bound(max_logical_bytes, 'logical export bound')
-    _bound(max_owned_bytes, 'owned export bound')
     ref._live()
     length = ref._logical_length()
     T.require(length <= max_logical_bytes, 'logical export bound exceeded')

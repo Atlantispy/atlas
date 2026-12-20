@@ -121,8 +121,8 @@ def require_capture_route(store):
 def _capture_parts(blocks, check):
     """bytes parts of at most 64 KiB, as write_capture requires.
 
-    A block must be a one-dimensional buffer of single-byte items: a view's length counts items, so a
-    wider item type would give parts over 64 KiB in machine byte order; it is refused before any part.
+    Producers must supply one-dimensional buffers of single-byte items. Slicing counts items,
+    so wider buffers could exceed the 64 KiB byte limit.
     A larger block is sliced through a view, so one 64 KiB slice is copied at a time. The view and
     the block are released before the next block is produced, so one item and one slice copy are
     held here at most.
