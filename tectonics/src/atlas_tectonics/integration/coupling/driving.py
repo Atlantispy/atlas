@@ -269,18 +269,15 @@ def _edges(rings):
 def edge_sum(rings):
     """sum over every ring's arcs of c s^T + s c^T, with c = ((b - a) x a)/(1 + a.b) and s = a + b.
 
-    Every arc must be shorter than pi. Orientation is checked per ring with the signed first moment
-    (1/2) sum theta_e p_e . c_anchor, p_e = (a x b)/|a x b|: positive for the outer ring, negative for each hole.
+    Every arc must be shorter than pi. Rings already carry the network's canonical orientation
+    (outer ring counter-clockwise, holes clockwise).
     """
-    rings = [np.asarray(ring, dtype=float) for ring in rings]
-    S._mean_direction(rings[0])
     products = []
-    for index, (a, b) in enumerate(_edges(rings)):
+    for a, b in _edges(rings):
         d = b-a
         x = np.cross(d, a)
         q = 1+np.einsum('ij,ij->i', a, b)
         s = a+b
-        sphere.angle_array_from_chords(d, s)
         c = x/q[:, None]
         products.append(c[:, :, None]*s[:, None, :])       # A-36: gathered; one fsum per entry below
     total = _fsum0(np.concatenate(products))
@@ -1165,10 +1162,5 @@ def motion_port(result, header):
     datum (None exactly when the balance used none), with the endpoint at the start of the interval at the network
     time (Part A explicit evaluation). The value carries the D-P3 evaluation label.
     """
-    (('parent_state_id', result.parent_state_id), ('interval', result.interval),
-              ('network_id', result.network_id), ('frame_id', result.frame_id),
-              ('support_id', P.plate_support_id(result.network_id, result.plate_ids)),
-              ('parameter_id', result.forcing_id),
-              ('datum_id', None if result.datum is None else hashlib.sha256(_json(dict(result.datum))).hexdigest()))
     return P._plate_motion(header, result.plate_ids, result.omega_rad_s, frame_id=result.frame_id,
                            balance_id=result.balance_id, evaluation=result.evaluation)

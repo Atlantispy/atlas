@@ -735,7 +735,6 @@ def spatial_pressure_correction(sphere, moving, support, base_port, funding, col
         densities, temperatures, regions = [], [], []
         masses = fields['component_mass_kg'].reshape(len(funded['component_keys']), -1)
         for i, (cell, energy) in enumerate(zip(cells, fields['enthalpy_j'].flat)):
-            low, high = cell.radial_bounds_squared_m2
             rho, temperature = _density(material, Q(float(energy)), tuple(Q(float(v)) for v in masses[:, i]), budget)
             densities.append(rho); temperatures.append(temperature)
             regions.append(dict(cell=cell, cone=(), radial=(rc, radius), density=rho, patch_id=None))

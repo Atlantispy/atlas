@@ -1425,8 +1425,6 @@ def owned_pressure_correction(sphere, moving, support, base_port, funding, colla
         density = material.density_kg_m3+response['density_anomaly_kg_m3']
         # Actual cell-centred constitutive evaluation; never a whole-patch mean.
         density = tuple(Q(float(v)) for v in density.flat)
-        for c in cells:
-            low, high = c.radial_bounds_squared_m2
         inner = [c for i, c in enumerate(cells) if all(s.start <= int(j) < s.stop
                  for s, j in zip(collar._inner, np.unravel_index(i, collar.cells)))]
         owned = V.CartesianCell(tuple(min(c.lower_m[j] for c in inner) for j in range(3)),

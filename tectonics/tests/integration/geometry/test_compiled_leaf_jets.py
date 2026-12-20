@@ -371,7 +371,7 @@ from atlas_tectonics.integration.geometry import moving_interface_moments as IM
 from atlas_tectonics.integration.parallel import dispatch
 with tempfile.TemporaryDirectory() as d:
     try:
-        dispatch._complete(Path(d), b"{}", [%s], {}, None, {"body": 0.0, "peak": 0})
+        dispatch._complete(Path(d), b"{}", [%s], {}, {}, {"body": 0.0, "peak": 0})
     except Exception:
         pass
 print(json.dumps({

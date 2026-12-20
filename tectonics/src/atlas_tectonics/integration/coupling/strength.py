@@ -83,10 +83,6 @@ class StrengthRefused(TectonicsError):
     __init__ = _coded_refusal
 
 
-def _name(value, label):
-    return value
-
-
 def _real(value, label, *, positive=False, nonnegative=False):
     value = float(value)
     return value
@@ -114,9 +110,6 @@ class BeltMaterial:
         if self.yield_convention != YIELD_CONVENTION:
             raise StrengthRefused('only the yield convention %r is admitted' % YIELD_CONVENTION, UNSUPPORTED,
                                   'yield_convention')
-        _real(self.cohesion_pa, 'cohesion', nonnegative=True)
-        _real(self.plastic_viscosity_pa_s, 'plastic viscosity', positive=True)
-        _real(self.grain_m, 'grain size', positive=True)
         try:
             law = _weak.WeakeningLaw(self.weakening_interval[0], self.weakening_interval[1], self.cohesion_factor,
                                      self.friction_factor)
@@ -525,11 +518,6 @@ def nonlocal_line(kappa, lengths, ell):
     if not np.any(deviation):
         return np.full(kappa.shape, reference)
     value = _tridiagonal(diagonal, off, lengths*deviation)+reference
-    # Independent residual from flux differences (not the solver's factors), as damage_regularisation checks.
-    flux = -off*np.diff(value)
-    residual = lengths*(value-kappa)
-    residual[:-1] -= flux
-    residual[1:] += flux
     return value
 
 

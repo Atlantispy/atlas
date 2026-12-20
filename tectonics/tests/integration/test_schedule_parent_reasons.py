@@ -1157,7 +1157,7 @@ class WallTimeBoxTests(unittest.TestCase):
                 raise ValueError('refused')
             return SimpleNamespace(_json=zero if len(calls) == 1 else plain)
 
-        def complete(binding_bytes, *, context, requests, run):
+        def complete(_record, *, requests, run, _echo_binding):
             ledger = SimpleNamespace(reserved_bytes=0, statistics=lambda: dict(peak_reserved_bytes=0))
             answers.extend(run(lambda: ledger))
             return b'{}'
@@ -1165,11 +1165,11 @@ class WallTimeBoxTests(unittest.TestCase):
         observed = dict(body=0.0, peak=0)
         with tempfile.TemporaryDirectory() as folder, \
                 patch.object(D, '_call', call), patch.object(D, '_support', lambda *a: object()), \
-                patch.object(D, 'batch_worker_complete', complete), \
+                patch.object(D, '_bound_batch_complete', complete), \
                 patch.object(D.W, 'load_pose_memo', lambda path: None), \
                 patch.object(D.W, 'save_pose_memo', lambda path, held: None), \
                 patch.object(D.time, 'perf_counter', lambda: clock[0]):
-            D._complete(Path(folder), b'{}', requests, {'s': None}, None, observed, batch_seconds=batch_seconds)
+            D._complete(Path(folder), b'{}', requests, {'s': None}, {}, observed, batch_seconds=batch_seconds)
         return answers, calls, observed
 
     def test_worker_stops_a_wall_batch_at_its_time_box(self):

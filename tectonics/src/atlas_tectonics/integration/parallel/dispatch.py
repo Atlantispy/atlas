@@ -46,7 +46,7 @@ from atlas_tectonics.integration.geometry import wall_measures as W
 from atlas_shared.execution import budgets as R
 from atlas_tectonics.integration.parallel.worker_bootstrap import launch as _worker_launch
 from atlas_tectonics.integration.parallel.binding import (BATCH_LIMIT, WALL_KIND, BatchBinding, JobBinding,
-    OwnedBatchDispatch, OwnedDispatch, batch_worker_complete, canonical, capture_runtime,
+    OwnedBatchDispatch, OwnedDispatch, canonical, capture_runtime,
     VOLUME_SCHEMA)
 from atlas_tectonics.integration.parallel.binding import (_BATCH_SCHEMA as BATCH_SCHEMA,
     _batch_worker_complete as _bound_batch_complete, _worker_complete)
@@ -317,9 +317,8 @@ def _compiled_leaf_jets_route():
 def worker_main(directory):
     """One trusted one-shot subprocess, no subprocesses or arbitrary callables.
 
-    worker_complete compares its live identity with the parent's binding before and after the body.
+    _worker_complete runs the body under the bound child budget and returns the completion receipt.
     """
-    from atlas_tectonics.integration.reuse import ExecutionContext
     directory = Path(directory)
     import psutil
     process = psutil.Process()
@@ -330,12 +329,7 @@ def worker_main(directory):
     binding_bytes = _mapped_read(directory/'binding.json', MAX_RECEIPT)
     record = json.loads(binding_bytes)
     if type(record) is dict and record.get('schema') == BATCH_SCHEMA:
-        # This entry is the private owned file/launch relationship. Raw byte APIs
-        # do not obtain it by presenting a schema or a seconds field.
-        if _owned_measure_batch(record):
-            return _owned_batch_worker(directory, process, binding_bytes, record)
-        return _batch_worker(directory, process, binding_bytes, _record=record)
-    binding = JobBinding._read(binding_bytes, record)
+        return _batch_body(directory, process, binding_bytes, record)
     request = record['request']
     inputs = {}
     for name, identity in (('support', request['support_id']), ('other', request.get('other_support_id'))):
@@ -352,18 +346,15 @@ def worker_main(directory):
     held = W.load_pose_memo(directory.parent/W.pose_memo_file)
     if request.get('kind') != WALL_KIND and request.get('schema') != VOLUME_SCHEMA:
         _compiled_leaf_jets_route()
-    with ExecutionContext('reference') as context:
-        def run(actual_budget):
-            begun = time.perf_counter()
-            with G._defer_worker_measure_id():
-                result = _call(supports[0], other, request, actual_budget)
-            body.append(time.perf_counter()-begun)
-            return result._json
-        receipt = _worker_complete(binding, context=context,
-            request=request,
-            child_budget=child_budget, run=run, record=record)
-        with (directory/'result.json').open('xb') as stream:
-            stream.write(receipt)
+    def run(actual_budget):
+        begun = time.perf_counter()
+        with G._defer_worker_measure_id():
+            result = _call(supports[0], other, request, actual_budget)
+        body.append(time.perf_counter()-begun)
+        return result._json
+    receipt = _worker_complete(record, child_budget=child_budget, run=run)
+    with (directory/'result.json').open('xb') as stream:
+        stream.write(receipt)
     W.save_pose_memo(directory/W.pose_memo_added_file, held)
     try:
         _resource_report(directory, process, body[0] if body else None, leaf_route=_j3_route_result)
@@ -373,54 +364,17 @@ def worker_main(directory):
         pass
 
 
-def _batch_worker(directory, process, binding_bytes, *, _record=None):
-    """worker_main for a batch binding: every member through the unchanged issuer call.
-
-    Members that share their supports run on one ledger of exactly the bound
-    limits, as empty before each member as a fresh one; otherwise the next
-    member gets a new ledger. A fixed wall the exact prefix decides is
-    answered 'decided': the parent's own prefix issues it and never claims.
-    A member the child ledger or the issuer refuses is answered 'declined'
-    and the parent's serial body runs for it; any other failure ends the
-    worker without a completion.
-    """
-    binding, record = BatchBinding._read(binding_bytes, _record)
-    return _batch_body(directory, process, binding, record)
-
-
-def _owned_measure_batch(record):
-    """Only the session's mapped worker files use this route. Pressure keeps its own admission."""
-    if 'batch_seconds' in record:
-        return True
-    first = record['requests'][0]
-    return first.get('schema') == VOLUME_SCHEMA or first.get('kind') == WALL_KIND
-
-
-def _owned_requests(record):
-    # The mapped-file allocation boundary still bounds count before indexing/input opens.
-    # Field/kind/token facts come from the concrete producer, not another sweep here.
+def _batch_body(directory, process, binding_bytes, record):
     requests = record['requests']
-    return requests
-
-
-def _owned_batch_worker(directory, process, binding_bytes, record):
-    _owned_requests(record)
-    return _batch_body(directory, process, BatchBinding._owned_bytes(binding_bytes), record)
-
-
-def _batch_body(directory, process, binding, record):
-    from atlas_tectonics.integration.reuse import ExecutionContext
-    requests, binding_bytes = record['requests'], binding.encoded
     if requests[0].get('schema') == 'atlas.private.pressure-wall.r1':
         # Pressure P1: pressure walls load and answer their own digest-checked inputs.
         from atlas_tectonics.integration.coupling.pressure_walls import batch_worker
-        return batch_worker(directory, process, binding_bytes, requests)
+        return batch_worker(directory, process, binding_bytes, requests, record=record)
     cpu_start = time.process_time()
     inputs = _read_inputs(directory, requests)
     observed, counted = dict(body=0.0, peak=0), _exact_counts()
-    with ExecutionContext('reference') as context:
-        _complete(directory, binding_bytes, requests, inputs, context, observed,
-                  batch_seconds=record.get('batch_seconds'), _binding=binding, _record=record)
+    _complete(directory, binding_bytes, requests, inputs, record, observed,
+              batch_seconds=record.get('batch_seconds'))
     try:
         _resource_report(directory, process, observed['body'], observed['peak'], leaf_route=_j3_route_result,
                          exact_counts=_exact_counts_since(counted), worker_cpu_seconds=time.process_time()-cpu_start)
@@ -439,16 +393,12 @@ def _read_inputs(directory, requests):
     return inputs
 
 
-def _complete(directory, binding_bytes, requests, inputs, context, observed, *, batch_seconds=None,
-              _binding=None, _record=None):
-    """Every member through the unchanged issuer call between the two binding checks; result.json written."""
+def _complete(directory, binding_bytes, requests, inputs, record, observed, *, batch_seconds=None):
+    """Every member through the unchanged issuer call into one receipt; result.json written."""
     held = W.load_pose_memo(directory/W.pose_memo_file)
     wall = requests[0].get('kind') == WALL_KIND
 
     def run(new_ledger):
-        return answer(new_ledger)
-
-    def answer(new_ledger):
         # Keep the existing conservative wire allowance on both receipt routes.
         answers, held, room = [], None, MAX_RECEIPT-2*len(binding_bytes)-65536
         if requests[0].get('schema') == VOLUME_SCHEMA:
@@ -507,12 +457,7 @@ def _complete(directory, binding_bytes, requests, inputs, context, observed, *, 
             observed['peak'] = max(observed['peak'], held[1].statistics()['peak_reserved_bytes'])
         return answers
 
-    if _binding is None:
-        receipt = batch_worker_complete(binding_bytes, context=context,
-            requests=requests, run=run)
-    else:
-        receipt = _bound_batch_complete(_binding, _record, context=context,
-            requests=requests, run=run, _echo_binding=False)
+    receipt = _bound_batch_complete(record, requests=requests, run=run, _echo_binding=False)
     begun = time.perf_counter()
     with (directory/'result.json').open('xb') as stream:
         stream.write(receipt)
@@ -521,70 +466,61 @@ def _complete(directory, binding_bytes, requests, inputs, context, observed, *, 
 
 
 def _kept_worker(home, process):
-    """One context for the worker's life; one batch folder per line on standard input.
+    """Long-lived worker loop reading one batch folder per line on standard input.
 
-    Each batch starts after garbage collection and checks its binding at both
-    ends. Consecutive wall or interface members can reuse a settled ledger for
-    the same support pair. A batch is finished only when its
-    result.json is closed and then its done file created. Nothing is caught:
-    an exception leaves the loop, the context's exit runs and the process
-    exits non-zero. The context's closing check runs once, at the end.
+    Each batch starts after garbage collection. Consecutive wall or interface
+    members can reuse a settled ledger for the same support pair. A batch is
+    finished only when its result.json is closed and then its done file created.
+    Nothing is caught: an exception leaves the loop and the process exits non-zero.
     """
-    from atlas_tectonics.integration.reuse import ExecutionContext
-    with ExecutionContext('reference') as context:
-        collected = False
-        for line in sys.stdin.buffer:          # end of input: the parent has finished with this worker, or is gone
-            marks = [time.perf_counter()]
-            directory = Path(line.rstrip(b'\r\n').decode('utf8')).resolve()
-            if not collected:                  # later batches start on the prior batch's closing collection
-                gc.collect()
-            binding_bytes = _mapped_read(directory/'binding.json', MAX_RECEIPT)
-            record = json.loads(binding_bytes)
-            if type(record) is dict and _owned_measure_batch(record):
-                requests = _owned_requests(record)
-                binding = BatchBinding._owned_bytes(binding_bytes)
-            else:
-                binding, record = BatchBinding._read(binding_bytes, record)
-                requests = record['requests']
-            cpu_start = time.process_time()
-            marks.append(time.perf_counter())
-            inputs = _read_inputs(directory, requests)
-            marks.append(time.perf_counter())
-            observed, counted = dict(body=0.0, peak=0), _exact_counts()
-            _complete(directory, binding_bytes, requests, inputs, context, observed,
-                      batch_seconds=record.get('batch_seconds'), _binding=binding, _record=record)
-            marks.append(time.perf_counter())
-            # The figure the recycle rule reads is taken after the batch is dropped and collected. A young
-            # collection drops the batch; the full one, which walks every long-lived object, is taken only where
-            # the figure would recycle the worker, so the rule never acts on what a full collection frees.
-            del binding_bytes, requests, inputs, record, binding
-            gc.collect(1)
-            try:
-                memory = process.memory_info()
-            except Exception:
-                memory = None
-            if memory is None or memory.rss > RECYCLE_RSS_BYTES:
-                gc.collect()
-                memory = None    # the report takes the figure after the full collection, under its own guard
-            collected = True
-            marks.append(time.perf_counter())
-            support, write = observed.get('support', 0.0), observed.get('write', 0.0)
-            body = observed['body']+observed.get('refused', 0.0)
-            # binding: collect, read and check the request; completion: the issuer's checks and receipt encoding.
-            phases = {'binding': marks[1]-marks[0], 'inputs': marks[2]-marks[1], 'support': support, 'body': body,
-                      'completion': max(0.0, marks[3]-marks[2]-support-body-write), 'write': write,
-                      'collect': marks[4]-marks[3]}
-            try:
-                _resource_report(home, process, observed['body'], observed['peak'], batch=directory.name,
-                                 leaf_route=_j3_route_result, exact_counts=_exact_counts_since(counted),
-                                 worker_cpu_seconds=time.process_time()-cpu_start, phase_seconds=phases,
-                                 memory=memory)
-            except Exception:
-                pass    # the completion is already verified
-            with (directory/'done').open('xb'):
-                pass
-            sys.stdout.buffer.write(line.rstrip(b'\r\n')+b'\n')    # the parent's completion signal
-            sys.stdout.buffer.flush()
+    collected = False
+    for line in sys.stdin.buffer:          # end of input: the parent has finished with this worker, or is gone
+        marks = [time.perf_counter()]
+        directory = Path(line.rstrip(b'\r\n').decode('utf8')).resolve()
+        if not collected:                  # later batches start on the prior batch's closing collection
+            gc.collect()
+        binding_bytes = _mapped_read(directory/'binding.json', MAX_RECEIPT)
+        record = json.loads(binding_bytes)
+        requests = record['requests']
+        cpu_start = time.process_time()
+        marks.append(time.perf_counter())
+        inputs = _read_inputs(directory, requests)
+        marks.append(time.perf_counter())
+        observed, counted = dict(body=0.0, peak=0), _exact_counts()
+        _complete(directory, binding_bytes, requests, inputs, record, observed,
+                  batch_seconds=record.get('batch_seconds'))
+        marks.append(time.perf_counter())
+        # The figure the recycle rule reads is taken after the batch is dropped and collected. A young
+        # collection drops the batch; the full one, which walks every long-lived object, is taken only where
+        # the figure would recycle the worker, so the rule never acts on what a full collection frees.
+        del binding_bytes, requests, inputs, record
+        gc.collect(1)
+        try:
+            memory = process.memory_info()
+        except Exception:
+            memory = None
+        if memory is None or memory.rss > RECYCLE_RSS_BYTES:
+            gc.collect()
+            memory = None    # the report takes the figure after the full collection, under its own guard
+        collected = True
+        marks.append(time.perf_counter())
+        support, write = observed.get('support', 0.0), observed.get('write', 0.0)
+        body = observed['body']+observed.get('refused', 0.0)
+        # binding: collect and decode the request; completion: the issuer's answer encoding.
+        phases = {'binding': marks[1]-marks[0], 'inputs': marks[2]-marks[1], 'support': support, 'body': body,
+                  'completion': max(0.0, marks[3]-marks[2]-support-body-write), 'write': write,
+                  'collect': marks[4]-marks[3]}
+        try:
+            _resource_report(home, process, observed['body'], observed['peak'], batch=directory.name,
+                             leaf_route=_j3_route_result, exact_counts=_exact_counts_since(counted),
+                             worker_cpu_seconds=time.process_time()-cpu_start, phase_seconds=phases,
+                             memory=memory)
+        except Exception:
+            pass    # the completion is already verified
+        with (directory/'done').open('xb'):
+            pass
+        sys.stdout.buffer.write(line.rstrip(b'\r\n')+b'\n')    # the parent's completion signal
+        sys.stdout.buffer.flush()
 
 
 class _Child:
@@ -680,7 +616,7 @@ class _Child:
                 or created > time.time()+1):
             return
         identity = pid, created
-        # A worker whose command was verified and that is in _owned is not looked up again; liveness is asked elsewhere.
+        # A worker whose PID and creation time were verified and that is in _owned is not looked up again; liveness is asked elsewhere.
         if identity != self._worker_verified or identity not in self._owned:
             try:
                 process = psutil.Process(pid)
@@ -689,7 +625,6 @@ class _Child:
                     # or signal the unrelated replacement.
                     self._worker_identity = identity
                     return
-                process.cmdline()
                 self._remember(process)
                 self._worker_verified = identity
             except psutil.NoSuchProcess:
@@ -958,7 +893,7 @@ class _Child:
             self.stop_seconds += time.perf_counter()-begun
 
     def _close_input(self):
-        # An idle kept worker leaves its loop by itself, so its context's closing check runs (design 4.1).
+        # Closing standard input lets an idle kept worker leave its loop.
         with self.lock:
             process = self.process
             if process is None or self.exited or process.stdin is None or process.stdin.closed:
@@ -1411,9 +1346,7 @@ class InterfaceParallelSession:
         begun = time.perf_counter()
         try:
             dispatch, binding, child = job['dispatch'], job['binding'], job['child']
-            raw = dispatch.result(timeout=self.timeout+15, request=request,
-                context=self.context,
-                child_bytes=self.child_bytes, predicate_units=self.units)
+            raw, digest = dispatch.result(timeout=self.timeout+15)
             if not child.exited:
                 raise RuntimeError('worker exit not confirmed before adoption')
             self.stats['peak_child_rss'] = max(self.stats['peak_child_rss'], child.peak_rss)
@@ -1421,7 +1354,7 @@ class InterfaceParallelSession:
             hint = job['hint']
             if not hint.slot.grow_optional(raw_capacity(len(raw))):
                 raise ValueError('actual result-buffer size exceeds optional capacity')
-            if not hint.receive_under(self.owner, raw, hashlib.sha256(raw).hexdigest()):
+            if not hint.receive_under(self.owner, raw, digest):
                 raise ValueError('optional result slot declined')
             result = hint._claim_measure(self.owner, cls=G.DifferentialMeasure, budget=budget,
                 request=request, binding=None, fit=job['fit'], _binding_bytes=binding.encoded)
@@ -2781,8 +2714,7 @@ class BatchParallelSession(InterfaceParallelSession):
                 receiver = dispatch._measure_result
             args = (batch['tokens'], batch['digest']) if interface else ()
             answers = receiver(*args, timeout=batch['timeout']+15, requests=batch['requests'],
-                context=self.context,
-                child_bytes=self.child_bytes, predicate_units=self.units, batch_seconds=batch['batch_seconds'])
+                batch_seconds=batch['batch_seconds'])
             if not (child.exited or child.served):
                 raise RuntimeError('worker exit not confirmed before adoption')
             if self.keep:

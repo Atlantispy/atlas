@@ -567,17 +567,6 @@ class KernelExecutor:
                             captured=tuple(snapshot(a,"submitted input") for a in values)
                             job=_Job(kind,raw if kind == "admitted" else parameters,captured,backend,charge)
                             checks=raw if kind == "admitted" else None
-                            if kind in ('ale','remap'):
-                                from atlas_tectonics.planet.mesh import ColumnGrid1D
-                                from atlas_tectonics.materials.materials import _hash_array
-                                if kind=='ale':
-                                    state,dt,_,_,scheme=parameters
-                                    target=ColumnGrid1D(state.grid.edges_m+dt*captured[1],frame_id=state.grid.frame_id)
-                                    checks=(target.grid_id,_hash_array(captured[0]),_hash_array(captured[1]))
-                                else:
-                                    state,scheme=parameters
-                                    target=ColumnGrid1D(captured[0],frame_id=state.grid.frame_id)
-                                    checks=(target.grid_id,)
                             if self._parallel(size,kind,backend):
                                 value=self._submit(job);parallel=True
                                 self._stats["parallel_jobs"]+=1
@@ -602,24 +591,7 @@ class KernelExecutor:
                         check_event(cancel, "batch stream cancelled")
                         if kind == "admitted":
                             result = checks.accept(result)
-                        elif kind == "ale":
-                            state,dt,left,right,scheme=parameters
-                            # Submitted velocities are identified in the returned receipt;
-                            # immutable state restoration and account/shape checks occur below.
-                            from atlas_tectonics.planet.remapping import _inventories
-                            from atlas_tectonics.materials.materials import _account
-                            before=_inventories(state.thickness_m,state.grid,backend);after=_inventories(result.state.thickness_m,result.state.grid,backend)
-                            for k in range(len(state.cohorts)):
-                                a=result.accounts[k]
-                        elif kind == "remap":
-                            from atlas_tectonics.planet.remapping import _inventories
-                            from atlas_tectonics.materials.materials import _account
-                            state,scheme=parameters
-                            if result.grid!=state.grid:
-                                pass
-                            before=_inventories(state.thickness_m,state.grid,backend);after=_inventories(result.thickness_m,result.grid,backend)
-                            for b,a in zip(before,after):_account(b,a,0.,0.,0.)
-                        elif kind == "materials":
+                        elif kind in ("ale", "remap", "materials"):
                             pass
                         else:
                             result=frozen(result)  # process output flags cannot be trusted

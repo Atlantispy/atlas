@@ -304,11 +304,6 @@ def solve_radial_strength(plan, source, body_force_n_m3, velocity_m_s, traction_
                    force_source=force_source, boundary_source=boundary_source, cancel=cancel)
     if hydrostatic_lift is not None or residual_body_force_n_m3 is not None:
         request.update(hydrostatic_lift=hydrostatic_lift, residual_body_force_n_m3=residual_body_force_n_m3)
-    if coupling is not None:
-        required = {'boundary_modes_m', 'external_generalized_force_j', 'external_resistance_j_s', 'source',
-                    'pressure_reference_id'}
-        if type(coupling) is dict and 'natural_traction_binding' in coupling:
-            required.add('natural_traction_binding')
     current = plan
     try:
         with plan._resource.reserve(65536+32768*len(source._materials), category='radial-strength-mechanics'):

@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev509 - 2026-12-20
+
+- Remove unused setup, validation, residual, radial-bounds, and local helper dead work across plate-driving, strength, and pressure-coupling modules (`edge_sum`, `motion_port`, `solve_radial_strength`, `_name`, `BeltMaterial.__post_init__`, `nonlocal_line`, and radial-bounds unpacking in `pressure_coupling` and `spatial_pressure`), and update affected line references in `docs/SHARED_ENGINEERING.md`.
+- Remove redundant internal re-verification, runtime re-capture, decode/re-encode round-trips, unused worker `ExecutionContext('reference')` wrappers, and pass-through helpers across parallel dispatch bindings, worker completion, child polling, pressure batch completion, and execution (`_validate`, `JobBinding._read`, `JobBinding.__post_init__`, `JobBinding.record`, `JobBinding.verify`, `JobBinding._dispatch_token`, `worker_complete`, `_carried_record`, `_carries`, `_payload`, `BatchBinding._read`, `BatchBinding.verify`, `BatchBinding._verify_record`, `_owned_requests`, unused `binding`/`context` parameters on `_batch_worker_complete`, worker `ExecutionContext('reference')` wrappers in `worker_main`, `_batch_body`, `_kept_worker`, and `pressure_walls.batch_worker`, discarded `process.cmdline()` polling in `_Child._worker_record`, and duplicate parent ALE and remap checks in `KernelExecutor._stream`), carry issued `record_sha256` digests through `OwnedDispatch.result`, keep `OwnedBatchDispatch._result`'s conditional CPython size-bounded `_interface_facts` decode via `_interface_result` alongside `_measure_result`, and preserve the pressure-wall completion receipt echo and kept-worker collection.
+- `atlas-shared` remains at `0.1.48`. The version bump to `0.1.0.dev509` changes W12 execution identity under the `0.1.0.dev428` continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev508 - 2026-12-20
 
 - Remove the empty mechanical-operator scope on cache hits in `evolving_mechanics.evaluate` while keeping entry cancellation checks and solve-path leases intact.

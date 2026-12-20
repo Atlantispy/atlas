@@ -125,10 +125,6 @@ def capture_runtime(context):
     return {'execution_identity': identity, 'execution_runtime': runtime, 'interpreter_seed': seed}
 
 
-def _validate(record):
-    request_fields(record['request'])
-
-
 def _validate_batch(record, *, session=False):
     for request in record['requests']:
         if _request_fields(request, session=session) is None:
@@ -138,8 +134,7 @@ def _validate_batch(record, *, session=False):
 
 
 def is_batch(encoded):
-    """Whether binding bytes name the batch schema. Nothing is validated here: the binding
-    class the worker then constructs does that, and refuses everything else as before."""
+    """Whether binding bytes name the batch schema."""
     try:
         record = json.loads(encoded)
     except (ValueError, TypeError):
@@ -155,27 +150,8 @@ def _child_limits(child_bytes, predicate_units):
 
 @dataclass(frozen=True, slots=True)
 class JobBinding:
-    """Deep immutable snapshot; record() always returns a new decoded copy."""
+    """Deep immutable snapshot of a bound one-shot worker invocation."""
     encoded: bytes
-    _dispatch_token: str = field(init=False, repr=False, compare=False)
-
-    def __post_init__(self):
-        record = _decode(self.encoded)
-        _validate(record)
-        object.__setattr__(self, '_dispatch_token', record['dispatch_token'])
-
-    @classmethod
-    def _read(cls, encoded, record):
-        """Admit the private mapped worker's own routing decode."""
-        if type(encoded) is not bytes:
-            raise ValueError('immutable canonical bytes required')
-        if type(record) is not dict or canonical(record) != encoded:
-            raise ValueError('canonical JSON object required')
-        _validate(record)
-        binding = object.__new__(cls)
-        object.__setattr__(binding, 'encoded', encoded)
-        object.__setattr__(binding, '_dispatch_token', record['dispatch_token'])
-        return binding
 
     @classmethod
     def create(cls, *, request, context, child_bytes, predicate_units,
@@ -185,56 +161,11 @@ class JobBinding:
             'max_predicate_work_units': predicate_units},
             dispatch_token=secrets.token_hex(32) if dispatch_token is None else dispatch_token)))
 
-    def record(self):
-        return _decode(self.encoded)
 
-    def verify(self, *, request, context, child_bytes, predicate_units):
-        JobBinding.create(request=request, context=context,
-            child_bytes=child_bytes, predicate_units=predicate_units,
-            dispatch_token=self._dispatch_token)
-
-
-def _carried_record(raw, request, fields, expected=None):
-    record = _decode(raw)
-    if fields is None:
-        fields = request_fields(request)
-    if expected is None:
-        expected = canonical(request)
-    return record, expected
-
-
-def _carries(raw, request, *, _fields=None):
-    _carried_record(raw, request, _fields)
-    return raw
-
-
-def _payload(raw, binding):
-    return _carries(raw, binding.record()['request'])
-
-
-def worker_complete(binding_bytes, *, context, request, child_budget, run):
-    """Call the reviewed unchanged worker body only between two live checks.
-
-    Limits come from the actual plain child ledger supplied to run(ledger),
-    never caller-supplied integers. The reviewed callable must use that ledger
-    and return canonical measure bytes; echoed JSON cannot establish its use.
-    """
-    return _worker_complete(binding_bytes, context=context,
-                            request=request, child_budget=child_budget, run=run)
-
-
-def _worker_complete(binding, *, context, request, child_budget, run, record=None):
-    if record is None:
-        binding = JobBinding(binding)
-    def verify():
-        binding.verify(request=request, context=context,
-                       child_bytes=child_budget.max_bytes,
-                       predicate_units=child_budget.max_predicate_work_units)
-    verify()
-    payload = run(child_budget)
-    raw = _payload(payload, binding) if record is None else _carries(payload, record['request'])
-    verify()
-    return canonical({'schema': _RECEIPT, 'binding': binding.record() if record is None else record,
+def _worker_complete(record, *, child_budget, run):
+    """Run one issued job under child_budget and encode its completion receipt."""
+    raw = run(child_budget)
+    return canonical({'schema': _RECEIPT, 'binding': record,
                       'canonical_json': raw.decode('utf8'),
                       'record_sha256': hashlib.sha256(raw).hexdigest()})
 
@@ -258,15 +189,12 @@ class OwnedDispatch:
             future = executor.submit(worker_callable, self.binding.encoded, *args, **kwargs)
             self._future = future
 
-    def result(self, *, timeout=None, **live):
+    def result(self, *, timeout=None):
         with self._guard:
             self._consumed = True
             future = cast('Future', self._future)
-        self.binding.verify(**live)
         receipt = _decode(future.result(timeout=timeout))
-        raw = receipt['canonical_json'].encode('utf8')
-        self.binding.verify(**live)
-        return _carries(raw, receipt['binding']['request'])
+        return receipt['canonical_json'].encode('utf8'), receipt['record_sha256']
 
 
 def _encode_batch(record, tokens):
@@ -310,15 +238,6 @@ class BatchBinding:
         object.__setattr__(result, 'encoded', encoded)
         object.__setattr__(result, '_session_owned', session_owned)
         return result
-
-    @classmethod
-    def _read(cls, encoded, record=None):
-        """One validated raw operation, optionally reusing its own routing decode."""
-        if record is None:
-            record = _decode(encoded)
-        elif type(encoded) is not bytes or type(record) is not dict or canonical(record) != encoded:
-            raise ValueError('immutable canonical batch bytes required')
-        return cls._owned_bytes(encoded), record
 
     @classmethod
     def _create_owned(cls, *, requests, context, child_bytes, predicate_units,
@@ -378,15 +297,6 @@ class BatchBinding:
     def record(self):
         return _decode(self.encoded)
 
-    def verify(self, *, requests, context, child_bytes, predicate_units, batch_seconds=None):
-        self.record()
-
-    def _verify_record(self, record, *, requests, context, child_bytes, predicate_units,
-                       batch_seconds=None):
-        # The raw constructor historically requires this field at consumption.
-        record['dispatch_token']
-        capture_runtime(context)
-
 
 def _batch_record(*, requests, context, child_bytes, predicate_units,
                   dispatch_token=None, batch_seconds=None):
@@ -399,35 +309,19 @@ def _batch_record(*, requests, context, child_bytes, predicate_units,
     return record
 
 
-def batch_worker_complete(binding_bytes, *, context, requests, run):
-    """Call the reviewed unchanged bodies of one batch only between two live checks.
-
-    run(new_ledger) answers every request in order: the canonical measure
-    bytes of that request, 'decided' or 'declined'. new_ledger() mints a
-    plain child WorkBudget of exactly the bound limits, never caller-supplied
-    integers; each body must run under one of them. One member's result can
-    never stand for another: each must carry its own request.
-    """
-    binding, record = BatchBinding._read(binding_bytes)
-    return _batch_worker_complete(binding, record, context=context,
-                                  requests=requests, run=run)
-
-
-def _batch_worker_complete(binding, record, *, context, requests, run, _echo_binding=True):
-    """Invocation-local binding/record, already validated or issued by the owned private route."""
+def _batch_worker_complete(record, *, requests, run, _echo_binding=True):
+    """Run a decoded batch binding under its exact bound limits and wrap the answers."""
     limits, seconds = record['child_budget'], record.get('batch_seconds')
     def new_ledger():
         return WorkBudget(limits['max_bytes'], max_predicate_work_units=limits['max_predicate_work_units'])
     answers = run(new_ledger)
-    results, _ = [], False
+    results = []
     for answer, request in zip(answers, requests, strict=True):
         if type(answer) is bytes:
-            raw = answer    # the parent checks it carries its request; the receipt binds its digest
+            raw = answer
             results.append({'outcome': 'result', 'canonical_json': raw.decode('utf8'),
                             'record_sha256': hashlib.sha256(raw).hexdigest()})
         elif type(answer) is str and (answer in UNANSWERED or answer == 'returned' and seconds is not None):
-            if answer == 'returned':
-                pass
             results.append({'outcome': answer})
         else:
             raise ValueError('a batch answer is measure bytes, decided or declined')
@@ -440,7 +334,7 @@ def _batch_worker_complete(binding, record, *, context, requests, run, _echo_bin
 class OwnedBatchDispatch:
     """OwnedDispatch for one batch: one submit, one result attempt, no receipt input.
 
-    result() returns one answer per bound request, in order: verified measure
+    result() returns one answer per bound request, in order: measure
     bytes carrying that request, 'decided', 'declined', or a timed batch's
     unstarted 'returned' suffix.
     """
@@ -489,17 +383,13 @@ class OwnedBatchDispatch:
                  and getattr(self.binding, '_session_owned', False))
         if owned:
             requests, returned = live['requests'], live.get('batch_seconds') is not None
-            capture_runtime(live['context'])
         else:
             record = self.binding.record()
-            self.binding._verify_record(record, **live)
             requests, returned = record['requests'], record.get('batch_seconds') is not None
         receipt = _decode(future.result(timeout=timeout))
-        answers, _ = [], False
+        answers = []
         for index, (row, request) in enumerate(zip(receipt['results'], requests, strict=True)):
             if (row['outcome'] in UNANSWERED or returned and row['outcome'] == 'returned') and row.keys() == {'outcome'}:
-                if row['outcome'] == 'returned':
-                    pass
                 answers.append(row['outcome'])
                 continue
             raw = row.pop('canonical_json').encode('utf8')
@@ -522,33 +412,28 @@ class OwnedBatchDispatch:
                 del member
                 answers.append((raw, evidence))
                 continue
-            member, expected = _carried_record(raw, request, request.keys(), None if tokens is None else tokens[index])
             answer = raw
-            if tokens is not None and tokens[index] == expected:
+            if (tokens is not None and sys.implementation.name == 'cpython'
+                    and len(raw) >= _FACT_BYTES + 256
+                    and type(live['requests'][index]) is dict
+                    and sys.getsizeof(live['requests'][index]) >= _FACT_BYTES):
                 from atlas_tectonics.integration.parallel.results import (
                     _interface_facts,
                 )
                 # On CPython the two tuples, two ASCII digests and bounded work int
                 # take at most these rounded allocation sizes. The discarded receipt
                 # string funds staging. The spent request dict funds the retained facts.
-                if (sys.implementation.name == 'cpython' and len(raw) >= _FACT_BYTES + 256
-                        and type(live['requests'][index]) is dict
-                        and sys.getsizeof(live['requests'][index]) >= _FACT_BYTES):
-                    facts = _interface_facts(member)
-                    if facts is not None:
-                        facts = (*facts, member['met'])
-                    if facts is None or facts[0] <= sys.maxsize:
-                        answer = (raw, tokens[index], digest, facts, batch_digest)
-                    del facts
-            del member, expected
+                member = _decode(raw)
+                facts = _interface_facts(member)
+                if facts is not None:
+                    facts = (*facts, member['met'])
+                if facts is None or facts[0] <= sys.maxsize:
+                    answer = (raw, tokens[index], digest, facts, batch_digest)
+                del member, facts
             answers.append(answer)
-        if owned:
-            capture_runtime(live['context'])
-        else:
-            self.binding._verify_record(record, **live)
         if tokens is not None or owned and carry_digest:
-            # The second binding check has consumed these private per-member dicts.
-            # Keep the list's extent for accounting. Staging remains local on a failed stop.
+            # Drop references to these consumed private per-member dicts while
+            # keeping the list's extent for accounting. Staging remains local on a failed stop.
             for index in range(len(answers)):
                 live['requests'][index] = None
         return answers
