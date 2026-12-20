@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev493 - 2026-12-20
+
+- Basal coupling now raises `BasalRefused` (`REFUSED_INVALID_INPUT`) for undeclared or non-string material identifiers in incoming states and cohorts.
+- Closed `VariableRigidityFlexure` plans refuse re-entry and further solves with `TectonicsError`. They cannot retain new factor storage after closure.
+- Regional 3D inputs must have real numeric types, the expected shape and finite binary64 values. Viscosity must be strictly positive. Scalar inputs are checked before expansion, even for empty fields.
+- `atlas-shared` remains at `0.1.48`. The version bump to `0.1.0.dev493` changes W12 execution identity under the `0.1.0.dev428` continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev492 - 2026-12-20
 
 - Record and refuse surviving admission workers, compare reopened record identities before reporting agreement, and check the reader verdict, runner pin, sealed entry, pending view and review approval before adoption.

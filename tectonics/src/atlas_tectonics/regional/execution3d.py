@@ -59,9 +59,23 @@ def _name(value, label):
 
 def _array(value, shape, name, *, scalar_ok=False, positive=False):
     a = np.asarray(value)
+    if a.dtype.kind not in 'fiu':
+        raise TectonicsError(name+' requires real numeric data')
     if scalar_ok and a.ndim == 0:
-        a = np.full(shape, float(a))
-    return frozen(np.asarray(a, dtype=float))
+        s = float(a)
+        if not math.isfinite(s):
+            raise TectonicsError(name+' has incorrect shape or nonfinite data')
+        if positive and s <= 0.:
+            raise TectonicsError(name+' must be strictly positive')
+        return frozen(np.full(shape, s, dtype=float))
+    if a.shape != shape:
+        raise TectonicsError(name+' has incorrect shape or nonfinite data')
+    out = np.asarray(a, dtype=float)
+    if not np.all(np.isfinite(out)):
+        raise TectonicsError(name+' has incorrect shape or nonfinite data')
+    if positive and np.any(out <= 0.):
+        raise TectonicsError(name+' must be strictly positive')
+    return frozen(out)
 
 
 def _digest_array(a):

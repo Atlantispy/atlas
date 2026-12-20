@@ -158,6 +158,7 @@ def incoming_state(value, materials, name):
             'a potential temperature is not the boundary state: the selected Boussinesq energy law has no adiabatic '
             'heating, so no conversion is admitted; supply the actual boundary temperature')
     mat = materials.get(value['material']) if type(value['material']) is str else None
+    require(mat is not None, INVALID, name+' material is not declared')
     require(mat.role == 'asthenosphere', NOT_ASTHENOSPHERE, 'material entering through the base is asthenosphere, '
             f'never {mat.role} (no instant crust)')
     return mat, temperature(value['temperature_k'], name+' temperature')
@@ -219,6 +220,7 @@ def volume_account(volume_start, volume_end, swept, inflow, outflow):
 
 def _cohort(name, value, materials, datum):
     mat = materials.get(value['material']) if type(value['material']) is str else None
+    require(mat is not None, INVALID, f'cohort {name} material is not declared')
     mass = nonnegative(value['mass_kg'], 'cohort mass')
     energy = real(value['energy_j'], 'cohort energy')
     span = value['temperature_range_k']
