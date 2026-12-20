@@ -30,7 +30,7 @@ from tests.fixtures.workflow_store import InterruptingStore
 from atlas_tectonics.planet.surface_geometry import cell_volume_and_flux
 from atlas_tectonics.integration.workflows.regional_mechanics_workflow import PreparedW07Workflow, W07BoundaryMotion
 from tests.fixtures.w01_geology_fixtures import SOURCE
-from tests.regional.test_w07_geology import geology_fixture
+from tests.fixtures.w07_geology_fixtures import geology_fixture
 
 
 LIMITS = StoreLimits(65536, 8*1024**2, 64*1024**2)

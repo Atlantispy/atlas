@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev471 - 2026-12-20
+
+- Share the W07 geological binding fixture across regional geology and workflow tests. test_w07_workflow no longer imports another test module.
+- Add w07_geology_fixtures.py to the maintained check_w07_workflow.sources() list. The existing test_w07_geology.py entry remains for continuity. Earlier reports retain their original digests.
+- IT-07 remains open with 11 package-qualified imports (8 callers, 5 targets) and 12 imports in the broader inventory (9 callers, 5 targets).
+- Package sources in tectonics/src and shared are unchanged. The version bump to 0.1.0.dev471 changes W12 execution identity under the 0.1.0.dev428 continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev470 - 2026-12-20
 
 - Move W03 workflow and initialisation fixtures into w03_workflow_fixtures.py. Ten test callers and check_evolving_inputs import the shared fixture directly. Seven test modules lose their last cross-test import.
