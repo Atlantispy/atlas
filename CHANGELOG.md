@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev500 - 2026-12-20
+
+- Validate nonnegative exact volume-width and positive integer leaf budgets before enclosing curved shell cells, and retain the root leaf's predicate-work charge across subdivision iterations.
+- Verify replaced-boundary existence and plate owner order when constructing differential plate boundary lifts, and require solved plate identifiers and angular rates to match the audited interval.
+- Enforce nonnegative absolute reservoir pressure on excluded support cells and verify that all declared source layers are covered during current differential pressure forcing.
+- `atlas-shared` remains at `0.1.48`. The version bump to `0.1.0.dev500` changes W12 execution identity under the `0.1.0.dev428` continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev499 - 2026-12-20
 
 - Reject invalid radial depths at construction. Enforce radial-layer typing, radial-layer requirement for angular clipping, and whole-recipient containment within the radial layer during exact cell overlap queries.

@@ -96,6 +96,8 @@ def prescribe_reservoir_pressure(funding, collar, native, *, pressure_at_origin_
     """
     p0 = _exact(pressure_at_origin_pa)
     origin, gradient = tuple(map(_exact, origin_world_m)), tuple(map(_exact, gradient_pa_m))
+    if len(origin) != 3 or len(gradient) != 3:
+        raise C.PressureCouplingRefused('reservoir origin and gradient must each have three components')
     f, plan, force_plan = funding.descriptor(), collar.descriptor(), native.descriptor()
     inventory = f.get('basal_inventory')
     if (plan.get('mechanics_scope') != 'complete-grid' or inventory is None or
@@ -105,7 +107,11 @@ def prescribe_reservoir_pressure(funding, collar, native, *, pressure_at_origin_
         raise C.PressureCouplingRefused('pressure closure requires the actual funded open-base mechanical geometry')
     side = inventory['side']
     axis, end = 'xyz'.index(side[0]), int(side[1])
-    tuple(V.CartesianCell.from_record(r, budget=budget) for r in f['excluded_static_cells'])
+    # Absolute reservoir pressure must stay non-negative on every excluded support corner.
+    for row in f['excluded_static_cells']:
+        box = V.CartesianCell.from_record(row, budget=budget)
+        if any(p0+O._dot(gradient, tuple(x-o for x, o in zip(v, origin, strict=True))) < 0 for v in box.vertices_m):
+            raise C.PressureCouplingRefused('declared absolute reservoir pressure becomes negative on its support')
     local = native.coordinates(side)
     chart = V.CartesianCell.from_record(f['cell_geometries'][0], budget=budget)
     with budget.reserve(65536+4*local.nbytes+8*len(canonical_json(f)), category='reservoir-full-traction'):
@@ -365,8 +371,11 @@ def differential_pressure_forcing(sphere, network, geometry, funding, collar, st
     from atlas_tectonics._private.integration.coupling.pressure_indexed_patch import state_record as _pressure_state_record
     f, c, pressure = funding.descriptor(), _pressure_state_record(spatial_state), reservoir_pressure.descriptor()
     M.bound_moving(source_moving, sphere)
-    {(patch.patch_id, j) for patch in U.required(sphere.material).patches
+    expected = {(patch.patch_id, j) for patch in U.required(sphere.material).patches
                 for j in range(len(source_moving.cohort(patch.cohort_id).sublayers))}
+    actual = set(map(tuple, f['component_keys']))
+    if actual != expected:
+        raise C.PressureCouplingRefused('global current pressure requires all real source layers; unfunded material is not mantle')
     time = state.native_state.descriptor()['time_s']
     geometry_id = geometry.geometry_id if type(geometry) is G.CurrentGeometry else geometry.interval_id
     from atlas_tectonics._private.integration.coupling.pressure_indexed_patch import mesh_header as _pressure_mesh_header
