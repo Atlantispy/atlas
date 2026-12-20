@@ -1,16 +1,21 @@
-"""Shared W04 finite-region flexure policy, exterior-load, and variable-rigidity test fixtures.
+"""Shared W04 finite-region flexure policy, exterior-load, variable-rigidity, and evolving-support fixtures.
 SPDX-License-Identifier: AGPL-3.0-only
 """
+from dataclasses import replace
+
 import numpy as np
 
 from atlas_tectonics import (FlexureBoundary1D, FlexureParameters, RegionalGrid1D,
     RigidityProfile1D, VariableFlexureAccuracy, W04ExteriorLoads, W04SupportPolicy)
+from atlas_tectonics.mechanics.evolving_flexure import W04AbsoluteReferenceLoad, W04RigidityState
 
 SOURCE = 'synthetic finite-region integration control'
 VARIABLE_SOURCE = 'synthetic variable-support integration, not geological calibration'
+EVOLVING_SOURCE = 'explicit synthetic absolute support datum and supplied property history'
 ELASTIC = FlexureParameters('regional-control', SOURCE, 1584000., 1., 0., 3300., 10.)  # alpha=2m
 CONTINUOUS = W04SupportPolicy(SOURCE, 'continuous-plate', 'flexure', 0., 100., .1, .01,
     ELASTIC, FlexureBoundary1D('continuous', 'continuous', SOURCE), 0.)
+PERIODIC = replace(CONTINUOUS, boundary='periodic-repetition', region_boundary=None)
 ACCURACY = VariableFlexureAccuracy(VARIABLE_SOURCE, 1e-3, 1e-10, 1e-10, 1e-10)
 
 
@@ -29,3 +34,11 @@ def profile(state,*,halo=0,frame=None,te=None,far=True,source=VARIABLE_SOURCE):
         source_id=source,frame_id=ids['frame_id'] if frame is None else frame,
         datum_id=state.binding.depth_reference_id,epoch_id=state.binding.epoch_id,
         far_left=material if far else None,far_right=material if far else None)
+
+
+def supplied(state, p):
+    return W04RigidityState(state, p, source_id=EVOLVING_SOURCE)
+
+
+def datum(state, surface_input, pressure, policy=PERIODIC, **kwargs):
+    return W04AbsoluteReferenceLoad(state, surface_input, policy, pressure, source_id=EVOLVING_SOURCE, **kwargs)

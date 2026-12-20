@@ -8,27 +8,15 @@ import numpy as np
 from numpy.testing import assert_allclose, assert_array_equal
 
 from atlas_tectonics._validation import TectonicsError
-from atlas_tectonics.mechanics.evolving_flexure import (W04RigidityState, W04AbsoluteReferenceLoad,
-    PreparedEvolvingW04Support, project_evolving_w04_support)
+from atlas_tectonics.mechanics.evolving_flexure import PreparedEvolvingW04Support, project_evolving_w04_support
 from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.mechanics.variable_flexure import VariableRigidityFlexure
 from atlas_tectonics.integration.workflows.drained_column_workflow import advance_w03_columns
 from atlas_tectonics.integration.workflows.prescribed_support_workflow import PreparedW04Support
 from tests.integration.test_w03_workflow import initialise, workflow_fixture
 from tests.integration.test_w04_workflow import surface
-from tests.fixtures.w04_regional_fixtures import ACCURACY, CONTINUOUS, exterior, profile
-
-
-SOURCE = 'explicit synthetic absolute support datum and supplied property history'
-PERIODIC = replace(CONTINUOUS,boundary='periodic-repetition',region_boundary=None)
-
-
-def supplied(state,p):
-    return W04RigidityState(state,p,source_id=SOURCE)
-
-
-def datum(state,surface_input,pressure,policy=PERIODIC,**kwargs):
-    return W04AbsoluteReferenceLoad(state,surface_input,policy,pressure,source_id=SOURCE,**kwargs)
+from tests.fixtures.w04_regional_fixtures import (ACCURACY, CONTINUOUS, PERIODIC,
+    datum, exterior, profile, supplied)
 
 
 class EvolvingW04Tests(unittest.TestCase):

@@ -23,11 +23,11 @@ from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 from atlas_tectonics.codecs.storage import ArrayStore,Compression,StoreLimits,StoreError
 from atlas_tectonics.history.tectonic_history import PreparedTectonicHistory, W04HistoryInput
 from atlas_tectonics.integration.workflows.drained_column_workflow import advance_w03_columns
-from tests.mechanics.test_evolving_flexure import datum, supplied, PERIODIC
 from tests.fixtures.evolving_mechanics_fixtures import context, prepare as prepare_regional, request
 from tests.fixtures.underthrust_fixtures import fixture as prepare_underthrust
 from tests.integration.test_w03_workflow import initialise, workflow_fixture
-from tests.fixtures.w04_regional_fixtures import ACCURACY, profile
+from tests.fixtures.w04_regional_fixtures import (ACCURACY, PERIODIC,
+    datum, profile, supplied)
 from tests.integration.test_w04_workflow import surface
 
 
