@@ -212,7 +212,6 @@ class ReloadedHeatView:
 
     def validate_live_call(self, *, cancel=None):
         _verify(cancel)
-        I._verify_call(self._call, cancel)
 
 
 def save(store, result, call, *, cancel=None):

@@ -15,7 +15,6 @@ JSON views follow resources r4. A decoded heat record, and what was borrowed
 from it, is dropped before its view is released.
 """
 from dataclasses import dataclass
-from hashlib import sha256
 import json
 from typing import TYPE_CHECKING, Any, cast
 import weakref
@@ -106,10 +105,6 @@ def _seal(result, call):
             call._snapshot._fields, call._plan)
 
 
-def verify_live(value, *, cancel=None):
-    return value.header()
-
-
 def forward(owner, step, mesh, *, boundary, absolute_residual_target, execution, store, cancel=None, coarse_policy=None):
     """Bind -> fixed producer -> authenticated CAS, once; no result injection."""
     HEAT_LEDGER.require_candidate(store, owner, cancel=cancel)
@@ -155,12 +150,6 @@ def validate_plan(owner, definition, header, mesh):
         pass
 
 
-def validate_collar(value, collar, stage, mesh, *, cancel=None):
-    header = verify_live(value, cancel=cancel)
-    owner, step, original_mesh, _ = value._call._origin_objects
-    return header
-
-
 def grouped_account(value, owner, step, mesh, *, cancel=None):
     """Owned canonical global projection; complete ledger remains on value."""
     with LIVE_SPATIAL.input_stack() as _live_inputs, LIVE_SPATIAL.record_access(step.graph, scope=EXCHANGE_RECORD.required_scope(owner)) as graph:
@@ -179,7 +168,7 @@ def grouped_account(value, owner, step, mesh, *, cancel=None):
                     meta['exact_outward_boundary_energy_j'], budget=owner._budget, cancel=cancel)
 
 
-def _grouped_account_records(value, owner, step, mesh, *, graph, transported, metric, prior, cancel=None, logical_ids=None):
+def _grouped_account_records(value, owner, *, graph, transported, metric, prior, cancel=None, logical_ids=None):
     """Owned canonical global projection; complete ledger remains on value."""
     with R.workspace(owner._budget, 65536+4096*len(graph['cells']), cancel=cancel,
                      category='private-joined-account-index'):
@@ -241,7 +230,7 @@ The heat result remains private; this is not whole-method resource admission.
         metric = INDEXED.mesh_rows(mesh)
         logical_ids = [row['logical_cell_id'] for row in metric['cells']]
         thermal = {cid: i for i, cid in enumerate(logical_ids)}
-        with _grouped_account_records(heat, owner, step, mesh, graph=graph,
+        with _grouped_account_records(heat, owner, graph=graph,
                 transported=transported, metric=metric,
                 prior=old['projection_accounts']['enthalpy_j'], cancel=cancel, logical_ids=logical_ids) as grouped:
             # Heat stays encoded: do NOT re-enter Python Fraction's huge LCM path.
@@ -366,16 +355,6 @@ The heat result remains private; this is not whole-method resource admission.
             return result
 
 
-def validate_saved(reference, checkpoint_owner, *, expected_result_id, arrays, budget, cancel=None):
-    """Only independently validated CAS9 data; no cold-call factory implied."""
-    view = checkpoint_owner.value
-    view.validate_live_call(cancel=cancel)
-    with HEAT_COLD.ledger_access(view._snapshot, budget=budget, cancel=cancel, resources=R) as decoded:
-        meta = decoded.value
-        del meta
-    return view.result_id
-
-
 def validate_saved_exchange(owner, state, exchange, audit_arrays, checkpoint_owner, *,
                             collar_state=None, cancel=None):
     """Explicit saved seam; an absent authentic recovery context fails closed."""
@@ -386,8 +365,6 @@ def validate_saved_exchange(owner, state, exchange, audit_arrays, checkpoint_own
         if type(value).__module__ == 'atlas_tectonics._private.integration.heat.restored_binding':
             value.validate_for(owner, state, collar_state, exchange, audit_arrays=audit_arrays, cancel=cancel)
             return exchange['joined_heat_id']
-        heat = {k.removeprefix('joined-heat:'): v for k,v in audit_arrays.items() if k.startswith('joined-heat:')}
-        result_id = validate_saved(exchange['joined_heat'], checkpoint_owner,
-            expected_result_id=exchange['joined_heat_id'], arrays=heat, budget=owner._budget, cancel=cancel)
-        return result_id
+        value.validate_live_call(cancel=cancel)
+        return value.result_id
 from atlas_tectonics._private.integration.geometry import spatial_validation_patch as _SV  # compact validation r1

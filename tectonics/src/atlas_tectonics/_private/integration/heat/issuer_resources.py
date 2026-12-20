@@ -166,87 +166,6 @@ def target_bytes(value, *, budget, cancel=None):
         return (ar.scalar_work(rational_slots=12)+4*D.decimal_slot(digits))
 
 
-def projection_plan(record, geometry, old, cap, source, dt, target, *, budget, cancel=None):
-    """Before exact decode/arithmetic; views and numerical producer stay owned."""
-    n, nf = len(geometry._cells), len(geometry._face_ids)
-    with workspace(budget, D.METADATA_WORK_BYTES+UNIT*16*(n+nf+1), cancel=cancel,
-                   category='private-heat-projection-metadata'):
-        G = A.exact_library()
-        from atlas_tectonics._private.integration.heat import gmp_resources as R
-        ar = L.RationalGrowth(G, R, cancel)
-        def compare(left, right):
-            # Rational equality/order forms two integer cross-products, not
-            # a rational subtraction/result denominator or a gcd.
-            check(cancel)
-            bits = (left.numerator+left.denominator+right.numerator+right.denominator
-                    +left.numerator+right.denominator+right.numerator+left.denominator)
-            ar.expression_bits = max(ar.expression_bits, bits)
-        old_s, cap_s, src_s = [[ar.binary(float(v)) for v in values] for values in (old, cap, source)]
-        delta = ar.binary(float(dt))
-        src_s = [ar.op('multiply', delta, s) for s in src_s]
-        target_s = ar.q(target)
-        # A malformed but hash-consistent private record must also be admitted
-        # before its original-input equality check can refuse it. The old
-        # checker decodes one complete compared array at a time.
-        compared_slots = 0
-        for expected, name in ((old_s, 'old_energy'), (cap_s, 'capacity'), (src_s, 'source_energy')):
-            encoded = [pair_shape(value) for value in record[name]]
-            compared_slots = max(compared_slots, sum(ar.slot(value) for value in encoded))
-            for left, right in zip(expected, encoded, strict=True):
-                compare(left, right)
-                ar.expression_bits = max(ar.expression_bits, 4*(right.numerator+right.denominator))
-        compare(target_s, pair_shape(record['independently_supplied_absolute_residual_target']))
-        new = [pair_shape(v) for v in record['corrected_energy_exact']]
-        out, face_s, outward = [L.ZERO]*n, [], L.ZERO
-        for (i, j, pair), linked in zip(record['physical_faces'], geometry._incidence, strict=True):
-            check(cancel)
-            expected = (linked[0][0], linked[1][0] if len(linked) == 2 else None)
-            value = pair_shape(pair)
-            face_s.append(value)
-            for cell, _ in linked:
-                out[cell] = ar.op('add', out[cell], value)
-            if j is None:
-                outward = ar.op('add', outward, value)
-        retained, projected, public = [], [], []
-        for e, before, q, s in zip(new, old_s, out, src_s, strict=True):
-            retained.append(ar.op('subtract', ar.op('add', ar.op('subtract', e, before), q), s))
-            projected.append(ar.op('subtract', L.PUBLIC_BINARY64, e))
-            public.append(ar.op('subtract', ar.op('add', ar.op('subtract', L.PUBLIC_BINARY64, before), q), s))
-        for values, name in ((retained, 'exact_cell_residual'), (projected, 'stock_projection_residual'),
-                             (public, 'public_cell_residual')):
-            encoded_shapes = [pair_shape(value) for value in record[name]]
-            compared_slots = max(compared_slots, sum(ar.slot(value) for value in encoded_shapes))
-            for actual, encoded in zip(values, encoded_shapes, strict=True):
-                compare(actual, encoded)
-        for a, b, c in zip(retained, projected, public, strict=True):
-            compare(ar.op('add', a, b), c)
-            compare(a, target_s)
-        ar.total(src_s)  # Binary64 sources*dt are proved dyadic.
-        vectors = old_s+cap_s+src_s+new+out+retained+projected+public+face_s
-        slots = sum(ar.slot(v) for v in vectors)
-        # Max(abs(retained)) comparisons must also be funded, even if all
-        # independently compared against target below. No global denominator.
-        largest = E.Shape(max(v.numerator for v in retained), max(v.denominator for v in retained), False)
-        for value in retained:
-            compare(largest, value)
-        for key in ('boundary_temperature', 'prescribed_boundary_energy'):
-            boundary_slots = 0
-            for value in record[key].values():
-                shape = pair_shape(value)
-                boundary_slots += ar.slot(shape)
-                compare(shape, ar.op('multiply', L.PUBLIC_BINARY64, L.PUBLIC_BINARY64))
-            compared_slots += boundary_slots
-        components = (
-            ('exact_live_arrays_and_current_comparison_copy', 2*slots),
-            ('encoded_input_and_boundary_comparison_copies', compared_slots),
-            ('local_scalar_conversion_and_compare', ar.scalar_work(rational_slots=16)),
-            ('public_arrays_and_container_work', UNIT*(20*n+4*nf+64)),
-        )
-        total = sum(v for _, v in components)
-        return dict(bytes=total, components=dict(components),
-                    local_incidence_only=True, allocator_or_rss_bound=False, native_admission=False)
-
-
 def projection_output_plan(groups, *, budget, cancel=None):
     """Actual reduced outputs, inspected inside the admitted arithmetic frame.
 
@@ -395,10 +314,6 @@ class _ProjectionArithmetic(O._Arithmetic):
             self.put(result, at, self.decode(value))
         return result[1]
 
-    def encoded_equal(self, values, encoded, label):
-        for at, (value, pair) in enumerate(zip(values, encoded, strict=True)):
-            self.encoded_location = dict(array=label, index=at)
-
     def total(self, values):
         total = self.G.mpq(0)
         for value in values:
@@ -427,13 +342,11 @@ def _calculate(ar, record, incidence, old_values, cap_values, source_values, dt,
     for i, value in enumerate(source):
         ar.put(src, i, ar.op('multiply', delta, value))
     source = src[1]
-    for values, key in ((old, 'old_energy'), (cap, 'capacity'), (source, 'source_energy')):
-        ar.encoded_equal(values, record[key], 'original stocks/capacities/sources')
     out, canonical = ar.array(n), ar.array(nf)
     for at in range(n):
         ar.put(out, at, ar.G.mpq(0))
     outward = ar.G.mpq(0)
-    for f, ((i, j, pair), linked) in enumerate(zip(record['physical_faces'], incidence, strict=True)):
+    for f, ((_i, j, pair), linked) in enumerate(zip(record['physical_faces'], incidence, strict=True)):
         ar.check()
         amount = ar.decode(pair)
         signed = amount if linked[0][1] == 1 else ar.neg(amount)
@@ -452,14 +365,10 @@ def _calculate(ar, record, incidence, old_values, cap_values, source_values, dt,
         ar.put(retained, i, ar.op('subtract', ar.op('add', ar.op('subtract', new[i], old[i]), out[1][i]), source[i]))
         ar.put(projection, i, ar.op('subtract', ar.decode(float(stored[i])), new[i]))
         ar.put(public, i, ar.op('subtract', ar.op('add', ar.op('subtract', ar.decode(float(stored[i])), old[i]), out[1][i]), source[i]))
-        ar.neg(retained[1][i]) if ar.less(retained[1][i], 0) else retained[1][i]
     # Last use is established above: public T used cap; all retained/public
     # residuals used old/out. Clear exact entries before releasing admission.
     # Source values stay live for the unchanged final source-total operation.
     ar.release_arrays(old, cap, out[1])
-    for key, values in (('exact_cell_residual', retained[1]), ('stock_projection_residual', projection[1]),
-                        ('public_cell_residual', public[1])):
-        ar.encoded_equal(values, record[key], key)
     # Retained for the issuer's independent physical declaration check. It
     # must not decode the same potentially large rationals again unaccounted.
     boundary = {}
@@ -1072,7 +981,7 @@ def codec_for_value(value, *, budget, cancel=None):
 
 def verified_private(result, method, *, budget, cancel=None):
     """Exactly one funded parse, same sealed result hash and source checks."""
-    owner, _ = _verified_private(result, method, budget=budget, cancel=cancel)
+    owner, _ = _verified_private(result, budget=budget, cancel=cancel)
     return owner
 
 
@@ -1092,7 +1001,7 @@ class _IssuedBundleOwner:
         return False
 
 
-def _verified_private(result, method, *, budget, cancel, expected_seal=None):
+def _verified_private(result, *, budget, cancel, expected_seal=None):
     blob = result._sealed
     if expected_seal is not None and type(expected_seal).__name__ == '_IssuedSealBundle':
         from atlas_tectonics._private.integration.heat.finish_issue_owned import _IssuedSealBundle

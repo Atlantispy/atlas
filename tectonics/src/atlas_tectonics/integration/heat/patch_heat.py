@@ -74,13 +74,13 @@ def field_record(values):
             for key, (h, u, bound) in sorted(values.items())]
 
 
-def field_restore(rows, *, expected=None, budget=None):
-    return _restore_fields(rows, expected, budget, _field_roundtrip)
+def field_restore(rows, *, budget=None):
+    return _restore_fields(rows, budget, _field_roundtrip)
 
 
 def _field_restore_stored(rows, *, expected=None, budget=None):
     """Receive the detached JSON rows from the stored moving-state loader."""
-    return _restore_fields(rows, expected, budget, _stored_field_order)
+    return _restore_fields(rows, budget, _stored_field_order)
 
 
 def _field_roundtrip(values, rows):
@@ -98,7 +98,7 @@ def _stored_field_order(values, rows):
     return True
 
 
-def _restore_fields(rows, expected, budget, admits_order):
+def _restore_fields(rows, budget, admits_order):
     try:
         for row in rows:
             if type(row) is not list or len(row) != 4 or type(row[0]) is not str:
@@ -128,18 +128,11 @@ def checked_fields(sphere, records, heat, values, reference, intervals, *, budge
     for patch in patches:
         h, u, bound = values[patch.patch_id]
         record_ = records[patch.cohort_id]
-        for q in (*u, *bound):
-            rational_text(q)
         residual = tuple(q-patch.stock[0]*v for q, v in zip(heat[patch.patch_id], u))
         if any(abs(r) > b for r, b in zip(residual, bound)):
             raise S.SupportError('physical column/account residual exceeds its derived operation allowance')
         field_temperature(record_, values[patch.patch_id], reference, budget=budget)
         piece = S.piece_of(patch, sphere.material.phases)
-        physical_volumes = M.phase_volume_per_area(record_, h, budget=budget)
-        for phase, volume in zip(sphere.material.phases, piece.volume_m3):
-            (math.fsum(v for s, v in zip(record_.sublayers, h) if s.phase == phase)*piece.area_m2
-                        if record_.volume_convention == 'reference_prism' else
-                        physical_volumes.get(phase, Fraction(0))*Fraction(piece.area_m2))
         M._check_reference_mass(record_, piece, [v/s.thickness_m for s, v in zip(record_.sublayers, h)],
                                 sphere.material.phases, intervals, budget=budget)
         residuals.extend(residual); allowances.extend(bound)
@@ -164,7 +157,7 @@ def seed_fields(sphere, records, heat, reference, winners, *, budget=None):
         energy = declared_areal_heat(record_, reference, budget=budget)
         supplied = [sum((heat[p.patch_id][k] for p in patches), Fraction(0)) for k in range(len(heights))]
         bounds = []
-        for layer, (q, u) in enumerate(zip(supplied, energy)):
+        for layer, q in enumerate(supplied):
             bounds.append([half_ulp(float(q))*a/total+b for a, b in
                            zip(areas, split_bounds([heat[p.patch_id][layer] for p in patches], largest))])
         for j, patch in enumerate(patches):
@@ -177,14 +170,6 @@ def route_fields(values, allocated, groups, target_patches):
     target = target_patches if isinstance(target_patches, dict) else {p.patch_id: p for p in target_patches}
     # The only post-route area change is the already-booked piece projection:
     # one final binary64 rounding, assigned to the largest retained patch.
-    by_piece = {}
-    for members, _, _ in groups.values():
-        for receiver, _, area in members:
-            if receiver is not None:
-                patch = target[receiver]
-                by_piece.setdefault((patch.face_id, patch.cohort_id), []).append((receiver, area))
-    for members in by_piece.values():
-        total = sum((a for _, a in members), Fraction(0))
     out = {}
     for source, (members, total, largest) in groups.items():
         heights, energy, inherited = values[source]

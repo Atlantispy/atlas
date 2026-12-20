@@ -380,7 +380,7 @@ class ExactIncompatibility(ValueError):
 
 
 def functional_bounds(matrix, target, keys, base_keys, signed_tau, conversion, *,
-                      gradient, observation, cancelled=None, evidence=None, before_exact=None):
+                      gradient, cancelled=None, evidence=None, before_exact=None):
     """Certify physical coefficient bounds or compute exact singleton fallback.
 
     An interval certificate proves Gram nonsingularity and the unique exact dual.
@@ -397,7 +397,6 @@ def functional_bounds(matrix, target, keys, base_keys, signed_tau, conversion, *
             raise CancelledError('Certified functional cancelled')
 
     check()
-    _, _ = observation(base_keys[0]), observation(base_keys[1])
     try:
         result = K.certified_weights(matrix, target, keys, base_keys, signed_tau, conversion,
                                      cancelled=check, evidence=audit['interval'])
@@ -508,9 +507,6 @@ def functional_bounds(matrix, target, keys, base_keys, signed_tau, conversion, *
         scaled[key] = sum((a*b for a, b in zip(values, dual, strict=True)), G.mpq(0))
     scaled[base_keys[0]] = scaled.get(base_keys[0], G.mpq(0))+signed_tau
     scaled[base_keys[1]] = scaled.get(base_keys[1], G.mpq(0))-signed_tau
-    {key: observation(key) for key in scaled}
-    for j in range(size):
-        check()
     factors = dict(zip(keys, conversion, strict=True))
     factors.update({key: factors.get(key, G.mpq(1)) for key in base_keys})
     physical = {key: value*factors[key] for key, value in scaled.items()}
@@ -644,7 +640,7 @@ def reconstruct(payload, *, boundary_point_faces, boundary_power_faces,
             attempts.append(audit)
             try:
                 result, audit = functional_bounds(matrix, target, keys, (ki, kj), sign*tau, conversion,
-                    gradient=gradient, observation=observation, cancelled=check, evidence=audit,
+                    gradient=gradient, cancelled=check, evidence=audit,
                     before_exact=None if observe is None else lambda item: observe('before-exact-gram',
                         dict(face_id=fid, expansion=expansions, diagnostics=item)))
                 break

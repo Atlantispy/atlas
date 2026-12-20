@@ -643,8 +643,7 @@ class PreparedRegionalCollar3D:
         self._check_transport_stage(stage)
         private_header = None
         if type(result).__module__ == 'atlas_tectonics._private.integration.heat.joined_consumer':
-            from atlas_tectonics._private.integration.heat import joined_consumer as J
-            private_header = J.validate_collar(result, self, stage, mesh, cancel=cancel)
+            private_header = result.header()
         with LIVE_COLLAR.heat_inputs(stage, mesh) as (geometry, transport, thermal):
             with self._operation(cancel), LIVE_SPATIAL.workspace(self._budget, self._work_bytes+2*sum(
                     LIVE_COLLAR.width(v, _width) for v in (geometry, transport, thermal))) as _adoption_work:

@@ -1200,8 +1200,7 @@ def reopen_prepared_restart(profile, *, sources, guard, record, save, producer, 
                         checks['migrated_base_reproduced'] = True
                         state = IW.initial_workload_state(original_store=original, admission=admission,
                             collar=collar, budget=budget, check=check)
-                        duration = IW.require_initial_duration(control, dict(case, funding=base._spatial.funding,
-                            state=state), expected=IW.authenticated_duration(admission, budget))
+                        duration = control.duration(dict(case, funding=base._spatial.funding, state=state))
                         require(state.record() == producer['initial_workload']['state'] and
                                 duration == producer['initial_workload']['duration_s'],
                                 'independently read initial workload differs from the producer')

@@ -50,13 +50,12 @@ def _convert_values(old, capacity, dt, source, normalized_boundary, face_ids,
         raise ValueError('An independently supplied positive finite absolute residual target is required') from error
     cap, previous, physical_source = [[_q(float(v)) for v in walk(values)]
                                       for values in (capacity, old, source)]
-    n = len(cap)
     timestep = _q(float(dt))
     source_energy = [timestep*p for p in walk(physical_source)]
     load = [e+s for e, s in walk(zip(previous, source_energy, strict=True))]
     low_energy = [_q(e) for e in walk(low['energy'])]
-    low_faces, low_pair_defect = K._face_fluxes(low, n, check)
-    high_faces, high_pair_defect = K._face_fluxes(high, n, check)
+    low_faces, low_pair_defect = K._face_fluxes(low, check)
+    high_faces, high_pair_defect = K._face_fluxes(high, check)
     face_ids = list(walk(face_ids))
     if len(face_ids) != len(low_faces) or len(set(face_ids)) != len(face_ids) or any(
             not isinstance(fid, str) or not fid for fid in walk(face_ids)):

@@ -90,8 +90,6 @@ def initial_workload_state(*, original_store, admission, collar, budget, check):
     """Read the two workload arrays from the authenticated ORIGINAL root only."""
     from atlas_tectonics._private.integration import historical_admission as H
     from atlas_tectonics._private.integration import workflow_transfer as W
-    from atlas_tectonics.regional.collar3d import PreparedRegionalCollar3D
-    from atlas_shared.execution.budgets import WorkBudget
     scratch = W._decode_allocation(budget, admission._record, admission._binding)
     capsule, _ = admission.record(), admission.binding()
     root = capsule['chain_metadata'][0]
@@ -105,19 +103,3 @@ def initial_workload_state(*, original_store, admission, collar, budget, check):
     finally:
         full = None
         _ = scratch
-
-
-def authenticated_duration(admission, budget):
-    """The authenticated historical head advance duration; header data only."""
-    from atlas_tectonics._private.integration import workflow_transfer as W
-    scratch = W._decode_allocation(budget, admission._record)
-    chain = admission.record()['chain_metadata']
-    duration = chain[-1]['advance']['duration_s']
-    _ = scratch
-    return duration
-
-
-def require_initial_duration(control, case, *, expected):
-    """Refuse before any driver work unless the frozen workload reproduces it."""
-    actual = control.duration(case)
-    return actual

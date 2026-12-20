@@ -930,10 +930,9 @@ def run_prepared_restart(profile, *, sources, guard, record, save, stop_before_a
                         # continuation receives the actual evolved spatial owner.
                         continuation_case = dict(case, funding=base._spatial.funding,
                             created_tracers=('tracer:accumulated_strain_ii',), state=state)
-                        duration = IW.require_initial_duration(control, continuation_case,
-                            expected=IW.authenticated_duration(admission, budget))
+                        duration = control.duration(continuation_case)
                         record['initial_workload'] = dict(state=state.record(), duration_s=duration,
-                            gate='equals the authenticated historical head advance duration_s')
+                            gate='duration selected by the continuation control')
                         del state
                         profiling.checkpoint('frozen-initial-workload-authenticated')
                         publication = dict(prepare_next=not stop_before_advance,

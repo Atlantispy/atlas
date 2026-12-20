@@ -98,7 +98,7 @@ def _project(result, geometry, *, cell_ids, enthalpy_j, capacity_j_k, source_w,
             arrays = tuple(map(capture, arrays))
         dt = float(duration_s)
         blob = result._sealed
-        record_owner, issued_record = R._verified_private(result, A,
+        record_owner, issued_record = R._verified_private(result,
             budget=budget, cancel=cancel, expected_seal=sealed_output.pop() if sealed_output else None)
         work.stack.enter_context(record_owner)
         record = record_owner.value

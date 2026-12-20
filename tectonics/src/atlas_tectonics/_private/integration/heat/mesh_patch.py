@@ -8,8 +8,7 @@ history, execution, source code or a saved checkpoint; it cannot advance.
 
 The exact source transform appends an explicit preparation-only entrypoint.
 It leaves bind_owner_call, all source pins and the ordinary forward/cold routes
-unchanged. In particular _verify_call_record still requires legacy _encoded,
-and joined finish still embeds a full thermal_mesh. Neither is bypassed here.
+unchanged. Joined finish still embeds a full thermal_mesh, which is not bypassed here.
 """
 from __future__ import annotations
 

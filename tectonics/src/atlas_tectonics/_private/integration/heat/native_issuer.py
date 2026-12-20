@@ -34,7 +34,6 @@ from decimal import Decimal
 from fractions import Fraction
 import hashlib
 import json
-import sys
 import weakref
 from typing import cast
 
@@ -44,7 +43,6 @@ from atlas_tectonics._private.integration.heat import predictor_saves as PREDICT
 from atlas_tectonics._private.integration.heat import heat_ledger_issuer_patch as HEAT_LEDGER
 from atlas_tectonics._private.integration.geometry import live_spatial_patch as LIVE_SPATIAL
 from atlas_tectonics._private.codecs import heat_ledger_tables as HEAT_TABLES
-from atlas_tectonics._private.integration.heat import indexed_runtime as INDEXED
 from atlas_tectonics._private.integration.heat import mesh_patch as INDEXED_INPUTS
 from atlas_tectonics._private.integration.geometry import spatial_indexed_patch as INDEXED_SPATIAL
 from atlas_tectonics._private.integration.heat import issuer_resources as RESOURCES
@@ -54,7 +52,6 @@ from atlas_tectonics.integration.coupling.regional_inventory import _project
 from atlas_tectonics.integration.coupling.spatial_transport import _json_encoding_capacity
 from atlas_shared.execution.budgets import _workspace
 from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
-from atlas_tectonics._exact_runtime import selected
 
 METHOD = 'private:uniform-k-composed-forward-contract.r12'
 SCHEMA = 'atlas.private.composed-heat-advance.r12'
@@ -358,39 +355,8 @@ def _bind_indexed_owner_call(owner, step, mesh, *, g, t, origin, target,
     del assembly
     return out
 
-def _verify_call_record(call, meta, cancel=None):
-    _check(cancel)
-    return meta
-
-
-def _verify_funded_call_record(call, meta, cancel):
-    with RESOURCES.workspace(call._budget, 65536, cancel=cancel, category='private-heat-identity-work'):
-        pass
-
-
-def _verified_call_with_binding(call, cancel):
-    snapshot = call._snapshot
-    metadata = snapshot._metadata
-    view = RESOURCES.decoded(metadata, budget=call._budget, cancel=cancel)
-    return view, (snapshot, metadata)
-
-
 def _verified_call(call, cancel=None):
-    view, _ = _verified_call_with_binding(call, cancel)
-    return view
-
-
-def _verify_call(call, cancel=None):
-    with _verified_call(call, cancel):
-        pass
-
-
-def _reverify_borrowed_call(call, meta, metadata_binding, cancel):
-    snapshot, metadata = metadata_binding
-    if not (call._snapshot is snapshot and snapshot._metadata is metadata):
-        _verify_call(call, cancel)
-    else:
-        _check(cancel)
+    return RESOURCES.decoded(call._snapshot._metadata, budget=call._budget, cancel=cancel)
 
 
 @dataclass(frozen=True, slots=True, weakref_slot=True, init=False)
@@ -427,15 +393,14 @@ class ComposedHeatResult:
 
 def advance(call, *, cancel=None):
     """Fixed forward producer only; derived owned stages, no manual allowance."""
-    metadata_owner, metadata_binding = _verified_call_with_binding(call, cancel)
-    with metadata_owner:
+    with _verified_call(call, cancel) as metadata_owner:
         meta = metadata_owner.value
         with RESOURCES.decoded(call._plan, budget=call._budget, cancel=cancel) as plan_owner:
             plan = plan_owner.value
             n = len(call._geometry._cells)
             with RESOURCES.workspace(call._budget, 65536+1024*(8*n+32), cancel=cancel,
                                      category='private-heat-call-array-copies'):
-                return _advance_verified(call, meta, plan, cancel, metadata_binding)
+                return _advance_verified(call, meta, plan, cancel)
 
 
 def _result_arrays(projected, inputs):
@@ -447,7 +412,7 @@ def _result_arrays(projected, inputs):
             'input_source_w': inputs['source_w']}
 
 
-def _advance_verified(call, meta, plan, cancel, metadata_binding):
+def _advance_verified(call, meta, plan, cancel):
     inputs = {name: call._snapshot.array(name) for name in call._snapshot.array_names}
     values = {name: array.tolist() for name, array in inputs.items()}
     conductivity = plan['conductivity_w_m_k']
@@ -466,7 +431,7 @@ def _advance_verified(call, meta, plan, cancel, metadata_binding):
         del issued_inputs
         try:
             produced, diagnostics = numerical_owner.value
-            _reverify_borrowed_call(call, meta, metadata_binding, cancel)
+            _check(cancel)
             projection_owner = N._project(produced, call._geometry, cell_ids=meta['cell_ids'],
                 enthalpy_j=values['enthalpy_j'], capacity_j_k=values['capacity_j_k'],
                 source_w=values['source_w'], duration_s=meta['duration_s'], state_id=meta['state_id'],
@@ -512,7 +477,7 @@ def _advance_verified(call, meta, plan, cancel, metadata_binding):
                 raise
             snapshot = HEAT_LEDGER.package_result(record, _result_arrays(projected, inputs), call, cancel=cancel)
             object.__setattr__(result, '_snapshot', snapshot)
-            _reverify_borrowed_call(call, meta, metadata_binding, cancel)
+            _check(cancel)
             # All borrowed numerical records die before their owning workspace.
             del projected, private, record
     return result

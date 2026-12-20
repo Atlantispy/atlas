@@ -116,7 +116,7 @@ def _residual(energy, faces, load, check):
     return values
 
 
-def _face_fluxes(result, count, check):
+def _face_fluxes(result, check):
     G = A.exact_library()
     evidence = result['evidence']
     faces, defect_max = [], G.mpq(0)
@@ -195,9 +195,8 @@ def _correct(low, cap, low_faces, high_faces, bounds, permitted, check, *, admit
     admit('full_correction', low=low, cap=cap, low_faces=low_faces, high_faces=high_faces,
           bounds=bounds, permitted=tuple(permitted))
     G = A.exact_library()
-    {f for f, (_, j, _) in _walk(enumerate(low_faces), check) if j is None}
     full, full_faces, full_alphas, corrections = low[:], [], [], []
-    for f, ((i, j, lo), (hi, hj, high)) in _walk(enumerate(zip(low_faces, high_faces, strict=True)), check):
+    for f, ((i, j, lo), (_hi, _hj, high)) in _walk(enumerate(zip(low_faces, high_faces, strict=True)), check):
         allowed = j is not None or f in permitted
         delta = lo-high if allowed else G.mpq(0)
         corrections.append((i, j, delta))
@@ -430,13 +429,12 @@ def _finish(old, capacity, dt, source, normalized_boundary, face_ids, low, high,
         raise ValueError('An independently supplied positive finite absolute residual target is required') from error
     cap, previous, physical_source = [[_q(float(v)) for v in _walk(values, check)]
                                       for values in (capacity, old, source)]
-    n = len(cap)
     timestep = _q(float(dt))
     source_energy = [timestep*p for p in _walk(physical_source, check)]
     load = [e+s for e, s in _walk(zip(previous, source_energy, strict=True), check)]
     low_energy = [_q(e) for e in _walk(low['energy'], check)]
-    low_faces, low_pair_defect = _face_fluxes(low, n, check)
-    high_faces, high_pair_defect = _face_fluxes(high, n, check)
+    low_faces, low_pair_defect = _face_fluxes(low, check)
+    high_faces, high_pair_defect = _face_fluxes(high, check)
     face_ids = list(_walk(face_ids, check))
     if len(face_ids) != len(low_faces) or len(set(face_ids)) != len(face_ids) or any(
             not isinstance(fid, str) or not fid for fid in _walk(face_ids, check)):

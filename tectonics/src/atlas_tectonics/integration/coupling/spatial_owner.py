@@ -982,8 +982,6 @@ class PreparedSpatialOwner:
                 _SV.exchange_identity(exchange, state.state_id, _hash, audit_arrays)
             transport = {k.removeprefix('spatial-transport:'): v for k, v in cast(dict, audit_arrays).items()
                          if k.startswith('spatial-transport:')}
-            heat = {k.removeprefix('joined-heat:'): v for k, v in cast(dict, audit_arrays).items()
-                    if k.startswith('joined-heat:')}
             with self._budget.reserve(65536+_SV.native_workspace(exchange, _width)+3*sum(v.nbytes for v in cast(dict, audit_arrays).values()),
                                       category='spatial-audit-restore'):
                 None if proved else _SV.snapshot(exchange['transport'], transport, RegionalMechanicalSnapshot)
@@ -992,6 +990,8 @@ class PreparedSpatialOwner:
                     J.validate_saved_exchange(self, state, exchange, audit_arrays,
                         composed_checkpoint, collar_state=collar_state, cancel=cancel)
                 else:
+                    heat = {k.removeprefix('joined-heat:'): v for k, v in cast(dict, audit_arrays).items()
+                            if k.startswith('joined-heat:')}
                     RegionalMechanicalSnapshot(exchange['joined_heat'], heat)
                 if self._finite is not None:
                     finite = exchange.get('finite_proposal')
