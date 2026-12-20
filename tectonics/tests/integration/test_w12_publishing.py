@@ -21,7 +21,7 @@ from tests.fixtures.w04_regional_fixtures import WORKFLOW_POLICY as W04_POLICY, 
 from tests.fixtures.w05_workflow_fixtures import POLICY as W05_POLICY, extension_motion
 from tests.fixtures.w07_workflow_fixtures import make_workflow_fixture as w07_fixture
 from tests.fixtures.w08_workflow_fixtures import make_workflow_fixture as w08_fixture
-from tests.history.test_tectonic_history import make_history_fixture
+from tests.fixtures.tectonic_history_fixtures import make_history_fixture
 from tests.fixtures.w06_workflow_case import route_fixture
 
 

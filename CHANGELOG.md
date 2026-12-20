@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev474 - 2026-12-20
+
+- Share tectonic-history case builders, raw temporary store policy, constants, and array reader in `tectonic_history_fixtures.py` (with `strict=True` on its `zip` call). `test_validation_gaps`, `test_w12_ports`, `test_w12_publishing`, and `check_tectonic_history` now import the fixture directly. `test_tectonic_history.py` retains `evaluate`, `InterruptingStore`, and `TectonicHistoryTests`.
+- Fresh `check_tectonic_history` `source_binding()` inventories now record `tests/fixtures/tectonic_history_fixtures.py` in place of `tests/history/test_tectonic_history.py` and no longer record the empty `tests/history/__init__.py`. Earlier reports retain their original digests.
+- `IT-07` remains open with `6` package-qualified imports (`5` callers, `3` targets) and `7` imports in the broader inventory (`6` callers, `3` targets).
+- Package sources in `tectonics/src` and `shared` are unchanged. The version bump to `0.1.0.dev474` changes W12 execution identity under the `0.1.0.dev428` continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev473 - 2026-12-20
 
 - Share W07 workflow preparation, store policy and output signatures in w07_workflow_fixtures.py. W07 workflow tests, W12 ports and publishing tests now import the fixture directly.
