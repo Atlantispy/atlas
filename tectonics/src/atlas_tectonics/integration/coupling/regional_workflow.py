@@ -22,13 +22,8 @@ from atlas_tectonics.integration import bridges as B
 from atlas_tectonics.integration import material as M
 from atlas_tectonics.integration.geometry import sphere as S
 from atlas_tectonics.integration.coupling.regional_evolution import PreparedRegionalOwner, CellAllocation, RegionalVolumeMap, RegionalOwnerRefused
-from atlas_tectonics.codecs.storage import ArrayStore, StoreConflict
 from atlas_tectonics.integration.resources import canonical_json as _json, json_sha256 as _hash
-from atlas_tectonics._validation import without_effort as _without
-from typing import TYPE_CHECKING, Any, cast
-if TYPE_CHECKING:
-    from atlas_tectonics.integration.coupling.exterior_state import ExteriorFVState, PreparedExteriorOwner
-    from atlas_tectonics.integration.geometry.differential_geometry import DifferentialPartition
+from typing import Any, cast
 
 
 SCHEMA = 'atlas.regional-owner-workflow.v1'
@@ -730,7 +725,6 @@ class CollarWorkflow:
             exterior_definition = cls._exterior_inputs(exterior_owner, collar, funding, budget)
             cls._identity(collar, funding, exterior_definition)
             collar.descriptor()
-            from atlas_tectonics._private.codecs.compact_contracts import proving
             # Decision 578: in both modes, today's refusal of an indexed initial state on a store with a scope.
             self = cls._issued(store, collar, owner, funding, root, budget, exterior_owner)
             self._owns_exterior_owner = owns_exterior
@@ -1192,4 +1186,3 @@ class CollarWorkflow:
 
     def __exit__(self, *_):
         self.close()
-from atlas_tectonics._private.integration.geometry import spatial_validation_patch as _SV  # compact validation r1

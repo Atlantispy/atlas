@@ -193,7 +193,6 @@ def finite_birth_stocks(registry, supply, column, *, native, sphere, finite_area
 
 def _finite_birth_stocks(registry, supply, column, *, native, source_context, finite_area_m2,
                          enthalpy_reference_k, budget):
-    from atlas_tectonics.integration.geometry.sphere import RIDGE
     plate = source_context['plate_id']
     source_id = birth_source_id(supply, column)
     rows = registry.rows
@@ -302,7 +301,6 @@ def validate_birth_stocks(registry, stocks, *, native, funding, budget):
     physical stocks and lineage must still reproduce their declared funding.
     """
     from atlas_tectonics.integration.transfer import Supply, Sink
-    from atlas_tectonics.integration.geometry.sphere import TRENCH
     with budget.reserve(65536+8*_width(stocks), category='regional-finite-birth-restore'):
         funding.descriptor()
         names = registry.field_names(k for k in funding.arrays() if k.startswith('tracer:'))

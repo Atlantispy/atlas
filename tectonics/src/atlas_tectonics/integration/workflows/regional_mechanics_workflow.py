@@ -11,7 +11,7 @@ import numpy as np
 
 from atlas_tectonics._validation import TectonicsError, scalar, input_shape, read_array, frozen
 from atlas_tectonics._validation import within_budget
-from atlas_tectonics.materials.constitutive import _json, _cancel
+from atlas_tectonics.materials.constitutive import _json
 from atlas_tectonics.history.geological_records import GeologySource
 from atlas_tectonics.regional.execution import (RegionalMechanicalSnapshot, PreparedRegionalStokes2D, _hash, _array_hash)
 from atlas_tectonics.regional.strength import solve_regional_strength
@@ -19,7 +19,6 @@ from atlas_tectonics.regional.thermomechanical import RegionalThermalBodyForce, 
 from atlas_tectonics.regional.transport import RectangularTransportGrid, PreparedHeatTransport, HeatBoundary
 from atlas_tectonics.mechanics.free_surface import PreparedFreeSurface2D
 from atlas_tectonics.planet.surface_geometry import SurfaceProjection
-from atlas_tectonics.planet.timebase import interval_partition
 from atlas_tectonics.integration.resources import select_budget
 from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.integration.resources import _budget_statistics

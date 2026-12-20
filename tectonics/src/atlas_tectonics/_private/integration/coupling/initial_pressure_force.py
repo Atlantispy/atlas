@@ -18,7 +18,6 @@ from atlas_tectonics.integration.coupling import regional_driving as R
 
 from atlas_tectonics.integration.geometry import volume as V
 
-from atlas_tectonics.integration.geometry import wall_measures as W
 
 from atlas_tectonics.integration.coupling.pressure_coupling import radial_gravity_field
 

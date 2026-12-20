@@ -18,7 +18,6 @@ from atlas_tectonics.integration.resources import canonical_json
 from atlas_tectonics.integration.geometry import volume as V, volume_bounds as B
 from atlas_tectonics.integration.geometry import volume_overlap as O
 from . import exterior_mesh as E
-from atlas_tectonics.integration import support as U
 from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
 
 

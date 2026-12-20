@@ -311,7 +311,6 @@ class PreparedRegionalDriving:
                  exterior_angular_rate_basis=None, exterior_constraint_source=None,
                  global_angular_rate_basis=None, global_constraint_source=None):
         self._guard = None
-        from atlas_tectonics.integration.geometry.differential_trace import DifferentialPlateBoundaryLift
         self._budget, self._lift = budget, lift
         self._owned_pressure = None
         self._current_background = None
@@ -338,7 +337,6 @@ class PreparedRegionalDriving:
             elif lift._current_pose is not None:
                 raise TectonicsError('a current-pose lift cannot consume archived force/drag axes')
             if differential_pressure is not None:
-                from atlas_tectonics.integration.geometry.differential_pressure import DifferentialPressureForcing
                 from atlas_tectonics.integration.coupling.pressure_coupling import reference_torque
                 current = differential_pressure.descriptor()
                 for key in ('native_state_id', 'spatial_state_id', 'reservoir_closure_id'):

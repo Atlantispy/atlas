@@ -6,7 +6,6 @@ SPDX-License-Identifier: AGPL-3.0-only
 """
 from dataclasses import asdict, dataclass
 from fractions import Fraction
-import hashlib
 import math
 
 import numpy as np
@@ -16,10 +15,8 @@ from atlas_tectonics.integration import _weakening as W
 from atlas_tectonics.integration import material as M
 from atlas_tectonics.integration.heat import patch_heat as H
 from atlas_tectonics.integration import support as U
-from atlas_tectonics.integration.geometry import volume as V
 from . import regional_evolution as O
-from atlas_tectonics.integration.coupling.strength import CreepLaw
-from atlas_tectonics._validation import TectonicsError, frozen
+from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
 from atlas_tectonics.regional.execution3d import _array, _cancel
 from atlas_tectonics.integration.resources import select_budget

@@ -27,7 +27,6 @@ from atlas_tectonics._exact_runtime import selected
 from atlas_tectonics._validation import TectonicsError
 from atlas_shared.exact.exact_arithmetic import CarrySum, tree_sum
 from atlas_tectonics.integration.geometry.collar_geometry import _partition
-from atlas_tectonics.integration.coupling.exterior_mesh import ExteriorMesh
 from atlas_tectonics.integration.heat.mimetic_heat import EXTREMUM, MimeticGeometry, PreparedMimeticHeat3D, _enc, _q
 from atlas_tectonics.integration.coupling.regional_inventory import ComponentRegistry, _width, _project
 from atlas_tectonics.integration.coupling.spatial_ale import SpatialALEGraph, close_spatial_ale
@@ -847,8 +846,6 @@ class PreparedSpatialOwner:
         if self._heat_label == 'PRIVATE uniform-k composed physical-face heat; original transported caloric stocks':
             from atlas_tectonics._private.integration.heat import joined_consumer as J
             return J.finish(self, step, mesh, heat, collar_advance, cancel=cancel)
-        from atlas_tectonics.integration.heat.mimetic_heat import MimeticHeatResult
-        from atlas_tectonics.regional.collar3d import RegionalCollarAdvance
         scope = _EXCHANGE_RECORD.required_scope(self)
         with LIVE_SPATIAL.input_stack() as _live_inputs, LIVE_SPATIAL.input_stack() as graph_stack:
             graph = graph_stack.enter_context(LIVE_SPATIAL.record_access(step.graph, scope=scope))

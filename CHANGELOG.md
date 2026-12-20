@@ -3,6 +3,19 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev435 - 2026-12-20
+
+### Coupling and workflow cleanup (audit CP-18)
+
+- Removed 37 unused imports from 13 modules. Workflow exports no longer
+  follow the base array chain for each field and discard the result.
+  They still store the supplied array and its field metadata.
+- Updated four documentation links to the corresponding source lines.
+- The version bump changes execution identity. The W12 continuation rules
+  introduced in `0.1.0.dev428` still apply. Separately, `check_w07_mechanics.py`
+  binds reports to source files, so earlier W07 reports cannot be used with
+  the changed sources.
+
 ## 0.1.0.dev434 - 2026-12-20
 
 ### Unused imports, locals and loop variables removed from 23 domain modules (audit MD-32)

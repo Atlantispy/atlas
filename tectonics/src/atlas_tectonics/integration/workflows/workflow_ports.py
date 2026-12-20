@@ -91,9 +91,6 @@ class _Port:
         self.specs = {}
 
     def add(self, name, value, *, support, owner, units=None, known=None, columns=None):
-        backing = value
-        while type(backing) is np.ndarray:
-            backing = backing.base
         leaf = name.rsplit('.', 1)[-1]
         if units is None:
             if leaf in _DIMENSIONLESS or value.dtype.kind in 'biu' or leaf.endswith('_known'):

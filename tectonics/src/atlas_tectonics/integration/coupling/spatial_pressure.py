@@ -15,7 +15,6 @@ import numpy as np
 from . import pressure_coupling as C
 from atlas_tectonics.mechanics.pressure_midpoint_values import _divide
 from atlas_tectonics.integration.geometry import volume as V, volume_overlap as O
-from . import current_force_pose as F
 from atlas_tectonics.integration.geometry import wall_measures as W
 from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
 
@@ -708,14 +707,9 @@ def spatial_pressure_correction(sphere, moving, support, base_port, funding, col
     planar heat surrogate is never used to locate a pressure-wall intersection.
     Original profiles are subtracted references, not a second active inventory.
     """
-    from atlas_tectonics.integration import material as M, ports as P
+    from atlas_tectonics.integration import material as M
     from atlas_tectonics.integration.heat import patch_heat as PH
     from . import exterior_mesh as E
-    from atlas_tectonics.integration.geometry.collar_geometry import FullCellFunding
-    from atlas_tectonics.integration.coupling.radial_pressure import RadialPressureTrace
-    from atlas_tectonics.integration.coupling.spatial_owner import SpatialExteriorState
-    from atlas_tectonics.regional.collar3d import PreparedRegionalCollar3D, RegionalCollarState
-    from atlas_shared.execution.budgets import WorkBudget
     M.bound_moving(moving, sphere)
     # The immutable snapshot sizes admit their record/array copies. Per-cell
     # exact arithmetic is charged separately, one live operation at a time.

@@ -15,8 +15,8 @@ from typing import Iterator
 import numpy as np
 
 from atlas_tectonics._validation import TectonicsError, scalar, frozen, input_shape, snapshot
-from atlas_tectonics.mechanics.compaction_columns import (CompactionState, DrainedCompactionConditions,
-    advance_compaction, compaction_from_geological_column, compaction_geometry,
+from atlas_tectonics.mechanics.compaction_columns import (CompactionState,
+    advance_compaction, compaction_from_geological_column,
     save_compaction_state, load_compaction_state, _json, _cancel)
 from atlas_tectonics.materials.constitutive import BoussinesqMaterial
 from atlas_tectonics.materials.materials import (MaterialState, MaterialCohort, MaterialBoundary,

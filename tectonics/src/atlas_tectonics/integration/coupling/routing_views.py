@@ -8,7 +8,6 @@ Diagnostic workspace and exception ownership belong to the enclosing operation.
 SPDX-License-Identifier: AGPL-3.0-only
 """
 from contextlib import ExitStack, nullcontext
-import math
 import re
 import sys
 

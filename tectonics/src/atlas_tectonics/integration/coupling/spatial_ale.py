@@ -15,7 +15,6 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from fractions import Fraction as Q
 from itertools import product
-import hashlib
 import math
 import weakref
 from typing import cast

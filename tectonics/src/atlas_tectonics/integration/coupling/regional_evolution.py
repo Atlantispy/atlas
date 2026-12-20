@@ -21,9 +21,8 @@ from atlas_tectonics.integration import bridges as B
 from atlas_tectonics.integration import material as M
 from atlas_tectonics.integration import support as U
 from atlas_tectonics.integration.geometry import volume as V
-from atlas_tectonics.integration.coupling.strength import CreepLaw
 from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
-from atlas_tectonics.regional.execution3d import SIDES, PreparedRegionalStokes3D
+from atlas_tectonics.regional.execution3d import PreparedRegionalStokes3D
 from atlas_tectonics.regional.execution3d import _digest_array
 from atlas_tectonics.mechanics.stokes_execution import _factored_scale
 from atlas_tectonics.integration.resources import canonical_json
