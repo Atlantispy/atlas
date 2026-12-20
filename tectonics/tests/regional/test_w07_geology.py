@@ -23,7 +23,7 @@ from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from tests.fixtures.w01_geology_fixtures import (ROCK, SOURCE, TEMP, column,
     initial, layer)
 from tests.fixtures.w01_forcing_fixtures import box, definition, motion, planar
-from tests.integration.test_w01_workflow import workflow_fixture, STEADY_LEFT, RIGHT
+from tests.fixtures.w01_workflow_fixtures import workflow_fixture, STEADY_LEFT, RIGHT
 
 
 def geology_fixture(*, layered=False, thermal=False, speed=0., density_law='reference-constant',

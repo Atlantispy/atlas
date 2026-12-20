@@ -36,6 +36,7 @@ def sources():
              ROOT/'tests/integration/test_precursor_scaling.py', ROOT/'tests/regional/test_w07_geology.py',
              ROOT/'tests/fixtures/w01_forcing_fixtures.py',
              ROOT/'tests/fixtures/w01_geology_fixtures.py',
+             ROOT/'tests/fixtures/w01_workflow_fixtures.py',
              ROOT/'tests/integration/test_w07_workflow.py', ROOT/'tools/check/check_w07_mechanics.py',
              ROOT/'docs/W07_REGIONAL_MECHANICS.md', ROOT/'cases/w07_mechanics.json',
              Path(__file__)]

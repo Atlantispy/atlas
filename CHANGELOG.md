@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev468 - 2026-12-20
+
+- Move W01 planar and spherical workflow cases, cohort definitions, cohort values and reservoir boundaries into the indexed w01_workflow_fixtures.py. W01 acceptance and W07 geology no longer import other test modules. The cold restore subprocess imports boundaries directly from the fixture.
+- check_w07_workflow.sources() now includes tests/fixtures/w01_workflow_fixtures.py. Earlier reports retain their original digests.
+- IT-07 remains open with 22 package-qualified imports (16 callers, 7 targets) and 25 imports in the broader inventory (19 callers, 9 targets).
+- Package sources in tectonics/src and shared are unchanged. The version bump to 0.1.0.dev468 changes W12 execution identity under the 0.1.0.dev428 continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev467 - 2026-12-20
 
 - W12 graph execution records ordered dependency ports once and copies each independently only when a stage runs. The executor validates a producer return before copying it, checks the mode on both cached and computed products, and hashes the isolated stored product once. It retains the row without another copy and skips traversal of empty cache extras. Exact mapping types, nesting limits, independent store and restore copies and all verification calls remain in place.
