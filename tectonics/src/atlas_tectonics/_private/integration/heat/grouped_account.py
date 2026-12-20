@@ -16,6 +16,7 @@ policy is an accounted bound, not an allocator/RSS or native-admission proof.
 import sys
 
 from atlas_tectonics._private.integration.heat import issuer_resources as R
+from atlas_tectonics._private.integration.heat import projection_numerics as PN
 
 
 def _calculate(ar, prior, transport_residuals, transported, public, source, outward):
@@ -43,9 +44,9 @@ in identical order. Zero-volume cells must already have been checked stockless.
     try:
         work = GMP.OwnedWorkspace(budget, 65536, category='private-heat-grouped-exact', cancelled=cancel)
         work.__enter__()
-        numerical = R.O._OwnerWorkspace(work)
+        numerical = PN.O._OwnerWorkspace(work)
         outer.stack.enter_context(R.P.OwnedSolve(None, numerical))
-        ar = R._ProjectionArithmetic(work, G, GMP, 0, 0, 1075, lambda: R.check(cancel))
+        ar = PN._ProjectionArithmetic(work, G, GMP, 0, 0, 1075, lambda: R.check(cancel))
         numerical.arithmetic = ar
         value = _calculate(ar, prior, transport_residuals, transported, public, source, outward)
         # Numerical frame has returned. Exact scalar stays owned until close.

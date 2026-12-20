@@ -197,7 +197,7 @@ def _solve(system, old, capacity, dt, source, boundary, target, *, budget, plan,
     import numpy as np
     from scipy.sparse import csr_matrix
     from scipy.sparse.csgraph import reverse_cuthill_mckee
-    from atlas_tectonics._private.integration.heat import rational_decimal as RD
+    from atlas_tectonics._private.integration.heat import rational_decimal_kernel as RD
     began, nc = perf_counter(), len(old)
     P._checkpoint(cancel, observe, 'start')
     # Callbacks can change caller-owned state between validation and assembly.
@@ -263,7 +263,7 @@ def _solve(system, old, capacity, dt, source, boundary, target, *, budget, plan,
                 if charge > dynamic.lease.count:
                     dynamic.resize_before_allocation_or_after_drop(charge)
                 P._checkpoint(cancel, observe, 'exact-solution-conversion-admitted')
-                ordered[i] = RD.dec(G.mpq(value), cancelled=cancel)
+                ordered[i] = RD.dec(G.mpq(value), cancelled=cancel, _gmp=G)
             # No borrowed MPFR value survives successful release of its owner.
             del value
             return ordered

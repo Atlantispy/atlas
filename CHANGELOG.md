@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev526 - 2026-12-20
+
+- Use `angle_scalar` for the endpoint branch of `strength._point_arc_distance` to reduce small-angle cancellation. This can change missed-face classification near the belt boundary. Mesh construction and the balance calculation for inputs admitted by both versions are unchanged.
+- Use the arithmetic in `projection_numerics.py` for grouped heat accounts, checkpoint reads and restored bindings. Remove the duplicate implementation in `issuer_resources.py` and reuse one `_LedgerArithmetic` class for cold reads. Resource diagnostics can now retain the highest-ranked equality witness.
+- Retire `tectonics/src/atlas_tectonics/_private/integration/heat/rational_decimal.py`, repoint its sole remaining caller (`mpfr_sparse_core.py`) to `rational_decimal_kernel.dec(..., _gmp=G)`, and record the retirement in `docs/RETIRED.md` and `docs/SOURCE_MOVES.tsv`.
+- `atlas-shared` remains at `0.1.49`. The version bump to `0.1.0.dev526` changes W12 execution identity under the `0.1.0.dev428` continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev525 - 2026-12-20
 
 - Remove the discarded `item.lstat()` parent-directory loop from `atlas_shared.execution.save_points.plain_path` while preserving leaf `path.lstat()`, symlink/junction refusal, and `directory` kind checks (updating shifted `#L` anchors in `shared/docs/execution.md` and `docs/SHARED_ENGINEERING.md`).

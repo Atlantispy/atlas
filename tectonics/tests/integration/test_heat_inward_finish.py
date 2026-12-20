@@ -28,7 +28,7 @@ def _equations(projected, geometry, boundary, dt, budget, cancel=None):
     plan = dict(absolute_residual_target=Q(TARGET), boundary=boundary)
     with gmp_resources.OwnedWorkspace(budget, 65536, category='private-heat-restored-equations',
                                      cancelled=cancel) as workspace:
-        ar = reader._HC.ledger_arithmetic(resources)(workspace, resources.A.exact_library(),
+        ar = reader._HC._LedgerArithmetic(workspace, resources.A.exact_library(),
             gmp_resources, len(geometry._cells), len(geometry._face_ids), 1075,
             lambda: resources.check(cancel))
         reader._equations(ar, meta, geometry, arrays, plan, dt)

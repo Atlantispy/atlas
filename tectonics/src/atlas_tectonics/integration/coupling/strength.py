@@ -1286,4 +1286,4 @@ def _point_arc_distance(point, a, b, pole):
         foot = projected/norm
         if float(np.cross(a, foot) @ pole) >= 0 and float(np.cross(foot, b) @ pole) >= 0:
             return abs(math.asin(max(-1., min(1., float(point @ pole)))))
-    return min(math.acos(max(-1., min(1., float(point @ a)))), math.acos(max(-1., min(1., float(point @ b)))))
+    return min(angle_scalar(point, a), angle_scalar(point, b))

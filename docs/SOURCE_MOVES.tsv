@@ -1155,3 +1155,4 @@ tectonics/cases/i01_separation_feasibility_v1.json	tectonics/src/atlas_tectonics
 tectonics/cases/i01_separation_law_v1.json	tectonics/src/atlas_tectonics/_fixtures/cases/i01_separation_law_v1.json
 tectonics/cases/i01_thermomechanical_motion_v1.json	tectonics/src/atlas_tectonics/_fixtures/cases/i01_thermomechanical_motion_v1.json
 tectonics/cases/i01_weakening_v1.json	tectonics/src/atlas_tectonics/_fixtures/cases/i01_weakening_v1.json
+tectonics/src/atlas_tectonics/_private/integration/heat/rational_decimal.py	tectonics/src/atlas_tectonics/_private/integration/heat/rational_decimal_kernel.py

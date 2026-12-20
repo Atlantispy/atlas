@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from atlas_tectonics._private.codecs import record_tables as _T
 from atlas_tectonics._private.codecs.record_views import RecordRef, _owned
 from atlas_tectonics._private.integration.geometry import spatial_validation_patch as V
+from atlas_tectonics._private.integration.heat import projection_numerics as PN
 
 ROW_BYTES = 4 << 20
 # Explicit scalar streaming route for exact rational rows (plan WP2: "an
@@ -202,14 +203,12 @@ def ledger_access(snapshot, budget, cancel, resources):
         stack.close()
 
 
-def ledger_arithmetic(resources):
+class _LedgerArithmetic(PN._ProjectionArithmetic):
     """Only unwrap the owned row; every numerical operation stays inherited."""
-    class Arithmetic(resources._ProjectionArithmetic):
-        def decode(self, value):
-            if type(value) is _LedgerValue:
-                return super().decode(value.value)
-            return super().decode(value)
-    return Arithmetic
+    def decode(self, value):
+        if type(value) is _LedgerValue:
+            return super().decode(value.value)
+        return super().decode(value)
 
 
 def ledger_codec(view, budget, cancel, resources):

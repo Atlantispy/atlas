@@ -21,6 +21,7 @@ import numpy as np
 from atlas_tectonics._private.integration.heat import checkpoint_consumer as C
 from atlas_tectonics._private.integration.heat import issuer_resources as R
 from atlas_tectonics._private.integration.heat import native_issuer as I
+from atlas_tectonics._private.integration.heat import projection_numerics as PN
 from atlas_tectonics._private.integration.heat import snapshot_store as STORE
 from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
 from atlas_tectonics.integration.heat.mimetic_heat import MimeticGeometry
@@ -88,7 +89,7 @@ def _equations_body(snapshot, meta, geometry, expected, plan, dt, budget, cancel
     from atlas_tectonics._private.integration.heat import gmp_resources as GMP
     workspace = GMP.OwnedWorkspace(budget, 65536, category='private-cold-heat-equations', cancelled=cancel)
     workspace.__enter__()
-    owner = R.O._OwnerWorkspace(workspace)
+    owner = PN.O._OwnerWorkspace(workspace)
     try:
         ar = arithmetic_type(workspace, G, GMP, len(geometry._cells), len(geometry._face_ids),
                                      1075, lambda: R.check(cancel))
@@ -399,9 +400,9 @@ def _restore(store, receipt, owner, parent_spatial_state, parent_collar_state, s
             from atlas_tectonics._private.integration.heat import gmp_resources as GMP
             arithmetic = GMP.OwnedWorkspace(budget, 65536, category='private-cold-input-projection', cancelled=cancel)
             arithmetic.__enter__()
-            held = R.O._OwnerWorkspace(arithmetic)
+            held = PN.O._OwnerWorkspace(arithmetic)
             try:
-                arithmetic_type = _HC.ledger_arithmetic(R) if cold else R._ProjectionArithmetic
+                arithmetic_type = _HC._LedgerArithmetic if cold else PN._ProjectionArithmetic
                 ar = arithmetic_type(arithmetic, R.A.exact_library(), GMP, len(geometry._cells),
                     len(geometry._face_ids), 1075, lambda: R.check(cancel))
                 held.arithmetic = ar

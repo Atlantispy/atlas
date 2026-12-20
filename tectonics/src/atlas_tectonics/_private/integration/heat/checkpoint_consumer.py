@@ -24,6 +24,7 @@ import sys
 from atlas_tectonics._private.integration.heat import native_issuer as I
 from atlas_tectonics._private.integration.heat import public_float as PUBLIC
 from atlas_tectonics._private.integration.heat import issuer_resources as R
+from atlas_tectonics._private.integration.heat import projection_numerics as PN
 from atlas_tectonics._private.integration.heat import snapshot_store as STORE
 
 SCHEMA = 'atlas.private.i12-detached-checkpoint-consumer.r10'
@@ -167,9 +168,9 @@ def _validate(snapshot, call, *, expected_result_id, cancel=None):
                 I.F.METER.scope(call._budget, I.F.METER_POLICY, ('private-heat-restored-equations',), 'restored-equations'):
             workspace = GMP.OwnedWorkspace(call._budget, 65536, category='private-heat-restored-equations', cancelled=cancel)
             workspace.__enter__()
-            owner = R.O._OwnerWorkspace(workspace)
+            owner = PN.O._OwnerWorkspace(workspace)
             try:
-                ar = _HC.ledger_arithmetic(R)(workspace, G, GMP, n, nf, 1075, lambda: R.check(cancel))
+                ar = _HC._LedgerArithmetic(workspace, G, GMP, n, nf, 1075, lambda: R.check(cancel))
                 owner.arithmetic = ar
                 arrays = {name: snapshot.array(name) for name in _FIELDS}
                 for output, incoming in (('input_enthalpy_j','enthalpy_j'), ('input_capacity_j_k','capacity_j_k'), ('input_source_w','source_w')):
