@@ -62,15 +62,24 @@ def main(argv=None):
     # The underlying runners use argparse's long-option abbreviations. Refuse
     # those spellings too, before any authenticated runner import/delegation.
     internal = ('--workload', '--start-gate')
-    if any(value.startswith('--') and value.split('=',1)[0] != '--'
-           and any(flag.startswith(value.split('=',1)[0]) for flag in internal)
-           for value in remaining):
-        parser.error('internal workload/start-gate arguments belong to the admitted runner child')
-    declared = argparse.ArgumentParser(add_help=False)
+    runtime_flags = ('--profile', '--profile-sha256', '--save-root')
+    for value in remaining:
+        if value == '--':
+            break
+        option = value.split('=', 1)[0]
+        if not option.startswith('--') or option == '--':
+            continue
+        if any(flag.startswith(option) for flag in internal):
+            parser.error('internal workload/start-gate arguments belong to the admitted runner child')
+        if option not in runtime_flags and any(flag.startswith(option) for flag in runtime_flags):
+            parser.error(f'abbreviated runtime option is not accepted: {option}')
+    declared = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     declared.add_argument('--profile', type=Path, required=True)
     declared.add_argument('--profile-sha256', required=True)
     declared.add_argument('--save-root')
     profile_args, _ = declared.parse_known_args(remaining)
+    if name == 'run_prepared_restart' and profile_args.save_root is not None:
+        parser.error('--save-root is only supported on the fresh route')
     engine = _load_engine(name, profile_args.profile, profile_args.profile_sha256, profile_args.save_root)
     return engine.main(remaining)
 
