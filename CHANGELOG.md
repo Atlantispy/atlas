@@ -3,6 +3,11 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev446 - 2026-12-20
+
+- Share runtime relocation, adaptive rheology and result array fixtures across four R4.4 test modules. Remove both remaining imports between R4 tests and index the helpers in docs/SHARED_ENGINEERING.md. IT-07 remains open outside R4.
+- Keep tectonics/src, shared and the W07 mechanics binding to stokes_fixtures.py unchanged. The version bump changes W12 execution identity under the dev428 continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev445 - 2026-12-20
 
 - Share I03 history, bridge, junction, thin-face area and transient fixtures across 12 test modules. Remove all nine direct imports between I03 tests and both continuation script imports of sibling tests. Other IT-07 subsystems remain open.

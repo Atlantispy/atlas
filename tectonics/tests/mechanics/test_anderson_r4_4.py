@@ -15,6 +15,7 @@ from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits
 from tests.fixtures.stokes_fixtures import unit_box,unit_scales,request
 from tests.fixtures.variable_stokes_fixtures import forcing,independent_two_cell_amplitude,coupled_problem,independent_nonlinear_two_cell_rhs
 from tests.fixtures.thermochemical_fixtures import initial
+from tests.fixtures.r4_workflow_fixtures import clone_runtime
 ROOT=Path(__file__).resolve().parents[2]
 ENV={**os.environ,'OPENBLAS_NUM_THREADS':'1','MKL_NUM_THREADS':'1','OMP_NUM_THREADS':'1','NUMBA_NUM_THREADS':'1'}
 FIELDS=('u_m_s','w_m_s','pressure_pa','viscosity_cell_pa_s','viscosity_vertex_pa_s')
@@ -292,7 +293,6 @@ class AndersonRunnerTests(unittest.TestCase):
     def test_resupplied_algorithm_refused(self):
         r=self.execute(self.ref,True,1,'--nonlinear-solver','picard');self.assertNotEqual(r.returncode,0);self.assertIn('do not resupply',r.stderr)
     def test_source_relocation_copy_matches(self):
-        from tests.integration.test_convection_workflow_r4_4 import clone_runtime
         relocated=clone_runtime(self.base/'relocated')
         out=self.base/'relocated_run';r=self.execute(out,False,2);self.assertEqual(r.returncode,0,r.stderr)
         copy=self.base/'copied';shutil.copytree(out,copy)

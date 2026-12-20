@@ -26,6 +26,7 @@ from atlas_tectonics.mechanics.variable_stokes_execution import _diagnostics
 from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from tests.fixtures.stokes_fixtures import unit_box, unit_scales, request
 from tests.fixtures.variable_stokes_fixtures import independent_two_cell_amplitude
+from tests.fixtures.r4_workflow_fixtures import arrays, solve
 import tectonics.tools.report.analyse_convection_r4_4 as audit
 
 ENV = {**os.environ, 'OPENBLAS_NUM_THREADS':'1', 'OMP_NUM_THREADS':'1',
@@ -40,15 +41,6 @@ def mechanical(cls=at.PreparedVariableStokes2D, *, adaptive=True, anderson=True,
         preconditioner_reuse_policy=at.PreconditionerReusePolicy(), **kw)
 
 
-def solve(q, family='tosi-2', zero=False):
-    n=q.box.nx
-    # A non-gradient force, not a hydrostatic-only convergence test.
-    fx=np.broadcast_to(np.cos(np.pi*(np.arange(n)+.5)/n)[:,None], (n,n-1)).copy()
-    fz=np.broadcast_to(-np.cos(np.pi*(np.arange(n)+.5)/n)[None,:], (n-1,n)).copy()
-    if zero:fx[:]=0;fz[:]=0
-    return q.solve_rheology(fx,fz,np.full((n,n),1.6),at.reference_rheology(family),**request(q.box))
-
-
 def initial(case='tosi-2', n=4):
     p=at.TosiCase(case).problem(n)
     return at.ThermochemicalState(p,at.tosi_initial_temperature(n),np.zeros((n,n)),
@@ -60,10 +52,6 @@ def coupled(p, cls=at.PreparedThermochemical2D, **kw):
         anderson_policy=at.AndersonPolicy(), nonlinear_start='previous-stage1',
         preconditioner_reuse_policy=at.PreconditionerReusePolicy(),
         adaptive_inner_policy=at.AdaptiveInnerPolicy(), **kw)
-
-
-def arrays(result):
-    return {k:result.array(k).copy() for k in result.array_names}
 
 
 class PolicyTests(unittest.TestCase):

@@ -16,7 +16,7 @@ from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.mechanics.variable_stokes_execution import (
     VariableStokesSolution, _PublicationRefinementRequired)
 from tests.fixtures.stokes_fixtures import unit_box,unit_scales
-from tests.mechanics.test_adaptive_inner_r4_4 import solve,arrays
+from tests.fixtures.r4_workflow_fixtures import arrays, solve
 
 
 class ConversionLoss(at.PreparedVariableStokes2D):

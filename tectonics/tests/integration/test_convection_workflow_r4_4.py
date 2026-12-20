@@ -18,6 +18,7 @@ from unittest import mock
 import numpy as np
 import atlas_tectonics as atlas
 from atlas_shared.execution.budgets import WorkBudget
+from tests.fixtures.r4_workflow_fixtures import clone_runtime
 
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/'tools'))
@@ -37,16 +38,6 @@ def execute(root, output, *args):
 def new_run(root, output, segment=4):
     return execute(root,output,'--cells',4,'--dt',1e-5,'--max-steps',4,
         '--sample-every',1,'--save-every',2,'--segment-steps',segment)
-
-
-def clone_runtime(destination):
-    tectonics = destination/'tectonics'
-    tectonics.mkdir(parents=True)
-    for folder in ('src','tools','cases'):
-        shutil.copytree(ROOT/folder,tectonics/folder)
-    shutil.copy2(ROOT/'pyproject.toml',tectonics)  # the package reads its version beside src
-    shutil.copytree(ROOT.parent/'shared/src',destination/'shared/src')
-    return tectonics
 
 
 class DriverInputTests(unittest.TestCase):
