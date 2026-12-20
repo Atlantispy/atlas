@@ -13,13 +13,11 @@ Native restore scopes are reused. Extra snapshot/copy charges follow their
 existing width policy; these are accounting reservations, not allocator bounds.
 """
 from decimal import Decimal
-import json
 import sys
 
 from atlas_tectonics._private.integration.heat import restored_binding as B
 from atlas_tectonics._private.integration.geometry import partition_workflow_patch as _COMPACT_PARTITION
 from atlas_tectonics._private.integration.geometry import spatial_indexed_patch as _COMPACT_INDEXED
-from atlas_tectonics.integration.coupling.regional_workflow import _hash
 from atlas_tectonics.integration.coupling.regional_inventory import _width
 from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
 from atlas_tectonics.integration.reuse import ExecutionContext

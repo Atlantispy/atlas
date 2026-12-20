@@ -932,9 +932,8 @@ def _moved(network, motion, cancel, limits=None, budget=None):
         trace_subdivisions.append((boundary.left_plate_id, boundary.right_plate_id, pole, locations))
     # The surviving old material ends at X; the new ridge strip fills X--J'. The overriding face uses the same
     # trench vertex. The original swept quadrilateral already includes the transient triangle exactly once.
-    for boundary_id, role, copy, name, neighbour, keeper in trench_corners:
+    for boundary_id, _role, copy, name, neighbour, keeper in trench_corners:
         chain = chains.get(boundary_id, record[boundary_id].vertex_ids)
-        adjacent = chain[1] if role == 'start' else chain[-2]
         # A sliding junction may have inserted the carrier's old corner first. Locate X on that updated chain.
         point = _turned(frames_new[keeper], copies[copy][1])[0]
         pairs = list(zip(chain, chain[1:]))

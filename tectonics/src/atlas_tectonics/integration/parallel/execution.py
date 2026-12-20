@@ -603,7 +603,6 @@ class KernelExecutor:
                         if kind == "admitted":
                             result = checks.accept(result)
                         elif kind == "ale":
-                            from atlas_tectonics.materials.materials import MaterialTransportResult
                             state,dt,left,right,scheme=parameters
                             # Submitted velocities are identified in the returned receipt;
                             # immutable state restoration and account/shape checks occur below.

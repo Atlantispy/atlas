@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev485 - 2026-12-20
+
+- Remove 25 unused imports and six dead local assignments across 19 integration modules. Keep four workspace owners alive in escaping frames under the name `_failure_owner`. Retain the wall memo exports and both SciPy preloads. Update the checkpoint, transfer and heat references in `docs/SHARED_ENGINEERING.md`.
+- In `differential_pressure._current_regions`, skip the discarded radial bounds calculation and its transient `i03-physical-volume` reservation per non-indexed cell. That reservation can no longer cause a budget refusal. The excluded-cell reconstruction at parent line 110 remains at line 108. This is partial work on GM-21, CD-25 and CP-16.
+- Modules under `tectonics/src/atlas_tectonics/integration/` change (`shared/` is unchanged). The version bump to `0.1.0.dev485` changes W12 execution identity under the `0.1.0.dev428` continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev484 - 2026-12-20
 
 - Delete all `24` no-op `def __setattr__` pass-through overrides across the `18` `MD-25` domain modules in `mechanics/`, `regional/`, `subduction/`, `surface/`, and `thermal/` (`-66` net lines, `+0` added). Preserves `regional/transport3d.py:93-94`'s raising `__setattr__` override. `MD-25`'s immutability-restoration half remains D1/D3-gated. Updates shifted `#L` anchors in `docs/SHARED_ENGINEERING.md` (`variable_stokes_execution.py#L148 -> #L146`, `water.py#L139 -> #L136`, `hillslope.py#L218 -> #L215`) and `tectonics/docs/how-it-works/06-physical-integration.md:2871` (`collar3d.py#L592 -> #L589`).

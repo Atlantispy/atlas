@@ -132,7 +132,7 @@ def gmres(action, precondition, rhs, *, cancel=None, max_basis=32, max_restarts=
         check_event_or_callable(cancel, 'Decimal Newton direction cancelled')
         rhs = _vector(rhs)
         relative_target = D(relative_target)
-        zero, one, size = D(0), D(1), len(rhs)
+        zero, size = D(0), len(rhs)
         dot = lambda a, b: sum((x*y for x, y in zip(a, b)), zero)
         norm = lambda a: dot(a, a).sqrt()
         rhs_norm = norm(rhs)

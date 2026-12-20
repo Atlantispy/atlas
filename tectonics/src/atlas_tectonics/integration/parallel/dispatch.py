@@ -47,7 +47,7 @@ from atlas_shared.execution import budgets as R
 from atlas_tectonics.integration.parallel.worker_bootstrap import launch as _worker_launch
 from atlas_tectonics.integration.parallel.binding import (BATCH_LIMIT, WALL_KIND, BatchBinding, JobBinding,
     OwnedBatchDispatch, OwnedDispatch, batch_worker_complete, canonical, capture_runtime,
-    is_batch, VOLUME_SCHEMA)
+    VOLUME_SCHEMA)
 from atlas_tectonics.integration.parallel.binding import (_BATCH_SCHEMA as BATCH_SCHEMA,
     _batch_worker_complete as _bound_batch_complete, _worker_complete)
 from atlas_shared.execution.owner import RevocableOwner

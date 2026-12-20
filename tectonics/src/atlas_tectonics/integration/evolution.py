@@ -502,7 +502,7 @@ def advance(run, prefix, steps, *, deadline=None):
     remaining = run.steps-prefix.accepted
     if type(steps) is not int or not 1 <= steps <= remaining:
         raise ValueError("a piece selects whole remaining steps of the fixed schedule: %d remain" % remaining)
-    base, thermal, drive, modes, rebuild = run._base, run._thermal, run.drive, run._modes, run._rebuild
+    thermal, drive, modes, rebuild = run._thermal, run.drive, run._modes, run._rebuild
     lo, hi, tlo, thi = run.bounds
     limit, dt, w0 = run.limit, run.dt, drive.width_m
     reference = np.asarray(thermal.steady_k)          # fixed enthalpy reference; never reset to a stretched geotherm

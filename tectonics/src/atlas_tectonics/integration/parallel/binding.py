@@ -17,7 +17,6 @@ one token; every returned member result must still carry its own request.
 from dataclasses import dataclass, field
 import hashlib
 import json
-import math
 import os
 import secrets
 import sys
@@ -119,7 +118,6 @@ def interpreter_seed():
 
 def capture_runtime(context):
     seed = interpreter_seed()
-    from atlas_tectonics.integration.reuse import ExecutionContext
     identity = context.identity
     runtime = context._runtime
     if not _digest(identity) or type(runtime) is not dict or runtime.keys() != {'versions', 'binaries'}:

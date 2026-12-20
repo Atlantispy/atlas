@@ -352,7 +352,7 @@ def _solve(geometry, conductivity, old_input, capacity_input, dt_input, source_i
         local, base_blocks = [], None
         for ci, (vq, _, faces, signs, xq, nq, distanceq) in enumerate(geometry._cells):
             _cancel(cancel)
-            volume, k = exact(vq), conductivity[ci]
+            k = conductivity[ci]
             normals = [tuple(map(exact, v)) for v in nq]
             offsets = [tuple(map(exact, x)) for x in xq]
             nv = [tuple(exact(a/vq) for a in v) for v in nq]

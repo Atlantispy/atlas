@@ -9,7 +9,6 @@ SPDX-License-Identifier: AGPL-3.0-only
 from dataclasses import dataclass, field
 from fractions import Fraction as Q
 import hashlib
-import json
 import weakref
 
 import numpy as np
@@ -20,7 +19,6 @@ from atlas_tectonics.integration.coupling import pressure_coupling as C
 from . import volume as V, volume_overlap as O
 from . import wall_measures as W
 from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
-from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.integration.resources import canonical_json
 
 PRESSURE_SAVE_SCHEMA = 'private.completed-differential-pressure.v1'
@@ -304,7 +302,6 @@ def _current_regions(sphere, collar, state, spatial_state, current, supports, en
     masses = fields['component_mass_kg'].reshape(count, -1)
     regions, densities = [], []
     for i, (cell, energy) in enumerate(zip(cells, fields['enthalpy_j'].flat)):
-        low, high = cell.radial_bounds_squared_m2
         rho, temperature = P._density(material, Q(float(energy)), tuple(Q(float(v)) for v in masses[:, i]), budget)
         regions.append(dict(cell=cell, cone=(), radial=(support_radius, radius), density=rho, plate_id=None))
         densities.append(dict(cell_id=cell.cell_id, density_kg_m3=V._encoded(rho), temperature_k=V._encoded(temperature)))
@@ -363,12 +360,7 @@ def differential_pressure_forcing(sphere, network, geometry, funding, collar, st
     reference only on its physical support. This retains the RadialDatum's
     prescribed hydrostatic support, without creating mantle inventory.
     """
-    from atlas_tectonics.integration.geometry.collar_geometry import FullCellFunding
-    from atlas_tectonics.integration.coupling.spatial_owner import SpatialExteriorState
-    from atlas_tectonics.integration.coupling.radial_pressure import RadialDatum
     from atlas_tectonics.integration import material as M, support as U
-    from atlas_tectonics.regional.collar3d import PreparedRegionalCollar3D, RegionalCollarState
-    from atlas_tectonics.regional.execution3d import PreparedRegionalStokes3D
     width, operator_error = _exact(max_torque_width_n_m), _exact(max_operator_error)
     from atlas_tectonics._private.integration.coupling.pressure_indexed_patch import state_record as _pressure_state_record
     f, c, pressure = funding.descriptor(), _pressure_state_record(spatial_state), reservoir_pressure.descriptor()

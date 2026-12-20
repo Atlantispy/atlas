@@ -63,7 +63,6 @@ from atlas_tectonics._validation import bounded_record
 from atlas_tectonics._validation import frozen_asarray
 from atlas_tectonics._validation import frozen_contiguous
 from atlas_tectonics.materials.materials import _json, _name
-from atlas_tectonics.integration.resources import select_budget
 from atlas_tectonics.integration.resources import _immutable_copy
 from atlas_tectonics.integration.resources import _immutable_deepcopy
 from atlas_tectonics.integration.resources import issue as _issue

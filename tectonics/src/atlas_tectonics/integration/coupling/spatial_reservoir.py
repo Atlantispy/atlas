@@ -229,7 +229,7 @@ def _legacy_issue(cls, record, owner, *, base_graph=None):
             committed = True
             return obj
     except BaseException as error:
-        failure_owner = _preserve_workspace(error, retained)
+        _failure_owner = _preserve_workspace(error, retained)
         raise
     finally:
         if not committed:

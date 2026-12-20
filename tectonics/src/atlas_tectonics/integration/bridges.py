@@ -56,7 +56,6 @@ from . import support as _patches
 from . import transfer as _transfer
 from atlas_tectonics._validation import TectonicsError, scalar
 from atlas_tectonics.planet.coordinates import LocalCartesianFrame
-from atlas_tectonics.integration.resources import select_budget
 
 SCHEMA = 'atlas.i03-regional-bridge.v1'
 SUPPORTED_SCHEMA = 'atlas.i03-regional-bridge.v2'

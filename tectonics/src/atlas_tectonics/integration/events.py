@@ -41,7 +41,6 @@ SPDX-License-Identifier: AGPL-3.0-only
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-import hashlib
 import json
 import math
 

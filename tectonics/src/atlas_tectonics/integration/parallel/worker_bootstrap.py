@@ -5,7 +5,6 @@ No scientific code is imported by this file's ordinary import.
 import json
 import os
 from pathlib import Path
-import stat
 import sys
 
 

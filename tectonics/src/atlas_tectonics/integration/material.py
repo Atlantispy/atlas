@@ -1056,7 +1056,6 @@ def _transported(parent, sphere, step, advance, budget):
 
     def book(name, amount):
         supplied[name] = supplied.get(name, Fraction(0))+amount
-    network = sphere.network
     columns = dict(parent._patch_heat)
     records = {r.cohort_id: r for r in parent.cohorts}
     sinks = {s.boundary_id: s for s in motion.sinks}
@@ -1080,7 +1079,6 @@ def _transported(parent, sphere, step, advance, budget):
         physical.update(_patch_heat.birth_fields(records[cohort], patches, values, parent.enthalpy_reference_k,
                                                  total, largest, divided,
                                                  budget=budget))
-    endpoint_ids = step.state.network.face_ids
     if step.map._mesh is not None:
         final_patches = {p.patch_id: p for p in step.state.material.support.patches}
         before_relabel = {source: final_patches[target] for source, target in step._patch_routes[2]}
@@ -1165,7 +1163,6 @@ def _advance_moving(parent, sphere, step, advance, *, budget=None):
         _bound_driving(advance.declared_driving(), sphere, step)
     records, result, supplied, born, physical = _transported(parent, sphere, step, advance, budget)
     from atlas_tectonics.integration.heat import patch_heat as _patch_heat
-    from . import support as _support
     endpoint = step.state
     pieces = tuple((p.face_id, p.cohort_id) for p in endpoint.material.pieces())
     patches_of = {key: endpoint.material.support.patches_of_piece(*key) for key in pieces}

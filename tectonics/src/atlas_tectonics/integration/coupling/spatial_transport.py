@@ -525,7 +525,7 @@ class PreparedSpatialTransport:
         except BaseException as error:
             # Locals still own plan arrays/bytes through the escaping frame.
             # Empty self's stack before close detaches its ordinary finalizer.
-            failure_owner = _preserve_workspace(error, self._guard)
+            _failure_owner = _preserve_workspace(error, self._guard)
             self.close(); raise
 
     def _verify(self):

@@ -520,7 +520,7 @@ class MimeticGeometry:
                 weakref.finalize(self, retained.close)
                 committed = True
         except BaseException as error:
-            failure_owner = _preserve_workspace(error, retained)
+            _failure_owner = _preserve_workspace(error, retained)
             raise
         finally:
             if not committed:
@@ -569,7 +569,7 @@ class MimeticGeometry:
                 committed = True
                 return self
         except BaseException as error:
-            failure_owner = _preserve_workspace(error, retained)
+            _failure_owner = _preserve_workspace(error, retained)
             raise
         finally:
             if not committed:

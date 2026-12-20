@@ -32,7 +32,6 @@ from atlas_tectonics.integration.resources import canonical_json as _json
 from atlas_tectonics.codecs.storage import ArrayStore
 from atlas_tectonics.thermal.thermal import half_space_temperature, cooling_work_bytes
 from atlas_tectonics.mechanics.flexure import PeriodicFlexure
-from atlas_tectonics.mechanics.finite_flexure import FiniteRegionFlexure
 from atlas_tectonics.planet.parameters import ThermalParameters
 
 
@@ -437,7 +436,6 @@ def _process_claim(store, key, cancel, timeout):
     """
     from atlas_tectonics.codecs.storage import _path
     from atlas_tectonics.integration.resources import _sha256_pattern as _SHA
-    import stat
     stripe = int(key[:8],16) % 16
     path = store.path.with_name(store.path.name+f".compute-{stripe:02d}.lock")
     _path(path)
@@ -711,7 +709,6 @@ def cached_plate_temperature(depth_m, age_s, parameters, *, cell_bottom_m=None,
                              cache_policy=None, cancel=None, wait_timeout=30.):
     """Same verified auto-reuse policy as half-space cooling, including cell means."""
     from atlas_tectonics.plates.cooling import finite_plate_temperature, plate_cooling_work_bytes
-    from atlas_tectonics.planet.parameters import PlateCoolingParameters
     wait_timeout = _timeout(wait_timeout); check_event(cancel, 'caller cancelled; completed publications are not rolled back')
     if budget is None and isinstance(store, ArrayStore):
         budget = store._budget
@@ -786,7 +783,7 @@ def cached_plate_thermal_response(age_s, reference_age_s, plate, material, param
 def cached_compaction_response(void_ratio, stress_pa, maximum_stress_pa, new_stress_pa, parameters, *,
         store=None, budget=None, context=None, controller=None, cache_policy=None, cancel=None, wait_timeout=30.):
     """History-aware constitutive reuse; cheap calculations auto-bypass persistence."""
-    from atlas_tectonics.mechanics.compaction import CompactionParameters, compaction_response
+    from atlas_tectonics.mechanics.compaction import compaction_response
     wait_timeout = _timeout(wait_timeout); check_event(cancel, 'caller cancelled; completed publications are not rolled back')
     if budget is None and isinstance(store, ArrayStore):
         budget = store._budget
@@ -979,7 +976,7 @@ def cached_material_transport(state, face_velocity_m_s, duration_s, *, left, rig
     invocation even when total thickness is identical. Store/controller admission
     may change reuse behaviour only, never downgrade the selected accuracy scheme.
     """
-    from atlas_tectonics.materials.materials import (advect_materials, material_work_bytes, _definition,
+    from atlas_tectonics.materials.materials import (advect_materials, _definition,
         _end_time, _exterior, _hash_array, pack_material_result, unpack_material_result)
     from atlas_tectonics._validation import scalar
     _definition(state,left,right,scheme,backend)
