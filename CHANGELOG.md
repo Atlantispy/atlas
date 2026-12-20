@@ -3,6 +3,11 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev489 - 2026-12-20
+
+- Keep the prepared MAGEMin worker available after a synchronised point refusal or a request encoding failure. Close it on detected transport, protocol or unpacking errors and on in-flight cancellation or timeout. Keep the previous metadata until the new point is assembled.
+- Only `tectonics/tools/run/magemin_g25.py` changes in the adapter. The version bump to `0.1.0.dev489` changes W12 execution identity under the `0.1.0.dev428` continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev488 - 2026-12-20
 
 ### Documentation

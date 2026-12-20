@@ -131,28 +131,36 @@ class MAGEMinG25:
             # NumPy 2 scalars print as np.float64(...), which is not TOML: send builtin floats.
             p, t = _wire(p), _wire(t)
             payload = f'p = {p!r}\nt = {t!r}\nb = {[_wire(x) for x in bulk]!r}\n'.encode()
-            self.process.stdin.write(base64.b64encode(payload).decode()+'\n')
-            self.process.stdin.flush()
-            r = self._response(until, cancel)
-            if r.get('ok') is not True:
-                raise ValueError('MAGEMin refused: '+str(r.get('error', 'unknown failure')))
-            if (r.get('database') != 'ig' or r.get('dataset') != 'tc_ds636'
-                    or not r.get('native_version', '').startswith('2.0.4 ')):
-                raise ValueError('different native model/version returned')
-            # Returning requested SI P/T after verifying the round-trip avoids
-            # fabricating identity drift from Celsius/kbar floating roundoff.
-            if abs(r['p']-p) > 4*max(math.ulp(p), 1e-12) or abs(r['t']-t) > 1e-10:
-                raise ValueError('native P/T mismatch')
-            self.last_metadata = {k: r[k] for k in
-                ('database', 'dataset', 'native_version', 'bulk_residual', 'solve_ms')}
-            return Point(self.identity, p, t, tuple(r['bulk']), tuple(r['mu']), r['g'],
-                tuple(PhasePoint(v['key'], tuple(v['amounts']), tuple(v['coordinates']))
-                      for v in r['phases']))
-        except BaseException:
-            # Never leave a timed-out calculation behind or consume its output
-            # as the next request. Failed sessions are explicit, not restarted.
-            self.close()
-            raise
+            line = base64.b64encode(payload).decode()+'\n'
+            try:
+                self.process.stdin.write(line)
+                self.process.stdin.flush()
+                r = self._response(until, cancel)
+                check(cancel, until)
+                if r.get('ok') is False:
+                    message = 'MAGEMin refused: '+str(r.get('error', 'unknown failure'))
+                elif r.get('ok') is not True:
+                    raise ValueError('invalid native worker response')
+                else:
+                    if (r.get('database') != 'ig' or r.get('dataset') != 'tc_ds636'
+                            or not r.get('native_version', '').startswith('2.0.4 ')):
+                        raise ValueError('different native model/version returned')
+                    # Returning requested SI P/T after verifying the round-trip avoids
+                    # fabricating identity drift from Celsius/kbar floating roundoff.
+                    if not (abs(r['p']-p) <= 4*max(math.ulp(p), 1e-12) and abs(r['t']-t) <= 1e-10):
+                        raise ValueError('native P/T mismatch')
+                    point = Point(self.identity, p, t, tuple(r['bulk']), tuple(r['mu']), r['g'],
+                        tuple(PhasePoint(v['key'], tuple(v['amounts']), tuple(v['coordinates']))
+                              for v in r['phases']))
+                    self.last_metadata = {k: r[k] for k in
+                        ('database', 'dataset', 'native_version', 'bulk_residual', 'solve_ms')}
+                    return point
+            except BaseException:
+                # Never leave a timed-out calculation behind or consume its output
+                # as the next request. Failed sessions are explicit, not restarted.
+                self.close()
+                raise
+            raise ValueError(message)
         finally:
             self._lock.release()
 
