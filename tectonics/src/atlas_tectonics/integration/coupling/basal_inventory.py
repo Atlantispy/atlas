@@ -63,10 +63,6 @@ def carve_basal_inventory(funding, sphere, moving, collar, reservoirs, *, budget
             heights, areal, _ = physical[spec.patch_id]
             shells = M.layer_geometry(column, heights, budget=budget)
             shell, layer = shells[spec.sublayer], column.sublayers[spec.sublayer]
-            try:
-                (V.convex_cone_union(patch.cells, budget=budget),)
-            except V.VolumeError:
-                pass
             # The same current physical per-volume fields used by full-cell
             # funding, not averages re-derived from rounded extensive stocks.
             rho, cp = Q(layer.reference_density_kg_m3), Q(layer.heat_capacity_j_kg_k)
@@ -120,8 +116,3 @@ def carve_basal_inventory(funding, sphere, moving, collar, reservoirs, *, budget
             lease.__exit__(None, None, None)
             raise
         return result
-
-
-def validate_basal_rows(funding, stocks):
-    """Actual one-time funding, with optional B=G at initial admission only."""
-    pass

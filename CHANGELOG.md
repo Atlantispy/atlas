@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev504 - 2026-12-20
+
+- Restore the documented basal-closure endpoint, open-base strip window and depth, exterior mapping, component-row, and whole-stock transfer admission checks so they match the reference checking tool's refusal rules.
+- Verify layout, binary64 array typing, and expected result identity when restoring saved regional exchanges, verify that finite birth stocks reproduce their declared entries during validation, and verify expected result identity when restoring boundary inventory checkpoints.
+- Remove discarded exact-geometry, array-fetch, exact-sum, descriptor-decode, hash, and empty-stub work across basal and regional coupling modules while keeping checkpoint-integrity decode and footprint radial-layer checks intact, and update the regional workflow line reference in `docs/SHARED_ENGINEERING.md`.
+- `atlas-shared` remains at `0.1.48`. The version bump to `0.1.0.dev504` changes W12 execution identity under the `0.1.0.dev428` continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev503 - 2026-12-20
 
 - Restore full producer, guard, root, continuation, and finalisation validation in the prepared-restart reader: enforce exact integer guard limits matching the start-gate decision and available-bytes bound, ordinary non-linked paths, bounded duplicate-key-free JSON snapshots, single-read catalogue inventory pins, single pre-open non-compact checkpoint hashing for both store routes, canonical hex-rational pairs, spatial audit completeness, nine-group compact successor identities, reused root authentication, and existing retained-scope release validators.

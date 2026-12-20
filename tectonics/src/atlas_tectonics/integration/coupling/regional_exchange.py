@@ -21,18 +21,8 @@ SCHEMA = 'atlas.regional-owner-exchange.v1'
 LAYOUT_SCHEMA = 'atlas.regional-owner-layout.v1'
 
 
-def _name(value):
-    return value
-
-
 def _layout(layout, budget=None):
-    keys = {'schema', 'region_id', 'cells', 'lengths_m', 'plate_ids', 'components',
-            'native_plan_id', 'transfer_id'}
     registered = type(layout) is dict and layout.get('schema') == 'atlas.regional-owner-layout.v2'
-    if registered:
-        keys.add('component_registry')
-        if 'initial_source_plate_ids' in layout:
-            keys.add('initial_source_plate_ids')
     cells = tuple(layout['cells'])
     lengths = tuple(scalar(v, 'regional length', positive=True) for v in layout['lengths_m'])
     plates = tuple(v for v in layout['plate_ids'])
@@ -91,37 +81,41 @@ def regional_exchange(advance, *, layout, parent_state, budget=None):
     with select_budget(budget).reserve(required, category='regional-local-exchange'):
         before = parent_state.array('component_mass_kg')
         after = advance.state.array('component_mass_kg')
-        _, rate = audit.array('viscous_dissipation_w_m3'), audit.array('strain_rate_ii_s_inv')
-        weights = audit.array('quadrature_fraction')
-        requested = audit.array('requested_source_energy_j')
-        old = audit.array('enthalpy_before_sources_j')
-        heated = audit.array('enthalpy_after_sources_j')
-        gradient = advance.initial_mechanics.array('velocity_gradient_s_inv')
         arrays = {'audit:'+name: audit.array(name) for name in audit.array_names}
+        rate = arrays['audit:strain_rate_ii_s_inv']
+        weights = arrays['audit:quadrature_fraction']
+        requested = arrays['audit:requested_source_energy_j']
+        old = arrays['audit:enthalpy_before_sources_j']
+        heated = arrays['audit:enthalpy_after_sources_j']
+        gradient = advance.initial_mechanics.array('velocity_gradient_s_inv')
         arrays.update(component_mass_before_sources_kg=before, component_mass_after_interval_kg=after,
                       velocity_gradient_s_inv=gradient,
                       strain_increment_ii=rate*dt, plastic_kappa_increment=np.zeros_like(rate))
         plastic_account = None
         if radial:
-            plastic_rate = audit.array('plastic_kappa_rate_s_1')
-            before_plastic = audit.array('plastic_history_before_kg')
-            after_plastic = audit.array('plastic_history_after_sources_kg')
+            plastic_rate = arrays['audit:plastic_kappa_rate_s_1']
+            before_plastic = arrays['audit:plastic_history_before_kg']
+            after_plastic = arrays['audit:plastic_history_after_sources_kg']
             mass = np.sum(before, axis=0)
             requested_plastic = mass*np.sum(plastic_rate*weights, axis=1).reshape(cells)*dt
             arrays['plastic_kappa_increment'] = plastic_rate*dt
             change = _total(after_plastic)-_total(before_plastic)
+            total_requested_plastic = _total(requested_plastic)
             plastic_account = dict(source_plastic_kappa_mass_change_kg=_exact(change),
-                requested_plastic_kappa_mass_kg=_exact(_total(requested_plastic)),
-                source_addition_roundoff_kg=_exact(change-_total(requested_plastic)))
+                requested_plastic_kappa_mass_kg=_exact(total_requested_plastic),
+                source_addition_roundoff_kg=_exact(change-total_requested_plastic))
         transported = advance.transport.array('enthalpy_j')
         endpoint = advance.state.array('enthalpy_j')
-        source_change = _total(heated)-_total(old)
+        total_old, total_heated = _total(old), _total(heated)
+        total_requested = _total(requested)
+        total_transported, total_endpoint = _total(transported), _total(endpoint)
+        source_change = total_heated-total_old
         account = dict(source_enthalpy_change_j=_exact(source_change),
-                       requested_source_energy_j=_exact(_total(requested)),
-                       source_addition_roundoff_j=_exact(source_change-_total(requested)),
-                       transport_enthalpy_change_j=_exact(_total(transported)-_total(heated)),
-                       conduction_enthalpy_change_j=_exact(_total(endpoint)-_total(transported)),
-                       endpoint_enthalpy_change_j=_exact(_total(endpoint)-_total(old)))
+                       requested_source_energy_j=_exact(total_requested),
+                       source_addition_roundoff_j=_exact(source_change-total_requested),
+                       transport_enthalpy_change_j=_exact(total_transported-total_heated),
+                       conduction_enthalpy_change_j=_exact(total_endpoint-total_transported),
+                       endpoint_enthalpy_change_j=_exact(total_endpoint-total_old))
         descriptor = dict(schema=SCHEMA, layout=definition, layout_id=layout_id,
             parent_state_id=parent_state.result_id, state_id=advance.state.result_id,
             initial_mechanics_id=advance.initial_mechanics.result_id,
@@ -145,8 +139,17 @@ def regional_exchange(advance, *, layout, parent_state, budget=None):
 def restore_exchange(record, arrays, *, layout, expected_result_id, budget=None):
     """Restore a saved exchange only on its identical ordered owner layout."""
     definition, layout_id = _layout(layout, budget)
+    if (type(record) is not dict or record.get('schema') != SCHEMA
+            or record.get('layout_id') != layout_id or record.get('layout') != definition):
+        raise TectonicsError('saved regional exchange has another owner layout')
+    if type(arrays) is not dict or not arrays:
+        raise TectonicsError('saved regional exchange arrays are required')
     values = {k: np.asarray(v) for k, v in arrays.items()}
+    if any(a.dtype != np.float64 for a in values.values()):
+        raise TectonicsError('saved regional exchange requires binary64 arrays')
     required = 65536+4*(sum(a.nbytes for a in values.values())+len(_json(record)))
     with select_budget(budget).reserve(required, category='regional-local-exchange-restore'):
         restored = RegionalMechanicalSnapshot(record, values)
+        if restored.result_id != expected_result_id:
+            raise TectonicsError('saved regional exchange identity does not reproduce')
         return restored

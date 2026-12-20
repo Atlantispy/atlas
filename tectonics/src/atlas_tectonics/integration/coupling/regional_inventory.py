@@ -327,6 +327,8 @@ def validate_birth_stocks(registry, stocks, *, native, funding, budget):
                     enthalpy_reference_k=lineage['enthalpy_reference_k'], budget=budget)
             except (KeyError, TypeError, ValueError) as exc:
                 raise InventoryRefused('finite birth declaration is malformed') from exc
+            if group != expected:
+                raise InventoryRefused('finite birth stocks/projections do not reproduce the actual registered declarations')
         for group in sink_groups.values():
             lineage = group[0]['lineage']
             try:
@@ -587,6 +589,8 @@ class RegionalBoundaryFunding:
     def restore(self, record, arrays, expected_result_id):
         with self._budget.reserve(self._work+32*_width(record), category='regional-halo-inventory-restore'):
             state = RegionalMechanicalSnapshot(record, arrays)
+            if state.result_id != expected_result_id:
+                raise InventoryRefused('boundary inventory checkpoint identity was changed')
             self._bound(state)
             return state
 

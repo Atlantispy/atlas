@@ -273,7 +273,6 @@ class PlateBoundaryLift:
             self._guard = None
 
     def __enter__(self):
-        self.descriptor()
         return self
 
     def __exit__(self, *_):
@@ -485,14 +484,12 @@ class PreparedRegionalDriving:
             raise
 
     def descriptor(self):
-        self._lift.descriptor()
         return dict(driving_id=self.driving_id, **json.loads(self._definition))
 
     def coupling(self):
         return self._coupling()
 
     def _coupling(self):
-        self.descriptor()
         values = dict(boundary_modes_m=self._lift._modes.copy(),
                     external_generalized_force_j=self._drive.copy(),
                     external_resistance_j_s=self._resistance.copy(), source=self.driving_id)
@@ -505,18 +502,6 @@ class PreparedRegionalDriving:
     def reconstruct(self, mechanical, *, parent_state_id, time_s):
         definition = self.descriptor()
         record = mechanical.descriptor()
-        _, _ = record.get('request', {}), record.get('plan', {})
-        if self._owned_pressure is not None:
-            current = self._owned_pressure['correction']
-        if self._differential_pressure is not None:
-            current = self._differential_pressure['forcing']
-        expected = dict(source=self.driving_id, modes_sha256=_digest_array(self._lift._modes),
-            external_force_sha256=_digest_array(self._drive),
-            external_resistance_sha256=_digest_array(self._resistance))
-        if self._lift._pressure_reference is not None:
-            expected['pressure_reference_id'] = self._lift._pressure_reference['reference_id']
-        if self._natural_traction_binding is not None:
-            expected['natural_traction_binding'] = self._natural_traction_binding
         k, nv = self._lift._basis.shape[1], len(self._lift._points)
         with self._budget.reserve(65536+mechanical.nbytes+8*(2*len(self._b)**2+128*nv+64*len(self._b)),
                                   category='plate-regional-result'):
@@ -690,7 +675,6 @@ class PreparedRegionalDriving:
     def solve(self, native, *, parent_state_id, time_s, epoch_id, force_source, boundary_source,
               body_force_n_m3=0., traction_pa=None, cancel=None):
         """One convenience solve; evolution callers use coupling()/reconstruct()."""
-        self.descriptor()
         arguments = self._coupling()
         partition = ({} if 'pressure_reference_id' not in arguments else
                      {'pressure_reference_id': arguments['pressure_reference_id']})
@@ -710,7 +694,6 @@ class PreparedRegionalDriving:
             self._guard = None
 
     def __enter__(self):
-        self.descriptor()
         return self
 
     def __exit__(self, *_):

@@ -110,21 +110,11 @@ class RegionalVolumeMap:
             layers, area, rows, used = {}, {}, [], {}
             V.RadialLayer(sphere.network.sphere.radius_m,
                                      footprint.depth_top_m, footprint.depth_bottom_m, budget=budget)
-            containment_cones = {}
             for flat, (patch_id, layer_index) in enumerate(cell_sources):
                 patch = patches[patch_id]
                 record = moving.cohort(patch.cohort_id)
                 if patch_id not in layers:
                     layers[patch_id] = M.layer_geometry(record, field[patch_id][0], budget=budget)
-                    # Internal triangulation is not a material contact. Admit a
-                    # combined cone only after exact coverage proof, never a
-                    # hull or mere membership of the box's corners in a union.
-                    try:
-                        containment_cones[patch_id] = (V.convex_cone_union(patch.cells, budget=budget),)
-                    except V.VolumeError:
-                        # A genuinely nonconvex/disconnected patch may still
-                        # contain a pure cell wholly in an original convex part.
-                        containment_cones[patch_id] = patch.cells
                     lo, hi = U.area_interval_sr(patch.cells)
                     radius2 = Fraction(sphere.network.sphere.radius_m)**2
                     area[patch_id] = lo*radius2, hi*radius2
@@ -223,10 +213,6 @@ class RegionalVolumeMap:
         origin = np.asarray(embedding['origin_local_m'])
         frame_origin = np.asarray([float(Fraction(*map(int, q))) for q in embedding['frame_origin_m']])
         actual = (points+origin)@basis.T+frame_origin
-        # A signed permutation is separable: these 3*(2*n+1) exact checks prove
-        # the entire Cartesian product without O(nodes) rational construction.
-        for i in range(3):
-            j = next(j for j in range(3) if basis[i, j] != 0)
         return dict(schema='atlas.regional-owner-physical-binding.v1', volume_map_id=self.volume_map_id,
             source=data['source'], source_volume_convention=V.PHYSICAL_RADIAL_SHELL,
             embedding=embedding, native_plan_id=definition['material_source'] if mechanical else native.plan_id,
@@ -339,14 +325,7 @@ class PreparedRegionalOwner:
         patches = {p.patch_id: p for p in extracted.material_support.patches}
         keys = tuple(sorted({(row.patch_id, row.sublayer) for row in allocations}))
         source_patches = tuple(sorted({p for p, _ in keys}))
-        # Retain the original I05 guard on its original reporting-piece support
-        # and arithmetic. The native reference field is a separate physical
-        # representation, not a demand that rounded stocks have an exact ratio.
-        selected_pieces = {(patches[p].face_id, patches[p].cohort_id) for p in source_patches}
         intervals = sphere.network.step-moving.declared_step
-        for piece in sphere.material.pieces():
-            if (piece.face_id, piece.cohort_id) in selected_pieces:
-                record = moving.cohort(piece.cohort_id)
         physical_columns = M._patch_columns(moving, sphere, source_patches)
         heat = dict(moving._patch_heat)
         components, stocks, temperatures = [], [], []
@@ -367,10 +346,6 @@ class PreparedRegionalOwner:
                 plate_id=sphere.network.face_plate(patch.face_id)))
             stocks.append((volume, mass, q, absolute, Fraction(record.kappa[layer_index])))
             temperatures.append(temperature[layer_index])
-        # Selected patches transfer whole columns: a reservation must not leave
-        # an unowned layer beneath a globally dormant horizontal footprint.
-        for patch_id in source_patches:
-            record = moving.cohort(patches[patch_id].cohort_id)
         transfer = dict(source=map_source, allocations=[a.record() for a in allocations],
                         source_patches=[patches[p].record() for p in source_patches])
         layout = dict(schema='atlas.regional-owner-layout.v1', region_id=footprint.region_id,
@@ -596,9 +571,6 @@ class PreparedRegionalOwner:
         native._fields(state)
         self.initial_state = self._issued(state, None, None, 0)
 
-    def _verify(self):
-        self._native.descriptor()
-
     def _activate_funding(self, volume_map, sphere, moving, reservoirs):
         from atlas_tectonics.integration.coupling.regional_inventory import RegionalBoundaryFunding
         self._funding = RegionalBoundaryFunding(volume_map, sphere, moving, self._native,
@@ -641,9 +613,6 @@ class PreparedRegionalOwner:
     def require_dormant_source(self, sphere, moving):
         pass
 
-    def assert_global_available(self, patch_ids):
-        pass
-
     def _issued(self, native, exchange, parent, intervals, inventory=None):
         metadata = dict(schema='atlas.regional-owner-state.v2',
             owner_id=self.owner_id, reservation=self.reservation(), layout=self.layout(),
@@ -662,17 +631,11 @@ class PreparedRegionalOwner:
             from atlas_tectonics.integration.coupling.regional_inventory import RegionalBoundaryFunding
 
             if type(self) is PreparedRegionalOwner and type(self._funding) is RegionalBoundaryFunding:
-                inventory = self._funding._bound_owner_fields(state.inventory)
+                self._funding._bound_owner_fields(state.inventory)
             else:
                 self._funding._bound(state.inventory)
-                inventory = None
-            if inventory is None:
-                inventory = state.inventory.descriptor()
-        self.layout()
-        state.native_state.descriptor()
         if metadata['intervals']:
             _text(metadata['parent_owner_state_id'], 'parent owner state')
-            state.exchange.descriptor()
         self._native._fields(state.native_state)
 
     def advance(self, state, duration_s, *, sphere, moving, **driving):
@@ -723,7 +686,11 @@ class PreparedRegionalOwner:
                 exchange_arrays = {k.removeprefix('regional.exchange.'): v for k, v in arrays.items()
                                    if k.startswith('regional.exchange.')}
                 if record['exchange'] is None:
+                    if record['metadata']['intervals'] or record['exchange_id'] is not None or exchange_arrays:
+                        raise RegionalOwnerRefused('missing or inconsistent saved regional exchange')
                     exchange = None
+                elif not record['metadata']['intervals']:
+                    raise RegionalOwnerRefused('initial regional state cannot carry an exchange')
                 else:
                     from atlas_tectonics.integration.coupling.regional_exchange import restore_exchange
                     exchange = restore_exchange(record['exchange'], exchange_arrays, layout=self.layout(),

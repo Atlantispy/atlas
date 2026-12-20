@@ -224,7 +224,8 @@ class RegionalWorkflow:
                 break
             if sequence > MAX_INTERVALS:
                 raise RegionalOwnerRefused('regional workflow exceeds its interval envelope')
-            state, _ = current['regional'], previous['regional']
+            if ('regional' not in current or (previous is root and 'regional' not in root)):
+                raise RegionalOwnerRefused('missing regional in saved workflow chain')
             previous = current
         # Only the current arrays are needed. Older records are linked by digest;
         # their payloads remain content-addressed in the existing store.
@@ -281,16 +282,12 @@ class RegionalWorkflow:
             regional=advanced.state.descriptor(), mechanical_heat=heat_sources.descriptor(),
             mechanical_heat_id=heat_sources.receipt_id)
 
-        def check():
-            pass
-
         # Immutable key is the head compare-and-swap. Failure or cancellation
         # leaves the old accepted state; no source inventory is booked again.
         cancel = driving.get('cancel')
         if cancel is not None and not hasattr(cancel, 'is_set'):
             cancel = SimpleNamespace(is_set=cancel)
-        self._store.put(key, advanced.state.arrays(), row, publication_check=check,
-                        cancel=cancel, budget=self._budget)
+        self._store.put(key, advanced.state.arrays(), row, cancel=cancel, budget=self._budget)
         self._head, self._state, self._token = row, advanced.state, None
         self._heat_sources = heat_sources
         return advanced
@@ -724,7 +721,6 @@ class CollarWorkflow:
                 del payload, blobs, fields
             exterior_definition = cls._exterior_inputs(exterior_owner, collar, funding, budget)
             cls._identity(collar, funding, exterior_definition)
-            collar.descriptor()
             # Decision 578: in both modes, today's refusal of an indexed initial state on a store with a scope.
             self = cls._issued(store, collar, owner, funding, root, budget, exterior_owner)
             self._owns_exterior_owner = owns_exterior
@@ -767,8 +763,8 @@ class CollarWorkflow:
                 break
             if sequence > MAX_INTERVALS:
                 raise RegionalOwnerRefused('funded collar interval envelope exceeded')
-            if self._exterior_owner is not None:
-                _, _ = current['exterior_state'], previous['exterior_state']
+            if self._exterior_owner is not None and ('exterior_state' not in current or (previous is root and 'exterior_state' not in root)):
+                raise RegionalOwnerRefused('missing exterior_state in saved workflow chain')
             previous = current
         if previous['kind'] == 'migrated-root':
             from atlas_tectonics._private.integration.workflow_transfer import restore_migrated_root
@@ -833,10 +829,6 @@ class CollarWorkflow:
             partition, current_geometry = self._restore_partition(previous['differential_partition'], partition_arrays,
                 self._funding, self._collar, self._budget, interval=differential_interval, store=self._store,
                 opened=opened_partition)
-            if previous['kind'] == 'root':
-                self._exterior_owner.descriptor()['initial_geometry']
-        if previous['kind'] == 'root':
-            self._funding.arrays()
         self._head, self._state, self._token = previous, state, token
         self._exterior_state = exterior_state
         self._differential_interval = differential_interval
