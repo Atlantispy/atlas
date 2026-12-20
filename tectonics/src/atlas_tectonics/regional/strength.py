@@ -86,7 +86,7 @@ def evaluate_dry_strength(profile, physical_pressure_pa, strain_xx_s_1,
                 txx, tzz, txz = 2*(eta*xx), 2*(eta*zz), 2*(eta*xz)
                 # Normalised eigenvalue formula avoids avoidable intermediate
                 # overflow when pressure and deviatoric principal stresses cancel.
-                scale = np.maximum.reduce((np.abs(txx), np.abs(tzz), np.abs(txz), effective))
+                scale = np.maximum.reduce((np.abs(txx), np.abs(tzz), np.abs(txz), np.abs(effective)))
                 divisor = np.where(scale == 0., 1., scale)
                 ax, az, axz, pressure = txx/divisor, tzz/divisor, txz/divisor, effective/divisor
                 largest = np.maximum(-pressure, .5*ax+.5*az+np.hypot(.5*ax-.5*az, axz)-pressure)*scale

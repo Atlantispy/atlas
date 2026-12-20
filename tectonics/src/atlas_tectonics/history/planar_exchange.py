@@ -168,6 +168,7 @@ def planar_exchange(start_polygons, end_polygons, deformation_between, extensive
                 raise GeometryError('deformation disagrees with complete endpoint polygon')
             origins.append(origin); endpoints.append(endpoint)
         pieces = []; donors = []; origin_regions = []; piece_fraction = []; generated_vertices = 0
+        end_vertices = sum(g.vertex_count for g in end_regions)
         def append_piece(shape, donor, region):
             nonlocal generated_vertices
             shape = _area_shape(shape)
@@ -175,7 +176,7 @@ def planar_exchange(start_polygons, end_polygons, deformation_between, extensive
             if len(pieces) == MAX_PIECES: raise GeometryError('exchange generated-piece limit exceeded')
             count = int(shapely.get_num_coordinates(shape))
             generated_vertices += count
-            if generated_vertices+sum(g.vertex_count for g in end_regions) > DEFAULT_GEOMETRY_LIMITS.max_vertices:
+            if generated_vertices+end_vertices > DEFAULT_GEOMETRY_LIMITS.max_vertices:
                 raise GeometryError('exchange generated-piece vertex budget exceeded')
             leases.enter_context(resource.reserve(1024*count+8192,
                 category='planar-exchange-pieces'))

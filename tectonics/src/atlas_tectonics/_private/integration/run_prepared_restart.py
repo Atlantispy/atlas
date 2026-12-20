@@ -468,7 +468,7 @@ def publish_and_reopen(store, base, *, budget, check, phase, prepare_next=False,
     """
     from atlas_tectonics._private.integration import workflow_transfer as W
     from atlas_tectonics.integration.coupling.regional_workflow import CollarWorkflow
-    compact = W.is_compact_restart_store(store, budget=budget)
+    compact = W.is_compact_restart_store(store)
     phase('publish-migrated-root')
     check()
     with W.publish_migrated_root(store, base, budget=budget) as published:
@@ -974,7 +974,7 @@ def run_prepared_restart(profile, *, sources, guard, record, save, stop_before_a
                                     # pre-seal checks of this unsealed interval only, no
                                     # per-scalar decode; the fresh reader re-derives the rest.
                                     from atlas_tectonics._private.integration import bounded_preseal as PRESEAL
-                                    evidence = PRESEAL.bounded_preseal(workflow, store=store, before=before,
+                                    evidence = PRESEAL.bounded_preseal(workflow, store=store,
                                         after=after, budget=base._budget, cancel=check)
                                     record['record_identities'] = evidence.pop('record_identities')
                                     record['preseal_bounded_check'] = evidence

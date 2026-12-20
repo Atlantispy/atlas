@@ -16,11 +16,7 @@ from atlas_tectonics.integration.resources import canonical_json, json_sha256
 from contextlib import contextmanager
 import hashlib
 import json
-import math
-from typing import TYPE_CHECKING, Any, cast
-
-if TYPE_CHECKING:
-    from atlas_tectonics._private.codecs.compact_restart_store import CompactRestartStore
+from typing import Any, cast
 
 
 WORKFLOW_SCHEMA = 'atlas.funded-collar-workflow.v2'
@@ -97,10 +93,6 @@ def _decode_allocation(budget, *buffers):
     return N._Allocation(budget, size, category='workflow-transfer-metadata-scratch')
 
 
-def _sha(value, label):
-    return value
-
-
 def workflow_key(kind, identity):
     return digest(dict(schema=WORKFLOW_SCHEMA, kind=kind, identity=identity))
 
@@ -123,11 +115,9 @@ def _parent_geometry_matches(bridge, partition, *, funding, collar, budget):
     return bridge.matches(partition.record(), funding=funding, collar=collar, budget=budget)
 
 
-def is_compact_restart_store(store, *, budget, scope=None):
-    """Exact issued facade and one existing retained child; never duck admission."""
-    if getattr(store, 'scope', None) is None:
-        return False
-    return True
+def is_compact_restart_store(store):
+    """Return whether ``store`` exposes a non-None compact scope."""
+    return getattr(store, 'scope', None) is not None
 
 
 def compact_migration_reference(store, binding, *, budget, reference=None, mesh=False, cancel=None):
@@ -203,8 +193,6 @@ def bind_migrated_base(*, native_transfer, spatial_transfer, geometry_transfer,
     The caller retains this adopted base and owns its spatial owner's closure.
     """
     from atlas_tectonics._private.integration import native_transfer as N
-    from atlas_tectonics._private.integration.geometry import spatial_transfer as S
-    from atlas_tectonics._private.integration.geometry import geometry_transfer as G
     from atlas_tectonics.integration.geometry import differential_geometry as D
     _scratch = _decode_allocation(budget, historical_admission._record, historical_admission._binding,
         runtime_admission._record, native_transfer._record, spatial_transfer._record, partition._json)
@@ -243,12 +231,16 @@ def bind_migrated_base(*, native_transfer, spatial_transfer, geometry_transfer,
     return result
 
 
+def _migrated_root_key(collar_workflow, binding):
+    identity = collar_workflow._key('migrated-history', binding)
+    return identity, collar_workflow._key('root', identity)
+
+
 @contextmanager
-def _compact_migration_spatial(store, state, collar, *, root_key, persist, cancel, budget):
-    """Persist once, then compare the owned live state with its saved logical ID."""
+def _compact_migration_spatial(store, state, collar, *, root_key, cancel, budget):
+    """Persist migrated spatial mesh/state records in the compact store."""
     from atlas_tectonics._private.integration.geometry import spatial_records_patch as R
     from atlas_tectonics._private.integration.geometry import spatial_workflow_patch as X
-    from atlas_tectonics._private.integration.geometry.spatial_indexed_patch import iter_logical_json
     previous = store.metadata(root_key)
     producer = X.producer(collar)
     if previous is None:
@@ -260,11 +252,6 @@ def _compact_migration_spatial(store, state, collar, *, root_key, persist, cance
     owned = state.indexed_record()
     saved = owned.value
     X.persist_mesh(store, saved['thermal_mesh'], producer, budget=budget, cancel=cancel)
-    expected = {k: v for k, v in saved.items() if k != 'thermal_mesh'}
-    digest_state, size = hashlib.sha256(), 0
-    for raw in iter_logical_json(expected):
-        digest_state.update(raw)
-        size += len(raw)
     descriptor = header['record_blobs']['state']
     with R.open_records(store, {'state': descriptor}, budget=budget, cancel=cancel,
                         source_producer=producer):
@@ -272,10 +259,9 @@ def _compact_migration_spatial(store, state, collar, *, root_key, persist, cance
 
 
 @contextmanager
-def migrated_root_payload(base, *, store=None, persist_mesh=False, cancel=None):
-    """Prepare a fresh immutable root and borrowed payload; never publish it."""
+def migrated_root_payload(base, *, store=None, cancel=None):
+    """Prepare a fresh immutable root and borrowed payload for publication."""
     from atlas_tectonics.integration.coupling.regional_workflow import CollarWorkflow
-    base.verify()
     _scratch = _decode_allocation(base._budget, base._endpoint, base._record, base._spatial._record,
         base._spatial.state._snapshot._metadata, base._spatial.funding._snapshot._metadata)
     endpoint = json.loads(base._endpoint)
@@ -283,13 +269,13 @@ def migrated_root_payload(base, *, store=None, persist_mesh=False, cancel=None):
     native, spatial = base._native.state, base._spatial
     owner, collar, funding = spatial.owner, spatial.owner._collar, spatial.funding
     binding = base.record()
-    identity = CollarWorkflow._key('migrated-history', binding)
-    compact = is_compact_restart_store(store, budget=base._budget)
+    identity, root_key = _migrated_root_key(CollarWorkflow, binding)
+    compact = is_compact_restart_store(store)
     options: dict[str, Any] = {}
     if type(spatial.state._snapshot).__module__ == 'atlas_tectonics._private.integration.geometry.spatial_indexed_patch':
         from atlas_tectonics._private.integration.geometry import spatial_workflow_patch as X
         saved = spatial.state
-        options = dict(store=store, source_producer=X.producer(collar), persist_mesh=persist_mesh, cancel=cancel)
+        options = dict(store=store, source_producer=X.producer(collar), persist_mesh=True, cancel=cancel)
     else:
         saved = spatial.state.record()
     partition_ref, partition_aliases = None, {}
@@ -303,14 +289,13 @@ def migrated_root_payload(base, *, store=None, persist_mesh=False, cancel=None):
             partition_ref = view.segment_ref.to_wire()
         else:
             partition_ref, partition_aliases = PW.root_partition(store, base._partition, X.producer(collar),
-                                                                 persist=persist_mesh, cancel=cancel)
+                                                                 persist=True, cancel=cancel)
     spatial_payload = (_compact_migration_spatial(store, spatial.state, collar,
-        root_key=CollarWorkflow._key('root', identity), persist=persist_mesh,
-        cancel=cancel, budget=base._budget) if compact else
+        root_key=root_key, cancel=cancel, budget=base._budget) if compact else
         CollarWorkflow._spatial_records(saved, None, base._budget, **options))
     with spatial_payload as (header, _, blobs):
         root = dict(schema=WORKFLOW_SCHEMA, workflow_id=identity,
-            key=CollarWorkflow._key('root', identity), kind='migrated-root',
+            key=root_key, kind='migrated-root',
             sequence=old_head['sequence'], collar_plan=collar.descriptor(),
             funding=funding.descriptor(), funding_id=funding.funding_id,
             state=native.record(), native_state_id=native.native_state.result_id,
@@ -336,10 +321,7 @@ def migrated_root_payload(base, *, store=None, persist_mesh=False, cancel=None):
         # The old geometry/certification headers explicitly refer to the old
         # immutable endpoint payload. Current collar/spatial arrays and headers
         # are separate and can be restored as a parent by the new heat reader.
-        try:
-            yield root, dict(CollarWorkflow._payload(native, spatial.state), **blobs)
-        finally:
-            base.verify()
+        yield root, dict(CollarWorkflow._payload(native, spatial.state), **blobs)
 
 
 def verify_migrated_workflow(workflow):
@@ -351,7 +333,7 @@ def _check_preserved_chain(store, base):
     _scratch = _decode_allocation(base._budget, base._endpoint, base._record)
     row, endpoint = base.record(), json.loads(base._endpoint)
     source = store
-    if is_compact_restart_store(store, budget=base._budget):
+    if is_compact_restart_store(store):
         source = base.original_store
     key = row['historical_head_key']
     with source._read_scope():
@@ -361,28 +343,7 @@ def _check_preserved_chain(store, base):
 
 def restore_migrated_root(workflow, root, token):
     """Restore only the transferred base; new successors use ordinary validators."""
-    from atlas_tectonics.codecs.storage import StoreConflict
-    from atlas_tectonics._private.integration import native_transfer as N
-    base, store = workflow._migration, workflow._store
-    with migrated_root_payload(base, store=store) as (expected, arrays):
-        from atlas_tectonics.codecs.storage import ArrayReference
-        compact_manifest_owner = (N._Allocation(base._budget, 65536+16*store.limits.max_manifest_bytes,
-            category='migrated-compact-manifest-read') if any(type(a) is ArrayReference for a in arrays.values()) else None)
-        with store._read_scope():
-            store._manifest(root['key'])
-        source_key, _ = None, None
-        for name, array in arrays.items():
-            if type(array) is ArrayReference:
-                if source_key != array.invocation:
-                    with store._read_scope():
-                        store._manifest(array.invocation)
-                    source_key = array.invocation
-                continue
-            count = 0
-            for offset, values in store.iter_chunks(root['key'], name, budget=base._budget):
-                raw = memoryview(values).cast('B')
-                count += len(raw)
-        _ = compact_manifest_owner
+    base = workflow._migration
     workflow._head, workflow._state, workflow._token = root, base._native.state, token
     workflow._exterior_state = base._spatial.state
     workflow._differential_interval, workflow._differential_partition = base._interval, base._partition
@@ -392,9 +353,12 @@ def restore_migrated_root(workflow, root, token):
 
 def open_migrated_root(cls, store, workflow_id, base, *, budget):
     """Read an already-published migrated root; no store writes or fresh funding."""
-    base.verify()
-    with migrated_root_payload(base, store=store) as (expected, _arrays):
-        root = store.metadata(expected['key'])
+    _scratch = _decode_allocation(base._budget, base._record)
+    try:
+        _, root_key = _migrated_root_key(cls, base.record())
+    finally:
+        del _scratch
+    root = store.metadata(root_key)
     spatial = base._spatial
     result = cls._issued(store, spatial.owner._collar, None, spatial.funding, root, budget, spatial.owner)
     result._migration = base
@@ -413,14 +377,11 @@ def publish_migrated_root(store, base, *, budget, cancel=None):
     if the original head or current runtime changes before the writer commits.
     """
     from atlas_tectonics.integration.coupling.regional_workflow import CollarWorkflow
-    compact = is_compact_restart_store(store, budget=budget)
+    compact = is_compact_restart_store(store)
     _scratch = _decode_allocation(base._budget, base._endpoint)
-    base.verify()
-    with migrated_root_payload(base, store=store, persist_mesh=True, cancel=cancel) as (root, arrays):
+    with migrated_root_payload(base, store=store, cancel=cancel) as (root, arrays):
         def check():
-            base.verify()
-            if compact:
-                compact_references_verified(store, root, budget=budget, cancel=cancel)
-        store.put(root['key'], arrays, root, publication_check=check, cancel=cancel, budget=budget)
+            compact_references_verified(store, root, budget=budget, cancel=cancel)
+        store.put(root['key'], arrays, root, publication_check=check if compact else None, cancel=cancel, budget=budget)
         identity = root['workflow_id']
     return CollarWorkflow.open_migrated(store, identity, base, budget=budget)

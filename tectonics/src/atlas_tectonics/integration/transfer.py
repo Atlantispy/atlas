@@ -2146,14 +2146,6 @@ def _audited(network, endpoint, moved, rows, *, sweep_areas=None, transient_cach
     for boundary_id, plate, ring in moved.swept:
         name = 'trench|'+boundary_id
         eats.setdefault(name, (plate, []))[1].append(_metres(_sweep_sr(ring, sweep_areas), sphere))
-    before, after, reach = _shapes_of(network, sweep_areas), _shapes_of(endpoint, sweep_areas), {}
-
-    def cap(index, parent):
-        """The bounding cap of a parent face or of an endpoint face, in their plate's reference frame."""
-        if (index, parent) not in reach:
-            reach[index, parent] = _cap(before.rings(index) if parent else after.rings(index))
-        return reach[index, parent]
-
     given, received, consumed, seen = {}, {}, {}, set()
     actual_transient = {(rows.parties[b], rows.parties[s]): value for b, s, value in rows.transient}
     if actual_transient != _transient_measures(moved, sphere, transient_cache):
@@ -2174,7 +2166,6 @@ def _audited(network, endpoint, moved, rows, *, sweep_areas=None, transient_cach
         elif name is not None or target_plate.get(target) != plate_of[source]:
             raise TransferRefused('an overlap row joins faces of different plates or a face that did not change')
         else:
-            (_, _), (_, _) = cap(source, True), cap(target, False)
             received.setdefault(target, []).append(area)
     donor_totals = {}
     for source in plate_of:
@@ -2393,7 +2384,7 @@ def _whole_face_bounds(parent, endpoint, before, after, triples, *, measured_inn
             {target: cap(('endpoint', target)) for target in received})
 
 
-def _audited_mesh(parent, endpoint, rows, ceilings=False, *, change=None, measured_inner=None, produced=False):
+def _audited_mesh(parent, endpoint, rows, ceilings=False, *, change=None, measured_inner=None):
     """Check mesh rows: the same physical network on other faces, and rows that close on both meshes.
 
     Returns the thin-face bounds of the closures (donor, receiver; _whole_face_bounds) and, with ``ceilings``, the
@@ -2401,13 +2392,8 @@ def _audited_mesh(parent, endpoint, rows, ceilings=False, *, change=None, measur
     """
     _well_formed(rows, len(parent.face_ids), len(endpoint.face_ids))
     before, after, donors, receivers = _mesh_change(parent, endpoint, change)
-    given, received, reach = {i: [] for i in donors}, {j: [] for j in receivers}, {}
-    for source, target, party, area in zip(rows.donor, rows.receiver, rows.party, rows.area_m2):
-        if not produced:    # rows made this step passed this test in _mesh_pairs
-            for key, shapes in ((source, before), (~target, after)):
-                if key not in reach:
-                    reach[key] = _cap(shapes.rings(key if shapes is before else target))
-            (_, _), (_, _) = reach[source], reach[~target]
+    given, received = {i: [] for i in donors}, {j: [] for j in receivers}
+    for source, target, area in zip(rows.donor, rows.receiver, rows.area_m2):
         given[source].append(area)
         received[target].append(area)
     donor_bound, receiver_bound, ceiling = _whole_face_bounds(
@@ -3078,7 +3064,6 @@ def _stepped(state, motion, end_time_s, prepared, limits, budget, cancel, stored
                                   transient_cache=transient_cache)
         mesh_bounds = None if mesh_rows is None else _audited_mesh(
             moved, endpoint, mesh_rows, ceilings=True, change=mesh_change, measured_inner=measured_inner,
-            produced=fresh,
         )
     finally:
         if measured_inner is not None:

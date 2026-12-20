@@ -1044,7 +1044,7 @@ def cached_ale_transport(state,face_velocity_m_s,mesh_velocity_m_s,duration_s,*,
         scheme='muscl',backend='numba',event_times_s=(),store=None,budget=None,context=None,
         controller=None,cache_policy=None,cancel=None,wait_timeout=30.):
     """Relative motion, geometry, cohort history, boundaries and time all bind reuse."""
-    from atlas_tectonics.planet.remapping import advect_ale,restore_ale_result,_mesh_state,_boundary_values
+    from atlas_tectonics.planet.remapping import advect_ale,restore_ale_result,_mesh_state
     from atlas_tectonics.materials.materials import pack_material_result,_end_time
     from atlas_tectonics._validation import scalar
     _mesh_state(state);dt=scalar(duration_s,'duration',nonnegative=True);end=_end_time(state,dt)
@@ -1064,7 +1064,6 @@ def cached_ale_transport(state,face_velocity_m_s,mesh_velocity_m_s,duration_s,*,
     resource=select_budget(budget)
     with resource.reserve(48*size+128*n+8192,category='ale-cache'):
         u,ud=_capture(face_velocity_m_s,'physical velocity');w,wd=_capture(mesh_velocity_m_s,'mesh velocity')
-        _boundary_values(state,u-w,left,True);_boundary_values(state,u-w,right,False)
         record=_invocation_record('ale-packed-v2',{'u':u,'w':w},{'state_id':state.state_id,
              'state':state.descriptor(),'duration_s':dt,'left':asdict(left),'right':asdict(right),'scheme':scheme},
              backend,context=ctx,digests={'u':ud,'w':wd})

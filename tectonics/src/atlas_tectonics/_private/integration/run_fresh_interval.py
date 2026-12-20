@@ -1161,7 +1161,7 @@ def _advance(*, record, save, guard, store, m, FRESH, PRESEAL, sources, root_run
             save()
         # R2 option A: bounded pre-seal checks of this unsealed interval
         # only; the independent reader re-derives the rest on the sealed file.
-        evidence = preseal_or_review(lambda: PRESEAL.bounded_preseal(workflow, store=store, before=before,
+        evidence = preseal_or_review(lambda: PRESEAL.bounded_preseal(workflow, store=store,
             after=after, budget=budget, cancel=check), seal_for_review=seal_for_review, check=check)
         identities_record = evidence.pop('record_identities')
         # Unit A: the widths from the publication's renders. Its identities are not compared with

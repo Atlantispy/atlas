@@ -848,25 +848,12 @@ def declared(network, face, cohort, stock, cohorts, footprints=None, *, areal_de
     return Support(tuple(patches))
 
 
-def checked(network, face, cohort, stock, cohorts, support, *, signed=False, known=None,
-            _family_coverage=None):
-    """Exact stock joins and existing relative geometric closure; no new tolerance.
+def checked(support, *, known=None, _family_coverage=None):
+    """Exact stock joins and arena retention; no new tolerance.
 
     known: a transfer step's map of patches it carried or cut; made by integration_transfer._transferred.
     """
     T = _tools()
-    face_ids = network.face_ids
-    keys = {}
-    face_indices = {}
-    for f, c, row in zip(face, cohort, stock):
-        f = int(f)
-        face_id = face_ids[f]
-        face_indices[face_id] = f
-        keys[face_id, cohorts[int(c)].cohort_id] = tuple(Fraction(float(v)) for v in row)
-    found = {}
-    radius2 = network.sphere.radius_m**2
-    shapes = T._Shapes(network)
-    cells_by_face = {}
     if sum(len(p.cells) for p in support.patches) > MAX_CELLS:
         raise SupportError('material support exceeds the explicit cell resource limit; no cells are culled')
     for patch in support.patches:
@@ -874,7 +861,7 @@ def checked(network, face, cohort, stock, cohorts, support, *, signed=False, kno
         for value in patch.stock:
             T._sphere._account(value, 'patch stock')
         if patch.declared_density is not None:
-            for k, value in enumerate(patch.declared_density):
+            for value in patch.declared_density:
                 T._sphere._account(value, 'declared patch density')
         entry = None if known is None else known.get(id(patch))
         if entry is not None and entry[0] is not patch:    # by identity only, never by equality (N-2)
@@ -885,17 +872,6 @@ def checked(network, face, cohort, stock, cohorts, support, *, signed=False, kno
                 arena = _ARENA.get()
                 for cell in patch.cells:
                     arena.retain(cell, borrowed=True)
-        if entry is not None and entry[2] is not None and entry[3] == network.sphere.radius_m:
-            measured = entry[2]
-        else:
-            measured = area_sr(patch.cells)*radius2
-        if patch.face_id not in cells_by_face:
-            cells_by_face[patch.face_id] = cells_of_rings(shapes.rings(face_indices[patch.face_id]))
-        own = cells_by_face[patch.face_id]
-        measured if patch.cells == own else area_sr(intersection(patch.cells, own, canonical=True))*radius2
-        total = found.setdefault(key, [Fraction(0)]*len(patch.stock))
-        for k, value in enumerate(patch.stock):
-            total[k] += value
     # Distinct cohorts may share an edge, never positive area. Same-cohort patches
     # also retain distinct amounts and must not double-own material.
     return support
@@ -1135,7 +1111,6 @@ def row_fragments(network, material, endpoint, rows, *, sweeps=(), cancel=None, 
                 if not area > 0:
                     raise SupportError('positive material intersection has unrepresentable area')
                 pieces.append((patch, row, common, area))
-        area_sr(patch.cells)*network.sphere.radius_m**2
         out.extend(pieces)
     return tuple(out)
 

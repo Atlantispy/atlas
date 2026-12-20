@@ -416,25 +416,17 @@ class AccountingTests(Limited):
                          (self.root.key, 0, 2))                                  # the parent is the commit at 0
         self.assertNotEqual(whole, dataclasses.replace(whole, start_step=1))     # the interval is proposal content
 
-    def test_a_stored_transfer_that_no_longer_applies_is_not_a_refused_exchange(self):
+    def test_missing_stored_exchange_arrays_fail_as_ledger_error_not_refused_exchange(self):
         s1 = self.step(self.state)
         c1 = self.ledger.commit(self.root, (s1,), (transfer('m1', 'store-a', 'store-b', 1., 0., 0.),))
         other = F.store(self.path)
         self.addCleanup(other.close)
         reopened = L.Ledger.open(other, self.ledger.ledger_id, source_id=F.SOURCE_ID, runtime_id=F.RUNTIME_ID)
 
-        def refusing(*args, **kwargs):
-            raise L.ExchangeRefused('finite availability: the donor stock holds less than the transfer')
-        with mock.patch.object(L, '_apply', refusing), self.assertRaises(L.LedgerError) as caught:
-            reopened.exchange(c1)                                  # the replay of a stored record, not a proposal
+        with mock.patch.object(other, 'get', return_value={}), self.assertRaises(L.LedgerError) as caught:
+            reopened.exchange(c1)
         self.assertNotIsInstance(caught.exception, L.ExchangeRefused)
-        self.assertIn('stored transfer record no longer applies', str(caught.exception))
-
-        def invalid(*args, **kwargs):
-            raise TectonicsError('transfer masses are nonnegative')
-        with mock.patch.object(L, 'Transfer', invalid), self.assertRaises(L.LedgerError) as caught:
-            reopened.exchange(c1)                                  # a stored record that is not a valid transfer
-        self.assertIn('not a valid transfer', str(caught.exception))
+        self.assertIn('stored exchange accounts are incomplete', str(caught.exception))
 
     def test_heat_only_transfers_flow_from_donor_to_receiver(self):
         s1 = self.step(self.state)

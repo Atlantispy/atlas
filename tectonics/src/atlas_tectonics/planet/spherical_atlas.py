@@ -677,12 +677,11 @@ class SphericalAtlasIndex:
                         for end in ends:
                             candidates[int(faces[pos])] = selected_rows[pos:end]
                             pos = int(end)
-                    seen = np.zeros(len(block),dtype=bool)
                     for face, selected in sorted(candidates.items()):
                         selected = np.asarray(selected,dtype='i8')
                         result = self._atlas.regions[face].geometry.classify(block[selected],
                             angular_tolerance_rad=tol,limits=self.limits,budget=policy,cancel=cancel)
-                        hit = selected[result >= 0]; seen[hit] = True
+                        hit = selected[result >= 0]
                         if len(rows)+len(hit)>limit: raise GeometryError('atlas query output exceeds max_hits; use smaller batches')
                         rows.extend((start+int(i),owners[face]) for i in hit)
                 array = np.unique(np.asarray(rows,dtype='i8').reshape(-1,2),axis=0)

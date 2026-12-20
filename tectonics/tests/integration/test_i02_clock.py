@@ -546,9 +546,10 @@ class AdoptionTests(Limited):
         _, ledger = self.stocked()
         clock = K.Clock(ledger)
 
-        def damaged(exchange):
-            raise L.LedgerError('exchange accounts changed after they were accepted')
-        with mock.patch.object(L, '_intact', damaged), self.assertRaises(L.LedgerError) as caught:
+        with mock.patch.object(
+            L.Ledger, '_restored_exchange',
+            side_effect=L.LedgerError('exchange accounts changed after they were accepted'),
+        ), self.assertRaises(L.LedgerError) as caught:
             clock.advance(steps=2, transfers=(feed(0, 2),))
         self.assertNotIsInstance(caught.exception, L.ExchangeRefused)
         self.assertIn('after global step 0 up to 2 were not committed', '\n'.join(caught.exception.__notes__))

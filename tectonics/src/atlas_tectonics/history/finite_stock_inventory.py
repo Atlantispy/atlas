@@ -178,14 +178,14 @@ def _selection(inventory, selected):
     return [inventory.node_ids.index(node) for node in selected]
 
 
-def _closure(initial, components, enthalpy, heat, moved_c, moved_e):
+def _closure(initial, components, enthalpy, heat):
     """Compensated component and signed-enthalpy accounts, same 128-eps gate."""
     residuals = []
-    for old, new, external, transfers in [
-            *((initial._components[:, k], components[:, k], (), moved_c[..., k].flat)
+    for old, new, external in [
+            *((initial._components[:, k], components[:, k], ())
               for k in range(len(initial.component_ids))),
-            (initial._enthalpy, enthalpy, heat, moved_e.flat)]:
-        old, new, external, transfers = map(tuple, (old, new, external, transfers))
+            (initial._enthalpy, enthalpy, heat)]:
+        old, new, external = map(tuple, (old, new, external))
         residual = _sum((*new, *(-x for x in old), *(-x for x in external)))
         residuals.append(residual)
     return dict(component_residual_kg=residuals[:-1], enthalpy_residual_j=residuals[-1])
@@ -213,7 +213,7 @@ def advance_magmatic(inventory, selected_node_ids, rates_kg_s, duration_s, *,
             c[indices], e[indices] = result.remaining.component_mass_kg, result.remaining.enthalpy_j
             moved_c, moved_e, heat = (result.transferred_component_mass_kg,
                 result.transferred_enthalpy_j, result.external_heat_j)
-            account = _closure(inventory, c, e, heat, moved_c, moved_e)
+            account = _closure(inventory, c, e, heat)
             updated = inventory._replace(c, e, result.remaining.time_s, plan.plan_id, owner, cancel)
             kernel = result.descriptor()
             record = dict(operation='atlas.w08-inventory-magmatic.v1', source_id=source_id,
@@ -266,7 +266,7 @@ def advance_retirement(inventory, selected_node_ids, destination_ids, duration_s
                 for k in range(len(inventory.component_ids)):
                     c[target, k] = _sum((c[target, k], *moved_c[row, :, k]))
                 e[target] = _sum((e[target], *moved_e[row]))
-            account = _closure(inventory, c, e, (), moved_c, moved_e)
+            account = _closure(inventory, c, e, ())
             updated = inventory._replace(c, e, result.remaining.time_s, plan.plan_id, owner, cancel)
             kernel = result.descriptor()
             record = dict(operation='atlas.w08-inventory-retirement.v1', source_id=source_id,

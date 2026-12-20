@@ -16,7 +16,6 @@ from atlas_tectonics.integration.parallel.execution import ExecutionPolicy, Kern
 from atlas_tectonics._validation import input_shape, snapshot
 from atlas_tectonics.history.geological_records import GeologyError, _names
 from atlas_tectonics.planet.geometry import PlanarGeometry, _check_cancel
-from atlas_tectonics.planet.spherical_geometry import _directions
 from atlas_tectonics.materials.constitutive_execution import _Cancellation
 
 
@@ -217,8 +216,7 @@ def sample_points(plan, points, depths_m, **kwargs):
                 def run(budget, xy=xy, depth=depth):
                     return plan._sample_points_serial(xy, depth, **(kwargs | {'cancel': combined}),
                                                       _admitted_budget=budget, _ledger=ledger)
-                def accept(result, xy=xy, depth=depth):
-                    _directions(xy) if dim == 3 else xy
+                def accept(result):
                     return result
                 yield _AdmittedCall(run, accept, aborted.set, stop-start, _point_bounds(plan, stop-start, fields))
         parts = _drive(plan, tasks(), combined, aborted)

@@ -250,8 +250,8 @@ def remap_materials(state, target, *, plan: RemapPlan | None=None, scheme='linea
     c=len(state.cohorts);ns=state.grid.cells;nt=target.cells
     # Joint reconstruction retains C*Ns slopes plus bounded total/trace scratch.
     with select_budget(budget).reserve(80*c*(ns+nt)+288*(ns+nt)+8192*c+16384,category='material-remap'):
-        op=RemapPlan(state.grid,target,backend=backend,budget=budget) if plan is None else plan
         if state.grid==target:return state
+        op=RemapPlan(state.grid,target,backend=backend,budget=budget) if plan is None else plan
         try:
             if backend=='numba':
                 from atlas_tectonics.planet._mesh_native import remap_rows
@@ -294,7 +294,7 @@ def _ale_reference(h,x,y,a,dt,el,er,linear):
     return out,mean,maximum
 
 
-def _boundary_values(state, relative, boundary, left):
+def _boundary_values(state, boundary):
     ids=tuple(c.cohort_id for c in state.cohorts);values=dict(boundary.exterior or ())
     return np.array([values.get(k,0.) for k in ids])
 
@@ -324,7 +324,7 @@ def advect_ale(state, face_velocity_m_s, mesh_velocity_m_s, duration_s, *,left,r
         except FloatingPointError as exc:
             raise TectonicsError('physical/mesh motion exceeds numerical range') from exc
         target=_ale_geometry(state.grid,w,dt,budget=budget)
-        el=_boundary_values(state,relative,left,True);er=_boundary_values(state,relative,right,False)
+        el=_boundary_values(state,left);er=_boundary_values(state,right)
         try:
             if backend=='numba':
                 from atlas_tectonics.planet._mesh_native import advance_ale
@@ -360,7 +360,6 @@ def ale_timestep_limit(state,face_velocity_m_s,mesh_velocity_m_s,*,left,right,sc
                 a=u-w
         except FloatingPointError as exc:
             raise TectonicsError('relative motion exceeds numerical range') from exc
-        _boundary_values(state,a,left,True);_boundary_values(state,a,right,False)
         cap=.5 if scheme=='muscl' else 1.;limit=math.inf
         for i,width in enumerate(state.grid.widths_m):
             rate=float(w[i+1])-float(w[i]);out=max(float(a[i+1]),0.)+max(-float(a[i]),0.)
@@ -391,7 +390,6 @@ def restore_ale_result(parent,u,w,dt,left,right,scheme,backend,packed,*,budget=N
     raw=snapshot(packed,'ALE result')
     h=raw[:,:n];flux=raw[:,n:2*n+1];stored=raw[:,2*n+1:]
     target=_ale_geometry(parent.grid,w,dt,budget=budget)
-    relative=u-w;_boundary_values(parent,relative,left,True);_boundary_values(parent,relative,right,False)
     before=_inventories(parent.thickness_m,parent.grid,backend);after=_inventories(h,target,backend)
     maximum=float(stored[0,5])
     accounts=np.array([_account(float(before[k]),float(after[k]),dt*float(flux[k,0]),-dt*float(flux[k,-1]),maximum) for k in range(c)])

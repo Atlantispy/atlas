@@ -234,7 +234,6 @@ def _validate_shape(g, limits, *, allow_empty=True, _member=False):
         raise GeometryError('result exceeds geometry vertex limit')
     if g.is_empty:
         return
-    xy = shapely.get_coordinates(g)
     if not shapely.is_valid(g):
         raise GeometryError('invalid geometry: '+str(shapely.is_valid_reason(g)))
     # GEOS validity does not reject an adjacent repeated coordinate. Apply the
@@ -247,7 +246,7 @@ def _validate_shape(g, limits, *, allow_empty=True, _member=False):
         for ring in g.interiors:
             _vertices(np.asarray(ring.coords), 2, ring=True, limits=limits)
     elif kind in ('LineString', 'LinearRing'):
-        _vertices(xy, 2, ring=kind == 'LinearRing', limits=limits)
+        _vertices(shapely.get_coordinates(g), 2, ring=kind == 'LinearRing', limits=limits)
     area, length = g.area, g.length
     if not math.isfinite(area) or not math.isfinite(length):
         raise GeometryError('geometry measure outside binary64 range')

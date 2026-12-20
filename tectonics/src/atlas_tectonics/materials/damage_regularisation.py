@@ -85,10 +85,6 @@ class PreparedDamageRegularisation:
             with self.budget.reserve(96*self.parameters.cells+65536,category='damage-length-solve'):
                 raw=read_array(damage,'raw damage',nonnegative=True)
                 value=self._solve((self._factor,True),raw,check_finite=False)
-                # Independent residual from flux differences, not the solver's factors.
-                flux=self._s*np.diff(value)
-                residual=value-raw
-                residual[:-1]-=flux; residual[1:]+=flux
                 result=frozen(value)
             check_event_or_callable(cancel, 'constitutive work cancelled')
             return result

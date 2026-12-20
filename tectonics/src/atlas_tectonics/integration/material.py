@@ -57,7 +57,7 @@ class BondRefused(TectonicsError):
         self.code = code
 
 
-def _real(value, name, *, positive=False, nonnegative=False):
+def _real(value, name):
     try:
         value = float(value)
     except OverflowError:
@@ -85,9 +85,9 @@ class BondRecord:
         ``softening_history``. ``increment_support`` certifies the whole new segment and every raw-history
         contributor to this filtered value, not just the endpoint temperature and pressure.
         """
-        history = _real(filtered_history, 'filtered history', nonnegative=True)
-        temperature = _real(temperature_k, 'temperature', positive=True)
-        pressure = _real(effective_pressure_pa, 'effective pressure', nonnegative=True)
+        history = _real(filtered_history, 'filtered history')
+        temperature = _real(temperature_k, 'temperature')
+        pressure = _real(effective_pressure_pa, 'effective pressure')
         records = (self.support, increment_support)
         support = ('VIOLATED' if 'VIOLATED' in records or not law.inside(temperature, pressure)
                    else 'UNKNOWN' if 'UNKNOWN' in records else 'INSIDE')
@@ -143,7 +143,7 @@ class TransportRefused(TectonicsError):
         self.detail = detail
 
 
-def _number(value, label, *, positive=False, nonnegative=False):
+def _number(value, label):
     try:
         value = float(value)
     except (TypeError, OverflowError):
@@ -158,8 +158,8 @@ def _text(value, label):
         raise TransportRefused(str(exc), MISSING, label) from exc
 
 
-def _optional(value, label, **kwargs):
-    return None if value is None else _number(value, label, **kwargs)
+def _optional(value, label):
+    return None if value is None else _number(value, label)
 
 
 @dataclass(frozen=True)
@@ -189,13 +189,12 @@ class Sublayer:
             object.__setattr__(self, name, _text(getattr(self, name), name))
         for name in ('thickness_m', 'reference_density_kg_m3', 'conductivity_w_m_k', 'heat_capacity_j_kg_k',
                      'top_temperature_k', 'bottom_temperature_k'):
-            object.__setattr__(self, name, _number(getattr(self, name), name, positive=True))
+            object.__setattr__(self, name, _number(getattr(self, name), name))
         for name in ('alpha_per_k', 'radiogenic_w_m3'):
-            object.__setattr__(self, name, _number(getattr(self, name), name, nonnegative=True))
+            object.__setattr__(self, name, _number(getattr(self, name), name))
         if self.creep_law_id is not None:
             object.__setattr__(self, 'creep_law_id', _text(self.creep_law_id, 'creep_law_id'))
-        object.__setattr__(self, 'pore_pressure_pa', _optional(self.pore_pressure_pa, 'pore_pressure_pa',
-                                                               nonnegative=True))
+        object.__setattr__(self, 'pore_pressure_pa', _optional(self.pore_pressure_pa, 'pore_pressure_pa'))
 
     def caloric(self, temperature_k, reference_k):
         """Specific heat content H(T) = integral of cp from T_ref to T, in J/kg (constant cp: cp (T - T_ref))."""
@@ -237,8 +236,8 @@ class CompactionMemory:
     def __post_init__(self):
         object.__setattr__(self, 'law_id', _text(self.law_id, 'compaction law'))
         object.__setattr__(self, 'conditions_id', _text(self.conditions_id, 'drained conditions'))
-        rows = tuple((_text(p, 'parcel'), _number(e, 'void ratio', nonnegative=True),
-                      _number(s, 'peak effective stress', nonnegative=True)) for p, e, s in self.parcels)
+        rows = tuple((_text(p, 'parcel'), _number(e, 'void ratio'),
+                      _number(s, 'peak effective stress')) for p, e, s in self.parcels)
         object.__setattr__(self, 'parcels', rows)
 
     def record(self):
@@ -265,19 +264,13 @@ class ElasticMemory:
     def __post_init__(self):
         for name in ('stress_pa', 'axis_rad', 'log_stretch', 'time_s'):
             object.__setattr__(self, name, _number(getattr(self, name), name))
-        object.__setattr__(self, 'shear_modulus_pa', _number(self.shear_modulus_pa, 'shear modulus', positive=True))
+        object.__setattr__(self, 'shear_modulus_pa', _number(self.shear_modulus_pa, 'shear modulus'))
         for name in ('frame_id', 'plane', 'modulus_source'):
             object.__setattr__(self, name, _text(getattr(self, name), name))
 
     def record(self):
         return {name: getattr(self, name) for name in ('stress_pa', 'axis_rad', 'log_stretch', 'shear_modulus_pa',
                                                        'time_s', 'frame_id', 'plane', 'modulus_source', 'support')}
-
-
-def _memory(value, kind, label):
-    if value == NOT_REPRESENTED:
-        return NOT_REPRESENTED
-    return value
 
 
 @dataclass(frozen=True)
@@ -312,24 +305,20 @@ class CohortRecord:
             raise TransportRefused('a cohort record declares 1 to %d Sublayer records' % MAX_SUBLAYERS, MISSING,
                                    'sublayers')
         object.__setattr__(self, 'sublayers', tuple(self.sublayers))
-        object.__setattr__(self, 'surface_temperature_k', _number(self.surface_temperature_k, 'surface temperature',
-                                                                  positive=True))
-        object.__setattr__(self, 'base_temperature_k', _optional(self.base_temperature_k, 'base temperature',
-                                                                 positive=True))
+        object.__setattr__(self, 'surface_temperature_k', _number(self.surface_temperature_k, 'surface temperature'))
+        object.__setattr__(self, 'base_temperature_k', _optional(self.base_temperature_k, 'base temperature'))
         object.__setattr__(self, 'cooling_start_s', _optional(self.cooling_start_s, 'cooling start'))
-        object.__setattr__(self, 'kappa', tuple(_number(k, 'kappa', nonnegative=True) for k in self.kappa))
-        object.__setattr__(self, 'compaction', _memory(self.compaction, CompactionMemory, 'compaction memory'))
-        object.__setattr__(self, 'elastic', _memory(self.elastic, ElasticMemory, 'elastic memory'))
+        object.__setattr__(self, 'kappa', tuple(_number(k, 'kappa') for k in self.kappa))
         from atlas_tectonics.integration.geometry.volume import REFERENCE_PRISM
         if self.volume_convention == REFERENCE_PRISM:
             if self.reference_radius_m is not None or self.radial_depths_m is not None:
                 raise TransportRefused('reference prism does not declare a shell radius', INCOMPATIBLE,
                                        'reference_radius_m')
         else:
-            radius = _number(self.reference_radius_m, 'reference_radius_m', positive=True)
+            radius = _number(self.reference_radius_m, 'reference_radius_m')
             object.__setattr__(self, 'reference_radius_m', radius)
             if self.radial_depths_m is not None:
-                depths = tuple(_number(z, 'radial depth', nonnegative=True) for z in self.radial_depths_m)
+                depths = tuple(_number(z, 'radial depth') for z in self.radial_depths_m)
                 if (len(depths) != len(self.sublayers)+1 or depths[0] != 0. or depths[-1] >= radius or
                         any(not a < b or s.thickness_m != float(Fraction(b)-Fraction(a))
                             for a, b, s in zip(depths, depths[1:], self.sublayers))):
@@ -482,9 +471,6 @@ def _thickness_ratios(record, piece, phases, *, budget=None):
     """Current over declared thickness of each sublayer of ``piece``: the phase volume over area, shared by the
     sublayers of one phase (uniform strain within a phase, declared). Exact transport keeps the declared ratio."""
     if record.volume_convention != 'reference_prism':
-        expected = phase_volume_per_area(record, budget=budget)
-        for phase, volume in zip(phases, piece.volume_m3):
-            expected.get(phase, Fraction(0))*Fraction(piece.area_m2)
         return [1.]*len(record.sublayers)
     out = []
     volume = dict(zip(phases, piece.volume_m3))
@@ -684,7 +670,7 @@ def _declare_moving(sphere, records, *, enthalpy_reference_k, budget):
     I03's relative tolerance; heat is the declared heat per area of each sublayer times the piece's area and its
     thickness ratio. Nothing is assumed: a missing record, phase or reference refuses.
     """
-    reference = _number(enthalpy_reference_k, 'enthalpy_reference_k', positive=True)
+    reference = _number(enthalpy_reference_k, 'enthalpy_reference_k')
     by_id = {r.cohort_id: r for r in records}
     heat = []
     for piece in sphere.material.pieces():
@@ -714,15 +700,11 @@ def _check_reference_mass(record, piece, ratios, phases, intervals, *, budget=No
     guard, its row arithmetic (rho (h0 ratio) A, then fsum) and bound (review basal-02 and RB-2, 4 October 2026). A
     record admitted at declaration (intervals 0) or a piece admitted at its birth step therefore passes P1 there;
     refused ``incompatible support`` otherwise."""
+    if record.volume_convention != 'reference_prism':
+        return
     from atlas_tectonics.integration.properties import inventory_bound
     bound = inventory_bound(intervals)
     masses = dict(zip(phases, piece.mass_kg))
-    if record.volume_convention != 'reference_prism':
-        weights = volume_per_area(record, [s.thickness_m*r for s, r in zip(record.sublayers, ratios)], budget=budget)
-        for phase in {s.phase for s in record.sublayers}:
-            sum((Fraction(s.reference_density_kg_m3)*w*Fraction(piece.area_m2)
-                          for s, w in zip(record.sublayers, weights) if s.phase == phase), Fraction(0))
-        return
     for phase in {s.phase for s in record.sublayers}:
         rows = [s.reference_density_kg_m3*(s.thickness_m*ratio)*piece.area_m2
                 for s, ratio in zip(record.sublayers, ratios) if s.phase == phase]
@@ -931,7 +913,7 @@ class MovingAdvance:
         for pair in self.mechanical_patch_energy_j:
             key, values = pair
             key = _text(key, 'mechanical heat patch')
-            values = tuple(_number(v, 'patch mechanical energy', nonnegative=True)+0. for v in values)
+            values = tuple(_number(v, 'patch mechanical energy')+0. for v in values)
             patch_energies.append((key, values))
         patch_energies.sort()
         object.__setattr__(self, 'mechanical_patch_energy_j', tuple(patch_energies))
@@ -1301,7 +1283,7 @@ def _advance_moving(parent, sphere, step, advance, *, budget=None):
                                                       if advance.mechanical_patch_energy_j else
                                                       'declared uniform areal source on endpoint pieces'))
     if advance.increments:
-        records, applied = _incremented(records, pieces, advance.increments)
+        records, applied = _incremented(records, advance.increments)
         summary['increments'] = applied
     state = _issued(endpoint, tuple(records[c.cohort_id] for c in endpoint.material.cohorts), heat, parent._initial,
                     tuple(supplied.items()), rounding, allowance, parent.enthalpy_reference_k, lateral_error,
@@ -1309,7 +1291,7 @@ def _advance_moving(parent, sphere, step, advance, *, budget=None):
     return MovingStep(state, advance, summary)
 
 
-def _incremented(records, pieces, increments):
+def _incremented(records, increments):
     """Commit raw-history increments (P6) once: equal within each cohort, or ``history divergence``."""
     given = dict(increments)
     by_cohort = {}

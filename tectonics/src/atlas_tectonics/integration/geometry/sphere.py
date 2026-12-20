@@ -1500,8 +1500,7 @@ def _material(network, phases, basis, cohorts, exteriors, link, face, cohort, st
                 _family_coverage = None
             with select_budget(budget).reserve(support.workspace_bytes(), category='i03-material-support'):
                 with _support.geometry_workspace(budget):
-                    support = _support.checked(network, face, cohort, stock, cohorts, support,
-                                               signed=basis is not None, known=known,
+                    support = _support.checked(support, known=known,
                                                _family_coverage=_family_coverage)
                 packed += (('material_support', _pack([support.record()])),)
         units = dict({AREA: 'm2', ENTHALPY: 'J'}, **{MASS+':'+p: 'kg' for p in phases},

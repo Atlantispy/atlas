@@ -264,14 +264,16 @@ class SphericalGeometry:
         limits=_limits(limits);count=_preflight_vertices((directions,),3,limits)
         with select_budget(budget).reserve(1024*count+16384,category='spherical-build'):
             xy=chart._project(_directions(_vertices(directions,3,ring=False,limits=limits)))
-            p=PlanarGeometry.polyline(xy,frame_id=chart.identity,limits=limits,budget=budget)
+            frame_id=chart.identity
+            p=PlanarGeometry.polyline(xy,frame_id=frame_id,limits=limits,budget=budget)
             # polyline() validated this exact shape with these exact limits.
-            return cls._from_shape(p._geom,chart,limits=limits,_validated=(p._geom,limits))
+            return cls._from_shape(p._geom,chart,limits=limits,_validated=(p._geom,limits),_frame_id=frame_id)
 
     @classmethod
     def from_projected_wkb(cls,raw,*,chart,limits=None,budget=None):
-        p=PlanarGeometry.from_wkb(raw,frame_id=chart.identity,limits=limits,budget=budget)
-        return cls._from_shape(p._geom,chart,limits=limits)
+        limits=_limits(limits);frame_id=chart.identity
+        p=PlanarGeometry.from_wkb(raw,frame_id=frame_id,limits=limits,budget=budget)
+        return cls._from_shape(p._geom,chart,limits=limits,_validated=(p._geom,limits),_frame_id=frame_id)
 
     @property
     def kind(self):return self._projected.kind

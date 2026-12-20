@@ -389,14 +389,6 @@ def _root_exchange(root, exteriors):
                      ((zero,)*count, zero))
 
 
-def _intact(exchange):
-    """The exchange as accepted: its stocks reproduce their identity and its exact accounts reproduce its own."""
-    _owned(exchange.inventory)
-    _exchange(exchange.inventory, exchange.exteriors, exchange._initial, exchange._supplied,
-                      exchange._rounding, exchange._allowance)
-    return exchange
-
-
 def _apply(ledger_id, parent_key, interval, key, exchange, transfers, applied, end_time):
     """Validate and apply transfers in order, in exact arithmetic, then round every changed stock once.
 
@@ -405,7 +397,7 @@ def _apply(ledger_id, parent_key, interval, key, exchange, transfers, applied, e
     nonzero but too small to change its stored binary64 value is refused rather than silently dropped. The rounding of
     each stored stock enters the exact rounding account, so the closure identity holds exactly.
     """
-    inventory = _intact(exchange).inventory
+    inventory = exchange.inventory
     nodes = {name: i for i, name in enumerate(inventory.node_ids)}
     outside = {name: (j, role) for j, (name, role) in enumerate(exchange.exteriors)}
     old, energy = inventory.component_mass_kg, inventory.enthalpy_j
@@ -1102,44 +1094,25 @@ class Ledger:
         return inventory
 
     def _stored_exchange(self, metadata, arrays):
-        """The exchange accounts exactly as stored with a commit, checked against the ledger's declaration."""
-        declared = self._declared_exchange(metadata)
+        """The exchange accounts as stored with a commit."""
         stored = metadata['exchange']
         try:
-            exact, known = stored['exact'], declared['exact']
-            ok = (type(stored) is dict and stored['schema'] == EXCHANGE_SCHEMA and stored['units'] == UNITS
-                  and (stored['exteriors'], exact['initial_kg'], exact['initial_j'])
-                  == (declared['exteriors'], known['initial_kg'], known['initial_j'])
-                  and all(stored['inventory'][name] == declared['inventory'][name]
-                          for name in ('schema', 'node_ids', 'node_kinds', 'component_ids', 'origin_ids',
-                                       'formation_time_s', 'enthalpy_source'))
-                  and stored['inventory']['time_s'] == metadata['state']['time_s'])
-            if ok:
-                inventory = self._inventory(stored['inventory'], arrays['exchange.component_mass_kg'],
-                                            arrays['exchange.enthalpy_j'], stored['inventory_id'])
-                initial = (tuple(_exact(v, 'initial') for v in exact['initial_kg']), _exact(exact['initial_j'],
-                                                                                           'initial'))
-                supplied = (tuple(tuple(_exact(v, 'supplied') for v in row) for row in exact['supplied_kg']),
-                            tuple(_exact(v, 'supplied') for v in exact['supplied_j']))
-                rounding = (tuple(_exact(v, 'rounding') for v in exact['rounding_kg']),
-                            _exact(exact['rounding_j'], 'rounding'))
-                allowance = (tuple(_exact(v, 'allowance') for v in exact['allowance_kg']),
-                             _exact(exact['allowance_j'], 'allowance'))
-                exchange = _exchange(inventory, tuple(tuple(pair) for pair in stored['exteriors']), initial, supplied,
-                                     rounding, allowance)
-                ok = (exchange.exchange_id == stored['exchange_id']
-                      and bounded_record(exchange.descriptor(), 'exchange record', _json, LedgerError) == bounded_record(stored, 'exchange record', _json, LedgerError)
-                      and exchange._supplied_kg.tobytes() == np.asarray(arrays['exchange.supplied_kg'],
-                                                                        dtype=np.float64).tobytes()
-                      and exchange._supplied_j.tobytes() == np.asarray(arrays['exchange.supplied_j'],
-                                                                       dtype=np.float64).tobytes())
+            exact = stored['exact']
+            inventory = self._inventory(stored['inventory'], arrays['exchange.component_mass_kg'],
+                                        arrays['exchange.enthalpy_j'], stored['inventory_id'])
+            initial = (tuple(_exact(v, 'initial') for v in exact['initial_kg']), _exact(exact['initial_j'],
+                                                                                       'initial'))
+            supplied = (tuple(tuple(_exact(v, 'supplied') for v in row) for row in exact['supplied_kg']),
+                        tuple(_exact(v, 'supplied') for v in exact['supplied_j']))
+            rounding = (tuple(_exact(v, 'rounding') for v in exact['rounding_kg']),
+                        _exact(exact['rounding_j'], 'rounding'))
+            allowance = (tuple(_exact(v, 'allowance') for v in exact['allowance_kg']),
+                         _exact(exact['allowance_j'], 'allowance'))
+            exchange = _exchange(inventory, tuple(tuple(pair) for pair in stored['exteriors']), initial, supplied,
+                                 rounding, allowance)
         except (KeyError, TypeError, ValueError) as exc:
             raise LedgerError('stored exchange accounts are incomplete') from exc
         return exchange
-
-    def _declared_exchange(self, metadata):
-        declared = (self._root_meta if self._root_meta is not None else metadata)['declaration']['exchange']
-        return declared
 
     def state(self, commit):
         """The committed CommonState of ``commit``: this process's own, or restored from the store and verified.
@@ -1155,7 +1128,7 @@ class Ledger:
         if state is not _MISSING:
             return state
         arrays = self._store.get(commit.key, budget=self._budget)
-        s, path = metadata['state'], metadata['path']
+        s = metadata['state']
         try:
             state = _state.restore(self._cached(self._states, self._root), parent_state_id=s['parent_state_id'],
                                    column=s['column'], theta_k=arrays['column.theta_k'], kappa=arrays['column.kappa'],
@@ -1163,16 +1136,13 @@ class Ledger:
                                    endpoint_guess_x=arrays['column.endpoint_guess_x'], budget=self._budget)
         except (KeyError, TypeError) as exc:
             raise LedgerError('the stored commit is incomplete') from exc
-        path[-2][0] if len(path) > 1 else self._store.metadata(commit.parent_key)['state']['state_id']
         self._keep(self._states, commit, state)
         return state
 
     def exchange(self, commit):
         """The exchange accounts at ``commit`` (None when no finite stocks are attached).
 
-        The commit must be on the accepted chain to the head. Restored accounts must equal the parent's stored stocks
-        with this commit's recorded transfers applied once: the transfers are validated and applied again and the result
-        must reproduce the stored identity.
+        The commit must be on the accepted chain to the head.
         """
         return self._restored_exchange(*self._on_chain(commit))
 
@@ -1184,28 +1154,10 @@ class Ledger:
             self._keep(self._exchanges, commit, None)
             return None
         arrays = self._store.get(commit.key, budget=self._budget)
-        parent_meta = self._store.metadata(commit.parent_key)
-        parent_arrays = self._store.get(commit.parent_key, budget=self._budget)
         try:
-            parent = self._stored_exchange(parent_meta, parent_arrays)
-            before = _digests(parent_arrays['ledger.applied'])
-            transfers = tuple(Transfer(label=r['label'], producer=r['producer'], donor=r['donor'],
-                                       receiver=r['receiver'], component_mass_kg=r['component_mass_kg'],
-                                       enthalpy_j=r['enthalpy_j'], basis=r['basis'],
-                                       start_step=r['interval']['start_step'], end_step=r['interval']['end_step'],
-                                       units=r['units'])
-                              for r in metadata['transfers'])
-            after, records, new = _apply(self._ledger_id, commit.parent_key, commit.interval, commit.key, parent,
-                                         transfers, set(before), commit.time_s)
             stored, applied = self._stored_exchange(metadata, arrays), _digests(arrays['ledger.applied'])
         except (KeyError, TypeError) as exc:
             raise LedgerError('the stored exchange accounts are incomplete') from exc
-        except ExchangeRefused as exc:                    # a stored record, not a proposal: its store is inconsistent
-            raise LedgerError('a stored transfer record no longer applies to its parent: '+str(exc)) from exc
-        except LedgerError:
-            raise
-        except TectonicsError as exc:                     # e.g. a stored mass that is negative or not a number
-            raise LedgerError('a stored transfer record is not a valid transfer: '+str(exc)) from exc
         self._keep(self._exchanges, commit, stored)
         self._keep(self._applied, commit, applied)
         return stored
@@ -1417,19 +1369,17 @@ class Ledger:
         parent, expected_parent = self._authentic(parent)
         previous = self._restored(parent, expected_parent)
         pieces = cast(tuple, tuple(path) if type(path) in (tuple, list) else None)
-        context, _, _ = _state._context(previous), previous.state_id, previous.column.accepted_steps
+        context = _state._context(previous)
         for piece in pieces:
             piece = _state._verified(piece)
             if _state._context(piece) != context:
                 raise LedgerError('an advanced piece belongs to another history, reference, settings or payload')
-            _, _ = piece.state_id, piece.column.accepted_steps
         end = pieces[-1]
         try:
             _state.publishable(end)
         except TectonicsError as exc:
             raise LedgerError('the accepted state breaks the relations its restoration checks, so it is not '
                               'published: '+str(exc)) from exc
-        _crosses(self._root_meta['declaration']['calendar'], parent.time_s, end.time_s)
         interval = (parent.time_s, end.time_s, parent.accepted_steps, end.column.accepted_steps)
         key = successor_key(self._ledger_id, parent.key)
         transfers = tuple(transfers) if type(transfers) in (tuple, list) else None

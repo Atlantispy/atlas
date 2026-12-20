@@ -26,7 +26,7 @@ from atlas_tectonics._validation import finite_array
 from atlas_tectonics.planet.coordinates import SphericalFrame, _label
 from atlas_tectonics.kinematics import _unit
 from atlas_tectonics.history.geological_records import GeologySource
-from atlas_tectonics.planet.geometry import _limits, _json, _check_cancel
+from atlas_tectonics.planet.geometry import GeometryError, _limits, _json, _check_cancel
 from atlas_tectonics.plates.boundaries import BoundaryNetwork, save_boundary_network, load_boundary_network
 from atlas_tectonics.planet.spherical_atlas import SphericalAtlas, save_spherical_atlas, load_spherical_atlas
 from atlas_tectonics.planet.geometry_index import GeometryFeature, GeometryIndex
@@ -473,7 +473,6 @@ class PreparedRegionalForcing:
             self._context = self._stack.enter_context(ExecutionContext('reference'))
             self._execution_id = self._context.identity
             self._prepare_coefficients(cancel)
-            self._prepare_discontinuities(cancel)
             if type(topology) is SphericalAtlas:
                 self._index = self._stack.enter_context(topology.index(limits=self.limits, budget=self.budget))
                 names = topology.region_ids
@@ -539,60 +538,6 @@ class PreparedRegionalForcing:
         finite_array(positions, 'section coordinates', MotionReductionError, ' exceeds binary64 range')
         return positions, frames
 
-    def _line(self, a, b):
-        p, _ = self._geometry(np.array((a, b)))
-        topology = self.definition.topology
-        if self._spherical:
-            xy = topology.domain.chart._project(p / self.section.sphere.radius_m)
-        else:
-            xy = p[:, :2]
-        return LineString(xy)
-
-    def _check_coverage(self):
-        topology = self.definition.topology
-        if type(topology) is BoundaryNetwork:
-            self._line(0., self.section.length_m)
-
-    def _prepare_discontinuities(self, cancel):
-        """Prepare full-section interface hits once, independently of any grid."""
-        topology = self.definition.topology
-        if topology.edge_count > self.limits.max_overlay_pairs:
-            raise MotionReductionError('section interface work exceeds geometry limits')
-        basis = np.frombuffer(self._basis, dtype='f8').reshape(3, 3)
-        coeff = np.frombuffer(self._coefficients, dtype='f8').reshape(-1, 6)
-        # Admissible velocities have a constant analytic along-section rate.
-        # Non-admissible definitions remain diagnostic-only and faces refuses.
-        if not all(c['admissible'] for c in self.reduction_checks()):
-            self._discontinuities = b''
-            return
-        rates = {m.plate_id: _dot(c[3:], basis[2]) if self._spherical else _dot(c[:3], basis[0])
-                 for m, c in zip(self.definition.motions, coeff)}
-        hits = []
-        is_atlas = type(topology) is SphericalAtlas
-        line = None if is_atlas else self._line(0., self.section.length_m)
-        sides = topology.side_patches if is_atlas else topology.side_regions
-        owners = topology.patches if is_atlas else topology.regions
-        for index, (left, right) in enumerate(sides):
-            if index % 256 == 0: _check_cancel(cancel)
-            if left < 0 or right < 0 or rates[owners[left].plate_id] == rates[owners[right].plate_id]:
-                continue
-            if is_atlas:
-                a, b = topology.vertex_directions[topology.edge_vertices[index]]
-                radius = self.section.sphere.radius_m
-                hits.extend((lo*radius, hi*radius) for lo, hi in
-                            _arc_seam_intervals(a, b, basis, self.section.length_m/radius))
-            else:
-                edge = LineString(topology.vertex_xy[topology.edge_vertices[index]])
-                xy = shapely.get_coordinates(shapely.intersection(line, edge))
-                if not len(xy): continue
-                if self._spherical:
-                    xyz = topology.domain.chart._unproject(xy)
-                    offsets = np.arctan2(xyz @ basis[1], xyz @ basis[0])*self.section.sphere.radius_m
-                else:
-                    offsets = (xy-np.asarray(self.section.origin_m[:2])) @ basis[0, :2]
-                hits.append((float(np.min(offsets)), float(np.max(offsets))))
-        self._discontinuities = np.asarray(hits, dtype='f8').reshape(-1, 2).tobytes()
-
     @contextmanager
     def _query(self, cancel):
         _check_cancel(cancel)
@@ -644,6 +589,8 @@ class PreparedRegionalForcing:
                     if name is None: continue
                     part = np.arange(starts[i], starts[i]+counts[i])
                     match = part[pairs[part, 1] == lookup.get(name, -1)]
+                    if not len(match):
+                        raise MotionReductionError('selected plate owner does not cover the section point')
                     selected[i] = match[0]
             descriptor = {'schema': _SCHEMA, 'method': _METHOD, 'plan_id': self.identity,
                           'execution_id': self._execution_id, 'definition': self.definition.descriptor(),
@@ -719,6 +666,8 @@ class PreparedRegionalForcing:
             rows = np.where(selected >= 0, selected, starts)
             for i in np.flatnonzero(~same):
                 row = int(selected[i])
+                if i not in (0, grid.cells) or row < 0:
+                    raise MotionReductionError('two-sided discontinuous face velocity needs an explicit supported interface law')
                 self._check_endpoint_side(grid, int(i), samples.region_ids[int(pairs[row, 1])])
             velocity = values[rows, 0].copy()
             desc = {'schema': _SCHEMA, 'method': _METHOD, 'solver_ready': True,
@@ -737,16 +686,24 @@ class PreparedRegionalForcing:
 
     def _check_endpoint_side(self, grid, face, region_id):
         topology = self.definition.topology
+        if type(topology) is SphericalAtlas:
+            raise MotionReductionError('discontinuous atlas endpoint selection requires a separately verified regional crop')
         region = next(r for r in topology.regions if r.region_id == region_id)
         a, b = ((grid.origin_m, grid.origin_m+grid.spacing_m) if face == 0 else
                 (grid.origin_m+grid.length_m-grid.spacing_m, grid.origin_m+grid.length_m))
+        shape = region.geometry._projected._geom if self._spherical else region.geometry._geom
+        p, _ = self._geometry(np.array((a, b)))
         # Network spherical regions may have their own charts, so reproject the
         # two positions through that region, not the network's indexing chart.
         if self._spherical:
-            p, _ = self._geometry(np.array((a, b)))
-            LineString(region.geometry.chart._project(p / self.section.sphere.radius_m))
+            try:
+                xy = region.geometry.chart._project(p / self.section.sphere.radius_m)
+            except GeometryError as exc:
+                raise MotionReductionError('selected endpoint owner does not cover the adjacent cell on the section side') from exc
         else:
-            self._line(a, b)
+            xy = p[:, :2]
+        if not shapely.covers(shape, LineString(xy)):
+            raise MotionReductionError('selected endpoint owner does not cover the adjacent cell on the section side')
 
     def project_batches(self, batches, **kwargs):
         for offsets in batches:

@@ -600,8 +600,6 @@ def resolve_geological_layer(case, column_id, layer_id, *, library=None,
             id=cohorts[part.cohort_id].material_id
             groups.setdefault(id,[]).append(part.solid_volume_fraction)
         fluid=column.fluid_material_id if layer.porosity>0 else None
-        selected=tuple(sorted(set(groups)|({fluid} if fluid is not None else set())))
-        expected,sources=lib.definitions(selected,reference_temperature_k=reference_temperature_k)
         components=tuple((id,math.fsum(v)) for id,v in sorted(groups.items()))
         return mix_materials(lib,components,fraction_basis='volume',porosity=layer.porosity,
             pore_fluid=fluid,conductivity=conductivity,reference_temperature_k=reference_temperature_k,

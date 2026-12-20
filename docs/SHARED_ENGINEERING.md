@@ -259,7 +259,7 @@ Use [`report interval export` or `read`](INTERVAL_RESULTS.md) for a portable sum
 
 | Task | Implementation |
 | --- | --- |
-| Select or execute a worker policy | [`ExecutionPolicy`, `KernelExecutor`](../tectonics/src/atlas_tectonics/integration/parallel/execution.py). See [`KernelExecutor` call](../tectonics/src/atlas_tectonics/crust/precursor_execution.py#L173). |
+| Select or execute a worker policy | [`ExecutionPolicy`, `KernelExecutor`](../tectonics/src/atlas_tectonics/integration/parallel/execution.py). See [`KernelExecutor` call](../tectonics/src/atlas_tectonics/crust/precursor_execution.py#L172). |
 | Order weighted graph edges by nested dissection | [`dissect_edge_order`](../shared/src/atlas_shared/formulas/graph_order.py). See [`hho_k2_order`](../tectonics/src/atlas_tectonics/_private/integration/heat/hho_k2_order.py). |
 | Stop every worker child before any funding is released | [`_stop_all_children`](../tectonics/src/atlas_tectonics/integration/parallel/dispatch.py) attempts each child's stop, then raises the first unconfirmed stop, or the interruption if every stop was confirmed. Used by `InterfaceParallelSession._stop` and `BatchParallelSession._stop_children`; a session with its own children passes them in rather than writing another loop. |
 | Hold a parallel session across batches | [`BatchParallelSession`](../tectonics/src/atlas_tectonics/integration/parallel/dispatch.py). See [`BatchParallelSession` call](../tectonics/src/atlas_tectonics/integration/parallel/selection.py#L1620). A wall or interface batch may carry `batch_seconds` (`_timed_batch`): its worker starts no further member past it and returns the rest, which the rolling schedule sends out again or leaves to the parent. |

@@ -323,7 +323,6 @@ class PrecursorState:
             # changed reference definition is not silently rebound to this version.
             for m in case.materials:
                 if m.source_id.startswith('earth-ref-'):
-                    expected, evidence = cast(EarthMaterialLibrary, library).definitions((m.material_id,), reference_temperature_k=m.reference_temperature_k)
                     derived = MaterialVolumeBasis(m.material_id, cast(EarthMaterialLibrary, library)[m.material_id].basis, m.source_id)
                     base_map[m.material_id] = derived
             bases = tuple(base_map[k] for k in sorted(base_map))

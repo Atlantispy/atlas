@@ -58,8 +58,6 @@ def spatial_records(header, arrays, budget, *, compact_mesh=None, working_store=
     records, allocations = {}, []
     for kind in sorted(refs):
         if kind == 'mesh' and compact_mesh is not None:
-            from atlas_tectonics._private.integration.geometry import spatial_transfer as S
-            identity, _ = S._stream_stats(compact_mesh)
             records[kind] = compact_mesh
             continue
         ref, values = refs[kind], arrays['spatial-record:'+kind]
@@ -91,10 +89,9 @@ def spatial_records(header, arrays, budget, *, compact_mesh=None, working_store=
     _ = allocations
 
 
-def _working_copy(original_store, working_store, budget, scope=None):
+def _working_copy(working_store):
     """Distinct actual same-budget working copy; True for a readonly successor view."""
-    from atlas_tectonics.codecs.storage import ArrayStore
-    compact = W.is_compact_restart_store(working_store, budget=budget, scope=scope)
+    compact = W.is_compact_restart_store(working_store)
     return working_store.readonly if compact else getattr(working_store, '_historical_readonly', None) is not None
 
 
@@ -105,7 +102,7 @@ def historical_partition_v2(*, original_store, working_store, admission, head,
     from atlas_tectonics._private.integration.geometry import partition_workflow_patch as PW
     from atlas_tectonics._private.codecs.partition_tables import pack_partition_v2
     from atlas_tectonics._private.codecs.partition_store import publish_partition_v2, open_partition_v2
-    _working_copy(original_store, working_store, budget, scope)
+    _working_copy(working_store)
     header = head['differential_partition']
     binding = dict(schema='atlas.restart-partition-v2-link.v1', partition_id=header['partition_id'],
                    source_producer=source_producer)
@@ -173,7 +170,7 @@ def compact_historical_records(*, original_store, working_store, admission, head
     """D6 legacy blobs, one decoded owner at a time; originals remain evidence."""
     from atlas_tectonics._private.integration import historical_admission as H
     from atlas_tectonics._private.integration.geometry import spatial_records_patch as R
-    _working_copy(original_store, working_store, budget, scope)
+    _working_copy(working_store)
     scratch = W._decode_allocation(budget, admission._record)
     capsule = admission.record()
     manifest = capsule['snapshot_manifests'][head['key']]
@@ -224,7 +221,7 @@ def compact_parent_partition(*, original_store, working_store, admission, head, 
     from atlas_tectonics._private.integration.geometry import partition_workflow_patch as PW
     from atlas_tectonics._private.integration.geometry import spatial_workflow_patch as X
     from atlas_tectonics.integration.geometry import differential_geometry as D
-    _working_copy(original_store, working_store, budget, scope)
+    _working_copy(working_store)
     source_producer = X.producer(collar)
     if scope is not None:
         view = compact_partition
@@ -264,7 +261,7 @@ def materialise(*, original_store, admission, native, collar, execution,
     from atlas_tectonics.integration.geometry import differential_geometry as D
     from atlas_tectonics.integration.coupling.regional_workflow import CollarWorkflow
     if working_store is not None:
-        _working_copy(original_store, working_store, budget, scope)
+        _working_copy(working_store)
     scratch = W._decode_allocation(budget, admission._record, admission._binding)
     capsule, binding = admission.record(), admission.binding()
     root, head = capsule['chain_metadata'][0], capsule['chain_metadata'][-1]
