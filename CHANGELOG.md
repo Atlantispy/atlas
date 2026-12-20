@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev454 - 2026-12-20
+
+- Share steady 2D W07 Stokes helpers (pattern, prepare, inputs and solve) across regional execution, rheology and W12 port tests. This removes both imports of test_regional_execution. Rheology now imports no other test module. The reference fields and existing Stokes fixtures are unchanged.
+- Index w07_execution_fixtures.py in docs/SHARED_ENGINEERING.md and include it in check_w07_mechanics._sources(). The check_w07_coupling.sources() list is unchanged. Earlier W07 reports retain their historical digests and cannot serve as --prior-report for the two-control supplement under the changed source map. The existing check rejects mismatches without repinning.
+- IT-07 remains open with 79 package-qualified imports (29 callers, 17 targets) and 88 imports in the broader inventory (34 callers, 23 targets).
+- Package sources in tectonics/src and shared are unchanged. The version bump to 0.1.0.dev454 changes W12 execution identity under the 0.1.0.dev428 continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev453 - 2026-12-20
 
 - Share W04 finite-region flexure settings and exterior loads across regional, combined acceptance, variable-rigidity and evolving flexure tests. This removes all three imports of test_w04_regional_workflow. The callers still import other test modules.

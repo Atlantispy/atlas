@@ -40,6 +40,7 @@ def _sources():
     paths = [*sorted((ROOT/'src/atlas_tectonics').rglob('*.py')),
              ROOT/'tools/check/w07_fe_reference.py', Path(__file__), ROOT/'tests/fixtures/w07_reference_fields.py',
              ROOT/'tests/regional/test_regional_stokes_core.py', ROOT/'tests/regional/test_regional_execution.py',
+             ROOT/'tests/fixtures/w07_execution_fixtures.py',
              ROOT/'tests/fixtures/stokes_fixtures.py', ROOT/'tests/mechanics/test_stokes_r4_1.py',
              ROOT/'tests/mechanics/test_variable_stokes_r4_3.py', ROOT/'cases/w07_mechanics.json',
              ROOT/'cases/stokes_r4_1.json', ROOT/'cases/variable_stokes_r4_3.json',

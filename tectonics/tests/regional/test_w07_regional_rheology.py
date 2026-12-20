@@ -56,7 +56,7 @@ class RegionalRheologyTests(unittest.TestCase):
             self.assertGreater(checked['momentum_residual'], .01)
 
     def test_current_law_checker_preserves_reference_pressure_split(self):
-        from tests.regional.test_regional_execution import prepare, inputs
+        from tests.fixtures.w07_execution_fixtures import prepare, inputs
         from atlas_tectonics.regional.execution import RegionalReferencePressure
         reference = RegionalReferencePressure(2., 7., 'constant density hydrostatics')
         with prepare('hydrostatic_traction', n=4, reference_pressure=reference) as plan:

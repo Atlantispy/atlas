@@ -234,7 +234,7 @@ class WorkflowPortTests(unittest.TestCase):
         # with the gauge exactly as the normal stresses do, yet were exported as
         # ordinary known values. Tangential tractions are gauge-free.
         from atlas_tectonics.integration.workflows.workflow_ports import _Port
-        from tests.regional.test_regional_execution import prepare, solve
+        from tests.fixtures.w07_execution_fixtures import prepare, solve
         with prepare('extension') as plan:
             gauge = solve('extension', plan)
         with prepare('extension', physical_mean_pressure_pa=10.) as plan:
