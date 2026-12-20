@@ -12,72 +12,13 @@ from scipy.integrate import quad
 
 from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics.materials.constitutive import BoussinesqMaterial
-from atlas_tectonics.history.geological_records import ThermalInitialProfile
 from atlas_tectonics.spreading.margin_cooling import PreparedMarginCooling
 import atlas_tectonics.spreading.margin_cooling as margin_module
-from atlas_tectonics.planet.parameters import ThermalParameters, PlateCoolingParameters
-from atlas_tectonics.crust.precursor import InitialConditionState
 from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.integration.reuse import ExecutionContext
 from atlas_tectonics.thermal.thermal_support import ThermalSupportParameters
 import tests.fixtures.precursor_fixtures as fixture
-
-
-PLATE = PlateCoolingParameters(ThermalParameters('inherited-plate', 'synthetic conduction choice',
-                                                300., 1300., 1e-6), 100000., 3.)
-DEPTHS = np.array([0., 20000., 65000., 100000.])
-
-
-def inherited(amplitude=1., *, mode='tabulated', initial=False, **case_changes):
-    material = replace(fixture.ROCK, thermal_expansion_per_k=1e-5)
-    profile = ThermalInitialProfile('initial', 'fixture', mode, tuple(DEPTHS),
-        tuple(300.+DEPTHS/100000.*1000.+amplitude*np.array([0., 150., 200., 0.])))
-    case = fixture.case(materials=(material,), thermal_profiles=(profile,),
-        columns=(fixture.column(layers=(fixture.layer(thickness=40000.),
-            fixture.layer('mantle', 60000., 'lithospheric_mantle'))),), **case_changes)
-    state = fixture.state(case)
-    if initial:
-        state = InitialConditionState(case, origins=state.origins, cooling_history=state.cooling_history,
-                                      material_bases=state.material_bases)
-    return state
-
-
-def changed_case(case, **changes):
-    names = ('case_id', 'topology', 'time_s', 'epoch_id', 'depth_reference_id', 'source_id',
-             'sources', 'materials', 'cohorts', 'thermal_profiles', 'columns', 'geometries',
-             'provinces', 'faults', 'weak_zones', 'precedence')
-    return fixture.case(**({name:getattr(case, name) for name in names}|changes))
-
-
-def independent_reference(source, elapsed, edges):
-    """Quadrature of original table into independent Fourier modes and depths.
-
-    This never calls production preparation, slope-jump coefficients or cell
-    integration. The smallest positive reference time is tau=1e-4, where 240
-    modes have exp(-56.8) suppression and the controlled tail is negligible.
-    """
-    profile = source.case.thermal_profiles[0]
-    x = np.asarray(profile.depths_m)/PLATE.thickness_m
-    values = np.asarray(profile.temperatures_k)
-    tau = elapsed*PLATE.thermal.diffusivity_m2_s/PLATE.thickness_m**2
-    def perturbation(z):
-        return float(np.interp(z, x, values))-(300.+1000.*z)
-    coefficients = []
-    for n in range(1, 241):
-        pieces = [quad(lambda z: 2*perturbation(z)*math.sin(n*math.pi*z), a, b,
-                       epsabs=2e-11, epsrel=2e-12, limit=100)[0] for a, b in zip(x[:-1], x[1:])]
-        coefficients.append(math.fsum(pieces))
-    n = np.arange(1, 241)
-    evolved = np.asarray(coefficients)*np.exp(-n*n*math.pi**2*tau)
-    def temperature(z):
-        return 300.+1000.*z+float(np.dot(evolved, np.sin(n*math.pi*z)))
-    means = [quad(temperature, a/100000., b/100000., epsabs=1e-10, epsrel=1e-12)[0]*100000./(b-a)
-             for a, b in zip(edges[:-1], edges[1:])]
-    weights = [math.fsum(quad(lambda z: w(z)*perturbation(z), a, b, epsabs=1e-11)[0]
-                        for a, b in zip(x[:-1], x[1:])) for w in (lambda z: 1-z, lambda z:z)]
-    heat = np.array([1000.*tau+weights[0]-np.sum(evolved/(n*math.pi)),
-                     -1000.*tau+weights[1]+np.sum((-1.)**n*evolved/(n*math.pi))])*3e11
-    return np.asarray(means), heat
+from tests.fixtures.w06_workflow_case import DEPTHS, PLATE, changed_case, independent_reference, inherited
 
 
 class MarginCoolingTests(unittest.TestCase):

@@ -15,8 +15,7 @@ from atlas_tectonics.codecs.spreading_checkpoint import pack_ocean, restore_ocea
 from atlas_tectonics.spreading.cooling import PreparedSpreadingCooling, _state as constant_state
 from atlas_tectonics.spreading.history_cooling import PreparedHistoryCooling
 from atlas_tectonics.spreading.integrals import spreading_thermal_means
-from tests.spreading.test_w06_spreading_cooling import cooling_fixture, YEAR
-from tests.spreading.test_w06_history_cooling import history_fixture
+from tests.fixtures.w06_workflow_case import YEAR, cooling_fixture, history_fixture
 
 
 @contextmanager

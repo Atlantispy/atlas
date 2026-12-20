@@ -1,85 +1,23 @@
 """Focused assembled W06.3 ocean checks, not the full W03 thermal suite."""
 from concurrent.futures import CancelledError
-from contextlib import contextmanager
 from dataclasses import replace
 import hashlib
-import json
 import math
-from pathlib import Path
 import sys
 from threading import Event
 import unittest
 
 import numpy as np
 
-from atlas_tectonics import ColumnGrid1D, PreparedRidgeSpreading, RidgeMotion, SpreadingPhase
+from atlas_tectonics import RidgeMotion
 from atlas_tectonics._validation import TectonicsError
-from atlas_tectonics.materials.constitutive import BoussinesqMaterial
-from atlas_tectonics.planet.parameters import PlateCoolingParameters, ThermalParameters
 from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 from atlas_tectonics.integration.reuse import ExecutionContext
-from atlas_tectonics.spreading.cooling import OceanCoolingParameters, PreparedSpreadingCooling
-from atlas_tectonics.thermal.thermal_support import ThermalSupportParameters
+from atlas_tectonics.spreading.cooling import PreparedSpreadingCooling
 from tests.fixtures.w06_cooling_reference import CoolingReference
+from tests.fixtures.w06_workflow_case import (
+    CASE, COOLING, ROOT, YEAR, cooling_fixture, cooling_parameters, field_errors, motion_arguments, reference_motion)
 
-
-ROOT = Path(__file__).resolve().parents[2]
-COOLING = json.loads((ROOT/'cases/w06_cooling.json').read_text(encoding='utf-8'))
-CASE = json.loads((ROOT/'cases'/COOLING['spreading_case']).read_text(encoding='utf-8'))
-YEAR = CASE['seconds_per_year']
-
-
-def motion_arguments():
-    values = dict(CASE['motion'])
-    for side in ('left', 'right', 'ridge'):
-        values[side+'_velocity_m_s'] = values.pop(side+'_velocity_m_per_year')/YEAR
-    return values
-
-
-def reference_motion(motion):
-    return {name: getattr(motion, name) for name in (
-        'ridge_position_m', 'left_velocity_m_s', 'right_velocity_m_s', 'ridge_velocity_m_s')}
-
-
-def cooling_parameters(case=COOLING):
-    plate = PlateCoolingParameters(ThermalParameters(case['case_id'], 'W06 frozen synthetic hot birth',
-        case['surface_temperature_k'], case['base_temperature_k'], case['diffusivity_m2_s']),
-        case['plate_thickness_m'], case['conductivity_w_m_k'])
-    materials = tuple(BoussinesqMaterial(row['phase_id'], row['source_id'], row['density_kg_m3'],
-        plate.volumetric_heat_capacity_j_m3_k/row['density_kg_m3'], case['conductivity_w_m_k'],
-        alpha, case['base_temperature_k'], 0., 0.,
-        (case['surface_temperature_k'], case['base_temperature_k']), case['max_relative_density_anomaly'])
-        for row, alpha in zip(CASE['phases'], case['phase_expansion_per_k']))
-    support = ThermalSupportParameters('w06-hot-birth-column', 'W06 selected column isostasy',
-        'w06-fixed-water-level', 'column-isostasy', case['compensation_density_kg_m3'],
-        case['water_density_kg_m3'], case['gravity_m_s2'], case['max_relative_deflection'])
-    return OceanCoolingParameters(plate, materials, support, case['axial_depth_m'],
-        case['birth_enthalpy_stock_j'], case['basal_heat_stock_j'], case['water_stock_m3'],
-        case['case_id'], 'finite-hot-birth-enthalpy', 'finite-basal-heat-allowance',
-        'finite-fixed-level-water', 'left-thermal-export', 'right-thermal-export')
-
-
-@contextmanager
-def cooling_fixture(*, edges=None, motion=None, parameters=None, context=None, budget=None):
-    if edges is None:
-        edges = np.linspace(*CASE['domain_m'], 17)
-    owner = WorkBudget(CASE['work_budget_bytes']) if budget is None else budget
-    grid = ColumnGrid1D(edges, frame_id=CASE['frame_id'], budget=owner)
-    with PreparedRidgeSpreading(grid, motion or RidgeMotion(**motion_arguments()),
-            tuple(SpreadingPhase(**p) for p in CASE['phases']), time_s=CASE['time_s'],
-            epoch_id=CASE['epoch_id'], width_m=CASE['width_m'], source_id=CASE['case_id'],
-            context=context, budget=owner) as spreading:
-        with PreparedSpreadingCooling(spreading, parameters or cooling_parameters(), budget=owner) as cooling:
-            yield cooling
-
-
-def field_errors(actual, expected, phases=2):
-    errors = np.abs(actual-expected)
-    return dict(temperature_k=float(np.max(errors[:, :phases], initial=0.)),
-                sheet_kg_m2=float(np.max(errors[:, phases], initial=0.)),
-                subsidence_m=float(np.max(errors[:, phases+1], initial=0.)),
-                depth_m=float(np.max(errors[:, phases+2], initial=0.)),
-                heat_j_m2=float(np.max(errors[:, phases+3:], initial=0.)))
 
 
 class SpreadingCoolingTests(unittest.TestCase):

@@ -3,6 +3,19 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev443 - 2026-12-20
+
+Move shared W06 cooling, history and margin test helpers into the existing
+workflow fixture module (IT-07). Remove nine imports from spreading test
+modules so checkpoint, workflow and W12 consumers can use those fixtures
+without loading the spreading test classes. Preserve truncation in four
+moved zip calls and update the shared engineering links. This completes only
+the W06 part of IT-07. Cross-test imports outside W06 remain open under IT-07.
+
+Package source files are unchanged. The version bump changes W12 execution
+identity under the dev428 continuation rules. Public tooling bindings cover
+the root development, tools and tests directories separately.
+
 ## 0.1.0.dev442 - 2026-12-20
 
 Complete the MD-24 helper consolidation with the preceding dev441 changes.

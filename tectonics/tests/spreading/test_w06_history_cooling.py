@@ -1,58 +1,22 @@
 """Bounded W06.4 joins: changing kinematics, conserved origin and true cooling."""
 from concurrent.futures import CancelledError
-from contextlib import contextmanager
 from dataclasses import replace
 import hashlib
-import json
 import math
-from pathlib import Path
 import sys
 from threading import Event
 import unittest
 
 import numpy as np
 
-from atlas_tectonics import ColumnGrid1D, SpreadingPhase
 from atlas_tectonics._validation import TectonicsError
 from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 from atlas_tectonics.integration.reuse import ExecutionContext
-from atlas_tectonics.spreading.history import PlateReassignment, PreparedSpreadingHistory, RidgeHistoryEvent
-from atlas_tectonics.spreading.history_cooling import PreparedHistoryCooling
-from tests.spreading.test_w06_spreading_cooling import (CASE as BIRTH, COOLING, YEAR, cooling_fixture,
-                                        cooling_parameters, field_errors)
 from tests.fixtures.w06_cooling_reference import CoolingReference
-from tests.fixtures.w06_history_reference import PiecewiseHistoryReference, case_events
-
-
-ROOT = Path(__file__).resolve().parents[2]
-HISTORY = json.loads((ROOT/'cases/w06_history.json').read_text(encoding='utf-8'))
-
-
-def typed_events(events):
-    return tuple(RidgeHistoryEvent(**dict(event, reassignments=tuple(
-        PlateReassignment(**item) for item in event['reassignments']))) for event in events)
-
-
-def reference_history(scenario='motion_switch', *, bounds=None, events=None):
-    return PiecewiseHistoryReference(case_events(HISTORY, scenario) if events is None else events,
-        end_s=HISTORY['duration_years']*YEAR, bounds_m=HISTORY['domain_m'] if bounds is None else bounds,
-        thermal_model_id=HISTORY['thermal_model_id'])
-
-
-@contextmanager
-def history_fixture(*, scenario='motion_switch', edges=None, events=None,
-                    parameters=None, context=None, budget=None):
-    owner = WorkBudget(HISTORY['work_budget_bytes']) if budget is None else budget
-    if edges is None:
-        edges = np.linspace(*HISTORY['domain_m'], 17)
-    if events is None:
-        events = case_events(HISTORY, scenario)
-    grid = ColumnGrid1D(edges, frame_id=BIRTH['frame_id'], budget=owner)
-    with PreparedSpreadingHistory(grid, typed_events(events), tuple(SpreadingPhase(**p) for p in BIRTH['phases']),
-            time_s=BIRTH['time_s'], epoch_id=BIRTH['epoch_id'], width_m=BIRTH['width_m'],
-            source_id=HISTORY['case_id'], context=context, budget=owner) as history:
-        with PreparedHistoryCooling(history, parameters or cooling_parameters(), budget=owner) as cooling:
-            yield cooling
+from tests.fixtures.w06_history_reference import case_events
+from tests.fixtures.w06_workflow_case import (
+    CASE as BIRTH, COOLING, HISTORY, ROOT, YEAR, cooling_fixture, cooling_parameters,
+    field_errors, history_fixture, reference_history)
 
 
 class HistoryCoolingTests(unittest.TestCase):

@@ -18,12 +18,10 @@ from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.codecs.storage import StoreError
 from tests.fixtures.workflow_store import InterruptingStore
 from atlas_tectonics.integration.workflows.spreading_and_margin_workflow import PreparedW06Workflow
-from tests.spreading.test_w06_spreading_cooling import cooling_parameters, field_errors
-from tests.spreading.test_w06_history_cooling import reference_history
-from tests.spreading.test_w06_margin_cooling import independent_reference
 from tests.fixtures.w06_cooling_reference import CoolingReference
 from tests.fixtures.w06_history_reference import case_events
 from tests.fixtures.w06_workflow_case import (ROUTES, THREAD_VARIABLES, LIMITS, CALLER_ALLOWANCE,
+    cooling_parameters, field_errors, reference_history, independent_reference,
     CASE, COOLING, HISTORY, YEAR, ROOT, verify_frozen_design, route_fixture,
     margin_source, open_store, checkpoint_signature, scientific_arrays)
 
