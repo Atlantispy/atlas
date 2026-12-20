@@ -15,12 +15,15 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import stat
 import struct
 import tempfile
 from types import MappingProxyType, SimpleNamespace
 from typing import BinaryIO, cast
 
 from atlas_shared.execution.budgets import WorkBudget
+from atlas_shared.execution.save_points import SavePointRefused, ordinary_info
+from atlas_tectonics.integration.resources import is_sha256
 from atlas_tectonics._private.integration.historical_input_contract import _identity
 
 FORMAT = 'atlas.diagnostic-capture.v1'
@@ -97,24 +100,24 @@ def _limits(budget, logical, stored):
 
 
 def _plain_path(path, *, missing=False):
-    path = Path(os.path.abspath(os.fspath(path)))
-    for part in reversed((path,) + tuple(path.parents)):
-        try:
-            part.lstat()
-        except FileNotFoundError:
-            if missing and part == path:
-                continue
-            raise
-    return path
-
-
-def _backend(backend, expected=None):
-    return backend
+    try:
+        checked, info = ordinary_info(path, existing=not missing)
+    except SavePointRefused as exc:
+        raise CaptureError(str(exc)) from exc
+    if info is None:
+        parent_info = checked.parent.lstat()
+        if not stat.S_ISDIR(parent_info.st_mode):
+            raise CaptureError('capture parent is not a directory')
+    elif not stat.S_ISREG(info.st_mode):
+        raise CaptureError('capture must be a regular single-link file')
+    return checked, info
 
 
 def _json_pairs(pairs):
     result = {}
     for key, value in pairs:
+        if key in result:
+            raise CaptureError('duplicate capture header key')
         result[key] = value
     return result
 
@@ -180,6 +183,8 @@ def _write_frames(target, chunks, header, budget, backend, check,
     lease = _Lease(budget, STREAM_WORK_BYTES, 'writer-stream')
     encoded = json.dumps(header, ensure_ascii=True, allow_nan=False,
                          sort_keys=True, separators=(',', ':')).encode('ascii')
+    if len(encoded) > MAX_HEADER_BYTES:
+        raise CaptureError('capture header exceeds size limit')
     file_hash, raw_hash = hashlib.sha256(), hashlib.sha256()
     stored_bytes = raw_bytes = count = 0
     codecs = {'raw': 0, 'zstd': 0}
@@ -245,7 +250,7 @@ def write_capture(path, chunks, *, kind, representation='exact-bytes', metadata=
     """Publish one new immutable capture atomically; existing paths are refused."""
     _limits(budget, max_logical_bytes, max_stored_bytes)
     check()
-    path = _plain_path(path, missing=True)
+    path, _ = _plain_path(path, missing=True)
     lease = _Lease(budget, HEADER_WORK_BYTES, 'writer-header')
     native = backend if codec == 'zstd' else None
     header = {'format': FORMAT, 'kind': kind, 'representation': representation,
@@ -337,6 +342,8 @@ class CaptureReader:
                  check=lambda: None, max_logical_bytes=DEFAULT_MAX_BYTES,
                  max_stored_bytes=DEFAULT_MAX_BYTES):
         _limits(budget, max_logical_bytes, max_stored_bytes)
+        if expected_sha256 is not None and not is_sha256(expected_sha256):
+            raise ValueError('invalid expected capture SHA-256')
         self._file = None
         self._active = None
         self._lease = _Lease(budget, HEADER_WORK_BYTES, 'reader-header')
@@ -345,8 +352,7 @@ class CaptureReader:
         self._max_logical, self._max_stored = max_logical_bytes, max_stored_bytes
         self._header = None
         check()
-        self._path = _plain_path(path)
-        info = self._path.stat()
+        self._path, info = _plain_path(path)
         self._identity = _identity(info)
         if info.st_size > max_stored_bytes or info.st_size < PREAMBLE.size + 32 + FOOTER.size:
             raise CaptureError('capture stored size outside limits')
@@ -354,6 +360,8 @@ class CaptureReader:
         self._fresh()
         prefix = self._read(PREAMBLE.size)
         magic, size = PREAMBLE.unpack(prefix)
+        if magic != MAGIC or not 1 <= size <= MAX_HEADER_BYTES:
+            raise CaptureError('unknown capture magic/header size')
         encoded = self._read(size)
         digest = self._read(32)
         if hashlib.sha256(encoded).digest() != digest:
@@ -374,12 +382,17 @@ class CaptureReader:
 
     def _read(self, count):
         data = self._file.read(count)
+        if len(data) != count:
+            raise CaptureError('truncated capture')
         return data
 
     def _fresh(self, *, path=True):
         self._check()
         if path:
-            _plain_path(self._path)
+            _, info = _plain_path(self._path)
+        if ((path and _identity(info) != self._identity) or
+                _identity(os.fstat(self._file.fileno())) != self._identity):
+            raise CaptureError('capture changed during read')
 
     def iter_bytes(self):
         self._fresh()
@@ -419,6 +432,10 @@ class CaptureReader:
                 raise CaptureError('capture frame lengths/codec outside bounds')
             if code and self._header['codec'] != 'zstd':
                 raise CaptureError('compressed frame under raw capture policy')
+            if raw_bytes + length > self._max_logical:
+                raise CaptureError('capture exceeds logical-byte limit')
+            if self._file.tell() + stored + FOOTER.size > self._identity[2]:
+                raise CaptureError('truncated capture payload/footer')
             owner = CaptureBytes(self._budget, length)
             payload = self._read(stored)
             stored_digest = hashlib.sha256(payload).digest()

@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev498 - 2026-12-20
+
+- Reuse ordinary-path checks in interval catalogue and capture transport files, enforce safe SQLite basenames and reserved-name checks, and restore catalogue size, schema, canonical-JSON, contiguity, duplicate-filename, parent-seal and reference-closure checks.
+- Reject invalid expected SHA-256 values, duplicate header keys, unknown magic or oversized headers before reading, truncated reads and mid-read file changes, and enforce logical-byte and EOF bounds in capture reading. Refuse oversized headers before writing and remove an unused backend passthrough helper.
+- Update the stale usage string in the initiation-curve extraction tool.
+- `atlas-shared` remains at `0.1.48`. The version bump to `0.1.0.dev498` changes W12 execution identity under the `0.1.0.dev428` continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev497 - 2026-12-20
 
 - Validate declared lateral-heat node face membership, 3-vector shape, finite nonzero direction and containment using each patch's issued spherical chart (including holes) with a shared vertex map, and drop unused contact pair tracking in the internal lateral network helper.

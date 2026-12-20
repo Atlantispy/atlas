@@ -13,14 +13,17 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import stat
 import uuid
 
-from atlas_shared.execution.save_points import durable_replace, flush_file
+from atlas_shared.execution.save_points import SavePointRefused, durable_replace, flush_file, ordinary_info
 from atlas_tectonics._private.codecs.compact_contracts import CATALOG_BYTES, ContractError, SegmentRef, _sha, _uint
 from atlas_tectonics.integration.resources import canonical_json as canonical
 
 CATALOG_SCHEMA = 'atlas.interval-catalog.v1'
+_BASENAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,199}\.sqlite\Z')
+_RESERVED = {'CON', 'PRN', 'AUX', 'NUL', *(f'COM{i}' for i in range(1, 10)), *(f'LPT{i}' for i in range(1, 10))}
 
 
 def digest(raw):
@@ -38,30 +41,31 @@ def check_cancel(cancel):
 
 def _checked_path(path, *, existing=False):
     """Reject links/reparse points and hard-linked regular targets, not just '..'."""
-    path = Path(path).absolute()
-    target_info = None
-    for part in (path, *path.parents):
-        try:
-            info = part.lstat()
-        except FileNotFoundError:
-            continue
-        if part == path:
-            target_info = info
-    return path, target_info
+    try:
+        checked, target_info = ordinary_info(path, existing=existing)
+    except FileNotFoundError:
+        raise ContractError('required interval file is missing') from None
+    except SavePointRefused as exc:
+        raise ContractError(str(exc)) from exc
+    if existing and (target_info is None or not stat.S_ISREG(target_info.st_mode)):
+        raise ContractError('required path is not a regular file')
+    return checked, target_info
 
 
 def safe_path(path, *, existing=False):
     return _checked_path(path, existing=existing)[0]
 
 
+def _safe_basename(name):
+    if type(name) is not str or not _BASENAME.fullmatch(name):
+        raise ContractError('catalog filename must be a safe SQLite basename')
+    if name.partition('.')[0].upper() in _RESERVED:
+        raise ContractError('reserved Windows filename')
+
+
 def relative_file(root, filename, *, existing=False):
-    path, info = _checked_path(Path(root) / filename)
-    if existing:
-        if info is None:
-            raise ContractError('required interval file is missing')
-        if not stat.S_ISREG(info.st_mode):
-            raise ContractError('required path is not a regular file')
-    return path
+    _safe_basename(filename)
+    return _checked_path(Path(root) / filename, existing=existing)[0]
 
 
 def file_token(path, *, reject_sidecars=False):
@@ -95,17 +99,30 @@ class CatalogEntry:
 
     def __post_init__(self):
         _uint(self.interval, 'interval')
+        _safe_basename(self.filename)
         for field in ('file_sha256', 'logical_seal', 'producer_identity', 'runtime_identity'):
             _sha(getattr(self, field), field)
         if self.interval == 0:
             if self.parent_interval is not None or self.parent_seal is not None:
                 raise ContractError('migration root cannot have a parent')
         else:
+            if type(self.parent_interval) is not int or self.parent_interval != self.interval - 1:
+                raise ContractError('parent must be the previous interval')
             _sha(self.parent_seal, 'parent seal')
+        if type(self.head) is not SegmentRef or self.head.root_key.interval > self.interval:
+            raise ContractError('invalid head reference')
+        if type(self.references) is not tuple:
+            raise ContractError('references must be an immutable tuple')
+        previous = -1
         for pair in self.references:
+            if type(pair) is not tuple or len(pair) != 2:
+                raise ContractError('malformed reference edge')
             interval, seal = pair
             _uint(interval, 'reference interval')
             _sha(seal, 'reference seal')
+            if not previous < interval < self.interval:
+                raise ContractError('references must be sorted unique earlier intervals')
+            previous = interval
 
     def to_wire(self):
         return {name: getattr(self, name) for name in (
@@ -115,6 +132,12 @@ class CatalogEntry:
 
     @classmethod
     def from_wire(cls, value):
+        fields = {'interval', 'filename', 'file_sha256', 'logical_seal', 'parent_interval',
+                  'parent_seal', 'head', 'producer_identity', 'runtime_identity', 'references'}
+        if type(value) is not dict or set(value) != fields or type(value['references']) is not list:
+            raise ContractError('unknown catalog entry fields')
+        if any(type(p) is not list or len(p) != 2 for p in value['references']):
+            raise ContractError('invalid catalog reference')
         return cls(**(value | {'head': SegmentRef.from_wire(value['head']),
                               'references': tuple(tuple(p) for p in value['references'])}))
 
@@ -128,12 +151,29 @@ class Catalog:
     def __post_init__(self):
         _sha(self.workflow_id, 'workflow identity')
         _uint(self.generation, 'catalog generation')
+        if type(self.entries) is not tuple or not self.entries or self.generation != len(self.entries):
+            raise ContractError('catalog generation/entry count mismatch')
         filenames = set()
         for i, entry in enumerate(self.entries):
+            if type(entry) is not CatalogEntry or entry.interval != i:
+                raise ContractError('catalog intervals must be contiguous from zero')
+            if entry.filename in filenames:
+                raise ContractError('duplicate catalog filename')
             filenames.add(entry.filename)
+            if (entry.head.root_key.workflow_id != self.workflow_id or
+                    entry.head.array_bindings.root_key.workflow_id != self.workflow_id):
+                raise ContractError('foreign workflow head')
+            if i and entry.parent_seal != self.entries[i - 1].logical_seal:
+                raise ContractError('catalog parent seal mismatch')
             for owner, seal in entry.references:
                 if self.entries[owner].logical_seal != seal:
                     raise ContractError('catalog reference seal mismatch')
+            allowed = {i, *(owner for owner, _ in entry.references)}
+            for owner, _ in entry.references:
+                if any(ancestor not in allowed for ancestor, _ in self.entries[owner].references):
+                    raise ContractError('incomplete transitive reference closure')
+            if entry.head.root_key.interval not in allowed or entry.head.array_bindings.root_key.interval not in allowed:
+                raise ContractError('head refers outside declared closure')
 
     def to_bytes(self):
         if len(self.entries) > CATALOG_BYTES // 512:
@@ -152,19 +192,29 @@ class Catalog:
 
     @classmethod
     def from_bytes(cls, raw):
+        if type(raw) is not bytes or len(raw) > CATALOG_BYTES:
+            raise ContractError('catalog exceeds 1 MiB bound')
         from atlas_tectonics._private.codecs.compact_contracts import _pairs, _nonfinite
         try:
             value = json.loads(raw, object_pairs_hook=_pairs, parse_constant=_nonfinite)
         except (ValueError, UnicodeError, RecursionError) as exc:
             raise ContractError('invalid catalog JSON') from exc
+        if type(value) is not dict or set(value) != {'schema', 'workflow_id', 'generation', 'entries'}:
+            raise ContractError('unknown catalog fields')
+        if value['schema'] != CATALOG_SCHEMA or type(value['entries']) is not list:
+            raise ContractError('unknown catalog schema')
         result = cls(value['workflow_id'], value['generation'],
                      tuple(CatalogEntry.from_wire(e) for e in value['entries']))
+        if result.to_bytes() != raw:
+            raise ContractError('noncanonical catalog JSON')
         return result
 
 
 def _read_catalog_image(path, *, expected_size=None):
     path = Path(path).absolute()
     before = file_token(path)
+    if before[2] > CATALOG_BYTES:
+        raise ContractError('catalog exceeds 1 MiB bound')
     if expected_size is not None and before[2] != expected_size:
         raise ContractError('catalog changed while reading')
     # Read the stat size plus one byte (not a 1 MiB preallocation); a file that

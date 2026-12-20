@@ -212,7 +212,7 @@ HISTORY=[
 [[2.09,2.27],[1.6,1.7],[1.05,1.16],[.83,.95],[.64,.77],[.17,.33],[.07,.23],[.23,.37]],
 [[1.22,1.4],[.63,.69],[-.07,0.],[-.33,-.27],[-.59,-.53],[-.99,-.93],[-1.16,-1.08],[-.98,-.88]]]
 def main():
-  need(len(sys.argv)==3,'usage: extract_mc02.py INPUT.pdf NEW_OUTPUT.json')
+  need(len(sys.argv)==3,'usage: extract_i01_initiation_curves.py INPUT.pdf NEW_OUTPUT.json')
   dest=Path(sys.argv[2])
   need(not dest.exists(),'refuse overwrite of existing evidence')
   tests=unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(Tests))
