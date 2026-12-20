@@ -181,8 +181,6 @@ def plain_path(path, *, directory=None):
     ``directory`` True requires a folder and False a regular file; None accepts either.
     """
     path = absolute_path(path)
-    for item in path.parents:
-        item.lstat()
     info = path.lstat()
     if stat.S_ISLNK(info.st_mode) or os.path.isjunction(path):
         raise SavePointRefused('a saved path may not be a link: '+str(path))

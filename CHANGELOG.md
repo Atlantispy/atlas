@@ -3,6 +3,11 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev525 - 2026-12-20
+
+- Remove the discarded `item.lstat()` parent-directory loop from `atlas_shared.execution.save_points.plain_path` while preserving leaf `path.lstat()`, symlink/junction refusal, and `directory` kind checks (updating shifted `#L` anchors in `shared/docs/execution.md` and `docs/SHARED_ENGINEERING.md`).
+- Bump `atlas-shared` to `0.1.49` and update the `tectonics/pyproject.toml` dependency pin. The version bump to `0.1.0.dev525` changes W12 execution identity under the `0.1.0.dev428` continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev524 - 2026-12-20
 
 - Deduplicate the remaining 9 byte-identical JSON twins (`68,589` B total: `i01_{closures,column_heat,finite_strain,motion_coupling,separation_decision,separation_feasibility,separation_law,thermomechanical_motion,weakening}_v1.json`) from `tectonics/cases/` onto the unchanged packaged copies under `tectonics/src/atlas_tectonics/_fixtures/cases/` (closing `DC-03` after `0.1.0.dev491` and `H3`; `14` of `17` `PF-05` twins are deduplicated across `H3` and this change, while `tectonics/docs/I01_SEPARATION_{DECISION,FEASIBILITY,LAW}.md` stay in `tectonics/docs/` separate from the frozen Plan39 `_fixtures/docs/` copies whose relative links resolve at `tectonics/docs/` depth).

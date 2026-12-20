@@ -55,14 +55,14 @@ must be released before either transfer. Closing provides no durability guarante
 
 [`save_points.py`](../src/atlas_shared/execution/save_points.py)
 
-- [`WriteCost`](../src/atlas_shared/execution/save_points.py#L276) collects bytes and elapsed write time per family. The [checkpoint writer](../../tectonics/src/atlas_tectonics/integration/endpoint_checkpoints.py#L1339) calls `add` after a write. `record()` exposes `written_bytes` and `write_seconds` for reporting.
+- [`WriteCost`](../src/atlas_shared/execution/save_points.py#L274) collects bytes and elapsed write time per family. The [checkpoint writer](../../tectonics/src/atlas_tectonics/integration/endpoint_checkpoints.py#L1624) calls `add` after a write. `record()` exposes `written_bytes` and `write_seconds` for reporting.
 - Use `FramedLog.count_retained` for inactive quota counts and `scan_entries` for verified content. A subsequent `read_entry(verify=False)` requires a verified scan and uninterrupted ownership of the folder lock.
 
 - `producer_save_key`, `prepare_producer_key`: the binding bytes and key of a saved result.
 - `runtime_compat_digest`, `legacy_runtime_digest`: the numerical runtime digest a store is keyed by, now and as an earlier build recorded it.
 - `FramedLog`: an append-only file of self-describing frames, written in committed batches.
 - `DirectoryLock`: the one writer of a save folder, held through `owner.lock`.
-- `canonical`, `parse_digest`, `plain_path`, `absolute_path`: canonical JSON, digest parsing and link-free paths.
+- `canonical`, `parse_digest`, `plain_path`, `absolute_path`: canonical JSON and digest parsing. `absolute_path` returns a lexical absolute path. `plain_path` also rejects a link or junction at the leaf only.
 - `atomic_write`, `replace_with_retry`: exclusive sibling-temp atomic replacement (`attempts=1` default) and Windows `PermissionError` retry (`replace_with_retry` defaults to `attempts=50`).
 - `flush_file`, `durable_replace`, `durable_move`, `ordinary_path`, `ordinary_info`, `ordinary_leaf`: flush buffers, link/hard-link checks and durable rename/replace (`MoveFileExW` write-through on Windows, parent-directory `fsync` elsewhere).
 - `save_root`, `relocate`, `relocate_profile`, `profile_relocation`, `workspace_holding`: a save's own root as written, the workspace holding a package folder at a profile's relative `native_root`, and its recorded absolute paths (and a profile's) rebased lexically, without file access, from the one root each record was written at onto where a shared or moved save now is; `keep` names keys holding a record's own history (partial, #126).
