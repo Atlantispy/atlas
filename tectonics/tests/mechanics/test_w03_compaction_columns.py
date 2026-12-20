@@ -79,7 +79,7 @@ class CompactionColumnsTests(unittest.TestCase):
             compacted = advance(state(n), .5, 1.)
             value = float(np.sum(compaction_geometry(compacted.state)['bulk_thickness_m']))
             errors.append(abs(value-expected))
-        for old, new in zip(errors, errors[1:]):
+        for old, new in zip(errors, errors[1:], strict=False):  # intentional adjacent pair
             self.assertGreater(old/new, 3.5)
             self.assertLess(old/new, 4.1)
         unloaded = advance(compacted.state, 1., 2.)

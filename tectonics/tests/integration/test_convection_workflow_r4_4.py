@@ -405,7 +405,7 @@ class AnalysisPolicyTests(unittest.TestCase):
             save_every=10,sample_every=1,thermal_policy={'max_steps':20000},
             nonlinear_policy={'momentum_tolerance':1e-9,'linear_rtol':1e-12,'viscosity_rtol':1e-8})
         result=[]
-        for n,x in zip((32,64,128),(1.001,1.0002,1.00004)):
+        for n,x in zip((32,64,128),(1.001,1.0002,1.00004), strict=True):
             cfg=copy.deepcopy(c);cfg['cells']=n
             result.append(dict(case=c['case'],source=c['identities'],configuration=cfg,mature_regime_gate=True,
                 latest_diagnostics={k:x for k in audit._METRICS}))
@@ -414,7 +414,7 @@ class AnalysisPolicyTests(unittest.TestCase):
         r=audit.study(self.reports(),'mesh');self.assertEqual(r['status'],'ADEQUACY_GATE_PASSED');self.assertFalse(r['full_benchmark_accepted'])
     def test_small_exploratory_grids_never_predeclared_pass(self):
         rr=self.reports()
-        for r,n in zip(rr,(8,16,32)):r['configuration']['cells']=n
+        for r,n in zip(rr,(8,16,32), strict=True):r['configuration']['cells']=n
         self.assertEqual(audit.study(rr,'mesh')['status'],'EXPLORATORY_NOT_PREDECLARED_ADEQUACY_GRID')
     def test_transient_study_does_not_pass(self):
         rr=self.reports();rr[1]['mature_regime_gate']=False
@@ -431,17 +431,17 @@ class AnalysisPolicyTests(unittest.TestCase):
         self.assertEqual(audit.study(rr,'mesh')['status'],'ADEQUACY_GATE_FAILED')
     def test_three_timestep_ratios(self):
         rr=self.reports()
-        for r,ratio in zip(rr,(1,.5,.25)):
+        for r,ratio in zip(rr,(1,.5,.25), strict=True):
             r['configuration']['cells']=128;r['configuration']['dt']*=ratio
         self.assertEqual(audit.study(rr,'timestep')['status'],'ADEQUACY_GATE_PASSED')
     def test_incomplete_nonlinear_tightening_refused(self):
         rr=self.reports()
-        for r,ratio in zip(rr,(1,.1,.01)):
+        for r,ratio in zip(rr,(1,.1,.01), strict=True):
             r['configuration']['cells']=128;r['configuration']['nonlinear_policy']['momentum_tolerance']*=ratio
         with self.assertRaisesRegex(ValueError,'incomplete declared nonlinear'):audit.study(rr,'nonlinear')
     def test_three_nonlinear_tightening_ratios(self):
         rr=self.reports()
-        for r,ratio in zip(rr,(1,.1,.01)):
+        for r,ratio in zip(rr,(1,.1,.01), strict=True):
             r['configuration']['cells']=128
             for key in ('momentum_tolerance','linear_rtol','viscosity_rtol'):r['configuration']['nonlinear_policy'][key]*=ratio
         self.assertEqual(audit.study(rr,'nonlinear')['status'],'ADEQUACY_GATE_PASSED')

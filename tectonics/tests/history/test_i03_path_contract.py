@@ -48,7 +48,7 @@ class JunctionPathContractTests(unittest.TestCase):
             P.sample(np.zeros(3), rate, point, CONTROL['accuracy_rad'], low, None)
         points = P.sample(np.zeros(3), rate, point, CONTROL['accuracy_rad'], enough, None)
         self.assertEqual(len(points)-1, enough)
-        for a, b in zip(points, points[1:]):
+        for a, b in zip(points, points[1:], strict=False):  # intentional adjacent pair
             centre = (a+b)/np.linalg.norm(a+b)
             self.assertGreaterEqual(float(min(a @ centre, b @ centre)), S.CHART_MIN_COSINE)
             self.assertGreater(float(F.angle(a, b)), _ANGULAR_RESOLUTION)

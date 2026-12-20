@@ -497,7 +497,7 @@ def remeasured(before, after):
 
 
 def perimeter(rings):
-    return math.fsum(float(T._angle(a, b)) for ring in rings for a, b in zip(ring, np.roll(ring, -1, axis=0)))
+    return math.fsum(float(T._angle(a, b)) for ring in rings for a, b in zip(ring, np.roll(ring, -1, axis=0), strict=True))
 
 
 class ReexpressionTests(unittest.TestCase):

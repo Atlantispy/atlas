@@ -50,7 +50,7 @@ class ReceiverTests(unittest.TestCase):
         self.assertAlmostEqual(out.receiver.incoming_enthalpy_j,9e8,delta=.01)
         self.assertAlmostEqual(sum(out.donor.liquid_mass_kg),1000.,delta=1e-7)
         for a,b,c,d in zip(self.donor.component_mass_kg,self.receiver.component_mass_kg,
-                           out.donor.component_mass_kg,out.receiver.state.component_mass_kg):
+                           out.donor.component_mass_kg,out.receiver.state.component_mass_kg, strict=True):
             self.assertAlmostEqual(a+b,c+d,delta=1e-8)
         self.assertLess(abs(out.donor.enthalpy_j+out.receiver.state.enthalpy_j
                             -self.donor.enthalpy_j-self.receiver.enthalpy_j),out.receiver.energy_allowance_j+.01)
@@ -98,7 +98,7 @@ class ReceiverTests(unittest.TestCase):
         reverse=m.receive_many(self.receiver,parcels[::-1])
         self.assertEqual(reverse.state,batch.state)
         self.assertAlmostEqual(batch.state.temperature_k,sequential.temperature_k,delta=4e-7)
-        for a,b in zip(batch.state.component_mass_kg,sequential.component_mass_kg):
+        for a,b in zip(batch.state.component_mass_kg,sequential.component_mass_kg, strict=True):
             self.assertAlmostEqual(a,b,delta=1e-8)
 
     def test_repeated_transfer_preserves_finite_stocks(self):

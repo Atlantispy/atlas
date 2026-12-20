@@ -62,7 +62,7 @@ class W05SupportTests(unittest.TestCase):
                 operator = ContinuousCellMeanFlexure(point)
                 actual = operator.solve(pressure)
                 expected = []
-                for left, right in zip(edges[:-1], edges[1:]):
+                for left, right in zip(edges[:-1], edges[1:], strict=True):
                     value, uncertainty = piecewise_constant_cell_mean(left, right, edges, pressure,
                         rigidity_n_m=1., restoring_pa_per_m=4., absolute_tolerance_m=tolerance,
                         relative_tolerance=1e-11)

@@ -14,7 +14,7 @@ from tests.fixtures.thermochemical_fixtures import problem,initial,rotation_expe
 class Convergence(unittest.TestCase):
     def test_rotating_compact_bump_refines_without_clipping(self):
         rows=[rotation_experiment(n) for n in (24,48,96)]
-        for a,b in zip(rows,rows[1:]):self.assertGreater(a['mean_absolute_error']/b['mean_absolute_error'],3.)
+        for a,b in zip(rows,rows[1:], strict=False):self.assertGreater(a['mean_absolute_error']/b['mean_absolute_error'],3.)  # intentional adjacent pair
         for r in rows:
             self.assertGreaterEqual(r['minimum'],0);self.assertLessEqual(r['maximum'],1)
             self.assertLess(abs(r['volume_error']),2e-16)
@@ -29,7 +29,7 @@ class Convergence(unittest.TestCase):
                 for _ in range(steps):q=plan.advance(q,end/steps,source='coupled refinement').state
             actual=np.concatenate((q.array('temperature_k').ravel(),q.array('composition').ravel()))
             errors.append(float(np.max(abs(actual-ref))))
-        for a,b in zip(errors,errors[1:]):self.assertGreater(a/b,3.7);self.assertLess(a/b,4.4)
+        for a,b in zip(errors,errors[1:], strict=False):self.assertGreater(a/b,3.7);self.assertLess(a/b,4.4)  # intentional adjacent pair
     def test_scaled_source_impulse_not_multiplied_before_decay(self):
         a=np.array([[1e200]]);w=np.array([[1e-200]])
         assert_allclose(_weighted_source(a,w,1e200),1e200,rtol=4e-16)

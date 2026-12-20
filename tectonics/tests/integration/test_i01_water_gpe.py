@@ -276,8 +276,8 @@ class ColumnTests(unittest.TestCase):
         h, rho, alpha, tb, tt = [20e3, 15e3], [3000., 2750.], 3e-5, [1100., 800.], [800., 300.]
         dry = gpe.columns(DATUM, [h], [rho], alpha, [tb], [tt])
         tref = DATUM.reference_temperature_k
-        rb = [r*(1-alpha*(t-tref)) for r, t in zip(rho, tb)]
-        rt = [r*(1-alpha*(t-tref)) for r, t in zip(rho, tt)]
+        rb = [r*(1-alpha*(t-tref)) for r, t in zip(rho, tb, strict=True)]
+        rt = [r*(1-alpha*(t-tref)) for r, t in zip(rho, tt, strict=True)]
         for split in (None, 12e3):
             got = j.independent_column_anomaly(DATUM, h, rb, rt, rho_w_kg_m3=1000., water_depth_m=0.,
                                                displacement_m=0., split_depth_below_bed_m=split)

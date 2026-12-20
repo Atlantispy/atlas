@@ -100,7 +100,7 @@ class BitwiseMultigridTests(unittest.TestCase):
                     with self.subTest(strided=strided, pressure=pressure is not None):
                         expected = reference_apply(operator, velocity, pressure, True)
                         actual = operator.apply(velocity, pressure, True)
-                        for left, right in zip(actual, expected):
+                        for left, right in zip(actual, expected, strict=True):
                             self.assert_bits(left, right)
                         saved = tuple(a.tobytes() for a in actual)
                         self.assert_bits(operator.apply(velocity, pressure), expected[0])

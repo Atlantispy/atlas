@@ -27,13 +27,13 @@ class VariableOperatorTests(unittest.TestCase):
         expected=(np.diff(np.pad(u,((0,0),(1,1))),axis=1)/self.op.hx,
                   np.diff(np.pad(w,((1,1),(0,0))),axis=0)/self.op.hz,
                   np.diff(u,axis=0)/self.op.hz+np.diff(w,axis=1)/self.op.hx)
-        for a,b in zip(got,expected):np.testing.assert_array_equal(a,b)
+        for a,b in zip(got,expected, strict=True):np.testing.assert_array_equal(a,b)
         a,b,gamma=expected;xx=2*self.c*a;zz=2*self.c*b;shear=self.v*gamma
         expected_velocity=(-np.diff(xx,axis=1)/self.op.hx-
                            np.diff(np.pad(shear,((1,1),(0,0))),axis=0)/self.op.hz,
                            -np.diff(zz,axis=0)/self.op.hz-
                            np.diff(np.pad(shear,((0,0),(1,1))),axis=1)/self.op.hx)
-        for a,b in zip(self.op.velocity(u,w),expected_velocity):np.testing.assert_array_equal(a,b)
+        for a,b in zip(self.op.velocity(u,w),expected_velocity, strict=True):np.testing.assert_array_equal(a,b)
     def test_sparse_assembly_matches_diagonal_reference_to_roundoff(self):
         from scipy.sparse import diags
         centre=diags(2*self.c.ravel(),format='csr')
@@ -86,7 +86,7 @@ class VariableOperatorTests(unittest.TestCase):
 class VariableSolveTests(unittest.TestCase):
     def test_manufactured_variable_stress_second_order(self):
         records=[refinement(n) for n in (8,16,32)]
-        for a,b in zip(records,records[1:]):
+        for a,b in zip(records,records[1:], strict=False):  # intentional adjacent pair
             for k in ('u_l2','w_l2','p_l2'):
                 ratio=a[k]/b[k];self.assertGreater(ratio,3.7);self.assertLess(ratio,4.5)
     def test_constant_viscosity_recovers_r4_1(self):

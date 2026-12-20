@@ -35,7 +35,7 @@ class ShareTests(unittest.TestCase):
                 self.assertTrue(np.all((phi > 0) & (phi <= 1)))
                 self.assertEqual(float(phi[0]), 1.0)
                 self.assertLessEqual(float(np.max(np.abs(phi+g*phi**n-1))), 1e-14)
-                for gi, pi in zip(g, phi):
+                for gi, pi in zip(g, phi, strict=True):
                     self.assertLessEqual(b.relative(b.share1(float(gi), n), float(pi)), 1e-14)
 
     def test_share_falls_as_the_belt_weakens(self):
@@ -334,7 +334,7 @@ class DynamicsTests(unittest.TestCase):
             _, q, alpha, dx = b.columns(size, L, ELL)
             u, _ = b.discrete_oracle(q, alpha, dx, 3.0, CHAIN.g0(3.0), CHAIN.width_scale(), 0.1, FINE)
             errors.append(b.relative(u, u_ref))
-        for coarse, fine in zip(errors, errors[1:]):
+        for coarse, fine in zip(errors, errors[1:], strict=False):  # intentional adjacent pair
             self.assertTrue(1.8 <= math.log2(coarse/fine) <= 2.2)
 
     def test_rigid_plastic_opening_scales_with_column_width(self):

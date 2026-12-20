@@ -55,7 +55,7 @@ class FaultSlipTests(unittest.TestCase):
         with plan(histories=(base,)) as p, plan(histories=(shifted,)) as q:
             a, b = p.evaluate(10), q.evaluate(10)
             np.testing.assert_array_equal(b.interface_point_m, [30., 70.])
-            for original, moved in zip(a.polygons, b.polygons):
+            for original, moved in zip(a.polygons, b.polygons, strict=True):
                 np.testing.assert_array_equal(np.array(moved.bounds), np.array(original.bounds)+[30.,70.,30.,70.])
             normal = q.interface_normal
             self.assertEqual(float((shifted.negative_velocity_m_s-shifted.boundary_velocity_m_s)@normal), 0.)

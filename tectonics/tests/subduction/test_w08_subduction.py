@@ -39,7 +39,7 @@ class SubductionTests(unittest.TestCase):
             self.assertEqual(owner.reserved_bytes,0)
         for case in ('1a','1c'):
             a,b=results['retained',case],results['phase-local',case]
-            for x,y in zip(a[0],b[0]): np.testing.assert_array_equal(x,y)
+            for x,y in zip(a[0],b[0], strict=True): np.testing.assert_array_equal(x,y)
             self.assertEqual(a[1:],b[1:])
 
     def test_phase_local_transport_cancel_failure_and_retry_cleanup(self):

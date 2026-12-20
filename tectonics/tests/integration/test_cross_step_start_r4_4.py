@@ -135,7 +135,7 @@ class CrossStepTests(unittest.TestCase):
                 for _ in range(n):st=q.advance(st,end/n,source='independent reference').state
             err.append(float(np.max(np.abs(np.r_[st.array('temperature_k').ravel(),st.array('composition').ravel()]-ref.y[:,-1]))))
         self.assertLess(err[-1],1e-8)
-        for x,y in zip(err,err[1:]):self.assertGreater(x/y,3.5);self.assertLess(x/y,4.5)
+        for x,y in zip(err,err[1:], strict=False):self.assertGreater(x/y,3.5);self.assertLess(x/y,4.5)  # intentional adjacent pair
     def test_changed_heating_and_step_interval_with_same_seed(self):
         a=self.first()
         with plan(self.p) as q:

@@ -98,7 +98,7 @@ class MagmaticThermodynamicsTests(unittest.TestCase):
         temperatures = [290.0, 350.0, 350.0, 350.0, 450.0]
         fractions = [0.0, 0.0, 0.3, 1.0, 1.0]
         energies = [80.0 * (t - 300.0) + 800.0 * f
-                    for t, f in zip(temperatures, fractions)]
+                    for t, f in zip(temperatures, fractions, strict=True)]
         state = invert_enthalpy([[2.0, 3.0]] * 5, energies, p)
         np.testing.assert_allclose(state.temperature_k, temperatures, rtol=0, atol=1e-12)
         np.testing.assert_allclose(state.liquid_fraction, fractions, rtol=0, atol=1e-14)

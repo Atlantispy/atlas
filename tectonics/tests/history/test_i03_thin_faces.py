@@ -52,8 +52,8 @@ def exact_ring_area(ring, anchor):
     with localcontext() as context:
         context.prec = DIGITS+10
         total = Decimal(0)
-        for a, b in zip(pts[:-1], pts[1:]):
-            da, db = [x-y for x, y in zip(a, c)], [x-y for x, y in zip(b, c)]
+        for a, b in zip(pts[:-1], pts[1:], strict=True):
+            da, db = [x-y for x, y in zip(a, c, strict=True)], [x-y for x, y in zip(b, c, strict=True)]
             numerator = dot(c, cross(da, db))
             denominator = 1+dot(c, a)+dot(a, b)+dot(b, c)
             assert denominator > 0
@@ -194,7 +194,7 @@ class ApprovedRangeTests(unittest.TestCase):
                 index = network.face_ids.index(name)
                 rings = S._rings_of(network, index)
                 ring = rings[0]
-                ratio = S._measure(rings)/math.fsum(float(T._angle(a, b)) for a, b in zip(ring, np.roll(ring, -1, 0)))
+                ratio = S._measure(rings)/math.fsum(float(T._angle(a, b)) for a, b in zip(ring, np.roll(ring, -1, 0), strict=True))
                 faces = tuple(S.Face('renamed', f.plate_id, f.vertex_ids, f.holes) if f.face_id == name else f
                               for f in network.faces)
                 motion = T.Motion(step, step+1, {p: F.IDENTITY for p in 'ABC'}, mesh=T.Mesh(faces))
@@ -244,7 +244,7 @@ class BoundSizeTests(unittest.TestCase):
         moved = T._issued(network, T._moved(network, motion, None), (step+1)*MYR, step+1, T._limits(None), None, None)
         endpoint = T._meshed(moved, mesh, T._limits(None), None, None)
         rows = T._mesh_rows(moved, endpoint, None)
-        keep = [i for i, (d, r) in enumerate(zip(rows.donor, rows.receiver))
+        keep = [i for i, (d, r) in enumerate(zip(rows.donor, rows.receiver, strict=True))
                 if not (network.face_ids[d] == neighbour.face_id and endpoint.face_ids[r] == 'merged')]
         self.assertEqual(len(keep), len(rows.donor)-1)
         pick = lambda values: tuple(values[i] for i in keep)
@@ -337,7 +337,7 @@ class AllowanceTests(unittest.TestCase):
         ring = list(m.vertex_ids)
         i0, i1 = ring.index(rule['edge'][1]), ring.index(rule['edge'][0])
         path = [ring[(i0+k) % len(ring)] for k in range((i1-i0) % len(ring)+1)]
-        u, v = max(zip(path, path[1:]), key=lambda p: float(F.angle(local[lookup[p[0]]], local[lookup[p[1]]])))
+        u, v = max(zip(path, path[1:], strict=False), key=lambda p: float(F.angle(local[lookup[p[0]]], local[lookup[p[1]]])))  # intentional adjacent pair
         pu, pv = local[lookup[u]], local[lookup[v]]
         normal = np.cross(pv, pu)/np.linalg.norm(np.cross(pv, pu))
         e = lambda name: S._measure_bound(network.face_coordinates(network.face_ids.index(name)))*scale

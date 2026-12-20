@@ -232,7 +232,7 @@ class MagmaticTransferTests(unittest.TestCase):
             at_tm=invert_enthalpy([[2.]+[0.]*(len(law.component_ids)-1)],[1000.],law)
             self.assertEqual((at_tm.temperature_k,at_tm.phase),((350.,),('single_phase',)))
             for kind,expected in admitted.items():
-                for enthalpy,accept in zip((10.,990.,1000.,1010.,2000.),expected):
+                for enthalpy,accept in zip((10.,990.,1000.,1010.,2000.),expected, strict=True):
                     inv,q=source_case(kind,enthalpy,law)
                     with self.subTest(law=law.source_id,kind=kind,enthalpy_j=enthalpy):
                         if accept:

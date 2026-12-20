@@ -33,7 +33,7 @@ PARITY = F.POLICY['parity_relative']
 def insulated(steps=16):
     base, _, key, inputs = F.preparation()
     inputs = copy.deepcopy(inputs)
-    for prop, conductivity, production in zip(inputs['props'], (2.1, 2.9, 3.3, 4.), (1e-7, 0., 0., 0.)):
+    for prop, conductivity, production in zip(inputs['props'], (2.1, 2.9, 3.3, 4.), (1e-7, 0., 0., 0.), strict=True):
         prop.update(conductivity_w_m_k=conductivity, radiogenic_w_m3=production)
     inputs['boundaries'] = dict(top=dict(type='insulated'), bottom=dict(type='temperature', value_k=900.))
     thermal = H.prepare_thermal(base.layer, base.depth_m, base.weight, inputs['thicknesses'], inputs['props'],

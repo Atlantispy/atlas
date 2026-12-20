@@ -142,7 +142,7 @@ class W06SpreadingTests(unittest.TestCase):
                                  2.*elapsed*CASE['age_error_s'])
             self.assertTrue(np.all(youngest_birth[occupied] > oldest_birth[occupied]))
             self.assertEqual(len(state.strips), 2)
-            for strip, side in zip(state.strips, ('left', 'right')):
+            for strip, side in zip(state.strips, ('left', 'right'), strict=True):
                 self.assertEqual(strip.side, side)
                 self.assertEqual(strip.plate_id, getattr(plan.motion, side+'_plate_id'))
                 self.assertEqual(strip.ridge_id, plan.motion.ridge_id)

@@ -62,7 +62,7 @@ class PlateCoolingTests(unittest.TestCase):
         edges = np.array([0., .003, .07, .4, .8, 1.])
         for age in (.001, .0625, .063, 1.):
             expected = [quad(lambda z: reference(z, age), a, b, epsabs=2e-14)[0]/(b-a)
-                        for a, b in zip(edges[:-1], edges[1:])]
+                        for a, b in zip(edges[:-1], edges[1:], strict=True)]
             actual = finite_plate_temperature(edges[:-1], age, P, cell_bottom_m=edges[1:])
             assert_allclose(actual, expected, rtol=0, atol=4e-14)
         top = np.array([0., 1e-12, .3, .999999])

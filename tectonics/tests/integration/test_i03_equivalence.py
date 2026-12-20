@@ -40,7 +40,7 @@ def close(test, value, expected, label):
 def area_over_perimeter(network, index):
     """A face's area over its perimeter in rad, as the C7 range measures it (integration_transfer)."""
     rings = network.face_coordinates(index)
-    perimeter = math.fsum(float(T._angle(a, b)) for ring in rings for a, b in zip(ring, np.roll(ring, -1, axis=0)))
+    perimeter = math.fsum(float(T._angle(a, b)) for ring in rings for a, b in zip(ring, np.roll(ring, -1, axis=0), strict=True))
     return float(network.face_area_m2[index])/network.sphere.radius_m**2/perimeter
 
 
@@ -95,7 +95,7 @@ def jump_history(tilt=None):
 class RotatedTests(unittest.TestCase):
     def test_the_same_history_in_tilted_axes_gives_the_same_accounts(self):
         plain, tilted = jump_history(), jump_history(F.TILT)
-        for a, b in zip(plain, tilted):
+        for a, b in zip(plain, tilted, strict=True):
             self.assertTrue(a.material.closure()['identity_exact'] and b.material.closure()['identity_exact'])
             self.assertEqual(a.network.face_ids, b.network.face_ids)
             for k, name in enumerate(a.network.face_ids):
@@ -238,7 +238,7 @@ def born_by(party):
 
 
 def within(test, a, b, slack, label):
-    for c, (x, y, s) in enumerate(zip(a, b, slack)):
+    for c, (x, y, s) in enumerate(zip(a, b, slack, strict=True)):
         bound = RELATIVE*abs(float(x))+s
         test.assertLessEqual(abs(float(x)-float(y)), bound, (label, c, float(x), float(y), bound))
 
@@ -320,7 +320,7 @@ class RotatedSlowTests(unittest.TestCase):
             with self.subTest(axes=entry[0]):
                 other = self.history(entry)
                 thin_seen = 0
-                for a, b in zip(plain, other):
+                for a, b in zip(plain, other, strict=True):
                     self.assertEqual(a.network.face_ids, b.network.face_ids)
                     self.assertTrue(a.material.closure()['identity_exact'] and b.material.closure()['identity_exact'])
                     terms = {}
@@ -409,7 +409,7 @@ class MeshSlowTests(unittest.TestCase):
                            for c in coarse.material.cohorts]):
                     tc, sc = scoped(coarse, terms_c, select_c)
                     to, so = scoped(other, terms_o, select_o)
-                    within(self, tc, to, [max(x, y) for x, y in zip(sc, so)], scope)
+                    within(self, tc, to, [max(x, y) for x, y in zip(sc, so, strict=True)], scope)
                 sa = coarse.material.supplied()
                 sb = {role(name): values for name, values in other.material.supplied().items()}
                 self.assertEqual(sorted(sa), sorted(sb))
@@ -450,7 +450,7 @@ class SweptConsumptionTests(unittest.TestCase):
                 self.assertTrue(moved.swept, 'S1(b) requires actual sweep polygons')
                 for boundary, _, ring in moved.swept:
                     perimeter = math.fsum(float(T._angle(a, b))
-                                          for a, b in zip(ring, np.roll(ring, -1, axis=0)))
+                                          for a, b in zip(ring, np.roll(ring, -1, axis=0), strict=True))
                     self.assertGreater(perimeter, 0., boundary)
                     self.assertLess(T._exact_ring_sr(ring)/perimeter, T.THIN_FACE_RATIO, boundary)
                 return original(parent, material, moved, rows, supplies,

@@ -122,7 +122,7 @@ class W06ThermalIntegralTests(unittest.TestCase):
         for a, b in pairs:
             with self.subTest(interval=(a, b)):
                 deficit, heat = spreading_thermal_means(a, b, edges, UNIT)
-                for j, (z0, z1) in enumerate(zip(edges[:-1], edges[1:])):
+                for j, (z0, z1) in enumerate(zip(edges[:-1], edges[1:], strict=True)):
                     expected, error = reference_phase_mean(a, b, z0, z1)
                     self.assertLess(error, 1e-11)
                     assert_allclose(deficit[j]/(z1-z0), expected, rtol=0., atol=2e-11)
@@ -140,13 +140,13 @@ class W06ThermalIntegralTests(unittest.TestCase):
             upper = np.nextafter(age, math.inf)
             point = spreading_thermal_means(age, age, [0., .07, 1.], UNIT)
             interval = spreading_thermal_means(age, upper, [0., .07, 1.], UNIT)
-            for actual, expected in zip(interval, point):
+            for actual, expected in zip(interval, point, strict=True):
                 assert_allclose(actual, expected, rtol=3e-14, atol=1e-15)
         a, mid, b = 0., .041, .2
         whole = spreading_thermal_means(a, b, [0., .07, 1.], UNIT)
         left = spreading_thermal_means(a, mid, [0., .07, 1.], UNIT)
         right = spreading_thermal_means(mid, b, [0., .07, 1.], UNIT)
-        for total, first, second in zip(whole, left, right):
+        for total, first, second in zip(whole, left, right, strict=True):
             assert_allclose(total, (first*(mid-a)+second*(b-mid))/(b-a), rtol=2e-12, atol=1e-10)
 
     def test_shallow_phase_transition_is_resolved(self):

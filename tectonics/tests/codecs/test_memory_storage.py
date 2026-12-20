@@ -381,7 +381,7 @@ for path in sys.argv[1:]:
         self.assertEqual(proc.returncode,0,proc.stderr)
         lines=proc.stdout.strip().splitlines()
         self.assertEqual(len(lines),len(files),proc.stdout)
-        for name,line in zip(files,lines):
+        for name,line in zip(files,lines, strict=True):
             with self.subTest(schema=name):
                 self.assertTrue(line.startswith('refused') and expected[name] in line,line)
                 self.assertLess(float(line.split()[1]),5.)

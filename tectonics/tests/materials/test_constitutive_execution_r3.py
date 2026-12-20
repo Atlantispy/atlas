@@ -3,6 +3,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 """
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from dataclasses import replace
+import importlib
 import json
 from pathlib import Path
 import tempfile
@@ -31,7 +32,7 @@ def leases():
 
 def native_limits():
     from threadpoolctl import threadpool_info
-    import scipy.special  # the executor loads it before recording the limits it restores
+    importlib.import_module('scipy.special')  # the executor loads it before recording the limits it restores
     return sorted((x['filepath'],x['num_threads']) for x in threadpool_info())
 
 

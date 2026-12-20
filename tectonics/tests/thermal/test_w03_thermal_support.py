@@ -71,7 +71,7 @@ class ThermalSupportTests(unittest.TestCase):
         actual = thermal_column_response(T, R, edges, MAT, SUPPORT, batch_elements=7)
         expected = []
         for row in T:
-            sheet = math.fsum(3300*3e-5*(r-t)*dz for t, r, dz in zip(row, R, np.diff(edges)))
+            sheet = math.fsum(3300*3e-5*(r-t)*dz for t, r, dz in zip(row, R, np.diff(edges), strict=True))
             expected.append([sheet, 10*sheet, sheet/2300])
         assert_allclose(actual, expected, rtol=4e-15)
         assert_allclose(thermal_column_response(T, R, edges, MAT, SUPPORT), actual, rtol=4e-15)

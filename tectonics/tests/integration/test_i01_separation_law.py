@@ -88,10 +88,10 @@ def rk4(values, load, tau, kappa, horizon, steps):
     y, h, completion = [tau, kappa, 0., 0., 0.], horizon/steps, None
     for i in range(steps):
         k1 = rates(y)
-        k2 = rates([a+h/2*b for a, b in zip(y, k1)])
-        k3 = rates([a+h/2*b for a, b in zip(y, k2)])
-        k4 = rates([a+h*b for a, b in zip(y, k3)])
-        new = [a+h/6*(p+2*q+2*r+s) for a, p, q, r, s in zip(y, k1, k2, k3, k4)]
+        k2 = rates([a+h/2*b for a, b in zip(y, k1, strict=True)])
+        k3 = rates([a+h/2*b for a, b in zip(y, k2, strict=True)])
+        k4 = rates([a+h*b for a, b in zip(y, k3, strict=True)])
+        new = [a+h/6*(p+2*q+2*r+s) for a, p, q, r, s in zip(y, k1, k2, k3, k4, strict=True)]
         if completion is None and new[1] >= kc > y[1]:
             completion = h*(i+(kc-y[1])/(new[1]-y[1]))
         y = new
@@ -286,7 +286,7 @@ class KernelTests(unittest.TestCase):
                 close(state.traction_pa, whole["state"].traction_pa, 1e-11)
                 close(state.history, whole["state"].history, 1e-11)
                 self.assertEqual([e["event"] for e in events], [e["event"] for e in whole["events"]])
-                for first, second in zip(events, whole["events"]):
+                for first, second in zip(events, whole["events"], strict=True):
                     close(first["time_s"], second["time_s"], 1e-11)
                 for key in m.ACCOUNTS[:-1]:
                     self.assertLessEqual(abs(sums[key]-whole["accounts"][key]), 1e-10*scale)

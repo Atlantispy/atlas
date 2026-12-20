@@ -81,7 +81,7 @@ class FixedWallTransfers(unittest.TestCase):
                 self.assertGreaterEqual(float(out.min()), -2e-15)
                 self.assertLessEqual(float(out.max()), 1.+2e-15)
                 q = out
-            for field, total in zip(q, totals):
+            for field, total in zip(q, totals, strict=True):
                 self.assertLess(abs(math.fsum(field.flat)-total), 2e-14)
 
     def test_none_preserves_existing_insulated_transport(self):

@@ -78,14 +78,14 @@ class HydrostaticTransportTests(unittest.TestCase):
         for amplitude in (1.,1e-80):
             with PreparedStokes2D(box,reference_rheology('constant'),unit_scales()) as plan:
                 for relative in (0.,1e-5):
-                    forces=tuple(amplitude*(g+relative*f) for g,f in zip(gradient,flow[:2]))
+                    forces=tuple(amplitude*(g+relative*f) for g,f in zip(gradient,flow[:2], strict=True))
                     result=plan.solve(*forces,**request(box))
                     u=result.array('u_m_s');w=result.array('w_m_s')
                     _courant_arrays(box,u,w,.001,ThermochemicalPolicy())
                     if relative:
                         self.assertGreater(max(np.max(np.abs(u)),np.max(np.abs(w))),0.)
                         velocities.append((u/amplitude,w/amplitude))
-        for first,second in zip(*velocities):
+        for first,second in zip(*velocities, strict=True):
             assert_allclose(first,second,rtol=2e-9,atol=1e-15)
 
 
@@ -95,7 +95,7 @@ class HydrostaticTransportTests(unittest.TestCase):
         for result in results+[control]:
             self.assertTrue(result['initial_unchanged']);self.assertEqual(result['reserved_bytes'],0)
             self.assertEqual(result['final_time_s'],5e12);self.assertEqual(result['composition_max'],0.)
-        for coarse,fine in zip(results,results[1:]):
+        for coarse,fine in zip(results,results[1:], strict=False):  # intentional adjacent pair
             self.assertGreater(coarse['rms_error_k']/fine['rms_error_k'],3.8)
         self.assertLess(results[-1]['max_error_k'],.025)
         difference=float(np.max(np.abs(results[-1]['temperature']-control['temperature'])))
@@ -104,7 +104,7 @@ class HydrostaticTransportTests(unittest.TestCase):
             grids=[{k:v for k,v in r.items() if k!='temperature'} for r in results],
             timestep_control={k:v for k,v in control.items() if k!='temperature'},
             subdivision_max_difference_k=difference,
-            observed_orders=[math.log(a['rms_error_k']/b['rms_error_k'],2) for a,b in zip(results,results[1:])])
+            observed_orders=[math.log(a['rms_error_k']/b['rms_error_k'],2) for a,b in zip(results,results[1:], strict=False)])  # intentional adjacent pair
 
 
 if __name__=='__main__':

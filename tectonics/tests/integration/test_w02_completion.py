@@ -312,7 +312,7 @@ class TopologyTests(unittest.TestCase):
         r=advance_plate_state(w,np.full(17,.1),.01*x,.05,left=ext(),right=ext(),event_id='step',expected_parent_id=w.model_id)
         close(r.topology.cuts.edges_m,[0,.50025,1.0005]);close(r.material.thickness_m,w.material.thickness_m)
         accounts=r.receipt['block_accounts']
-        for a,b in zip(accounts[0]['cohorts'],accounts[1]['cohorts']):self.assertEqual(a['right_exchange_m2'],-b['left_exchange_m2'])
+        for a,b in zip(accounts[0]['cohorts'],accounts[1]['cohorts'], strict=True):self.assertEqual(a['right_exchange_m2'],-b['left_exchange_m2'])
     def test_explicit_mesh_alignment(self):
         w=TectonicState1D(state(),topology((0,.43,1)))
         with self.assertRaises(TectonicsError):advance_plate_state(w,np.zeros(17),np.zeros(17),.1,left=CLOSED,right=CLOSED,event_id='s',expected_parent_id=w.model_id)

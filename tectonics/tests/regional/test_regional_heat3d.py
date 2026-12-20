@@ -25,7 +25,7 @@ def advance(plan, enthalpy, *, duration=1., boundaries=None, source=0., **kwargs
 
 def cell_centres(cells, lengths):
     return np.meshgrid(*[(np.arange(n)+.5)*length/n
-                         for n, length in zip(cells, lengths)], indexing='ij')
+                         for n, length in zip(cells, lengths, strict=True)], indexing='ij')
 
 
 class RegionalHeat3DTests(unittest.TestCase):
@@ -70,7 +70,7 @@ class RegionalHeat3DTests(unittest.TestCase):
         cells, lengths, capacity = (3, 4, 2), (2., 5., 3.), 2.
         xyz = cell_centres(cells, lengths)
         slope = (3., -2., 7.)
-        exact = 300.+sum(s*x for s, x in zip(slope, xyz))
+        exact = 300.+sum(s*x for s, x in zip(slope, xyz, strict=True))
         boundaries = {}
         for side in SIDES:
             axis = 'xyz'.index(side[0])
@@ -126,7 +126,7 @@ class RegionalHeat3DTests(unittest.TestCase):
         for axis in (1, 2):
             mode *= np.sin(np.pi*xyz[axis]/lengths[axis])
         eigenvalue = conductivity/capacity*sum(4.*np.sin(np.pi/(2*n))**2/(length/n)**2
-                                               for n, length in zip(cells, lengths))
+                                               for n, length in zip(cells, lengths, strict=True))
         volume = math.prod(lengths)/math.prod(cells)
         boundaries = {side: ('temperature', 300.) for side in SIDES}
         old = capacity*volume*(300.+25.*mode)
@@ -139,9 +139,9 @@ class RegionalHeat3DTests(unittest.TestCase):
     def test_temporal_refinement_converges_to_semidiscrete_exponential(self):
         cells, lengths, capacity, conductivity, duration = (3, 4, 2), (2., 3., 4.), 5., 2., 1.2
         xyz = cell_centres(cells, lengths)
-        mode = np.prod(np.stack([np.sin(np.pi*x/length) for x, length in zip(xyz, lengths)]), axis=0)
+        mode = np.prod(np.stack([np.sin(np.pi*x/length) for x, length in zip(xyz, lengths, strict=True)]), axis=0)
         rate = conductivity/capacity*sum(4.*np.sin(np.pi/(2*n))**2/(length/n)**2
-                                         for n, length in zip(cells, lengths))
+                                         for n, length in zip(cells, lengths, strict=True))
         volume = math.prod(lengths)/math.prod(cells)
         boundaries = {side: ('temperature', 300.) for side in SIDES}
         expected = 300.+25.*mode*np.exp(-rate*duration)

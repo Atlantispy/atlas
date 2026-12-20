@@ -180,7 +180,7 @@ class MultigridTests(unittest.TestCase):
                 self.assertEqual(result.returncode,0,result.stderr[-2000:]+result.stdout[-1000:])
             a=audit.read_run(full);b=audit.read_run(split)
             self.assertEqual(a[1][-1]['state_id'],b[1][-1]['state_id'])
-            for x,y in zip(a[4],b[4]):np.testing.assert_array_equal(x[1],y[1])
+            for x,y in zip(a[4],b[4], strict=True):np.testing.assert_array_equal(x[1],y[1])
             refused=call(split,['--resume','--segment-steps','1','--velocity-preconditioner','ilu'])
             self.assertNotEqual(refused.returncode,0)
             self.assertIn('frozen inputs/policies',refused.stderr)

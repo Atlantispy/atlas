@@ -119,7 +119,7 @@ class LineOperator(unittest.TestCase):
             kappa = 2+np.cos(2*np.pi*x)
             exact = 2+np.cos(2*np.pi*x)/(1+(0.2*np.pi)**2)
             errors.append(float(np.max(np.abs(G.nonlocal_line(kappa, [1./cells]*cells, .1)-exact))))
-        for coarse, fine in zip(errors, errors[1:]):
+        for coarse, fine in zip(errors, errors[1:], strict=False):  # intentional adjacent pair
             self.assertTrue(3.8 < coarse/fine < 4.2, errors)
 
     def test_uniform_history_stays_exactly_uniform_on_unequal_cells(self):
@@ -243,10 +243,10 @@ class BeltBalance(unittest.TestCase):
         result, term, _, _ = start_balance(state, moving, Z.inputs())
         eq = result.belt['boundaries']['equator']
         widths = []
-        for line, response in zip(term.lines, term.last[1]):
+        for line, response in zip(term.lines, term.last[1], strict=True):
             y = np.array([(c.cell.y0+c.cell.y1)/2 for c in line.cells])
             h = np.array([float(np.sum(c.prep.weight*p['plastic_rate'])/np.sum(c.prep.weight))*c.cell.length_m
-                          for c, p in zip(line.cells, response['points'])])
+                          for c, p in zip(line.cells, response['points'], strict=True)])
             centre = float(np.sum(y*h)/np.sum(h))
             widths.append(2*math.sqrt(float(np.sum((y-centre)**2*h)/np.sum(h))))
         self.assertLessEqual(abs(eq['increment_width_2sigma_m']/max(widths)-1), 1e-12)

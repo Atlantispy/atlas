@@ -91,7 +91,7 @@ class ReferenceTests(unittest.TestCase):
             self.assertEqual(record_role(observable='motion',boundary='AF-AN',step_number=step),'DEVELOPMENT_PREVIOUSLY_EXPOSED')
         tree=ast.parse(Path(__file__).with_name('measure_plate_layout.py').read_text(encoding='utf-8'))
         scopes=[ast.literal_eval(value) for node in ast.walk(tree) if isinstance(node,ast.Dict)
-            for key,value in zip(node.keys,node.values) if isinstance(key,ast.Constant) and key.value=='scope']
+            for key,value in zip(node.keys,node.values, strict=True) if isinstance(key,ast.Constant) and key.value=='scope']
         self.assertEqual(len(scopes),1)
         self.assertIn('previously exposed',scopes[0])
         for label in ('held-out','held out','withheld'):self.assertNotIn(label,scopes[0])
@@ -251,7 +251,7 @@ class AdditionalIntegration(unittest.TestCase):
         with a.index() as index:hit=index.query(points)
         groups=[set() for _ in points]
         for i,j in hit.pairs:groups[int(i)].add(hit.owner_ids[int(j)])
-        for expected,actual in zip(a.patches,groups):self.assertEqual(actual,{expected.plate_id})
+        for expected,actual in zip(a.patches,groups, strict=True):self.assertEqual(actual,{expected.plate_id})
     def test_stage4_geology_accepts_the_same_atlas_without_relabelling(self):
         from tests.fixtures.w01_geology_fixtures import make
         from atlas_tectonics import save_geological_case,load_geological_case

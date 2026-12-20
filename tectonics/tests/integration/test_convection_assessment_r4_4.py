@@ -37,7 +37,7 @@ def reports(axis='mesh'):
 
 def cycles(rr,offsets=(.001,.0002,.00004)):
     result=[];phase=np.linspace(0,1,101)
-    for r,offset in zip(rr,offsets):
+    for r,offset in zip(rr,offsets, strict=True):
         n=r['configuration']['cells']
         result.append(dict(status='READY',cells=n,peak_times=[2.,3.],maximum_gap=.01,phase_samples=101,
             fields=np.broadcast_to((.5+.1*np.sin(2*np.pi*phase)+offset)[:,None,None],(101,n,n)),
@@ -163,7 +163,7 @@ class PreflightTests(unittest.TestCase):
             self.assertEqual(r['runs'][0]['status'],'INVALID_RUN_CONFIGURATION')
 
     def test_full_assessment_forwards_cycles_and_does_not_replace_its_gates(self):
-        rr=reports();cc=cycles(rr);case=rr[0]['case'];by_name=dict(zip(('a','b','c'),zip(rr,cc)))
+        rr=reports();cc=cycles(rr);case=rr[0]['case'];by_name=dict(zip(('a','b','c'),zip(rr,cc, strict=True), strict=True))
         def analyse(path,*,phase_fields,inputs):
             report,cycle=by_name[path.name];phase_fields.update(cycle)
             return copy.deepcopy(report)

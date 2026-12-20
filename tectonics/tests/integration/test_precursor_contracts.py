@@ -144,7 +144,7 @@ class ThermalTableCoverageContracts(unittest.TestCase):
     """A tabulated profile must reach the represented column base, not only the declared one."""
     def stack(self, thicknesses, declared, table_end):
         named=(('sediment','sediment'),('crust','crust'),('mantle','lithospheric_mantle'))[-len(thicknesses):]
-        layers=tuple(layer(name,t,role) for (name,role),t in zip(named,thicknesses))
+        layers=tuple(layer(name,t,role) for (name,role),t in zip(named,thicknesses, strict=True))
         c=ColumnDescription('continent','continental',layers,declared,'initial','fixture')
         p=ThermalInitialProfile('initial','fixture','tabulated',depths_m=(0.,table_end),temperatures_k=(300.,400.))
         return c,dict(thermal_profiles=(p,),columns=(c,))

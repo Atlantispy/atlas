@@ -23,7 +23,7 @@ CONTROL = CONTROLS['vertex_traversal']
 
 def subdivided(network, additions):
     """Insert named degree-two samples in both faces and the declared boundary."""
-    vertices = dict(zip(network.vertex_ids, network.vertex_direction.copy()))
+    vertices = dict(zip(network.vertex_ids, network.vertex_direction.copy(), strict=True))
     edges = {}
     for boundary_id, index, values in additions:
         chain = network.boundary(boundary_id).vertex_ids
@@ -152,7 +152,7 @@ class TransientEndpointTests(unittest.TestCase):
                     world = H.transient_world()
                     boundaries = tuple(dataclasses.replace(b, accretion_fraction=fraction)
                                        if b.boundary_id == 'ridge' else b for b in world.boundaries)
-                    world = S.build_network(world.sphere, dict(zip(world.vertex_ids, world.vertex_direction)),
+                    world = S.build_network(world.sphere, dict(zip(world.vertex_ids, world.vertex_direction, strict=True)),
                                             world.faces, world.plates, boundaries,
                                             epoch_id=world.epoch_id, time_s=world.time_s)
                     if tilt is not None:
@@ -203,7 +203,7 @@ class TransientTraversalTests(unittest.TestCase):
         base = H.transient_world()
         boundaries = tuple(dataclasses.replace(b, accretion_fraction=fraction) if b.boundary_id == 'ridge' else b
                            for b in base.boundaries)
-        base = S.build_network(base.sphere, dict(zip(base.vertex_ids, base.vertex_direction)), base.faces,
+        base = S.build_network(base.sphere, dict(zip(base.vertex_ids, base.vertex_direction, strict=True)), base.faces,
                                base.plates, boundaries, epoch_id=base.epoch_id, time_s=base.time_s)
         world = subdivided(base, (('trench-s1', segment, (('mid', longitude),)),))
         initial = H.transient_motion()

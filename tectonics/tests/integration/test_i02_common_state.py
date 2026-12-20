@@ -106,7 +106,7 @@ def cohorts(layers, origin, *, frame=FRAME, epoch=EPOCH, time_s=START, scale=1.,
     """Native W02 cohorts for the layers: declared origins, unknown formation times, one strip cell."""
     ids = tuple("layer-%d-%s" % (k, layer["name"]) for k, layer in enumerate(layers))
     records = [MaterialCohort(cohort, layer["name"], "%s#layers/%d" % (origin, k), None)
-               for k, (cohort, layer) in enumerate(zip(ids, layers))]
+               for k, (cohort, layer) in enumerate(zip(ids, layers, strict=True))]
     thickness = [[float(layer["thickness_m"])*scale] for layer in layers]
     for record, value in extra:
         records.append(record)

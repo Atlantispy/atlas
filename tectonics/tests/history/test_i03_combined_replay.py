@@ -31,7 +31,7 @@ def remeshed(state, end, *, rename=False, event=False):
         # Read the actual endpoint seam, including the corners retained on the carrier after sliding.
         def edges(names):
             return {(a, b) for face in faces if face.face_id in names
-                    for a, b in zip(face.vertex_ids, face.vertex_ids[1:]+face.vertex_ids[:1])}
+                    for a, b in zip(face.vertex_ids, face.vertex_ids[1:]+face.vertex_ids[:1], strict=True)}
         west_edges = edges(west)
         shared = {a: b for a, b in edges(east) if (b, a) in west_edges}
         start, = set(shared)-set(shared.values())

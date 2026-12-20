@@ -28,7 +28,7 @@ def endpoint_faces(step, cohort):
 def by_face(material):
     """(face, cohort) -> exact stock row: what the split may relabel but never change."""
     return {(piece.face_id, piece.cohort_id): tuple(Fraction(float(v)) for v in row)
-            for piece, row in zip(material.pieces(), material.stock)}
+            for piece, row in zip(material.pieces(), material.stock, strict=True)}
 
 
 def restored(parent, step):
@@ -80,7 +80,7 @@ class SplitTests(unittest.TestCase):
         self.assertEqual(len(endpoint_faces(step, 'inherited-A')), len(self.faces)-2*(len(self.faces)//3))
         arrays = step.arrays()
         names = [record.cohort_id for record in split.cohorts]
-        lineage = sorted(zip(arrays['sphere.split_parent'].tolist(), arrays['sphere.split_child'].tolist()))
+        lineage = sorted(zip(arrays['sphere.split_parent'].tolist(), arrays['sphere.split_child'].tolist(), strict=True))
         self.assertEqual([(names[p], names[c]) for p, c in lineage],
                          sorted(('inherited-A', X.sub_cohort_id('inherited-A', 1, h))
                                 for h in ('history-a1', 'history-a2')))
@@ -211,7 +211,7 @@ class SplitTests(unittest.TestCase):
         ours = sorted((p.face_id, p.cohort_id, p.area_m2) for p in step.state.material.pieces())
         theirs = sorted((p.face_id, p.cohort_id, p.area_m2) for p in turned.state.material.pieces())
         self.assertEqual([row[:2] for row in ours], [row[:2] for row in theirs])
-        for (_, _, a), (_, _, b) in zip(ours, theirs):
+        for (_, _, a), (_, _, b) in zip(ours, theirs, strict=True):
             self.assertLessEqual(abs(a-b), F.tolerance('relative')*max(a, b))
         self.assertEqual({r.cohort_id: r.history_id for r in step.state.material.cohorts},
                          {r.cohort_id: r.history_id for r in turned.state.material.cohorts})

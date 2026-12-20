@@ -380,7 +380,7 @@ def per_cell_reference(g, result):
                     dz = np.maximum(0., np.minimum(z[row+1], bounds[3])-np.maximum(z[row], bounds[2]))
                     volumes.append((dz*dx)*g.strike_width_m)
                 mass[k, row, col] = math.fsum(volume*region.mass_density_kg_m3
-                                              for volume, region in zip(volumes, selected))
+                                              for volume, region in zip(volumes, selected, strict=True))
                 fraction[k, row, col] = math.fsum(volume/g.volume for volume in volumes)
     return mass, fraction
 
@@ -409,7 +409,7 @@ class MaterialCellSumTests(unittest.TestCase):
         three = tuple(MaterialRegion2D('a', (float(i), i+1., 0., 1.), rho) for i, rho in enumerate((1e16, 1., 1.)))
         self.assert_same_bytes(grid(2, 2, width=6., height=2.), three, (0., 0.), .1)
         four = tuple(MaterialRegion2D('a', (i*.5, i*.5+.5, j*.5, j*.5+.5), rho)
-                     for (i, j), rho in zip(((0, 0), (1, 0), (0, 1), (1, 1)), (1e16, 1., 1., 3.)))
+                     for (i, j), rho in zip(((0, 0), (1, 0), (0, 1), (1, 1)), (1e16, 1., 1., 3.), strict=True))
         self.assert_same_bytes(grid(2, 2, width=2., height=2.), four, (0., 0.), .1)
 
     def test_two_cohorts_in_a_cell(self):
@@ -429,7 +429,7 @@ class MaterialCellSumTests(unittest.TestCase):
                 MaterialRegion2D(str(rng.integers(2)), (float(a+rng.choice([0., rng.uniform(0, .2)*(b-a)])),
                                                         float(b), float(lo), float(hi)),
                                  float(10**rng.uniform(-3, 17)))
-                for a, b in zip(xs, xs[1:]) for lo, hi in zip(zs, zs[1:]) if rng.random() < .8)
+                for a, b in zip(xs, xs[1:], strict=False) for lo, hi in zip(zs, zs[1:], strict=False) if rng.random() < .8)  # intentional adjacent pair
             if regions:
                 with self.subTest(case=case):
                     self.assert_same_bytes(g, regions, tuple(rng.normal(size=2)), float(rng.uniform(0, 2)),

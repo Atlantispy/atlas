@@ -39,7 +39,7 @@ class ReportedStage2Regressions(unittest.TestCase):
             aa=list(map(lambda x:Decimal.from_float(float(x)),a));bb=list(map(lambda x:Decimal.from_float(float(x)),b))
             pp=list(map(lambda x:Decimal.from_float(float(x)),c))
             normal=[aa[1]*bb[2]-aa[2]*bb[1],aa[2]*bb[0]-aa[0]*bb[2],aa[0]*bb[1]-aa[1]*bb[0]]
-            ratio=abs(sum(x*y for x,y in zip(pp,normal)))/(sum(x*x for x in pp)*sum(x*x for x in normal)).sqrt()
+            ratio=abs(sum(x*y for x,y in zip(pp,normal, strict=True)))/(sum(x*x for x in pp)*sum(x*x for x in normal)).sqrt()
             expected=math.asin(float(ratio))
         actual=float(feature.distance_to(c)[()])
         self.assertLessEqual(abs(actual-expected),2e-12,(actual,expected))
@@ -68,7 +68,7 @@ class ReportedStage2Regressions(unittest.TestCase):
         expect=[]
         for q in queries:
             ds=[]
-            for a,b in zip(vertices[:-1],vertices[1:]):
+            for a,b in zip(vertices[:-1],vertices[1:], strict=True):
                 v=b-a;t=min(1.,max(0.,float((q-a)@v/(v@v))))
                 ds.append(math.hypot(*(q-(a+t*v))))
             expect.append(min(ds))
@@ -147,7 +147,7 @@ def decimal_arc_distance(point, start, end):
         def dec(v):
             return [Decimal.from_float(float(x)) for x in v]
         def dot(a, b):
-            return sum((x*y for x,y in zip(a,b)), Decimal(0))
+            return sum((x*y for x,y in zip(a,b, strict=True)), Decimal(0))
         def cross(a, b):
             return [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2],
                     a[0]*b[1]-a[1]*b[0]]

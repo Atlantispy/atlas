@@ -57,7 +57,7 @@ class SubductionLinearTests(unittest.TestCase):
             self.assertAlmostEqual(diagnostics['gauge_multiplier'], 0., delta=1e-10)
         else:
             self.assertEqual(diagnostics['gauge_multiplier'], 0.)
-        for actual, original in zip((a for matrix in (k, g, mass) for a in (matrix.data, matrix.indices, matrix.indptr)), saved):
+        for actual, original in zip((a for matrix in (k, g, mass) for a in (matrix.data, matrix.indices, matrix.indptr)), saved, strict=True):
             np.testing.assert_array_equal(actual, original)
         for a in (v, p):
             with self.assertRaises(ValueError):

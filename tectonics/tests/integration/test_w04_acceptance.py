@@ -131,7 +131,7 @@ class W04CombinedAcceptance(unittest.TestCase):
                                 self.redistribution[index]/area-result.values[:,5],rtol=0.,atol=2e-12)
                             self.assertEqual(result.descriptor()['thermal_owner'],'flexure')
                             self.assertFalse(result.descriptor()['feedback_applied'])
-        for state,(identity,thickness,voids) in zip(self.states,original):
+        for state,(identity,thickness,voids) in zip(self.states,original, strict=True):
             self.assertEqual(state.state_id,identity)
             assert_array_equal(state.material.thickness_m,thickness)
             assert_array_equal(state.compaction.void_ratio,voids)

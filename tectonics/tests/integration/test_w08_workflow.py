@@ -67,7 +67,7 @@ class W08WorkflowTests(unittest.TestCase):
             with make_workflow_fixture(parcels=n,partitions=parts) as p:
                 out=p.run();values=(out.inventory.component_mass_kg,out.inventory.enthalpy_j)
                 if reference is None:reference=tuple(a.copy() for a in values)
-                for a,b in zip(values,reference):np.testing.assert_allclose(a,b,rtol=1e-13,atol=1e-13)
+                for a,b in zip(values,reference, strict=True):np.testing.assert_allclose(a,b,rtol=1e-13,atol=1e-13)
                 self.assertAlmostEqual(sum(g.area_m2 for g in out.polygons),80,places=10)
 
     def test_exact_restart_no_replayed_transfers(self):

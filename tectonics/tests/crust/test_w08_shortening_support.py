@@ -32,7 +32,7 @@ def overlap_volumes(source_edges, thickness, stretch, shift, target_edges, width
     """Independent scalar geometric integral, not the production projector."""
     result = np.zeros((len(thickness), len(target_edges)-1))
     for c, heights in enumerate(thickness):
-        for j, (left, right) in enumerate(zip(target_edges[:-1], target_edges[1:])):
+        for j, (left, right) in enumerate(zip(target_edges[:-1], target_edges[1:], strict=True)):
             terms = []
             for i, height in enumerate(heights):
                 lo = stretch*source_edges[i]+shift

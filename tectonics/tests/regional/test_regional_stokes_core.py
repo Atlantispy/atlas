@@ -94,7 +94,7 @@ class RegionalStokesCoreTests(unittest.TestCase):
                 result = plan.solve(*forces(plan, 'free_slip'))
                 self.assert_gates(result)
                 collected.append(errors(plan, result, 'free_slip')[:3])
-        for coarse, fine in zip(collected[:-1], collected[1:]):
+        for coarse, fine in zip(collected[:-1], collected[1:], strict=True):
             for ratio in np.asarray(coarse)/fine:
                 self.assertGreater(ratio, 3.7)
                 self.assertLess(ratio, 4.6)
@@ -112,7 +112,7 @@ class RegionalStokesCoreTests(unittest.TestCase):
                 self.assertLess(plan.retained_nbytes, 128*1024**2)
         self.assertLess(collected[-1][0], .01)
         self.assertLess(collected[-1][1], .01)
-        for coarse, fine in zip(collected[:-1], collected[1:]):
+        for coarse, fine in zip(collected[:-1], collected[1:], strict=True):
             self.assertGreaterEqual(coarse[0]/fine[0], 3.2)
             self.assertGreaterEqual(coarse[1]/fine[1], 3.2)
 
@@ -135,7 +135,7 @@ class RegionalStokesCoreTests(unittest.TestCase):
                 self.assert_gates(result)
                 collected.append([np.sqrt(np.mean((result[key]-target)**2)) for key, target in
                                   (('u', analytic(xu, zu)[0]), ('w', analytic(xw, zw)[1]), ('p', analytic(xp, zp)[2]))])
-        for coarse, fine in zip(collected[:-1], collected[1:]):
+        for coarse, fine in zip(collected[:-1], collected[1:], strict=True):
             np.testing.assert_array_less(3.7, np.asarray(coarse)/fine)
 
     def test_b05_rigid_rotation_traction_null_modes_and_checkerboard(self):

@@ -80,7 +80,7 @@ class TransientTests(unittest.TestCase):
         exteriors = (('mantle-source', 'source'), ('slab-a', 'sink'), ('slab-b', 'sink'))
         state = F.crust(world(), exteriors=exteriors)
         proposed = motion(supplies=ridge_supplies(enthalpy_per_area_j_m2=-F.D3_ENTHALPY_PER_AREA),
-                          sinks=tuple(F.sink(name, tuple(zip(('slab-a', 'slab-b'), CONTROL['split_sink_fractions'])))
+                          sinks=tuple(F.sink(name, tuple(zip(('slab-a', 'slab-b'), CONTROL['split_sink_fractions'], strict=True)))
                                       for name in TRENCHES))
         step = T.advance(state, proposed, end_time_s=MYR)
         records = transient_births(step)

@@ -66,7 +66,7 @@ class SpectrumTests(unittest.TestCase):
         # Sorted area multisets are invariant under rigid rotation and relabelling.
         for i, first in enumerate(spectra):
             for second in spectra[i + 1:]:
-                self.assertGreater(sum(abs(a - b) for a, b in zip(first, second)), 1e-3)
+                self.assertGreater(sum(abs(a - b) for a, b in zip(first, second, strict=True)), 1e-3)
 
     def test_deterministic_detached_spectrum_and_global_rng_independence(self):
         seed = contract.stream_seed('0' * 31 + '1', 'plate_sizes')

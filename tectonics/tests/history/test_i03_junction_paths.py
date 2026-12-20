@@ -141,7 +141,7 @@ class SuppliedPathTests(unittest.TestCase):
             points = P.sample(c, j, origin, accuracy, 256, None)
             counts.append(len(points))
             worst = 0.
-            for k, (a, b) in enumerate(zip(points, points[1:])):
+            for k, (a, b) in enumerate(zip(points, points[1:], strict=False)):  # intentional adjacent pair
                 pole = np.cross(a, b)
                 pole /= np.linalg.norm(pole)
                 for part in (.25, .5, .75):

@@ -99,7 +99,7 @@ class RegionalHeterogeneousCoreTests(unittest.TestCase):
                 self.assertEqual(len(collected), 3)
                 self.assertLessEqual(collected[-1][0], .02, (variant, family, collected))
                 self.assertLessEqual(collected[-1][1], .05, (variant, family, collected))
-                for coarse, fine in zip(collected, collected[1:]):
+                for coarse, fine in zip(collected, collected[1:], strict=False):  # intentional adjacent pair
                     np.testing.assert_array_less(fine, coarse, err_msg=str((variant, family, collected)))
 
     def test_explicit_support_validation_and_scalar_equivalence(self):
@@ -146,7 +146,7 @@ class RegionalHeterogeneousCoreTests(unittest.TestCase):
                     collected.append(err)
                     record_case(plan, result, "exponential/width="+str(width), errors_l2=err)
                     self.assertLess(plan.retained_nbytes, 128*1024**2)
-            for coarse, fine in zip(collected, collected[1:]):
+            for coarse, fine in zip(collected, collected[1:], strict=False):  # intentional adjacent pair
                 np.testing.assert_array_less(3.7, np.asarray(coarse)/fine)
                 np.testing.assert_array_less(np.asarray(coarse)/fine, 4.5)
 
@@ -213,7 +213,7 @@ class RegionalHeterogeneousCoreTests(unittest.TestCase):
                     plan.refill_viscosity(eta_center=center*2., eta_vertex=vertex*3.)
             np.testing.assert_array_equal(before["p"], plan.solve(*load)["p"])
             plan.refill_viscosity(eta_center=center*2., eta_vertex=vertex*3.)
-            for old, key in zip(topology, ("_Bx", "_Bz", "_S", "_P", "_D", "_G", "_C")):
+            for old, key in zip(topology, ("_Bx", "_Bz", "_S", "_P", "_D", "_G", "_C"), strict=True):
                 self.assertIs(old, getattr(plan, key))
             with prepare_mac(*args, eta_center=center*2., eta_vertex=vertex*3., pressure_mean=.2) as fresh:
                 np.testing.assert_array_equal(plan.matrix.toarray(), fresh.matrix.toarray())

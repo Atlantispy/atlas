@@ -147,7 +147,7 @@ class EvolutionTests(Base):
             errors.append((w.relative_change(float(out["theta"][0]), oracle["temperature_rise"]),
                            w.relative_change(float(out["kappa"][0])-k0, oracle["history_gain"])))
             self.assertEqual(out["accounts"]["surface_loss_j_m2"], 0.)
-        for series in zip(*errors):
+        for series in zip(*errors, strict=True):
             for o in w.order(list(series)):
                 self.assertTrue(1.8 <= o <= 2.2, o)
         start = t.scalar_balance(layer, LAW, DRIVE, layer["temperature_k"][0], k0)

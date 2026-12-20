@@ -160,7 +160,7 @@ class PressureTests(unittest.TestCase):
             for _ in range(60):
                 t = (lo+hi)/2
                 k = self.source.law.terms(t)[3]
-                value = sum(b/ki if solidus else b*ki for b,ki in zip((.4,.6),k))
+                value = sum(b/ki if solidus else b*ki for b,ki in zip((.4,.6),k, strict=True))
                 if (value < 1) == solidus:
                     lo=t
                 else:

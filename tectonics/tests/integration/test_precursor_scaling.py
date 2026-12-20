@@ -6,6 +6,7 @@ conservatism; old exact overlap checks and serial sampling remain explicit oracl
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
+import importlib
 import json
 import math
 import subprocess
@@ -72,7 +73,7 @@ def leases():
 
 def native_limits():
     from threadpoolctl import threadpool_info
-    import scipy.special  # the executor loads it before recording the limits it restores
+    importlib.import_module('scipy.special')  # the executor loads it before recording the limits it restores
     return sorted((x['filepath'], x['num_threads']) for x in threadpool_info())
 
 
@@ -481,7 +482,7 @@ class SphericalBroadPhase(unittest.TestCase):
             g=SphericalGeometry.polygon(self.ch._unproject(xy),chart=self.ch)
             centre,radius=spherical_cap(g)
             edge=[]
-            for a,b in zip(xy,np.roll(xy,-1,axis=0)):
+            for a,b in zip(xy,np.roll(xy,-1,axis=0), strict=True):
                 edge.extend(a+t*(b-a) for t in np.linspace(0,1,31))
             vs=self.ch._unproject(np.asarray(edge))
             angles=np.arctan2(np.linalg.norm(np.cross(vs,centre),axis=1),vs@centre)
@@ -576,7 +577,7 @@ class SphericalBroadPhase(unittest.TestCase):
         xy=np.array([[-50.,-.1],[50.,-.1],[50.,.1],[-50.,.1]])
         g=SphericalGeometry.polygon(self.ch._unproject(xy),chart=self.ch)
         centre,radius=spherical_cap(g)
-        edges=np.concatenate([np.linspace(a,b,100) for a,b in zip(xy,np.roll(xy,-1,axis=0))])
+        edges=np.concatenate([np.linspace(a,b,100) for a,b in zip(xy,np.roll(xy,-1,axis=0), strict=True)])
         dirs=self.ch._unproject(edges)
         angle=np.arctan2(np.linalg.norm(np.cross(dirs,centre),axis=1),dirs@centre)
         self.assertLessEqual(float(angle.max()),radius)

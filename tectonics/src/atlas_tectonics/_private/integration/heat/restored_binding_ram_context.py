@@ -13,7 +13,6 @@ scope, and restore releases its decoded views before its closing re-validation.
 from dataclasses import dataclass, field
 from hashlib import sha256
 import json
-import math
 import sys
 from typing import cast
 
@@ -23,7 +22,6 @@ from atlas_tectonics._private.integration.heat import issuer_resources as R
 from atlas_tectonics._private.integration.heat import native_issuer as I
 from atlas_tectonics._private.integration.heat import projection_numerics as PN
 from atlas_tectonics._private.integration.heat import snapshot_store as STORE
-from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
 from atlas_tectonics.integration.heat.mimetic_heat import MimeticGeometry
 from atlas_tectonics._private.integration.geometry import spatial_indexed_patch as _INDEXED_SPATIAL
 from atlas_tectonics._private.integration.heat import indexed_runtime as _INDEXED_HEAT

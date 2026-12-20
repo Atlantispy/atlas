@@ -44,7 +44,7 @@ class MarginCoolingTests(unittest.TestCase):
         with self.plan(source) as plan:
             result = self.evaluate(plan, 0., (0., 15000., 20000., 90000., 100000.))
             expected = []
-            for a, b in zip(result.depth_edges_m[:-1], result.depth_edges_m[1:]):
+            for a, b in zip(result.depth_edges_m[:-1], result.depth_edges_m[1:], strict=True):
                 points = [float(z) for z in DEPTHS if a < z < b]
                 expected.append(quad(lambda z: np.interp(z, DEPTHS, source.case.thermal_profiles[0].temperatures_k),
                                      a, b, points=points, epsabs=1e-5)[0]/(b-a))

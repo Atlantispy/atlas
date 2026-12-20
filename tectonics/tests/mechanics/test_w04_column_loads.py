@@ -87,7 +87,7 @@ class ColumnLoadBalanceTests(unittest.TestCase):
         # Independently sum absolute supported masses, rather than reproduce the
         # implementation's contrast/delta-volume arithmetic.
         for area, height, ov, nv, of, nf in zip(domain.area_m2, domain.height_m,
-                old_v, new_v, old_f, new_f):
+                old_v, new_v, old_f, new_f, strict=True):
             old_mass = math.fsum((8.*ov[0], 2.*ov[1]))
             new_mass = math.fsum((8.*nv[0], 2.*nv[1]))
             old_fill = of*(area*height-math.fsum(ov))

@@ -152,14 +152,14 @@ class IndependentGeometry(unittest.TestCase):
         self.assertLess(m['area_formula_disagreement_sr'],2e-12)
     def test_representational_vertex_densification_invariant(self):
         p=np.eye(3);dense=[]
-        for a,b in zip(p,np.roll(p,-1,axis=0)):
+        for a,b in zip(p,np.roll(p,-1,axis=0), strict=True):
             for t in np.arange(8)/8:dense.append(a*math.cos(t*math.pi/2)+b*math.sin(t*math.pi/2))
         a=spherical_ring_measures(p);b=spherical_ring_measures(dense)
         for key in ('area_steradians','perimeter_radians','compactness','absolute_turning_radians'):
             self.assertAlmostEqual(a[key],b[key],places=12)
     def test_multiscale_independent_of_collinear_vertices(self):
         p=np.eye(3);dense=[]
-        for a,b in zip(p,np.roll(p,-1,axis=0)):
+        for a,b in zip(p,np.roll(p,-1,axis=0), strict=True):
             dense.extend([a,(a+b)/math.sqrt(2)])
         a=sample_ring_at_scale(p,.1);b=sample_ring_at_scale(dense,.1)
         assert_allclose(a,b,rtol=0,atol=2e-14)

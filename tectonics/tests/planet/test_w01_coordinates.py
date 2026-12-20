@@ -382,7 +382,7 @@ class TimeTests(unittest.TestCase):
             a = float(rng.uniform(0., 5.)); b = a+float(rng.uniform(1e-3, 7.)); n = int(rng.integers(1, 257))
             points = interval_partition(a, b, n)
             self.assertEqual((points[0], points[-1], len(points)), (a, b, n+1))
-            self.assertTrue(all(y > x for x, y in zip(points, points[1:])))
+            self.assertTrue(all(y > x for x, y in zip(points, points[1:], strict=False)))  # intentional adjacent pair
         self.assertEqual(interval_partition(0., 0.011583828702548055, 3)[-1], 0.011583828702548055)
         for bad in ((1., 1., 1), (1e20, 1e20+1e4, 3)):
             with self.assertRaises(TectonicsError):interval_partition(*bad)

@@ -65,7 +65,7 @@ def match(test, poly, got, want):
     test.assertEqual(got is poly, want is poly)
     test.assertEqual(len(got), len(want))
     kept = {id(p) for p in poly}
-    for g, w in zip(got, want):
+    for g, w in zip(got, want, strict=True):
         test.assertEqual(type(g), type(w))
         test.assertEqual(g is w, id(w) in kept)
         for gq, wq in zip(g, w, strict=True):
@@ -145,7 +145,7 @@ class Clip(unittest.TestCase):
                 else:
                     self.assertEqual(type(got), type(want))
                     self.assertEqual(got, want)
-                    for g, w in zip(got, want):
+                    for g, w in zip(got, want, strict=True):
                         self.assertEqual([type(x) for x in g], [type(x) for x in w])
 
     def test_lease(self):

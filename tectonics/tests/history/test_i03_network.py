@@ -619,7 +619,7 @@ class CatalogueTests(unittest.TestCase):
         self.assertEqual(sorted(sphere), sorted(S.QUANTITIES))
         self.assertEqual(len(sphere), len(set(sphere)))
         for name in sphere:
-            entry = dict(zip(I.CATALOGUE_FIELDS, I._INDEX[name]))
+            entry = dict(zip(I.CATALOGUE_FIELDS, I._INDEX[name], strict=True))
             self.assertEqual((entry['owner'], entry['status']), (S.OWNER, 'supported'), name)
             self.assertTrue(entry['units'] and entry['support'] and entry['producer'] and entry['meaning'])
         # The column route's own unknown geometric entry is still declared: the strip is not embedded yet.
@@ -721,7 +721,7 @@ class HardeningTests(unittest.TestCase):
         network = F.sector_world()
         limit = 2.**960
         pieces = tuple(S.Piece(face_id, 'inherited', float(area), (limit if k < 2 else 1.,), (1.,))
-                       for k, (face_id, area) in enumerate(zip(network.face_ids, network.face_area_m2)))
+                       for k, (face_id, area) in enumerate(zip(network.face_ids, network.face_area_m2, strict=True)))
         with self.assertRaises(S.SphereError) as caught:
             S.build_material(network, phases=('crust',), cohorts=(F.cohort('inherited'),), pieces=pieces)
         self.assertIn('accounting range', str(caught.exception))

@@ -156,7 +156,7 @@ class WarmCouplingTests(unittest.TestCase):
                 for _ in range(n):st=q.advance(st,end/n,source='independent ODE').state
             errors.append(float(np.max(np.abs(np.r_[st.array('temperature_k').ravel(),st.array('composition').ravel()]-oracle.y[:,-1]))))
         self.assertLess(errors[-1],1e-8)
-        for a,b in zip(errors,errors[1:]):self.assertGreater(a/b,3.5);self.assertLess(a/b,4.5)
+        for a,b in zip(errors,errors[1:], strict=False):self.assertGreater(a/b,3.5);self.assertLess(a/b,4.5)  # intentional adjacent pair
     def test_snapshot_stays_cold_and_does_not_pollute_next_step(self):
         with at.PreparedThermochemical2D(self.p,nonlinear_start='rk-stage0') as q:
             a=q.advance(self.s,.001,source='repeat');snapshot=q.mechanical_snapshot(a.state,source='independent endpoint')

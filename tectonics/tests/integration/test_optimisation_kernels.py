@@ -37,7 +37,7 @@ class BitwiseKernelTests(unittest.TestCase):
                        [0., .001, .011, .5, 30.]):
             edges = np.broadcast_to(np.array(column)[:, None, None], (5, 5, 7)).copy()
             expected = np.stack([cooling._erfc_mean(a, b, erfc)
-                                 for a, b in zip(edges[:-1], edges[1:])])
+                                 for a, b in zip(edges[:-1], edges[1:], strict=True)])
             self.assertBits(cooling._erfc_edge_means(edges, erfc), expected)
 
     def test_batched_cell_mean_keeps_original_image_order(self):
@@ -65,7 +65,7 @@ class BitwiseKernelTests(unittest.TestCase):
         rng = np.random.default_rng(819)
         a = rng.normal(size=(64, 3)); b = rng.normal(size=(64, 3))
         a[0] = (1., -0., 0.); b[0] = (0., 1., -0.)
-        for first, last in zip(a, b):
+        for first, last in zip(a, b, strict=True):
             self.assertBits(spherical._cross3(first, last), np.cross(first, last))
             centre = spherical._directions(first)
             axis = np.eye(3)[int(np.argmin(np.abs(centre)))]
@@ -73,7 +73,7 @@ class BitwiseKernelTests(unittest.TestCase):
             north = np.cross(centre, east)
             self.assertEqual(spherical._chart_basis(centre), np.array([east, north, centre]).tobytes())
         expected = np.array([2*np.arctan2(np.linalg.norm(x-y, axis=-1),
-                                         np.linalg.norm(x+y, axis=-1)) for x, y in zip(a, b)])
+                                         np.linalg.norm(x+y, axis=-1)) for x, y in zip(a, b, strict=True)])
         self.assertBits(atlas._angle(a, b), expected)
 
     def test_batched_ring_crosses_keep_each_dot_and_fsum(self):
@@ -82,7 +82,7 @@ class BitwiseKernelTests(unittest.TestCase):
         for anchor in (unit[0], spherical._directions(np.array([1., -.1, -.2]))):
             al = anchor.tolist()
             pieces = []
-            for a, b in zip(unit[:-1], unit[1:]):
+            for a, b in zip(unit[:-1], unit[1:], strict=True):
                 a_l, b_l = a.tolist(), b.tolist()
                 numerator = math.sumprod(al, np.cross(a-anchor, b-anchor).tolist())
                 denominator = 1+math.sumprod(al, a_l)+math.sumprod(a_l, b_l)+math.sumprod(b_l, al)
@@ -124,7 +124,7 @@ class GeometryReuseGuards(unittest.TestCase):
         self.assertEqual(first.descriptor(), second.descriptor())
         for name in ('_points', '_edges', '_sides', '_areas', '_offsets', '_incidence', '_stats'):
             self.assertEqual(getattr(first, name), getattr(second, name))
-        for a, b in zip(first.regions, second.regions):
+        for a, b in zip(first.regions, second.regions, strict=True):
             self.assertEqual(a.geometry.geometry_id, b.geometry.geometry_id)
 
     def test_same_faces_new_owners_keep_bytes_and_budget_statistics(self):

@@ -65,7 +65,7 @@ def exact(material, account):
 def declared_and_supplied(material):
     """Per column: the stored pieces' exact total less the exact rounding, which is declared plus supplied."""
     return [material.exact_total(column)-rounding
-            for column, rounding in zip(material.columns, exact(material, 'rounding'))]
+            for column, rounding in zip(material.columns, exact(material, 'rounding'), strict=True)]
 
 
 def still(network, start=0, end=1, **changes):
@@ -211,7 +211,7 @@ class LuneTests(unittest.TestCase):
         material = self.states[-1].material
         supplied = material.supplied()
         # Each side receives (plate - ridge) rate times duration: 3 and 3.75 degrees of longitude, 6.75 in all.
-        expected = [(p-r)*d for p, r, d in zip(D3['plate_deg_per_Myr'], D3['ridge_deg_per_Myr'], D3['stages_Myr'])]
+        expected = [(p-r)*d for p, r, d in zip(D3['plate_deg_per_Myr'], D3['ridge_deg_per_Myr'], D3['stages_Myr'], strict=True)]
         self.assertEqual(expected, LUNE['born_per_side_deg'])
         self.assertEqual(sum(expected), LUNE['born_per_side_total_deg'])
         for side in S.SIDES:
@@ -861,7 +861,7 @@ class RefusalTests(unittest.TestCase):
         names = ['d%d' % index for index in range(6)]
         fractions = [1-2.**-53]+[2.**(-53*i)-2.**(-53*(i+1)) for i in range(1, 5)]+[2.**-265]
         self.assertEqual(sum(map(Fraction, fractions)), 1)
-        sink = F.sink('boundary-m04', tuple(zip(names, fractions)))
+        sink = F.sink('boundary-m04', tuple(zip(names, fractions, strict=True)))
         usual = F.crust(F.three_plates(), exteriors=F.EXTERIORS+tuple((name, 'sink') for name in names))
         after = T.advance(usual, F.one_plate_motion(TURN, sinks=(sink,)), end_time_s=MYR).state
         self.assertEqual(S.restore_sphere(after.descriptor(), after.arrays()).state_id, after.state_id)
@@ -980,7 +980,7 @@ class MeshChangeTests(unittest.TestCase):
         parts = [after.material.stock[after.material.piece_face == new[name]][0] for name in names]
         areas = [float(after.network.face_area_m2[new[name]]) for name in names]
         close(self, math.fsum(areas), float(before.network.face_area_m2[old[whole_id]]))
-        for part, area in zip(parts, areas):
+        for part, area in zip(parts, areas, strict=True):
             np.testing.assert_allclose(part, whole*area/math.fsum(areas), rtol=RELATIVE, atol=0)
         # Debited once and completely: every account's exact total is unchanged apart from the booked rounding.
         self.assertEqual(declared_and_supplied(after.material),

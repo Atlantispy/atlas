@@ -44,7 +44,7 @@ def refine(vertices,patches,which=None):
         if len(ids)!=3 or p.holes:raise ValueError('fixture refinement needs triangles')
         centre=np.sum([vertices[v] for v in ids],axis=0);centre/=np.linalg.norm(centre)
         key='centre-'+p.patch_id;vertices[key]=centre
-        for j,(a,b) in enumerate(zip(ids,ids[1:]+ids[:1])):
+        for j,(a,b) in enumerate(zip(ids,ids[1:]+ids[:1], strict=True)):
             out.append(replace(p,patch_id=p.patch_id+str(j),vertex_ids=(a,b,key)))
     return vertices,tuple(out)
 
@@ -197,7 +197,7 @@ class GlobalGeometry(unittest.TestCase):
         for i in range(a.vertex_count):
             j=a.junction(i);self.assertEqual(j.degree,4)
             self.assertNotIn(None,j.sector_region_ids)
-            for k,(edge,sign) in enumerate(zip(j.edge_indices,j.signs)):
+            for k,(edge,sign) in enumerate(zip(j.edge_indices,j.signs, strict=True)):
                 here=a.edge(edge,reverse=sign<0)
                 self.assertEqual(j.sector_region_ids[k],here.left_region_id)
 
@@ -322,7 +322,7 @@ class AtlasQueries(unittest.TestCase):
     def test_index_matches_exhaustive(self):
         a=build(SPHERE,*cube_tiles(3));q=np.random.default_rng(672).normal(size=(200,3));pairs=[]
         owners=a.plate_ids
-        for p,g in zip(a.patches,a.regions):
+        for p,g in zip(a.patches,a.regions, strict=True):
             for i in np.flatnonzero(g.geometry.classify(q)>=0):pairs.append((i,owners.index(p.plate_id)))
         with a.index() as idx:r=idx.query(q)
         assert_array_equal(r.pairs,np.unique(pairs,axis=0))
@@ -365,7 +365,7 @@ class AtlasQueries(unittest.TestCase):
                 v,p=octants();v=dict(v);v['short']=(0.,1.,epsilon);out=[]
                 for face in p:
                     ids=[]
-                    for a,b in zip(face.vertex_ids,face.vertex_ids[1:]+face.vertex_ids[:1]):
+                    for a,b in zip(face.vertex_ids,face.vertex_ids[1:]+face.vertex_ids[:1], strict=True):
                         ids.append(a)
                         if {a,b}=={'py','pz'}:ids.append('short')
                     out.append(replace(face,vertex_ids=tuple(ids)))
@@ -403,13 +403,13 @@ class AtlasQueries(unittest.TestCase):
 class Stage3Stitching(unittest.TestCase):
     def setUp(self):self.a=build(SPHERE,*octants());self.n,self.b,self.r=network_sources(self.a)
     def test_existing_local_networks_join_global(self):
-        v=dict(zip(self.a.vertex_ids,self.a.vertex_directions));joined=stitch(self.n,v,self.b,region_bindings=self.r)
+        v=dict(zip(self.a.vertex_ids,self.a.vertex_directions, strict=True));joined=stitch(self.n,v,self.b,region_bindings=self.r)
         self.assertEqual(joined.adjacency(),self.a.adjacency())
         self.assertEqual(joined.areas(),self.a.areas())
         self.assertEqual(set(joined.edge_ids),set(self.a.edge_ids))
         self.assertTrue(all(row['maximum_attachment_error_rad']<2e-14 for row in joined.descriptor()['source_bindings']['networks']))
     def test_region_chart_can_differ_from_network_domain_chart(self):
-        v=dict(zip(self.a.vertex_ids,self.a.vertex_directions))
+        v=dict(zip(self.a.vertex_ids,self.a.vertex_directions, strict=True))
         baseline=stitch(self.n,v,self.b,region_bindings=self.r)
         name=sorted(self.n)[0];original=self.n[name]
         centre=np.array(original.domain.chart.centre);centre[0]*=1.3
@@ -429,7 +429,7 @@ class Stage3Stitching(unittest.TestCase):
             assert_allclose([actual[k] for k in expected],list(expected.values()),atol=ATOL,rtol=RTOL)
     def test_binding_not_nearest_welding(self):
         b=dict(self.b);name=next(iter(b));v=list(b[name]);v[0],v[1]=v[1],v[0];b[name]=tuple(v)
-        with self.assertRaises(GeometryError):stitch(self.n,dict(zip(self.a.vertex_ids,self.a.vertex_directions)),b)
+        with self.assertRaises(GeometryError):stitch(self.n,dict(zip(self.a.vertex_ids,self.a.vertex_directions, strict=True)),b)
     def test_rotated_registry_restitch_preserves_bytes(self):
         v,p=octants();rot=Rotation.from_axis_angle([1,2,3],.723)
         v={k:rot.apply(x) for k,x in v.items()}
@@ -437,7 +437,7 @@ class Stage3Stitching(unittest.TestCase):
         original=build(SPHERE,v,p)
         for _ in range(3):
             n,b,r=network_sources(original)
-            current=stitch(n,dict(zip(original.vertex_ids,original.vertex_directions)),b,region_bindings=r)
+            current=stitch(n,dict(zip(original.vertex_ids,original.vertex_directions, strict=True)),b,region_bindings=r)
             self.assertEqual(current.vertex_directions.tobytes(),original.vertex_directions.tobytes())
             self.assertEqual(set(current.edge_ids),set(original.edge_ids))
             original=current
@@ -445,23 +445,23 @@ class Stage3Stitching(unittest.TestCase):
     def test_registry_direct_rebuild_preserves_bytes(self):
         v,p=cube_tiles(3);original=build(SPHERE,v,p)
         for _ in range(3):
-            current=build(SPHERE,dict(zip(original.vertex_ids,original.vertex_directions)),original.patches)
+            current=build(SPHERE,dict(zip(original.vertex_ids,original.vertex_directions, strict=True)),original.patches)
             self.assertEqual(current.atlas_id,original.atlas_id);original=current
 
     def test_stitch_registry_limit_before_capture(self):
-        v=dict(zip(self.a.vertex_ids,self.a.vertex_directions))
+        v=dict(zip(self.a.vertex_ids,self.a.vertex_directions, strict=True))
         for i in range(50):v['excess'+str(i)]=[1,1,1]
         with self.assertRaises(GeometryError):stitch(self.n,v,self.b,limits=GeometryLimits(max_vertices=50))
 
     def test_duplicate_binding(self):
         b=dict(self.b);name=next(iter(b));b[name]=(b[name][0],)*3
-        with self.assertRaises(GeometryError):stitch(self.n,dict(zip(self.a.vertex_ids,self.a.vertex_directions)),b)
+        with self.assertRaises(GeometryError):stitch(self.n,dict(zip(self.a.vertex_ids,self.a.vertex_directions, strict=True)),b)
     def test_missing_source_patch(self):
         n=dict(self.n);b=dict(self.b);k=next(iter(n));del n[k];del b[k]
-        with self.assertRaises(GeometryError):stitch(n,dict(zip(self.a.vertex_ids,self.a.vertex_directions)),b)
+        with self.assertRaises(GeometryError):stitch(n,dict(zip(self.a.vertex_ids,self.a.vertex_directions, strict=True)),b)
     def test_stage3_network_round_trip(self):
         v,p=cube_tiles();a=build(SPHERE,v,p);n,b,r=network_sources(a)
-        other=stitch(n,dict(zip(a.vertex_ids,a.vertex_directions)),b,region_bindings=r)
+        other=stitch(n,dict(zip(a.vertex_ids,a.vertex_directions, strict=True)),b,region_bindings=r)
         for name in a.areas():self.assertAlmostEqual(other.areas()[name],a.areas()[name],places=12)
 
 

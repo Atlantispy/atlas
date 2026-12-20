@@ -76,7 +76,7 @@ class ProposalTests(unittest.TestCase):
         before=[a.copy() for a in images+errors]
         for a in images+errors:a.flags.writeable=False
         result,d=aa._propose(images,errors,2,aa.AndersonPolicy())
-        for a,b in zip(images+errors,before):np.testing.assert_array_equal(a,b)
+        for a,b in zip(images+errors,before, strict=True):np.testing.assert_array_equal(a,b)
         self.assertFalse(any(np.shares_memory(result,x) for x in images+errors))
     def test_maximum_history_depth_is_respected(self):
         rng=np.random.default_rng(3)
@@ -136,7 +136,7 @@ class IntegratedAndersonTests(unittest.TestCase):
     def test_request_inputs_unchanged(self):
         args=forcing(4);before=[a.copy() for a in args[2:5]]
         solve(self.plan(),args)
-        for a,b in zip(args[2:5],before):np.testing.assert_array_equal(a,b)
+        for a,b in zip(args[2:5],before, strict=True):np.testing.assert_array_equal(a,b)
     def test_empty_history_rejection_preserves_picard_fields(self):
         with mock.patch.object(aa,'_propose',return_value=(None,{'reason':'injected'})):
             p=self.plan();r=solve(p)
@@ -266,7 +266,7 @@ class CoupledAndersonTests(unittest.TestCase):
                 for _ in range(n):state=q.advance(state,end/n,source='ode').state
             errors.append(float(np.max(np.abs(np.r_[state.array('temperature_k').ravel(),state.array('composition').ravel()]-ref))))
         self.assertLess(errors[-1],1e-8)
-        for a,b in zip(errors,errors[1:]):self.assertGreater(a/b,3.5);self.assertLess(a/b,4.5)
+        for a,b in zip(errors,errors[1:], strict=False):self.assertGreater(a/b,3.5);self.assertLess(a/b,4.5)  # intentional adjacent pair
 
 
 class AndersonRunnerTests(unittest.TestCase):

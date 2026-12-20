@@ -209,7 +209,7 @@ class FrameAndCompositionTests(unittest.TestCase):
         two, refused_two = self.history(start, seen, frame['intervals'])
         self.assertEqual(len(one), len(two))
         self.assertEqual(refused_one is None, refused_two is None)
-        for a, b in zip(one, two):
+        for a, b in zip(one, two, strict=True):
             for junction in a.network.junctions:
                 here = a.network.vertex_direction[a.network.vertex_ids.index(junction.vertex_id)]
                 there = b.network.vertex_direction[b.network.vertex_ids.index(junction.vertex_id)]
@@ -237,7 +237,7 @@ class FrameAndCompositionTests(unittest.TestCase):
                 two, refused_two = self.history(start, seen, rule['intervals'])
                 self.assertIsNone(refused_one)
                 self.assertIsNone(refused_two)
-                for a, b in zip(one, two):
+                for a, b in zip(one, two, strict=True):
                     for junction in a.network.junctions:
                         here = a.network.vertex_direction[a.network.vertex_ids.index(junction.vertex_id)]
                         there = b.network.vertex_direction[b.network.vertex_ids.index(junction.vertex_id)]
@@ -252,7 +252,7 @@ class FrameAndCompositionTests(unittest.TestCase):
         other, _ = self.history(F.crust(world), lambda k: {'N1': tilted, 'N2': tilted, 'S': F.IDENTITY},
                                 frame['intervals'])
         self.assertEqual(len(plain), len(other))
-        for a, b in zip(plain, other):
+        for a, b in zip(plain, other, strict=True):
             for name, value in a.material.totals().items():
                 self.assertLessEqual(abs(b.material.totals()[name]-value), RELATIVE*max(abs(value), 1.), name)
 
@@ -414,7 +414,7 @@ class CarriedRidgeTests(unittest.TestCase):
         plain, _ = run(F.crust(four_north()), carried(w), 2, CARRIED_SUPPLIES, CARRIED_SINKS)
         tilted, refused = run(F.crust(four_north(F.TILT)), carried(w, F.TILT), 2, CARRIED_SUPPLIES, CARRIED_SINKS)
         self.assertIsNone(refused)
-        for a, b in zip(plain, tilted):
+        for a, b in zip(plain, tilted, strict=True):
             for name, value in a.material.totals().items():
                 self.assertLessEqual(abs(b.material.totals()[name]-value), RELATIVE*max(abs(value), 1.), name)
         whole, _ = run(F.crust(four_north()), carried(2*w), 1, CARRIED_SUPPLIES, CARRIED_SINKS)
@@ -456,7 +456,7 @@ class HemispheresSlideTests(unittest.TestCase):
         plain, _ = run(start, sliding(rule), 3, HEMISPHERE_SUPPLIES, HEMISPHERE_SINKS)
         seen, refused = run(start, sliding(rule), 3, HEMISPHERE_SUPPLIES, HEMISPHERE_SINKS, frames)
         self.assertIsNone(refused)
-        for k, (a, b) in enumerate(zip(plain, seen)):
+        for k, (a, b) in enumerate(zip(plain, seen, strict=True)):
             for junction in a.network.junctions:
                 here = a.network.vertex_direction[a.network.vertex_ids.index(junction.vertex_id)]
                 there = b.network.vertex_direction[b.network.vertex_ids.index(junction.vertex_id)]
@@ -484,7 +484,7 @@ def with_mid_vertex(lon):
     a, b = F.vertex(first, equator), F.vertex(first+1, equator)
     longitudes = (lon,) if isinstance(lon, (int, float)) else tuple(lon)
     mids = tuple('mid' if i == 0 else 'mid%d' % i for i in range(len(longitudes)))
-    for name, longitude in zip(mids, longitudes):
+    for name, longitude in zip(mids, longitudes, strict=True):
         vertices[name] = F.direction(longitude, 0.)
 
     def inserted(ring):
@@ -520,7 +520,7 @@ class DeclaredVertexTests(unittest.TestCase):
         # cannot define the shared line. Exercise declaration and endpoint geometry; transferring these coarse
         # cells has the separate, documented conditioned-chart limit.
         source = rotating_north(lons=[0., 90., 180., 270.], sectors=[0])
-        vertices = dict(zip(source.vertex_ids, source.vertex_direction.copy()))
+        vertices = dict(zip(source.vertex_ids, source.vertex_direction.copy(), strict=True))
         for i, direction in enumerate(((1., 0., 0.), (0., 1., 0.), (-1., 0., 0.), (0., -1., 0.))):
             vertices[F.vertex(i, 2)] = np.asarray(direction)
         for tilt in (F.IDENTITY, Rotation.from_axis_angle((1., 2., 3.), .37)):

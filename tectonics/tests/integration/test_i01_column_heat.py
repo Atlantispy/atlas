@@ -69,7 +69,7 @@ class ThermalTests(Base):
             lay, dep, wt = h.geometry(thick, q)
             th = h.prepare_thermal(lay, dep, wt, thick, SPEC["thermal_layers"],
                                    [l["density_kg_m3"] for l in WEAK["layers"]], SPEC["boundaries"])
-            errors.append(max(abs(t-ref["temperature"](z, int(li))) for t, z, li in zip(th.steady_k, dep, lay)))
+            errors.append(max(abs(t-ref["temperature"](z, int(li))) for t, z, li in zip(th.steady_k, dep, lay, strict=True)))
             surface, internal, base = th.upward_flows(th.steady_k)
             self.assertLess(abs(surface-.055), 1e-12)
             self.assertLess(abs(base-.03), 1e-12)
@@ -91,10 +91,10 @@ class ThermalTests(Base):
     def test_two_layer_eigenmode_and_energy_identity(self):
         em = SPEC["campaign"]["eigenmode"]
         (h1, h2), (k1, k2) = em["thickness_m"], em["conductivity_w_m_k"]
-        c1, c2 = (d*c for d, c in zip(em["density_kg_m3"], em["heat_capacity_j_kg_k"]))
+        c1, c2 = (d*c for d, c in zip(em["density_kg_m3"], em["heat_capacity_j_kg_k"], strict=True))
         mu, mode = h.two_layer_mode(h1, h2, k1, k2, c1, c2)
         props = [dict(name=n, conductivity_w_m_k=k, heat_capacity_j_kg_k=c, radiogenic_w_m3=0.)
-                 for n, k, c in zip("ab", em["conductivity_w_m_k"], em["heat_capacity_j_kg_k"])]
+                 for n, k, c in zip("ab", em["conductivity_w_m_k"], em["heat_capacity_j_kg_k"], strict=True)]
         bc = dict(top=dict(type="temperature", value_k=273.), bottom=dict(type="temperature", value_k=273.))
         errors = []
         for q in (8, 16):
@@ -393,7 +393,7 @@ class SupportTests(Base):
                     "steady_k"):
             np.testing.assert_array_equal(getattr(again, key), getattr(th, key))
         declared = math.fsum(l["density_kg_m3"]*p["heat_capacity_j_kg_k"]*l["thickness_m"]
-                             for l, p in zip(self.layers, SPEC["thermal_layers"]))
+                             for l, p in zip(self.layers, SPEC["thermal_layers"], strict=True))
         self.assertLess(abs(math.fsum(th.volume_m)-tops[-1]), 1e-9)
         self.assertLess(abs(math.fsum(th.capacity)/declared-1), 1e-13)
         out = h.coupled_run(SPEC, WEAK, b, th, steps=1, strain=1e-5)

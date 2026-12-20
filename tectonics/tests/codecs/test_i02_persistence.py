@@ -121,7 +121,7 @@ class RestoreTests(Limited):
                 self.assertEqual(restored.identities(), state.identities())
                 for name in ('theta_k', 'kappa', 'initial_theta_k', 'initial_kappa', 'yield_stage_counts', 'endpoint_guess_x'):
                     self.assertEqual(getattr(restored.column, name).tobytes(), getattr(state.column, name).tobytes())
-                for (name, a), (_, b) in zip(restored.reference._arrays(), state.reference._arrays()):
+                for (name, a), (_, b) in zip(restored.reference._arrays(), state.reference._arrays(), strict=True):
                     self.assertEqual((name, a.tobytes()), (name, b.tobytes()))
                 self.assertEqual(restored.column.accounts_j_m, state.column.accounts_j_m)
                 self.assertEqual((stocks.exchange_id, stocks.inventory.inventory_id),
@@ -575,7 +575,7 @@ class RestoreRelationTests(Limited):
                               endpoint_guess_x=column.endpoint_guess_x)
 
     def test_reference_flows_are_the_runners_for_other_conductivities_and_insulated_boundaries(self):
-        varied = [dict(p, conductivity_w_m_k=k) for p, k in zip(F.HEAT['thermal_layers'], (2.1, 2.9, 3.3, 4.0))]
+        varied = [dict(p, conductivity_w_m_k=k) for p, k in zip(F.HEAT['thermal_layers'], (2.1, 2.9, 3.3, 4.0), strict=True)]
         still = [dict(p, radiogenic_w_m3=0.) for p in varied]
         side = lambda k: dict(type='insulated') if k is None else dict(type='temperature', value_k=k)
         rest = F.M.Drive(0., F.DRIVE.drag_pa_s, F.DRIVE.width_m)
@@ -675,7 +675,7 @@ class ProvenanceTests(Limited):
         FIX['ledger_id'] = ledger.ledger_id
         chain = list(ledger.chain())
         s.close()
-        root, middle, head = chain[0], chain[2], chain[-1]
+        root, middle = chain[0], chain[2]
         for edit in (lambda b: b['metadata']['state']['record'].update(admission='CONFERRED_BY_EDIT'),
                      lambda b: b['metadata']['state'].update(accepted_steps=-1)):
             original = sqlite3.connect(self.path).execute('SELECT body, digest FROM snapshots WHERE id=?',

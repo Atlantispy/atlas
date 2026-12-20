@@ -208,7 +208,7 @@ class CaseBLength(unittest.TestCase):
             self.assertTrue(all(c.cell.length_m < 2500. for c in line.cells))
             y = np.array([(c.cell.y0+c.cell.y1)/2 for c in line.cells])
             h = np.array([float(np.sum(c.prep.weight*p['plastic_rate'])/np.sum(c.prep.weight))*c.cell.length_m
-                          for c, p in zip(line.cells, response['points'])])
+                          for c, p in zip(line.cells, response['points'], strict=True)])
             centre = float(np.sum(y*h)/np.sum(h))
             widths[ell] = 2*math.sqrt(float(np.sum((y-centre)**2*h)/np.sum(h)))
         REPORT['case_b_length'] = dict(width_2sigma_m=widths, difference_m=widths[5000.]-widths[2500.])

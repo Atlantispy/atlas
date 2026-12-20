@@ -185,7 +185,7 @@ class StorageProfileTests(unittest.TestCase):
         self.assertFalse(self.store.contains(key('bad')))
 
     def test_reference_corruption_rechecked_after_external_commit(self):
-        self.parent();ref=self.store.reference(key('parent'),'a')
+        self.parent();self.store.reference(key('parent'),'a')
         with closing(sqlite3.connect(self.store.path)) as conn, conn:
             conn.execute("UPDATE chunks SET payload=? WHERE id=(SELECT id FROM chunks LIMIT 1)",(b'bad',))
         with self.assertRaises(StoreError):self.store.put_incremental(key('child'),key('parent'),{})

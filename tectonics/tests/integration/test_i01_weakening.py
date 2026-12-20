@@ -39,7 +39,7 @@ class LawAndClosureTests(Base):
         kappa = np.array([0., 1., 1.7, 2., 3., 5.])
         lam_c, lam_f = LAW.factors(kappa)
         np.testing.assert_array_equal(lam_c[[0, 1, 3, 4, 5]], [1., 1., .625, .25, .25])
-        for k, c, f in zip(kappa, lam_c, lam_f):
+        for k, c, f in zip(kappa, lam_c, lam_f, strict=True):
             ref = w.aspect_factors(float(k), LAW)
             self.assertAlmostEqual(c, ref[0], places=15)
             self.assertAlmostEqual(f, ref[1], places=15)

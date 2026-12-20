@@ -17,7 +17,7 @@ from atlas_shared.execution.budgets import WorkBudget
 
 
 def _old_roots(a,b,r2,J):
-    d=tuple(J.sub(y,x) for x,y in zip(a,b))
+    d=tuple(J.sub(y,x) for x,y in zip(a,b, strict=True))
     A=C._dot(d,d,J)
     if A==J.z:
         return None
@@ -64,9 +64,9 @@ def _old_first_moments(polygon,radius_squared,J,arena,*,fixed_axis_coordinates=N
 
         def line(a,b):
             cross=J.sub(J.mul(a[0],b[1]),J.mul(a[1],b[0]))
-            add(tuple(J.scale(J.mul(cross,J.add(x,y)),Q(1,6)) for x,y in zip(a,b)))
+            add(tuple(J.scale(J.mul(cross,J.add(x,y)),Q(1,6)) for x,y in zip(a,b, strict=True)))
 
-        for raw_a,raw_b in zip(polygon,(*polygon[1:],polygon[0])):
+        for raw_a,raw_b in zip(polygon,(*polygon[1:],polygon[0]), strict=True):
             arena.work(128*(order+1)**2)
             a,b=raw_a[:2],raw_b[:2]
             if a==b:
@@ -93,13 +93,13 @@ def _old_first_moments(polygon,radius_squared,J,arena,*,fixed_axis_coordinates=N
             if lo==hi:
                 arc(a,b)
                 continue
-            delta=tuple(J.sub(y,x) for x,y in zip(a,b))
+            delta=tuple(J.sub(y,x) for x,y in zip(a,b, strict=True))
             def point(t):
                 if t==J.z:
                     return a
                 if t==J.constant(1):
                     return b
-                return tuple(J.add(x,J.mul(t,d)) for x,d in zip(a,delta))
+                return tuple(J.add(x,J.mul(t,d)) for x,d in zip(a,delta, strict=True))
             start,end=point(lo),point(hi)
             if lo!=J.z:
                 arc(a,start,b_circle=lo_circle)

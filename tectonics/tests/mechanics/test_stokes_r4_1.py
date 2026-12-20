@@ -151,7 +151,7 @@ class MechanicalSolutionTests(unittest.TestCase):
             with self.subTest(field=key):self.assertGreater(es[1][key]/es[2][key],3.7)
     def test_multiple_independent_analytic_modes(self):
         b=unit_box(32);a=analytic(b);c=analytic(b,amplitude=.02,pressure=.1,m=2,n=2,pm=1,pn=2)
-        combo=tuple(x+y for x,y in zip(a,c));r=self.solve(b,*combo[:2])
+        combo=tuple(x+y for x,y in zip(a,c, strict=True));r=self.solve(b,*combo[:2])
         self.assertLess(errors(r,combo)['u_l2'],.0003)
     def test_sparse_direct_matches_iterative_for_random_forces(self):
         b=unit_box(10,8,width=2.);rng=np.random.default_rng(19)
@@ -170,7 +170,7 @@ class MechanicalSolutionTests(unittest.TestCase):
     def test_superposition(self):
         b=unit_box(12);rng=np.random.default_rng(41)
         f1=(rng.normal(size=(12,11)),rng.normal(size=(11,12)));f2=analytic(b)[:2]
-        r1=self.solve(b,*f1);r2=self.solve(b,*f2);rs=self.solve(b,*(a+b for a,b in zip(f1,f2)))
+        r1=self.solve(b,*f1);r2=self.solve(b,*f2);rs=self.solve(b,*(a+b for a,b in zip(f1,f2, strict=True)))
         for key in ('u_m_s','w_m_s','pressure_pa'):
             assert_allclose(rs.array(key),r1.array(key)+r2.array(key),rtol=2e-11,atol=1e-13)
     def test_force_reversal(self):

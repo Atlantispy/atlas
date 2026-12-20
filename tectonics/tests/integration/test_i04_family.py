@@ -224,7 +224,7 @@ def _exact_plane_distance(point, a, b):
     """|p.(a x b)| / (|a x b| |p|) with the numerator and a x b exact (the slerp_offplane.py measure)."""
     A, B, X = ([Fraction(float(v)) for v in row] for row in (a, b, point))
     n = [A[1]*B[2]-A[2]*B[1], A[2]*B[0]-A[0]*B[2], A[0]*B[1]-A[1]*B[0]]
-    dot = abs(sum(x*m for x, m in zip(X, n)))
+    dot = abs(sum(x*m for x, m in zip(X, n, strict=True)))
     return float(dot)/math.sqrt(float(sum(m*m for m in n)))/math.sqrt(float(sum(x*x for x in X)))
 
 
@@ -403,7 +403,7 @@ def _development():
 def _faces_by_plate(network):
     shapes = T._Shapes(network)
     out = {plate: [] for plate in network.plate_ids}
-    for index, (face, area) in enumerate(zip(network.faces, network.face_area_m2)):
+    for index, (face, area) in enumerate(zip(network.faces, network.face_area_m2, strict=True)):
         out[face.plate_id].append((shapes.rings(index), float(area)))
     return out
 
@@ -425,7 +425,7 @@ def _c7_m2(rings, area, radius):
 
 
 def _rotation_degrees(geometry):
-    return [math.degrees(float(a)) for a, c in zip(geometry.edge_angles_rad, geometry.edge_constructions)
+    return [math.degrees(float(a)) for a, c in zip(geometry.edge_angles_rad, geometry.edge_constructions, strict=True)
             if c == 'rotation']
 
 
@@ -568,11 +568,11 @@ class PredeclaredControls(_FamilyChecks, unittest.TestCase):
         base = _family(1, 12, .35, 1)
         for other in (_family(1, 8, .35, 1), _family(1, 12, .35, 2), _family(1, 30, .35, 1)):
             self.assertEqual([p.record() for p in base.geometry.provinces], [p.record() for p in other.geometry.provinces])
-            for p, q in zip(base.geometry.provinces, other.geometry.provinces):
+            for p, q in zip(base.geometry.provinces, other.geometry.provinces, strict=True):
                 for key in ('centre', 'outline', 'moment_sr', 'centroid'):
                     self.assertEqual(getattr(p, key).tobytes(), getattr(q, key).tobytes())
             self.assertEqual([s.record() for s in base.geometry.sutures], [s.record() for s in other.geometry.sutures])
-            for s, t in zip(base.geometry.sutures, other.geometry.sutures):
+            for s, t in zip(base.geometry.sutures, other.geometry.sutures, strict=True):
                 self.assertEqual((s.start.tobytes(), s.end.tobytes(), s.sites.tobytes()),
                                  (t.start.tobytes(), t.end.tobytes(), t.sites.tobytes()))
             for column_id, column in base.columns.items():
@@ -641,7 +641,7 @@ class PredeclaredControls(_FamilyChecks, unittest.TestCase):
             self.assertEqual(kinds_of.count('free'), count-target)
             self.assertEqual(kinds_of[:target], sorted(kinds_of[:target]))      # anchors before minority-drawn
             self.assertEqual(g.counts['minority_sites'], target)
-            for kind, site, crust in zip(kinds_of, g.sites, g.site_types):
+            for kind, site, crust in zip(kinds_of, g.sites, g.site_types, strict=True):
                 self.assertEqual(crust, F.CONTINENTAL if kind != 'free' else F.OCEANIC)
                 if kind != 'anchor':
                     self.assertEqual(g.province_at(site) is not None, kind == 'minority-drawn')
@@ -654,7 +654,7 @@ class PredeclaredControls(_FamilyChecks, unittest.TestCase):
             report = family.report()
             self.assertEqual(report['site_counts']['anchored']+report['site_counts']['minority_drawn'], target)
             slabs = {slab.boundary_id: slab for slab in g.slabs}
-            for e, (kind, side) in enumerate(zip(g.edge_kinds, g.edge_subducting)):
+            for e, (kind, side) in enumerate(zip(g.edge_kinds, g.edge_subducting, strict=True)):
                 cells = tuple(int(c) for c in g.edge_cells[e])
                 left, right = (g.site_types[c] for c in cells)
                 expected = S.TRANSFORM if cells in pairs else S.RIDGE if left == right else S.TRENCH
@@ -687,7 +687,7 @@ class PredeclaredControls(_FamilyChecks, unittest.TestCase):
             g = family.geometry
             self.assertEqual(g.record()['suture_span_vertices'], [lo, hi])
             self.assertEqual(family.report()['declared']['suture_span_vertices'], [lo, hi])
-            provinces = {p.name: (p, outline) for p, outline in zip(g.provinces, g._outlines)}
+            provinces = {p.name: (p, outline) for p, outline in zip(g.provinces, g._outlines, strict=True)}
             for suture in g.sutures:
                 seen += 1
                 first, second = suture.vertices
@@ -783,7 +783,7 @@ class PredeclaredControls(_FamilyChecks, unittest.TestCase):
                 self.assertEqual(kinds_of.count('free'), count-target)
                 drawn = kinds_of.count('minority-drawn')
                 exercised += drawn > 0
-                for kind, site, crust in zip(kinds_of, g.sites, g.site_types):
+                for kind, site, crust in zip(kinds_of, g.sites, g.site_types, strict=True):
                     self.assertEqual(crust, background if kind == 'free' else minority)
                     if kind != 'anchor':
                         self.assertEqual(g.province_at(site) is not None, kind == 'minority-drawn')
@@ -809,7 +809,7 @@ class PredeclaredControls(_FamilyChecks, unittest.TestCase):
             if isinstance(family, F.FamilyRefused):
                 continue
             g = family.geometry
-            for origin, site, crust in zip(g.site_origins, g.sites, g.site_types):
+            for origin, site, crust in zip(g.site_origins, g.sites, g.site_types, strict=True):
                 if origin.startswith('anchor:') and origin.endswith(':mirror'):
                     self.assertEqual(crust, F.CONTINENTAL, origin)
                     if g.crust_at(site) != F.CONTINENTAL:
@@ -839,7 +839,7 @@ class PredeclaredControls(_FamilyChecks, unittest.TestCase):
             self.assertEqual(columns.sources[point], expected.column_id)
             layers = columns.layers(point)
             self.assertEqual(len(layers[0]), 3*F.SUBLAYERS)
-            for got, want in zip(layers, expected.bottom_to_top()):
+            for got, want in zip(layers, expected.bottom_to_top(), strict=True):
                 self.assertEqual(got.tobytes(), np.ascontiguousarray(want, dtype=np.float64).tobytes())
             self.assertEqual((float(layers[3][0]), float(layers[4][-1])), (F.BASE_K, F.SURFACE_K))
             # No density jump at the base of the lithosphere under this datum (ruling P6): the lid's reference
@@ -902,7 +902,7 @@ class FamilyBackground(unittest.TestCase):
 
     def check_same_region(self, built, calls):
         for cells, outline, reached, out in calls:
-            tris = tuple(tuple(t) for t, r in zip(outline.tris, reached) if r)
+            tris = tuple(tuple(t) for t, r in zip(outline.tris, reached, strict=True) if r)
             province = Q.intersection(cells, tris, canonical=True)
             self.assertFalse(Q._has_overlap(out, province))
         if not built:
@@ -950,7 +950,7 @@ class FamilyBackground(unittest.TestCase):
             by_face = {}
             for piece in pieces:
                 by_face.setdefault(piece.face_id, {})[piece.cohort_id] = piece.area_m2
-            for face_id, measured in zip(network.face_ids, network.face_area_m2):
+            for face_id, measured in zip(network.face_ids, network.face_area_m2, strict=True):
                 areas = by_face[face_id]
                 background = ('continental:background' if geometry.background_type == F.CONTINENTAL
                               else 'oceanic:'+plate[face_id])

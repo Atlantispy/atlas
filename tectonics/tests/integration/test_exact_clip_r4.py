@@ -133,7 +133,7 @@ def captured(folder):
     def rebuild(K, P):
         points = [tuple(K.mpq(c) for c in p) for p in P['points']]
         poly = K._Poly(tuple(tuple(points[i] for i in face) for face in P['faces']))
-        poly.points, poly.info = tuple(points), {p: tuple(r) for p, r in zip(points, P['info'])}
+        poly.points, poly.info = tuple(points), {p: tuple(r) for p, r in zip(points, P['info'], strict=True)}
         poly.bits, poly.quarters, poly.extra = (sum(r[k] for r in P['info']) for k in range(3))
         poly.unpaid = P['unpaid']
         return poly

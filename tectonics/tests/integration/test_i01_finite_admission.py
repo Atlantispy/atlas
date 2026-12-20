@@ -93,7 +93,7 @@ class EnvelopeTests(Limited):
         b = f.envelope_balance(base, LAW, DRIVE, 1.25, kappa)
         lam, g, factor = Fraction(5, 4), f.DERIVED_ROUNDING, Fraction(5, 8)          # 1 - 0.75 (2 - 1)/(3 - 1)
         phi = Fraction(h["layer"]["friction_rad"])*factor
-        loads = sum(Fraction(q)*Fraction(p) for q, p in zip(base.weight, base.reference_pa))
+        loads = sum(Fraction(q)*Fraction(p) for q, p in zip(base.weight, base.reference_pa, strict=True))
         self.assertEqual(b.yield_force, 2*g*(Fraction(10**4)*Fraction(2*10**7)*factor+loads*phi/lam)/lam)
         self.assertEqual(b.coefficient, 4*g*Fraction(10**4)*Fraction(10**21)/(Fraction(10**5)*lam*lam))
         weaker = f.envelope_balance(base, LAW, DRIVE, 1.25, np.full(base.size, 3.))

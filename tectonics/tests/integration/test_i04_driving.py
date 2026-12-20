@@ -44,7 +44,7 @@ def edge_bound(rings):
     total, lengths, count = 0., 0., 0
     for ring in rings:
         ring = np.asarray(ring, dtype=float)
-        for a, b in zip(ring, np.roll(ring, -1, axis=0)):
+        for a, b in zip(ring, np.roll(ring, -1, axis=0), strict=True):
             half = math.atan2(float(np.linalg.norm(np.cross(a, b))), float(a @ b))/2
             d = float(np.linalg.norm(b-a))
             total += (7/math.cos(half)+1.5/math.cos(half)**2+4)*d
@@ -59,7 +59,7 @@ def moment_bound(rings):
     if c7 is None:
         raise AssertionError('C7 undefined for this face: no per-face comparison is made')
     lengths = sum(float(np.linalg.norm(b-a)) for ring in rings
-                  for a, b in zip(np.asarray(ring, dtype=float), np.roll(np.asarray(ring, dtype=float), -1, axis=0)))
+                  for a, b in zip(np.asarray(ring, dtype=float), np.roll(np.asarray(ring, dtype=float), -1, axis=0), strict=True))
     return c7/3+(edge_bound(rings)+EPS*lengths)/6
 
 
@@ -68,7 +68,7 @@ def exact_edge_sum(rings):
     total = [[Fraction(0)]*3 for _ in range(3)]
     for ring in rings:
         ring = [[Fraction(float(x)) for x in v] for v in np.asarray(ring, dtype=float)]
-        for a, b in zip(ring, ring[1:]+ring[:1]):
+        for a, b in zip(ring, ring[1:]+ring[:1], strict=True):
             d = [b[i]-a[i] for i in range(3)]
             x = [d[1]*a[2]-d[2]*a[1], d[2]*a[0]-d[0]*a[2], d[0]*a[1]-d[1]*a[0]]
             q = 1+sum(a[i]*b[i] for i in range(3))
@@ -366,7 +366,7 @@ class GPEOnTheSphere(unittest.TestCase):
         rho, rm = gpe['crust_density_kg_m3'], datum.mantle_density_kg_m3
         b = .5*datum.gravity_m_s2*rho*(1-rho/rm)*gpe['thickness_squared_amplitude_m2']
         errors = []
-        for edges, receipt in zip(gpe['equator_edges'], gpe['receipt_errors']):
+        for edges, receipt in zip(gpe['equator_edges'], gpe['receipt_errors'], strict=True):
             network, result = self.control(edges)
             exact = {p: -gpe['reduction']*b*math.pi*R**2*np.array([0., s, 0.])/(4*math.pi/3*gpe['drag_pa_s_m']*R**4)
                      for p, s in (('north', 1.), ('south', -1.))}
@@ -381,7 +381,7 @@ class GPEOnTheSphere(unittest.TestCase):
             errors.append(error)
         self.assertLess(errors[-1], X.POLICY['finest_torque_relative'])
         low, high = X.POLICY['refinement_ratio_window']
-        for coarse, fine in zip(errors, errors[1:]):
+        for coarse, fine in zip(errors, errors[1:], strict=False):  # intentional adjacent pair
             self.assertTrue(low < coarse/fine < high, coarse/fine)
 
     def test_uniform_field_gives_no_torque(self):
@@ -523,7 +523,7 @@ class SlabPull(unittest.TestCase):
             index = {v: i for i, v in enumerate(network.vertex_ids)}
             chain = [np.asarray(network.vertex_direction[index[v]]) for v in boundary.vertex_ids]
             omega = result.omega(subducting)
-            for a, b in zip(chain, chain[1:]):
+            for a, b in zip(chain, chain[1:], strict=False):  # intentional adjacent pair
                 middle = unit(a+b)
                 into_left = unit(np.cross(a, b))
                 into_overriding = -into_left if side == 'left' else into_left

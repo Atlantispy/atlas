@@ -128,7 +128,7 @@ class StaircaseMaterial(unittest.TestCase):
             m = sphere.material
             c = next(i for i, row in enumerate(m.cohorts) if row.cohort_id == cohort_id)
             return m.cohorts[c], {sphere.network.face_ids[int(face)]: stock
-                                 for face, cohort, stock in zip(m.piece_face, m.piece_cohort, m.stock) if cohort == c}
+                                 for face, cohort, stock in zip(m.piece_face, m.piece_cohort, m.stock, strict=True) if cohort == c}
 
         before_record, old = selected(remeshed)
         after_record, new = selected(after)
@@ -151,7 +151,7 @@ class StaircaseMaterial(unittest.TestCase):
     def test_saved_mesh_rename_reopens_and_continues_actual_staircase_motion(self):
         network = Q.network()
         rebound = S.build_network(sphere=network.sphere,
-                                  vertices=dict(zip(network.vertex_ids, network.vertex_direction)),
+                                  vertices=dict(zip(network.vertex_ids, network.vertex_direction, strict=True)),
                                   faces=network.faces, plates=network.plates, boundaries=network.boundaries,
                                   epoch_id=F2.EPOCH, time_s=F2.START)
         state = F.crust(rebound)

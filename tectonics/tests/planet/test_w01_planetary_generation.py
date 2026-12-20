@@ -72,7 +72,7 @@ class MathematicalPartitions(unittest.TestCase):
         a=p.build()
         assert_allclose(list(a.areas().values()),[8*math.pi]*2,rtol=RTOL,atol=ATOL)
         assert_allclose(list(a.perimeters().values()),[4*math.pi]*2,rtol=RTOL,atol=ATOL)
-        for q,actual in zip(directions(),owners(a,directions())):
+        for q,actual in zip(directions(),owners(a,directions()), strict=True):
             self.assertEqual(actual,{'a' if q[0]>q[2] else 'b'})
 
     def test_two_antipodal_sites_supported(self):
@@ -138,7 +138,7 @@ class MathematicalPartitions(unittest.TestCase):
         self.assertEqual(owners(a,np.array(s['site_directions'])),[{name} for name in s['site_ids']])
 
     def test_shared_edge_midpoints_tie_the_two_owners(self):
-        a=build(16);source=binding(a);sites=dict(zip(source['site_ids'],np.array(source['site_directions'])))
+        a=build(16);source=binding(a);sites=dict(zip(source['site_ids'],np.array(source['site_directions']), strict=True))
         edgeids=a.interplate_edges
         f=a.frames(edgeids);q=f.position_m/SPHERE.radius_m
         for j,i in enumerate(edgeids):
@@ -164,7 +164,7 @@ class MathematicalPartitions(unittest.TestCase):
 
     def test_rotation_covariance(self):
         p=prepare(SPHERE,TETRA).build();r=Rotation.from_axis_angle([2,4,1],.7)
-        sites=dict(zip(sorted(TETRA),r.apply(np.array([TETRA[k] for k in sorted(TETRA)]))))
+        sites=dict(zip(sorted(TETRA),r.apply(np.array([TETRA[k] for k in sorted(TETRA)])), strict=True))
         q=prepare(SPHERE,sites).build()
         self.assertEqual(owners(p,directions()),owners(q,r.apply(directions())))
         assert_allclose(list(p.areas().values()),list(q.areas().values()),rtol=RTOL,atol=ATOL)

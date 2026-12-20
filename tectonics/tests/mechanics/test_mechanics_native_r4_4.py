@@ -68,7 +68,7 @@ class FusedOperator(unittest.TestCase):
     def test_inputs_and_viscosity_are_not_modified(self):
         ref,fast,x=self.pair();before=[a.copy() for a in (x,fast.eta_c,fast.eta_v)]
         fast.matvec(x)
-        for old,now in zip(before,(x,fast.eta_c,fast.eta_v)):assert_array_equal(old,now)
+        for old,now in zip(before,(x,fast.eta_c,fast.eta_v), strict=True):assert_array_equal(old,now)
 
     def test_read_only_and_strided_inputs(self):
         ref,fast,x=self.pair();back=np.zeros(2*x.size);back[::2]=x;x=back[::2];x.flags.writeable=False
@@ -92,7 +92,7 @@ class FusedOperator(unittest.TestCase):
     def test_no_shared_scratch_between_concurrent_native_calls(self):
         ref,fast,x=self.pair(17,23);inputs=[x*(i+1) for i in range(4)]
         with ThreadPoolExecutor(max_workers=2) as pool:out=list(pool.map(fast.matvec,inputs))
-        for y,inp in zip(out,inputs):assert_array_equal(y,ref.matvec(inp))
+        for y,inp in zip(out,inputs, strict=True):assert_array_equal(y,ref.matvec(inp))
 
     def test_numpy_residual_reference_is_not_routed_through_native(self):
         ref,_,x=self.pair()

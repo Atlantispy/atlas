@@ -64,7 +64,7 @@ class NonlinearCoupling(unittest.TestCase):
             value=np.r_[st.array('temperature_k').ravel(),st.array('composition').ravel()]
             error.append(float(np.max(abs(value-oracle.y[:,-1]))))
         self.assertLess(error[-1],1e-8)
-        for a,b in zip(error,error[1:]):self.assertGreater(a/b,3.5);self.assertLess(a/b,4.5)
+        for a,b in zip(error,error[1:], strict=False):self.assertGreater(a/b,3.5);self.assertLess(a/b,4.5)  # intentional adjacent pair
     def test_nonlinear_failure_never_publishes_an_endpoint(self):
         p=coupled_problem(6);s=initial(p);sid=s.state_id;b=WorkBudget(128<<20)
         with PreparedThermochemical2D(p,nonlinear_policy=NonlinearStokesPolicy(max_picard_iterations=1),budget=b) as q:

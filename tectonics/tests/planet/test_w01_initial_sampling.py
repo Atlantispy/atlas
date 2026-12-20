@@ -136,7 +136,7 @@ class RegionalInitialSampling(unittest.TestCase):
             for radius in (None,1000.):
                 cuts = (top,*(z for z in zs if top < z < bottom),bottom)
                 terms = []
-                for a,b in zip(cuts,cuts[1:]):
+                for a,b in zip(cuts,cuts[1:], strict=False):  # intentional adjacent pair
                     ta,tb = np.interp((a,b),zs,ts)
                     h = b-a
                     if radius is None: terms.append(h*(ta+tb)/2)
@@ -278,7 +278,7 @@ class PlanetaryInitialSampling(unittest.TestCase):
         s = self.make_state(); topology = self.topology
         cells = tuple(InitialSamplingCell(r.region_id,r.geometry,0.,30.) for r in topology.regions)
         # Use each patch's actual vertex centroid, not its chart centre.
-        lookup = dict(zip(topology.vertex_ids,topology.vertex_directions))
+        lookup = dict(zip(topology.vertex_ids,topology.vertex_directions, strict=True))
         points = [np.sum([lookup[k] for k in patch.vertex_ids],axis=0) for patch in topology.patches]
         with PreparedPrecursor(s) as p:
             r = p.sample_cells(cells,**request(s))
@@ -291,7 +291,7 @@ class PlanetaryInitialSampling(unittest.TestCase):
 
     def test_logical_region_selection_includes_every_patch(self):
         rid = self.topology.patches[0].region_id
-        selected = [r for patch,r in zip(self.topology.patches,self.topology.regions) if patch.region_id == rid]
+        selected = [r for patch,r in zip(self.topology.patches,self.topology.regions, strict=True) if patch.region_id == rid]
         self.assertGreater(len(selected),1)
         args = ingredients(self.topology)
         args.update(columns=(column(),column('other',profile='hot')),

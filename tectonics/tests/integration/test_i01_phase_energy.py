@@ -96,7 +96,7 @@ class PhaseEnergyTests(unittest.TestCase):
         a = m.equilibrate(self.law, self.mass, 1500.)
         _, dh, ds, _, _ = self.law.terms(1500.)
         sm, lm = sum(a.solid_mass_kg), sum(a.liquid_mass_kg)
-        for h, s, ms, ml in zip(dh, ds, a.solid_mass_kg, a.liquid_mass_kg):
+        for h, s, ms, ml in zip(dh, ds, a.solid_mass_kg, a.liquid_mass_kg, strict=True):
             difference = h-1500*s+100*1500*math.log((ml/lm)/(ms/sm))
             self.assertAlmostEqual(difference, 0., delta=1e-6)
         dt = .01
@@ -142,7 +142,7 @@ class PhaseEnergyTests(unittest.TestCase):
         direct, taken = m.extract(a, .75)
         self.assertAlmostEqual(quarter.enthalpy_j, direct.enthalpy_j, delta=.01)
         self.assertAlmostEqual(first.enthalpy_j+second.enthalpy_j, taken.enthalpy_j, delta=.01)
-        for actual, expected in zip(quarter.component_mass_kg, direct.component_mass_kg):
+        for actual, expected in zip(quarter.component_mass_kg, direct.component_mass_kg, strict=True):
             self.assertAlmostEqual(actual, expected, places=9)
         self.assertEqual(m.extract(a, 0.)[0], a)
         hot = m.equilibrate(self.law, self.mass, 2500.)

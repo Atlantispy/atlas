@@ -125,8 +125,8 @@ class QuadratureTests(unittest.TestCase):
                            float(np.sqrt(np.mean((result.array('pressure_pa')-expected_p)**2))),
                            abs(d['work']-.01*C/4),abs(d['dissipation']-C*C*math.pi**2)])
         # Same existing second-order refinement criterion, no fitted tolerance.
-        for coarse,fine in zip(errors,errors[1:]):
-            self.assertTrue(all(3.7<c/f<4.6 for c,f in zip(coarse,fine)),errors)
+        for coarse,fine in zip(errors,errors[1:], strict=False):  # intentional adjacent pair
+            self.assertTrue(all(3.7<c/f<4.6 for c,f in zip(coarse,fine, strict=True)),errors)
     def test_conductive_flux_mean_and_zero_work(self):
         n=12;T=np.broadcast_to(1-(np.arange(n)+.5)[:,None]/n,(n,n)).copy()
         u=np.zeros((n,n+1));w=np.zeros((n+1,n))
@@ -188,7 +188,7 @@ class QuadratureTests(unittest.TestCase):
         for x in vals:x.flags.writeable=False
         self.assertTrue(all(not x.flags.c_contiguous for x in vals))
         a.convection_diagnostics(*vals,a.reference_rheology('tosi-1'))
-        for x,y in zip(vals,orig):np.testing.assert_array_equal(x,y)
+        for x,y in zip(vals,orig, strict=True):np.testing.assert_array_equal(x,y)
     def test_invalid_shapes_nonfinite_and_wall_flux_refused(self):
         for index,change in [(0,'shape'),(1,'nan'),(4,'shape')]:
             vals=list(fields(8))

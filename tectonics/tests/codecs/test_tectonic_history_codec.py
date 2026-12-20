@@ -69,7 +69,7 @@ class TectonicHistoryCodecTests(unittest.TestCase):
                       'gravitational_change_j','displacement_m'):
             np.testing.assert_array_equal(getattr(restored,field),getattr(self.under,field))
             with self.assertRaises(ValueError): getattr(restored,field).setflags(write=True)
-        for actual,expected in zip(restored.polygons,self.under.polygons):
+        for actual,expected in zip(restored.polygons,self.under.polygons, strict=True):
             self.assertEqual(actual.geometry_id,expected.geometry_id)
             self.assertEqual(actual.wkb,expected.wkb)
 

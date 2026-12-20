@@ -98,7 +98,7 @@ class InitiationInputTests(unittest.TestCase):
         spec = target.read_json(target.DEFAULT)
         published = spec["published_comparisons"]
         case = published["case23_table3"]
-        self.assertEqual(dict(zip(case["age_order"], case["ages_Myr"])),
+        self.assertEqual(dict(zip(case["age_order"], case["ages_Myr"], strict=True)),
                          {"left_overriding": 10, "right_subducting": 40})
         parameters = published["source_parameters"]
         g, k = parameters["shear_modulus_Pa"], parameters["bulk_modulus_Pa"]
@@ -134,7 +134,7 @@ class InitiationInputTests(unittest.TestCase):
         for panel_name in ("figure8b_p17", "figure13a_p22"):
             panel = readings[panel_name]
             xs = panel["convergence_km"]
-            self.assertTrue(all(a < b for a, b in zip(xs, xs[1:])))
+            self.assertTrue(all(a < b for a, b in zip(xs, xs[1:], strict=False)))  # intentional adjacent pair
             self.assertGreater(panel["reported_horizontal_halfwidth_km"], 0)
             for name, bands in panel.items():
                 if name.endswith("_force_intervals"):

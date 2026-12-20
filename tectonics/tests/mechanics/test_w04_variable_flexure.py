@@ -101,7 +101,7 @@ def ceiling_outcome(p, parameters, load, tolerances, refinements, **policy):
         responses = [plan._response(plan._factor(s), load) for s in levels]
     changes = np.array([np.max(np.maximum(np.max(np.abs(new[:, :3, :3]-old[:, :3, :3]), axis=1),
                                           np.abs(new[:, 3, :3]-old[:, 3, :3])), axis=0)
-                        for old, new in zip(responses, responses[1:])])
+                        for old, new in zip(responses, responses[1:], strict=False)])  # intentional adjacent pair
     return outcome, levels, changes
 
 

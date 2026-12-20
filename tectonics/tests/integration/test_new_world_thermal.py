@@ -50,16 +50,16 @@ class NewWorldThermalTests(unittest.TestCase):
         z = np.asarray(result.depths_m)
         temperature = np.asarray(result.temperatures_k)
         recovered_fluxes = []
-        for index, (k, heat) in enumerate(zip(conductivity, heating)):
+        for index, (k, heat) in enumerate(zip(conductivity, heating, strict=True)):
             first = result.depths_m.index(boundaries[index])
             last = result.depths_m.index(boundaries[index + 1])
             # On a quadratic, secant gradient is the exact midpoint derivative.
             top_flux = k * (temperature[first + 1] - temperature[first]) / (z[first + 1] - z[first]) + heat * (z[first + 1] - z[first]) / 2.0
             base_flux = k * (temperature[last] - temperature[last - 1]) / (z[last] - z[last - 1]) - heat * (z[last] - z[last - 1]) / 2.0
             recovered_fluxes.append((top_flux, base_flux))
-        for left, right in zip(recovered_fluxes, recovered_fluxes[1:]):
+        for left, right in zip(recovered_fluxes, recovered_fluxes[1:], strict=False):  # intentional adjacent pair
             self.assertAlmostEqual(left[1], right[0], places=12)
-        total_heat = sum(heat * (b - a) for heat, a, b in zip(heating, boundaries, boundaries[1:]))
+        total_heat = sum(heat * (b - a) for heat, a, b in zip(heating, boundaries[:-1], boundaries[1:], strict=True))
         self.assertAlmostEqual(recovered_fluxes[0][0] - recovered_fluxes[-1][1], total_heat, places=12)
         descriptor = result.descriptor()
         self.assertAlmostEqual(descriptor['upward_interface_heat_flux_w_m2'][0], recovered_fluxes[0][0], places=12)

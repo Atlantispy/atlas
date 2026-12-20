@@ -35,10 +35,10 @@ class PartitionTests(unittest.TestCase):
         residue, taken = m.extract(before, .5)
         self.assertAlmostEqual(math.fsum(taken), 1000., places=7)
         self.assertAlmostEqual(math.fsum(residue.liquid_mass_kg), 1000., places=7)
-        bulk = tuple(s+l for s, l in zip(residue.solid_mass_kg, residue.liquid_mass_kg))
+        bulk = tuple(s+l for s, l in zip(residue.solid_mass_kg, residue.liquid_mass_kg, strict=True))
         after = m.equilibrate(self.p, bulk)
         self.assertAlmostEqual(after.liquid_fraction, 1/9, places=11)
-        for actual, expected in zip(after.liquid_mass_kg, residue.liquid_mass_kg):
+        for actual, expected in zip(after.liquid_mass_kg, residue.liquid_mass_kg, strict=True):
             self.assertAlmostEqual(actual, expected, places=7)
         self.assertAlmostEqual(9000*.2-math.fsum(after.liquid_mass_kg), 800., places=7)
 
@@ -66,9 +66,9 @@ class PartitionTests(unittest.TestCase):
         half, a = m.extract(state, .5)
         quarter, b = m.extract(half, .5)
         once, c = m.extract(state, .75)
-        for actual, expected in zip(quarter.liquid_mass_kg, once.liquid_mass_kg):
+        for actual, expected in zip(quarter.liquid_mass_kg, once.liquid_mass_kg, strict=True):
             self.assertLessEqual(abs(actual-expected), m.POLICY["fraction_tolerance"]*max(actual, expected))
-        for x, y, z in zip(a, b, c):
+        for x, y, z in zip(a, b, c, strict=True):
             self.assertAlmostEqual(x+y, z, places=10)
         full, taken = m.extract(state, 1.)
         self.assertEqual(full.liquid_mass_kg, (0., 0.))
@@ -83,7 +83,7 @@ class PartitionTests(unittest.TestCase):
         state = m.equilibrate(p, bulk)
         self.assertTrue(0 < state.liquid_fraction < 1)
         sm, lm = math.fsum(state.solid_mass_kg), math.fsum(state.liquid_mass_kg)
-        for total, s, l, k in zip(bulk, state.solid_mass_kg, state.liquid_mass_kg, p.coefficients):
+        for total, s, l, k in zip(bulk, state.solid_mass_kg, state.liquid_mass_kg, p.coefficients, strict=True):
             self.assertAlmostEqual(s+l, total, places=11)
             self.assertAlmostEqual((s/sm)/(l/lm), k, places=10)
 
@@ -115,7 +115,7 @@ class PartitionTests(unittest.TestCase):
                     self.assertGreater(lm, 0.)
                     self.assertAlmostEqual(state.liquid_fraction, f, delta=2e-12)
                     for mass, s, l, k in zip(bulk, state.solid_mass_kg,
-                                            state.liquid_mass_kg, self.p.coefficients):
+                                            state.liquid_mass_kg, self.p.coefficients, strict=True):
                         self.assertLessEqual(abs((s+l)-mass), math.ulp(mass))
                         self.assertLessEqual(abs(s/sm-k*l/lm), 2e-11)
 
@@ -123,10 +123,10 @@ class PartitionTests(unittest.TestCase):
         for f, k in ((.75, (.5, 1e12)), (.25, (1e-12, 2.))):
             with self.subTest(f=f):
                 cl = ((k[1]-1)/(k[1]-k[0]), (1-k[0])/(k[1]-k[0]))
-                bulk = tuple(c*(f+(1-f)*ki) for c, ki in zip(cl, k))
+                bulk = tuple(c*(f+(1-f)*ki) for c, ki in zip(cl, k, strict=True))
                 state = m.equilibrate(replace(self.p, coefficients=k), bulk)
                 for c, ki, mass, s, l in zip(cl, k, bulk,
-                        state.solid_mass_kg, state.liquid_mass_kg):
+                        state.solid_mass_kg, state.liquid_mass_kg, strict=True):
                     self.assertAlmostEqual(l/(f*c), 1., delta=2e-10)
                     self.assertAlmostEqual(s/((1-f)*ki*c), 1., delta=2e-10)
                     self.assertLessEqual(abs(s+l-mass), math.ulp(mass))

@@ -341,7 +341,7 @@ class ShapeTests(unittest.TestCase):
         for name in extract.footprint.face_ids:
             k = state.network.face_ids.index(name)
             self.assertEqual(extract.ring_vertex_ids[name][0], state.network.faces[k].vertex_ids)
-            for vertex, (x, y, z) in zip(extract.ring_vertex_ids[name][0], extract.rings_local_m[name][0]):
+            for vertex, (x, y, z) in zip(extract.ring_vertex_ids[name][0], extract.rings_local_m[name][0], strict=True):
                 direction = state.network.vertex_direction[state.network.vertex_ids.index(vertex)]
                 self.assertLessEqual(float(np.linalg.norm(basis @ np.array((x, y, z+radius))-direction*radius)),
                                      ANGULAR*radius)

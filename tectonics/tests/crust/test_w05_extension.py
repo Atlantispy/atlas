@@ -71,8 +71,8 @@ class W05ExtensionTests(unittest.TestCase):
             assert_array_equal(current.exchange_m2[:, 0], 0.)
             self.assertTrue(np.all(current.exchange_m2[:, 1] < 0.))
             for old, new, account in zip(initial.material.thickness_m,
-                                         current.material.thickness_m, current.exchange_m2):
-                difference = math.fsum(float((b-a)*dx) for a, b, dx in zip(old, new, np.diff(EDGES)))
+                                         current.material.thickness_m, current.exchange_m2, strict=True):
+                difference = math.fsum(float((b-a)*dx) for a, b, dx in zip(old, new, np.diff(EDGES), strict=True))
                 self.assertAlmostEqual(difference, math.fsum(account), delta=3e-14)
             self.assertEqual(current.material.time_s, 3.5)
             self.assertEqual(current.material.cohorts, COHORTS)

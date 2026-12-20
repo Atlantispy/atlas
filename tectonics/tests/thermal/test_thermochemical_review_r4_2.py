@@ -95,7 +95,7 @@ class ExtremeThermalRange(unittest.TestCase):
         with localcontext() as context:
             context.prec=100
             expected=np.array([[float(Decimal.from_float(float(m))*Decimal.from_float(float(w))*
-                Decimal.from_float(dt)*(Decimal(2)**exponent)) for m,w in zip(modes[0],weight[0])]])
+                Decimal.from_float(dt)*(Decimal(2)**exponent)) for m,w in zip(modes[0],weight[0], strict=True)]])
         assert_allclose(_weighted_source(modes,weight,dt,source_exponent=exponent),expected,rtol=5e-16,atol=0)
 
 
@@ -210,7 +210,7 @@ class WeightedSourceProducts(unittest.TestCase):
 
     def test_mixed_normal_subnormal_source_factors(self):
         a=np.array([[1e200,1e100,0.,-1e200]]);w=np.array([[1e-200,1.,0.,1e-200]]);dt=1e-120
-        expected=np.array([[self.reference(float(v),float(f),dt) for v,f in zip(a[0],w[0])]])
+        expected=np.array([[self.reference(float(v),float(f),dt) for v,f in zip(a[0],w[0], strict=True)]])
         assert_allclose(_weighted_source(a,w,dt),expected,rtol=4e-16,atol=0)
 
     def test_prepared_weight_matches_uncached_for_both_ranges(self):
@@ -298,7 +298,7 @@ class IndependentPhysicalControls(unittest.TestCase):
             initial_T=np.broadcast_to((310.-10*z)[:,None],(n,3)).copy()
             out,flux=d.advance(initial_T,d.transform(np.full((n,3),.3)),100.,None)
             errors.append(float(np.max(np.abs(out-exact[:,None]))))
-        for a,b in zip(errors,errors[1:]):self.assertGreater(a/b,3.98);self.assertLess(a/b,4.02)
+        for a,b in zip(errors,errors[1:], strict=False):self.assertGreater(a/b,3.98);self.assertLess(a/b,4.02)  # intentional adjacent pair
 
     def test_source_free_insulated_diffusion_reduces_variance(self):
         p=problem(11,7,fixed=False);T=300+np.random.default_rng(71).uniform(-10,10,(7,11));d=_Diffusion2D(p)

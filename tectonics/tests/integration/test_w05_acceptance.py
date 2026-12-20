@@ -64,7 +64,7 @@ class W05AcceptanceTests(unittest.TestCase):
                 self.assertLessEqual(row['h_relative_l1'], limits['h_relative_l1'])
         for displacement in (250., 500., 1000.):
             rows = [row for row in self.metrics['grids'] if row['displacement_m'] == displacement]
-            for coarse, fine in zip(rows[:-1], rows[1:]):
+            for coarse, fine in zip(rows[:-1], rows[1:], strict=True):
                 self.assertLess(fine['max_w_error_m'], coarse['max_w_error_m'])
             # Exact characteristic cell means are already at arithmetic precision;
             # no formal order is meaningful for their roundoff-sized differences.

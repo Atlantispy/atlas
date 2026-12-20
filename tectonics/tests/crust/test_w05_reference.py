@@ -32,7 +32,7 @@ class W05ReferenceTests(unittest.TestCase):
         assert_allclose((left, right),
             (primitive(edges[0])-primitive(edges[0]-a),
              primitive(edges[-1]-a)-primitive(edges[-1])), rtol=2e-13, atol=2e-15)
-        difference = math.fsum(float(h*dx) for h, dx in zip(after-before, np.diff(edges)))
+        difference = math.fsum(float(h*dx) for h, dx in zip(after-before, np.diff(edges), strict=True))
         self.assertAlmostEqual(difference, left+right, delta=2e-14)
 
         # At 80 decay lengths the known omitted full-line deficit is <1e-33.

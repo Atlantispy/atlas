@@ -54,7 +54,7 @@ class SweepRepairTests(unittest.TestCase):
             for boundary, _, points in captured:
                 area = T._exact_ring_sr(points)
                 perimeter = math.fsum(float(T._angle(a, b))
-                                      for a, b in zip(points, np.roll(points, -1, axis=0)))
+                                      for a, b in zip(points, np.roll(points, -1, axis=0), strict=True))
                 ratio = area/perimeter
                 raw = S._measure_bound([points])
                 self.assertIsNotNone(raw)

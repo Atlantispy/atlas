@@ -205,7 +205,7 @@ def declared_root(reference, settings, theta0, kappa0, layers, *, reservoirs=Non
     """A declared initial common state with native W02 cohorts (unknown formation times) in one strip cell."""
     ids = tuple("layer-%d-%s" % (k, layer["name"]) for k, layer in enumerate(layers))
     cohorts = {cohort: (MaterialCohort(cohort, layer["name"], "declared-layer-%d" % k, None),
-                        float(layer["thickness_m"])) for k, (cohort, layer) in enumerate(zip(ids, layers))}
+                        float(layer["thickness_m"])) for k, (cohort, layer) in enumerate(zip(ids, layers, strict=True))}
     ordered = sorted(cohorts)
     materials = MaterialState(ColumnGrid1D([0., settings.drive_parameters[2]], frame_id=FRAME),
                               tuple(cohorts[c][0] for c in ordered), [[cohorts[c][1]] for c in ordered],
@@ -596,7 +596,7 @@ class OracleTests(Limited):
             self.assertTrue(tfs.closed(out, POLICY))
             errors.append((tw.relative_change(float(out["theta"][0]), oracle["temperature_rise"]),
                            tw.relative_change(float(out["kappa"][0])-k0, oracle["history_gain"])))
-        for series in zip(*errors):
+        for series in zip(*errors, strict=True):
             for order in tw.order(list(series)):
                 self.assertTrue(1.8 <= order <= 2.2, order)
         # The same 64 steps continued from a common state in two uneven pieces, judged by the same oracle.
@@ -614,7 +614,7 @@ class OracleTests(Limited):
         chunked = run.report(run.advance(piece.state, 41).state)
         chunk_errors = (tw.relative_change(float(chunked["theta"][0]), oracle["temperature_rise"]),
                         tw.relative_change(float(chunked["kappa"][0])-k0, oracle["history_gain"]))
-        for mine, coarser in zip(chunk_errors, errors[-2]):
+        for mine, coarser in zip(chunk_errors, errors[-2], strict=True):
             self.assertLess(mine, coarser/3.)              # continues the verified second-order convergence
         self.assertTrue(near(chunked["theta"], out["theta"]) and near(chunked["kappa"], out["kappa"]))
         self.assertGreater(chunked["stretch"], 1.)

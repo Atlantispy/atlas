@@ -18,7 +18,6 @@ booked while the two small binding identities are hashed.
 """
 from dataclasses import dataclass
 from hashlib import sha256
-from pathlib import Path
 import sys
 
 from atlas_tectonics._private.integration.heat import native_issuer as I

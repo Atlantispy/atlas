@@ -163,7 +163,7 @@ class UnderthrustTests(unittest.TestCase):
                 self.assertEqual(after['latest_hits'], counts['latest_hits'] + 1)
                 results.append(result)
         for result in results[1:]:
-            for actual, expected in zip(result.polygons, results[0].polygons):
+            for actual, expected in zip(result.polygons, results[0].polygons, strict=True):
                 self.assertSameAreaGeometry(actual, expected)
             for field in ('volume_m3', 'mass_kg', 'enthalpy_j', 'boundary_work_j',
                           'gravitational_change_j', 'displacement_m'):

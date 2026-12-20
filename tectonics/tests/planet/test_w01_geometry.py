@@ -60,7 +60,7 @@ def sphere_box(a=.5,b=.5,chart=NORTH):
 def independent_ray_inside(vertices,p):
     # Scalar ray crossing, used away from boundaries so no ambiguous side choice.
     inside=False;x,y=p
-    for a,b in zip(vertices,np.roll(vertices,-1,axis=0)):
+    for a,b in zip(vertices,np.roll(vertices,-1,axis=0), strict=True):
         if (a[1]>y)!=(b[1]>y):
             cross=a[0]+(y-a[1])*(b[0]-a[0])/(b[1]-a[1])
             if x<cross:inside=not inside

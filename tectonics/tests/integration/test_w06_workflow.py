@@ -34,7 +34,7 @@ class W06WorkflowTests(unittest.TestCase):
     def equal(self, actual, expected):
         self.assertEqual(checkpoint_signature(actual), checkpoint_signature(expected))
         self.assertIs(type(actual.state), type(expected.state))
-        for first, second in zip(scientific_arrays(actual.state), scientific_arrays(expected.state)):
+        for first, second in zip(scientific_arrays(actual.state), scientific_arrays(expected.state), strict=True):
             np.testing.assert_array_equal(first, second)
 
     def test_three_routes_exact_restart_and_verified_warm_reuse(self):

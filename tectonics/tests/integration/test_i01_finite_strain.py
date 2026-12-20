@@ -230,9 +230,9 @@ class OracleTests(Base):
         em = CTX["heat"]["campaign"]["eigenmode"]
         h1, h2 = em["thickness_m"]
         mu, mode = heat.two_layer_mode(h1, h2, *em["conductivity_w_m_k"],
-                                       *(d*c for d, c in zip(em["density_kg_m3"], em["heat_capacity_j_kg_k"])))
+                                       *(d*c for d, c in zip(em["density_kg_m3"], em["heat_capacity_j_kg_k"], strict=True)))
         props = [dict(name=n, conductivity_w_m_k=k, heat_capacity_j_kg_k=c, radiogenic_w_m3=0.)
-                 for n, k, c in zip(("a", "b"), em["conductivity_w_m_k"], em["heat_capacity_j_kg_k"])]
+                 for n, k, c in zip(("a", "b"), em["conductivity_w_m_k"], em["heat_capacity_j_kg_k"], strict=True)]
         ends = dict(top=dict(type="temperature", value_k=em["boundary_k"]),
                     bottom=dict(type="temperature", value_k=em["boundary_k"]))
         lay, dep, wt = heat.geometry([h1, h2], 16)
@@ -267,7 +267,7 @@ class OracleTests(Base):
             errors.append((w.relative_change(float(out["theta"][0]), oracle["temperature_rise"]),
                            w.relative_change(float(out["kappa"][0])-h["initial_history"], oracle["history_gain"]),
                            w.relative_change(out["log_strain"], oracle["log_stretch"])))
-        for series in list(zip(*errors))[:2]:
+        for series in list(zip(*errors, strict=True))[:2]:
             for order in w.order(list(series)):
                 self.assertTrue(1.8 <= order <= 2.2, order)
         start = f.stretch_balance(h["layer"], LAW, DRIVE, h["layer"]["temperature_k"][0], h["initial_history"], 1.)

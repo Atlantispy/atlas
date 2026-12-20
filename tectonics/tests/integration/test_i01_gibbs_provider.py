@@ -63,7 +63,7 @@ class BinaryIdeal:
         hs, ss, _ = self.endmember_hsv('solid', p, t)
         hl, sl, _ = self.endmember_hsv('liq', p, t)
         k = tuple(math.exp(-((b-t*d)-(a-t*c))/(self.R*t))
-                  for a, b, c, d in zip(hs, hl, ss, sl))
+                  for a, b, c, d in zip(hs, hl, ss, sl, strict=True))
         xs = (1.-k[1])/(k[0]-k[1])
         xl = k[0]*xs
         if 0 < xs < bulk[0] < xl < 1:
@@ -75,20 +75,20 @@ class BinaryIdeal:
     def molar_g(self, key, p, t, composition):
         h, s, _ = self.endmember_hsv(key, p, t)
         return sum(x*(hi-t*si+self.R*t*math.log(x))
-                   for x, hi, si in zip(composition, h, s) if x)
+                   for x, hi, si in zip(composition, h, s, strict=True) if x)
 
     def expected_hsv(self, key, p, t, moles):
         # Expected properties use explicit thermodynamic primitives, never Gamma
         # differences, production dot(), or the adapter's returned H/S/V.
         h, s, v = self.endmember_hsv(key, p, t)
         amount = sum(moles)
-        return (sum(n*hi for n, hi in zip(moles, h)),
-                sum(n*si for n, si in zip(moles, s))
+        return (sum(n*hi for n, hi in zip(moles, h, strict=True)),
+                sum(n*si for n, si in zip(moles, s, strict=True))
                 -self.R*sum(n*math.log(n/amount) for n in moles if n),
-                sum(n*vi for n, vi in zip(moles, v)))
+                sum(n*vi for n, vi in zip(moles, v, strict=True)))
 
     def expected_total_h(self, mass, p, t):
-        n = tuple(a/w for a, w in zip(mass, self.molar_mass_kg))
+        n = tuple(a/w for a, w in zip(mass, self.molar_mass_kg, strict=True))
         total = sum(n)
         bulk = tuple(a/total for a in n)
         return sum(self.expected_hsv(key, p, t, tuple(total*f*x for x in comp))[0]
@@ -100,9 +100,9 @@ class BinaryIdeal:
         key, comp, _ = phases[0]
         h, s, _ = self.endmember_hsv(key, p, t)
         mu = tuple(hi-t*si+self.R*t*math.log(x) if x else float('nan')
-                   for x, hi, si in zip(comp, h, s))
+                   for x, hi, si in zip(comp, h, s, strict=True))
         point = m.Point(self.identity, p, t, bulk, mu,
-                        sum(x*u for x, u in zip(bulk, mu) if x),
+                        sum(x*u for x, u in zip(bulk, mu, strict=True) if x),
                         tuple(m.PhasePoint(key, tuple(f*x for x in comp), (comp[0],))
                               for key, comp, f in phases))
         if self.cancel_on_solve is not None:
@@ -156,16 +156,16 @@ class GibbsProviderTests(unittest.TestCase):
         for phase in state.phases:
             n = expected[phase.key]
             for actual, ni, molar_mass in zip(phase.component_mass_kg, n,
-                                             self.backend.molar_mass_kg):
+                                             self.backend.molar_mass_kg, strict=True):
                 self.assertAlmostEqual(actual, ni*molar_mass, delta=1e-12)
             h, s, v = self.backend.expected_hsv(phase.key, self.p, self.t, n)
             self.assertAlmostEqual(phase.enthalpy_j, h, delta=.25)
             self.assertAlmostEqual(phase.entropy_j_k, s, delta=2e-4)
             self.assertAlmostEqual(phase.volume_m3, v, delta=1e-10)
-            totals = [a+b for a, b in zip(totals, (h, s, v))]
+            totals = [a+b for a, b in zip(totals, (h, s, v), strict=True)]
         for actual, expected, tolerance in zip(
                 (state.enthalpy_j, state.entropy_j_k, state.volume_m3),
-                totals, (.5, 4e-4, 2e-10)):
+                totals, (.5, 4e-4, 2e-10), strict=True):
             self.assertAlmostEqual(actual, expected, delta=tolerance)
         self.assertLess(max(map(abs, state.component_residual_kg)), 1e-12)
 
@@ -259,7 +259,7 @@ class GibbsProviderTests(unittest.TestCase):
         expected_h = self.backend.expected_hsv('liq', self.p, self.t, n)[0]
         self.assertAlmostEqual(parcel.enthalpy_j, expected_h, delta=.1)
         for initial, residue, taken, ni, mm in zip(self.mass, left.component_mass_kg,
-                parcel.component_mass_kg, n, self.backend.molar_mass_kg):
+                parcel.component_mass_kg, n, self.backend.molar_mass_kg, strict=True):
             self.assertAlmostEqual(taken, ni*mm, delta=1e-12)
             self.assertAlmostEqual(residue+taken, initial, delta=1e-12)
         self.assertAlmostEqual(left.enthalpy_j+parcel.enthalpy_j, state.enthalpy_j,
@@ -270,7 +270,7 @@ class GibbsProviderTests(unittest.TestCase):
         self.assertAlmostEqual(recovered.temperature_k, self.t, delta=.001)
         remaining_liquid = next(s for s in recovered.phases if s.key == 'liq')
         original_liquid = next(s for s in state.phases if s.key == 'liq')
-        for a, b in zip(remaining_liquid.component_mass_kg, original_liquid.component_mass_kg):
+        for a, b in zip(remaining_liquid.component_mass_kg, original_liquid.component_mass_kg, strict=True):
             self.assertAlmostEqual(a, .6*b, delta=1e-7)
         self.assertEqual(state.component_mass_kg, self.mass)
         with self.assertRaises(FrozenInstanceError):
@@ -285,7 +285,7 @@ class GibbsProviderTests(unittest.TestCase):
         receiver_mass = (4., 10.)
         receiver = self.provider.equilibrate(receiver_mass, self.p, 1480.)
         target_h = receiver.enthalpy_j+parcel.enthalpy_j
-        mixed_mass = tuple(a+b for a, b in zip(receiver_mass, parcel.component_mass_kg))
+        mixed_mass = tuple(a+b for a, b in zip(receiver_mass, parcel.component_mass_kg, strict=True))
         mixed = self.provider.receive(receiver, parcel, (1450., 1550.),
             branch=self.branch(mixed_mass, (1450., 1550.)), tolerance_j=5.)
         self.assertGreater(mixed.temperature_k, receiver.temperature_k)
@@ -294,7 +294,7 @@ class GibbsProviderTests(unittest.TestCase):
         independent_h = self.backend.expected_total_h(mixed.component_mass_kg,
                                                        self.p, mixed.temperature_k)
         self.assertAlmostEqual(independent_h, target_h, delta=5.)
-        for a, b, c in zip(mixed.component_mass_kg, receiver_mass, parcel.component_mass_kg):
+        for a, b, c in zip(mixed.component_mass_kg, receiver_mass, parcel.component_mass_kg, strict=True):
             self.assertAlmostEqual(a, b+c, delta=1e-12)
         recovered = self.provider.flash(self.mass, self.p, donor.entropy_j_k,
             (1490., 1510.), branch=self.branch(), constraint='entropy_j_k', tolerance=.002)

@@ -43,7 +43,7 @@ def fixture(intervals=((0., math.pi/2),), delta=(0., 1., 0.), cuts=None, common=
         breaks = [0.] + motion._opening_breaks(A, B, angle) + [angle]
         if cuts is not None:
             breaks = sorted(set(breaks+[fraction*angle for fraction in cuts]))
-        for lo, hi in zip(breaks, breaks[1:]):
+        for lo, hi in zip(breaks, breaks[1:], strict=False):  # intentional adjacent pair
             opening = A*math.cos(.5*(lo+hi))+B*math.sin(.5*(lo+hi))
             regime = ('stationary' if not np.any(delta) else 'normal-motion-unresolved') if A == B == 0. else (
                 'incipient-extension' if opening > 0 else 'incipient-shortening')

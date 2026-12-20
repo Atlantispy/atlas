@@ -89,7 +89,7 @@ class SubductionMeshTests(unittest.TestCase):
             for offset, (a, b) in enumerate(((0, 1), (1, 2), (2, 0)), 3):
                 np.testing.assert_array_equal(p[c[:, offset]], .5*(p[c[:, a]]+p[c[:, b]]))
             usage = {}
-            for cell, region in zip(c, mesh.regions):
+            for cell, region in zip(c, mesh.regions, strict=True):
                 for a, b, m in ((0, 1, 3), (1, 2, 4), (2, 0, 5)):
                     key = tuple(sorted((cell[a], cell[b])))
                     usage.setdefault(key, []).append((int(region), int(cell[m])))
@@ -155,7 +155,7 @@ class SubductionMeshTests(unittest.TestCase):
     def test_remote_regions_also_refine(self):
         for point in ((660.,0.),(500.,300.),(325.,325.),(100.,10.)):
             sizes=[_target(*point,h) for h in (6.,3.,1.5,.05)]
-            self.assertTrue(all(a>b for a,b in zip(sizes,sizes[1:])))
+            self.assertTrue(all(a>b for a,b in zip(sizes,sizes[1:], strict=False)))  # intentional adjacent pair
             self.assertLess(sizes[-1],sizes[0]/5.)
 
     def test_immutable_byte_arrays_close_thread_cancellation_and_budget_admission(self):

@@ -210,11 +210,11 @@ class MigrationTests(unittest.TestCase):
     def test_incompatible_junction_cannot_pass_by_changing_frame(self):
         normals = [np.array([1., 0.]), np.array([0., 1.]), np.array([1., 1.])/math.sqrt(2)]
         points = [np.array([0., 0.]), np.array([0., 0.]), np.array([1., 1.])]
-        residuals = [c.junction([(n, p+shift) for n, p in zip(normals, points)])[1]
+        residuals = [c.junction([(n, p+shift) for n, p in zip(normals, points, strict=True)])[1]
                      for shift in (0., 1e14)]
         self.assertGreater(residuals[0], .1)
         self.assertAlmostEqual(residuals[0], residuals[1], places=14)
-        for order in itertools.permutations(zip(normals, points)):
+        for order in itertools.permutations(zip(normals, points, strict=True)):
             self.assertAlmostEqual(c.junction(order)[1], residuals[0], places=14)
 
     def test_stationary_degenerate_and_invalid_junctions(self):

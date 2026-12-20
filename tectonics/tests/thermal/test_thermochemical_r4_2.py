@@ -86,7 +86,7 @@ class DiffusionTests(unittest.TestCase):
             out,_=d.advance(T,d.transform(np.zeros_like(T)),.2,None)
             exact=310.-10*z+mode*np.exp(-.01*2*np.pi**2*.2)
             errors.append(float(np.sqrt(np.mean((out-exact)**2))))
-        for a,b in zip(errors,errors[1:]):self.assertGreater(a/b,3.9)
+        for a,b in zip(errors,errors[1:], strict=False):self.assertGreater(a/b,3.9)  # intentional adjacent pair
     def test_coefficient_cache_reused_and_replaced(self):
         p=problem(4);d=_Diffusion2D(p);T=initial(p).array('temperature_k');Q=d.transform(np.zeros_like(T))
         d.advance(T,Q,.1,None);a=d._coeff;d.advance(T,Q,.1,None);self.assertIs(a,d._coeff)
@@ -178,7 +178,7 @@ class EvolutionTests(unittest.TestCase):
                 state=s
                 for _ in range(count):state=plan.advance(state,duration/count,source='time order',velocity=v).state
                 errors.append(float(np.linalg.norm(state.array('temperature_k')-exact)))
-        for a,b in zip(errors,errors[1:]):self.assertGreater(a/b,3.5)
+        for a,b in zip(errors,errors[1:], strict=False):self.assertGreater(a/b,3.5)  # intentional adjacent pair
     def test_composition_second_order_time_against_expm(self):
         p=problem(2,fixed=False);v=circulation(p,.2);s=initial(p);A=dense_upwind(p,v);duration=.2
         want=expm(duration*A)@s.array('composition').ravel();errors=[]
@@ -187,7 +187,7 @@ class EvolutionTests(unittest.TestCase):
                 state=s
                 for _ in range(count):state=plan.advance(state,duration/count,source='C temporal',velocity=v).state
                 errors.append(float(np.linalg.norm(state.array('composition').ravel()-want)))
-        for a,b in zip(errors,errors[1:]):self.assertGreater(a/b,3.7)
+        for a,b in zip(errors,errors[1:], strict=False):self.assertGreater(a/b,3.7)  # intentional adjacent pair
     def test_buoyancy_recomputed_both_rk_stages(self):
         p=problem(8,heating=.01);s=initial(p)
         with PreparedThermochemical2D(p) as plan:r=plan.advance(s,.05,source='coupled')
