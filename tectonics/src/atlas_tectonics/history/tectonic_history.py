@@ -7,7 +7,6 @@ Prepared routes are borrowed, not closed or silently rebuilt by this owner.
 """
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-import hashlib
 import json
 import math
 import threading
@@ -22,7 +21,7 @@ from atlas_tectonics.mechanics.evolving_mechanics import (PreparedEvolvingRegion
                                 EvolvingMechanicalResult)
 from atlas_tectonics.materials.materials import _name
 from atlas_shared.execution.budgets import WorkBudget
-from atlas_tectonics.integration.resources import check_event_or_callable
+from atlas_tectonics.integration.resources import check_event_or_callable, json_sha256
 from atlas_tectonics.integration.reuse import ExecutionContext, content_record
 from atlas_tectonics.codecs.tectonic_history_codec import (pack_history_result, restore_history_result,
                                      history_result_id, history_result_nbytes, history_restore_bytes)
@@ -34,10 +33,6 @@ from atlas_tectonics.integration.workflows.prescribed_support_workflow import W0
 CAP = 128 << 20
 MAX_OUTPUTS = 256
 MAX_METADATA = 512 << 10
-
-
-def _hash(value):
-    return hashlib.sha256(_json(value)).hexdigest()
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,7 +149,7 @@ class PreparedTectonicHistory:
                 definition=definition, inputs=records, limits=dict(outputs=MAX_OUTPUTS,work_bytes=CAP),
                 semantics='route-owned physics; complete dated states; no inferred cross-route conversion')
             self._binding = _json(binding)
-            self.plan_id = _hash(content_record(binding))
+            self.plan_id = json_sha256(content_record(binding))
             self._check(cancel)
             self._sealed = True
         except BaseException:
@@ -174,7 +169,7 @@ class PreparedTectonicHistory:
         return index
 
     def checkpoint_id(self,index):
-        return _hash(dict(plan_id=self.plan_id,index=index))
+        return json_sha256(dict(plan_id=self.plan_id,index=index))
 
     def statistics(self): return dict(self._stats,resources=self._resource.statistics())
 
@@ -222,13 +217,13 @@ class PreparedTectonicHistory:
             checkpoint_id=key,result_id=history_result_id(result),
             parent_output_id=None if parent is None else parent.output_id,phase='complete')
         return TectonicHistoryOutput(result,index,self.times[index],key,
-                                     _hash(content_record(record)),_json(record))
+                                     json_sha256(content_record(record)),_json(record))
 
     def _pack(self,out,cancel):
         arrays,payload = pack_history_result(out.result,budget=self._resource,cancel=cancel)
         header = dict(schema='atlas.tectonic-history-checkpoint.v1',record=out.descriptor(),
             output_id=out.output_id,payload=payload,retained_bytes=history_result_nbytes(out.result))
-        meta = dict(header,content_id=_hash(header))
+        meta = dict(header,content_id=json_sha256(header))
         return arrays,meta
 
     def _header(self,index,meta,parent):

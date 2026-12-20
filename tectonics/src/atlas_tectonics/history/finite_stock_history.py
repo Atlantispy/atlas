@@ -40,10 +40,6 @@ OWNERS = dict(material='w08-finite-inventory', geometry='w08-affine-region',
               emplacement='terminal-stock-view-not-second-inventory')
 
 
-def _hash(value):
-    return hashlib.sha256(_json(value)).hexdigest()
-
-
 def _array_id(a):
     h = hashlib.sha256(_json((a.shape, a.dtype.str)))
     h.update(a.tobytes())
@@ -186,7 +182,7 @@ class PreparedW08Workflow:
                 intervals=schedule,execution=self.execution_id,
                 thermodynamics=None if thermodynamics is None else thermodynamics.thermodynamics_id,
                 owners=OWNERS,limits=dict(work_bytes=CAP,intervals=256,native_threads=1))
-            self.plan_id = _hash(content_record(self._binding))
+            self.plan_id = json_sha256(content_record(self._binding), _json)
             self._check(cancel)
         except BaseException:
             # Drop the staged graph before close releases the ordinary preparation lease.

@@ -49,6 +49,19 @@ class RegionalRheologyResult:
         return json.loads(self._metadata)
 
 
+def _vertices(a):
+    """Reconstruct cell-centred fields at vertices with linear exterior extrapolation."""
+    horizontal = np.empty((a.shape[0], a.shape[1]+1))
+    horizontal[:, 1:-1] = .5*a[:, :-1]+.5*a[:, 1:]
+    horizontal[:, 0] = 1.5*a[:, 0]-.5*a[:, 1]
+    horizontal[:, -1] = 1.5*a[:, -1]-.5*a[:, -2]
+    out = np.empty((a.shape[0]+1, a.shape[1]+1))
+    out[1:-1] = .5*horizontal[:-1]+.5*horizontal[1:]
+    out[0] = 1.5*horizontal[0]-.5*horizontal[1]
+    out[-1] = 1.5*horizontal[-1]-.5*horizontal[-2]
+    return out
+
+
 def _invariant_sites(exx, ezz, exz):
     """Return sqrt(D:D/2), including complete boundary shear support.
 
@@ -56,19 +69,9 @@ def _invariant_sites(exx, ezz, exz):
     one-sided extrapolation of centre components preserves affine tensor fields
     at edges/corners; it is a declared reconstruction, not a viscosity mixture.
     """
-    def vertices(a):
-        horizontal = np.empty((a.shape[0], a.shape[1]+1))
-        horizontal[:, 1:-1] = .5*a[:, :-1]+.5*a[:, 1:]
-        horizontal[:, 0] = 1.5*a[:, 0]-.5*a[:, 1]
-        horizontal[:, -1] = 1.5*a[:, -1]-.5*a[:, -2]
-        out = np.empty((a.shape[0]+1, a.shape[1]+1))
-        out[1:-1] = .5*horizontal[:-1]+.5*horizontal[1:]
-        out[0] = 1.5*horizontal[0]-.5*horizontal[1]
-        out[-1] = 1.5*horizontal[-1]-.5*horizontal[-2]
-        return out
     centre_shear = .25*exz[:-1, :-1]+.25*exz[1:, :-1]+.25*exz[:-1, 1:]+.25*exz[1:, 1:]
     return (np.hypot(np.hypot(exx, ezz)/np.sqrt(2.), centre_shear),
-            np.hypot(np.hypot(vertices(exx), vertices(ezz))/np.sqrt(2.), exz))
+            np.hypot(np.hypot(_vertices(exx), _vertices(ezz))/np.sqrt(2.), exz))
 
 
 def _same_state(plan, snapshot, cancel, *, publish=True):

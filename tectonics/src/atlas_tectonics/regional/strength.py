@@ -12,7 +12,7 @@ from atlas_tectonics._validation import TectonicsError, scalar, input_shape, rea
 from atlas_tectonics.materials.constitutive import _json
 from atlas_tectonics.regional.execution import (RegionalMechanicalSnapshot,
                                  _array_hash, _hash, _name)
-from atlas_tectonics.regional.rheology import _same_state
+from atlas_tectonics.regional.rheology import _same_state, _vertices
 from atlas_tectonics.regional.rheology import RegionalRheologyResult
 from atlas_tectonics.integration.resources import select_budget
 from atlas_tectonics.integration.resources import check_event_or_callable
@@ -102,17 +102,6 @@ def evaluate_dry_strength(profile, physical_pressure_pa, strain_xx_s_1,
                   'deviatoric_stress_xx_pa': txx, 'deviatoric_stress_zz_pa': tzz,
                   'deviatoric_stress_xz_pa': txz}
         return MappingProxyType({name: frozen(value) for name, value in result.items()})
-
-
-def _vertices(a):
-    """Bilinear centre reconstruction with declared linear boundary extrapolation."""
-    h = np.empty((a.shape[0], a.shape[1]+1))
-    h[:, 1:-1] = .5*a[:, :-1]+.5*a[:, 1:]
-    h[:, 0], h[:, -1] = 1.5*a[:, 0]-.5*a[:, 1], 1.5*a[:, -1]-.5*a[:, -2]
-    out = np.empty((a.shape[0]+1, a.shape[1]+1))
-    out[1:-1] = .5*h[:-1]+.5*h[1:]
-    out[0], out[-1] = 1.5*h[0]-.5*h[1], 1.5*h[-1]-.5*h[-2]
-    return out
 
 
 def _snapshot_law(plan, profile, snapshot, cancel):

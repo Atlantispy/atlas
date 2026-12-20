@@ -3,6 +3,21 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev441 - 2026-12-20
+
+Share the regional vertex reconstruction between rheology and dry strength
+(MD-24). Keep the existing strength import and the same cell-centred stencil
+with linear extrapolation at exterior edges. Use json_sha256 in mechanics
+assembly, preconditioner reuse, finite stock and tectonic history, and regional
+execution. This removes five duplicate definitions while preserving the
+regional hash alias and material encoding errors. Update the shared engineering
+index with the reconstruction and corrected binary64 quanta link.
+
+The version changes W12 execution identity under the dev428 continuation
+rules. Separate recursive package source inventories apply to the W07 mechanics
+and workflow, W08 shortening, I01 delivery, evolving inputs, tectonic history,
+W11 scale and underthrust checks.
+
 ## 0.1.0.dev440 - 2026-12-20
 
 Reuse the shared longitude and latitude conversion and import it once for

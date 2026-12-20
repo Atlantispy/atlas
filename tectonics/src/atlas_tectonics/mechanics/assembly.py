@@ -28,10 +28,6 @@ CONTEXT_KEYS = {'world_id', 'snapshot_id', 'calendar_id', 'spatial_frame_id',
                 'vertical_reference', 'scenario_id'}
 
 
-def _hash(value):
-    return hashlib.sha256(_json(value)).hexdigest()
-
-
 def _context(value):
     if (type(value) is not dict or set(value) != CONTEXT_KEYS or
             any(type(x) is not str or not x.strip() or len(x) > 256 for x in value.values())):
@@ -119,7 +115,7 @@ def publish_workflow_output(output, store, *, context, scope, budget=None, cance
                 dependencies=description['dependencies'],
                 fields={k: _field_record(v, description['field_specs'][k]) for k,v in arrays.items()},
                 restart_semantics='consumer export only; use native owner and its complete restart dependencies')
-            product = json.loads(_json(dict(record, product_id=_hash(content_record(record)))))
+            product = json.loads(_json(dict(record, product_id=json_sha256(content_record(record), _json))))
             store.put(product['product_id'], arrays, product, budget=resource, cancel=cancel)
             return product
 
@@ -134,7 +130,7 @@ def read_product(store, product, *, budget=None, expected_context=None):
         if expected_context is not None and product['context'] != _context(expected_context):
             raise TectonicsError('product context differs')
         record = {k:v for k,v in product.items() if k != 'product_id'}
-        pid = _hash(content_record(record))
+        pid = json_sha256(content_record(record), _json)
         if product.get('product_id') != pid or store.metadata(pid) != product:
             raise TectonicsError('missing or altered product metadata')
         arrays = store.get(pid, budget=resource)
@@ -189,7 +185,7 @@ class PreparedColumnAssembly:
                 allocation='prescribed fixed fractions of current finite reservoir',
                 pressure='prescribed fixed additional pressure; not effective compaction traction',
                 execution_id=self._verifier.identity))
-            self.plan_id = _hash(content_record(json.loads(self._definition)))
+            self.plan_id = json_sha256(content_record(json.loads(self._definition)), _json)
             self._sealed = True
         except BaseException:
             self.close()
@@ -253,7 +249,7 @@ class PreparedColumnAssembly:
                 plan_id=self.plan_id, store_dependency='complete ArrayStore including native W01/W02/W03 closure',
                 current_source_required=True, output_index=index),
             restart_semantics='reconstruct this exact prepared definition and reopen its complete native store')
-        complete = json.loads(_json(dict(base, product_id=_hash(content_record(base)))))
+        complete = json.loads(_json(dict(base, product_id=json_sha256(content_record(base), _json))))
         self.store.put(complete['product_id'], arrays, complete, budget=self._budget, cancel=cancel)
         self.store.put(self._key(index), {'commit':np.empty(0, dtype='u1')},
             dict(schema='atlas.w12-column-checkpoint.v1', plan_id=self.plan_id,

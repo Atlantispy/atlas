@@ -19,7 +19,7 @@ from atlas_tectonics._validation import TectonicsError, scalar, input_shape, rea
 from atlas_tectonics.integration.resources import select_budget
 from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.integration.resources import _budget_statistics
-from atlas_tectonics.integration.resources import check_event_or_callable
+from atlas_tectonics.integration.resources import check_event_or_callable, json_sha256 as _hash
 from atlas_tectonics.integration.reuse import ExecutionContext, content_record
 from atlas_tectonics.materials.constitutive import _json
 from atlas_tectonics.mechanics.stokes_execution import _native_lease, _factored_scale
@@ -70,10 +70,6 @@ def _name(value, name):
     if len(value) > 512:
         raise TectonicsError(name+' exceeds the metadata envelope')
     return value
-
-
-def _hash(value):
-    return hashlib.sha256(_json(value)).hexdigest()
 
 
 def _array_hash(value):

@@ -11,7 +11,7 @@ import hashlib
 import math
 import numpy as np
 from atlas_tectonics._validation import TectonicsError, scalar
-from atlas_tectonics.materials.constitutive import _json
+from atlas_tectonics.integration.resources import json_sha256
 
 _METHOD = 'atlas.velocity-preconditioner-request-reuse.v2'
 _REASONS = ('request_start', 'exact_match', 'age_limit', 'viscosity_change',
@@ -50,10 +50,6 @@ def coefficient_key(op):
 def request_bytes(cells, maximum_iterations):
     """Coefficient copies, logarithm scratch and bounded records; not an RSS cap."""
     return 64*cells+262144+2048*maximum_iterations
-
-
-def _hash(value):
-    return hashlib.sha256(_json(value)).hexdigest()
 
 
 def _hex(value):
@@ -121,7 +117,7 @@ def summary(policy, active, iterations, rows):
     return dict(method=_METHOD, policy=asdict(policy), active=active,
                 nonlinear_iterations=iterations, linear_calls=len(rows),
                 decisions={reason:sum(r['decision']==reason for r in rows) for reason in _REASONS},
-                history_sha256=_hash(rows))
+                history_sha256=json_sha256(rows))
 
 
 def check_summary(record, iterations, expected_policy=None):
