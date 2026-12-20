@@ -27,7 +27,7 @@ pinned sources and limits (the by-need start gate, 12 GiB RSS / 1 GiB free guard
 - mode ``interval``: leaves ``found`` unused and checks the successor via
   ``_successor`` and ``successor_record_identities`` (endpoint state
   identities, six array-record groups, compact record identities compared with
-  the producer at ``--finalise``, and fresh lineage with its clock advanced and
+  the producer's in the reader and again at ``--finalise``, and fresh lineage with its clock advanced and
   its funding unchanged);
 - records the width of every exact field (width_gate) on the record bytes it
   proves; at interval 1 the approved pre-interval-2 gate is evaluated against
@@ -644,8 +644,9 @@ def reopen_fresh_interval(profile, *, sources, guard, record, save, producer, mo
                         live.append(c.pid)
                 except psutil.NoSuchProcess:
                     pass    # exited during the listing: gone, which is what this check asks
-            admission_record['workers_alive_after_close'] = 0
+            admission_record['workers_alive_after_close'] = len(live)
             save()
+            require(not live, 'initial admission workers alive after the pass closed')
             entry, runner, sealed, root = producer['entry'], producer['runner'], producer['sealed'], producer['root']
             guard.phase('open-pending-sealed-interval')
             view = IS.IntervalStoreSet.open_pending(catalog, entry['filename'], scope=scope,
@@ -692,6 +693,8 @@ def reopen_fresh_interval(profile, *, sources, guard, record, save, producer, mo
                             # these are recorded for the diagnosis, which decides alone.
                             checks['compact_record_identities_recorded'] = True
                         else:
+                            require(identities == runner.get('record_identities'),
+                                    'independently streamed compact endpoint records differ')
                             checks['compact_record_identities_identical'] = True
                     record['widths'] = table.wire()
                     checks['widths_recorded'] = True
@@ -1080,12 +1083,30 @@ def adoption_inputs(store_directory, interval, verdict_sha256, approval_sha256=N
         location = lambda path: path
     verdict = F.read_record(location(F.verdict_path(store_directory, interval)), schema=F.VERDICT_SCHEMA,
                             expected_sha256=verdict_sha256)
+    runner_pin = verdict.get('runner_record_sha256')
+    require(is_sha256(runner_pin), 'adoption requires a verdict binding the runner record SHA-256')
     runner = F.read_record(location(F.runner_record_path(store_directory, interval)), schema=F.RUNNER_RECORD_SCHEMA,
-                           expected_sha256=verdict['runner_record_sha256'])
+                           expected_sha256=runner_pin)
     sealed = F.read_record(location(F.sealed_record_path(store_directory, interval)), schema=F.SEALED_SCHEMA)
-    entry = sealed['entry']
-    review = bool(runner.get('review_only')) or bool(verdict.get('review_only'))
+    entry = sealed.get('entry')
+    mode = 'root' if interval == 0 else 'interval'
+    require(verdict.get('status') == F.READER_PASS[mode] and verdict.get('interval') == interval and
+            sealed.get('runner_record_sha256') == runner_pin and verdict.get('entry') == entry and
+            'expected_catalog_digest' in sealed and 'accepted_catalog_digest' in verdict and
+            sealed['expected_catalog_digest'] == verdict['accepted_catalog_digest'],
+            'adoption requires one consistent runner record, sealed record and reader PASS')
+    from atlas_tectonics._private.codecs.interval_catalog import CatalogEntry
+    from atlas_tectonics._private.codecs.interval_store_set import pending_view_digest
+    require(verdict.get('view_digest') == pending_view_digest(
+        sealed['expected_catalog_digest'], CatalogEntry.from_wire(entry)),
+        'adoption requires the pending view passed by the reader')
+    review = 'review_only' in runner or 'review_only' in verdict
+    require(review == (approval_sha256 is not None),
+            'only a review-only interval requires and accepts an approval')
     if review:
+        require(runner.get('review_only') is True and verdict.get('review_only') is True,
+                'review-only runner record and verdict required')
+        require(is_sha256(approval_sha256), 'a review-only interval requires an exact approval pin')
         review_approval(store_directory, interval, approval_sha256, entry=entry, verdict_sha256=verdict_sha256)
     return verdict, runner, sealed
 

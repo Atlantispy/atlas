@@ -3,6 +3,11 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev492 - 2026-12-20
+
+- Record and refuse surviving admission workers, compare reopened record identities before reporting agreement, and check the reader verdict, runner pin, sealed entry, pending view and review approval before adoption.
+- The version bump to `0.1.0.dev492` changes W12 execution identity under the `0.1.0.dev428` continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev491 - 2026-12-20
 
 - Retire the duplicate `tectonics/cases/plate_reference_use_policy.json`. Checkouts and installed packages now read the same policy beside `plates/reference_use.py`. Keep its bytes in the verification inventory, update five references in four tectonics documents and record the move in `docs/RETIRED.md` and `docs/SOURCE_MOVES.tsv`.
