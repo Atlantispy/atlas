@@ -619,7 +619,6 @@ class _ComponentOwnerCache:
         self.poses, self.pose_bytes = {}, 0
         self.rays, self.ray_bytes = {}, 0
         self.reserved_bytes = 0
-        self.disabled = False
         self.stack = ExitStack()
 
     def _admit(self, size):
@@ -653,10 +652,6 @@ class _ComponentOwnerCache:
         self.ray_bytes = self.pose_bytes = 0
         self.stack.close()
         self.reserved_bytes = 0
-
-    def disable(self):
-        self.disabled = True
-        self.close()
 
 
 class _ComponentRayCache:

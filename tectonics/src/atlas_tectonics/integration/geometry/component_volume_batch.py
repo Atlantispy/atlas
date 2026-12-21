@@ -142,7 +142,7 @@ class ComponentVolumeQueries:
                         raise
                     else:
                         decoder.close()
-            cache = None if self._shared_cache is None or self._shared_cache.disabled else self._shared_cache
+            cache = self._shared_cache
             try:
                 result = D._component_volume_bounds_decoded(support, logical_cell_id,
                     self._record, arena, endpoint=endpoint, max_width_m3=max_width_m3,
@@ -157,7 +157,8 @@ class ComponentVolumeQueries:
                 if _checkpoint is not None and positive_witness is True and relative_error is None:
                     _checkpoint.after(result, budget)
                 return result
-        self._shared_cache.disable()
+        cache.close()
+        self._shared_cache = None
         with _QueryArena(budget) as arena:
             arena._failure_owner._component_volume_input_owner = self._owner
             return D._component_volume_bounds_decoded(support, logical_cell_id,

@@ -238,6 +238,39 @@ class ComponentVolumeOwnerReuseTests(unittest.TestCase):
             exercise(capped, 'left')
             self.assertFalse(capped.poses)
 
+    def pose_query(self, shared, *, prime=None, pose=True):
+        edge = self.constraints['left']
+        with D.B._Arena(self.budget()) as arena:
+            arena._component_ray_cache = D._ComponentRayCache(arena, _shared=shared)
+            if prime is not None:
+                for ray in edge['rays']:
+                    D._ray_box(D._load_vec(ray['direction']), D._load_vec(ray['angular_velocity_rad_s']),
+                               prime, prime, 4, arena)
+            if pose:
+                return D._component_point_pose('left', edge, Q(1), 4, arena), arena.work_units
+
+    def test_declined_owner_ray_preserves_later_work(self):
+        # Leave room for the smaller pose but one byte too little for both rays.
+        sizing = D._ComponentOwnerCache(self.budget())
+        self.addCleanup(sizing.close)
+        self.pose_query(sizing, prime=Q(1), pose=False)
+        shared = D._ComponentOwnerCache(self.budget(sizing.reserved_bytes - 1))
+        self.addCleanup(shared.close)
+        expected = self.pose_query(None)
+        self.assertEqual(self.pose_query(shared), expected)
+        self.assertEqual(len(shared.rays), 1)
+        self.assertEqual(self.pose_query(shared), expected)
+
+    def test_full_local_ray_table_preserves_later_work(self):
+        shared = D._ComponentOwnerCache(self.budget())
+        self.addCleanup(shared.close)
+        with patch.object(D._ComponentRayCache, 'MAX_ENTRIES', 2):
+            self.pose_query(shared, prime=Q(1), pose=False)
+            self.assertEqual(len(shared.rays), 2)
+            # Time 2 fills the local table before the time 1 owner hits.
+            self.assertEqual(self.pose_query(shared, prime=Q(2)), self.pose_query(None, prime=Q(2)))
+            self.assertEqual(self.pose_query(shared), self.pose_query(None))
+
     def test_funded_ray_keys(self):
         budget = self.budget()
         shared = D._ComponentOwnerCache(budget)
