@@ -1,10 +1,12 @@
 """Focused unit tests for pass-local exterior wall fact reuse in differential_ale."""
 from fractions import Fraction as Q
+from itertools import product
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from atlas_tectonics.integration.geometry import differential_ale as DA
+from atlas_tectonics.integration.geometry import volume as V
 
 
 def _dot(a, b):
@@ -378,6 +380,60 @@ class ExteriorWallFactsCacheTests(unittest.TestCase):
                 else:
                     self.assertEqual(wall_calls[0], 0)
                 self.assertEqual(_FakeOwned.live_count, 0)
+
+
+class VoxelOwnersTests(unittest.TestCase):
+    @staticmethod
+    def _brute_inside(a, b):
+        return (a.origin_m == b.origin_m and a.basis == b.basis and
+                all(b.lower_m[j] <= a.lower_m[j] and a.upper_m[j] <= b.upper_m[j] for j in range(3)))
+
+    def test_voxel_owners_matches_brute_force_ties_frames_and_irregular_grids(self):
+        origin = (Q(0), Q(0), Q(0))
+        basis = ((Q(1), Q(0), Q(0)), (Q(0), Q(1), Q(0)), (Q(0), Q(0), Q(1)))
+        other_origin = (Q(1), Q(0), Q(0))
+        rotated = ((Q(0), Q(-1), Q(0)), (Q(1), Q(0), Q(0)), (Q(0), Q(0), Q(1)))
+        grids = [
+            ('monotonic_and_zero_width', ((Q(0), Q(1), Q(1), Q(3)), (Q(0), Q(2), Q(5)), (Q(-1), Q(0), Q(2)))),
+            ('irregular_separated_runs', ((Q(2), Q(0), Q(1), Q(0), Q(2)), (Q(0), Q(1)), (Q(0), Q(1)))),
+            ('empty_axis', ((Q(0),), (Q(0), Q(1)), (Q(0), Q(1)))),
+        ]
+        for label, lines in grids:
+            with self.subTest(label=label):
+                boxes = {at: V.CartesianCell(tuple(lines[j][at[j]] for j in range(3)),
+                                            tuple(lines[j][at[j] + 1] for j in range(3)), origin, basis)
+                         for at in product(*(range(len(a) - 1) for a in lines))}
+                native_boxes = [
+                    V.CartesianCell((Q(1), Q(0), Q(0)), (Q(3), Q(2), Q(2)), origin, basis),
+                    V.CartesianCell((Q(0), Q(0), Q(-1)), (Q(3), Q(5), Q(2)), other_origin, basis),
+                    V.CartesianCell((Q(1), Q(0), Q(-1)), (Q(3), Q(5), Q(2)), origin, rotated),
+                    V.CartesianCell((Q(0), Q(0), Q(-1)), (Q(2), Q(2), Q(1)), origin, basis),
+                    V.CartesianCell((Q(1), Q(0), Q(-1)), (Q(3), Q(5), Q(2)), origin, basis),  # overlaps 0 later
+                    V.CartesianCell((Q(2), Q(0), Q(0)), (Q(1), Q(1), Q(1)), origin, basis),  # inverted lo > hi
+                    V.CartesianCell((Q(1), Q(0), Q(0)), (Q(1), Q(5), Q(2)), origin, basis),  # exact [1,1] slab
+                ]
+                basal = [
+                    ({'stock_id': 's_hi'}, V.CartesianCell((Q(1), Q(2), Q(-1)), (Q(3), Q(5), Q(2)), origin, basis)),
+                    ({'stock_id': 's_wrong'}, V.CartesianCell((Q(0), Q(0), Q(-1)), (Q(3), Q(5), Q(2)), origin, rotated)),
+                    ({'stock_id': 's_lo'}, V.CartesianCell((Q(0), Q(0), Q(-1)), (Q(3), Q(5), Q(0)), origin, basis)),
+                    ({'stock_id': 's_lo2'}, V.CartesianCell((Q(0), Q(0), Q(-1)), (Q(3), Q(5), Q(2)), origin, basis)),
+                ]
+                shape = tuple(max(0, len(a) - 1) for a in lines)
+                ordered = all(a[k] <= a[k + 1] for a in lines for k in range(len(a) - 1))
+                native_at = DA._voxel_owners(enumerate(native_boxes), lines, shape, ordered, origin, basis)
+                excluded_at = DA._voxel_owners(basal, lines, shape, ordered, origin, basis)
+
+                expected_native = {at: next((i for i, b in enumerate(native_boxes)
+                                             if self._brute_inside(v, b)), None)
+                                   for at, v in boxes.items()}
+                expected_excluded = {}
+                for at, v in boxes.items():
+                    found = [s for s, b in basal if self._brute_inside(v, b)]
+                    if found:
+                        expected_excluded[at] = found[0]
+                self.assertTrue(set(native_at).issubset(boxes))
+                self.assertEqual({at: native_at.get(at) for at in boxes}, expected_native)
+                self.assertEqual(excluded_at, expected_excluded)
 
 
 if __name__ == '__main__':

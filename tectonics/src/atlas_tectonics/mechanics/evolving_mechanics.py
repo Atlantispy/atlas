@@ -95,14 +95,15 @@ class RegionalInputBlock(RegionalMechanicalSnapshot):
             _effects(effect_ids)
         else:
             raise TectonicsError('unsupported regional mechanical input kind')
-        dims = {name: input_shape(fields[name], name) for name in shapes}
         size = sum(int(np.prod(shape)) for shape in shapes.values())
+        scalar_ok = kind in ('boundary', 'surface-pressure')
         with select_budget(budget).reserve(64*size+65536, category='mechanical-input-capture'):
             arrays = {}
             for name, shape in shapes.items():
-                a = (np.full(shape, scalar(fields[name], name)) if dims[name] == ()
-                     else read_array(fields[name], name))
-                arrays[name] = a
+                raw = fields[name]
+                arrays[name] = (np.full(shape, scalar(raw, name))
+                                if scalar_ok and input_shape(raw, name) == ()
+                                else read_array(raw, name))
             metadata = dict(schema='atlas.regional-input-block.v1', context=asdict(c), kind=kind,
                 source_id=source_id, producer_state_id=producer_state_id, sampling=sampling,
                 effect_ids=effect_ids, boundary_types=kinds, units=units,

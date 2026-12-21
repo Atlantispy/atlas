@@ -270,6 +270,35 @@ class EvolvingMechanicsTests(unittest.TestCase):
             self.assertEqual(owner.reserved_bytes, 4096)
         self.assertEqual(owner.reserved_bytes, 0)
 
+    def test_input_block_capture_and_tiny_budget_refusal_preserve_evaluation_parity(self):
+        c = context()
+        mat = material(c, eta=2.)
+        frc = force(c, gravity=3.)
+        bnd = boundary(c, shear=2., top_normal=0.)
+        prs = pressure(c, 4.5)
+        tiny = WorkBudget(1024)
+        with self.assertRaises(MemoryLimitError):
+            material(c, budget=tiny)
+        self.assertEqual(tiny.reserved_bytes, 0)
+        with self.assertRaises(MemoryLimitError):
+            force(c, budget=tiny)
+        self.assertEqual(tiny.reserved_bytes, 0)
+
+        assert_array_equal(mat.array('centre'), np.full((c.nz, c.nx), 2.))
+        assert_array_equal(frc.array('w'), np.full((c.nz+1, c.nx), -3.))
+        assert_array_equal(bnd.array('top_w'), np.zeros((c.nx+2,)))
+        assert_array_equal(prs.array('downward'), np.full((c.nx+2,), 4.5))
+        req = RegionalMechanicalRequest(mat, (frc,), bnd, surface_pressure=None)
+        with prepare(c) as plan:
+            out = plan.evaluate(req)
+        assert_allclose(out.array('u_m_s'), expected_u(c, 2.), atol=1e-9)
+        req_p = RegionalMechanicalRequest(
+            mat, (frc,), boundary(c, shear=0., types=pattern(True)), surface_pressure=prs)
+        with prepare(c, types=pattern(True),
+                     reference=RegionalReferencePressure(4.5, 3., 'synthetic reference')) as plan:
+            out_p = plan.evaluate(req_p)
+        assert_array_equal(out_p.array('boundary_input_top_w'), np.full((c.nx+2,), -4.5))
+
 
 class AcceptedThenCancel:
     """Cancel token that fires once, at the first check after the operator names ``material_id``.

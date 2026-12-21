@@ -605,7 +605,7 @@ def _heat_ticks(m):
     # Item 11 M: counters only. The two closed-guard counters observe the scan's nested functions, made
     # afresh at each call, through their one code object each; resolved through the loaded FINISH.Q.
     guard = m.J.I.F.FINISH.Q._guard
-    return [(m.J.I.INDEXED.metric_identity, 'metric_identity_calls'),
+    return [(m.J.INDEXED.metric_identity, 'metric_identity_calls'),
             (SimpleNamespace(__code__=_closure(guard, 'certificate')), 'closed_guard_certificates'),
             (SimpleNamespace(__code__=_closure(guard, 'admissible')), 'closed_guard_admissible_tests')]
 

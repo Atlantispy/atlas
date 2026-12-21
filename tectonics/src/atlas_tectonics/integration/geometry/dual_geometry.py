@@ -381,7 +381,7 @@ def _selection_output_workspace(record, chosen):
     r, f = len(rows), len(faces)
     e = 2 * r + f
     size = 65536 + 2 * _selection_map_bytes(len(record) + 10)
-    # select_geometry and _close_record indices, sets, maps and output lists;
+    # select_geometry and _assemble_graph indices, sets, maps and output lists;
     # all slots are new, their identity/metadata referents are borrowed.
     size += 12 * _selection_map_bytes(r) + 4 * _selection_map_bytes(f)
     size += 2 * _selection_map_bytes(2 * f)
@@ -413,7 +413,7 @@ def _selection_output_workspace(record, chosen):
 
 
 
-def _physical_problem(record, edges, preferred_starts, physical_surfaces, arena, resolved_ports):
+def _physical_problem(record, edges, preferred_starts, physical_surfaces, arena):
     """Project only fully matched terminal symmetries; retain an exact lift.
 
     None requests a unique solution on the original graph. Never partially
@@ -422,8 +422,7 @@ def _physical_problem(record, edges, preferred_starts, physical_surfaces, arena,
     from atlas_tectonics.integration.coupling import spatial_ale as A
     rows, faces = record['cells'], record['face_intervals']
     n = len(rows)
-    physical, ports = A._physical_cell_keys(record, physical_surfaces=physical_surfaces, arena=arena)
-    resolved_ports.update(ports)
+    physical, _ = A._physical_cell_keys(record, physical_surfaces=physical_surfaces, arena=arena)
     multiplicities = {}
     for key in physical.values():
         multiplicities[key] = multiplicities.get(key, 0) + 1
@@ -478,7 +477,7 @@ def _physical_problem(record, edges, preferred_starts, physical_surfaces, arena,
         ordered = A._physical_order(record, physical, physical_surfaces, arena, edges)
         if ordered is None:
             return None
-        return ordered, edges, preferred_starts, [(i, Q(1)) for i in range(len(edges))], ports, len(rows)
+        return ordered, edges, preferred_starts, [(i, Q(1)) for i in range(len(edges))], len(rows)
     groups = {row['cell_id']: (row['cell_id'],) for row in rows if row['cell_id'] not in isolated}
     for members in candidates.values():
         if len(members) > 1:
@@ -534,7 +533,7 @@ def _physical_problem(record, edges, preferred_starts, physical_surfaces, arena,
     ordered = A._physical_order(reduced, reduced_physical, physical_surfaces, arena, reduced_edges)
     if ordered is None:
         return None
-    return ordered, reduced_edges, targets, lift, ports, len(reduced_rows)
+    return ordered, reduced_edges, targets, lift, len(reduced_rows)
 
 
 def select_geometry(record, *, budget, preferred_starts=None, physical_surfaces=None):
@@ -567,15 +566,14 @@ def select_geometry(record, *, budget, preferred_starts=None, physical_surfaces=
         optimum = None
         with B._Arena(budget) as arena:
             arena.work(64 * len(rows) + 32 * len(faces))
-            resolved_ports = {}
-            problem = _physical_problem(record, edges, preferred_starts, surface_cache, arena, resolved_ports)
+            problem = _physical_problem(record, edges, preferred_starts, surface_cache, arena)
             if problem is None:
                 # The identity lift makes solver uniqueness sufficient here.
                 node_order, edge_order = keys, list(range(len(edges)))
                 solver_edges, targets, solver_rows = edges, preferred_starts, len(rows)
                 lift = [(i, Q(1)) for i in range(len(edges))]
             else:
-                (node_order, edge_order), solver_edges, targets, lift, resolved_ports, solver_rows = problem
+                (node_order, edge_order), solver_edges, targets, lift, solver_rows = problem
             if preferred_starts is None:
                 ordered = A._circulation([reservoir] + node_order,
                                         [solver_edges[i] for i in edge_order], arena,
@@ -617,39 +615,10 @@ def select_geometry(record, *, budget, preferred_starts=None, physical_surfaces=
                     objective_m3=_enc(objective))
         storage.enter_context(budget.reserve(_selection_output_workspace(record, chosen),
             category='private-geometric-output'))
-        start = dict(zip(keys, chosen[:2*len(rows):2]))
-        end = dict(zip(keys, chosen[1:2*len(rows):2]))
-        flux = dict(zip((f['face_id'] for f in faces), chosen[2*len(rows):]))
-        # Reuse the production graph assembly/port elimination and exact GCL
-        # checks with these fully fixed representatives. This second call has
-        # zero residual demands, not another representative search.
-        fixed = dict(record,
-            cells=[dict(r, start_volume_bounds_m3=[_enc(start[r['cell_id']])]*2,
-                        end_volume_bounds_m3=[_enc(end[r['cell_id']])]*2) for r in rows],
-            face_intervals=[dict(f, volume_bounds_m3=[_enc(flux[f['face_id']])]*2) for f in faces])
-        row_by_id = {r['cell_id']: r for r in rows}
-        graph = A._close_record(fixed, {k: v for k, v in start.items()
-                                       if row_by_id[k]['kind'] != 'algebraic-port'}, budget,
-                                _selected_fixed=True, _resolved_ports=resolved_ports)
-        face_by_id = {f['face_id']: f for f in faces}
-        for row in graph['cells']+graph['inactive_zero_measure_cells']:
-            original = row_by_id[row['cell_id']]
-            for key in ('start_volume_bounds_m3', 'end_volume_bounds_m3'):
-                row[key] = deepcopy(original[key])
-        for face in graph['selected_face_representatives']:
-            original = face_by_id[face['face_id']]
-            face['volume_bounds_m3'] = deepcopy(original['volume_bounds_m3'])
-            lo, hi = map(_pair, original['volume_bounds_m3'])
-            value = flux[face['face_id']]
-            deviation = _enc(max(value-lo, hi-value))
-            face['max_deviation_m3'] = deviation
-            flux[face['face_id']] = deviation
-        for face in graph['transfers']:
-            original = face_by_id[face['face_id']]
-            face['volume_bounds_m3'] = deepcopy(original['volume_bounds_m3'])
-            face['max_deviation_m3'] = list(flux[face['face_id']])
+        starts = {r['cell_id']: chosen[2*i] for i, r in enumerate(rows)}
+        graph = A._assemble_graph(record, starts, edges, chosen, copy_bounds=True)
         graph.update(schema='atlas.private-geometric-only-circulation.v1',
-                     original_face_intervals=deepcopy(faces), scientific_acceptance=False,
+                     scientific_acceptance=False,
                      selection='joint GEOMETRIC start/end/face representatives in unchanged enclosures; NOT booked material')
         if optimum is not None:
             graph['geometric_rebase_minimum'] = optimum

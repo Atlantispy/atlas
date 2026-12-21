@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev529 - 2026-12-21
+
+- Fix the interval producer crash during heat counter registration. Resolve `metric_identity` through the indexed runtime already loaded by the joined heat consumer. Exercise the complete stage and counter lists in the serial heat test.
+- Assign voxel owners from grid spans while preserving first matches. Build material and geometric ALE graphs from the selected volumes without solving a second fixed circulation. Keep geometric output bounds independent of the input.
+- Skip the preliminary dimensions scan for explicit material and body-force arrays. Preserve scalar expansion for boundary and surface-pressure inputs. Remove the unused joined heat plan validator.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev528 - 2026-12-20
 
 - Complete `tectonics/tests/` lint cleanup (IT-11) across 105 test modules. Resolve all remaining `B905` calls using explicit `strict=True` on equal-length iterables (with `boundaries[:-1]` at `test_new_world_thermal.py` to enforce exact interval count) and explicit `strict=False` with inline comments on 33 intentional adjacent-pair slices (`zip(seq, seq[1:])`), replace side-effect `import scipy.special` preloads in `test_precursor_scaling.py` and `test_constitutive_execution_r3.py` with `importlib.import_module('scipy.special')`, drop unused `head` in `test_i02_persistence.py`, and drop unused binding `ref=` while preserving the `self.store.reference(...)` call in `test_storage_profiles.py`.

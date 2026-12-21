@@ -39,9 +39,16 @@ def _pair(record, name):
     return tuple(map(W._decode, record[name]))
 
 
-def _inside(a, b):
-    return (a.origin_m == b.origin_m and a.basis == b.basis and
-            all(b.lower_m[j] <= a.lower_m[j] and a.upper_m[j] <= b.upper_m[j] for j in range(3)))
+def _voxel_owners(cells, lines, shape, ordered, origin, basis):
+    """Assign same-frame grid coordinates to their first matching cell owner."""
+    out = {}
+    for value, cell in cells:
+        if cell.origin_m == origin and cell.basis == basis:
+            for spans in D._cell_axis_spans(cell, lines, shape, ordered):
+                for at in product(*spans):
+                    if at not in out:
+                        out[at] = value
+    return out
 
 
 def _unmet_measure_error(row, support_rows, budget):
@@ -1066,15 +1073,12 @@ def _enclose(partition, interval, funding, collar, source_flow_stage, *, native_
         tuple(lines[j][at[j]+1] for j in range(3)), origin, basis, budget=budget)
         for at in product(*(range(len(a)-1) for a in lines))}
     arena.keep(tuple(q for box in boxes.values() for q in (*box.lower_m, *box.upper_m)), objects=len(boxes))
-    native_at = {at: next((i for i, box in enumerate(native_boxes) if _inside(voxel, box)), None)
-                 for at, voxel in boxes.items()}
+    shape = tuple(max(0, len(a) - 1) for a in lines)
+    ordered = all(a[k] <= a[k+1] for a in lines for k in range(len(a)-1))
+    native_at = _voxel_owners(enumerate(native_boxes), lines, shape, ordered, origin, basis)
     basal = [(r, V.CartesianCell.from_record(r['lineage']['physical_cell'], budget=budget)) for r in stocks.values()
              if r['lineage'].get('kind') == 'finite-basal-reservoir']
-    excluded_at = {}
-    for at, voxel in boxes.items():
-        found = [stock for stock, box in basal if _inside(voxel, box)]
-        if found:
-            excluded_at[at] = found[0]
+    excluded_at = _voxel_owners(basal, lines, shape, ordered, origin, basis)
     originals = {}
     for face in native['faces']:
         face_id = face['face_id']

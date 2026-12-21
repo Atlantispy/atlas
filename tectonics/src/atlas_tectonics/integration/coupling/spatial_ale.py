@@ -12,6 +12,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 """
 from collections import deque
 from contextlib import contextmanager
+from copy import deepcopy
 from dataclasses import dataclass, field
 from fractions import Fraction as Q
 from itertools import product
@@ -865,8 +866,59 @@ def _physical_order(record, physical, physical_surfaces=None, arena=None, edges=
 
 
 
-def _close_record(record, start_volumes_m3, budget, *, _selected_fixed=False,
-                  stock_keys=None, physical_surfaces=None, _resolved_ports=None):
+def _assemble_graph(record, starts, edges, chosen, *, copy_bounds=False):
+    """Build a spatial ALE graph from selected endpoint and face volumes."""
+    rows = record['cells']; transfers = record['face_intervals']
+    ends = {r['cell_id']: chosen[2*i+1] for i, r in enumerate(rows)}
+    # Ports impose EACH signed full wall-face partition. They have no material
+    # volume or field: replace each source/port edge with the actual collar
+    # owner after its paired fixed-volume equality has been solved exactly.
+    ports = {r['cell_id']: r['collar_cell_id'] for r in rows if r['kind'] == 'algebraic-port'}
+    offset = 2 * len(rows)
+    selected, positive = [], []
+    for i, row in enumerate(transfers, start=offset):
+        value = chosen[i]
+        lo, hi = edges[i][2], edges[i][3]
+        deviation = E._enc(max(value-lo, hi-value))
+        result = dict(row, volume_m3=E._enc(value), max_deviation_m3=deviation)
+        if copy_bounds:
+            result['volume_bounds_m3'] = deepcopy(row['volume_bounds_m3'])
+        selected.append(result)
+        if value and not row.get('partition_total'):
+            entry = dict(result, donor=ports.get(row['donor'], row['donor']),
+                         receiver=ports.get(row['receiver'], row['receiver']))
+            if copy_bounds:
+                entry['volume_bounds_m3'] = deepcopy(row['volume_bounds_m3'])
+                entry['max_deviation_m3'] = list(deviation)
+            positive.append(entry)
+    active = {k for r in positive for k in (r['donor'], r['receiver'])}
+    cells, inactive = [], []
+    for row in rows:
+        key = row['cell_id']
+        if key in ports:
+            continue
+        cell = dict(row, start_volume_m3=E._enc(starts[key]), end_volume_m3=E._enc(ends[key]))
+        if copy_bounds:
+            cell['start_volume_bounds_m3'] = deepcopy(row['start_volume_bounds_m3'])
+            cell['end_volume_bounds_m3'] = deepcopy(row['end_volume_bounds_m3'])
+        if not starts[key] and not ends[key] and key not in active:
+            # Still retained in the certificate; not a positive-volume/sliver
+            # deletion. The transport matrix excludes only exact zero rows.
+            inactive.append(cell)
+        else:
+            cells.append(cell)
+    result = LIVE_SPATIAL.remaining(record, ('cells', 'face_intervals', 'schema'))
+    result.update(schema='atlas.source-bound-spatial-ale-graph.v1', cells=cells, transfers=positive,
+        inactive_zero_measure_cells=inactive,
+        original_face_intervals=deepcopy(transfers) if copy_bounds else LIVE_SPATIAL.reference(transfers),
+        selected_face_representatives=selected,
+        selection='exact bounded circulation; deterministic representative within original intervals, not exact physical quadrature',
+        physical_outer_boundary='closed complete funded cone/radial-shell source; true comoving radial/cone relative flux is zero')
+    return result
+
+
+def _close_record(record, start_volumes_m3, budget, *,
+                  stock_keys=None, physical_surfaces=None):
     """Private arithmetic seam; production entry requires issued bounds."""
     rows = record['cells']; transfers = record['face_intervals']
     reservoir = 'volume-endpoint-reservoir'
@@ -893,27 +945,6 @@ def _close_record(record, start_volumes_m3, budget, *, _selected_fixed=False,
     order_bytes += 8 * sum(_width(r.get('stock_lineage')) for r in rows)
     with LIVE_SPATIAL.workspace(budget, order_bytes) as order_workspace:
         def canonical_choice(order_arena):
-            if _selected_fixed:
-                # The dual selector establishes unique identities and fixed
-                # arcs. Retain the carried-domain, type and port contracts
-                # before using the common graph assembly below.
-                ids = [row['cell_id'] for row in rows]
-                for row in rows:
-                    if row['kind'] != 'algebraic-port':
-                        continue
-                    if _resolved_ports is not None and row['cell_id'] in _resolved_ports:
-                        continue
-                    parent = row.get('collar_cell_id')
-                    order_arena.work(12*(128+len(parent)))
-                    matches = [(axis, end, inward) for axis in range(3)
-                               for end in (0, 1) for inward in (False, True)
-                               if E._hash(dict(collar=parent, axis=axis, end=end,
-                                               inward=inward)) == row['cell_id']]
-                # Keep the existing bounded circulation's exact arithmetic,
-                # incidence checks, work accounting and infeasibility report.
-                # Singleton arcs admit at most one vector regardless of order.
-                with B._Arena(budget) as arena:
-                    return _circulation([reservoir]+ids, edges, arena)
             surface_cache = dict(physical_surfaces or {})
             physical, resolved_ports = _physical_cell_keys(record, stock_keys=stock_keys,
                 physical_surfaces=surface_cache, arena=order_arena, _validated_transfers=True)
@@ -937,19 +968,13 @@ def _close_record(record, start_volumes_m3, budget, *, _selected_fixed=False,
                 coordinate_limbs = max(coordinate_limbs, limbs)
                 return value
 
-            def digest(value):
-                return value
-
-            physical, collar_indices = {}, set()
+            physical = {}
             for row in rows:
                 key = row['cell_id']
                 order_arena.work(1+len(key))
                 kind = row['kind']
                 if kind == 'collar':
-                    at = count(row.get('index'))
-                    row.get('physical_cell_id')
-                    collar_indices.add(at)
-                    physical[key] = (0, at)
+                    physical[key] = (0, count(row.get('index')))
                 elif kind == 'exterior':
                     source, voxel = row.get('source_key'), row.get('voxel_index')
                     physical[key] = (1, source[0], count(source[1]),
@@ -1015,45 +1040,7 @@ def _close_record(record, start_volumes_m3, budget, *, _selected_fixed=False,
             chosen = canonical_choice(order_arena)
         del canonical_choice
     del order_workspace
-    ends = {r['cell_id']: chosen[2*i+1] for i, r in enumerate(rows)}
-    selected = []
-    for row, value in zip(transfers, chosen[2*len(rows):]):
-        result = dict(row, volume_m3=E._enc(value))
-        lo, hi = map(W._decode, row['volume_bounds_m3'])
-        result['max_deviation_m3'] = E._enc(max(value-lo, hi-value))
-        selected.append(result)
-    # Ports impose EACH signed full wall-face partition. They have no material
-    # volume or field: replace each source/port edge with the actual collar
-    # owner after its paired fixed-volume equality has been solved exactly.
-    ports = {r['cell_id']: r['collar_cell_id'] for r in rows if r['kind'] == 'algebraic-port'}
-    positive = []
-    for row in selected:
-        if row.get('partition_total'):
-            continue
-        value = W._decode(row['volume_m3'])
-        if value:
-            positive.append(dict(row, donor=ports.get(row['donor'], row['donor']),
-                receiver=ports.get(row['receiver'], row['receiver'])))
-    active = {k for r in positive for k in (r['donor'], r['receiver'])}
-    cells, inactive = [], []
-    for row in rows:
-        key = row['cell_id']
-        if key in ports:
-            continue
-        cell = dict(row, start_volume_m3=E._enc(starts[key]), end_volume_m3=E._enc(ends[key]))
-        if not starts[key] and not ends[key] and key not in active:
-            # Still retained in the certificate; not a positive-volume/sliver
-            # deletion. The transport matrix excludes only exact zero rows.
-            inactive.append(cell)
-        else:
-            cells.append(cell)
-    result = LIVE_SPATIAL.remaining(record, ('cells', 'face_intervals', 'schema'))
-    result.update(schema='atlas.source-bound-spatial-ale-graph.v1', cells=cells, transfers=positive,
-        inactive_zero_measure_cells=inactive, original_face_intervals=LIVE_SPATIAL.reference(transfers),
-        selected_face_representatives=selected,
-        selection='exact bounded circulation; deterministic representative within original intervals, not exact physical quadrature',
-        physical_outer_boundary='closed complete funded cone/radial-shell source; true comoving radial/cone relative flux is zero')
-    return result
+    return _assemble_graph(record, starts, edges, chosen)
 
 
 def close_spatial_ale(bounds, start_volumes_m3, *, budget):

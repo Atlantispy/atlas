@@ -145,11 +145,6 @@ def forward(owner, step, mesh, *, boundary, absolute_residual_target, execution,
     return value
 
 
-def validate_plan(owner, definition, header, mesh):
-    with _SV.access(definition, header):
-        pass
-
-
 def grouped_account(value, owner, step, mesh, *, cancel=None):
     """Owned canonical global projection; complete ledger remains on value."""
     with LIVE_SPATIAL.input_stack() as _live_inputs, LIVE_SPATIAL.record_access(step.graph, scope=EXCHANGE_RECORD.required_scope(owner)) as graph:

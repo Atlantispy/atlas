@@ -2879,7 +2879,7 @@ edges. Where physical keys cannot order the free choices, the solver examines
 the remaining capacity on each edge. A cycle that can change the flow gives
 a second solution. Traversing one edge out and back makes no change.
 
-[Spatial closure](../../src/atlas_tectonics/integration/coupling/spatial_ale.py#L262)
+[Spatial closure](../../src/atlas_tectonics/integration/coupling/spatial_ale.py#L263)
 requires a unique feasible circulation on this fallback. For the
 [minimum-L1 calculation](../../src/atlas_tectonics/integration/geometry/dual_geometry.py#L246)
 only equally optimal alternatives matter. The solver uses the final dual

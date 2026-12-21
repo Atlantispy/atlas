@@ -5,6 +5,7 @@ from hashlib import sha256
 import os
 import subprocess
 import sys
+from types import CodeType, SimpleNamespace
 import unittest
 
 from atlas_shared.execution import budgets as RES
@@ -172,6 +173,17 @@ class EntryArithmeticTests(unittest.TestCase):
 
 class ClosedGuardHooksAndLazyTests(unittest.TestCase):
     def test_heat_ticks_closure_resolution_and_profile_counts(self):
+        from atlas_tectonics._private.integration.heat import indexed_runtime, joined_consumer
+        from atlas_tectonics.integration.coupling.regional_workflow import CollarWorkflow
+        from atlas_tectonics.integration.geometry import differential_geometry
+
+        shared = SimpleNamespace(G=differential_geometry, J=joined_consumer, Workflow=CollarWorkflow)
+        ticks = DRIVER._ticks(shared)
+        for target, name in (*DRIVER._stages(shared), *ticks):
+            self.assertIsInstance(target.__code__, CodeType, name)
+        self.assertIs(next(target for target, name in ticks if name == 'metric_identity_calls'),
+                      indexed_runtime.metric_identity)
+
         cert_code = DRIVER._closure(CL._guard, 'certificate')
         adm_code = DRIVER._closure(CL._guard, 'admissible')
         self.assertEqual(cert_code.co_name, 'certificate')
