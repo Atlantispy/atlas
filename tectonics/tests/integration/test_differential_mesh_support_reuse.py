@@ -1,4 +1,5 @@
 """Focused unit tests for differential mesh support-size, raw-pose and decoded-record reuse."""
+from contextlib import ExitStack
 from fractions import Fraction as Q
 import gc
 from hashlib import sha256
@@ -10,6 +11,7 @@ from atlas_tectonics._private.codecs import partition_tables as P
 from atlas_tectonics._private.codecs.content_cache import create_retained_scope
 from atlas_tectonics._private.integration.geometry import partition_adapter as PA
 from atlas_shared.execution import budgets as R
+from atlas_tectonics.integration.geometry import component_volume_parallel as CP
 from atlas_tectonics.integration.geometry import differential_geometry as D
 from atlas_tectonics.integration.geometry import differential_mesh as H
 from atlas_tectonics.integration.geometry import volume as V
@@ -136,6 +138,203 @@ def _make_partition_data(budget):
         start_remap="synthetic",
     )
     return body, support
+
+
+class ComponentVolumeOwnerReuseTests(unittest.TestCase):
+    category = 'component-owner-ray-cache'
+
+    @staticmethod
+    def budget(limit=128 << 20):
+        return R.WorkBudget(limit, max_predicate_work_units=1 << 30)
+
+    def setUp(self):
+        source = self.budget()
+        _, row = _make_partition_data(source)
+        constraints = row['constraints']
+        x, y = constraints['edge']['rays']
+        omega = [_q(0), _q(0), _q(Q(1, 7))]
+        x['angular_velocity_rad_s'] = y['angular_velocity_rad_s'] = omega
+        # Two edges share the equatorial ray in the coaxial pair proof.
+        f = dict(x, direction=[_q(0), _q(-1), _q(1)])
+        q = dict(x, direction=[_q(0), _q(1), _q(1)])
+        constraints['left'] = dict(kind='moving-ray-edge', rays=[f, x])
+        constraints['right'] = dict(kind='moving-ray-edge', rays=[x, q])
+        constraints['snapshot'] = dict(kind='snapshot-rotated', constraint=constraints['left'],
+                                       snapshot_offset_s=_q(1), angular_velocity_rad_s=omega)
+        first, second = row['components']
+        first['constraints'] = [['left', 1], ['right', 1], ['snapshot', 1]]
+        second['constraints'] = [['right', 1], ['left', 1], ['snapshot', 1]]
+        row['components'].append(dict(first, logical_cell_id=_ident('cheap'), constraints=[['plane_z', 1]]))
+        self.ids = [part['logical_cell_id'] for part in row['components']]
+        self.support = D._issue(D.DifferentialSupport, row, source)
+        self.constraints = constraints
+
+    def measure(self, queries, index, endpoint='end'):
+        result = queries.measure(self.ids[index], endpoint=endpoint, max_width_m3=Q(2),
+                                 max_leaves=16, positive_witness=True)
+        return result._json, result.measure_id, result.record()['work_units']
+
+    def fresh(self, index, endpoint='end', budget=None):
+        with ComponentVolumeQueries(self.support, budget=budget or self.budget()) as queries:
+            return self.measure(queries, index, endpoint)
+
+    def compare(self, order):
+        budget = self.budget()
+        with ComponentVolumeQueries(self.support, budget=budget, _reuse_poses=True) as queries:
+            for index, endpoint in order:
+                self.assertEqual(self.measure(queries, index, endpoint), self.fresh(index, endpoint))
+        self.assertGreater(budget.statistics()['category_peaks'][self.category], 0)
+        self.assertEqual(budget.reserved_bytes, 0)
+
+    def test_exact_json_identity_and_work(self):
+        self.compare([(0, 'end'), (1, 'end'), (0, 'end')])
+
+    def test_endpoint_isolation(self):
+        for order in [('start', 'end'), ('end', 'start')]:
+            self.compare([(0, endpoint) for endpoint in order])
+
+    def test_pressure_retry_and_second_refusal(self):
+        plain = self.budget()
+        expected = self.fresh(0, budget=plain)
+        for margin, refusals in [(1, 1), (-1, 2)]:
+            budget = self.budget(plain.peak_reserved_bytes + margin)
+            with ComponentVolumeQueries(self.support, budget=budget, _reuse_poses=True) as queries:
+                self.measure(queries, 2)
+                self.assertGreater(queries.cache_reserved_bytes, 0)
+                if refusals == 1:
+                    self.assertEqual(self.measure(queries, 0), expected)
+                    self.assertEqual(self.measure(queries, 1), self.fresh(1))
+                else:
+                    with self.assertRaises(R.MemoryLimitError):
+                        self.measure(queries, 0)
+                self.assertEqual(queries.cache_reserved_bytes, 0)
+            gc.collect()
+            self.assertEqual(budget.statistics()['refusals'], refusals)
+            self.assertEqual(budget.statistics()['predicate_work']['reserved_units'], 0)
+            self.assertEqual(budget.reserved_bytes, 0)
+
+    def test_two_ray_replay_and_overflow(self):
+        budget = self.budget()
+        shared = D._ComponentOwnerCache(budget)
+        self.addCleanup(shared.close)
+        edge = self.constraints['left']
+
+        def exercise(owner, name):
+            with D.B._Arena(budget) as arena:
+                arena._component_ray_cache = D._ComponentRayCache(arena, _shared=owner)
+                poses = [D._component_point_pose(name, edge, Q(1), 4, arena) for _ in range(2)]
+                ray = edge['rays'][1]
+                box = D._ray_box(D._load_vec(ray['direction']), D._load_vec(ray['angular_velocity_rad_s']),
+                                 Q(1), Q(1), 4, arena)
+                return poses, box, arena.work_units
+
+        exercise(shared, 'left')
+        with patch.object(D._ComponentRayCache, 'MAX_ENTRIES', 1):
+            self.assertEqual(exercise(shared, 'left'), exercise(None, 'left'))
+            self.compare([(0, 'end'), (1, 'end')])
+            # The first pose cannot be shared if only one of its rays was funded.
+            capped = D._ComponentOwnerCache(budget)
+            self.addCleanup(capped.close)
+            exercise(capped, 'left')
+            self.assertFalse(capped.poses)
+
+    def test_funded_ray_keys(self):
+        budget = self.budget()
+        shared = D._ComponentOwnerCache(budget)
+        self.addCleanup(shared.close)
+        for names in [('left',), ('right', 'second')]:
+            with D.B._Arena(budget) as arena:
+                arena._component_ray_cache = D._ComponentRayCache(arena, _shared=shared)
+                for name in names:
+                    edge = self.constraints['left' if name == 'second' else name]
+                    D._component_point_pose(name, edge, Q(1), 4, arena)
+        self.assertEqual(len(shared.poses), 3)
+        for _, _, deps, _ in shared.poses.values():
+            self.assertEqual(len(deps), 2)
+            for dep in deps:
+                # Equal but distinct keys retain unfunded rational vectors.
+                self.assertIs(dep, shared.rays[dep][0])
+
+    def test_changed_constraint_bypasses_shared_pose(self):
+        budget = self.budget()
+        original = D._constraint_pose
+
+        def shifted(*args, **kwargs):
+            normal, error, offset = original(*args, **kwargs)
+            return normal, error, offset + Q(1, 4)
+
+        with ComponentVolumeQueries(self.support, budget=budget, _reuse_poses=True) as queries:
+            before = self.measure(queries, 2)
+            with patch.object(D, '_constraint_pose', shifted):
+                after = self.measure(queries, 2)
+                self.assertEqual(after, self.fresh(2))
+                self.assertNotEqual(before, after)
+        self.assertEqual(budget.reserved_bytes, 0)
+
+    def test_retained_failure_owns_input_and_cache(self):
+        budget = self.budget()
+        try:
+            with ComponentVolumeQueries(self.support, budget=budget, _reuse_poses=True) as queries:
+                self.measure(queries, 0)
+                queries.measure(_ident('absent'), endpoint='end', max_width_m3=Q(2), max_leaves=16)
+        except V.VolumeError as exc:
+            self.assertIn('unknown physical support component', str(exc))
+            categories = budget.statistics()['categories']
+            for category in (self.category, 'component-volume-decoded-input'):
+                self.assertGreater(categories[category], 0)
+        else:
+            self.fail('missing component was accepted')
+        gc.collect()
+        self.assertEqual(budget.reserved_bytes, 0)
+
+    def test_worker_baseline_pressure_and_leak(self):
+        order = (2, 0, 1, 0)
+        requests = [CP.request_for(self.support, self.ids[i], 'end', _q(1), Q(2), 16) for i in order]
+        inputs = {self.support.support_id: self.support._json}
+        expected = [self.fresh(i)[0] for i in order]
+
+        def batch(ledger, items):
+            observed = dict(peak=0, body=0)
+            answers = CP.component_answers(items, inputs, lambda: ledger, 1 << 20, observed)
+            self.assertEqual(observed['peak'], ledger.peak_reserved_bytes)
+            self.assertGreater(ledger.statistics()['category_peaks'][self.category], 0)
+            return answers
+
+        ledger = self.budget()
+        self.assertEqual(batch(ledger, requests), expected)
+        self.assertEqual(ledger.reserved_bytes, 0)
+        plain = self.budget()
+        with D._defer_worker_measure_id():
+            with ComponentVolumeQueries(self.support, budget=plain) as queries:
+                queries.measure(self.ids[0], endpoint='end', max_width_m3=Q(2), max_leaves=16,
+                                positive_witness=True)
+        tight = self.budget(8192 + len(self.support._json) + plain.peak_reserved_bytes + 1)
+
+        case = self
+
+        class PressureRequests(list):
+            def __iter__(self):
+                yield self[0]
+                case.assertGreater(tight.statistics()['categories'][case.category], 0)
+                yield self[1]
+                case.assertEqual(tight.statistics()['refusals'], 1)
+                case.assertEqual(tight.statistics()['categories'].get(case.category, 0), 0)
+                yield from self[2:]
+
+        self.assertEqual(batch(tight, PressureRequests(requests)), expected)
+        self.assertEqual(tight.statistics()['refusals'], 1)
+        self.assertEqual(tight.reserved_bytes, 0)
+
+        with ExitStack() as leak:
+            class Requests(list):
+                def __iter__(self):
+                    yield self[0]
+                    leak.enter_context(ledger.reserve(1))
+                    yield from self[1:]
+
+            self.assertEqual(batch(ledger, Requests(requests)), expected[:1] + ['declined'] * 3)
+            self.assertEqual(ledger.reserved_bytes, 1)
+        self.assertEqual(ledger.reserved_bytes, 0)
 
 
 class DifferentialMeshSupportReuseTests(unittest.TestCase):

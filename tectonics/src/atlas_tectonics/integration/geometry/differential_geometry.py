@@ -611,14 +611,63 @@ def _replay_wp23(arena, charges, reserves):
             pass
 
 
+class _ComponentOwnerCache:
+    """Bounded owner-lifetime pose and ray reuse for one isolated support."""
+
+    def __init__(self, budget):
+        self.budget = budget
+        self.poses, self.pose_bytes = {}, 0
+        self.rays, self.ray_bytes = {}, 0
+        self.reserved_bytes = 0
+        self.disabled = False
+        self.stack = ExitStack()
+
+    def _admit(self, size):
+        with ExitStack() as admission:
+            if admission.enter_context(self.budget.try_reserve(size, category='component-owner-ray-cache')):
+                self.stack.enter_context(admission.pop_all())
+                self.reserved_bytes += size
+                return True
+        return False
+
+    def admit_ray(self, key, answer, charges, query_size, owner_size, max_bytes):
+        if owner_size > max_bytes-self.ray_bytes or not self._admit(owner_size):
+            return False
+        self.rays[key] = (key, answer, charges, query_size)
+        self.ray_bytes += owner_size
+        return True
+
+    def admit_pose(self, key, answer, charges, ray_deps, query_size, owner_size, max_entries, max_bytes):
+        if len(self.poses) >= max_entries:
+            return False
+        if owner_size > max_bytes-self.pose_bytes or not self._admit(owner_size):
+            return False
+        self.poses[key] = (answer, charges, ray_deps, query_size)
+        self.pose_bytes += owner_size
+        return True
+
+    def close(self):
+        # Idempotent: called on normal __exit__ and again by the owner's ExitStack.
+        self.rays.clear()
+        self.poses.clear()
+        self.ray_bytes = self.pose_bytes = 0
+        self.stack.close()
+        self.reserved_bytes = 0
+
+    def disable(self):
+        self.disabled = True
+        self.close()
+
+
 class _ComponentRayCache:
     """Bounded exact-input poses retained only by one component-query arena."""
     MAX_ENTRIES = 256
     MAX_BYTES = 2 << 20
 
-    def __init__(self, arena):
+    def __init__(self, arena, *, _shared=None):
         self.owner, self.values, self.retained_bytes = arena, {}, 2048
         self.poses, self.pose_bytes = {}, 0
+        self._shared = _shared
         # Fixed 64-bit metadata inside the existing 2048-byte allowance.
         # No operands/proof graph; levels >= 64 always recompute.
         self.declined_cone_levels = 0
@@ -634,6 +683,7 @@ class _ComponentRayCache:
         # Drop cached objects before returning their retained-capacity leases.
         self.values.clear()
         self.poses.clear()
+        self._shared = None
         self.declined_cone_levels = 0
         # Two bits only, within existing 2048-byte query metadata.
         self.impossible_pair_families = 0
@@ -646,15 +696,25 @@ class _ComponentRayCache:
         return (tuple(ray), tuple(omega), a, b, level,
                 W._history_digest(prior) or tuple((tuple(w), duration) for w, duration in prior))
 
-    def retain(self, key, answer, prior):
-        if len(self.values) >= self.MAX_ENTRIES:
-            return False
+    def _ray_size(self, key, answer, prior):
         ray, omega, a, b, level = key[:5]
         point, error, boxes = answer
         values = (*ray, *omega, a, b, level,
                   *(v for w, duration in prior for v in (*w, duration)),
                   *point, error, *(v for pair in boxes for v in pair))
-        size = V._keep_bytes(values, 12+3*len(prior))
+        return V._keep_bytes(values, 12+3*len(prior))
+
+    def _mirror_ray(self, key, answer, query_size):
+        if len(self.values) >= self.MAX_ENTRIES or query_size > self.MAX_BYTES-self.retained_bytes:
+            return False
+        self.values[key] = answer
+        self.retained_bytes += query_size
+        return True
+
+    def retain(self, key, answer, prior, *, _size=None):
+        if len(self.values) >= self.MAX_ENTRIES:
+            return False
+        size = self._ray_size(key, answer, prior) if _size is None else _size
         if size > self.MAX_BYTES-self.retained_bytes:
             return False
         self.stack.enter_context(self.owner.resource.reserve(size, category='component-ray-cache'))
@@ -662,31 +722,68 @@ class _ComponentRayCache:
         self.retained_bytes += size
         return True
 
+    def _replay_pose(self, arena, charges, ray_deps, shared):
+        if ray_deps:
+            rays = shared.rays
+            for dep in ray_deps:
+                if dep not in self.values:
+                    canon_key, ray_answer, ray_charges, ray_size = rays[dep]
+                    _replay(arena, ray_charges)
+                    self._mirror_ray(canon_key, ray_answer, ray_size)
+        _replay(arena, charges)
+
     def pose(self, name, constraint, time, level, arena):
-        fixed_plane = (_constraint_pose is _ORIGINAL_CONSTRAINT_POSE
+        original = _constraint_pose is _ORIGINAL_CONSTRAINT_POSE
+        fixed_plane = (original
                        and type(constraint) is dict
                        and constraint.get('kind') == 'fixed-plane'
                        and type(name) is str)
         key = name if fixed_plane else (name, time, level)
+        shared = self._shared if original else None
         hit = self.poses.get(key)
         if hit is not None:
-            answer, charges = hit
-            _replay(arena, charges)
+            if len(hit) == 3:
+                answer, charges, ray_deps = hit
+                self._replay_pose(arena, charges, ray_deps, self._shared)
+            else:
+                answer, charges = hit[0], hit[1]
+                _replay(arena, charges)
             return answer
+        if shared is not None:
+            shared_hit = shared.poses.get(key)
+            if shared_hit is not None:
+                answer, charges, ray_deps, query_size = shared_hit
+                self._replay_pose(arena, charges, ray_deps, shared)
+                if len(self.poses) < self.MAX_ENTRIES and query_size <= self.MAX_BYTES-self.pose_bytes:
+                    self.poses[key] = (answer, charges, ray_deps)
+                    self.pose_bytes += query_size
+                return answer
         if len(self.poses) >= self.MAX_ENTRIES:
             return _constraint_pose(constraint, time, time, level, arena)
         recorded = W._Charges(arena)
         recorded._component_ray_cache = self
+        if shared is not None:
+            recorded._ray_deps = []
+            recorded._cacheable = True
         answer = _constraint_pose(constraint, time, time, level, recorded)
         normal, error, offset = answer
         values = (*normal, error, offset) if fixed_plane else (time, level, *normal, error, offset)
-        size = V._keep_bytes(values, len(recorded.counts)+4)+4*len(name)
-        if size <= self.MAX_BYTES-self.pose_bytes:
+        charges = tuple(recorded.counts)
+        query_size = V._keep_bytes(values, len(charges)+4)+4*len(name)
+        if shared is not None and recorded._cacheable:
+            ray_deps = tuple(recorded._ray_deps)
+            owner_size = query_size + 128*(len(ray_deps)+1)
+            if shared.admit_pose(key, answer, charges, ray_deps, query_size, owner_size, self.MAX_ENTRIES, self.MAX_BYTES):
+                if query_size <= self.MAX_BYTES-self.pose_bytes:
+                    self.poses[key] = (answer, charges, ray_deps)
+                    self.pose_bytes += query_size
+                return answer
+        if query_size <= self.MAX_BYTES-self.pose_bytes:
             with ExitStack() as admission:
-                if admission.enter_context(arena.resource.try_reserve(size, category='component-ray-cache')):
+                if admission.enter_context(arena.resource.try_reserve(query_size, category='component-ray-cache')):
                     self.stack.enter_context(admission.pop_all())
-                    self.poses[key] = answer, tuple(recorded.counts)
-                    self.pose_bytes += size
+                    self.poses[key] = (answer, charges)
+                    self.pose_bytes += query_size
         return answer
 
 
@@ -699,17 +796,67 @@ def _component_point_pose(name, constraint, time, level, arena):
 
 def _ray_box(ray, omega, a, b, level, arena, prior=()):
     cache = getattr(arena, '_component_ray_cache', None)
+    recording = isinstance(arena, W._Charges)
+    deps = getattr(arena, '_ray_deps', None) if recording else None
+    shared = None if cache is None or (recording and deps is None) else cache._shared
+    key = None if cache is None else cache.key(ray, omega, a, b, level, arena, prior)
     if cache is not None:
-        key = cache.key(ray, omega, a, b, level, arena, prior)
         if key in cache.values:
+            if shared is not None and deps is not None:
+                shared_hit = shared.rays.get(key)
+                if shared_hit is not None:
+                    canon_key = shared_hit[0]
+                    if canon_key not in deps:
+                        deps.append(canon_key)
+                else:
+                    arena._cacheable = False
             return cache.values[key]
-    counts = arena.counts if isinstance(arena, W._Charges) else None
+        if shared is not None:
+            shared_hit = shared.rays.get(key)
+            if shared_hit is not None:
+                canon_key, answer, ray_charges, query_size = shared_hit
+                if deps is not None:
+                    if canon_key not in deps:
+                        deps.append(canon_key)
+                    if cache._mirror_ray(canon_key, answer, query_size):
+                        _replay(arena.arena, ray_charges)
+                    else:
+                        arena._cacheable = False
+                        _replay(arena, ray_charges)
+                else:
+                    _replay(arena, ray_charges)
+                    cache._mirror_ray(canon_key, answer, query_size)
+                return answer
+    counts = arena.counts if recording else None
     start = len(counts) if counts is not None else 0
-    point, error = W._pose_vector(ray, omega, a, b, level, arena, prior)
+    can_admit_ray = (shared is not None and len(shared.rays) < cache.MAX_ENTRIES
+                     and shared.ray_bytes < cache.MAX_BYTES)
+    ray_rec = W._Charges(arena) if can_admit_ray and not recording else None
+    point, error = W._pose_vector(ray, omega, a, b, level, arena if ray_rec is None else ray_rec, prior)
     answer = point, error, tuple((v-error, v+error) for v in point)
-    if cache is not None and cache.retain(key, answer, prior) and counts is not None:
-        # A retained ray is free on every repeat within this query.
-        del counts[start:]
+    if cache is not None:
+        if can_admit_ray:
+            ray_charges = tuple(counts[start:]) if recording else tuple(ray_rec.counts)
+            query_size = cache._ray_size(key, answer, prior)
+            owner_size = query_size + 128*(1+len(ray_charges))
+            if shared.admit_ray(key, answer, ray_charges, query_size, owner_size, cache.MAX_BYTES):
+                if cache._mirror_ray(key, answer, query_size):
+                    if deps is not None:
+                        deps.append(key)
+                        del counts[start:]
+                elif deps is not None:
+                    arena._cacheable = False
+                return answer
+            if deps is not None:
+                arena._cacheable = False
+            if cache.retain(key, answer, prior, _size=query_size) and counts is not None:
+                del counts[start:]
+            return answer
+        if cache.retain(key, answer, prior):
+            if counts is not None:
+                del counts[start:]
+        if deps is not None:
+            arena._cacheable = False
     return answer
 
 
@@ -7268,7 +7415,7 @@ def _require_component_id(component, logical_cell_id):
 
 def _component_volume_bounds_decoded(support, logical_cell_id, record, arena, *,
         endpoint, max_width_m3, max_leaves, positive_witness, budget, relative_error, _funded=None, _checkpoint=None, _component_index=None,
-        _geometry=None):
+        _geometry=None, _shared_geometry=None, _shared_cache=None):
     if _component_index is None:
         candidate_id = None
         component = next((c for c in record['components']
@@ -7286,10 +7433,14 @@ def _component_volume_bounds_decoded(support, logical_cell_id, record, arena, *,
                                  literals=len(component['constraints']))
     if _geometry is not None:
         layer, cell = _geometry                     # the caller built this record's layer and box and still holds them
+    elif _shared_geometry:
+        layer, cell = _shared_geometry[0]
     else:
         layer_record = record['radial_layer']
         layer = V.RadialLayer(*(W._decode(layer_record[key]) for key in ('radius_m', 'top_depth_m', 'bottom_depth_m')), budget=budget)
         cell = V.CartesianCell.from_record(record['voxel'], budget=budget)
+        if _shared_geometry is not None:
+            _shared_geometry.append((layer, cell))
     time = Q(0) if endpoint == 'start' else W._decode(record['duration_s'])
     quantum = W._quantum(width, max_leaves)
     # Durable completed-query reuse has distinct provenance from a live worker.
@@ -7388,7 +7539,7 @@ def _component_volume_bounds_decoded(support, logical_cell_id, record, arena, *,
     # payload under ONE arena. Exiting this helper does not release it early.
     with nullcontext(arena):
         storage = _ComponentVolumeStorage(arena)
-        arena._component_ray_cache = _ComponentRayCache(arena)
+        arena._component_ray_cache = _ComponentRayCache(arena, _shared=_shared_cache)
         aggregate_peak = 0
         def retain_aggregate(low, high, witness):
             nonlocal aggregate_peak

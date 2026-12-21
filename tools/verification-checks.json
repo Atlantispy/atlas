@@ -1119,6 +1119,29 @@
       "cost_note": "Two matched full-chain executions. Reuse a qualifying uninterrupted release reference."
     },
     {
+      "id": "atlas.geometry.component-volume-owner-reuse",
+      "purpose": "Preserve component results, predicate charges, worker leak detection and memory recovery across repeated queries.",
+      "module": "tectonics/tests/integration/test_differential_mesh_support_reuse.py",
+      "entry_point": "python -B -m unittest tests.integration.test_differential_mesh_support_reuse.ComponentVolumeOwnerReuseTests",
+      "process": "Differential component volume qualification",
+      "owner": "Atlas differential geometry",
+      "consumers": ["Component volume workers"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Development regression for support-local reuse.",
+      "classification_refs": ["docs/SHARED_ENGINEERING.md", "docs/CODING_SAFETY.md#5-source-only-check-and-change-procedure"],
+      "execution": {
+        "stages": ["development"],
+        "trigger": "Changes to component pose replay, owner lifetime or worker reservations",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "actual_enabled": "ON_WHEN_INVOKED",
+        "control": "Python unittest"
+      },
+      "on_failure": "Inspect query work, pose dependencies and the worker ledger before enabling reuse.",
+      "affected_by": ["tectonics/src/atlas_tectonics/integration/geometry/differential_geometry.py","tectonics/src/atlas_tectonics/integration/geometry/component_volume_batch.py","tectonics/src/atlas_tectonics/integration/geometry/component_volume_parallel.py"],
+      "evidence": ["tectonics/tests/integration/test_differential_mesh_support_reuse.py"]
+    },
+    {
       "id": "atlas.geometry.reservoir-cut-plane-order",
       "purpose": "Preserve exact thermal cut selection across rotated and signed frames, reject off-plane faces before clipping and detect later straddles.",
       "module": "tectonics/tests/integration/test_mesh_saves.py",

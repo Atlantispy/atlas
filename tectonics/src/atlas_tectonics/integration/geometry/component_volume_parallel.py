@@ -23,7 +23,8 @@ def component_answers(requests, inputs, new_ledger, room, observed):
     """Same-support decode reuse under one exact child ledger, fresh query arenas.
 
     The expected empty-query baseline is derived from the unchanged issued
-    support charge and the helper's explicit decoded-input reservation. It is
+    support charge and the helper's explicit decoded-input reservation (plus
+    queries.cache_reserved_bytes for its bounded owner-lifetime cache). It is
     not captured from an arbitrary post-query balance: leaked query leases
     cannot silently become an accepted baseline. Refused queries invalidate
     the owner; their parent retries serially for its own original diagnostic.
@@ -42,7 +43,7 @@ def component_answers(requests, inputs, new_ledger, room, observed):
     try:
         for request in requests:
             try:
-                if identity is not None and ledger.reserved_bytes != baseline:
+                if identity is not None and ledger.reserved_bytes != baseline + queries.cache_reserved_bytes:
                     # A retained query graph must not coexist with a freshly
                     # funded ledger under the same envelope. The parent can
                     # do all remaining members serially after this child exits.
@@ -55,7 +56,7 @@ def component_answers(requests, inputs, new_ledger, room, observed):
                         ledger = new_ledger()
                         support = P._support(inputs[request['support_id']], request['support_id'], ledger)
                         baseline = ledger.reserved_bytes + 4096 + support.decoded_capacity
-                        queries = ComponentVolumeQueries(support, budget=ledger)
+                        queries = ComponentVolumeQueries(support, budget=ledger, _reuse_poses=True)
                         queries.__enter__()
                         identity = support.support_id
                     finally:

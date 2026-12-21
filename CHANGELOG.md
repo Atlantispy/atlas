@@ -3,6 +3,11 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev558 - 2026-12-21
+
+- Component volume queries reuse the support’s radial layer and Cartesian cell. Isolated workers also reuse bounded poses and rays, replay predicate work per query and release the cache before retrying a memory refusal. Live IV2 performance remains UNMEASURED.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev557 - 2026-12-21
 
 - Filter reservoir cuts by the first vertex’s exact plane projection before decoding the remaining thermal face vertices. Preserve cut order and reject partial overlaps even after a full match. Live IV2 build count and speed impact remain UNMEASURED pending matched comparison.

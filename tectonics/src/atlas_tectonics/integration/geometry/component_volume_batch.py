@@ -64,22 +64,32 @@ class ComponentVolumeQueries:
     reused after a query fails (its caller may still retain that failed query).
     """
 
-    def __init__(self, support, *, budget, _record=None, _charge=None, _geometry=None):
+    def __init__(self, support, *, budget, _record=None, _charge=None, _geometry=None, _reuse_poses=False):
         self._support, self._budget = support, budget
         self._geometry = _geometry  # with _record: the caller's (layer, box) of that record, used by every query
         self._given = _record       # the caller's decoded record of this support: charged as ours, not decoded again
         # With _record, a callable handing over the caller's live charge of it: adopted, not reserved twice.
         self._charge = _charge
-        self._record = self._owner = None
+        self._record = self._owner = self._shared_cache = None
+        self._reuse_poses = _reuse_poses
+        self._shared_geometry = [] if _geometry is None else None
+        self._failed = False
+
+    @property
+    def cache_reserved_bytes(self):
+        return 0 if self._shared_cache is None else self._shared_cache.reserved_bytes
 
     def __enter__(self):
         return self
 
     def __exit__(self, kind, error, tb):
-        # Do not forcibly release the owner: a failed query can still own its
-        # decoded input after the caller catches it and exits normally here.
-        # The finalizer closes its stack as soon as the last owner reference dies.
-        self._record = self._given = self._charge = self._geometry = None
+        # Do not forcibly release the owner after a failure: a caught failed
+        # query can still own its decoded input and owner cache until its last
+        # reference dies. On normal exit, release the owner cache immediately.
+        cache, self._shared_cache = self._shared_cache, None
+        if cache is not None and not self._failed:
+            cache.close()
+        self._record = self._given = self._charge = self._geometry = self._shared_geometry = None
         self._owner = None
         self._support = None
         self._budget = None
@@ -92,7 +102,8 @@ class ComponentVolumeQueries:
                 max_width_m3=max_width_m3, max_leaves=max_leaves,
                 positive_witness=positive_witness, relative_error=relative_error, _funded=_funded, _checkpoint=_checkpoint, _component_index=_component_index)
         except BaseException:
-            self._geometry = None
+            self._failed = True
+            self._geometry = self._shared_geometry = None
             raise
 
     def _measure(self, logical_cell_id, *, endpoint, max_width_m3, max_leaves,
@@ -101,6 +112,9 @@ class ComponentVolumeQueries:
         with _QueryArena(budget) as arena:
             if self._owner is None:
                 stack = ExitStack()
+                if self._reuse_poses:
+                    self._shared_cache = D._ComponentOwnerCache(budget)
+                    stack.callback(self._shared_cache.close)
                 self._owner = _FailureOwner(stack)
             # Install BEFORE any admission or decode can fail. The query's
             # error, complete payload or retained frame keeps this link alive.
@@ -128,11 +142,27 @@ class ComponentVolumeQueries:
                         raise
                     else:
                         decoder.close()
-            result = D._component_volume_bounds_decoded(support, logical_cell_id,
+            cache = None if self._shared_cache is None or self._shared_cache.disabled else self._shared_cache
+            try:
+                result = D._component_volume_bounds_decoded(support, logical_cell_id,
+                    self._record, arena, endpoint=endpoint, max_width_m3=max_width_m3,
+                    max_leaves=max_leaves, positive_witness=positive_witness,
+                    budget=budget, relative_error=relative_error, _funded=_funded, _checkpoint=_checkpoint,
+                    _component_index=_component_index, _geometry=self._geometry,
+                    _shared_geometry=self._shared_geometry, _shared_cache=cache)
+            except D.MemoryLimitError:
+                if cache is None or cache.reserved_bytes == 0:
+                    raise
+            else:
+                if _checkpoint is not None and positive_witness is True and relative_error is None:
+                    _checkpoint.after(result, budget)
+                return result
+        self._shared_cache.disable()
+        with _QueryArena(budget) as arena:
+            arena._failure_owner._component_volume_input_owner = self._owner
+            return D._component_volume_bounds_decoded(support, logical_cell_id,
                 self._record, arena, endpoint=endpoint, max_width_m3=max_width_m3,
                 max_leaves=max_leaves, positive_witness=positive_witness,
-                budget=budget, relative_error=relative_error, _funded=_funded, _checkpoint=_checkpoint,
-                _component_index=_component_index, _geometry=self._geometry)
-            if _checkpoint is not None and positive_witness is True and relative_error is None:
-                _checkpoint.after(result, budget)
-            return result
+                budget=budget, relative_error=relative_error, _funded=None, _checkpoint=None,
+                _component_index=_component_index, _geometry=self._geometry,
+                _shared_geometry=self._shared_geometry, _shared_cache=None)
