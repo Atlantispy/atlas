@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev555 - 2026-12-21
+
+- Paged `CompactMesh.face_geometry` reuses rational pairs and integer offsets from row sizing. The two read batches leave carried pages reclaimable during scratch and row reservations on standalone calls. Scoped scratch including its dependency costs 15,552 B for four vertices and 27,840 B for twelve.
+- Cached slices cost `size + 8,192` bytes for small columns or `2 * size + 8,192` bytes for native pages. The optional batch registry costs 270,336 B. Active pages can still limit headroom during decoding.
+- UNMEASURED. Hold locally pending the §7.2 performance and memory pressure comparison against dev554.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev554 - 2026-12-21
 
 - `MimeticGeometry.from_compact` batches paged metric reads during sizing and on each side of the row reservation. Removed unused compact metric delegates. Carried pages can reduce available memory for direct allocations under tight budgets. Runtime and peak memory remain unmeasured.

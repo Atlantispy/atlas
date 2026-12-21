@@ -643,11 +643,16 @@ class CompactMeshPairFormattingTests(unittest.TestCase):
     def test_face_geometry_on_published_and_paged_mesh(self):
         from atlas_tectonics._private.integration.heat import hho_k2_closure as H
         with self._published_and_paged() as (_, fresh, cold):
+            charges = []
             for mesh in (fresh, cold):
                 base = mesh._owner.borrow_count
                 with self.subTest(paged=mesh is cold):
                     for j in (0, 1, 2):
                         owned = mesh.face_geometry(j, rational=H.g.mpq)
+                        if mesh is fresh:
+                            charges.append(owned._owner.charged_bytes)
+                        else:
+                            self.assertEqual(owned._owner.charged_bytes, charges[j])
                         row = mesh.face(j)
                         raw = row.value
                         if j == 1:

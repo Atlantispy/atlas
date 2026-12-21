@@ -1124,15 +1124,23 @@ class CompactMesh:
     def _range(self, name, index):
         return slice(*map(int, self._arrays[name][index:index+2]))
 
-    def _row_owner(self, qindexes=(), extra=0):
+    def _row_charge(self, qindexes=(), extra=0, *, collector=None):
         # Hex strings plus Python exact integers/Fractions and the row's lists.
         size = 65536+extra
+        pairs, offsets = self._arrays['q.pair'], self._arrays['int.offset']
         for index in qindexes:
-            if int(index) != NULL:
-                for integer in self._arrays['q.pair'][int(index)]:
-                    start, end = map(int, self._arrays['int.offset'][int(integer):int(integer)+2])
-                    size += 32*(end-start+64)
-        return _view_allocation(self, size)
+            qi = int(index)
+            if qi != NULL:
+                ni, di = map(int, pairs[qi])
+                ns, ne = map(int, offsets[ni:ni+2])
+                ds, de = map(int, offsets[di:di+2])
+                size += 32*(ne-ns+de-ds+128)
+                if collector is not None:
+                    collector.append((ni, ns, ne, di, ds, de))
+        return size
+
+    def _row_owner(self, qindexes=(), extra=0):
+        return _view_allocation(self, self._row_charge(qindexes, extra))
 
     def cell_id(self, index):
         return self.ident(int(self._arrays['c.id'][index, 0]))
@@ -1446,23 +1454,20 @@ class CompactMesh:
         ibytes, offsets, signs, pairs = a['int.bytes'], a['int.offset'], a['int.sign'], a['q.pair']
         # A published segment can still use the producer's in-memory columns.
         in_memory = all(type(col) is np.ndarray for col in (ibytes, offsets, signs, pairs))
-        with (nullcontext() if in_memory else ibytes.columns.read_batch()):
-            vertices = self._range('f.vertex_offset', index)
+        vertices = self._range('f.vertex_offset', index)
+        nv = vertices.stop - vertices.start
+        if in_memory:
             owners = self._range('f.owner_offset', index)
-            nv = vertices.stop - vertices.start
             tag_index = int(a['f.tag'][index])
             extra = self._tag_charge(tag_index) + 1024 * nv
             if nv:
                 fq, fv = a['f.q'][index], a['f.vertex'][vertices]
                 owner = self._row_owner(chain(fq, fv.flat), extra)
-                if in_memory:
-                    buf = memoryview(ibytes)
+                buf = memoryview(ibytes)
 
-                    def integer(i):
-                        start, end = int(offsets[i]), int(offsets[i + 1])
-                        return int(signs[i]) * int.from_bytes(buf[start:end], 'little')
-                else:
-                    integer = self.integer
+                def integer(i):
+                    start, end = int(offsets[i]), int(offsets[i + 1])
+                    return int(signs[i]) * int.from_bytes(buf[start:end], 'little')
 
                 def decode(q):
                     pair = pairs[int(q)]
@@ -1476,7 +1481,42 @@ class CompactMesh:
                 p = area = None
                 ring = ()
             tag = self._tag(tag_index)
-            role = tag.get('geometry_kind', 'unspecified'), tag.get('boundary_role', 'unspecified')
+        else:
+            batch = self._read_context()
+            # Reserve scratch and the row between reads so carried pages can be reclaimed.
+            scratch = _view_allocation(self, 128 + 512 * (6 + 3 * nv)) if nv else None
+            parts = [] if nv else None
+            with batch():
+                owners = self._range('f.owner_offset', index)
+                tag_index = int(a['f.tag'][index])
+                extra = self._tag_charge(tag_index) + 1024 * nv
+                if parts is not None:
+                    fq, fv = a['f.q'][index], a['f.vertex'][vertices]
+                    charge = self._row_charge(chain(fq, fv.flat), extra, collector=parts)
+                    del fq, fv
+                else:
+                    charge = self._row_charge(extra=extra)
+            owner = _view_allocation(self, charge)
+            with batch():
+                if parts is not None:
+                    def decode_part(part):
+                        ni, ns, ne, di, ds, de = part
+                        n = int(signs[ni]) * int.from_bytes(ibytes[ns:ne], 'little')
+                        d = int(signs[di]) * int.from_bytes(ibytes[ds:de], 'little')
+                        return rational(n, d)
+
+                    p = (decode_part(parts[0]), decode_part(parts[1]), decode_part(parts[2]))
+                    area = (decode_part(parts[3]), decode_part(parts[4]), decode_part(parts[5]))
+                    ring = tuple(
+                        (decode_part(parts[k]), decode_part(parts[k + 1]), decode_part(parts[k + 2]))
+                        for k in range(6, len(parts), 3)
+                    )
+                    del parts, scratch
+                else:
+                    p = area = None
+                    ring = ()
+                tag = self._tag(tag_index)
+        role = tag.get('geometry_kind', 'unspecified'), tag.get('boundary_role', 'unspecified')
         return OwnedRow((p, area, ring, owners.stop - owners.start, role, tag.get('kind')), owner)
 
 
