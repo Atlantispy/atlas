@@ -370,13 +370,15 @@ class _Finish:
             self.box.append((left, right))
             self.limits.append((c*max(l-EPS, lower), c*min(h+EPS, upper)))
             self.projected.append((float(c*(l-EPS))/float(c), float(c*(h+EPS))/float(c)))
-        self.stock = [e+r for e, r in zip(load, residual, strict=True)]
         for f, ((i, j, _), amount) in enumerate(zip(low_faces, self.hq, strict=True)):
-            if j is None and f not in fixed and amount:
+            if not amount:
+                continue
+            if j is None and f not in fixed:
                 raise Refused('nonzero outward power')
-            self.stock[i] -= amount
+            load[i] -= amount
             if j is not None:
-                self.stock[j] += amount
+                load[j] += amount
+        self.stock = [e+r for e, r in zip(load, residual, strict=True)]
         self.stats = dict(solves=0, trees=0, cycles=0, nodes=0, flips=0, fallbacks=0)
 
     def public(self, energies):

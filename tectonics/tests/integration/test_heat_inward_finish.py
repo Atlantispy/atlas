@@ -2,6 +2,7 @@
 from concurrent.futures import CancelledError
 from contextlib import nullcontext
 from fractions import Fraction as Q
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -230,3 +231,31 @@ class InwardFinish(unittest.TestCase):
                 finally:
                     inward.METER.finish(meter)
                 self.assertEqual(budget.reserved_bytes, 0)
+
+    def test_finish_init_stock_accumulation_and_guards(self):
+        # Dyadic load + large residual widths; -0.0 exterior and 0.0 interior skip cleanly.
+        old = [inward.Q(10), inward.Q(20), inward.Q(30)]
+        cap = [inward.Q(1)]*3
+        source = [inward.Q(0), inward.Q(1, 8), inward.Q(-1, 4)]
+        fixed = {2: inward.Q(20)}
+        faces = [(0, 1, Q(0)), (1, 2, Q(0)), (0, None, Q(0)), (2, None, Q(0)), (0, 2, Q(0))]
+        high = [1.25, -0.375, 0.5, -0.0, 0.0]
+        residual = [
+            inward.Q(1, 3**1001 - 2),
+            inward.Q(-7, 5**700 + 4),
+            inward.Q(11, 7**500 + 2),
+        ]
+        ar = SimpleNamespace(check=lambda: None)
+        step = inward._Finish(ar, old, cap, source, fixed, faces, [10., 20., 30.], high, residual)
+        ref = [Q(int(e.numerator), int(e.denominator)) + Q(int(s.numerator), int(s.denominator))
+               + Q(int(r.numerator), int(r.denominator))
+               for e, s, r in zip(old, source, residual, strict=True)]
+        for (i, j, _), amount in zip(faces, high, strict=True):
+            ref[i] -= Q(amount)
+            if j is not None:
+                ref[j] += Q(amount)
+        self.assertTrue(all(type(v) is type(inward.Q(0)) for v in step.stock))
+        self.assertEqual(step.stock, ref)
+        bad_high = [1.25, -0.375, 0.5, 0.25, 0.0]
+        with self.assertRaisesRegex(inward.Refused, 'nonzero outward power'):
+            inward._Finish(ar, old, cap, source, fixed, faces, [10., 20., 30.], bad_high, residual)

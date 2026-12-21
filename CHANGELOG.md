@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev544 - 2026-12-21
+
+- Apply signed heat transfers to each cell’s load before adding its exact solver residual once. Skip zero transfers during inward correction.
+- Cover exact stocks, fixed boundary transfers and refusal of unprescribed nonzero outward power. Live IV2 time and memory savings remain unmeasured.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev543 - 2026-12-21
 
 - Format canonical rational pairs directly when a produced compact mesh is bound to its published segment. Reopened segment views still normalise fractions.
