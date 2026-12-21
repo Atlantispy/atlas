@@ -1,6 +1,8 @@
 # Atlas: current development state
 
-**Source baseline** — `remake` on 21 December 2026, tectonics `0.1.0.dev545` and `atlas-shared` `0.1.49`.
+**Source baseline** — `remake` on 21 December 2026, tectonics `0.1.0.dev546` and `atlas-shared` `0.1.49`.
+
+Heat correction (`hho_k2_finish._correct`), both finish kernels (`finish_kernel` and `finish_kernel_owned`), `low_solver_kernel` and `paired_global_balance` share `finish_arithmetic.rational`. With GMP selected, it converts a standard `Fraction` with Python `int` components directly to `mpq`. Saved predictors still pass integer pairs through the list branch in `predictor_saves._decode_rational`.
 
 The [seeded chain](../tectonics/docs/how-it-works/06-physical-integration.md#run-the-iv1--iv2-chain-on-a-seeded-world) now reports its experimental status even on a clean `PASS`. The [kernel checks](../shared/docs/exact.md#qualification) cover selected numerical operations. Both production and scientific acceptance remain false.
 

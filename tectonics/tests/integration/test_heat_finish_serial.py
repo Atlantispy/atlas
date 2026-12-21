@@ -291,7 +291,12 @@ class FinishArithmeticTests(unittest.TestCase):
             'from fractions import Fraction as Q',
             'from atlas_tectonics._private.integration.heat import finish_arithmetic as A',
             'assert A.exact_library() is None',
+            'from decimal import Decimal',
             'assert A.rational([3, 4]) == Q(3, 4)',
+            'assert A.rational((6, -4)) == Q(-3, 2) and A.rational([6, 4]) == Q(3, 2)',
+            'assert A.rational(Q(-7, 3)) == Q(-7, 3) and A.rational(Q(0, 1)) == 0',
+            'assert A.rational(Q(-5, 1)) == -5 and A.rational(Decimal("0.1")) == Q(1, 10)',
+            'assert A.rational("-6/4") == Q(-3, 2)',
             'th, sel = A.feasible_scalar(lambda t: t <= Q(1, 3))',
             'assert abs(th - Q(1, 3)) <= Q(1, 2**64)',
             'bal = A.paired_global_balance([Q(10)], [Q(9)], [(0, None, Q(-1))])',
@@ -307,6 +312,48 @@ class FinishArithmeticTests(unittest.TestCase):
             env=env, capture_output=True, text=True, check=False,
         )
         self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+
+    def test_rational_parity_and_guards(self):
+        if G is None:
+            return
+        from decimal import Decimal
+
+        class UnreducedFraction(Q):
+            @property
+            def numerator(self):
+                return 6
+
+            @property
+            def denominator(self):
+                return 4
+
+        big = Q((1 << 16384) + 3, (1 << 16384) + 5)
+        existing = G.mpq(-11, 13)
+        self.assertIs(A.rational(existing), existing)
+        cases = (
+            Q(-7, 3), Q(0, 1), Q(-5, 1), big,
+            0, -17, 42, True, False,
+            0.0, -0.0, 0.1, -2.5, Decimal('0.1'),
+            '-6/4', '0.25', (6, 4), (6, -4), [6, 4], [6, -4],
+            G.mpz(7), Q(G.mpz(-9), G.mpz(6)), Q(G.mpq(5, 7)),
+        )
+        for value in cases:
+            if isinstance(value, (tuple, list)):
+                want = G.mpq(G.mpz(value[0]), G.mpz(value[1]))
+            else:
+                reduced = Q(value)
+                want = G.mpq(reduced.numerator, reduced.denominator)
+            got = A.rational(value)
+            self.assertIs(type(got), type(existing))
+            self.assertEqual(got, want)
+            self.assertEqual((got.numerator, got.denominator), (want.numerator, want.denominator))
+        sub = A.rational(UnreducedFraction(5, 7))
+        self.assertIs(type(sub), type(existing))
+        self.assertEqual((sub.numerator, sub.denominator), (3, 2))
+        with self.assertRaises(OverflowError):
+            A.rational(float('inf'))
+        with self.assertRaises(ValueError):
+            A.rational(float('nan'))
 
 
 class IssueSealAndCancelTests(unittest.TestCase):

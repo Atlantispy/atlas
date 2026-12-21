@@ -37,6 +37,8 @@ def rational(value):
         return value
     if isinstance(value, (tuple, list)):
         return G.mpq(G.mpz(value[0]), G.mpz(value[1]))
+    if type(value) is Q and type(value.numerator) is int and type(value.denominator) is int:
+        return G.mpq(value)
     value = Q(value)
     return G.mpq(value.numerator, value.denominator)
 
