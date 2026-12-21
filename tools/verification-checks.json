@@ -1122,7 +1122,7 @@
       "id": "atlas.geometry.reservoir-cut-plane-order",
       "purpose": "Preserve exact thermal cut selection across rotated and signed frames, reject off-plane faces before clipping and detect later straddles.",
       "module": "tectonics/tests/integration/test_mesh_saves.py",
-      "entry_point": "python -B -m unittest tectonics.tests.integration.test_mesh_saves.WitnessKnotsAndReservoirCuts.test_reservoir_plane_hits_preserve_cut_order_and_late_straddles -v",
+      "entry_point": "python -B -m unittest tests.integration.test_mesh_saves.WitnessKnotsAndReservoirCuts.test_reservoir_plane_hits_preserve_cut_order_and_late_straddles",
       "process": "Differential thermal mesh boundary qualification",
       "owner": "Atlas differential geometry",
       "consumers": ["Thermal mesh assembly"],
@@ -1130,7 +1130,7 @@
       "classification_reason": "Unit regression for exact reservoir boundary classification.",
       "classification_refs": ["docs/SHARED_ENGINEERING.md", "docs/CODING_SAFETY.md#5-source-only-check-and-change-procedure"],
       "execution": {
-        "stages": ["unit tests"],
+        "stages": ["development"],
         "trigger": "When the reservoir plane regression or mesh saves suite runs",
         "release_state": "NOT_APPLICABLE",
         "debug_state": "NOT_APPLICABLE",

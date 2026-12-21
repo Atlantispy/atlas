@@ -193,8 +193,6 @@ def _reservoir_thermal_boundaries(faces, cells, native_boxes, basal, budget, are
                     raise V.VolumeError('thermal face straddles a reservoir cut; refine its conforming partition')
                 if first_match is None:
                     first_match = dict(cell_id=cell.cell_id, axis=axis, end=end)
-        del locals_by_frame, points
-        local = None
         if first_match is not None:
             face.update(boundary_role='finite-basal-reservoir-exterior-cut',
                         reservoir_cut=first_match)
