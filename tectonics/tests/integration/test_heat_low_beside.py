@@ -377,6 +377,82 @@ class PutRows(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
 
 
+class LowConductances(unittest.TestCase):
+    def test_low_worker_emits_binary64_conductances_and_keeps_exact_solve(self):
+        import decimal
+        import io
+        import numpy as np
+        from atlas_tectonics._exact_runtime import selected
+        from atlas_tectonics._private.integration.heat import low_geometry_kernel, low_solver_kernel
+
+        lib = selected.library()
+        q_type = Q if lib is None else lib.mpq
+        exact = [q_type(0), q_type(1, 3), q_type((1 << 53) + 1, 1), q_type(3, 2**1076),
+                 q_type((1 << 2000) + 1, (1 << 2000) + 3), q_type(1 << 1024, 1)]
+        prepared = dict(boundary={}, rows=[dict(conductance=val) for val in exact])
+        seen_solve = []
+
+        @contextmanager
+        def fake_solve(prep, *_args, **_kwargs):
+            seen_solve.extend(row['conductance'] for row in prep['rows'])
+            yield SimpleNamespace(value=dict(
+                residual_exact=[Q(0)], temperature=np.zeros(4), energy=[Q(0)], faces=[]))
+
+        with tempfile.TemporaryDirectory() as td:
+            inputs, result = Path(td)/'inputs', Path(td)/'result'
+            with inputs.open('wb') as stream:
+                FP._put_rows(stream, 'head', [dict(
+                    k=1., old=[0.]*4, capacity=[1.]*4, dt=DT, source=[0.]*4,
+                    target=HIS.TARGET, geometry_id='g')], lambda: None)
+                for name, rows in (('face_ids', ['f0']), ('incidence', [[(0, 1)]]),
+                                   ('cells', [((0,), ((1., 0., 0.),), (1.,))])):
+                    FP._put_rows(stream, name, rows, lambda: None)
+            hello = dict(clone=FP._clone(), shared=FP._shared_root(), caller=os.getpid(),
+                         context=decimal.getcontext().copy(), settings=FP._settings(),
+                         ledger=FP.WORKER_LEDGER, inputs=str(inputs), result=str(result))
+            in_buf = io.BytesIO(FP._pack(('hello', hello)) + FP._pack(('go',)))
+            out_buf = io.BytesIO()
+            with (decimal.localcontext(),
+                  mock.patch.object(FP.threading, 'Thread'),
+                  mock.patch.object(sys, 'stdin', SimpleNamespace(buffer=in_buf)),
+                  mock.patch.object(sys, 'stdout', SimpleNamespace(buffer=out_buf)),
+                  mock.patch.object(sys, 'path', list(sys.path)),
+                  mock.patch.object(low_geometry_kernel, 'prepare_geometry', return_value=prepared),
+                  mock.patch.object(low_solver_kernel, 'solve', fake_solve)):
+                self.assertEqual(FP._low_worker(), 0)
+            out_buf.seek(0)
+            self.assertEqual(FP._unpack(FP._receive(out_buf))[0][0], 'ready')
+            self.assertEqual(FP._unpack(FP._receive(out_buf))[0][0], 'done')
+            emitted = FP._rows(result, lambda: None)['conductances']
+
+        self.assertEqual([(type(v), v) for v in seen_solve], [(q_type, v) for v in exact])
+        self.assertEqual([type(v) for v in emitted[:5]], [float]*5)
+        self.assertEqual([v.hex() for v in emitted[:5]], [float(v).hex() for v in exact[:5]])
+        self.assertIs(type(emitted[5]), q_type)
+        self.assertEqual(emitted[5], exact[5])
+
+        if lib is None:
+            return
+        from atlas_tectonics._private.integration.heat import hho_k2_finish as inward
+        faces = [(0, 1, 0), (0, 2, 0), (1, 3, 0), (2, 3, 0), (0, None, 0)]
+        got = inward._Laplacian(4, faces, emitted[:5], DT, lambda: None, None)
+        want = inward._Laplacian(4, faces, exact[:5], DT, lambda: None, None)
+        self.assertEqual(got.edges, want.edges)
+        for attr in ('indptr', 'indices', 'data'):
+            self.assertTrue(np.array_equal(getattr(got.matrix, attr), getattr(want.matrix, attr)))
+        for attr in ('diag', 'labels', 'floating'):
+            self.assertTrue(np.array_equal(getattr(got, attr), getattr(want, attr)))
+
+        budget = WorkBudget(1 << 30)
+        owner, info = inward.finish(
+            [300.], [1.], 1., [0.], {'a': ('temperature', 300.)}, [300.], [(0, None, 0)],
+            [emitted[5]], [300.], [0.], ['a'], low_residual=[0.], target=HIS.TARGET, budget=budget)
+        with owner:
+            self.assertEqual(info['arm'], 'passthrough')
+            self.assertTrue(owner.value.record()['exact_bounds_pass'])
+        self.assertEqual(budget.reserved_bytes, 0)
+
+
 class LowAdmission(unittest.TestCase):
     def test_iv2_sized_mesh_books_calibrated_item_bytes_and_refuses_short_ledger(self):
         # An IV2-sized mesh (1,224 cells, 28,130 faces) must cover the measured worker peak plus CHILD_MARGIN.

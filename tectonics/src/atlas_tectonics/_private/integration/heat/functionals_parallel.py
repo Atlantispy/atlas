@@ -2846,13 +2846,22 @@ def _low_worker():
         with low_solver_kernel.solve(prepared, head['old'], head['capacity'], head['dt'], head['source'],
                                      target=head['target'], budget=WorkBudget(hello['ledger'])) as solved:
             low = solved.value
+
+            def wire_conductance(value):
+                # _Laplacian calls float(conductance); keep raw value on overflow so passthrough still succeeds.
+                try:
+                    return float(value)
+                except OverflowError:
+                    return value
+
+            conductances = [wire_conductance(row['conductance']) for row in prepared['rows']]
             with open(hello['result']+'.part', 'wb') as stream:
                 # All the caller's finish reads of LOW, and LOW's own count of its solves. The temperature goes whole:
                 # one binary64 a cell.
                 for name, rows in (('boundary', list(prepared['boundary'].items())),
                                    ('residual_exact', low['residual_exact']), ('temperature', [low['temperature']]),
                                    ('report', [low_solver_kernel.report()]),
-                                   ('conductances', [row['conductance'] for row in prepared['rows']]),
+                                   ('conductances', conductances),
                                    ('energy', low['energy']), ('faces', low['faces'])):
                     _put_rows(stream, name, rows, lambda: None)
         os.replace(hello['result']+'.part', hello['result'])
