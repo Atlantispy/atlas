@@ -166,12 +166,8 @@ def materialise(geometry, *, budget, cancel=None, _trusted=False):
                 q_index = int(q_index)
                 value = q_cache.get(q_index)
                 if value is None:
-                    if view._segment is not None:
-                        frac = view.rational(q_index)
-                        value = G.mpq(frac.numerator, frac.denominator)
-                    else:
-                        pair = a['q.pair'][q_index]
-                        value = G.mpq(view.integer(int(pair[0])), view.integer(int(pair[1])))
+                    pair = a['q.pair'][q_index]
+                    value = G.mpq(view.integer(int(pair[0])), view.integer(int(pair[1])))
                     q_cache[q_index] = value
                 return value
             for index in range(payload.cell_count):

@@ -1129,6 +1129,29 @@
       "evidence": ["tectonics/tests/integration/test_mesh_saves.py"]
     },
     {
+      "id": "atlas.heat.trusted-indexed-metric-pairs",
+      "purpose": "Compare exact cell and face metrics with CompactMesh.rational on published and paged views, including unreduced pairs and release of borrows and budget.",
+      "module": "tectonics/tests/integration/test_mesh_saves.py",
+      "entry_point": "python -B -m unittest tectonics.tests.integration.test_mesh_saves.CompactMeshPairFormattingTests.test_trusted_indexed_metric_pairs -v",
+      "process": "Indexed heat metric preparation",
+      "owner": "Atlas heat integration",
+      "consumers": ["geometry_inventory.prepare", "physical_order"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "The fixture compares the trusted projection with a reference conversion during unit testing.",
+      "classification_refs": ["docs/CODING_SAFETY.md#5-source-only-check-and-change-procedure"],
+      "execution": {
+        "stages": ["unit tests"],
+        "trigger": "When the indexed metric regression test runs",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "actual_enabled": "ON_WHEN_INVOKED",
+        "control": "Python unittest"
+      },
+      "on_failure": "Fail the test and inspect pair conversion and view ownership.",
+      "affected_by": ["tectonics/src/atlas_tectonics/_private/integration/heat/heat_payload_indexed_patch.py", "tectonics/src/atlas_tectonics/_private/codecs/mesh_tables.py", "tectonics/tests/integration/test_mesh_saves.py"],
+      "evidence": ["tectonics/tests/integration/test_mesh_saves.py"]
+    },
+    {
       "id": "atlas.restart.receipt-checkpoint-costs",
       "purpose": "Report the last committed family batch and distinguish missed and saved blobs.",
       "module": "tectonics/tests/integration/test_save_write_cost.py",

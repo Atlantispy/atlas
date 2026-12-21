@@ -582,7 +582,8 @@ class CompactMeshPairFormattingTests(unittest.TestCase):
             gc.collect()
             self.assertEqual(budget.reserved_bytes, 0)
 
-    def test_face_geometry_on_published_and_paged_mesh(self):
+    @contextmanager
+    def _published_and_paged(self):
         from contextlib import closing, nullcontext
         from atlas_tectonics._private.codecs import mesh_tables as M
         from atlas_tectonics._private.codecs.compact_contracts import proofs
@@ -590,7 +591,6 @@ class CompactMeshPairFormattingTests(unittest.TestCase):
         from atlas_tectonics._private.codecs.content_cache import ChargeSpec, create_retained_scope
         from atlas_tectonics._private.codecs.interval_store_set import IntervalStoreSet
         from atlas_tectonics._private.codecs.segment_store import SegmentBackend
-        from atlas_tectonics._private.integration.heat import hho_k2_closure as H
         if __package__ == 'integration':
             from fixtures.heat_fixtures import sheared_grid
         else:
@@ -614,40 +614,70 @@ class CompactMeshPairFormattingTests(unittest.TestCase):
             codec = CompactMeshStoreV3(store, scope=scope, support_source=source)
             view = M.CompactMesh(meta, arrays, support_reader=None, expected_geometry_id=meta['geometry_id'],
                                  budget=budget, scope=scope)
+            del arrays
             ref = codec.publish(view, producer='4'*64)
             with (closing(M.bind_published(view, SegmentBackend().open(store, ref, scope=scope), source)) as fresh,
                   closing(codec.open(ref, expected_geometry_id=meta['geometry_id'])) as cold):
                 self.assertIs(type(cold._arrays['int.bytes']), M.SegmentColumn)
-                for mesh in (fresh, cold):
-                    base = mesh._owner.borrow_count
-                    with self.subTest(paged=mesh is cold):
-                        for j in (0, 1, 2):
-                            owned = mesh.face_geometry(j, rational=H.g.mpq)
-                            row = mesh.face(j)
-                            raw = row.value
-                            if j == 1:
-                                self.assertEqual(owned.value[:3], (None, None, ()))
-                                with self.assertRaisesRegex(H.Refused, 'polygon and owners required'):
-                                    H._face(owned.value, j, (), H._Directed(), None)
-                            else:
-                                self.assertEqual(owned.value, (H._point(raw['centroid_m']),
-                                    H._point(raw['area_vector_m2']), tuple(map(H._point, raw['vertices_m'])),
-                                    len(raw['owners']), (raw.get('geometry_kind', 'unspecified'),
-                                    raw.get('boundary_role', 'unspecified')), raw.get('kind')))
-                                if j == 0:
-                                    self.assertEqual(owned.value[0][0], H.g.mpq(1, 2))
-                                    self.assertEqual(owned.value[-2:], (('cartesian', 'wall'), 'boundary'))
-                            del raw, row, owned
-                            self.assertEqual(mesh._owner.borrow_count, base)
+                # Closing the published view releases the producer owner too.
+                del view
+                yield budget, fresh, cold
+        self.assertEqual(budget.reserved_bytes, 0)
 
-                        def stop(*_):
-                            raise RuntimeError('stop decoding')
-
-                        try:
-                            mesh.face_geometry(0, rational=stop)
-                        except RuntimeError as exc:
-                            self.assertEqual(str(exc), 'stop decoding')
-                            self.assertGreater(mesh._owner.borrow_count, base)
+    def test_face_geometry_on_published_and_paged_mesh(self):
+        from atlas_tectonics._private.integration.heat import hho_k2_closure as H
+        with self._published_and_paged() as (_, fresh, cold):
+            for mesh in (fresh, cold):
+                base = mesh._owner.borrow_count
+                with self.subTest(paged=mesh is cold):
+                    for j in (0, 1, 2):
+                        owned = mesh.face_geometry(j, rational=H.g.mpq)
+                        row = mesh.face(j)
+                        raw = row.value
+                        if j == 1:
+                            self.assertEqual(owned.value[:3], (None, None, ()))
+                            with self.assertRaisesRegex(H.Refused, 'polygon and owners required'):
+                                H._face(owned.value, j, (), H._Directed(), None)
                         else:
-                            self.fail('expected interrupted decode')
+                            self.assertEqual(owned.value, (H._point(raw['centroid_m']),
+                                H._point(raw['area_vector_m2']), tuple(map(H._point, raw['vertices_m'])),
+                                len(raw['owners']), (raw.get('geometry_kind', 'unspecified'),
+                                raw.get('boundary_role', 'unspecified')), raw.get('kind')))
+                            if j == 0:
+                                self.assertEqual(owned.value[0][0], H.g.mpq(1, 2))
+                                self.assertEqual(owned.value[-2:], (('cartesian', 'wall'), 'boundary'))
+                        del raw, row, owned
                         self.assertEqual(mesh._owner.borrow_count, base)
+
+                    def stop(*_):
+                        raise RuntimeError('stop decoding')
+
+                    try:
+                        mesh.face_geometry(0, rational=stop)
+                    except RuntimeError as exc:
+                        self.assertEqual(str(exc), 'stop decoding')
+                        self.assertGreater(mesh._owner.borrow_count, base)
+                    else:
+                        self.fail('expected interrupted decode')
+                    self.assertEqual(mesh._owner.borrow_count, base)
+
+    def test_trusted_indexed_metric_pairs(self):
+        from atlas_tectonics._private.integration.heat.heat_payload_indexed_patch import materialise
+        from gmpy2 import mpq
+
+        with self._published_and_paged() as (budget, fresh, cold):
+            for mesh in (fresh, cold):
+                with self.subTest(paged=mesh is cold):
+                    base = mesh._owner.borrow_count
+                    with materialise(SimpleNamespace(_indexed=mesh), budget=budget, _trusted=True) as result:
+                        graph = result.value
+                        self.assertTrue(graph['_trusted'])
+                        self.assertEqual(graph['faces'][0]['centroid_m'][0], mpq(1, 2))
+                        for rows, column, span in (('cells', 'c.q', slice(1, 4)), ('faces', 'f.q', slice(6))):
+                            self.assertEqual(len(graph[rows]), len(mesh._arrays[column]))
+                            for index, row in enumerate(graph[rows]):
+                                coords = row['centroid_m'] + row.get('area_vector_m2', [])
+                                for value, q in zip(coords, mesh._arrays[column][index, span], strict=True):
+                                    self.assertIs(type(value), mpq)
+                                    self.assertEqual(value, mpq(*mesh.rational(int(q)).as_integer_ratio()))
+                    self.assertEqual(mesh._owner.borrow_count, base)
