@@ -1255,12 +1255,11 @@ class CompactMesh:
             ci = int(a['f.owner'][at])
             yield ci
 
-    def _metric_rationals(self, indices, extra):
-        owner = self._row_owner(indices, extra)
-        return owner, tuple(self.rational(int(q)) for q in indices)
+    def _read_context(self):
+        column = self._arrays['id.bytes']
+        return column.columns.read_batch if type(column) is SegmentColumn else nullcontext
 
-    def _admitted_metric_rationals(self, indices, extra):
-        """The geometry constructor owns scratch for one four- or six-rational row."""
+    def _admitted_metric_parts(self, indices, extra):
         a = self._arrays
         size = 65536+extra
         parts = []
@@ -1270,34 +1269,42 @@ class CompactMesh:
                 start, stop = map(int, a['int.offset'][i:i+2])
                 parts.append((i, start, stop))
                 size += 32*(stop-start+64)
-        owner = _view_allocation(self, size)
+        return size, parts
+
+    def _decode_metric_parts(self, parts):
+        a = self._arrays
         def integer(part):
             i, start, stop = part
             return int(a['int.sign'][i])*int.from_bytes(a['int.bytes'][start:stop], 'little')
-        values = tuple(Fraction(integer(parts[k]), integer(parts[k+1])) for k in range(0, len(parts), 2))
-        return owner, values
+        return tuple(Fraction(integer(parts[k]), integer(parts[k+1])) for k in range(0, len(parts), 2))
 
-    def cell_metrics(self, index):
-        return self._cell_metrics(index, self._metric_rationals)
-
-    def _cell_metrics(self, index, read_rationals):
-        ident = self.cell_id(index)
+    def _cell_metrics(self, index):
+        """The geometry constructor owns scratch for one four-rational cell row."""
         a = self._arrays
-        linked = self._range('c.face_offset', index)
-        owner, values = read_rationals(a['c.q'][index, :4], 64*(linked.stop-linked.start))
+        batch = self._read_context()
+        with batch():
+            ident = self.cell_id(index)
+            linked = self._range('c.face_offset', index)
+            size, parts = self._admitted_metric_parts(a['c.q'][index, :4], 64*(linked.stop-linked.start))
+        owner = _view_allocation(self, size)
+        with batch():
+            values = self._decode_metric_parts(parts)
+            faces, signs = tuple(map(int, a['c.face'][linked])), tuple(map(int, a['c.sign'][linked]))
         return OwnedRow(dict(cell_id=ident, volume=values[0], centre=values[1:],
-            face_indices=tuple(map(int, a['c.face'][linked])), signs=tuple(map(int, a['c.sign'][linked]))), owner)
+            face_indices=faces, signs=signs), owner)
 
-    def face_metrics(self, index, *, include_owners=True):
-        return self._face_metrics(index, include_owners, self._metric_rationals)
-
-    def _face_metrics(self, index, include_owners, read_rationals):
-        ident = self.face_id(index)
+    def _face_metrics(self, index):
+        """The geometry constructor owns scratch for one six-rational face row."""
         a = self._arrays
-        owner, values = read_rationals(a['f.q'][index], 0)
-        claimed = tuple(map(int, a['f.owner'][self._range('f.owner_offset', index)])) if include_owners else None
+        batch = self._read_context()
+        with batch():
+            ident = self.face_id(index)
+            size, parts = self._admitted_metric_parts(a['f.q'][index], 0)
+        owner = _view_allocation(self, size)
+        with batch():
+            values = self._decode_metric_parts(parts)
         return OwnedRow(dict(face_id=ident, centre=values[:3], normal=values[3:],
-            owners=claimed), owner)
+            owners=None), owner)
 
     def _support_position(self, table, ident):
         a, low, high = self._arrays, 0, len(self._arrays['s.id'])

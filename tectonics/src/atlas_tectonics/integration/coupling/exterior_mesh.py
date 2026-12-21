@@ -820,14 +820,6 @@ class ExteriorMesh:
         from atlas_tectonics._private.integration.geometry.exterior_mesh_patch import _view
         return _view(self).face(index)
 
-    def cell_metrics(self, index):
-        from atlas_tectonics._private.integration.geometry.exterior_mesh_patch import _view
-        return _view(self).cell_metrics(index)
-
-    def face_metrics(self, index):
-        from atlas_tectonics._private.integration.geometry.exterior_mesh_patch import _view
-        return _view(self).face_metrics(index)
-
     def support(self, table, identity):
         from atlas_tectonics._private.integration.geometry.exterior_mesh_patch import _view
         return _view(self).support(table, identity)

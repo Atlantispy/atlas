@@ -349,16 +349,8 @@ def _metric_allocation_capacity(record, budget):
 
 
 def _compact_metric_allocation_capacity(view, budget):
-    from atlas_tectonics._private.codecs.mesh_tables import SegmentColumn
-    read_context = nullcontext
-    column = view._arrays['id.bytes']
-    if type(column) is SegmentColumn:
-        from atlas_tectonics._private.codecs.record_views import _Segment
-        if type(column.columns) is _Segment:
-            from atlas_tectonics._private.codecs.interval_store_set import IntervalStoreSet
-            segment = column.columns.segment
-            if type(segment.resolver) is IntervalStoreSet:
-                read_context = lambda: segment.resolver.read_batch(cancel=segment.cancel)
+    from atlas_tectonics._private.codecs.mesh_tables import CompactMesh
+    read_context = view._read_context() if isinstance(view, CompactMesh) else nullcontext
     return _metric_profile_capacity(view.cell_count, view.face_count,
         (view.cell_metric_profile(i) for i in range(view.cell_count)),
         view._face_metric_profiles(), budget, read_context=read_context)
@@ -389,7 +381,7 @@ def _pack_cell(volume, centre, indexes, signs, offsets, vectors, distances, py_c
 
 def _append_compact_face(view, index, faces, centres, normals, *, exact=Q, py_centres=None):
     """Consume one owned metric row; no row borrow escapes on success."""
-    owned = view._face_metrics(index, False, view._admitted_metric_rationals)
+    owned = view._face_metrics(index)
     row = owned.value
     key = row['face_id']
     faces[key] = index
@@ -410,7 +402,7 @@ def _append_compact_face(view, index, faces, centres, normals, *, exact=Q, py_ce
 def _append_compact_cell(view, ci, centres, normals, incidence, keys, decoded, budget, *,
                          exact=Q, py_centres=None):
     """Validate one typed row after the complete scan checked incidence bounds."""
-    owned = view._cell_metrics(ci, view._admitted_metric_rationals)
+    owned = view._cell_metrics(ci)
     row = owned.value
     key = row['cell_id']
     keys.add(key)

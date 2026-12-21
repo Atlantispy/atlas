@@ -346,8 +346,6 @@ class MpqHelperAndTrapTests(unittest.TestCase):
             face_count = len(face_rows)
             cell_count = len(cell_rows)
             _arrays = {'id.bytes': None}
-            def _admitted_metric_rationals(self, *_):
-                raise AssertionError('unused')
             def _face_metrics(self, idx, *_):
                 return SimpleNamespace(value=face_rows[idx])
             def _cell_metrics(self, idx, *_):

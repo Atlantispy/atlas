@@ -583,7 +583,7 @@ class CompactMeshPairFormattingTests(unittest.TestCase):
             self.assertEqual(budget.reserved_bytes, 0)
 
     @contextmanager
-    def _published_and_paged(self):
+    def _published_and_paged(self, *, mutate_face_centroid=True):
         from contextlib import closing, nullcontext
         from atlas_tectonics._private.codecs import mesh_tables as M
         from atlas_tectonics._private.codecs.compact_contracts import proofs
@@ -599,7 +599,8 @@ class CompactMeshPairFormattingTests(unittest.TestCase):
         budget = R.WorkBudget(1 << 29)
         grid = sheared_grid(2, indexed=True)
         grid['support_tables'] = {}
-        grid['faces'][0]['centroid_m'][0] = ['0x2', '0x4']
+        if mutate_face_centroid:
+            grid['faces'][0]['centroid_m'][0] = ['0x2', '0x4']
         grid['faces'][0].update(geometry_kind='cartesian', boundary_role='wall', kind='boundary')
         grid['faces'][1]['vertices_m'] = []
         meta, arrays = M.pack_mesh(grid, support_writer=None, budget=budget)
@@ -623,6 +624,21 @@ class CompactMeshPairFormattingTests(unittest.TestCase):
                 del view
                 yield budget, fresh, cold
         self.assertEqual(budget.reserved_bytes, 0)
+
+    def test_mimetic_metrics_on_published_and_paged_mesh(self):
+        from atlas_tectonics.integration.heat.mimetic_heat import MimeticGeometry
+
+        with self._published_and_paged(mutate_face_centroid=False) as (budget, fresh, cold):
+            baseline = fresh._owner.borrow_count, cold._owner.borrow_count
+            published = MimeticGeometry.from_compact(fresh, budget=budget)
+            paged = MimeticGeometry.from_compact(cold, budget=budget)
+            self.assertEqual(published._cells, paged._cells)
+            self.assertEqual(published._incidence, paged._incidence)
+            self.assertEqual(published._face_ids, paged._face_ids)
+            self.assertEqual(published.geometry_id, paged.geometry_id)
+            del published, paged
+            gc.collect()
+            self.assertEqual((fresh._owner.borrow_count, cold._owner.borrow_count), baseline)
 
     def test_face_geometry_on_published_and_paged_mesh(self):
         from atlas_tectonics._private.integration.heat import hho_k2_closure as H

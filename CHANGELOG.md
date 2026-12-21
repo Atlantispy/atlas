@@ -3,6 +3,11 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev554 - 2026-12-21
+
+- `MimeticGeometry.from_compact` batches paged metric reads during sizing and on each side of the row reservation. Removed unused compact metric delegates. Carried pages can reduce available memory for direct allocations under tight budgets. Runtime and peak memory remain unmeasured.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev553 - 2026-12-21
 
 - `CompactMesh.face_geometry` batches paged column reads per face so repeated lookups can reuse verified pages. In-memory reads are unchanged. Full-mesh timings, live IV2 time and peak memory remain unmeasured.
