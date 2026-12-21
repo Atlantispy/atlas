@@ -1,6 +1,8 @@
 # Atlas: current development state
 
-**Source baseline** — `remake` on 21 December 2026, tectonics `0.1.0.dev550` and `atlas-shared` `0.1.49`.
+**Source baseline** — `remake` on 21 December 2026, tectonics `0.1.0.dev551` and `atlas-shared` `0.1.49`.
+
+`hho_k2_closure.build` reads compact polygons through `CompactMesh.face_geometry` without hexadecimal conversion. Live IV2 time and peak memory remain unmeasured.
 
 Heat correction (`hho_k2_finish._correct`), both finish kernels (`finish_kernel` and `finish_kernel_owned`), `low_solver_kernel` and `paired_global_balance` share `finish_arithmetic.rational`. With GMP selected, it converts a standard `Fraction` with Python `int` components directly to `mpq`. Saved predictors still pass integer pairs through the list branch in `predictor_saves._decode_rational`. `functionals_kernel.mq` uses the same direct conversion while retaining its GMP requirement and numerator/denominator fallback.
 

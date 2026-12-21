@@ -1433,6 +1433,46 @@ class CompactMesh:
         return OwnedRow(json.loads(raw), (owner, decoded_owner))
 
 
+    def face_geometry(self, index, *, rational):
+        """Project the polygon for heat assembly. Empty rings omit both f.q vectors."""
+        a = self._arrays
+        ibytes, offsets, signs, pairs = a['int.bytes'], a['int.offset'], a['int.sign'], a['q.pair']
+        # A published segment can still use the producer's in-memory columns.
+        in_memory = all(type(col) is np.ndarray for col in (ibytes, offsets, signs, pairs))
+        with (nullcontext() if in_memory else self._row_batch()):
+            vertices = self._range('f.vertex_offset', index)
+            owners = self._range('f.owner_offset', index)
+            nv = vertices.stop - vertices.start
+            tag_index = int(a['f.tag'][index])
+            extra = self._tag_charge(tag_index) + 1024 * nv
+            if nv:
+                fq, fv = a['f.q'][index], a['f.vertex'][vertices]
+                owner = self._row_owner(chain(fq, fv.flat), extra)
+                if in_memory:
+                    buf = memoryview(ibytes)
+
+                    def integer(i):
+                        start, end = int(offsets[i]), int(offsets[i + 1])
+                        return int(signs[i]) * int.from_bytes(buf[start:end], 'little')
+                else:
+                    integer = self.integer
+
+                def decode(q):
+                    pair = pairs[int(q)]
+                    return rational(integer(int(pair[0])), integer(int(pair[1])))
+
+                p = tuple(map(decode, fq[:3]))
+                area = tuple(map(decode, fq[3:]))
+                ring = tuple(tuple(map(decode, point)) for point in fv)
+            else:
+                owner = self._row_owner(extra=extra)
+                p = area = None
+                ring = ()
+            tag = self._tag(tag_index)
+            role = tag.get('geometry_kind', 'unspecified'), tag.get('boundary_role', 'unspecified')
+        return OwnedRow((p, area, ring, owners.stop - owners.start, role, tag.get('kind')), owner)
+
+
 class _OwnedArray(np.ndarray):
     """A bounded slice retains its actual charged source, including escapes."""
     def __array_finalize__(self, source):

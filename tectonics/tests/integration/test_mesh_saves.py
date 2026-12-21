@@ -581,3 +581,73 @@ class CompactMeshPairFormattingTests(unittest.TestCase):
             scope.close()
             gc.collect()
             self.assertEqual(budget.reserved_bytes, 0)
+
+    def test_face_geometry_on_published_and_paged_mesh(self):
+        from contextlib import closing, nullcontext
+        from atlas_tectonics._private.codecs import mesh_tables as M
+        from atlas_tectonics._private.codecs.compact_contracts import proofs
+        from atlas_tectonics._private.codecs.compact_store import CompactMeshStoreV3
+        from atlas_tectonics._private.codecs.content_cache import ChargeSpec, create_retained_scope
+        from atlas_tectonics._private.codecs.interval_store_set import IntervalStoreSet
+        from atlas_tectonics._private.codecs.segment_store import SegmentBackend
+        from atlas_tectonics._private.integration.heat import hho_k2_closure as H
+        if __package__ == 'integration':
+            from fixtures.heat_fixtures import sheared_grid
+        else:
+            from ..fixtures.heat_fixtures import sheared_grid
+
+        budget = R.WorkBudget(1 << 29)
+        grid = sheared_grid(2, indexed=True)
+        grid['support_tables'] = {}
+        grid['faces'][0]['centroid_m'][0] = ['0x2', '0x4']
+        grid['faces'][0].update(geometry_kind='cartesian', boundary_role='wall', kind='boundary')
+        grid['faces'][1]['vertices_m'] = []
+        meta, arrays = M.pack_mesh(grid, support_writer=None, budget=budget)
+        with (tempfile.TemporaryDirectory() as folder, proofs(False),
+              closing(create_retained_scope(budget, process_epoch='polygon')) as scope,
+              closing(IntervalStoreSet.create_migration(str(Path(folder)/'catalog.json'),
+                                                       workflow_id='1'*64, scope=scope)) as stores,
+              closing(stores.begin_interval(None, producer_identity='2'*64, runtime_identity='3'*64)) as store,
+              closing(scope.reserve(ChargeSpec('empty-support', 64)).commit(None)) as support):
+            source = SimpleNamespace(binding=SimpleNamespace(to_wire=lambda: {}), _owner=support,
+                                     _partition=SimpleNamespace(record=SimpleNamespace(_read_batch=nullcontext)))
+            codec = CompactMeshStoreV3(store, scope=scope, support_source=source)
+            view = M.CompactMesh(meta, arrays, support_reader=None, expected_geometry_id=meta['geometry_id'],
+                                 budget=budget, scope=scope)
+            ref = codec.publish(view, producer='4'*64)
+            with (closing(M.bind_published(view, SegmentBackend().open(store, ref, scope=scope), source)) as fresh,
+                  closing(codec.open(ref, expected_geometry_id=meta['geometry_id'])) as cold):
+                self.assertIs(type(cold._arrays['int.bytes']), M.SegmentColumn)
+                for mesh in (fresh, cold):
+                    base = mesh._owner.borrow_count
+                    with self.subTest(paged=mesh is cold):
+                        for j in (0, 1, 2):
+                            owned = mesh.face_geometry(j, rational=H.g.mpq)
+                            row = mesh.face(j)
+                            raw = row.value
+                            if j == 1:
+                                self.assertEqual(owned.value[:3], (None, None, ()))
+                                with self.assertRaisesRegex(H.Refused, 'polygon and owners required'):
+                                    H._face(owned.value, j, (), H._Directed(), None)
+                            else:
+                                self.assertEqual(owned.value, (H._point(raw['centroid_m']),
+                                    H._point(raw['area_vector_m2']), tuple(map(H._point, raw['vertices_m'])),
+                                    len(raw['owners']), (raw.get('geometry_kind', 'unspecified'),
+                                    raw.get('boundary_role', 'unspecified')), raw.get('kind')))
+                                if j == 0:
+                                    self.assertEqual(owned.value[0][0], H.g.mpq(1, 2))
+                                    self.assertEqual(owned.value[-2:], (('cartesian', 'wall'), 'boundary'))
+                            del raw, row, owned
+                            self.assertEqual(mesh._owner.borrow_count, base)
+
+                        def stop(*_):
+                            raise RuntimeError('stop decoding')
+
+                        try:
+                            mesh.face_geometry(0, rational=stop)
+                        except RuntimeError as exc:
+                            self.assertEqual(str(exc), 'stop decoding')
+                            self.assertGreater(mesh._owner.borrow_count, base)
+                        else:
+                            self.fail('expected interrupted decode')
+                        self.assertEqual(mesh._owner.borrow_count, base)

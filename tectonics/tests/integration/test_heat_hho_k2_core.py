@@ -2122,3 +2122,34 @@ else:
         proc = subprocess.run([sys.executable, '-B', '-c', code], capture_output=True, text=True,
                               env=dict(os.environ, ATLAS_EXACT_ARITHMETIC='python'))
         self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_compact_face_build(self):
+        H = core.closure
+        cell = H._cell
+        for shear in (Q(1, 4), Q(1, 3)):
+            grid, compact, _, _, budget = heat_fixture(2, shear)
+            reference = {}
+            for geo in (MH.MimeticGeometry(grid, budget=budget), compact):
+                seen = set()
+
+                def compare(row, faces, intervals, cancel):
+                    for j in row[2]:
+                        if j in seen:
+                            continue
+                        seen.add(j)
+                        f = faces[j]
+                        self.assertTrue(all(type(x) is H.g.mpq for x in (*f.a, *f.p)))
+                        # Snapshot at first use, before quadrature changes panels and exact recovery drops fan.
+                        fields = {k: v.tolist() if isinstance(v, np.ndarray) else v
+                                  for k, v in vars(f).items() if k not in ('panels', 'cancel')}
+                        self.assertEqual(f.panels, {})
+                        if geo is compact:
+                            self.assertEqual(fields, reference[j])
+                        else:
+                            reference[j] = fields
+                    return cell(row, faces, intervals, cancel)
+
+                with patch.object(H, '_cell', compare), core.assemble(geo, 1., budget=budget):
+                    self.assertEqual(len(seen), len(grid['faces']))
+            self.assertEqual({r['wall'] for r in reference.values()}, {True, False})
+            self.assertTrue(any(('fan' in r) == (shear == Q(1, 3)) for r in reference.values()))

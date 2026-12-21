@@ -192,13 +192,22 @@ def _small(q):
 
 
 def _face(raw,j,linked,I,cancel):
-    if not raw.get('vertices_m') or len(raw.get('owners',()))!=len(linked):
-        raise Refused(('polygon and owners required',j))
-    a,p = _point(raw['area_vector_m2']),_point(raw['centroid_m'])
+    if type(raw) is tuple:
+        p,a,ring,owner_count,role,kind = raw
+        if not ring or owner_count!=len(linked):
+            raise Refused(('polygon and owners required',j))
+    else:
+        if not raw.get('vertices_m') or len(raw.get('owners',()))!=len(linked):
+            raise Refused(('polygon and owners required',j))
+        a,p = _point(raw['area_vector_m2']),_point(raw['centroid_m'])
+        ring = None
+        role = raw.get('geometry_kind','unspecified'),raw.get('boundary_role','unspecified')
+        kind = raw.get('kind')
     k = max(axes,key=lambda i:abs(a[i]))
     if not a[k]:
         raise Refused(('zero face area',j))
-    ring = tuple(map(_point,raw['vertices_m']))
+    if ring is None:
+        ring = tuple(map(_point,raw['vertices_m']))
     off = [F.sub(t,p) for t in ring]
     edges = [F.sub(t,ring[0]) for t in ring[1:]]
     fan = []
@@ -210,8 +219,7 @@ def _face(raw,j,linked,I,cancel):
     if area != tuple(orient*2*x for x in a):
         raise ValueError('Polygon area does not match declared face area')
     f = _Face(j=j,a=a,p=p,k=k,ring=ring if len(linked)==1 else None,fan=fan,orient=orient,wall=len(linked)==1,
-             role=(raw.get('geometry_kind','unspecified'),raw.get('boundary_role','unspecified')),
-             kind=raw.get('kind'),panels={},cancel=cancel,
+             role=role,kind=kind,panels={},cancel=cancel,
              tri=[(t,orient*av[k]/(2*a[k])) for t,av in fan if av[k]])
     # The exact route is cheap for small dyadic boxes, whose chart axes often tie.
     f.small = len(ring)==4 and all(_small(x) for row in (a,p,*ring) for x in row)
@@ -654,10 +662,12 @@ def build(geometry,conductivity,append,keys,budget,cancel,quad_live,wall_lease,c
             linked = geometry._incidence[j]
             if view is None:
                 raw = record['faces'][j]
+                n_vertices = len(raw.get('vertices_m',()))
             else:
-                owned = view.face(j)
+                owned = view.face_geometry(j,rational=g.mpq)
                 raw = owned.value
-            cost = 8192+6144*max(1,len(raw.get('vertices_m',()))-2)
+                n_vertices = len(raw[2])
+            cost = 8192+6144*max(1,n_vertices-2)
             live += cost
             frontier.reserve_at_least(live)
             faces[j] = _face(raw,j,linked,I,cancel)
