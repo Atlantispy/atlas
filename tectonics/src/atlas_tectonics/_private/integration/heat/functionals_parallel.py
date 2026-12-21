@@ -2472,7 +2472,7 @@ def _worker():
 LOW_MIN_CELLS, LOW_MIN_FACES = 2048, 8192
 LOW_LOOK_SECONDS = .02                      # how often the assembling caller looks for the child's messages
 LOW_CHILD_BYTES = 160 << 20                 # a ready child's interpreter and libraries, in the admission estimate
-LOW_ITEM_BYTES = 16384                      # and what LOW holds a cell or face, in the same estimate
+LOW_ITEM_BYTES = 49_152                     # and what LOW holds a cell or face, in the same estimate
 LOW_CALLER_BYTES = 256 << 20                # the assembling caller's own growth beside its tables, in that estimate
 LOW_FRAME_ITEMS, LOW_FRAME_BYTES = 8192, 4 << 20    # most rows in one frame of the two files, and most bytes
 LOW_FILE_ERRORS = (OSError, EOFError, pickle.PickleError, struct.error)     # a file that cannot be written or read

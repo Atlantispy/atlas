@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev535 - 2026-12-21
+
+- Raise the LOW heat worker's memory estimate from 16 to 48 KiB per cell or face to cover the observed IV1 and IV2 peaks. This safety adjustment can send LOW work inline when memory is tight.
+- Cover the free-memory and ledger limits in an IV2-sized test. Revisit the estimate if `workers_peak_bytes + CHILD_MARGIN` approaches the booked child memory in IV3 or later.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev534 - 2026-12-21
 
 - Route oversized coarse heat matrices to the multilevel solver. Widen sparse indices when needed and budget for temporary conversions. Cell counts, pair ranks and direct leaf solves retain their 32-bit limits.

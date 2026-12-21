@@ -8,7 +8,7 @@ import struct
 from pathlib import Path
 import sys
 import tempfile
-from types import MethodType
+from types import MethodType, SimpleNamespace
 import unittest
 from unittest import mock
 
@@ -333,6 +333,34 @@ class PutRows(unittest.TestCase):
             self.assertEqual(len(retry_dumped), 3)       # [large, large] rejected -> [large], [large]
             self.assertEqual(retry_data, [None] * 3)
             self.assertEqual(FP._rows(out, lambda: None)['cells'], [large, large])
+
+
+class LowAdmission(unittest.TestCase):
+    def test_iv2_sized_mesh_books_calibrated_item_bytes_and_refuses_short_ledger(self):
+        # An IV2-sized mesh (1,224 cells, 28,130 faces) must cover the measured worker peak plus CHILD_MARGIN.
+        geom = SimpleNamespace(_cells=[()] * 1224, _face_ids=[0] * 28130, _incidence=[])
+        seen, meter = [], mock.Mock(categories=None, failed=False)
+
+        def record_guard(workers, child_bytes, free_bytes):
+            seen.append((workers, child_bytes, free_bytes))
+            return False
+
+        def start(budget):
+            return FP._LowBeside().start(geom, 1., {}, [], [], 1., [], Q(1, 10**11), budget, lambda: None)
+
+        with (mock.patch.object(FP.METER, 'active', return_value=meter),
+              mock.patch.object(FP, 'starting', return_value=2),
+              mock.patch.object(FP, '_observer_bound', return_value=False),
+              mock.patch('os.cpu_count', return_value=4),
+              mock.patch('atlas_shared.machine.resources_monitor.free_memory', return_value=16 << 30),
+              mock.patch('atlas_shared.machine.resources_gate.under_guard', side_effect=record_guard)):
+            self.assertEqual(start(WorkBudget(16 << 30)), 'no free memory')
+            expected = FP.LOW_CHILD_BYTES + 49_152 * (1224 + 28130) + FP.METER.CHILD_MARGIN
+            self.assertEqual(seen, [(1, expected, (16 << 30) - FP.LOW_CALLER_BYTES)])
+            self.assertGreaterEqual(expected, 1_565_454_336)   # aiv529 IV2: 1,431,236,608 held + 134,217,728 margin
+            tight = WorkBudget(FP.LOW_CALLER_BYTES + expected + FP.LEDGER_HEADROOM - 1)
+            self.assertEqual(start(tight), 'no room on the ledger')
+            self.assertEqual(len(seen), 1)
 
 
 if __name__ == '__main__':
