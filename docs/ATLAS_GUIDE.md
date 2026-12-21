@@ -52,6 +52,8 @@ A contact can appear halfway through a step and disappear before the end. Atlas 
 
 **Look deeper** · [Transport and regridding](../tectonics/docs/how-it-works/01-foundations.md#w02-preserve-material-while-changing-its-location-and-representation) · [Moving state](../tectonics/docs/I05_MOVING_STATE.md) · [Directional transfers](SYSTEMS_REFERENCE.md#motion-and-transfer)
 
+Imagine a plate turning one degree every million years around the same axis. After three million years, Atlas can describe that part of its history as one three-degree turn. If the axis or rate changes, it keeps the turns in order. The interval now being calculated stays separate so Atlas can still follow a boundary as it moves.
+
 ## Following the heat
 
 A cup and a bath can have the same temperature while holding very different amounts of thermal energy. In Atlas, rock carries energy as it moves. Heat can also pass through a shared surface while the rock stays in place. Melting consumes energy and changes the material. Each process needs its own account.
@@ -137,6 +139,12 @@ A memory reservation is space the program sets aside in its budget. The operatin
 
 [Execution and resources](SYSTEMS_REFERENCE.md#execution-and-resources) · [Machine limits](../shared/docs/machine.md)
 
+### Why solve a smaller heat problem?
+
+Imagine a temperature estimate that is a little too warm across an entire region. Correcting one cell at a time may take many passes to clear that broad error. Atlas can group cells through their shared boundaries, estimate a correction on a smaller problem and carry it back to the detailed one. It limits extra passes when the groups have barely reduced the work. The detailed calculation still has to meet its accuracy requirements.
+
+In a [resumed second interval](SYSTEMS_REFERENCE.md#heat-solver-memory-and-time), the heat predictor worked for about 153 seconds while the main process built the detailed equations. When the main process needed the answer, it was ready. Zero waiting time can hide substantial work.
+
 ## What is saved
 
 | If you want to… | Keep or use… |
@@ -160,6 +168,8 @@ Yes, for compatible saves. Suppose you made a world on Monday, updated Atlas on 
 The same distinction matters when a long job stops. If three outputs were saved and the fourth was interrupted, a new-world job or an assembled tectonics job can pick up at the fourth output. A column project continues from the last step it committed. Keep the original save and the [record of which build did each part](SYSTEMS_REFERENCE.md#continuing-across-builds). A fresh run made entirely with Tuesday’s software could give a different answer.
 
 For a [diagnostic interval chain](DIAGNOSTIC_RESTART.md#stage-an-unfinished-diagnostic), point your own Atlas installation at the saved journal. By default it reads the save as data and uses your local software. You can preview where work would resume without launching it. Atlas marks this kind of import as diagnostic only.
+
+If the first interval after an update remeasures a region, the save can still be usable. For example, an older save might describe a rotation as a series of short turns. Atlas can use the saved world and calculate the volume again if it cannot match that description to the combined turn.
 
 ## What a pass means
 

@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev550 - 2026-12-21
+
+### Documentation
+
+- Explain when Atlas can combine earlier rotations and reuse exact geometry across intervals.
+- Describe heat solver scaling, memory limits and how to interpret overlapping times in a resumed diagnostic run.
+- Clarify how Atlas stores mesh data and identifies completed outputs when continuing a saved job.
+
 ## 0.1.0.dev549 - 2026-12-21
 
 - Convert standard `Fraction` values with Python `int` components directly to `mpq` in `functionals_kernel.mq`. Keep the GMP requirement and the existing two-argument conversion for other inputs. Live IV2 time and peak memory remain unmeasured.

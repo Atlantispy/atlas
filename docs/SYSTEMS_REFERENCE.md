@@ -45,6 +45,8 @@ In an incompressible creeping-flow example, `−∇p + ∇·τ + ρg = 0` and `�
 
 The physical Q2 boundary projection solves each velocity component separately. The global condition number still uses the largest singular value across all blocks divided by the smallest across all blocks. Equal masks share the scalar face mass. Changed rounding can invalidate a saved trace and its dependent solutions even when the face moments remain reusable.
 
+For regional dry strength, the normalisation scale includes the magnitude of effective pressure. This matters under tension even when deviatoric stress vanishes. At a discontinuity the selected endpoint and its adjacent cell must agree on ownership. Missing point owners and unsupported endpoint choices raise `MotionReductionError`. See the [regional corrections](../CHANGELOG.md#010dev516---2026-12-20).
+
 ## Motion and transfer
 
 The [moving-state method](../tectonics/docs/I05_MOVING_STATE.md) separates transport of history from updates to properties. For a control face with velocity w, oriented normal n and material velocity v, let `u = (v−w)·n`. The two volume streams are the integrals of `max(u,0)` and `max(−u,0)` over the physical face and time. The net outward volume is their difference. Each donor's composition and density determine material transfer. In the limiting case of material moving exactly with the face, this relative flux vanishes.
@@ -73,6 +75,12 @@ For fixed walls, [rolling lookahead](../tectonics/src/atlas_tectonics/integratio
 Here ALE means arbitrary Lagrangian–Eulerian. Material can move relative to the calculation grid. The calculation must reconcile the occupied volume at both endpoints with the transfers during the step. A valid balance does not uniquely determine which of several admissible paths carried the material. See the [implicit chain measurements](../tectonics/docs/how-it-works/06-physical-integration.md#measure-implicit-transport-on-a-chain) and [tie handling](../tectonics/docs/how-it-works/06-physical-integration.md#when-physical-ordering-leaves-a-choice).
 
 **Component volumes.** A partition that only needs non-emptiness can avoid a volume sum for a non-degenerate clipped box. For a requested enclosure, a root already meeting the stop rule stays out of the refinement queue. The [component query](../tectonics/src/atlas_tectonics/integration/geometry/differential_geometry.py) can bound the outer polyhedron in local coordinates, rounding the limits outwards on a dyadic grid. It trims when at least one side falls to at most three quarters of its length and splits the longest side when refinement is needed. The collar shell calculation also splits the longest side but omits this trim. Different subdivisions can give different valid bounds at the same requested width. Compare enclosures and downstream acceptance separately from byte equality.
+
+### Reusing exact geometry
+
+The [dual geometry route](../tectonics/src/atlas_tectonics/integration/geometry/dual_geometry.py) passes the selected edge volumes to [graph assembly](../tectonics/src/atlas_tectonics/integration/coupling/spatial_ale.py). Once those values are fixed, another circulation solve would repeat the selection. The geometric graph owns its copied bounds. This reuse keeps the material and geometric accounts distinct.
+
+For a directed quadratic flux, [native projection](../tectonics/src/atlas_tectonics/integration/geometry/native_projection.py) maps the requested rectangle to the unit square. Along each axis the quadratic power coefficients `(a,b,c)` become Bernstein coefficients `(a, a+b/2, a+b+c)`. The minimum and maximum of the nine resulting coefficients enclose the polynomial because the basis weights are non-negative and sum to one. The GMP route uses exact rationals and returns reduced fractions. The Python route remains available. [Taylor arithmetic](../tectonics/src/atlas_tectonics/integration/coupling/q2_directed.py) skips known zero coefficients while still evaluating the leading division or square root to determine whether the branch is valid.
 
 ## Heat from equations to stored values
 
@@ -127,9 +135,21 @@ In the [dev358 regional C3 comparison](https://github.com/Atlantispy/atlas/commi
 
 **Reading overlapping times.** The [low-order predictor](../tectonics/src/atlas_tectonics/_private/integration/heat/functionals_parallel.py#L2797) can run beside high-order assembly on a metered call with multiple heat workers configured, sufficient memory and no assembly observer. The provisional threshold is 2,048 cells **or** 8,192 faces. The child ends before solver preparation. Check `low_beside` even when `workers` is 1. With a child result, the low-predictor stage times its retrieval. The child record gives start, run and wait times. Adding its run time to assembly would count concurrent work twice.
 
-In the [dev405 experiment](../CHANGELOG.md#010dev405---2026-12-19), a 9,261-cell cube took 40.23 and 40.43 seconds sequentially versus 37.72 and 37.14 seconds with overlap. The predictor took about 6.9 seconds, but assembly rose from roughly 12 to 16 seconds. The cause of that increase is unresolved. The largest sampled memory figure rose from 945 to 1,015 MB. These are measurements of the earlier file-transfer implementation. The revised transfer and an Interval 2 mesh need their own timings.
+In the [dev405 experiment](../CHANGELOG.md#010dev405---2026-12-19), a 9,261-cell cube took 40.23 and 40.43 seconds sequentially versus 37.72 and 37.14 seconds with overlap. The predictor took about 6.9 seconds, but assembly rose from roughly 12 to 16 seconds. The cause of that increase is unresolved. The largest sampled memory figure rose from 945 to 1,015 MB. These are measurements of the earlier file-transfer implementation. The later Interval 2 measurement below used a different mesh and transfer path.
+
+The [dev531 diagnostic continuation](https://github.com/Atlantispy/atlas/issues/123#issuecomment-7901376318) reused steps 1–8 from dev529. The second interval took 577.1 seconds through adoption, including 488.8 seconds in the producer and 84.0 seconds in the independent reader. Predictor work took 152.86 seconds with zero recorded parent join wait. This establishes overlap on that input. A paired serial run would be needed to quantify the saving. Later changes to transfers and coarse correction are outside this measurement.
+
+**Worker memory.** The LOW estimate includes 48 KiB per cell or face. Limited memory can move the work back into the parent. The writer estimates row sizes before encoding, reserves parent write buffers and splits oversized multi-row frames. High-precision assembly polls between blocks of 16 rows. After the child solves with exact conductances it sends the binary64 values the parent consumes, retaining the original value on conversion overflow.
+
+**Coarse work.** Sparse indices widen where needed. Cell counts, pair ranks and direct leaf solves still have 32-bit limits. In a K-cycle, a second recursive correction becomes eligible when the next level has at most 40% of the rows at the previous branching point, initially the root. This limits repeated visits when coarsening is slow. It does not guarantee a reduction in total iterations.
+
+**Arithmetic order.** [Multiple right-hand sides](../tectonics/src/atlas_tectonics/_private/integration/heat/mpfr_lu.py) share ordered triangular rows and pivot swaps within a basis solve. Each column retains its own ordered arithmetic. During recovery an exactly zero face residual permits exit at `k=0` only when the convergence criteria already pass. The [inward correction](../tectonics/src/atlas_tectonics/_private/integration/heat/hho_k2_finish.py) applies nonzero signed transfers before adding each exact residual once. This avoids carrying large residual denominators through every face update.
 
 ### Persistence and continuation
+
+Adjacent historical rotations with equal angular velocity vectors and positive durations can share a single summed duration. The current interval stays separate. [Endpoint saves](../tectonics/src/atlas_tectonics/integration/endpoint_checkpoints.py) use the same convention as [carried geometry](../tectonics/src/atlas_tectonics/integration/geometry/differential_geometry.py). On the first continuation from a pre-dev532 save, `chart_containment_mismatch` can trigger recomputation for an older, uncollapsed chart.
+
+[Compact mesh tables](../tectonics/src/atlas_tectonics/_private/codecs/mesh_tables.py) can transfer support bytes without decoding an object. An eligible in-memory support can use the compiled emitter when workspace fits. Published in-memory meshes can format their canonical rational pairs directly. Reopened segments still normalise pairs. A spatial recipe reader collects identities and widths when a proof collector is present.
 
 **Reusing an endpoint.** Within one root query the cone and plane proofs can share vertices and ordered rigid planes while their temporary reservations live. Across intervals, [EndCarry](../tectonics/src/atlas_tectonics/integration/endpoint_checkpoints.py) can supply a certified END volume before START dispatch. The instant, ordered posed region, limits and ledger must match. For ALE and endpoint scheduling, an enclosure meeting its requested width must have a strictly positive lower bound or be exactly `[0, 0]`. An interval `[0, ε]` with ε positive leaves occupancy unresolved. Chart filtering separately requires a positive, contained signed cell. Initial partition bounds have a separate contract.
 
@@ -159,6 +179,8 @@ To identify who computed a value, start with the output that contains it. The cr
 For example, a W12 package upgrade can change `provenance.runtime_match` while `provenance.source_match` stays true. The report then has no reason to add `continued_sources`. Managed job status summarises the last computing build and cannot reconstruct the history of every product. Use the individual products for that comparison.
 
 Reserve `--trust-owner-runtime` for the owner’s unchanged diagnostic save in its original location with the original package and interpreter. For direct calls to `atlas_runtime.py`, spell out `--profile`, `--profile-sha256` and, where supported, `--save-root`. The `prepared` command refuses `--save-root`.
+
+For W12, a completed report and the selected commit marker identify the stored output. The viewer can pass the marker metadata to the reader. The compatibility field `selected_output_full_verification` should not be treated as evidence that the reader reloaded and independently verified every array. See the [reader changes](../CHANGELOG.md#010dev518---2026-12-20).
 
 ## What the evidence measures
 
