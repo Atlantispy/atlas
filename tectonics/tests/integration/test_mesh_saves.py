@@ -1,8 +1,13 @@
 """#91: a differential thermal mesh is saved whole and taken by a later run of the same build."""
+from contextlib import contextmanager
 from fractions import Fraction as Q
+import gc
+from hashlib import sha256
+import json
 import os
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 
@@ -259,3 +264,124 @@ class WitnessKnotsAndReservoirCuts(unittest.TestCase):
                                                                  budget, arena), ['x', 'y', 'moved'])
                 self.assertEqual([r['reservoir_cut']['axis'] for r in rows], [0, 1, 0])
         self.assertEqual(budget.reserved_bytes, 0)
+
+class CompactMeshRawSupportReads(unittest.TestCase):
+    def _fixture(self, scoped=False):
+        from atlas_tectonics._private.codecs import mesh_tables as M
+        from atlas_tectonics._private.codecs.content_cache import create_retained_scope
+        budget = R.WorkBudget(128 << 20, max_predicate_work_units=1 << 30)
+        funding, bounds, support = end_octant(budget)
+        native = H.build_differential_mesh(funding, bounds, (support,), endpoint='end',
+            max_geometry_volume_error_m3=Q(9, 25), max_leaves=128, budget=budget, max_witness_refinements=1).record()
+        blobs = {}
+        meta, arrays = M.pack_mesh(native, support_writer=blobs.__setitem__, budget=budget)
+        scope = create_retained_scope(budget, process_epoch='raw-support-test') if scoped else None
+        view = M.CompactMesh(meta, arrays, support_reader=lambda k, s: blobs[k],
+            expected_geometry_id=meta['geometry_id'], budget=budget, scope=scope)
+        return M, budget, scope, view, native, arrays, blobs
+
+    @contextmanager
+    def _watch(self, M, support_set):
+        loads0, charge0, hits = json.loads, M._decode_charge, [0, 0]
+        def count(i, r): hits[i] += isinstance(r, (bytes, bytearray, memoryview)) and bytes(r) in support_set
+        with mock.patch.object(json, 'loads', side_effect=lambda r, *a, **k: (count(0, r), loads0(r, *a, **k))[1]), \
+                mock.patch.object(M, '_decode_charge', side_effect=lambda r: (count(1, r), charge0(r))[1]):
+            yield hits
+
+    def test_byte_only_paths_and_lifetime(self):
+        for scoped in (False, True):
+            with self.subTest(scoped=scoped):
+                self._check_byte_only_paths(scoped)
+
+    def _check_byte_only_paths(self, scoped):
+        from atlas_tectonics._private.codecs import compact_store as CS
+        from atlas_tectonics._private.codecs.content_cache import CARRIER_BYTES, OWNER_BYTES
+        M, budget, scope, view, native, arrays, blobs = self._fixture(scoped)
+        sset = set(blobs.values())
+        meter = (lambda: scope.stats().live_bytes) if scoped else (lambda: budget.reserved_bytes)
+        extra = OWNER_BYTES + CARRIER_BYTES if scoped else 0
+        gen = bgen = row = held = None
+        try:
+            with self._watch(M, sset) as hits:
+                bgen, init = view.support_blobs(), meter()
+                row = next(bgen)
+                ident, raw = row.value
+                bgen.close()
+                self.assertEqual((raw, meter() - init), (blobs[ident], 2 * len(raw) + 65536 + extra))
+                del row, raw
+                row = bgen = None
+                self.assertEqual(meter(), init)
+                exp = [(view.ident(int(i)), blobs[view.ident(int(i))]) for i in arrays['s.blob']]
+                self.assertEqual([b.value for b in view.support_blobs()], exp)
+                chunks, gen, init = [], view.iter_legacy_json(), meter()
+                before = init
+                for part in gen:
+                    chunks.append(part)
+                    if part in sset:
+                        self.assertEqual(meter() - before, 2 * len(part) + 65536 + extra)
+                    before = meter()
+                gen.close()
+                self.assertEqual(meter(), init)
+                gen, init = view.iter_legacy_json(), meter()
+                before = init
+                for part in gen:
+                    if part in sset:
+                        self.assertEqual(meter() - before, 2 * len(part) + 65536 + extra)
+                        gen.close()
+                        self.assertEqual(meter(), init)
+                        break
+                    before = meter()
+                else:
+                    self.fail('no support blob yielded')
+                gen = None
+            raw_all = b''.join(chunks)
+            self.assertEqual((hits, sha256(raw_all).hexdigest(), len(raw_all)),
+                             ([0, 0], view.identity().sha256, view.identity().canonical_bytes))
+            tables = json.loads(raw_all)['support_tables']
+            self.assertEqual(tables, native['support_tables'])
+            table, sid = next((t, next(iter(r))) for t, r in tables.items() if r)
+            with self._watch(M, sset) as hits:
+                held = view.support(table, sid)
+            self.assertEqual((held.value, hits), (tables[table][sid], [1, 1]))
+            held = None
+            if scoped:
+                static = b''.join(blobs[view.ident(int(arrays['s.blob'][i]))] for i in range(len(arrays['s.id']))
+                    if M.TABLES[int(arrays['s.table'][i])] != 'differential_supports')
+                seen, before_pub = {}, scope.stats().live_bytes
+                def pub(*a, **k):
+                    seen['s'] = next(bytes(x.array) for x in k['arrays']() if x.info.name == 'static.bytes')
+                    return 'ref'
+                with mock.patch('atlas_tectonics._private.codecs.segment_store.SegmentBackend') as bk, \
+                        self._watch(M, sset) as hits:
+                    bk.return_value.publish.side_effect = pub
+                    src = SimpleNamespace(binding=SimpleNamespace(to_wire=lambda: {}))
+                    ref = CS.CompactMeshStoreV3(None, scope=scope, support_source=src).publish(
+                        view, producer='0' * 64)
+                self.assertTrue(static)
+                self.assertEqual((ref, seen['s'], hits, scope.stats().live_bytes),
+                                 ('ref', static, [0, 0], before_pub))
+        finally:
+            for active in (gen, bgen):
+                if active is not None:
+                    active.close()
+            del row, held, view
+            gc.collect()
+            if scope is not None:
+                scope.close()
+                gc.collect()
+
+    def test_support_raw_check_error(self):
+        _, budget, _, view, _, arrays, blobs = self._fixture()
+        size, init, calls = int(arrays['s.size'][0]), budget.reserved_bytes, 0
+        def fail_check():
+            self.assertEqual(budget.reserved_bytes - init, 2 * size + 65536)
+            raise RuntimeError('support-check')
+        def count_reader(k, s):
+            nonlocal calls
+            calls += 1
+            return blobs[k]
+        view._check, view._reader = fail_check, count_reader
+        with self.assertRaisesRegex(RuntimeError, 'support-check'):
+            view._support_raw(0)
+        gc.collect()
+        self.assertEqual((calls, budget.reserved_bytes), (0, init))

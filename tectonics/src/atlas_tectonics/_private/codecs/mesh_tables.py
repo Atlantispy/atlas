@@ -983,9 +983,9 @@ class CompactMesh:
     def support_blobs(self):
         """Owned canonical bytes for bounded cross-store persistence, one each."""
         for index, ident in enumerate(self._arrays['s.blob']):
-            raw, held = self._support_blob(index)
-            yield OwnedRow((self.ident(int(ident)), raw), held)
-            del raw, held
+            raw, owner = self._support_raw(index)
+            yield OwnedRow((self.ident(int(ident)), raw), owner)
+            del raw, owner
 
     def storage_payload(self):
         """Owned (detached metadata, immutable arrays) for atomic persistence.
@@ -1279,12 +1279,15 @@ class CompactMesh:
                 'physical support ID absent from authenticated inventory')
         return low
 
-    def _support_blob(self, index):
+    def _support_raw(self, index):
         a = self._arrays
         size, ident = int(a['s.size'][index]), self.ident(int(a['s.blob'][index]))
         owner = _view_allocation(self, 2*size+65536)
         self._check()
-        raw = self._reader(ident, size)
+        return self._reader(ident, size), owner
+
+    def _support_blob(self, index):
+        raw, owner = self._support_raw(index)
         decoded_owner = _view_allocation(self, _decode_charge(raw))
         value = json.loads(raw)
         return raw, OwnedRow(value, (owner, decoded_owner))
@@ -1354,9 +1357,11 @@ class CompactMesh:
                                     with held:
                                         yield held.value
                         else:
-                            raw, held = self._support_blob(index)
-                            yield raw
-                            del raw, held
+                            raw, owner = self._support_raw(index)
+                            try:
+                                yield raw
+                            finally:
+                                del raw, owner
                     yield b'}'
                 yield b'}'
             elif name == 'required_thermal_boundary_faces':

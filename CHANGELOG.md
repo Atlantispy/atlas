@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev541 - 2026-12-21
+
+- Stream and copy compact mesh support bytes without decoding unused JSON objects. Keep the raw bytes charged while in use and reserve decoded storage when a caller requests a support object.
+- Check byte identity, reservation lifetimes, source-check failures and the static support copy during mesh publication.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev540 - 2026-12-21
 
 - Compute directed Q2 flux bounds with a separable Bernstein transform when `gmpy2` is selected. Return the extrema as exact fractions and retain the existing Python calculation.

@@ -371,9 +371,9 @@ class CompactMeshStoreV3:
             data = bytearray(static_bytes)
             for index, _, size, start in static_rows:
                 _cancel(cancel)
-                raw, held = view._support_blob(index)
+                raw, owner = view._support_raw(index)
                 data[start:start+size] = raw
-                del raw, held
+                del raw, owner
             static_owner = reservation.commit(data)
         payload = {name: array for name, array in arrays.items() if name not in ('s.blob', 's.size')}
         payload['static.index'] = np.array(static_rows, dtype='<u8').reshape(-1, 4)
