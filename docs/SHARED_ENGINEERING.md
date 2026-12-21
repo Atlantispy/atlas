@@ -327,6 +327,6 @@ When [`selected.library()`](../tectonics/src/atlas_tectonics/_exact_runtime.py) 
 
 ### Compact polygons for heat assembly
 
-[`hho_k2_closure.build`](../tectonics/src/atlas_tectonics/_private/integration/heat/hho_k2_closure.py) uses [`CompactMesh.face_geometry(index, rational=g.mpq)`](../tectonics/src/atlas_tectonics/_private/codecs/mesh_tables.py) for the centroid, area vector, vertex ring, owner count, role and kind. Keep the owned row alive through frontier reservation and polygon construction. Use `face()` for identifiers, support records or hexadecimal output.
+[`hho_k2_closure.build`](../tectonics/src/atlas_tectonics/_private/integration/heat/hho_k2_closure.py) uses [`CompactMesh.face_geometry(index, rational=g.mpq)`](../tectonics/src/atlas_tectonics/_private/codecs/mesh_tables.py) for the centroid, area vector, vertex ring, owner count, role and kind. Paged views use `columns.read_batch()` per face to reuse verified pages when caching is available. Closing the view releases carried pins. In-memory views skip batching. Keep the owned row alive through frontier reservation and polygon construction. Use `face()` for identifiers, support records or hexadecimal output.
 
 `_Pools.rational` stores integer pairs without reduction. The constructor normalises them directly. `CompactMesh.rational` uses `Fraction` for this step on the cold `_pair` route. Revisit sharing the integer decoder if indexed heat payloads or mimetic metrics need the same paged conversion with compatible ownership.

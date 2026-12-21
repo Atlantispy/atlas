@@ -1439,7 +1439,7 @@ class CompactMesh:
         ibytes, offsets, signs, pairs = a['int.bytes'], a['int.offset'], a['int.sign'], a['q.pair']
         # A published segment can still use the producer's in-memory columns.
         in_memory = all(type(col) is np.ndarray for col in (ibytes, offsets, signs, pairs))
-        with (nullcontext() if in_memory else self._row_batch()):
+        with (nullcontext() if in_memory else ibytes.columns.read_batch()):
             vertices = self._range('f.vertex_offset', index)
             owners = self._range('f.owner_offset', index)
             nv = vertices.stop - vertices.start
