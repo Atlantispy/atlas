@@ -23,6 +23,7 @@ from .finish_arithmetic import _mul_interval
 from .low_geometry_kernel import _check
 
 BITS = 160
+_BLOCK = 16
 RC, COND, NULL = 1e-4, 1e4, 1e-10
 HALF = math.ulp(300.) / 2
 
@@ -457,32 +458,60 @@ class _Basis:
         rhs[:,:10] = -lap.T@M
         R = self.solve(G,rhs)
         # J = D P - [0 I], P stacks the ten cell modes and ten cubic rows.
+        hp = self.dtype is object
         D = np.empty((6*nf,20),self.dtype)
         WD = np.empty_like(D)
         diag = []
         for pos,(p,sl,T,d) in enumerate(tabs):
+            if hp:
+                _check(self.cancel)
             r = slice(6*pos,6*pos+6)
             D[r,:10] = T[:,:10]
             D[r,10:] = T[:,10:]-T[:,:10]@Cc
             W = p.M*(p.A/d)
             WD[r] = W@D[r]
             diag.append((sl,W))
+
+        # Row-blocked products let cancellation interrupt object matrices while preserving dot order.
+        def mul(A,B):
+            if not hp or len(A)<=_BLOCK:
+                return A@B
+            out = np.empty((len(A),B.shape[1]),self.dtype)
+            for s in range(0,len(A),_BLOCK):
+                _check(self.cancel)
+                out[s:s+_BLOCK] = A[s:s+_BLOCK]@B
+            return out
+
         # Block form keeps the identity out of dense object products.
         def times_P(X):
-            Y = X[:,10:]@R[9:]
+            Y = mul(X[:,10:],R[9:])
             Y[:,:10] += X[:,:10]
             return Y
-        H = times_P(D.T@WD)
+
+        H = times_P(mul(D.T,WD))
         H[:,10:] -= WD.T
-        GR = G@R
+        GR = mul(G,R)
         GR[9:] += H[10:]
-        K = R.T@GR
+        K = mul(R.T,GR)
         K[:10] += H[:10]
-        K[10:] -= times_P(WD)
+        step = _BLOCK if hp else max(1,len(WD))
+        for s in range(0,len(WD),step):
+            if hp:
+                _check(self.cancel)
+            K[10+s:10+s+step] -= times_P(WD[s:s+step])
         for sl,W in diag:
             K[sl,sl] += W
-        K *= self.cast(kappa)
-        return K.astype(float,copy=False), np.asarray(m0,float)
+        scale = self.cast(kappa)
+        if not hp:
+            K *= scale
+            return K, np.asarray(m0,float)
+        del D,WD,GR,H,rhs,diag,tabs
+        out = np.empty((nl,nl))
+        for s in range(0,nl,_BLOCK):
+            _check(self.cancel)
+            out[s:s+_BLOCK] = K[s:s+_BLOCK]*scale
+            K[s:s+_BLOCK] = None
+        return out, np.asarray(m0,float)
 
 
 def _wall(f,p):

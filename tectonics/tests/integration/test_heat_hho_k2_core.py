@@ -1668,3 +1668,84 @@ class DirectHeat(unittest.TestCase):
         del geo,a,p,factor,block
         gc.collect()
         self.assertEqual(budget.reserved_bytes,0)
+
+    def test_high_precision_basis_chunks_match_and_cancel(self):
+        H = core.closure
+        grid = _sheared_grid(2, indexed=True)
+        budget = WorkBudget(1 << 28)
+        geo = MH.MimeticGeometry(grid, budget=budget)
+        entry = budget.reserved_bytes
+        orig_frame = H._frame
+        orig_build = H._Basis.build
+        orig_solve = H._Basis.solve
+
+        def forced_hp_frame(S):
+            return orig_frame(S)[0], True
+
+        def assemble_all(geometry, block_size=None, abort_after=None):
+            in_tail = False
+            tail_polls = 0
+            cancelled_in_tail = False
+
+            def tracked_solve(basis, A, B):
+                nonlocal in_tail
+                out = orig_solve(basis, A, B)
+                if basis.dtype is object and len(A) == 19:
+                    in_tail = True
+                return out
+
+            def tracked_build(basis, links, frame, kappa, walls):
+                nonlocal in_tail
+                in_tail = False
+                try:
+                    return orig_build(basis, links, frame, kappa, walls)
+                finally:
+                    in_tail = False
+
+            def cancel():
+                nonlocal tail_polls, cancelled_in_tail
+                if in_tail:
+                    tail_polls += 1
+                    if abort_after is not None and tail_polls >= abort_after:
+                        cancelled_in_tail = True
+                        return True
+                return False
+
+            block = H._BLOCK if block_size is None else block_size
+            with (patch.object(H, '_frame', forced_hp_frame),
+                  patch.object(H, '_BLOCK', block),
+                  patch.object(H._Basis, 'build', tracked_build),
+                  patch.object(H._Basis, 'solve', tracked_solve)):
+                if abort_after is not None:
+                    try:
+                        with core.assemble(geometry, 1., budget=budget, cancel=cancel):
+                            self.fail('cancelled post-solve tail yielded')
+                    except CancelledError as error:
+                        self.assertTrue(cancelled_in_tail)
+                        self.assertGreater(budget.reserved_bytes, entry)
+                        _drop_preserved_workspaces(error)
+                    self.assertEqual(budget.reserved_bytes, entry)
+                    return tail_polls
+                with core.assemble(geometry, 1., budget=budget, cancel=cancel) as a:
+                    cells = [(b.hp, b.K.shape, b.K.tobytes(), b.m.tobytes()) for b in a.cells]
+                self.assertEqual(budget.reserved_bytes, entry)
+                return cells, tail_polls
+
+        unchunked, unchunked_polls = assemble_all(geo, 1 << 20)
+        chunked, chunked_polls = assemble_all(geo)
+        single_row, single_polls = assemble_all(geo, 1)
+        self.assertGreater(len(chunked), 0)
+        for hp, shape, _, _ in chunked:
+            self.assertTrue(hp)
+            self.assertEqual(shape, (46, 46))
+            self.assertGreater(shape[0], H._BLOCK)
+        self.assertEqual(chunked, unchunked)
+        self.assertEqual(single_row, unchunked)
+        self.assertGreater(chunked_polls, unchunked_polls)
+        self.assertGreater(single_polls, chunked_polls)
+        self.assertGreaterEqual(chunked_polls, 15)
+        target = max(2, chunked_polls // 2)
+        self.assertEqual(assemble_all(geo, abort_after=target), target)
+        geo = None
+        gc.collect()
+        self.assertEqual(budget.reserved_bytes, 0)
