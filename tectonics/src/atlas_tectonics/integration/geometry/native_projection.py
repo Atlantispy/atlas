@@ -17,6 +17,8 @@ import weakref
 from . import volume as V
 from . import volume_bounds as B
 from . import wall_measures as W
+from atlas_shared.exact.exact_arithmetic import reduced_fraction
+from atlas_tectonics._exact_runtime import selected
 from atlas_tectonics.integration.coupling.regional_inventory import _width
 from atlas_tectonics.integration.coupling.spatial_ale import _circulation
 from atlas_tectonics.integration.resources import canonical_json as _json
@@ -179,7 +181,7 @@ def _bernstein_range(polynomial, bounds):
     b_kl=sum a_ij C(k,i)/C(2,i) C(l,j)/C(2,j). The basis is nonnegative
     and sums to one, so their extrema enclose q without sampling its roots.
     """
-    return _unit_bernstein_range(_unit_polynomial(polynomial, bounds))
+    return _mpq_bernstein_range(polynomial, bounds)
 
 
 def _unit_polynomial(polynomial, bounds):
@@ -341,3 +343,39 @@ def choose_native_directed_volumes(measures, projection, *, max_width_m3, max_le
                 lease.__exit__(None, None, None); raise
         projection.validate_source(measures)
         return result
+
+
+def _mpq_bernstein_range(polynomial, bounds):
+    """Exact tensor-Q2 Bernstein bounds using gmpy2.mpq when selected, returning int-limbed Fractions."""
+    if not polynomial:
+        return Q(0), Q(0)
+    lib = selected.library()
+    if lib is None:
+        return _unit_bernstein_range(_unit_polynomial(polynomial, bounds))
+    mpq = lib.mpq
+    x0, x1 = map(mpq, bounds[0])
+    y0, y1 = map(mpq, bounds[1])
+    dx, dy = x1-x0, y1-y0
+    zero = mpq(0)
+    powers = [[zero, zero, zero] for _ in range(3)]
+    for (i, j), raw in polynomial.items():
+        value = mpq(raw)
+        for k in range(min(i, 2)+1):
+            cx = value*comb(i, k)*x0**(i-k)*dx**k
+            row = powers[k]
+            for col in range(min(j, 2)+1):
+                row[col] += cx*comb(j, col)*y0**(j-col)*dy**col
+    # Apply the quadratic Bernstein map along each row, then each column.
+    half = mpq(1, 2)
+    r00, r01, r02 = powers[0]
+    r10, r11, r12 = powers[1]
+    r20, r21, r22 = powers[2]
+    r01, r02 = r00+r01*half, r00+r01+r02
+    r11, r12 = r10+r11*half, r10+r11+r12
+    r21, r22 = r20+r21*half, r20+r21+r22
+    values = (
+        r00, r00+r10*half, r00+r10+r20,
+        r01, r01+r11*half, r01+r11+r21,
+        r02, r02+r12*half, r02+r12+r22,
+    )
+    return reduced_fraction(min(values)), reduced_fraction(max(values))

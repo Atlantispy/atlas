@@ -3,9 +3,12 @@ from decimal import Context, Decimal
 from fractions import Fraction as Q
 from math import isqrt
 import unittest
+from unittest.mock import patch
 
 from atlas_shared.execution.budgets import WorkBudget
+from atlas_tectonics._exact_runtime import selected
 from atlas_tectonics.integration.coupling import q2_directed
+from atlas_tectonics.integration.geometry import native_projection as NP
 from atlas_tectonics.integration.geometry import volume as V
 from atlas_tectonics.integration.geometry.native_projection import _bernstein_range
 from atlas_tectonics.integration.resources import canonical_json
@@ -18,6 +21,32 @@ def _log_bounds(lo, hi):
 
 
 class DirectedAccuracy(unittest.TestCase):
+    def test_bernstein_range_mpq_parity_and_types(self):
+        unit = ((Q(0), Q(1)),)*2
+        box = ((Q(1, 7), Q(5, 11)), (Q(1, 13), Q(9, 17)))
+        mixed = {(2, 2): Q(5, 3), (2, 1): Q(-7, 5), (1, 2): Q(11, 7),
+                 (1, 0): Q(-13, 11), (0, 1): Q(17, 13)}
+        cases = (
+            ({}, unit),
+            ({(0, 0): Q(-5, 3)}, box),
+            ({(1, 0): Q(1, 3), (0, 0): Q(-1, 3)}, ((Q(1), Q(1)), unit[1])),
+            (mixed, box),
+            (mixed, unit),
+            ({(2, 0): Q(10**40+7, 10**40+9), (0, 1): Q(-1)}, unit),
+        )
+        expected = [NP._unit_bernstein_range(NP._unit_polynomial(p, b)) for p, b in cases]
+        with patch.object(NP, '_unit_polynomial', wraps=NP._unit_polynomial) as pullback:
+            for (poly, bounds), want in zip(cases, expected, strict=True):
+                with self.subTest(poly=poly, bounds=bounds):
+                    pair = _bernstein_range(poly, bounds)
+                    self.assertEqual(pair, want)
+                    for value in pair:
+                        self.assertIs(type(value), Q)
+                        self.assertIs(type(value.numerator), int)
+                        self.assertIs(type(value.denominator), int)
+            if selected.library() is not None:
+                pullback.assert_not_called()
+
     def test_taylor_coefficients(self):
         jets = q2_directed._Jets()
         linear = jets.variable((1, 1))
