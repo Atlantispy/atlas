@@ -3,6 +3,11 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev562 - 2026-12-21
+
+- Restart snapshots now open and validate their segment index once per multi-array read instead of once per array. Every chunk is still authenticated. Component timing and live IV2 performance remain UNMEASURED.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev561 - 2026-12-21
 
 - Exact GMP clipping and splitting now reuse untouched face rings from nondegenerate boxes and cleaned cut outputs. Changed rings still undergo cleanup. Live IV2 performance remains UNMEASURED.

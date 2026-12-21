@@ -442,9 +442,10 @@ class CompactRestartStore:
         with self._read_scope(budget=budget), self._segment(invocation) as view:
             return self._chunk(view, array_name, index)
 
-    def _chunk(self, view, array_name, index):
-        with view.info.array(array_name) as descriptor:
-            info = descriptor.value
+    def _chunk(self, view, array_name, index, *, info=None):
+        if info is None:
+            with view.info.array(array_name) as descriptor:
+                info = descriptor.value
         dt = np.dtype(info.dtype)
         start = index * (self.limits.chunk_bytes // dt.itemsize)
         count = math.prod(info.shape)
@@ -478,15 +479,25 @@ class CompactRestartStore:
 
     def _read_arrays(self, invocation, arrays, budget):
         """Selected descriptors from this snapshot's manifest within its read scope."""
+        if not arrays:
+            return {}
         total = sum(math.prod(a['shape']) * np.dtype(a['dtype']).itemsize for a in arrays.values())
         result = {}
-        with self._workspace(total + 2 * self.limits.chunk_bytes, budget, category='restart-get'):
+        with (self._read_scope(budget=budget),
+              self._workspace(total + 2 * self.limits.chunk_bytes, budget, category='restart-get'),
+              self._segment(invocation) as view):
             for name, desc in arrays.items():
-                dt = np.dtype(desc['dtype'])
-                buffer = bytearray(math.prod(desc['shape']) * dt.itemsize)
-                for start, chunk in self.iter_chunks(invocation, name, budget=budget):
+                with view.info.array(name) as descriptor:
+                    info = descriptor.value
+                dt = np.dtype(info.dtype)
+                width = self.limits.chunk_bytes // dt.itemsize
+                count = math.prod(info.shape)
+                buffer = bytearray(count * dt.itemsize)
+                for index in range((count + width - 1) // width):
+                    start, chunk = self._chunk(view, name, index, info=info)
                     buffer[start * dt.itemsize:start * dt.itemsize + chunk.nbytes] = memoryview(chunk).cast('B')
                 result[name] = np.frombuffer(self._output(buffer), dtype=dt).reshape(desc['shape'])
+                del buffer
         return result
 
     def snapshot_keys(self):

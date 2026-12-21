@@ -5,6 +5,42 @@
   "coverage_evidence": [],
   "checks": [
     {
+      "id": "atlas.restart.multi-array-read",
+      "purpose": "Read empty, single-chunk and multi-chunk arrays through one segment view, keep each output's charge while a slice lives and recover after a failed chunk.",
+      "module": "tectonics/src/atlas_tectonics/_private/codecs/compact_restart_store.py",
+      "process": "Compact restart snapshot read",
+      "entry_point": "python -B -m unittest tests.codecs.test_compact_restart_metadata.ReadArraysTests",
+      "owner": "Atlas compact restart",
+      "consumers": [
+        "CompactRestartStore.get",
+        "retained_balance._endpoint"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "A synthetic snapshot checks bytes, ownership and budget return.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "development"
+        ],
+        "trigger": "Changes to compact snapshot array reads or their ownership",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "actual_enabled": "ON_WHEN_INVOKED",
+        "control": "unittest"
+      },
+      "on_failure": "Reject altered array reads.",
+      "affected_by": [
+        "tectonics/src/atlas_tectonics/_private/codecs/compact_restart_store.py",
+        "tectonics/src/atlas_tectonics/_private/codecs/segment_store.py"
+      ],
+      "evidence": [
+        "tectonics/tests/codecs/test_compact_restart_metadata.py"
+      ],
+      "cost_note": "One small temporary store per test."
+    },
+    {
       "id": "atlas.geometry.gmp-untouched-faces",
       "purpose": "Preserve ordered faces, cap and exact volume through clipping and splitting, including degenerate boxes.",
       "module": "tectonics/src/atlas_tectonics/integration/geometry/exact_gmp.py",

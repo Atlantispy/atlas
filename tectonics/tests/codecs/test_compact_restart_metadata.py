@@ -108,5 +108,73 @@ class ExternalMetadataTests(unittest.TestCase):
         self.assertEqual(N._json(direct), N._json(self.metadata))
 
 
+class ReadArraysTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='crs-arrays-')
+        self.budget = WorkBudget(768 << 20)
+        self.scope = create_retained_scope(self.budget, process_epoch='crs-arrays')
+        self.store = CRS.CompactRestartStore.create_migration(
+            Path(self.temp.name) / 'catalog.json', workflow_id=key('workflow'), scope=self.scope,
+            producer_identity=key('producer'), runtime_identity=key('runtime'))
+        # Name order is read order: empty, one chunk, then three chunks (the last one short).
+        self.arrays = {'a': np.empty((0, 3), dtype='<i4'), 'b': np.arange(900, dtype='<i8'),
+                       'c': np.arange(20_000, dtype='<f8').reshape(100, 200)}
+        self.store.put(key('arrays'), self.arrays)
+        self.baseline = self.reserved()
+
+    def reserved(self):
+        gc.collect()
+        return self.budget.reserved_bytes, self.scope.stats().retained_bytes
+
+    def tearDown(self):
+        self.store.close()
+        gc.collect()
+        self.scope.close()
+        self.assertEqual(self.budget.reserved_bytes, 0)
+        self.temp.cleanup()
+
+    def check(self, result):
+        self.assertEqual(list(result), list(self.arrays))
+        for name, expected in self.arrays.items():
+            actual = result[name]
+            self.assertEqual((actual.dtype, actual.shape), (expected.dtype, expected.shape))
+            self.assertEqual(actual.tobytes(), expected.tobytes())
+            self.assertEqual(actual.tobytes(), b''.join(
+                chunk.tobytes() for _, chunk in self.store.iter_chunks(key('arrays'), name)))
+            self.assertFalse(actual.flags.writeable)
+            owner = actual.base
+            while isinstance(owner, np.ndarray):
+                owner = owner.base
+            self.assertIs(type(owner), CRS._HeldBytes)
+
+    def test_arrays_match_their_chunks_and_a_slice_keeps_its_charge(self):
+        result = self.store.get(key('arrays'))
+        self.check(result)
+        part = result['c'][50:]
+        del result
+        held = self.reserved()
+        self.assertGreater(held[0], self.baseline[0])
+        self.assertGreater(held[1], self.baseline[1])
+        self.assertEqual(part.tobytes(), self.arrays['c'][50:].tobytes())
+        del part
+        self.assertEqual(self.reserved(), self.baseline)
+
+    def test_failed_chunk_escapes_and_the_next_read_succeeds(self):
+        output = self.store._output
+
+        def fail_on_the_short_chunk(raw):
+            # The chunk read is still borrowed from the shared view here.
+            if len(raw) == 160_000 - 2 * CRS.LIMITS.chunk_bytes:
+                raise RuntimeError('chunk output failed')
+            return output(raw)
+
+        with (patch.object(self.store, '_output', fail_on_the_short_chunk),
+              self.assertRaisesRegex(RuntimeError, 'chunk output failed')):
+            self.store.get(key('arrays'))
+        self.assertEqual(self.reserved(), self.baseline)
+        self.check(self.store.get(key('arrays')))
+        self.assertEqual(self.reserved(), self.baseline)
+
+
 if __name__ == '__main__':
     unittest.main()
