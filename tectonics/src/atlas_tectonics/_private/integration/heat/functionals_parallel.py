@@ -145,10 +145,13 @@ What this does NOT guarantee:
 No arithmetic, order of rows, support, precision or reservation formula of the
 kernel is changed or repeated here, and no physical value is read.
 """
+from collections import ChainMap
 from contextlib import ExitStack, contextmanager, nullcontext
 from copy import deepcopy
+import copyreg
 from fractions import Fraction
 from hashlib import sha256
+import io
 import json
 import os
 from pathlib import Path
@@ -447,8 +450,23 @@ def _unpack(data):
     return pickle.loads(data[4:4+count]), memoryview(data)[4+count:]
 
 
+_FRACTION_FROM_COPRIME = Fraction._from_coprime_ints
+
+
+def _reduce_fraction(value):
+    # Reuse one bound classmethod so pickle memoizes it once per frame.
+    return (_FRACTION_FROM_COPRIME, (value.numerator, value.denominator))
+
+
+class _FractionPickler(pickle.Pickler):
+    # ChainMap keeps copyreg.dispatch_table live for modules imported later (e.g. gmpy2 in _low_worker).
+    dispatch_table = ChainMap({Fraction: _reduce_fraction}, copyreg.dispatch_table)
+
+
 def _dump(value):
-    return pickle.dumps(value, protocol=pickle.HIGHEST_PROTOCOL)
+    buffer = io.BytesIO()
+    _FractionPickler(buffer, protocol=pickle.HIGHEST_PROTOCOL).dump(value)
+    return buffer.getvalue()
 
 
 # --------------------------------------------------------------------- identity

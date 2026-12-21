@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev536 - 2026-12-21
+
+- Reuse the reduced numerator and denominator when loading fractions in LOW heat transfers and face reconstruction. The private pickler preserves registered handlers for other types, including GMP rationals.
+- Test exact round trips without repeating the greatest common divisor calculation, including when the worker loads GMP after the heat module.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev535 - 2026-12-21
 
 - Raise the LOW heat worker's memory estimate from 16 to 48 KiB per cell or face to cover the observed IV1 and IV2 peaks. This safety adjustment can send LOW work inline when memory is tight.

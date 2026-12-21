@@ -334,6 +334,48 @@ class PutRows(unittest.TestCase):
             self.assertEqual(retry_data, [None] * 3)
             self.assertEqual(FP._rows(out, lambda: None)['cells'], [large, large])
 
+    def test_dump_reduces_fractions_without_gcd_and_preserves_gmpy2_from_binary(self):
+        import subprocess
+        big = (1 << 18000) + 1
+        samples = [Q(0), Q(1), Q(-1), Q(-128), Q(128), Q(-(1 << 200), (1 << 200) + 5), Q(big, big + 2)]
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / 'fractions.bin'
+            with out.open('wb') as stream:
+                FP._put_rows(stream, 'residual_exact', samples, lambda: None)
+            orig_coprime = Q._from_coprime_ints
+            with (mock.patch('math.gcd', side_effect=AssertionError('unexpected gcd on load')),
+                  mock.patch.object(Q, '_from_coprime_ints', wraps=orig_coprime) as spy):
+                decoded = FP._rows(out, lambda: None)['residual_exact']
+            self.assertEqual(decoded, samples)
+            self.assertEqual(spy.call_count, len(samples))
+            for value in decoded:
+                self.assertIs(type(value), Q)
+                self.assertIs(type(value.numerator), int)
+                self.assertIs(type(value.denominator), int)
+        # Cached bound classmethod is memoized once per frame rather than repeated per row.
+        raw = FP._dump(('energy', samples))
+        self.assertEqual(raw.count(b'_from_coprime_ints'), 1)
+        # Verify gmpy2.mpq still dispatches via copyreg -> from_binary even when gmpy2 loads AFTER FP.
+        from atlas_tectonics._exact_runtime import selected
+        if selected.library() is None:
+            return
+        script = (
+            'import pickle, sys; '
+            'from fractions import Fraction; '
+            'from atlas_tectonics._private.integration.heat import functionals_parallel as FP; '
+            'assert "gmpy2" not in sys.modules; '
+            'import gmpy2; '
+            'q = gmpy2.mpq(-3, 5); '
+            'f = Fraction(-7, 11); '
+            'raw = FP._dump(("conductances", [q, f])); '
+            'assert b"from_binary" in raw and b"_from_coprime_ints" in raw; '
+            'name, vals = pickle.loads(raw); '
+            'assert name == "conductances" and vals == [q, f] and type(vals[0]) is gmpy2.mpq; '
+            'assert type(vals[1]) is Fraction and type(vals[1].numerator) is int and type(vals[1].denominator) is int'
+        )
+        done = subprocess.run([sys.executable, '-B', '-c', script], check=False, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+
 
 class LowAdmission(unittest.TestCase):
     def test_iv2_sized_mesh_books_calibrated_item_bytes_and_refuses_short_ledger(self):
