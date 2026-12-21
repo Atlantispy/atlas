@@ -7,8 +7,10 @@ import sys
 from types import SimpleNamespace as NS
 import unittest
 from unittest.mock import Mock, patch
+import warnings
 
 import numpy as np
+from scipy.linalg import LinAlgWarning
 
 from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError, _drop_preserved_workspaces
 from atlas_shared.execution.temp_arrays import temp_array
@@ -993,7 +995,6 @@ class DirectHeat(unittest.TestCase):
                     self.assertIsNone(T.values._active)
 
     def test_schur_back_reference_replay(self):
-        import warnings
         from scipy import sparse
 
         duplicate = sparse.csc_matrix(([1.,-1.,2.],[0,0,1],[0,2,3]),shape=(2,2))
@@ -1553,6 +1554,73 @@ class DirectHeat(unittest.TestCase):
         finally:
             METER.finish(meter)
         self.assertEqual(budget.reserved_bytes, 0)
+
+    def _accumulate(self, S, groups):
+        faces = np.arange(len(S) // 6, dtype=np.int32)
+        count = len(groups)
+        ov = core._OverlapTable(np.zeros(count, np.int32), np.arange(1, count + 1),
+                                np.cumsum([0] + list(map(len, groups))),
+                                np.concatenate(groups).astype(np.int32))
+        ov.allocate_correction()
+        acc = NS(top=NS(overlap=ov), inc_ptr=[0, count], inc_pairs=np.arange(count),
+                 inverse=np.empty(len(S), np.int32), raw_data=np.zeros_like(ov.corr_data),
+                 neumann_data=np.zeros_like(ov.corr_data))
+        block = S + 1.
+        before = S.tobytes(), block.tobytes()
+        core._accumulate_pairs(acc, 0, core.modes(faces), S, block, None)
+        self.assertEqual(before, (S.tobytes(), block.tobytes()))
+        return acc, block, faces
+
+    def _pairs(self, S, groups):
+        acc, block, faces = self._accumulate(S, groups)
+        ov = acc.top.overlap
+        sym = .5 * (S + S.T)
+        for j, group in enumerate(groups):
+            p = core.modes(np.array(group))
+            other = core.modes(np.setdiff1d(faces, group))
+            pp = np.ix_(p, p)
+            expected = sym[pp]
+            if other.size:
+                oo, op = sym[np.ix_(other, other)], sym[np.ix_(other, p)]
+                try:
+                    X = core.cho_solve(core.cho_factor(oo), op)
+                except np.linalg.LinAlgError:
+                    X = core.lu_solve(core.lu_factor(oo), op)
+                expected -= op.T @ X
+            slot = slice(*ov.sq_ptr[j:j+2])
+            self.assertEqual(ov.corr_data[slot].tobytes(), block[pp].tobytes())
+            self.assertEqual(acc.raw_data[slot].tobytes(), S[pp].tobytes(order='F'))
+            self.assertEqual(acc.neumann_data[slot].tobytes(), expected.tobytes())
+
+    def test_pair_complement_recovery(self):
+        for group in ([0], [0, 2]):
+            S = np.eye(18)
+            S[6:9, 6:9] = [[4, 2, 0], [2, 0, 1], [0, 1, 2]]
+            S[6:9, :3] = S[:3, 6:9] = np.eye(3)
+            self._pairs(S, [group])
+
+    def test_pair_complement_refusals(self):
+        S = np.eye(12)
+        S[6, 6] = 0.
+        with warnings.catch_warnings(), self.assertRaises(core.Refused) as caught:
+            warnings.simplefilter('ignore', LinAlgWarning)
+            self._accumulate(S, [[0]])
+        self.assertEqual(caught.exception.args, (('singular complement', 0, 0),))
+        for index, value in (((6, 6), np.nan), ((6, 0), np.inf)):
+            S = np.eye(12)
+            S[index] = value
+            with self.assertRaises(core.Refused) as caught:
+                self._accumulate(S, [[0]])
+            self.assertEqual(caught.exception.args, (('local complement', 0, 0),))
+            self.assertIsInstance(caught.exception.__cause__, ValueError)
+
+    def test_pair_nonfinite_selected_block(self):
+        S = np.eye(12)
+        S[0, 0] = np.nan
+        S[6, 6] = 2.
+        S[6, 1] = S[1, 6] = 1.
+        self._pairs(S, [[0]])
+        self._pairs(S[:6, :6], [[0]])
 
     def test_split_stiffness_blocks(self):
         _,geo,cap,_,budget = heat_fixture(2,Q(1,4))

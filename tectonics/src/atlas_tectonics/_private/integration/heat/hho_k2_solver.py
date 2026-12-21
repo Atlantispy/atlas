@@ -12,6 +12,7 @@ import gmpy2 as g
 import numpy as np
 from scipy import sparse
 from scipy.linalg import cho_factor, cho_solve, eigh, lu_factor, lu_solve
+from scipy.linalg.lapack import get_lapack_funcs
 from scipy.sparse.linalg import LinearOperator, gmres, splu
 
 from atlas_shared.execution import process_meter as METER
@@ -34,6 +35,7 @@ _K_THRESHOLD = None
 _K_WINDOW = 64 << 20
 _K_TRIM, _K_TAIL = 64 << 20, 16 << 20     # copy a block store this small when its unwritten tail is this large
 _INDEX32_MAX = np.iinfo(np.int32).max
+_DPOTRF, _DPOTRS = get_lapack_funcs(('potrf', 'potrs'), dtype=np.float64)
 
 
 class _KCursor:
@@ -1256,16 +1258,16 @@ def _fill_cells(top, cap, dt, data, scatter, rows_ram, reader, cancel, acc):
 
 def _accumulate_pairs(acc, i, eg_i, S, face_block, cancel):
     sym = .5 * (S + S.T)
+    sym_finite = None
+    n_eg = len(eg_i)
     inverse = acc.inverse
-    inverse[eg_i] = np.arange(len(eg_i), dtype=inverse.dtype)
+    inverse[eg_i] = np.arange(n_eg, dtype=inverse.dtype)
     ov = acc.top.overlap
     ip0, ip1 = int(acc.inc_ptr[i]), int(acc.inc_ptr[i + 1])
     for j in acc.inc_pairs[ip0:ip1]:
         j = int(j)
         _check(cancel)
         p = inverse[ov.eg_view(j)]
-        other = np.ones(len(eg_i), bool)
-        other[p] = False
         pp = np.ix_(p, p)
         block = face_block[pp]
         sq0, sq1 = int(ov.sq_ptr[j]), int(ov.sq_ptr[j + 1])
@@ -1279,12 +1281,26 @@ def _accumulate_pairs(acc, i, eg_i, S, face_block, cancel):
             prior[:] = abs(left + right) - abs(left) - abs(right)
         acc.raw_data[sq0:sq1].reshape((g_dim, g_dim), order="F")[:] += S[pp]
         N = sym[pp]
-        if other.any():
-            oo = sym[np.ix_(other, other)]
-            op = sym[np.ix_(other, p)]
+        other = np.ones(n_eg, bool)
+        other[p] = False
+        oi = np.flatnonzero(other)
+        if oi.size:
+            if sym_finite is None:
+                sym_finite = bool(np.isfinite(sym).all())
+            op = sym[oi[:, None], p]
+            oo = sym[oi[:, None], oi]
             try:
-                X = cho_solve(cho_factor(oo), op)
+                if sym_finite:
+                    # The symmetric gather's transpose is writable Fortran-order storage.
+                    c, info = _DPOTRF(oo.T, lower=0, clean=0, overwrite_a=1)
+                    if info:
+                        raise np.linalg.LinAlgError
+                    X, _ = _DPOTRS(c, op, lower=0, overwrite_b=0)
+                else:
+                    X = cho_solve(cho_factor(oo), op)
             except (ValueError, np.linalg.LinAlgError):
+                # A failed Cholesky may already have overwritten earlier pivots.
+                oo = sym[oi[:, None], oi]
                 try:
                     ff = lu_factor(oo)
                     if np.any(ff[0].diagonal() == 0):
