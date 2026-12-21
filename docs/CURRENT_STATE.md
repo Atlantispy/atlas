@@ -1,6 +1,6 @@
 # Atlas: current development state
 
-**Source baseline** — `remake` on 21 December 2026, tectonics `0.1.0.dev555` and `atlas-shared` `0.1.49`.
+**Source baseline** — `remake` on 21 December 2026, tectonics `0.1.0.dev556` and `atlas-shared` `0.1.49`.
 
 `heat_payload_indexed_patch.materialise` converts trusted indexed metric pairs directly to `mpq` on published and reopened meshes. The recorded IV2 `direct_hho_k2` run bypasses this path.
 

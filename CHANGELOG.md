@@ -3,6 +3,11 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev556 - 2026-12-21
+
+- GMP volume integration sums signed triangle contributions before dividing once by the common anchor denominator on polygonal faces. Triangles and integer anchors retain direct accumulation. The matched kernel comparison is pending. Live IV2 call share and wall-time impact remain UNMEASURED.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev555 - 2026-12-21
 
 - Paged `CompactMesh.face_geometry` reuses rational pairs and integer offsets from row sizing. The two read batches leave carried pages reclaimable during scratch and row reservations on standalone calls. Scoped scratch including its dependency costs 15,552 B for four vertices and 27,840 B for twelve.

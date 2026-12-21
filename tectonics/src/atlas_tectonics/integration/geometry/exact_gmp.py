@@ -866,6 +866,8 @@ def _volume(poly, arena, *, _consume=None):
                 if n_face < 3:
                     continue
                 a, da = vectors[f0]
+                hoist = n_face > 3 and da != 1
+                face_sum = _zero
                 a0, a1, a2 = a
                 b_pt = face[1]
                 b_row = None if b_pt == origin else vectors[b_pt]
@@ -882,8 +884,13 @@ def _volume(poly, arena, *, _consume=None):
                                        +a1*(b2*c0-b0*c2)
                                        +a2*(b0*c1-b1*c0))
                         if determinant:
-                            six_volume += mpq(determinant, da*db*dc)
+                            if hoist:
+                                face_sum += mpq(determinant, db*dc)
+                            else:
+                                six_volume += mpq(determinant, da*db*dc)
                     b_row = c_row
+                if face_sum:
+                    six_volume += face_sum/da
             result = six_volume/6
             return result if _consume is None else _consume(result)
 

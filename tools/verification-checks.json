@@ -5,6 +5,42 @@
   "coverage_evidence": [],
   "checks": [
     {
+      "id": "atlas.geometry.gmp-volume-fan",
+      "purpose": "Preserve exact signed volume across cancellation, origin skips and wide denominators.",
+      "module": "tectonics/src/atlas_tectonics/integration/geometry/exact_gmp.py",
+      "process": "Exact curved volume integration",
+      "entry_point": "python -B -m unittest tests.integration.test_wave3b_budgets_gmp.ExactGmpWave3BTests.test_volume_fan_parity",
+      "owner": "Tectonics geometry",
+      "consumers": [
+        "_volume_exact",
+        "_total_volumes"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Synthetic GMP fan parity against independent Fraction arithmetic.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "development"
+        ],
+        "trigger": "Changes to exact volume accumulation",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "actual_enabled": "ON_WHEN_INVOKED",
+        "control": "unittest with gmpy2 selected"
+      },
+      "on_failure": "Reject changed volume.",
+      "affected_by": [
+        "tectonics/src/atlas_tectonics/integration/geometry/exact_gmp.py",
+        "tectonics/src/atlas_tectonics/integration/geometry/volume_bounds.py"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_wave3b_budgets_gmp.py"
+      ],
+      "cost_note": "Small synthetic fans in one process."
+    },
+    {
       "id": "atlas.geometry.endpoint-carry",
       "purpose": "Preserve signed chart containment, endpoint receipts and router order on restart.",
       "module": "tectonics/src/atlas_tectonics/integration/endpoint_checkpoints.py",

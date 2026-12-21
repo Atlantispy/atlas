@@ -403,6 +403,27 @@ class ExactGmpWave3BTests(unittest.TestCase):
         from atlas_tectonics.integration.geometry import exact_gmp as EG
         self.EG = EG
 
+    def test_volume_fan_parity(self):
+        EG = self.EG
+        o = (Q(0), Q(0), Q(0))
+        for width in (0, 1 << 1100):
+            y, z, w = (Q(1, width+k) for k in (5, 7, 11))
+            b, c, d, e = (Q(0), y, Q(0)), (Q(0), Q(0), z), (Q(1), y, Q(0)), (Q(0), Q(0), w)
+            for da in (1, width+3):
+                a = (Q(1, da), Q(0), Q(0))
+                # The first two signed triangles cancel. A third must still contribute.
+                for ring in ((a, b, c), (a, b, c, d), (a, b, c, d, e),
+                             (a, o, b, c), (a, b, c, o, d, e)):
+                    with self.subTest(bits=da.bit_length(), vertices=len(ring), second=ring[1]):
+                        faces = ((o, b, c), ring)
+                        with VB._Arena(WorkBudget(1 << 26)) as ref:
+                            expected = VB._volume(faces, ref)
+                        settled = {p: EG._settle(tuple(EG.mpq(q) for q in p)) for p in VB._points(faces)}
+                        native = tuple(tuple(settled[p][0] for p in face) for face in faces)
+                        poly = EG._poly(native, {}, dict(settled.values()))
+                        with VB._Arena(WorkBudget(1 << 26)) as arena:
+                            self.assertEqual(EG._exact(EG._volume(poly, arena)), expected)
+
     def test_work_failure_payload_locals_and_fallback_guard(self):
         EG = self.EG
 
