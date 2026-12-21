@@ -3,6 +3,11 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev560 - 2026-12-21
+
+- High-precision heat assembly now reuses the nonzero gradient and Hessian coefficients of the polynomial basis. The binary64 route retains its dense operations. Live IV2 performance remains UNMEASURED.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev559 - 2026-12-21
 
 - The heat solver factors a disposable symmetric complement in place. If Cholesky fails, LU receives a fresh copy of the original complement. Live IV2 performance remains unmeasured.

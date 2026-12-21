@@ -51,6 +51,15 @@ for j,e in enumerate(ex[1:]):
             v[k] -= 1
             grad[k,exp.index(tuple(v)),j] = n
 hess = np.array([[grad[k,:,:9]@grad[l,1:] for l in range(3)] for k in range(3)])
+# Sparse views from grad/hess; ascending r matches dense xyz (j=13: r=5,6,8) dot order.
+_GRAD_NZ = tuple(tuple((r,j,int(grad[k,r,j])) for r in range(10) for j in range(19) if grad[k,r,j])
+                 for k in range(3))
+_GRAD_BY_J = tuple(tuple((r,k,int(grad[k,r,j])) for r in range(10) for k in range(3) if grad[k,r,j])
+                   for j in range(19))
+_HESS_BY_J = tuple((j,tuple((r,tuple((k,axis,int(hess[k,axis,r,j])) for k in range(3) for axis in range(3)
+                                    if hess[k,axis,r,j]))
+                            for r in range(10) if hess[:,:,r,j].any()))
+                   for j in range(19) if hess[:,:,:,j].any())
 parents = []
 for e in powers[4:]:
     v = list(e)
@@ -392,8 +401,9 @@ class _Basis:
         self.sqrt = g.sqrt if hp else math.sqrt
         self.cancel = cancel
         self.faces = {}
-        self.grad = grad.astype(self.dtype)
-        self.hess = hess.reshape(9,-1).astype(self.dtype)
+        if not hp:
+            self.grad = grad.astype(self.dtype)
+            self.hess = hess.reshape(9,-1).astype(self.dtype)
         s,w = _rule(hp)
         self.radial = np.array([w@(s**(d+2)) for d in range(6)])[list(map(sum,powers))]
         u,v = np.repeat(s,4),np.tile(s,4)
@@ -432,6 +442,7 @@ class _Basis:
         return p
 
     def build(self,links,frame,kappa,walls):
+        hp = self.dtype is object
         B = np.array([self.arr(row) for row in frame])
         metric = B@B.T
         nf = len(links)
@@ -450,9 +461,21 @@ class _Basis:
             moments += (p.w@mon)*cone
             T = p.project@mon[:,:20]
             normal = (B@p.n)*s
-            dn = (normal@self.grad.reshape(3,-1)).reshape(10,19)
             sl = slice(10+6*pos,16+6*pos)
-            rhs[:,sl] = (dn.T@(mon[:,:10].T@p.W.T))*p.A
+            if hp:
+                A = mon[:,:10].T@p.W.T
+                pA = p.A
+                for j,col_nz in enumerate(_GRAD_BY_J):
+                    (r0,d0),*tail = [(r,normal[k] if c==1 else normal[k]*c) for r,k,c in col_nz]
+                    row = rhs[j,sl]
+                    for q in range(6):
+                        acc = d0*A[r0,q]
+                        for r,d in tail:
+                            acc = acc+d*A[r,q]
+                        row[q] = acc*pA
+            else:
+                dn = (normal@self.grad.reshape(3,-1)).reshape(10,19)
+                rhs[:,sl] = (dn.T@(mon[:,:10].T@p.W.T))*p.A
             tabs.append((p,sl,T,cone/p.A))
         moments *= self.radial
         cross = moments[gram]
@@ -460,13 +483,44 @@ class _Basis:
         m0 = M[:,0]/M[0,0]
         Cc = self.solve(M,cross[:,10:])
         # Each D_a maps a P3 coefficient vector to its P2 derivative.
-        dm = (metric@self.grad.reshape(3,-1)).reshape(3,10,19)
-        G = sum(self.grad[a].T@(M@dm[a]) for a in range(3))
-        lap = (metric.ravel()@self.hess).reshape(10,19)
-        rhs[:,:10] = -lap.T@M
+        if hp:
+            zero = g.mpfr(0,BITS)
+            G = np.full((19,19),zero,object)
+            for a,row_nz in enumerate(_GRAD_NZ):
+                ma = metric[a]
+                cols = []
+                for col_nz in _GRAD_BY_J:
+                    (r0,d0),*tail = [(r,ma[k] if c==1 else ma[k]*c) for r,k,c in col_nz]
+                    cols.append((r0,d0,tail))
+                for r_a,j_a,c_a in row_nz:
+                    Mr,Gr = M[r_a],G[j_a]
+                    for col,(r0,d0,tail) in enumerate(cols):
+                        acc = Mr[r0]*d0
+                        for r,d in tail:
+                            acc = acc+Mr[r]*d
+                        Gr[col] = Gr[col]+(acc if c_a==1 else acc*c_a)
+            for j,rows_nz in _HESS_BY_J:
+                row = rhs[j,:10]
+                terms = []
+                for r,kl_nz in rows_nz:
+                    (k0,axis0,c0),*rest = kl_nz
+                    d = metric[k0,axis0] if c0==1 else metric[k0,axis0]*c0
+                    for k,axis,c in rest:
+                        d = d+(metric[k,axis] if c==1 else metric[k,axis]*c)
+                    terms.append((r,-d))
+                (r0,nd0),*tail = terms
+                for q in range(10):
+                    acc = nd0*M[r0,q]
+                    for r,nd in tail:
+                        acc = acc+nd*M[r,q]
+                    row[q] = acc
+        else:
+            dm = (metric@self.grad.reshape(3,-1)).reshape(3,10,19)
+            G = sum(self.grad[a].T@(M@dm[a]) for a in range(3))
+            lap = (metric.ravel()@self.hess).reshape(10,19)
+            rhs[:,:10] = -lap.T@M
         R = self.solve(G,rhs)
         # J = D P - [0 I], P stacks the ten cell modes and ten cubic rows.
-        hp = self.dtype is object
         D = np.empty((6*nf,20),self.dtype)
         WD = np.empty_like(D)
         diag = []

@@ -1815,6 +1815,14 @@ class DirectHeat(unittest.TestCase):
         self.assertGreaterEqual(chunked_polls, 15)
         target = max(2, chunked_polls // 2)
         self.assertEqual(assemble_all(geo, abort_after=target), target)
+        with core.assemble(geo, 1., budget=budget) as reference:
+            cell = reference.cells[0]
+            self.assertFalse(cell.hp)
+            K64 = cell.K
+            Khp = np.frombuffer(chunked[0][2], dtype=np.float64).reshape(chunked[0][1])
+            np.testing.assert_allclose(Khp, K64, rtol=1e-9, atol=1e-9 * abs(K64).max())
+            del K64, cell
+        del reference
         geo = None
         gc.collect()
         self.assertEqual(budget.reserved_bytes, 0)
