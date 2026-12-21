@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev533 - 2026-12-21
+
+- Read each primary case once in the 14 single-campaign I01 tools and the closures, transitions and melt segregation checks. Bind the receipt to the same bytes the tool parses, including when decoding fails.
+- Check imported module paths directly in four tests and remove six obsolete helpers that recomputed evidence digests.
+- `atlas-shared` remains at `0.1.49`. The version bump to `0.1.0.dev533` changes W12 execution identity under the `0.1.0.dev428` continuation rules. Development, tools and test inventories have separate bindings.
+
 ## 0.1.0.dev532 - 2026-12-21
 
 - Combine adjacent rotations with identical angular velocities and positive durations in carried geometry. Keep the current interval separate and use the same rotation history when saving and restoring endpoint constraints.

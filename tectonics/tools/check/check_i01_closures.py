@@ -20,7 +20,7 @@ import scipy
 from scipy.linalg import cholesky_banded, cho_solve_banded
 
 if not __package__ and str(Path(__file__).resolve().parents[3]) not in sys.path: sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-from tectonics.tools.check.check_i01_common import digest_map, positive, require
+from tectonics.tools.check.check_i01_common import digest_map, load_bound_case, positive, require
 
 YEAR_S = 365.25 * 86400.0
 MYR_S = 1e6 * YEAR_S
@@ -393,8 +393,7 @@ def main():
                                    scipy=scipy.__version__, system=platform.system(), machine=platform.machine()))
         start = time.perf_counter()
         try:
-            result["source_sha256"] = binding()
-            spec = json.loads(CASE.read_text(encoding="utf-8"))
+            spec = load_bound_case(result, binding, CASE)
             require(spec["control_policy"] == POLICY, "case policy and executable differ")
             for name, run in (("D1", torque_control), ("D2", localisation_control),
                               ("D3", ocean_control), ("D5", water_control)):

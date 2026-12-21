@@ -413,9 +413,8 @@ class CaseAndCliTests(unittest.TestCase):
         self.assertEqual(ret["datum"].gravity_m_s2, water.Plate((4, 4), 1., 1., 1.).gravity_m_s2)
         for name in j.NEW_FILES+j.RETAINED:
             self.assertTrue((j.ROOT/name).is_file(), name)
-        match = j.evidence_match(j.bindings())
-        self.assertTrue(all(match["imported"].values()))
-        self.assertEqual(set(match["retained"]), set(j.RETAINED))
+        for name, module in j.IMPORTED.items():
+            self.assertEqual(Path(module.__file__).resolve(), (j.ROOT/name).resolve(), name)
         drifted = dict(spec, retained=dict(spec["retained"], gpe_case=dict(spec["retained"]["gpe_case"], reduction=2)))
         with self.assertRaises(ValueError):
             j.retained_inputs(drifted)

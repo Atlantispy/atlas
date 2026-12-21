@@ -1123,10 +1123,3 @@ CONTROLS = (("analytic", analytic_control), ("trajectory", trajectory_control), 
 
 def bindings():
     return {name: fs.digest(name) for name in NEW_FILES+RETAINED+RESTORATION}
-
-
-def evidence_match(current):
-    """Retained sources exist with matching digests and imported modules resolve to their bound paths."""
-    retained = {name: (ROOT/name).is_file() and current.get(name) == fs.digest(name) for name in RETAINED}
-    imported = {name: Path(module.__file__).resolve() == (ROOT/name).resolve() for name, module in IMPORTED.items()}
-    return dict(retained=retained, imported=imported)

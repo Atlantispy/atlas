@@ -350,9 +350,8 @@ class CaseAndCliTests(unittest.TestCase):
         self.assertEqual((ret["control_shear_depth_m"], ret["rho_w_kg_m3"]), (7500, 1000.))
         for name in k.NEW_FILES+k.RETAINED:
             self.assertTrue((k.ROOT/name).is_file(), name)
-        match = k.evidence_match(k.bindings())
-        self.assertTrue(all(match["imported"].values()))
-        self.assertEqual(set(match["retained"]), set(k.RETAINED))
+        for name, module in k.IMPORTED.items():
+            self.assertEqual(Path(module.__file__).resolve(), (k.ROOT/name).resolve(), name)
         drifted = dict(spec, retained={"water_gpe_case": dict(spec["retained"]["water_gpe_case"],
                                                               control_shear_depth_m=7000)})
         with self.assertRaises(ValueError):

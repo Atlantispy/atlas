@@ -5,6 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 from __future__ import annotations
 
 import argparse
+from contextvars import ContextVar
 import hashlib
 import json
 import math
@@ -12,12 +13,31 @@ from pathlib import Path
 import time
 
 
+_PREHASHED: ContextVar[dict[Path, str] | None] = ContextVar("_PREHASHED", default=None)
+
+
 def sha256_file(root: Path, name: str) -> str:
-    return hashlib.sha256((root / name).read_bytes()).hexdigest()
+    path = root / name
+    cached = _PREHASHED.get()
+    if cached is not None and (digest := cached.get(path)) is not None:
+        return digest
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def digest_map(root: Path, names, *, prefix: str = "") -> dict[str, str]:
     return {prefix + name: sha256_file(root, name) for name in names}
+
+
+def load_bound_case(report: dict, bind, case_path: Path):
+    """Read case_path once, bind source digests reusing its SHA-256, and decode JSON."""
+    raw = case_path.read_bytes()
+    digest = hashlib.sha256(raw).hexdigest()
+    token = _PREHASHED.set({case_path: digest})
+    try:
+        report["source_sha256"] = bind()
+    finally:
+        _PREHASHED.reset(token)
+    return json.loads(raw.decode("utf-8"))
 
 
 def require(condition, message: str) -> None:
@@ -67,8 +87,7 @@ def run_control_cli(
         start = time.perf_counter()
         report = dict(schema=schema, status=initial_status, **(header or {}), runtime=runtime)
         try:
-            report["source_sha256"] = bind()
-            spec = json.loads(case_path.read_text(encoding="utf-8"))
+            spec = load_bound_case(report, bind, case_path)
             if policy is not None and spec["policy"] != policy:
                 raise ValueError(policy_error)
             report.update(run(spec, start) if pass_start else run(spec))

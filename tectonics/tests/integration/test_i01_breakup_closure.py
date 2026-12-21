@@ -488,7 +488,8 @@ class BindingTests(unittest.TestCase):
     def test_bound_files_exist_and_imports_resolve(self):
         for name in b.NEW_FILES+b.RETAINED+(b.FAULT_CASE,):
             self.assertTrue((b.ROOT/name).is_file(), name)
-        self.assertTrue(all(b.evidence_match(b.bindings())["imported"].values()))
+        for name, module in b.IMPORTED.items():
+            self.assertEqual(Path(module.__file__).resolve(), (b.ROOT/name).resolve(), name)
 
 
 if __name__ == "__main__":

@@ -32,7 +32,7 @@ import scipy
 from scipy.linalg import cho_solve_banded, cholesky_banded
 
 if not __package__ and str(Path(__file__).resolve().parents[3]) not in sys.path: sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-from tectonics.tools.check.check_i01_common import check_deadline, finish, sha256_file
+from tectonics.tools.check.check_i01_common import check_deadline, finish, load_bound_case, sha256_file
 
 ROOT = Path(__file__).resolve().parents[2]
 CONTRACT = "atlas.two-phase-compaction-1d.v1"
@@ -1324,12 +1324,15 @@ CONTROLS = (("derivation", derivation_control), ("refinement", refinement_contro
 
 # ----------------------------------------------------------------------------- case, bindings and receipt
 
-def load_case(path=None):
-    spec = json.loads((ROOT/CASE if path is None else Path(path)).read_text(encoding="utf-8"))
+def validate_case(spec):
     if (type(spec) is not dict or set(spec) != CASE_FIELDS or spec["schema"] != CASE_SCHEMA
             or spec["contract"] != CONTRACT or spec["policy"] != POLICY):
         raise ValueError("case fields/schema/contract/policy differ from the executable")
     return spec
+
+
+def load_case(path=None):
+    return validate_case(json.loads((ROOT/CASE if path is None else Path(path)).read_text(encoding="utf-8")))
 
 
 def digest(name):
@@ -1371,8 +1374,7 @@ def main():
                       contract=CONTRACT, runtime=runtime(), controls={})
         start = time.perf_counter()
         try:
-            result["source_sha256"] = bindings()
-            spec = load_case()
+            spec = validate_case(load_bound_case(result, bindings, ROOT / CASE))
             deadline = start+POLICY["maximum_seconds"]           # cooperative budget, checked inside every control
             for name, control in CONTROLS:
                 begin = time.perf_counter()

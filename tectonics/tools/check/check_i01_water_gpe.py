@@ -864,11 +864,3 @@ def digest(name):
 
 def bindings():
     return {name: digest(name) for name in NEW_FILES+RETAINED}
-
-
-def evidence_match(current):
-    """Retained producers exist with matching digests and imports resolve to them."""
-    retained = {name: (ROOT/name).is_file() and current.get(name) == digest(name) for name in RETAINED}
-    imported = {name: Path(module.__file__).resolve() == (ROOT/name).resolve()
-                for name, module in IMPORTED.items()}
-    return dict(retained=retained, imported=imported)

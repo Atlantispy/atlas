@@ -840,13 +840,3 @@ CONTROLS = (("limits", limits_control), ("homogeneous", homogeneous_control), ("
 def bindings():
     names = NEW_FILES+RETAINED
     return {name: hashlib.sha256((ROOT/name).read_bytes()).hexdigest() for name in names}
-
-
-def evidence_match(current):
-    """Retained sources exist with matching digests and imported modules resolve to their bound paths."""
-    retained = {
-        name: (ROOT/name).is_file() and current.get(name) == hashlib.sha256((ROOT/name).read_bytes()).hexdigest()
-        for name in RETAINED
-    }
-    imported = {name: Path(module.__file__).resolve() == (ROOT/name).resolve() for name, module in IMPORTED.items()}
-    return dict(retained=retained, imported=imported)

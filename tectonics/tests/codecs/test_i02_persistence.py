@@ -350,7 +350,8 @@ class AdmissionTests(Limited):
         self.assertIn('src/atlas_tectonics/integration/ledger.py', executed)
         self.assertLessEqual(executed, set(fa.RETAINED) | set(fa.RESTORATION))
         self.assertLessEqual(set(fa.RESTORATION), set(fa.IMPORTED))
-        self.assertTrue(all(fa.evidence_match(fa.bindings())['imported'].values()))
+        for name, module in fa.IMPORTED.items():
+            self.assertEqual(Path(module.__file__).resolve(), (fa.ROOT/name).resolve(), name)
 
     def test_restored_commits_are_admitted_only_through_the_engine(self):
         s = F.store(self.path)
