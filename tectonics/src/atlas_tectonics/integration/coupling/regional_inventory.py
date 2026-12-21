@@ -36,9 +36,9 @@ class InventoryRefused(TectonicsError):
     """Unfunded, overlapping, stale or exhausted regional boundary inventory."""
 
 
-def _q(value):
+def _q(value, rational=Q):
     try:
-        return Q(*(int(v, 16) if v.startswith(('0x', '-0x')) else int(v) for v in value))
+        return rational(*(int(v, 16) if v.startswith(('0x', '-0x')) else int(v) for v in value))
     except (ValueError, ZeroDivisionError) as exc:
         raise InventoryRefused('invalid exact inventory rational') from exc
 

@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev538 - 2026-12-21
+
+- Sum exterior cell inventories with GMP rationals when selected, keeping Python fractions as the fallback. Live inventories and saved balance reports still receive exact Python fractions.
+- Test both inventory modes with empty inputs, wide denominators and exact cancellation.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev537 - 2026-12-21
 
 - Skip the unused identity calculation when opening spatial recipe records without a proof collector. With a collector, the reader still streams each recipe once to collect its identity and field widths.

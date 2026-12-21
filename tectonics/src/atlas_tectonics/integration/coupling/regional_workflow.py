@@ -64,21 +64,22 @@ def retained_inventory_accounts(collar_state, exterior_state, *, budget):
 
 def _inventory_sections(arrays, record, cells, budget, *, balance=False, cancel=None):
     """One fold for live inventories and the saved mass/enthalpy subset."""
-    from atlas_shared.exact.exact_arithmetic import CarrySum
-    from atlas_tectonics.integration.coupling.regional_inventory import _q, _total
+    from atlas_shared.exact.exact_arithmetic import CarrySum, reduced_fraction
+    from atlas_tectonics.integration.coupling.regional_inventory import _MPQ, _q, _total
     from atlas_tectonics._private.integration.geometry.spatial_indexed_patch import iter_state_cells
 
     native = {'component_mass_kg:'+str(i): _total(a) for i, a in enumerate(arrays['component_mass_kg'])}
     native.update({k: _total(a) for k, a in arrays.items() if k != 'component_mass_kg'})
     sections = {kind: dict.fromkeys(native, Fraction(0)) for kind in
                 ('finite', 'spatial_projection', 'finite_projection', 'admission_projection')}
-    sums = {name: CarrySum(Fraction(0)) for name in native}
+    q_type = _MPQ or Fraction
+    sums = {name: CarrySum(q_type(0)) for name in native}
 
-    def terms(values):
+    def terms(values, rational=Fraction):
         # The report excludes tracers and quadrature. Every requested field must exist.
         if balance:
-            return ((name, _q(values[name])) for name in native)
-        return ((name, _q(value)) for name, value in values.items())
+            return ((name, _q(values[name], rational)) for name in native)
+        return ((name, _q(value, rational)) for name, value in values.items())
 
     def add(kind, values):
         for name, value in terms(values):
@@ -86,9 +87,9 @@ def _inventory_sections(arrays, record, cells, budget, *, balance=False, cancel=
 
     for cell in iter_state_cells(cells, budget):
         _COMPACT_RECORDS._check(cancel)
-        for name, value in terms(cell['exact']):
+        for name, value in terms(cell['exact'], q_type):
             sums[name].add(value)
-    sections['exterior'] = {k: carry.total() for k, carry in sums.items()}
+    sections['exterior'] = {k: reduced_fraction(carry.total()) for k, carry in sums.items()}
     sections['native'] = native
     add('spatial_projection', record['projection_accounts'])
     finite = record.get('finite_stock_state')

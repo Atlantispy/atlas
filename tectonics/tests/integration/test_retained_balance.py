@@ -256,3 +256,48 @@ class RetainedBalanceTests(unittest.TestCase):
         exchange['finite_proposal']['graph']['cells'][0]['end_volume_m3'] = enc(0)
         with self.assertRaisesRegex(TectonicsError, 'local allowance'):
             report._audit(exchange, policy, 't', budget=self.budget, transport=transport)
+
+
+class InventorySectionExactTests(unittest.TestCase):
+    def test_exterior_carrysum_exact_parity_and_types(self):
+        from atlas_tectonics.integration.coupling import regional_inventory as inv
+        from atlas_tectonics.integration.coupling.regional_workflow import _inventory_sections
+
+        budget = WorkBudget(64 << 20)
+        arrays = dict(component_mass_kg=np.array([[1.], [2.]]), enthalpy_j=np.array([3.]))
+        record = dict(projection_accounts=_values())
+        wide = (1 << 2048) + 123
+        cells = [
+            dict(exact={'component_mass_kg:0': ['-6', '4'], 'component_mass_kg:1': ['0', '7'],
+                        'enthalpy_j': ['0x10', '-0x2']}),
+            dict(exact={'component_mass_kg:0': ['5', '-3'], 'component_mass_kg:1': ['-0x10', '0x3'],
+                        'enthalpy_j': ['1', str(wide)]}),
+            dict(exact={'component_mass_kg:0': ['0'], 'component_mass_kg:1': ['16', '3'],
+                        'enthalpy_j': ['-1', str(wide)]}),
+        ]
+        # Distinct wide odd denominators exercise multiple CarrySum levels.
+        for k in range(1, 9):
+            den = str((1 << 192) + 2*k + 1)
+            cells.append(dict(exact={'component_mass_kg:0': [str(k), den],
+                                     'component_mass_kg:1': [str(-k), den],
+                                     'enthalpy_j': ['1', str((1 << 64) + 2*k + 1)]}))
+        for balance in (False, True):
+            for sample in ([], cells):
+                with patch.object(inv, '_MPQ', None):
+                    ref = _inventory_sections(arrays, record, sample, budget, balance=balance)['exterior']
+                got = _inventory_sections(arrays, record, sample, budget, balance=balance)['exterior']
+                self.assertEqual(set(got), set(ref))
+                for name, value in got.items():
+                    self.assertIs(type(value), Q)
+                    self.assertIs(type(value.numerator), int)
+                    self.assertIs(type(value.denominator), int)
+                    self.assertEqual((value.numerator, value.denominator),
+                                     (ref[name].numerator, ref[name].denominator))
+                if not sample:
+                    self.assertTrue(all((v.numerator, v.denominator) == (0, 1) for v in got.values()))
+        # Confirm exact cancellation on the wide pair terms and positive denominator canonicalisation.
+        sample = cells[:3]
+        got = _inventory_sections(arrays, record, sample, budget)['exterior']
+        self.assertEqual((got['enthalpy_j'].numerator, got['enthalpy_j'].denominator), (-8, 1))
+        self.assertEqual((got['component_mass_kg:0'].numerator, got['component_mass_kg:0'].denominator), (-19, 6))
+        self.assertEqual((got['component_mass_kg:1'].numerator, got['component_mass_kg:1'].denominator), (0, 1))
