@@ -14,7 +14,6 @@ All curved/time measurement error is enclosed and caller-budgeted.  No stock,
 constitutive field, source reservoir or native velocity is changed here.
 SPDX-License-Identifier: AGPL-3.0-only
 """
-from atlas_shared.errors import AtlasError
 from atlas_shared.exact.accounting import work_bytes as _wp23_work_bytes
 from atlas_shared.exact.exact_arithmetic import reduced_fraction as _wp23_fraction
 from atlas_shared.execution.budgets import _workspace
@@ -5471,18 +5470,7 @@ def _moving_interface_chain_leaf(layer, voxel, first, second, outward_sign, omeg
     return tuple(result)
 
 
-# Interface stall (complementary moving cuts): see the transform's documentation.
-_CP_GATE_CALLS = 64
-
-
-class _ComplementaryCut(AtlasError):
-    """Internal: a gated Taylor attempt found an exact complementary-cut certificate."""
-
-    def __init__(self, certificate):
-        super().__init__('complementary moving cuts: exact zero area')
-        self.certificate = certificate
-
-
+# Complementary moving cuts are described in tectonics/docs/how-it-works/06-physical-integration.md.
 def _cp_identity(constraint):
     """(identity, orientation) of a snapshot-rotated fan edge, or None.
 
@@ -5539,7 +5527,6 @@ def _cp_prove(interface, cut, duration):
             cut_ray_parallel_test=[_qtext(left), _qtext(right)],
             interface_generator=index, generator_rate_rad_s=_store_vec(w),
             generator_cross_axis=_store_vec(transverse), duration_s=_qtext(duration),
-            gate_kernel_evaluations=_CP_GATE_CALLS,
             area_rule='complementary signed copies of one moving plane hold the face in that plane; '
                       'a coaxial generator with a different rate and a nonzero transverse part leaves it '
                       'except at finitely many instants, so the face is at most a line almost everywhere')
@@ -5567,31 +5554,6 @@ def _complementary_cut_certificate(constraint, constraints, literals, duration):
                     return dict(proof, constraint_names=[other_name, name], halfspace_signs=[other_s, s])
         seen.setdefault(identity, []).append((name, s, s*orientation))
     return None
-
-
-def _cp_gate(fallback, constraint, constraints, literals, duration, arena, *, state=None):
-    """The unchanged kernel; past its 64th evaluation, one exact certificate check.
-
-    The check's encoded records and rationals sit under a MANDATORY reservation sized
-    and categorised like the exclusion module's path leases, so its outcome never
-    depends on free headroom: a shortfall is the same resource refusal the exclusion
-    module can already raise in this query. It charges no work units unless it proves.
-    """
-    if state is None:
-        state = [0, False]
-
-    def gated(*args):
-        state[0] += 1
-        if state[0] > _CP_GATE_CALLS and not state[1]:
-            state[1] = True
-            from atlas_tectonics.integration.coupling.regional_inventory import _width
-            size = 8192+32*_width((constraint, [constraints.get(name) for name, _ in literals]))
-            with arena.resource.reserve(size, category='interface-exclusion-paths'):
-                certificate = _complementary_cut_certificate(constraint, constraints, literals, duration)
-            if certificate is not None:
-                raise _ComplementaryCut(certificate)
-        return fallback(*args)
-    return gated
 
 
 def interface_request(support_id, interval_id, start_time_s, end_time_s, logical_cell_id, constraint_name,
@@ -5746,65 +5708,59 @@ def enclose_component_interface(support, logical_cell_id, constraint_name, *,
                     values, leaves, met = ((Q(0), Q(0)), (Q(0), Q(0))), 1, True
                     rule = 'exact-zero-area-from-actual-offset-voxel-wall'
                 else:
-                    # Euclidean norm is preserved for each exact ray. Its L1 norm
-                    # is bounded by 3 times the original L1 norm, without sqrt.
-                    bounds = ((Q(0), 3*layer.top_radius_m*sum(map(abs, directions[1]))/lower),
-                              (Q(0), 3*layer.top_radius_m*sum(map(abs, directions[0]))/lower))
-                    from . import moving_interface_moments as IM
-                    # Equal actual literals are one physical cut, as in IM.integrate: a boundary both sides
-                    # share is clipped once by the geometric leaf. Everything else keeps the full list.
-                    leaf_literals = []
-                    for name, s in literals:
-                        if not any(s == t and constraints[name] == constraints[kept] for kept, t in leaf_literals):
-                            leaf_literals.append((name, s))
-                    root_key = (bounds, Q(0), duration, 0)
-                    root_leaf_memo = None
-                    def physical_leaf(box, t0, t1, level):
-                        nonlocal root_leaf_memo
-                        is_root = (box, t0, t1, level) == root_key
-                        if is_root and root_leaf_memo is not None:
-                            result, charges = root_leaf_memo
-                            _replay(arena, charges)
-                            return result
-                        target_arena = W._Charges(arena) if is_root else arena
-                        result = _moving_interface_leaf(
-                            layer, cell, first, second, -sign, omega, constraints, leaf_literals,
-                            box, t0, t1, level, target_arena,
-                            root_posed_rays=root_posed_rays if is_root else None,
-                            root_ray_charges=root_ray_counts if is_root else (), _voxel_planes=planes)
-                        if is_root:
-                            root_leaf_memo = (result, tuple(target_arena.counts))
-                        return result
-                    # The Taylor route encloses the SAME physical face. An
-                    # unresolved result does not replace the original adaptive
-                    # geometric integrator or borrow any of its width allowance.
-                    certificate = None
-                    cp_state = [0, False]
-                    try:
-                        attempt = IM.integrate(layer=layer, cell=cell, first=first, second=second,
-                            outward_sign=-sign, omega=omega, constraints=constraints, literals=literals,
-                            duration=duration, widths=widths, max_leaves=max_leaves,
-                            fallback=_cp_gate(lambda t0,t1,level: physical_leaf(bounds,t0,t1,level),
-                                              constraint, constraints, literals, duration, arena,
-                                              state=cp_state), arena=arena, _voxel_planes=planes)
-                        if attempt[2]:
-                            values, leaves, met = attempt
-                        else:
-                            values, leaves, met = _refine(
-                                _cp_gate(physical_leaf, constraint, constraints, literals, duration, arena,
-                                         state=cp_state),
-                                bounds, duration, widths, max_leaves, arena)
-                    except _ComplementaryCut as proved:
-                        certificate = proved.certificate
-                    if certificate is not None:
-                        # Charged after the except block, so the aborted attempt's frames are released.
-                        exclusion = certificate
-                        with V._work((duration, *(W._decode(q) for q in certificate['cut_ray_parallel_test'])),
+                    from atlas_tectonics.integration.coupling.regional_inventory import _width
+                    size = 8192+32*_width((constraint, [constraints.get(name) for name, _ in literals]))
+                    with arena.resource.reserve(size, category='interface-exclusion-paths'):
+                        exclusion = _complementary_cut_certificate(constraint, constraints, literals, duration)
+                    if exclusion is not None:
+                        with V._work((duration, *(W._decode(q) for q in exclusion['cut_ray_parallel_test'])),
                                      arena.resource, convert_values=False):
                             arena.work(256)
                         values, leaves, met = ((Q(0), Q(0)), (Q(0), Q(0))), 1, True
                         rule = 'exact-zero-area-from-complementary-moving-cuts'
                     else:
+                        # Euclidean norm is preserved for each exact ray. Its L1 norm
+                        # is bounded by 3 times the original L1 norm, without sqrt.
+                        bounds = ((Q(0), 3*layer.top_radius_m*sum(map(abs, directions[1]))/lower),
+                                  (Q(0), 3*layer.top_radius_m*sum(map(abs, directions[0]))/lower))
+                        from . import moving_interface_moments as IM
+                        # Equal actual literals are one physical cut, as in IM.integrate: a boundary both sides
+                        # share is clipped once by the geometric leaf. Everything else keeps the full list.
+                        leaf_literals = []
+                        for name, s in literals:
+                            if not any(s == t and constraints[name] == constraints[kept] for kept, t in leaf_literals):
+                                leaf_literals.append((name, s))
+                        root_key = (bounds, Q(0), duration, 0)
+                        root_leaf_memo = None
+                        def physical_leaf(box, t0, t1, level):
+                            nonlocal root_leaf_memo
+                            is_root = (box, t0, t1, level) == root_key
+                            if is_root and root_leaf_memo is not None:
+                                result, charges = root_leaf_memo
+                                _replay(arena, charges)
+                                return result
+                            target_arena = W._Charges(arena) if is_root else arena
+                            result = _moving_interface_leaf(
+                                layer, cell, first, second, -sign, omega, constraints, leaf_literals,
+                                box, t0, t1, level, target_arena,
+                                root_posed_rays=root_posed_rays if is_root else None,
+                                root_ray_charges=root_ray_counts if is_root else (), _voxel_planes=planes)
+                            if is_root:
+                                root_leaf_memo = (result, tuple(target_arena.counts))
+                            return result
+                        # The Taylor route encloses the SAME physical face. An
+                        # unresolved result does not replace the original adaptive
+                        # geometric integrator or borrow any of its width allowance.
+                        attempt = IM.integrate(layer=layer, cell=cell, first=first, second=second,
+                            outward_sign=-sign, omega=omega, constraints=constraints, literals=literals,
+                            duration=duration, widths=widths, max_leaves=max_leaves,
+                            fallback=lambda t0,t1,level: physical_leaf(bounds,t0,t1,level),
+                            arena=arena, _voxel_planes=planes)
+                        if attempt[2]:
+                            values, leaves, met = attempt
+                        else:
+                            values, leaves, met = _refine(
+                                physical_leaf, bounds, duration, widths, max_leaves, arena)
                         interface_moments = dict(order=IM.ORDER,
                             method='moving-orthonormal-chart-annular-first-moments-certified-time-Taylor',
                             attempt_leaves=attempt[1], attempt_met=attempt[2],

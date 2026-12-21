@@ -761,14 +761,14 @@ class ColdPlannerTests(unittest.TestCase):
             self.assertIs(rolling._open(), RB.LATER)
         self.assertEqual(admit_calls, [0])
 
-    def test_complementary_cut_integrator_and_zero_adoption_pricing(self):
+    def test_complementary_cut_shortcut_and_zero_adoption_pricing(self):
         observer = SEL._Observer(8, 0, 16)
-        self.assertTrue(observer._integrator({'rule': 'exact-zero-area-from-complementary-moving-cuts'}))
+        self.assertFalse(observer._integrator({'rule': 'exact-zero-area-from-complementary-moving-cuts'}))
         self.assertTrue(observer._integrator({'moving_interface_moments': {}}))
         self.assertFalse(observer._integrator({'rule': 'exact-zero-area-from-actual-halfspace-pair'}))
         self.assertFalse(observer._integrator({'rule': 'exact-zero-relative-flux-on-material-transported-plane'}))
 
-        # End-to-end through _Observer.interface -> recorded as integrator, not shortcut.
+        # End-to-end through _Observer.interface -> recorded as shortcut, not integrator.
         budget = BUDGETS.WorkBudget(64 << 20, max_predicate_work_units=1 << 30)
         box = V.CartesianCell((0, 0, 0), (1, 1, 1), budget=budget)
         observer.lookahead({'c0': (None, {'voxel_index': [0, 0, 0]}, None)}, {(0, 0, 0): box})
@@ -780,8 +780,8 @@ class ColdPlannerTests(unittest.TestCase):
         self.assertIsNone(observer.error)
         observed, _ = observer.collect()
         cls_row = next(iter(observed['classes'].values()))
-        self.assertEqual(cls_row['integrator'], 1)
-        self.assertEqual(cls_row['shortcut'], 0)
+        self.assertEqual(cls_row['integrator'], 0)
+        self.assertEqual(cls_row['shortcut'], 1)
 
         # _RollingInterfaces offers 0.0 prefix and adoption == 0.0.
         self.assertEqual(SEL._RollingInterfaces.adoption, 0.0)
@@ -970,9 +970,6 @@ class ColdPlannerTests(unittest.TestCase):
         self.assertEqual(SEL._kept_rss(cancelled_child), 0)
         self.assertEqual(SEL._kept_rss(empty_owned_child), 0)
         self.assertEqual(SEL._kept_rss(simple_mock), 300 << 20)
-
-        observer = SEL._Observer(8, 0, 16)
-        self.assertFalse(observer._integrator(('exact-zero-area-from-complementary-moving-cuts',)))
 
     def test_cut_handback_with_holes_preserves_tail_sight(self):
         sess = _HandbackSession(workers=2, batch_seconds=20.0)

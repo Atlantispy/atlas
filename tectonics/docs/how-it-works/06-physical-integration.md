@@ -2931,6 +2931,19 @@ positive. Tangency or an uncertain bound leaves the usual integrator in
 place. The query charges work for each wall it examines. Interface save
 contract v2 retires v1 results from live reuse.
 
+After the offset-wall check declines, the query tests for opposite signed
+copies of a moving cut. Together they confine the face to the cut plane.
+The proof requires coaxial rotations and two cut rays with different
+absolute projections onto the axis after normalisation. A face generator
+with a transverse component rotating at a different rate from the plane
+can lie in it only at isolated instants. At other times the face meets
+the plane in at most a line, so both directed swept volumes are zero.
+The test requires an `interface-exclusion-paths` reservation. It releases
+that reservation before charging 256 work units for a proof or continuing
+to integration on a miss. The scheduler counts a proof as a shortcut.
+Interface save contract v3 retires v2 individual contact results from live
+reuse. Completed v1 whole enclosures remain reusable.
+
 The later [moving-moment prototype](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#order-moving-moment-and-zero-proofs-by-their-exact-geometry)
 orders active edges, clipping planes and cone-proof candidates by their exact
 constraint numbers and signs. Fixed planes, rotating normals, snapshot rotations

@@ -270,6 +270,62 @@ class RootConeReuse(unittest.TestCase):
                     self.assertIn('corotating_pair_zero_volume', after[3])
 
 
+class ComplementaryCut(unittest.TestCase):
+    def test_opposing_cuts_and_single_cut(self):
+        from atlas_shared.execution.budgets import PredicateWorkLimitError
+        from atlas_tectonics.integration.parallel import results, selection
+
+        budget = WorkBudget(256 << 20, max_predicate_work_units=1 << 40)
+        layer = V.RadialLayer(10, 0, 3, budget=budget)
+        box = V.CartesianCell((-11,)*3, (11,)*3, budget=budget)
+
+        def edge(a, b):
+            return dict(kind='moving-ray-edge', rays=[
+                dict(direction=D._store_vec(ray), angular_velocity_rad_s=D._store_vec((0, 0, Q(1, 40))))
+                for ray in (a, b)])
+
+        # The face straddles the xz plane. Neither half alone excludes it.
+        face = edge((1, 1, 0), (1, -1, 1))
+        cut = dict(kind='snapshot-rotated', snapshot_offset_s=D._qtext(Q(0)),
+                   constraint=edge((1, 0, 0), (0, 0, 1)), angular_velocity_rad_s=D._store_vec((0, 0, Q(1, 10))))
+
+        def query(resource, paired=True):
+            cuts = dict(edge=face, left=cut)
+            if paired:
+                cuts['right'] = cut
+            support, key = _support(box, layer, cuts, (1, 1, -1) if paired else (1, 1), budget,
+                                    duration=Q(1, 2), spin=Q(1, 10))
+            return D.enclose_component_interface(support, key, 'edge', max_width_m3=100,
+                                                 max_leaves=1, budget=resource).record()
+
+        hit = query(budget)
+        self.assertEqual(hit['rule'], 'exact-zero-area-from-complementary-moving-cuts')
+        for name in ('inward', 'outward'):
+            self.assertEqual(list(map(W._decode, hit[name+'_volume_bounds_m3'])), [0, 0])
+        self.assertEqual(hit['leaves'], 1)
+        self.assertIs(hit['met'], True)
+        cert = hit['zero_area_certificate']
+        self.assertEqual(cert['method'], 'exact-complementary-moving-cuts-coaxial-transverse-generator')
+        self.assertEqual(cert['constraint_names'], ['left', 'right'])
+        self.assertEqual(cert['halfspace_signs'], [1, -1])
+        self.assertNotIn('gate_kernel_evaluations', cert)
+        self.assertNotIn('moving_interface_moments', hit)
+        self.assertEqual(results._interface_facts(hit), (hit['work_units'], results.ZERO_AREA))
+        self.assertFalse(selection._Observer._integrator(None, hit))
+        self.assertEqual(budget.reserved_bytes, 0)
+
+        limited = WorkBudget(256 << 20, max_predicate_work_units=hit['work_units']-1)
+        with self.assertRaises(PredicateWorkLimitError):
+            query(limited)
+        self.assertEqual(limited.reserved_bytes, 0)
+
+        miss = query(budget, paired=False)
+        self.assertIn('moving_interface_moments', miss)
+        self.assertEqual(miss['rule'], 'material-velocity-minus-actual-two-ray-face-velocity')
+        self.assertNotIn('zero_area_certificate', miss)
+        self.assertEqual(budget.reserved_bytes, 0)
+
+
 class OffsetWall(unittest.TestCase):
     def test_sector(self):
         from atlas_tectonics.integration.geometry.interface_exclusion import annular_sector_plane_bounds
@@ -391,7 +447,7 @@ class OffsetWall(unittest.TestCase):
         facts = results._interface_facts(hit)
         self.assertEqual(facts, (hit['work_units'], results.ZERO_AREA))
         self.assertFalse(selection._Observer._integrator(None, hit))
-        self.assertEqual(EC.INTERFACE_QUERY_CONTRACT, 'atlas.moving-interface-save.v2')
+        self.assertEqual(EC.INTERFACE_QUERY_CONTRACT, 'atlas.moving-interface-save.v3')
         for second in ((0, 4, 3), (0, -4, -3)):
             with self.assertRaisesRegex(V.VolumeError, 'finite radial parameter chart'):
                 query(second=second)

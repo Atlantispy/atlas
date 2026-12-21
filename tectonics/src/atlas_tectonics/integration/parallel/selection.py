@@ -520,8 +520,8 @@ class _Observer:
             recorded=self._kept, discarded=self._calls-self._kept, observer_error=self.error)
 
     def _integrator(self, measured):
-        return MOMENTS in measured or (isinstance(measured, dict)
-                                       and measured.get('rule') == 'exact-zero-area-from-complementary-moving-cuts')
+        # Only the integrator reports moments; every exact zero-area rule is a shortcut.
+        return MOMENTS in measured
 
     def _class_token(self, key, name, other):
         return other is not None, PF.component_walls(self.components[key][1], self.boxes, self.walls)

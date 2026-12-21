@@ -231,6 +231,38 @@
       "cost_note": "Small synthetic sectors and one-leaf interface queries."
     },
     {
+      "id": "atlas.geometry.interface-complementary-cut",
+      "purpose": "Check complementary moving cuts, single-cut fallback, predicate refusal, shortcut classification and resource release.",
+      "module": "tectonics/src/atlas_tectonics/integration/geometry/differential_geometry.py",
+      "process": "Moving-interface qualification",
+      "entry_point": "python -B -m unittest tectonics.tests.integration.geometry.test_enclosure_known_answers.ComplementaryCut -v",
+      "owner": "Tectonics geometry",
+      "consumers": ["differential_geometry.enclose_component_interface", "results._interface_facts", "selection._Observer"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline exact boundary, routing and resource controls for a new zero-area certificate.",
+      "classification_refs": ["docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"],
+      "execution": {
+        "stages": ["development"],
+        "trigger": "Changes to moving cuts, interface proofs, interface rules or saved measure admission",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "actual_enabled": "ON_WHEN_INVOKED",
+        "control": "unittest discovery or the module entry point"
+      },
+      "on_failure": "Reject a false exclusion, lost refusal, changed fallback, incorrect charge or unreleased reservation.",
+      "affected_by": [
+        "tectonics/src/atlas_tectonics/integration/coupling/regional_inventory.py",
+        "tectonics/src/atlas_tectonics/integration/geometry/interface_exclusion.py",
+        "tectonics/src/atlas_tectonics/integration/geometry/differential_geometry.py",
+        "tectonics/src/atlas_tectonics/integration/parallel/results.py",
+        "tectonics/src/atlas_tectonics/integration/parallel/selection.py",
+        "tectonics/src/atlas_tectonics/integration/endpoint_checkpoints.py",
+        "tectonics/src/atlas_tectonics/mechanics/pressure_midpoint_values.py"
+      ],
+      "evidence": ["tectonics/tests/integration/geometry/test_enclosure_known_answers.py#ComplementaryCut"],
+      "cost_note": "Three one-leaf queries on synthetic moving faces."
+    },
+    {
       "id": "atlas.geometry.moving-interface-root",
       "purpose": "Select required backends, evaluate the physical root once, defer Taylor setup only for two point bounds and release live charges.",
       "module": "tectonics/src/atlas_tectonics/integration/geometry/moving_interface_moments.py",
