@@ -235,10 +235,11 @@ def _carry_constraint(literal, duration, start):
                 G.W._decode(literal['snapshot_offset_s']) != duration):
             return 'non_snapshot_or_offset_mismatch'
         inner = literal['constraint']
-    key = G._constraint_key(inner)
-    path = G._rigid_plane_path(inner, decoded_key=key)
+    canon = G._collapse_snapshot_rotated(inner)
+    key = G._constraint_key(canon)
+    path = G._rigid_plane_path(canon, decoded_key=key)
     pose = _evaluated_path(path, duration)
-    shape = G._wp20_rotations(inner)
+    shape = G._wp20_rotations(canon)
     if not start:
         return key, pose, shape, None, None, False
     if _evaluated_path(G._rigid_plane_path(literal), G.Q(0)) != pose:

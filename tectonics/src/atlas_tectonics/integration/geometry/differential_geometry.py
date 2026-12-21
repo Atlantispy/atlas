@@ -7544,6 +7544,59 @@ def _transferred_partition_binding(partition, header, funding, collar, budget, t
     return collar_binding_matches_compact(compact_view(partition), funding, collar, budget, transfer)
 
 
+def _merge_snapshot_step(layer_w_raw, dt_outer, collapsed, dt_mid):
+    base = collapsed['constraint']
+    if (dt_outer > 0 and dt_mid > 0 and type(base) is dict
+            and base.get('kind') in ('rotated-normal', 'snapshot-rotated')):
+        w_mid = _load_vec(collapsed['angular_velocity_rad_s'])
+        w_base = _load_vec(base['angular_velocity_rad_s'])
+        if len(w_mid) == 3 and len(w_base) == 3 and w_mid == w_base:
+            total = dt_outer + dt_mid
+            return dict(kind='snapshot-rotated', constraint=base,
+                        snapshot_offset_s=_qtext(total),
+                        angular_velocity_rad_s=layer_w_raw), total
+    return None, None
+
+
+def _collapse_snapshot_rotated(constraint):
+    """Collapse adjacent coaxial constant-rate snapshot-rotated nesting without mutating inputs."""
+    if type(constraint) is not dict or constraint.get('kind') != 'snapshot-rotated':
+        return constraint
+    first = constraint['constraint']
+    if type(first) is not dict or first.get('kind') != 'snapshot-rotated':
+        return constraint
+    second = first['constraint']
+    if type(second) is not dict or second.get('kind') != 'snapshot-rotated':
+        if type(second) is not dict or second.get('kind') != 'rotated-normal':
+            return constraint
+        merged, _ = _merge_snapshot_step(
+            constraint['angular_velocity_rad_s'],
+            W._decode(constraint['snapshot_offset_s']),
+            first,
+            W._decode(first['snapshot_offset_s']),
+        )
+        return constraint if merged is None else merged
+    layers = [constraint, first, second]
+    node = second['constraint']
+    while type(node) is dict and node.get('kind') == 'snapshot-rotated':
+        layers.append(node)
+        node = node['constraint']
+    collapsed = node
+    dt_mid = None
+    changed = False
+    for layer in reversed(layers):
+        dt_outer = W._decode(layer['snapshot_offset_s'])
+        if dt_mid is not None:
+            merged, total = _merge_snapshot_step(
+                layer['angular_velocity_rad_s'], dt_outer, collapsed, dt_mid)
+            if merged is not None:
+                collapsed, dt_mid, changed = merged, total, True
+                continue
+        collapsed = dict(layer, constraint=collapsed) if changed else layer
+        dt_mid = dt_outer
+    return collapsed
+
+
 def _carried_partition_regions(parent_partition, step, old_time, retained_rows, compact_scope):
     from atlas_tectonics._private.integration.geometry.live_partition_patch import carried_parent_supports
     regions = {}
@@ -7579,7 +7632,8 @@ def _carried_partition_regions(parent_partition, step, old_time, retained_rows, 
                         value, constraint_owner = get_constraint(name)
                         if constraint_owner is not None:
                             retained_rows.keep(constraint_owner)
-                        constraints[name] = dict(kind='snapshot-rotated', constraint=value,
+                        constraints[name] = dict(kind='snapshot-rotated',
+                            constraint=_collapse_snapshot_rotated(value),
                             snapshot_offset_s=old_time_text, angular_velocity_rad_s=omega_vec)
                         literals.append((name, sign))
                     regions[key] = dict(source_chart_id=key, kind='inherited', source_key=source_key,

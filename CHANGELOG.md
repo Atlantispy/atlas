@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev532 - 2026-12-21
+
+- Combine adjacent rotations with identical angular velocities and positive durations in carried geometry. Keep the current interval separate and use the same rotation history when saving and restoring endpoint constraints.
+- On the first interval resumed from a pre-dev532 save, an uncollapsed `end-carry` chart can miss once with `chart_containment_mismatch`. The interval recomputes the affected geometry safely.
+- Cover multi-interval chart reuse, changing rotation rates, zero durations and agreement with the original geometry.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev531 - 2026-12-21
 
 - Process high-precision heat assembly matrices in blocks of 16 rows so the caller can check cancellation and worker memory between blocks. Preserve the order of each dot product and release rows after conversion to binary64.

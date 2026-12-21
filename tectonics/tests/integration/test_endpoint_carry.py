@@ -53,17 +53,18 @@ def _automatic(budget):
     return ALE.E.AutomaticEndpoints(parent, Q(2))
 
 
-def _bounds(funding, row, budget, saves=None, controller=None, leaves=128):
+def _bounds(funding, row, budget, saves=None, controller=None, leaves=128, *, parent_pid=None, partition_id=None):
     """One support. No flow, wall or material solve in this endpoint fixture."""
     support = D._issue(D.DifferentialSupport, row, budget)
-    p = dict(parent_partition_id=_ident('parent'), component_keys=[], source={}, native_contacts=[],
+    parent = _ident('parent') if parent_pid is None else parent_pid
+    pid = _ident('parent' if row['interval_id'] == _ident('old') else 'child') if partition_id is None else partition_id
+    p = dict(parent_partition_id=parent, component_keys=[], source={}, native_contacts=[],
              start_support_id=None, end_support_id=None, trajectory=[], trajectory_id=_ident('trajectory'),
              prior_trajectory_id=None, grid_lines=[[_qenc(0), _qenc(1)]]*3, grid_id=row['grid_id'],
              grid_origin_m=row['voxel']['origin_m'], grid_basis=[D._store_vec(v) for v in ((1, 0, 0), (0, 1, 0), (0, 0, 1))],
              support_ids=[support.support_id], identity_start_cells=[],
              start_time_s=row['start_time_s'], end_time_s=row['end_time_s'])
-    partition = NS(record=lambda: p, supports=(support,),
-                   partition_id=_ident('parent' if row['interval_id'] == _ident('old') else 'child'))
+    partition = NS(record=lambda: p, supports=(support,), partition_id=pid)
     native = NS(record=lambda: dict(faces=[]), validate_source=lambda *_: None,
                 measure_id=_ident('m'), projection_id=_ident('p'), directed_id=_ident('d'))
     owner = NS(owner_id=_ident('owner'), _checked_registry_id=lambda: _ident('registry'))
@@ -76,6 +77,14 @@ def _bounds(funding, row, budget, saves=None, controller=None, leaves=128):
             finite_stock_state=finite, max_volume_error_m3=Q(2), max_stream_error_m3=Q(2),
             max_leaves=leaves, budget=budget, arena=arena, _component_parallel=controller,
             _endpoint_checkpoints=saves)
+
+
+def _snap_depth(constraint):
+    depth = 0
+    while type(constraint) is dict and constraint.get('kind') == 'snapshot-rotated':
+        depth += 1
+        constraint = constraint['constraint']
+    return depth
 
 
 def _closed(record, budget):
@@ -517,3 +526,309 @@ class EndpointCarry(unittest.TestCase):
             EC.EndCarry(store, self.budget, _ident('parent'), _qenc(1))
         gc.collect()
         self.assertEqual(self.budget.reserved_bytes, before)
+
+    def test_multi_interval_collapsed_end_carry_chart_and_start_hits(self):
+        rate = D._store_vec((0, 0, Q(1, 64)))
+        zero = D._store_vec((0, 0, 0))
+        ray_a = dict(direction=D._store_vec((1, Q(1, 2), 0)), angular_velocity_rad_s=rate,
+                     prior_rotations=[dict(angular_velocity_rad_s=zero, duration_s=_qenc(Q(1, 3)))])
+        ray_b = dict(direction=D._store_vec((0, 1, 0)), angular_velocity_rad_s=rate)
+        row0 = deepcopy(self.old)
+        row0['constraints'].update(
+            mre=dict(kind='moving-ray-edge', rays=[ray_a, ray_b]),
+            birth=dict(kind='snapshot-rotated', snapshot_offset_s=_qenc(0),
+                       angular_velocity_rad_s=rate,
+                       constraint=dict(kind='moving-ray-edge', rays=[ray_a, ray_b])),
+        )
+        row0['components'][0]['constraints'] = [['x', 1], ['y', 1], ['mre', 1], ['birth', 1]]
+
+        parent_row = deepcopy(row0)
+        with self.store() as writer:
+            _bounds(self.funding, parent_row, self.budget, writer,
+                    parent_pid=_ident('parent_init'), partition_id=_ident('iv0'))
+        for step_index in range(1, 6):
+            dt = Q(1)
+            carried = {name: dict(kind='snapshot-rotated',
+                                  constraint=D._collapse_snapshot_rotated(value),
+                                  snapshot_offset_s=_qenc(dt),
+                                  angular_velocity_rad_s=rate)
+                       for name, value in parent_row['constraints'].items()}
+            self.assertLessEqual(_snap_depth(carried['x']), 2)
+            self.assertLessEqual(_snap_depth(carried['y']), 2)
+            self.assertLessEqual(_snap_depth(carried['mre']), 3)
+            self.assertLessEqual(_snap_depth(carried['birth']), 3)
+            self.assertEqual(D.W._decode(carried['x']['snapshot_offset_s']), dt)
+            region = dict(kind='inherited', source_key=parent_row['source_key'],
+                          radial_layer=parent_row['radial_layer'],
+                          parent_cells={'0,0,0': parent_row['components'][0]['logical_cell_id']},
+                          source_constraint_chart=dict(constraints=carried,
+                                                       literals=parent_row['components'][0]['constraints']))
+            child_row = deepcopy(parent_row)
+            child_row.update(start_time_s=_qenc(step_index), end_time_s=_qenc(step_index+1),
+                             interval_id=_ident(f'iv{step_index}'), constraints=carried)
+            child_row['components'][0].update(parent_cell_id=parent_row['components'][0]['logical_cell_id'],
+                                              logical_cell_id=_ident(f'ext{step_index}'))
+            with self.store() as reader:
+                carry = EC.EndCarry(reader, self.budget, _ident(f'iv{step_index-1}'), _qenc(step_index), Q(2), 128)
+                self.assertTrue(carry.chart(region, dt))
+            with self.store() as reader:
+                ordinary = _bounds(self.funding, child_row, self.budget,
+                                   parent_pid=_ident(f'iv{step_index-1}'), partition_id=_ident(f'iv{step_index}'))
+                actual = _bounds(self.funding, child_row, self.budget, reader,
+                                 parent_pid=_ident(f'iv{step_index-1}'), partition_id=_ident(f'iv{step_index}'))
+                stats = reader.family_stats('end-carry')['reason_stats']
+                self.assertEqual(stats['start_carry'], dict(hits=1, misses_by_reason={}))
+                c_lo, c_hi = (D.W._decode(v) for v in actual.record()['cells'][0]['start_volume_bounds_m3'])
+                o_lo, o_hi = (D.W._decode(v) for v in ordinary.record()['cells'][0]['start_volume_bounds_m3'])
+                self.assertLessEqual(c_lo, o_hi)
+                self.assertLessEqual(o_lo, c_hi)
+            parent_row = child_row
+
+    def test_uncollapsed_save_matches_collapsed_chart_and_take(self):
+        rate = D._store_vec((0, 0, Q(1, 64)))
+        rn = deepcopy(self.old['constraints']['x'])
+        uncollapsed_rn = dict(kind='snapshot-rotated', snapshot_offset_s=_qenc(Q(1, 2)),
+                              angular_velocity_rad_s=rate,
+                              constraint=dict(kind='snapshot-rotated', snapshot_offset_s=_qenc(Q(1, 3)),
+                                              angular_velocity_rad_s=rate, constraint=rn))
+        ray_a = dict(direction=D._store_vec((1, 0, 0)), angular_velocity_rad_s=rate)
+        ray_b = dict(direction=D._store_vec((0, 1, 0)), angular_velocity_rad_s=rate)
+        mre = dict(kind='moving-ray-edge', rays=[ray_a, ray_b])
+        uncollapsed_mre = dict(kind='snapshot-rotated', snapshot_offset_s=_qenc(Q(1, 2)),
+                               angular_velocity_rad_s=rate,
+                               constraint=dict(kind='snapshot-rotated', snapshot_offset_s=_qenc(Q(1, 3)),
+                                               angular_velocity_rad_s=rate,
+                                               constraint=dict(kind='snapshot-rotated', snapshot_offset_s=_qenc(Q(1, 4)),
+                                                               angular_velocity_rad_s=rate, constraint=mre)))
+        parent_row = deepcopy(self.old)
+        parent_row.update(start_time_s=_qenc(1), end_time_s=_qenc(2), duration_s=_qenc(1),
+                          constraints={'x': uncollapsed_rn, 'mre': uncollapsed_mre})
+        part = parent_row['components'][0]
+        part.update(logical_cell_id=_ident('uncollapsed_end'), constraints=[['x', 1], ['mre', 1]])
+        parent_support = D._issue(D.DifferentialSupport, parent_row, self.budget)
+        with ALE.ComponentVolumeQueries(parent_support, budget=self.budget) as query:
+            good = query.measure(part['logical_cell_id'], endpoint='end', max_width_m3=Q(2),
+                                 max_leaves=128, positive_witness=True).record()
+        with self.store() as store:
+            carry = EC.EndCarry(store, self.budget, _ident('parent_u'), _qenc(2), Q(2), 128)
+            carry.save(_ident('parent_u'), parent_row, part, good)
+        collapsed_constraints = {
+            k: dict(kind='snapshot-rotated', constraint=D._collapse_snapshot_rotated(v),
+                    snapshot_offset_s=_qenc(1), angular_velocity_rad_s=rate)
+            for k, v in parent_row['constraints'].items()
+        }
+        region = dict(kind='inherited', source_key=parent_row['source_key'], radial_layer=parent_row['radial_layer'],
+                      parent_cells={'0,0,0': part['logical_cell_id']},
+                      source_constraint_chart=dict(constraints=collapsed_constraints, literals=part['constraints']))
+        child_row = deepcopy(self.new)
+        child_row.update(start_time_s=_qenc(2), end_time_s=_qenc(3), duration_s=_qenc(1),
+                         constraints=collapsed_constraints)
+        child_row['components'][0].update(parent_cell_id=part['logical_cell_id'],
+                                          logical_cell_id=_ident('collapsed_start'),
+                                          constraints=part['constraints'])
+        child_support = D._issue(D.DifferentialSupport, child_row, self.budget)
+        with self.store() as reader:
+            carry = EC.EndCarry(reader, self.budget, _ident('parent_u'), _qenc(2), Q(2), 128)
+            self.assertTrue(carry.chart(region, Q(1)))
+            raw_region = dict(region, source_constraint_chart=dict(
+                constraints={k: dict(kind='snapshot-rotated', constraint=v, snapshot_offset_s=_qenc(1),
+                                     angular_velocity_rad_s=rate) for k, v in parent_row['constraints'].items()},
+                literals=part['constraints']))
+            self.assertFalse(carry.chart(raw_region, Q(1)))
+            self.assertEqual(reader.family_stats('end-carry')['reason_stats']['chart_carry'],
+                             dict(hits=1, misses_by_reason=dict(chart_containment_mismatch=1)))
+            got = carry.take(child_support, child_row['components'][0])
+            self.assertIsNotNone(got)
+            self.assertEqual(got.record()['work_units'], 0)
+
+
+class SnapshotRotatedCollapse(unittest.TestCase):
+    """Algebraic depth bounds and negative controls for multi-interval snapshot-rotated collapse."""
+
+    @staticmethod
+    def _snap(inner, dt, omega):
+        return dict(kind='snapshot-rotated', constraint=inner,
+                    snapshot_offset_s=_qenc(dt), angular_velocity_rad_s=D._store_vec(omega))
+
+    def test_depth_caps_and_non_collapse_boundaries(self):
+        w1 = (0, 0, Q(1, 64))
+        w_double = (0, 0, Q(1, 32))
+        w_ortho = (Q(1, 64), 0, 0)
+        rn = dict(kind='rotated-normal', normal=D._store_vec((1, 0, 0)), angular_velocity_rad_s=D._store_vec(w1))
+        fp = dict(kind='fixed-plane', normal=D._store_vec((0, 1, 0)), offset=_qenc(Q(1, 5)))
+        mre = dict(kind='moving-ray-edge', rays=[
+            dict(direction=D._store_vec((1, 0, 0)), angular_velocity_rad_s=D._store_vec(w1)),
+            dict(direction=D._store_vec((0, 1, 0)), angular_velocity_rad_s=D._store_vec(w_double)),
+        ])
+        birth = self._snap(mre, Q(0), w1)
+
+        # Iterative carried wrapping over 6 intervals maintains strict depth caps and outer offset.
+        dts = [Q(1, 3), Q(1, 2), Q(2, 5), Q(3, 7), Q(1), Q(3, 4)]
+        c_rn, c_fp, c_mre, c_birth = rn, fp, mre, birth
+        for dt in dts:
+            c_rn = self._snap(D._collapse_snapshot_rotated(c_rn), dt, w1)
+            c_fp = self._snap(D._collapse_snapshot_rotated(c_fp), dt, w1)
+            c_mre = self._snap(D._collapse_snapshot_rotated(c_mre), dt, w1)
+            c_birth = self._snap(D._collapse_snapshot_rotated(c_birth), dt, w1)
+            self.assertEqual(D.W._decode(c_rn['snapshot_offset_s']), dt)
+            self.assertEqual(D.W._decode(c_fp['snapshot_offset_s']), dt)
+            self.assertEqual(D.W._decode(c_mre['snapshot_offset_s']), dt)
+            self.assertEqual(D.W._decode(c_birth['snapshot_offset_s']), dt)
+            self.assertLessEqual(_snap_depth(c_rn), 2)
+            self.assertLessEqual(_snap_depth(c_fp), 3)
+            self.assertLessEqual(_snap_depth(c_mre), 3)
+            self.assertLessEqual(_snap_depth(c_birth), 3)
+        self.assertEqual(_snap_depth(c_rn), 2)
+        self.assertEqual(D.W._decode(c_rn['constraint']['snapshot_offset_s']), sum(dts[:-1]))
+        self.assertEqual(_snap_depth(c_fp), 3)
+        self.assertEqual(D.W._decode(c_fp['constraint']['snapshot_offset_s']), sum(dts[1:-1]))
+        self.assertEqual(D.W._decode(c_fp['constraint']['constraint']['snapshot_offset_s']), dts[0])
+        self.assertEqual(D.W._decode(c_birth['constraint']['constraint']['snapshot_offset_s']), Q(0))
+
+        # Negative control 1: general 2-layer collapse is forbidden on fixed-plane and moving-ray-edge.
+        two_fp = self._snap(self._snap(fp, Q(1), w1), Q(2), w1)
+        two_mre = self._snap(self._snap(mre, Q(1), w1), Q(2), w1)
+        self.assertIs(D._collapse_snapshot_rotated(two_fp), two_fp)
+        self.assertIs(D._collapse_snapshot_rotated(two_mre), two_mre)
+
+        # Negative control 2: unequal parallel and orthogonal omegas must never collapse or sum.
+        for bad_rn in (
+            self._snap(self._snap(rn, Q(1), w_double), Q(2), w1),
+            self._snap(self._snap(self._snap(fp, Q(1), w1), Q(2), w_double), Q(3), w1),
+            self._snap(self._snap(rn, Q(1), w_ortho), Q(2), w1),
+            self._snap(self._snap(self._snap(mre, Q(1), w1), Q(2), w_ortho), Q(3), w1),
+        ):
+            self.assertIs(D._collapse_snapshot_rotated(bad_rn), bad_rn)
+
+        # Negative control 3: zero-duration offsets are never dropped or merged.
+        for zero_case in (
+            self._snap(self._snap(rn, Q(0), w1), Q(1), w1),
+            self._snap(self._snap(rn, Q(1), w1), Q(0), w1),
+            self._snap(self._snap(self._snap(fp, Q(1), w1), Q(0), w1), Q(2), w1),
+            self._snap(self._snap(self._snap(fp, Q(1), w1), Q(2), w1), Q(0), w1),
+        ):
+            self.assertIs(D._collapse_snapshot_rotated(zero_case), zero_case)
+
+        # Decode guard: depth 0/1/non-rotated depth 2 do 0 decodes; deeper chains decode each offset <= 1x and never re-decode sums.
+        orig_decode = D.W._decode
+        decoded_ids = []
+
+        def counted_decode(pair):
+            decoded_ids.append(id(pair))
+            return orig_decode(pair)
+
+        deep_fp = self._snap(self._snap(self._snap(self._snap(fp, Q(1), w1), Q(2), w1), Q(3), w1), Q(4), w1)
+        deep_offsets, allowed_ids = [], set()
+        cur = deep_fp
+        while type(cur) is dict and cur.get('kind') == 'snapshot-rotated':
+            deep_offsets.append(id(cur['snapshot_offset_s']))
+            allowed_ids.add(id(cur['snapshot_offset_s']))
+            allowed_ids.update(id(c) for c in cur['angular_velocity_rad_s'])
+            cur = cur['constraint']
+        rn_pair = self._snap(self._snap(rn, Q(1), w1), Q(2), w1)
+        rn_offsets = {id(rn_pair['snapshot_offset_s']), id(rn_pair['constraint']['snapshot_offset_s'])}
+        with patch.object(D.W, '_decode', side_effect=counted_decode):
+            for fast in (fp, self._snap(fp, Q(1), w1), two_fp, two_mre):
+                self.assertIs(D._collapse_snapshot_rotated(fast), fast)
+            self.assertEqual(decoded_ids, [])
+            collapsed_rn = D._collapse_snapshot_rotated(rn_pair)
+            self.assertEqual([i for i in decoded_ids if i in rn_offsets],
+                             [id(rn_pair['snapshot_offset_s']), id(rn_pair['constraint']['snapshot_offset_s'])])
+            decoded_ids.clear()
+            collapsed_deep = D._collapse_snapshot_rotated(deep_fp)
+            seen_offsets = [i for i in decoded_ids if i in set(deep_offsets)]
+            self.assertEqual(len(seen_offsets), 4)
+            self.assertEqual(len(set(seen_offsets)), 4)
+            self.assertTrue(all(i in allowed_ids for i in decoded_ids))
+            self.assertNotIn(id(collapsed_deep['snapshot_offset_s']), decoded_ids)
+        self.assertEqual(D.W._decode(collapsed_rn['snapshot_offset_s']), Q(3))
+        self.assertEqual(D.W._decode(collapsed_deep['snapshot_offset_s']), Q(9))
+
+    def test_collapsed_constraints_preserve_exact_operators_and_carried_regions(self):
+        from atlas_tectonics._private.integration.geometry.live_partition_patch import ChartLifetime
+        w_a = (0, 0, Q(1, 64))
+        w_b = (0, 0, Q(1, 32))
+        rn_same = dict(kind='rotated-normal', normal=D._store_vec((1, Q(1, 3), 0)), angular_velocity_rad_s=D._store_vec(w_a))
+        fp_zero = dict(kind='fixed-plane', normal=D._store_vec((0, 1, Q(1, 4))), offset=_qenc(0))
+        mre_hetero = dict(kind='moving-ray-edge', rays=[
+            dict(direction=D._store_vec((1, 0, 0)), angular_velocity_rad_s=D._store_vec(w_a)),
+            dict(direction=D._store_vec((0, 0, 1)), angular_velocity_rad_s=D._store_vec(w_a)),
+        ])
+        mre_deforming = dict(kind='moving-ray-edge', rays=[
+            dict(direction=D._store_vec((1, 0, 0)), angular_velocity_rad_s=D._store_vec(w_a)),
+            dict(direction=D._store_vec((0, 1, 0)), angular_velocity_rad_s=D._store_vec(w_b)),
+        ])
+        deep_cases = [
+            (self._snap(self._snap(self._snap(rn_same, Q(1, 2), w_a), Q(1, 3), w_a), Q(1, 4), w_a),
+             ((w_a, Q(13, 12)), (w_a, None)), None),
+            (self._snap(self._snap(self._snap(self._snap(fp_zero, Q(1, 5), w_a), Q(1, 2), w_b), Q(1, 3), w_b), Q(1, 4), w_b),
+             ((w_a, Q(1, 2)), (w_b, Q(7, 12)), (w_b, None)), None),
+            (self._snap(self._snap(self._snap(self._snap(mre_hetero, Q(0), w_a), Q(1, 3), w_a), Q(1, 2), w_a), Q(1, 4), w_b),
+             None, (((1, 0, 0), w_b, ((w_a, Q(0)), (w_a, Q(13, 12)))),
+                    ((0, 0, 1), w_b, ((w_a, Q(0)), (w_a, Q(13, 12)))))),
+            (self._snap(self._snap(self._snap(mre_deforming, Q(1, 5), w_a), Q(1, 3), w_a), Q(1, 2), w_a),
+             None, (((1, 0, 0), w_a, ((w_a, Q(1, 5)), (w_a, Q(5, 6)))),
+                    ((0, 1, 0), w_a, ((w_b, Q(1, 5)), (w_a, Q(5, 6)))))),
+            (self._snap(self._snap(self._snap(self._snap(self._snap(
+                mre_deforming, Q(1, 5), w_a), Q(1, 2), w_b), Q(1, 3), w_b), Q(1, 4), w_a), Q(1, 6), w_a),
+             None, (((1, 0, 0), w_a, ((w_a, Q(1, 5)), (w_a, Q(1, 2)), (w_b, Q(7, 12)), (w_a, Q(1, 6)))),
+                    ((0, 1, 0), w_a, ((w_b, Q(1, 5)), (w_a, Q(1, 2)), (w_b, Q(7, 12)), (w_a, Q(1, 6)))))),
+        ]
+        budget = WorkBudget(64 << 20)
+        with D.B._Arena(budget) as arena:
+            for raw, exp_unwrap, exp_rays in deep_cases:
+                snapshot = deepcopy(raw)
+                canon = D._collapse_snapshot_rotated(raw)
+                self.assertEqual(raw, snapshot)
+                self.assertEqual(D._rigid_plane_path(canon), D._rigid_plane_path(raw))
+                unwrapped = D._unwrap_rotated_normal(canon)
+                if exp_unwrap is None:
+                    self.assertIsNone(unwrapped)
+                else:
+                    self.assertEqual(unwrapped[1], exp_unwrap)
+                s_canon, s_raw = D._wp20_rotations(canon), D._wp20_rotations(raw)
+                if s_raw is None:
+                    self.assertIsNone(s_canon)
+                else:
+                    self.assertEqual(s_canon[:2], s_raw[:2])
+                    self.assertEqual(set(s_canon[2]), set(s_raw[2]))
+                p_canon = D._constraint_edge_ray_paths(canon)
+                if exp_rays is None:
+                    self.assertIsNone(p_canon)
+                else:
+                    self.assertEqual(tuple((tuple(map(int, d)), w, pr) for d, w, pr in p_canon), exp_rays)
+                for instant in (Q(0), Q(1, 2)):
+                    n_c, err_c, off_c = D._constraint_pose(canon, instant, instant, 24, arena)
+                    n_r, err_r, off_r = D._constraint_pose(raw, instant, instant, 24, arena)
+                    self.assertEqual(off_c, off_r)
+                    for a, b in zip(n_c, n_r, strict=True):
+                        self.assertLessEqual(abs(a - b), err_c + err_r)
+
+        # Exercise _carried_partition_regions directly across consecutive steps using real ChartLifetime.
+        budget = WorkBudget(64 << 20)
+        _, old, _ = _rows(budget)
+        old_support = deepcopy(old)
+        old_support['constraints'].update(rn_match=rn_same, fp_homog=fp_zero)
+        old_support['components'][0]['constraints'] = [['rn_match', 1], ['fp_homog', 1]]
+        support_rows = [old_support]
+        for step_idx in range(1, 5):
+            parent_support = support_rows[-1]
+            parent_obj = NS(
+                partition_id=_ident(f'p{step_idx-1}'),
+                supports=(D._issue(D.DifferentialSupport, parent_support, budget),),
+                _resource=budget,
+            )
+            step = dict(plate_angular_velocity_rad_s={'plate:A': D._store_vec(w_a)})
+            dt_step = Q(1, 2)
+            regions = D._carried_partition_regions(parent_obj, step, dt_step, ChartLifetime(parent_obj, None), None)
+            self.assertEqual(len(regions), 1)
+            chart = next(iter(regions.values()))['source_constraint_chart']
+            self.assertEqual(D.W._decode(chart['constraints']['rn_match']['snapshot_offset_s']), dt_step)
+            self.assertEqual(D.W._decode(chart['constraints']['fp_homog']['snapshot_offset_s']), dt_step)
+            self.assertLessEqual(_snap_depth(chart['constraints']['rn_match']), 2)
+            self.assertLessEqual(_snap_depth(chart['constraints']['fp_homog']), 3)
+            nxt = deepcopy(parent_support)
+            nxt['constraints'] = chart['constraints']
+            support_rows.append(nxt)
+        self.assertEqual(_snap_depth(support_rows[-1]['constraints']['rn_match']), 2)
+        self.assertEqual(_snap_depth(support_rows[-1]['constraints']['fp_homog']), 3)
