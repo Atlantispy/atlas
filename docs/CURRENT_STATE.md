@@ -1,6 +1,6 @@
 # Atlas: current development state
 
-**Source baseline** — `remake` on 21 December 2026, tectonics `0.1.0.dev563` and `atlas-shared` `0.1.49`.
+**Source baseline** — `remake` on 21 December 2026, tectonics `0.1.0.dev564` and `atlas-shared` `0.1.49`.
 
 Moving interfaces now check for complementary cuts before integration. Individual contact saves use v3. Completed v1 enclosures remain reusable. Live IV2 performance remains unmeasured.
 

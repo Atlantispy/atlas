@@ -1908,7 +1908,9 @@ with strict heat workers set. If a started child fails, the caller computes
 the predictor itself and records why; with strict heat workers set, that is
 an error instead. A cancellation or a memory refusal, the caller's or the
 child's, ends the call. The step still records an effective
-width of one, with a separate `low_beside` record of what the child did.
+width of one, with a separate `low_beside` record of what the child did. It also
+records the number of correction steps, the coarse solver used and whether
+the solver's working vectors, if any, were held in memory or on disk.
 
 1. The [degree-two hybrid high-order method](../../src/atlas_tectonics/_private/integration/heat/hho_k2_solver.py)
    builds local cell and face operators. It bounds polygon and cell moments

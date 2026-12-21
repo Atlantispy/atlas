@@ -3,6 +3,11 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev564 - 2026-12-21
+
+- Each direct heat call's guard record now includes its correction-step count, coarse solver and Krylov basis storage. The solver calculations are unchanged. Live IV2 performance remains UNMEASURED.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev563 - 2026-12-21
 
 - Moving faces clipped by complementary cuts can now prove zero area before integration. The scheduler counts successful proofs as shortcuts. Individual moving-interface saves advance to v3. Whole-enclosure saves remain at v1.

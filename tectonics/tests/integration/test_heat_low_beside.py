@@ -106,6 +106,8 @@ class LowBeside(unittest.TestCase):
         row, = guard.record['f13_paths']
         self.assertEqual((row['route'], row['workers'], row['face_rows_reused'], row['low_beside']['admitted'],
                           row['low_beside']['consumed']), ('direct_hho_k2', 1, 0, True, True))
+        self.assertIn(row['k_used'], range(5))
+        self.assertEqual((row['direct_coarse_solver']['route'], row['krylov_basis']), ('splu', dict(v='ram', z='none')))
         receipt = json.loads(json.dumps(dict(heat_first_pass=FP.report(), f13_paths=guard.record['f13_paths'],
             heat_workers_strict=True, observed_stages=[iv1_chain.FALLBACK_STAGE])))
         self.assertEqual(iv1_chain.check_pool(receipt, None)['direct_calls'], 1)
