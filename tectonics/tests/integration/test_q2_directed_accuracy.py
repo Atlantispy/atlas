@@ -6,7 +6,9 @@ import unittest
 
 from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.integration.coupling import q2_directed
+from atlas_tectonics.integration.geometry import volume as V
 from atlas_tectonics.integration.geometry.native_projection import _bernstein_range
+from atlas_tectonics.integration.resources import canonical_json
 
 
 def _log_bounds(lo, hi):
@@ -72,3 +74,52 @@ class DirectedAccuracy(unittest.TestCase):
             else:
                 self.assertNotIn(shifted, seen)
                 self.assertGreaterEqual(leaves, 2)  # Correction plus recursive base integral.
+
+    def test_sparse_div_and_sqrt_branch_guards(self):
+        jets = q2_directed._Jets()
+        order = q2_directed.ORDER
+        z = jets.zero
+        zero_jet = [z]*(order+1)
+        signed_zero = (Decimal('-0'), Decimal('0'))
+        straddling = (Decimal(-1), Decimal(1))
+        for divisor in ([straddling, jets.I.point(1)]+[z]*(order-1),
+                        [straddling]+[z]*order, zero_jet,
+                        [z, jets.I.point(1)]+[z]*(order-1), [signed_zero]+[z]*order):
+            with self.assertRaises(q2_directed._Branch):
+                jets.div(zero_jet, divisor)
+        with self.assertRaises(q2_directed._Branch):
+            jets.div(jets.constant(1), [signed_zero]+[z]*order)
+        for bad in (zero_jet, [(Decimal('-0'), Decimal('1'))]+[z]*order):
+            with self.assertRaises(q2_directed._Branch):
+                jets.sqrt(bad)
+
+    def test_sparse_encoded_bounds_and_leaf_counts(self):
+        polys = [
+            {(0, 0): Q(1)},
+            {(0, 0): Q(-2)},
+            {(1, 0): Q(2), (0, 0): Q(-1)},
+            {(2, 0): Q(4), (0, 0): Q(-1), (0, 1): Q(-1)},
+            {(2, 0): Q(16), (1, 0): Q(-16), (0, 0): Q(3), (0, 1): Q(-1)},
+            {(2, 0): Q(1), (2, 2): Q(1), (0, 0): Q(-1, 4)},
+        ]
+        # Exact bounds and leaf counts from the dense recurrence in dev538.
+        expected = [
+            b'[["0x0","0x1"],["0x0","0x1"],1]',
+            b'[["0x2","0x1"],["0x2","0x1"],1]',
+            b'[["0x1","0x4"],["0x1","0x4"],1]',
+            b'[["0x14f2512d55eaa8010d3ce0c6f74b5df924922565e5b52f9f334a4c496921e5dffbdd",'
+            b'"0x21bc2b266d3a36bf5a680a2ecf7b5c68f7e7e45589f0138a00000000000000000000"],["0x14f2512d55eaa8010d3ce0c71e37dce01125b48d7e645d5a45b8e15c4630bfbf5eeb",'
+            b'"0x21bc2b266d3a36bf5a680a2ecf7b5c68f7e7e45589f0138a00000000000000000000"],3]',
+            b'[["0x14f2512d55eaa8010d3ce0c70532a3749d702fb87718a9612203634c45d2cc5b61b",'
+            b'"0x21bc2b266d3a36bf5a680a2ecf7b5c68f7e7e45589f0138a0000000000000000000"],["0x14f2512d55eaa8010d3ce0c710e753cb2499ec78a9a56e5f1d25caf4b7aadd2c4b73",'
+            b'"0x21bc2b266d3a36bf5a680a2ecf7b5c68f7e7e45589f0138a00000000000000000000"],3]',
+            b'[["0x18c71362080b5e519a4071dc9634c20851cce535b8d99fa11993a79bd80838208a0b",'
+            b'"0x15159af8044462379881065d41ad19c19af0eeb576360c36400000000000000000000"],["0x18c71362080b5e519a40723c27c9b22c56ca3adc7cab5719e218d052c49d1c2c5a23",'
+            b'"0x15159af8044462379881065d41ad19c19af0eeb576360c36400000000000000000000"],7]',
+        ]
+        for poly, want in zip(polys, expected, strict=True):
+            with self.subTest(poly=poly):
+                lo, hi, leaves = q2_directed.negative_bounds(
+                    poly, target_width=Q(1, 10**25), max_leaves=16, budget=WorkBudget(1 << 26),
+                    bernstein_range=_bernstein_range)
+                self.assertEqual(canonical_json([V._encoded(lo), V._encoded(hi), leaves]), want)

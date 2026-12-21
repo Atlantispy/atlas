@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev539 - 2026-12-21
+
+- Skip known zero coefficients in the Taylor series used to bound directed Q2 fluxes. Division and square root still evaluate the leading interval before skipping higher terms.
+- Test divisors containing zero and invalid square roots. Compare encoded bounds and leaf counts with the dense calculation for six flux polynomials.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev538 - 2026-12-21
 
 - Sum exterior cell inventories with GMP rationals when selected, keeping Python fractions as the fallback. Live inventories and saved balance reports still receive exact Python fractions.

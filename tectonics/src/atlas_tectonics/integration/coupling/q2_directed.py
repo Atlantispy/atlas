@@ -56,32 +56,66 @@ class _Jets:
 
     sub = _arithmetic_sub
 
+    def _eff_len(self, jet):
+        zero = self.zero
+        n = ORDER+1
+        while n > 0 and jet[n-1] is zero:
+            n -= 1
+        return n
+
     def mul(self, a, b):
-        result = []
-        for k in range(ORDER+1):
-            value = self.zero
-            for i in range(k+1):
-                value = self.I.add(value, self.I.mul(a[i], b[k-i]))
-            result.append(value)
+        zero = self.zero
+        na, nb = self._eff_len(a), self._eff_len(b)
+        if na == 0 or nb == 0:
+            return [zero]*(ORDER+1)
+        I_add, I_mul = self.I.add, self.I.mul
+        result = [zero]*(ORDER+1)
+        for k in range(min(ORDER, na+nb-2)+1):
+            value = zero
+            for i in range(max(0, k-nb+1), min(k, na-1)+1):
+                ai, bj = a[i], b[k-i]
+                if ai is not zero and bj is not zero:
+                    product = I_mul(ai, bj)
+                    value = product if value is zero else I_add(value, product)
+            result[k] = value
         return result
 
     def div(self, a, b):
-        result = []
-        for k in range(ORDER+1):
+        zero = self.zero
+        I_sub, I_mul, I_div = self.I.sub, self.I.mul, self.I.div
+        b0 = b[0]
+        # Always run k=0 through I.div so a zero-straddling divisor raises _Branch
+        # even when a[0] is self.zero.
+        r0 = I_div(a[0], b0)
+        nb = self._eff_len(b)
+        if nb <= 1:
+            return [r0]+[zero if a[k] is zero else I_div(a[k], b0)
+                         for k in range(1, ORDER+1)]
+        result = [r0]+[zero]*ORDER
+        for k in range(1, ORDER+1):
             value = a[k]
-            for i in range(1, k+1):
-                value = self.I.sub(value, self.I.mul(b[i], result[k-i]))
-            result.append(self.I.div(value, b[0]))
+            for i in range(1, min(k, nb-1)+1):
+                bi, rk = b[i], result[k-i]
+                if bi is not zero and rk is not zero:
+                    value = I_sub(value, I_mul(bi, rk))
+            result[k] = zero if value is zero else I_div(value, b0)
         return result
 
     def sqrt(self, a):
-        result = [self.I.sqrt(a[0])]
-        denominator = self.I.mul(self.I.point(2), result[0])
+        zero = self.zero
+        I_sub, I_mul, I_div = self.I.sub, self.I.mul, self.I.div
+        r0 = self.I.sqrt(a[0])
+        if self._eff_len(a) <= 1:
+            return [r0]+[zero]*ORDER
+        denominator = I_mul(self.I.point(2), r0)
+        result = [r0]+[zero]*ORDER
         for k in range(1, ORDER+1):
             value = a[k]
             for i in range(1, k):
-                value = self.I.sub(value, self.I.mul(result[i], result[k-i]))
-            result.append(self.I.div(value, denominator))
+                ri, rj = result[i], result[k-i]
+                if ri is not zero and rj is not zero:
+                    value = I_sub(value, I_mul(ri, rj))
+            result[k] = zero if value is zero else I_div(value, denominator)
         return result
 
 
