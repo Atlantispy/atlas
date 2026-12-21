@@ -276,7 +276,7 @@ class CompactMeshRawSupportReads(unittest.TestCase):
         blobs = {}
         meta, arrays = M.pack_mesh(native, support_writer=blobs.__setitem__, budget=budget)
         scope = create_retained_scope(budget, process_epoch='raw-support-test') if scoped else None
-        view = M.CompactMesh(meta, arrays, support_reader=lambda k, s: blobs[k],
+        view = M.CompactMesh(meta, arrays, support_reader=lambda k, _s: blobs[k],
             expected_geometry_id=meta['geometry_id'], budget=budget, scope=scope)
         return M, budget, scope, view, native, arrays, blobs
 
@@ -348,7 +348,7 @@ class CompactMeshRawSupportReads(unittest.TestCase):
                 static = b''.join(blobs[view.ident(int(arrays['s.blob'][i]))] for i in range(len(arrays['s.id']))
                     if M.TABLES[int(arrays['s.table'][i])] != 'differential_supports')
                 seen, before_pub = {}, scope.stats().live_bytes
-                def pub(*a, **k):
+                def pub(*_, **k):
                     seen['s'] = next(bytes(x.array) for x in k['arrays']() if x.info.name == 'static.bytes')
                     return 'ref'
                 with mock.patch('atlas_tectonics._private.codecs.segment_store.SegmentBackend') as bk, \
@@ -376,7 +376,7 @@ class CompactMeshRawSupportReads(unittest.TestCase):
         def fail_check():
             self.assertEqual(budget.reserved_bytes - init, 2 * size + 65536)
             raise RuntimeError('support-check')
-        def count_reader(k, s):
+        def count_reader(k, _s):
             nonlocal calls
             calls += 1
             return blobs[k]
@@ -385,3 +385,115 @@ class CompactMeshRawSupportReads(unittest.TestCase):
             view._support_raw(0)
         gc.collect()
         self.assertEqual((calls, budget.reserved_bytes), (0, init))
+
+
+class CompiledSupportReadTests(unittest.TestCase):
+    def test_compiled_dispatch_parity_fallbacks_and_cancel(self):
+        from types import MappingProxyType
+        from atlas_tectonics._private.codecs import mesh_tables as M, record_tables as T, record_views as RV
+        from atlas_tectonics._private.codecs.compact_contracts import LogicalIdentity
+        from atlas_tectonics._private.codecs.content_cache import ChargeSpec, create_retained_scope
+        from atlas_tectonics._private.integration.geometry import live_mesh_patch as LMP
+        from atlas_tectonics._private.integration.geometry import partition_adapter as PA
+        from atlas_tectonics._private.integration.geometry.support_source import SupportSource
+
+        budget = R.WorkBudget(32 << 20, max_predicate_work_units=1 << 30)
+        scope = create_retained_scope(budget, process_epoch='compiled-support-test')
+        big_obj, small_obj = {'pad': 'x' * 70000}, {'pad': 'y'}
+        big_raw, small_raw = T.canonical(big_obj), T.canonical(small_obj)
+        big_id, small_id = sha256(big_raw).hexdigest(), sha256(small_raw).hexdigest()
+        rec = T.RecordCodec().pack_record(
+            {'big': big_obj, 'small': small_obj}, record_schema='t', scope=scope, check=lambda: None,
+        )
+        root = rec.root()
+        big_ref, small_ref = root.field('big'), root.field('small')
+        nodes = (big_ref.index, small_ref.index)
+        big_ref.close()
+        small_ref.close()
+        root.close()
+        ids = (big_id, small_id)
+        identities = (LogicalIdentity('t', big_id, len(big_raw)), LogicalIdentity('t', small_id, len(small_raw)))
+        part = object.__new__(PA.PartitionV2)
+        part._record, part._segment_ref, part._sealed = rec, None, True
+        part._index = scope.reserve(ChargeSpec('partition-support-index', 64)).commit(
+            (ids, MappingProxyType({big_id: 0, small_id: 1}), identities, nodes),
+        )
+        checks, emitted, streams, deps_list = [], [], [], []
+        src = SupportSource(part, check=lambda: checks.append(1))
+        by_node, orig_iter, real_admit = {nodes[0]: big_raw, nodes[1]: small_raw}, RV.RecordRef.iter_json, R._admit_budgets
+
+        def fake_emit(_rec, node, _out, limit, write, check):
+            emitted.append((node, limit))
+            raw = by_node[node]
+            for at in range(0, len(raw), limit):
+                check()
+                write(raw[at:at + limit])
+            return True
+
+        def spy_iter(self_ref, *, max_chunk_bytes=65536):
+            streams.append(self_ref.index)
+            return orig_iter(self_ref, max_chunk_bytes=max_chunk_bytes)
+
+        def refuse_opt(count, *budgets, **kw):
+            if kw.get('_optional') and kw.get('category') == 'record-workspace':
+                return None
+            return real_admit(count, *budgets, **kw)
+
+        try:
+            readers = []
+            for parent, src_arg in ((src, src), (part, None)):
+                shared = {ident: M.SharedSupportRecord(parent, ident) for ident in ids}
+                with mock.patch.object(M, 'pack_mesh', return_value=({}, {}, None, (0, None))):
+                    _, _, _, reader, deps, _ = LMP._pack(
+                        M.OwnedRow({'support_tables': {'differential_supports': shared}}, None),
+                        budget=budget, scope=scope, source=src_arg,
+                    )
+                readers.append(reader)
+                deps_list.append(deps)
+            read_src, read_part = readers
+            live0, res0, refusals0 = scope.stats().live_bytes, budget.reserved_bytes, budget.statistics()['refusals']
+            with (
+                mock.patch.object(RV, '_compiled_memory_emitter', fake_emit),
+                mock.patch.object(RV.RecordRef, 'iter_json', spy_iter),
+            ):
+                checks.clear()
+                self.assertEqual(read_src(big_id, len(big_raw)), big_raw)
+                self.assertEqual((emitted, streams, len(checks)), ([(nodes[0], 65536)], [], 4))
+                self.assertEqual(read_part(big_id, len(big_raw)), big_raw)
+                self.assertEqual(M._shared_bytes(M.SharedSupportRecord(part, big_id), budget=budget), (big_id, big_raw))
+                self.assertEqual((emitted, streams), ([(nodes[0], 65536)] * 3, []))
+                # D3: multi-block SupportSource in _shared_bytes stays on ref.iter_json.
+                self.assertEqual(M._shared_bytes(M.SharedSupportRecord(src, big_id), budget=budget), (big_id, big_raw))
+                self.assertEqual(read_src(small_id, len(small_raw)), small_raw)
+                for target, attr, val in (
+                    (RV, '_compiled_memory_emitter', None),
+                    (R, '_admit_budgets', refuse_opt),
+                    (RV, '_compiled_memory_emitter', lambda _r, _n, _o, _l, _w, _c: False),
+                    (RV, '_compiled_memory_emitter', lambda _r, _n, _o, _l, w, _c: (w(big_raw + b'x'), True)[1]),
+                    (RV, '_compiled_memory_emitter', lambda _r, _n, _o, _l, w, _c: (w(big_raw[:-1]), True)[1]),
+                ):
+                    with mock.patch.object(target, attr, val):
+                        self.assertEqual(read_src(big_id, len(big_raw)), big_raw)
+                self.assertEqual((len(emitted), len(streams), budget.statistics()['refusals']), (3, 7, refusals0))
+                checks.clear()
+
+                def cancel_on_third():
+                    checks.append(1)
+                    if len(checks) == 3:
+                        raise RuntimeError('cancelled')
+
+                src._check = cancel_on_third
+                with self.assertRaisesRegex(RuntimeError, 'cancelled'):
+                    read_src(big_id, len(big_raw))
+                self.assertEqual((len(checks), len(streams)), (3, 7))
+            self.assertEqual((scope.stats().live_bytes, budget.reserved_bytes), (live0, res0))
+        finally:
+            for deps in deps_list:
+                deps[0].close()
+            src.close()
+            part._index.close()
+            rec.close()
+            gc.collect()
+            scope.close()
+            gc.collect()
+            self.assertEqual(budget.reserved_bytes, 0)

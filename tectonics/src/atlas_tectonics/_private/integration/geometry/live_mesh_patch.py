@@ -88,7 +88,21 @@ def _pack(held, *, budget, scope, source=None):
         if content in static:
             return static[content]
         row = references[content]
-        ref = row.view.ref_for(content) if row.view is source else row.view.support_by_id(content)
+        is_source = row.view is source
+        partition = getattr(row.view, '_partition', None) if is_source else row.view
+        part_record = getattr(partition, '_record', None)
+        if M._compiled_support_eligible(part_record, size):
+            if is_source:
+                row.view._live()
+            node = partition.support_node(content)
+            raw = M._compiled_support_bytes(
+                part_record, node, size,
+                check=row.view.check_unchanged if is_source else None,
+                budget=budget,
+            )
+            if raw is not None:
+                return raw
+        ref = row.view.ref_for(content) if is_source else row.view.support_by_id(content)
         try:
             raw, offset = bytearray(size), 0
             with ref.iter_json(max_chunk_bytes=65536) as stream:

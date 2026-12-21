@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev542 - 2026-12-21
+
+- Reuse the compiled record emitter when reading eligible in-memory supports from a produced differential mesh. Keep the existing streamed reader when compilation is unavailable or the workspace cannot be reserved.
+- Check source freshness after successful compiled emission, including single-block supports during packing. Multi-block source supports still stream during packing.
+- Cover dispatch, fallback, byte identity, cancellation and budget release. Live IV2 time and memory savings remain unmeasured.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev541 - 2026-12-21
 
 - Stream and copy compact mesh support bytes without decoding unused JSON objects. Keep the raw bytes charged while in use and reserve decoded storage when a caller requests a support object.

@@ -396,6 +396,72 @@ def _shared_identity(value):
 _SUPPORT_CHUNK = 65536
 
 
+def _compiled_support_eligible(record, size):
+    """True when a compact record support can take the compiled memory emitter."""
+    from atlas_tectonics._private.codecs import record_tables as T, record_views as RV
+    return (
+        type(record) is RV.CompactRecord
+        and isinstance(record._columns, RV._Memory)
+        and RV._compiled_memory_emitter is not None
+        and min(size, T.CHUNK) >= 256
+    )
+
+
+def _compiled_support_bytes(record, node, size, *, check=None, budget=None):
+    """Render one in-memory compact support via the compiled emitter, or return None.
+
+    Call only after _compiled_support_eligible. Return None if optional workspace
+    admission is refused, or emitted length mismatches ``size`` (including
+    ``_Overflow``), so the caller keeps its existing fallback. ``check`` runs on
+    each ``_emit_chunk`` / long bigint slice (bounded by ``4096``-node yields)
+    and once after completion.
+    """
+    from atlas_shared.execution import budgets as R
+    from atlas_tectonics._private.codecs import record_tables as T, record_views as RV
+    limit = min(size, T.CHUNK)
+    run_budget = record.scope.run_budget
+    budgets = (run_budget,) if budget is None or budget is run_budget else (run_budget, budget)
+    out_need = 2 * size + 4096
+    charged = None
+    if run_budget.available_bytes >= out_need + limit + 16384:
+        charged = R._admit_budgets(out_need, *budgets, category='record-workspace', _optional=True)
+    if charged is None:
+        return None
+    try:
+        out_raw = bytearray(size)
+    except BaseException:
+        R._release(charged, out_need)
+        raise
+    offset = 0
+
+    def write(chunk):
+        nonlocal offset
+        end = offset + len(chunk)
+        if end > size:
+            raise RV._Overflow
+        out_raw[offset:end] = chunk
+        offset = end
+
+    try:
+        if RV._compiled_memory_emitter(
+            record,
+            node,
+            bytearray(),
+            limit,
+            write,
+            RV._noop if check is None else check,
+        ) and offset == size:
+            if check is not None:
+                check()
+            return bytes(out_raw)
+    except RV._Overflow:
+        pass
+    finally:
+        out_raw.clear()
+        R._release(charged, out_need)
+    return None
+
+
 def _shared_bytes(value, renderers=None, *, budget=None):
     """One shared support's exact bytes and the SHA-256 that keys its blob.
 
@@ -429,49 +495,15 @@ def _shared_bytes(value, renderers=None, *, budget=None):
     # A SupportSource's own check and cancel run per streamed block; a support of
     # more than one block keeps that cadence on the stream.
     if compact and not (source and size > _SUPPORT_CHUNK):
+        if _compiled_support_eligible(record, size):
+            raw = _compiled_support_bytes(
+                record, node, size,
+                check=view.check_unchanged if source else None,
+                budget=budget,
+            )
+            if raw is not None:
+                return found.sha256, raw
         memory = isinstance(record._columns, _Memory)
-        if memory and RV._compiled_memory_emitter is not None:
-            from atlas_tectonics._private.codecs import record_tables as T
-            limit = min(size, T.CHUNK)
-            if limit >= 256:
-                from atlas_shared.execution import budgets as R
-                run_budget = record.scope.run_budget
-                budgets = (run_budget,) if budget is None or budget is run_budget else (run_budget, budget)
-                out_need = 2 * size + 4096
-                charged = None
-                if run_budget.available_bytes >= out_need + limit + 16384:
-                    charged = R._admit_budgets(out_need, *budgets, category='record-workspace', _optional=True)
-                if charged is not None:
-                    try:
-                        out_raw = bytearray(size)
-                    except BaseException:
-                        R._release(charged, out_need)
-                        raise
-                    offset = 0
-
-                    def write(chunk):
-                        nonlocal offset
-                        end = offset + len(chunk)
-                        if end > size:
-                            raise _Overflow
-                        out_raw[offset:end] = chunk
-                        offset = end
-
-                    try:
-                        if RV._compiled_memory_emitter(
-                            record,
-                            node,
-                            bytearray(),
-                            limit,
-                            write,
-                            view.check_unchanged if source else (lambda: None),
-                        ) and offset == size:
-                            return found.sha256, bytes(out_raw)
-                    except _Overflow:
-                        pass
-                    finally:
-                        out_raw.clear()
-                        R._release(charged, out_need)
         cache = {} if renderers is None else renderers
         out = bytearray()
         try:
