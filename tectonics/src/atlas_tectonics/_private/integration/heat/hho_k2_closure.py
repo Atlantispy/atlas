@@ -399,7 +399,7 @@ class _Basis:
         if self.dtype is float:
             return np.linalg.solve(A,B)
         lu = mpfr_lu.factor([list(enumerate(row)) for row in A],precision=BITS,cancel=self.cancel)
-        return np.array([mpfr_lu.solve(lu,col,cancel=self.cancel) for col in B.T],object).T
+        return np.array(mpfr_lu.solve_many(lu, B.T, cancel=self.cancel), object).T
 
     def quadrature(self,f):
         if f.j in self.faces:

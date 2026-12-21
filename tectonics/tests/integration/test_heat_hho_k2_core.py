@@ -2029,3 +2029,59 @@ class DirectHeat(unittest.TestCase):
                          budget, stack, None, matrix, null)
             self.assertGreater(len(h.levels), 15)
         self.assertEqual(budget.reserved_bytes, 0)
+
+    def test_mpfr_columns_pivots_and_fill(self):
+        import gmpy2 as G
+        from atlas_shared.exact.exact_arithmetic import mpfr_key
+        from atlas_tectonics._private.integration.heat import mpfr_lu
+
+        # The first swap drops column 1 and inserts column 2 after column 3.
+        rows = [[(0, 2), (1, 1), (3, 1)], [(0, 4), (1, 2), (2, 1)],
+                [(1, 4), (2, 2), (3, 1)], [(3, 3)]]
+        with G.context(precision=288, round=G.RoundDown):
+            lu = mpfr_lu.factor(rows, precision=288)
+            cols = [[1, G.mpfr(1) / 3, 2, 5], [0, G.mpfr('-0'), 0, 0]]
+            ref = [mpfr_lu.solve(lu, col) for col in cols]
+            got = mpfr_lu.solve_many(lu, cols)
+            self.assertEqual(np.shape(got), (2, 4))
+            for left, right in zip(got, ref, strict=True):
+                self.assertEqual([mpfr_key(x, include_rc=True) for x in left],
+                                 [mpfr_key(x, include_rc=True) for x in right])
+
+    def test_mpfr_columns_restore_context(self):
+        import gmpy2 as G
+        from atlas_shared.exact.exact_arithmetic import mpfr_key
+        from atlas_tectonics._private.integration.heat import mpfr_lu
+
+        lu = mpfr_lu.factor([[(0, 3)]], precision=288)
+        with G.context(precision=53) as outer:
+            outer.clear_flags()
+            got = mpfr_lu.solve_many(lu, [[1], [2]])
+            self.assertEqual(G.get_context().precision, 53)
+            self.assertFalse(G.get_context().inexact)
+            self.assertEqual([mpfr_key(x, include_rc=True) for x, in got],
+                             [mpfr_key(mpfr_lu.solve(lu, [x])[0], include_rc=True) for x in (1, 2)])
+
+    def test_mpfr_columns_cancel(self):
+        from atlas_tectonics._private.integration.heat import mpfr_lu
+
+        lu = mpfr_lu.factor([[(0, 2)], [(0, 1), (1, 3)]])
+        cols = [[1, 2], [3, 4], [5, 6]]
+        for stop in (1, 3, 6, 8):
+            for batch in (False, True):
+                polls = 0
+
+                def cancel():
+                    nonlocal polls
+                    polls += 1
+                    return polls == stop
+
+                source = (col for col in cols)
+                with self.assertRaises(CancelledError):
+                    if batch:
+                        mpfr_lu.solve_many(lu, source, cancel=cancel)
+                    else:
+                        for col in source:
+                            mpfr_lu.solve(lu, col, cancel=cancel)
+                self.assertEqual(polls, stop)
+                self.assertEqual(list(source), cols[1 + (stop - 1) // 4:])

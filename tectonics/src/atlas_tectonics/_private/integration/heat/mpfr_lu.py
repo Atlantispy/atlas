@@ -85,3 +85,42 @@ def solve(factors, rhs, *, cancel=None):
             _check(cancel)
             b[i] = (b[i]-sum((v*b[j] for j, v in a[i].items() if j > i), G.mpfr(0)))/a[i][i]
         return b
+
+
+def solve_many(factors, rhs_columns, *, cancel=None):
+    """Solve multiple RHS columns against one factor dict using solve's op order."""
+    a, pivots = factors['rows'], factors['pivots']
+    n = len(a)
+    l_rows, u_rows, diag = [], [], []
+    for i, row in enumerate(a):
+        low, high = [], []
+        for j, v in row.items():
+            if j < i:
+                low.append((j, v))
+            elif j > i:
+                high.append((j, v))
+        l_rows.append(low)
+        u_rows.append(high)
+        diag.append(row[i])
+    swaps = [(k, pivot) for k, pivot in enumerate(pivots) if k != pivot]
+    out = []
+    with G.context(precision=factors['precision']):
+        zero = G.mpfr(0)
+        for rhs in rhs_columns:
+            b = list(map(_mp, rhs))
+            for k, pivot in swaps:
+                b[k], b[pivot] = b[pivot], b[k]
+            for i in range(n):
+                _check(cancel)
+                acc = zero
+                for j, v in l_rows[i]:
+                    acc = acc + v * b[j]
+                b[i] = b[i] - acc
+            for i in range(n - 1, -1, -1):
+                _check(cancel)
+                acc = zero
+                for j, v in u_rows[i]:
+                    acc = acc + v * b[j]
+                b[i] = (b[i] - acc) / diag[i]
+            out.append(b)
+    return out
