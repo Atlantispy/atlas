@@ -15,12 +15,14 @@ from atlas_shared.execution.budgets import MemoryLimitError, _ResizableLease, _w
 from .hho_k2_closure import Refused
 from .low_geometry_kernel import _check
 
-_LIMIT = int(np.iinfo(np.int32).max)
-_INDEX_LIMIT = _LIMIT
+_INT32_MAX = int(np.iinfo(np.int32).max)
+_LIMIT = _INT32_MAX
 _REACH_CHUNK = 4096
+_LOOP_CHUNK = 256
 _WORK = 'heat-hho-coarse-work'
 _LEAF_CAP = 1024
 _AUTO_MULTI_INNER = 4
+_K_BRANCH_SHRINK = 0.4
 _KEEP = 'heat-hho-twolevel-coarse'
 
 
@@ -41,12 +43,15 @@ def _root_max_bytes(budget):
     return budget.max_bytes
 
 
+def _idx_dtype(*values):
+    return np.dtype(np.int64 if max(values) > _LIMIT else np.int32)
+
+
 def select_coarse_route(nc, nz, pred_nnz, root_max_bytes, policy):
     if not nc:
         return 'empty'
-    if nc > _LIMIT or nz > _LIMIT:
-        raise Refused(('coarse SuperLU index range', nc, nz))
     if ((policy and policy['force_l2'])
+            or nc > _LIMIT or nz > _LIMIT
             or (root_max_bytes is not None and 48*pred_nnz > root_max_bytes)):
         return 'l2-sa-fgmres'
     return 'splu'
@@ -77,8 +82,9 @@ def check_saved(saved, policy, budget):
             raise ValueError('Saved direct heat coarse solver differs')
 
 
-def _bytes(rows, entries):
-    return 12*int(entries) + 4*(int(rows)+1)
+def _bytes(rows, entries, idx_bytes=4):
+    ib = int(idx_bytes)
+    return (8 + ib)*int(entries) + ib*(int(rows)+1)
 
 
 def _storage(c):
@@ -90,47 +96,121 @@ def _storage(c):
     return held(c.indptr) + held(c.indices) + held(c.data)
 
 
+def _scaled_hypot(a, b):
+    """Scaled Frobenius step avoiding unnecessary intermediate overflow; identical in CPython and Numba."""
+    if a < 0.0:
+        a = -a
+    if b < 0.0:
+        b = -b
+    if b > a:
+        a, b = b, a
+    if a == 0.0:
+        return 0.0
+    r = b / a
+    return a * math.sqrt(1.0 + r * r)
+
+
+def _compile_route(build):
+    try:
+        kernel = build()
+    except (CancelledError, MemoryLimitError, MemoryError, Refused):
+        raise
+    except Exception as error:
+        return None, 'reference:' + type(error).__name__
+    return kernel, 'compiled:numba' if kernel is not None else 'reference:disabled'
+
+
+def _nb_type(name):
+    from numba import types
+    return types.int32 if name == 'int32' else types.int64
+
+
+def _merge_chunk(start, stop, ap, ai, ad, bp, bi, bd, cols, symmetric, fill, out_data, out_idx, out_ptr, at):
+    for i in range(start, stop):
+        j = int(ap[i])
+        end = int(ap[i + 1])
+        k = int(bp[i])
+        stop_b = int(bp[i + 1])
+        while j < end or k < stop_b:
+            left = int(ai[j]) if j < end else cols
+            right = int(bi[k]) if k < stop_b else cols
+            if fill:
+                x = ad[j] if left <= right else 0.0
+                y = bd[k] if right <= left else 0.0
+                out_idx[at] = left if left <= right else right
+                out_data[at] = 0.5 * (x + y) if symmetric else x - y
+            if left <= right:
+                j += 1
+            if right <= left:
+                k += 1
+            at += 1
+        if fill:
+            out_ptr[i + 1] = at
+    return at
+
+
+@cache
+def _merge_route(a_kind, b_kind, out_kind):
+    def build():
+        import numba
+        from numba import njit, types
+        if numba.config.DISABLE_JIT:
+            return None
+        ta = types.Array(_nb_type(a_kind), 1, 'C', readonly=True)
+        tb = types.Array(_nb_type(b_kind), 1, 'C', readonly=True)
+        ft = types.Array(types.float64, 1, 'C', readonly=True)
+        ot = types.Array(_nb_type(out_kind), 1, 'C')
+        kernel = njit(nogil=True, fastmath=False, cache=False)(_merge_chunk)
+        kernel.compile((
+            types.int64, types.int64, ta, ta, ft, tb, tb, ft,
+            types.int64, types.boolean, types.boolean,
+            types.float64[::1], ot, ot, types.int64,
+        ))
+        kernel.disable_compile()
+        return kernel
+    return _compile_route(build)
+
+
 def _merge(a, b, symmetric, cancel, output=None):
     """Count or fill sorted unions without SciPy's sum-sized wide temporary."""
+    rows, cols = a.shape
+    if rows == 0:
+        return 0
+    fill = output is not None
+    if fill:
+        out_data, out_idx, out_ptr = output
+    else:
+        out_dt = np.int64 if 'int64' in (a.indptr.dtype.name, b.indptr.dtype.name) else a.indptr.dtype
+        out_data = np.empty(0, dtype=np.float64)
+        out_idx = out_ptr = np.empty(0, dtype=out_dt)
+    kernel = _merge_route(a.indptr.dtype.name, b.indptr.dtype.name, out_idx.dtype.name)[0]
+    step = _merge_chunk if kernel is None else kernel
     at = 0
-    for i in range(a.shape[0]):
-        if i % 256 == 0:
-            _check(cancel)
-        j, end = map(int, a.indptr[i:i+2])
-        k, stop = map(int, b.indptr[i:i+2])
-        while j < end or k < stop:
-            left = int(a.indices[j]) if j < end else a.shape[1]
-            right = int(b.indices[k]) if k < stop else b.shape[1]
-            if output is not None:
-                data, indices, ptr = output
-                x = a.data[j] if left <= right else 0.
-                y = b.data[k] if right <= left else 0.
-                indices[at] = min(left, right)
-                data[at] = .5*(x+y) if symmetric else x-y
-            j += left <= right
-            k += right <= left
-            at += 1
-        if output is not None:
-            output[2][i+1] = at
+    for start in range(0, rows, _LOOP_CHUNK):
+        _check(cancel)
+        stop = min(rows, start + _LOOP_CHUNK)
+        at = int(step(start, stop, a.indptr, a.indices, a.data, b.indptr, b.indices, b.data,
+                      cols, bool(symmetric), fill, out_data, out_idx, out_ptr, at))
     return at
 
 
 def _combine(a, b, symmetric, budget, cancel, keep):
     rows = a.shape[0]
+    cols = a.shape[1]
     bound = int(a.nnz) + int(b.nnz)
-    wide = bound > _LIMIT
+    wide = bound > _LIMIT or max(rows, cols) > _LIMIT
     if wide:
         # Both matrices are owned by this build and canonical.
         a.sort_indices()
         b.sort_indices()
         bound = _merge(a, b, symmetric, cancel)
-        if bound > _LIMIT:
-            raise Refused(('coarse union index range', bound))
-    amount = _bytes(rows, bound)
-    charge = amount if wide else 2*amount
+    idt = _idx_dtype(rows, cols, bound)
+    amount = _bytes(rows, bound, idt.itemsize)
+    downcast = 4*(rows+1+bound) if wide and idt == np.int64 and max(rows, cols, bound) <= _INT32_MAX else 0
+    charge = amount+downcast if wide else 2*amount
     with _workspace(budget, charge, _WORK), METER.burst(budget, charge):
         if wide:
-            arrays = np.empty(bound), np.empty(bound, np.int32), np.zeros(rows+1, np.int32)
+            arrays = np.empty(bound), np.empty(bound, idt), np.zeros(rows+1, idt)
             _merge(a, b, symmetric, cancel, arrays)
             out = sparse.csr_matrix(arrays, shape=a.shape)
             del arrays
@@ -148,9 +228,11 @@ def _reach(rows, cols, ap, ai, bp, bi, budget, cancel):
     if not rows or not cols or not ap[-1] or not bp[-1]:
         return 0
     step = min(rows, _REACH_CHUNK)
-    # One int32 mask per output column and a rebased row pointer per chunk.
-    with _workspace(budget, 4 * (cols + step + 1), _WORK):
-        ptr = np.empty(step + 1, np.int32)
+    idt = ap.dtype
+    ib = idt.itemsize
+    # One index-typed mask per output column and a rebased row pointer per chunk.
+    with _workspace(budget, ib * (cols + step + 1), _WORK):
+        ptr = np.empty(step + 1, idt)
         total = 0
         for start in range(0, rows, step):
             _check(cancel)
@@ -162,8 +244,6 @@ def _reach(rows, cols, ap, ai, bp, bi, budget, cancel):
             np.subtract(ap[start:stop + 1], ap[start], out=sub)
             total += int(_sparsetools.csr_matmat_maxnnz(
                 stop - start, cols, sub, ai[first:last], bp, bi))
-            if total > _LIMIT:
-                raise Refused(('coarse hierarchy index range', total))
         _check(cancel)
         return total
 
@@ -174,13 +254,13 @@ def _product(a, b, budget, cancel, lease):
     cols = b.shape[1]
     if inner != b.shape[0]:
         raise ValueError('incompatible coarse product shapes')
-    if max(rows, inner, cols, a.nnz, b.nnz) > _INDEX_LIMIT:
-        raise Refused(('coarse product index range', a.shape, b.shape, a.nnz, b.nnz))
 
-    # Both kernels consume the same int32 structure. Internal CSR inputs
-    # normally need no copies. Keep any conversions funded through fill.
-    specs = ((a.indptr, np.int32), (a.indices, np.int32),
-             (b.indptr, np.int32), (b.indices, np.int32),
+    # Both kernels consume matching index dtypes. Internal CSR inputs normally
+    # need no copies; promote to int64 only when dimensions or nnz exceed int32.
+    idt = _idx_dtype(rows, inner, cols, int(a.nnz), int(b.nnz),
+                     int(a.indptr.dtype == np.int64 or b.indptr.dtype == np.int64) and (_LIMIT + 1) or 0)
+    specs = ((a.indptr, idt), (a.indices, idt),
+             (b.indptr, idt), (b.indices, idt),
              (a.data, np.float64), (b.data, np.float64))
     copies = sum(x.size * np.dtype(dt).itemsize for x, dt in specs
                  if x.dtype != dt or not x.flags.c_contiguous)
@@ -188,132 +268,215 @@ def _product(a, b, budget, cancel, lease):
     with _workspace(budget, copies, _WORK):
         ap, ai, bp, bi, ad, bd = (np.ascontiguousarray(x, dtype=dt) for x, dt in specs)
         bound = _reach(rows, cols, ap, ai, bp, bi, budget, cancel)
-        amount = _bytes(rows, bound)
-        lease.resize(before + amount)
-        scratch = 4 * (rows + 1) + (16 * cols if bound else 0)
-        with _workspace(budget, scratch, _WORK), METER.burst(budget, scratch + amount):
-            ptr = np.empty(rows + 1, np.int32)
-            indices = np.empty(bound, np.int32)
-            data = np.empty(bound)
-            if bound:
-                _check(cancel)
-                _sparsetools.csr_matmat(rows, cols, ap, ai, ad, bp, bi, bd, ptr, indices, data)
-            else:
-                ptr.fill(0)
-            # Exact cancellation can shorten both views without freeing their bases.
-            nnz = int(ptr[-1])
-            out = sparse.csr_matrix((data[:nnz], indices[:nnz], ptr), shape=(rows, cols))
-            out.sort_indices()
-        del ap, ai, bp, bi, ad, bd
+        out_idt = _idx_dtype(rows, cols, bound, int(idt == np.int64) and (_LIMIT + 1) or 0)
+        promo = 0
+        if out_idt != idt:
+            promo = 8 * (ap.size + ai.size + bp.size + bi.size)
+        with _workspace(budget, promo, _WORK):
+            if out_idt != idt:
+                ap = ap.astype(out_idt)
+                ai = ai.astype(out_idt)
+                bp = bp.astype(out_idt)
+                bi = bi.astype(out_idt)
+            ib = out_idt.itemsize
+            amount = _bytes(rows, bound, ib)
+            lease.resize(before + amount)
+            scratch = ib * (rows + 1) + ((8 + 2 * ib) * cols if bound else 0)
+            with _workspace(budget, scratch, _WORK), METER.burst(budget, scratch + amount):
+                ptr = np.empty(rows + 1, out_idt)
+                indices = np.empty(bound, out_idt)
+                data = np.empty(bound)
+                if bound:
+                    _check(cancel)
+                    _sparsetools.csr_matmat(rows, cols, ap, ai, ad, bp, bi, bd, ptr, indices, data)
+                else:
+                    ptr.fill(0)
+                # Exact cancellation can shorten both views without freeing their bases.
+                nnz = int(ptr[-1])
+                downcast = 4*(rows+1+nnz) if out_idt == np.int64 and max(rows, cols, nnz) <= _INT32_MAX else 0
+                if downcast:
+                    with _workspace(budget, downcast, _WORK), METER.burst(budget, downcast):
+                        out = sparse.csr_matrix((data[:nnz], indices[:nnz], ptr), shape=(rows, cols))
+                else:
+                    out = sparse.csr_matrix((data[:nnz], indices[:nnz], ptr), shape=(rows, cols))
+                out.sort_indices()
+            del ap, ai, bp, bi, ad, bd
     lease.resize(before + _storage(out))
     return out
 
 
-def _vmb_groups(c, offsets, cancel):
-    nodes = len(offsets)-1
-    owner = np.repeat(np.arange(nodes, dtype=np.int32), np.diff(offsets))
-    assignment = np.full(nodes, -1, np.int32)
-    diagonal = np.empty(nodes)
-    scores = np.zeros(nodes)
-    touched = np.empty(nodes, np.int32)
-
-    def blocks(p, owner, scores, touched):
+def _make_vmb_kernels(hypot_fn, inline_wrap, jit_wrap):
+    def block_scores(p, indptr, indices, data, offsets, owner, scores, touched):
         count = 0
-        for row in range(offsets[p], offsets[p+1]):
-            for k in range(c.indptr[row], c.indptr[row+1]):
-                q = owner[c.indices[k]]
-                value = c.data[k]
-                if value:
-                    if scores[q] == 0:
+        for row in range(int(offsets[p]), int(offsets[p + 1])):
+            for k in range(int(indptr[row]), int(indptr[row + 1])):
+                q = int(owner[indices[k]])
+                value = data[k]
+                if value != 0.0:
+                    if scores[q] == 0.0:
                         touched[count] = q
                         count += 1
-                    scores[q] = math.hypot(scores[q], value)
-        return touched[:count]
+                    scores[q] = hypot_fn(scores[q], value)
+        return count
 
-    for p in range(nodes):
-        if p % 256 == 0:
-            _check(cancel)
-        ids = blocks(p, owner, scores, touched)
-        diagonal[p] = math.sqrt(scores[p])
-        scores[ids] = 0
+    block_fn = inline_wrap(block_scores)
+
+    def diag_fn(start, stop, indptr, indices, data, offsets, owner, scores, touched, diagonal):
+        for p in range(start, stop):
+            n_ids = block_fn(p, indptr, indices, data, offsets, owner, scores, touched)
+            diagonal[p] = math.sqrt(scores[p])
+            for t in range(n_ids):
+                scores[touched[t]] = 0.0
+
+    def seed_fn(start, stop, indptr, indices, data, offsets, owner, scores, touched, diagonal,
+                assignment, strong, groups):
+        for p in range(start, stop):
+            if assignment[p] >= 0:
+                continue
+            n_ids = block_fn(p, indptr, indices, data, offsets, owner, scores, touched)
+            scores[p] = 0.0
+            largest = 0.0
+            dp = diagonal[p]
+            for t in range(n_ids):
+                q = int(touched[t])
+                val = scores[q] / (dp * diagonal[q])
+                scores[q] = val
+                if val > largest:
+                    largest = val
+            s_count = 0
+            threshold = 0.25 * largest
+            ok = True
+            for t in range(n_ids):
+                q = int(touched[t])
+                val = scores[q]
+                if val > 1e-12 and val >= threshold:
+                    if assignment[q] >= 0:
+                        ok = False
+                        break
+                    strong[s_count] = q
+                    s_count += 1
+            if ok and s_count > 0:
+                assignment[p] = groups
+                for t in range(s_count):
+                    assignment[strong[t]] = groups
+                groups += 1
+            for t in range(n_ids):
+                scores[touched[t]] = 0.0
+        return groups
+
+    def attach_fn(start, stop, nodes, indptr, indices, data, offsets, owner, scores, touched,
+                  diagonal, seeded, assignment, groups):
+        for p in range(start, stop):
+            if seeded[p]:
+                continue
+            n_ids = block_fn(p, indptr, indices, data, offsets, owner, scores, touched)
+            best = 0.0
+            target = nodes
+            dp = diagonal[p]
+            for t in range(n_ids):
+                q = int(touched[t])
+                if seeded[q]:
+                    weight = scores[q] / (dp * diagonal[q])
+                    if weight > 1e-12 and (weight > best or (weight == best and q < target)):
+                        best = weight
+                        target = q
+            for t in range(n_ids):
+                scores[touched[t]] = 0.0
+            if target == nodes:
+                assignment[p] = groups
+                groups += 1
+            else:
+                assignment[p] = assignment[target]
+        return groups
+
+    return jit_wrap(diag_fn), jit_wrap(seed_fn), jit_wrap(attach_fn)
+
+
+_VMB_REF_KERNELS = _make_vmb_kernels(_scaled_hypot, lambda fn: fn, lambda fn: fn)
+
+
+@cache
+def _vmb_groups_route(csr_kind, off_kind, out_kind):
+    def build():
+        import numba
+        from numba import njit, types
+        if numba.config.DISABLE_JIT:
+            return None
+        ct = types.Array(_nb_type(csr_kind), 1, 'C', readonly=True)
+        ot = types.Array(_nb_type(off_kind), 1, 'C', readonly=True)
+        wt = types.Array(_nb_type(out_kind), 1, 'C', readonly=True)
+        mw = types.Array(_nb_type(out_kind), 1, 'C')
+        ft = types.Array(types.float64, 1, 'C', readonly=True)
+        mf = types.float64[::1]
+        bt = types.Array(types.boolean, 1, 'C', readonly=True)
+        inline = njit(nogil=True, fastmath=False, cache=False, inline='always')
+        jit = njit(nogil=True, fastmath=False, cache=False)
+        diag_k, seed_k, attach_k = _make_vmb_kernels(inline(_scaled_hypot), inline, jit)
+        diag_k.compile((types.int64, types.int64, ct, ct, ft, ot, wt, mf, mw, mf))
+        diag_k.disable_compile()
+        seed_k.compile((types.int64, types.int64, ct, ct, ft, ot, wt, mf, mw, ft, mw, mw, types.int64))
+        seed_k.disable_compile()
+        attach_k.compile((types.int64, types.int64, types.int64, ct, ct, ft, ot, wt, mf, mw, ft, bt, mw, types.int64))
+        attach_k.disable_compile()
+        return (diag_k, seed_k, attach_k)
+    return _compile_route(build)
+
+
+def _vmb_groups(c, offsets, cancel):
+    nodes = len(offsets) - 1
+    off_idt = _idx_dtype(nodes, int(offsets[-1]))
+    off_arr = np.ascontiguousarray(offsets, dtype=off_idt)
+    out_idt = _idx_dtype(nodes, c.shape[0])
+    owner = np.repeat(np.arange(nodes, dtype=out_idt), np.diff(off_arr))
+    assignment = np.full(nodes, -1, out_idt)
+    diagonal = np.empty(nodes, dtype=np.float64)
+    scores = np.zeros(nodes, dtype=np.float64)
+    touched = np.empty(nodes, out_idt)
+    strong = np.empty(nodes, out_idt)
+
+    kernels = _vmb_groups_route(c.indptr.dtype.name, off_arr.dtype.name, out_idt.name)[0]
+    diag_k, seed_k, attach_k = _VMB_REF_KERNELS if kernels is None else kernels
+
+    for start in range(0, nodes, _LOOP_CHUNK):
+        _check(cancel)
+        stop = min(nodes, start + _LOOP_CHUNK)
+        diag_k(start, stop, c.indptr, c.indices, c.data, off_arr, owner, scores, touched, diagonal)
 
     # Seed only whole, unclaimed strong neighbourhoods.
-    strong = np.empty(nodes, np.int32)
     groups = 0
-    for p in range(nodes):
-        if p % 256 == 0:
-            _check(cancel)
-        if assignment[p] >= 0:
-            continue
-        ids = blocks(p, owner, scores, touched)
-        scores[p] = 0
-        largest = 0.
-        for q in ids:
-            scores[q] /= diagonal[p]*diagonal[q]
-            largest = max(largest, scores[q])
-        count = 0
-        threshold = .25*largest
-        for q in ids:
-            if scores[q] > 1e-12 and scores[q] >= threshold:
-                if assignment[q] >= 0:
-                    break
-                strong[count] = q
-                count += 1
-        else:
-            if count:
-                assignment[p] = assignment[strong[:count]] = groups
-                groups += 1
-        scores[ids] = 0
+    for start in range(0, nodes, _LOOP_CHUNK):
+        _check(cancel)
+        stop = min(nodes, start + _LOOP_CHUNK)
+        groups = int(seed_k(start, stop, c.indptr, c.indices, c.data, off_arr, owner, scores,
+                            touched, diagonal, assignment, strong, groups))
     del strong
 
     # Attach to the original groups only, so attachments cannot form chains.
     seeded = assignment >= 0
-    for p in range(nodes):
-        if p % 256 == 0:
-            _check(cancel)
-        if seeded[p]:
-            continue
-        ids = blocks(p, owner, scores, touched)
-        best, target = 0., nodes
-        for q in ids:
-            if seeded[q]:
-                weight = scores[q]/(diagonal[p]*diagonal[q])
-                if weight > 1e-12 and (weight > best or (weight == best and q < target)):
-                    best, target = weight, q
-        scores[ids] = 0
-        if target == nodes:
-            assignment[p] = groups
-            groups += 1
-        else:
-            assignment[p] = assignment[target]
+    for start in range(0, nodes, _LOOP_CHUNK):
+        _check(cancel)
+        stop = min(nodes, start + _LOOP_CHUNK)
+        groups = int(attach_k(start, stop, nodes, c.indptr, c.indices, c.data, off_arr, owner, scores,
+                              touched, diagonal, seeded, assignment, groups))
     n = c.shape[0]
     if groups >= .85*n:
         raise Refused(('coarse non-shrink', n, groups))
-    del ids, seeded, touched, scores, diagonal
+    del seeded, touched, scores, diagonal
     return assignment, groups, owner
 
 
 def _tentative(c, offsets, candidate, cancel):
     n = c.shape[0]
     assignment, groups, owner = _vmb_groups(c, offsets, cancel)
+    idt = _idx_dtype(n, groups)
     index = assignment[owner]
     del assignment, owner
     norms = np.zeros(groups)
     np.hypot.at(norms, index, candidate)
     if not np.all(norms > 1e-14*norms.max()):
         raise Refused('coarse_nullspace')
-    return sparse.csr_matrix((candidate/norms[index], index, np.arange(n+1, dtype=np.int32)),
+    return sparse.csr_matrix((candidate/norms[index], index, np.arange(n+1, dtype=idt)),
                              shape=(n, groups)), norms
-
-
-def _compile_route(build):
-    try:
-        kernel = build()
-    except (CancelledError, MemoryLimitError, MemoryError, Refused):
-        raise
-    except Exception as error:
-        return None, 'reference:' + type(error).__name__
-    return kernel, 'compiled:numba' if kernel is not None else 'reference:disabled'
 
 
 def _sgs_sweep(n, indptr, indices, data, diag, rhs, x, forward):
@@ -344,18 +507,43 @@ def _sgs_route():
     return _compile_route(compile_sweep)
 
 
-def _pack_groups(asgn, grps):
-    """Pack integer group assignments into flat CSR (ptr, items) with zero per-group Python lists."""
-    counts = np.bincount(asgn, minlength=grps).astype(np.int32, copy=False)
-    ptr = np.empty(grps + 1, dtype=np.int32)
-    ptr[0] = 0
-    np.cumsum(counts, dtype=np.int32, out=ptr[1:])
-    items = np.empty(len(asgn), dtype=np.int32)
-    cursor = ptr[:-1].copy()
-    for idx, gg in enumerate(asgn):
-        pos = int(cursor[gg])
+def _pack_scatter(asgn, cursor, items):
+    for idx in range(len(asgn)):
+        gg = asgn[idx]
+        pos = cursor[gg]
         items[pos] = idx
         cursor[gg] = pos + 1
+
+
+@cache
+def _pack_route(asgn_kind, idx_kind):
+    def build():
+        import numba
+        from numba import njit, types
+        if numba.config.DISABLE_JIT:
+            return None
+        at = types.Array(_nb_type(asgn_kind), 1, 'C', readonly=True)
+        it = types.Array(_nb_type(idx_kind), 1, 'C')
+        kernel = njit(nogil=True, fastmath=False, cache=False)(_pack_scatter)
+        kernel.compile((at, it, it))
+        kernel.disable_compile()
+        return kernel
+    return _compile_route(build)
+
+
+def _pack_groups(asgn, grps):
+    """Pack integer group assignments into flat CSR (ptr, items) with zero per-group Python lists."""
+    idt = np.dtype(np.int64 if asgn.dtype == np.int64 or max(len(asgn), grps) > _LIMIT else np.int32)
+    counts = np.bincount(asgn, minlength=grps).astype(idt, copy=False)
+    ptr = np.empty(grps + 1, dtype=idt)
+    ptr[0] = 0
+    np.cumsum(counts, dtype=idt, out=ptr[1:])
+    items = np.empty(len(asgn), dtype=idt)
+    cursor = ptr[:-1].copy()
+    if len(asgn):
+        kernel = _pack_route(asgn.dtype.name, idt.name)[0]
+        scatter = _pack_scatter if kernel is None else kernel
+        scatter(asgn, cursor, items)
     return ptr, items
 
 
@@ -397,9 +585,10 @@ def _local_schur(c, g_idx, ext_i, col_map, gg):
     """Exact sorted CSR row gather into dense c_loc, cg_e, ce_e -> symmetric 1-ring Schur S_loc (zero 2nd-ring slice)."""
     n_g = len(g_idx)
     n_e = len(ext_i)
-    col_map[g_idx] = np.arange(n_g, dtype=np.int32)
+    mdt = col_map.dtype
+    col_map[g_idx] = np.arange(n_g, dtype=mdt)
     if n_e:
-        col_map[ext_i] = n_g + np.arange(n_e, dtype=np.int32)
+        col_map[ext_i] = n_g + np.arange(n_e, dtype=mdt)
     c_loc = np.zeros((n_g, n_g), dtype=np.float64)
     cg_e = np.zeros((n_g, n_e), dtype=np.float64) if n_e else None
     try:
@@ -502,16 +691,17 @@ def _tentative_multi(c, diag_c, offsets, candidate, cancel, is_l0, budget, work,
         unit = np.ones(grps, dtype=bool)
         unit[asgn[np.diff(offsets) != 1]] = False
     del asgn, own
+    idt = _idx_dtype(size, grps)
     dense = work.enter_context(_ResizableLease(budget, category=_WORK))
     blocks = work.enter_context(_ResizableLease(budget, category=_WORK))
     blocks.resize(288*grps)  # List slots, ndarray headers and possible q0 views.
-    null_lease.resize(null_lease.count + 4*(grps+1))
+    null_lease.resize(null_lease.count + idt.itemsize*(grps+1))
     row_widths = np.empty(size, dtype=np.int32)
-    seen = np.zeros(size, dtype=np.int32)
-    col_map = np.full(size, -1, dtype=np.int32)
-    ext_scratch = np.empty(size, dtype=np.int32)
+    seen = np.zeros(size, dtype=idt)
+    col_map = np.full(size, -1, dtype=idt)
+    ext_scratch = np.empty(size, dtype=idt)
     tag = 0
-    new_off = np.empty(grps + 1, dtype=np.int32)
+    new_off = np.empty(grps + 1, dtype=idt)
     new_off[0] = 0
     q_blocks = [None] * grps
     norms_grp = np.empty(grps, dtype=np.float64)
@@ -575,15 +765,14 @@ def _tentative_multi(c, diag_c, offsets, candidate, cancel, is_l0, budget, work,
     del norms_grp
 
     nnz_t = int(row_widths.sum(dtype=np.int64))
-    if nnz_t > _LIMIT:
-        raise Refused(('coarse tentative index range', nnz_t))
-    t_lease.resize(_bytes(size, nnz_t) + 4*size)
-    ptr = np.empty(size + 1, dtype=np.int32)
+    t_idt = _idx_dtype(size, tot_c, nnz_t)
+    t_lease.resize(_bytes(size, nnz_t, t_idt.itemsize) + 4*size)
+    ptr = np.empty(size + 1, dtype=t_idt)
     ptr[0] = 0
-    np.cumsum(row_widths, dtype=np.int32, out=ptr[1:])
+    np.cumsum(row_widths, dtype=t_idt, out=ptr[1:])
     del row_widths
     data = np.empty(nnz_t, dtype=np.float64)
-    indices = np.empty(nnz_t, dtype=np.int32)
+    indices = np.empty(nnz_t, dtype=t_idt)
     for gg in range(grps):
         if gg % 64 == 0:
             _check(cancel)
@@ -592,7 +781,7 @@ def _tentative_multi(c, diag_c, offsets, candidate, cancel, is_l0, budget, work,
         q_blocks[gg] = None
         mg_w = qb.shape[1]
         c0_g = int(new_off[gg])
-        cols_vec = np.arange(c0_g, c0_g + mg_w, dtype=np.int32)
+        cols_vec = np.arange(c0_g, c0_g + mg_w, dtype=t_idt)
         for li, rr in enumerate(g_idx):
             p0, p1 = int(ptr[rr]), int(ptr[rr + 1])
             data[p0:p1] = qb[li]
@@ -636,13 +825,13 @@ def _next(c, offsets, candidate, inv, omega, budget, cancel, keep, null_lease, d
         if multi:
             packed.resize(0)
         temp.resize(0)
-        keep.resize(keep.count + _bytes(p.shape[1], p.nnz))
+        keep.resize(keep.count + _bytes(p.shape[1], p.nnz, p.indptr.dtype.itemsize))
         r = p.T.tocsr()
         w = _product(c, p, budget, cancel, temp)
         if multi:
             raw = _product(r, w, budget, cancel, packed)
             del w
-            temp.resize(_bytes(raw.shape[0], raw.nnz))
+            temp.resize(_bytes(raw.shape[0], raw.nnz, raw.indptr.dtype.itemsize))
             child = _combine(raw, raw.T.tocsr(), True, budget, cancel, keep)
             del raw
         else:
@@ -657,7 +846,7 @@ def build(inputs, offsets, policy, budget, stack, cancel, matrix_lease, null_lea
     n_pairs = len(offsets) - 1
     cap, multi, inner = effective_coarse_inner(n, n_pairs, policy)
     keep = stack.enter_context(_ResizableLease(budget, category=_KEEP))
-    with _workspace(budget, 2*_bytes(n, matrix.nnz)+16*n, _WORK):
+    with _workspace(budget, 2*_bytes(n, matrix.nnz, matrix.indptr.dtype.itemsize)+16*n, _WORK):
         a = matrix.tocsr()
         # The coarse producer hands off a CSC matrix. Only scalar inner solves reuse it.
         if not inner or multi:
@@ -676,7 +865,8 @@ def build(inputs, offsets, policy, budget, stack, cancel, matrix_lease, null_lea
         if multi:
             c.sort_indices()
         keep.resize(keep.count + (16 if multi else 8)*size + 4096)
-        with _workspace(budget, (72 if multi else 40)*size + 9*int(c.nnz) + (65536 if multi else 0), _WORK):
+        ib = c.indptr.dtype.itemsize
+        with _workspace(budget, (72 if multi else 40)*size + (8 + ib - 3)*int(c.nnz) + ib*size + (65536 if multi else 0), _WORK):
             diag = c.diagonal()
             if not np.isfinite(c.data).all() or not np.all(diag > 0):
                 raise Refused('coarse diagonal')
@@ -690,20 +880,21 @@ def build(inputs, offsets, policy, budget, stack, cancel, matrix_lease, null_lea
                 scale = rho
                 diag = None
         if size <= cap:
+            if size > _LIMIT or int(c.nnz) > _LIMIT:
+                raise Refused(('coarse leaf index range', size, int(c.nnz)))
             # Dense fill upper bound for both triangular factors, plus native work.
             factor_bytes = 24*size*(size+1)+1024*size
+            leaf_bytes = _bytes(size, c.nnz, c.indptr.dtype.itemsize)
             keep.resize(keep.count + factor_bytes)
             try:
-                with (_workspace(budget, _bytes(size, c.nnz), _WORK),
-                      METER.burst(budget, factor_bytes+_bytes(size, c.nnz))):
+                with (_workspace(budget, leaf_bytes, _WORK),
+                      METER.burst(budget, factor_bytes+leaf_bytes)):
                     leaf = splu(c.tocsc())
             except RuntimeError as error:
                 raise Refused('coarse factor') from error
             keep.resize(keep.count - 24*size*(size+1) + 24*int(leaf.nnz))
             levels.append(NS(c=c, inv=inv, leaf=leaf))
             break
-        if len(levels) >= 15:
-            raise Refused('coarse level limit')
         omega = 4/(3*scale)
         smooth = smooth and (prev_nnz is None or c.nnz <= prev_nnz)    # latched: once off, off
         prev_nnz = c.nnz
@@ -734,8 +925,10 @@ def _cycle(levels, i, rhs, cancel):
     return u
 
 
-def _kcycle(levels, i, rhs, cancel=None, *, k_tol=0.25):
+def _kcycle(levels, i, rhs, cancel=None, *, k_tol=0.25, _branch_size=None):
     _check(cancel)
+    if _branch_size is None:
+        _branch_size = levels[0].c.shape[0]
     lv = levels[i]
     if i == len(levels) - 1:
         return lv.leaf.solve(rhs)
@@ -744,8 +937,13 @@ def _kcycle(levels, i, rhs, cancel=None, *, k_tol=0.25):
         _check(cancel)
         if i + 1 == len(levels) - 1:
             return levels[i + 1].leaf.solve(q)
+        next_size = levels[i + 1].c.shape[0]
+        allow_k = next_size <= _K_BRANCH_SHRINK * _branch_size
+        next_branch = next_size if allow_k else _branch_size
+        c1 = _kcycle(levels, i + 1, q, cancel=cancel, k_tol=k_tol, _branch_size=next_branch)
+        if not allow_k:
+            return c1
         c_mat = levels[i + 1].c
-        c1 = _kcycle(levels, i + 1, q, cancel=cancel, k_tol=k_tol)
         v1 = c_mat @ c1
         d1 = float(np.dot(c1, v1))
         if not (math.isfinite(d1) and d1 > 0.0):
@@ -755,7 +953,7 @@ def _kcycle(levels, i, rhs, cancel=None, *, k_tol=0.25):
         r1 = q - alpha1 * v1
         if float(np.linalg.norm(r1)) <= k_tol * float(np.linalg.norm(q)):
             return alpha1 * c1
-        c2 = _kcycle(levels, i + 1, r1, cancel=cancel, k_tol=k_tol)
+        c2 = _kcycle(levels, i + 1, r1, cancel=cancel, k_tol=k_tol, _branch_size=next_branch)
         v2 = c_mat @ c2
         c2v2 = float(np.dot(c2, v2))
         beta = float(np.dot(c1, v2)) / d1

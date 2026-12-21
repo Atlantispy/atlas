@@ -1350,9 +1350,10 @@ def _pair_modes(acc, d, cancel, candidate=None):
 
 def _coarse_matrix(S,d,packed,inc_ptr,inc_pairs,offset,heights,widths,nz,cancel):
     # _topology gives every mode of a pair the same sorted union of both cells' modes.
+    idt = np.int64 if max(int(offset[-1]), int(nz)) > _INDEX32_MAX else np.int32
     data = np.empty(nz)
-    idx = np.empty(nz,np.int32)
-    ptr = np.zeros(offset[-1]+1,np.int32)
+    idx = np.empty(nz, idt)
+    ptr = np.zeros(int(offset[-1])+1, idt)
     ov = packed.overlap
     prefix = np.cumsum(heights*widths)
     single = len(ov.group_faces) == len(ov) == offset[-1]
@@ -1414,7 +1415,7 @@ def _coarse_matrix(S,d,packed,inc_ptr,inc_pairs,offset,heights,widths,nz,cancel)
                 slab[sub] = Q.T @ W[np.searchsorted(rows,other)]
                 ids[:,sub] = np.arange(offset[q],offset[q+1])
                 pos += Q.shape[1]
-            ptr[offset[j]+1:offset[j+1]+1] = cursor+height*np.arange(1,k+1)
+            ptr[offset[j]+1:offset[j+1]+1] = int(cursor)+int(height)*np.arange(1,k+1,dtype=idt)
     return sparse.csc_matrix((data,idx,ptr),shape=(len(ptr)-1,)*2)
 
 
@@ -1442,20 +1443,27 @@ def _factors(top, cap, dt, stack, cancel, budget, policy, op_lease):
     incidence = stack.enter_context(_ResizableLease(budget, category="heat-hho-coarse-work"))
     coarse_meta = stack.enter_context(_ResizableLease(budget, category="heat-hho-coarse-work"))
     nc_cells = len(top.blocks)
-    incidence.resize(8*(nc_cells+1) + 8*m)
-    temporary = 8*nc_cells + 48*m
+    inc_idt = np.dtype(np.int64 if max(nc_cells, 2*m) > _INDEX32_MAX else np.int32)
+    incidence.resize(8*(nc_cells+1) + 2*m*inc_idt.itemsize)
+    temporary = 8*nc_cells + max(48*m, 16*m + 4*m*inc_idt.itemsize)
     with (_workspace(budget, temporary, "heat-hho-coarse-work"),
           METER.burst(budget, incidence.count + temporary)):
-        all_cells = np.empty(2 * m, np.int32)
+        all_cells = np.empty(2 * m, inc_idt)
         all_cells[0::2] = ov.left
         all_cells[1::2] = ov.right
         c_ord = np.argsort(all_cells, kind="stable")
-        inc_pairs = (c_ord//2).astype(np.int32)
+        inc_pairs = (c_ord//2).astype(inc_idt)
         inc_ptr = np.zeros(nc_cells + 1, np.int64)
         np.cumsum(np.bincount(all_cells, minlength=nc_cells), out=inc_ptr[1:])
         del all_cells, c_ord
+        need_cand = root is not None or bool(policy and policy["force_l2"])
+        if not need_cand:
+            deg = np.diff(inc_ptr)
+            nz_bound = int((deg[ov.left] + deg[ov.right] - 1).sum(dtype=np.int64)) * _K_MAX * _K_MAX
+            need_cand = nz_bound > _INDEX32_MAX
+            del deg
     with _workspace(budget, scratch, "heat-hho-pair-build"):
-        if root is not None or (policy and policy["force_l2"]):
+        if need_cand:
             null_lease.resize(8 * min(n, m * _K_MAX))
         with METER.burst(budget, retained + scratch + null_lease.count):
             candidate = np.empty(null_lease.count // 8) if null_lease.count else None
@@ -1472,8 +1480,6 @@ def _factors(top, cap, dt, stack, cancel, budget, policy, op_lease):
             offsets, piv_data, p_ptr = _pair_modes(acc, d, cancel, candidate)
             del acc
             nc = int(offsets[-1])
-            if nc > _INDEX32_MAX:
-                raise Refused(("coarse SuperLU index range", nc))
         p_total = int(p_ptr[-1])
         p_bytes = 8 * p_total
         pair_ret.resize(retained + p_bytes)
@@ -1501,8 +1507,6 @@ def _factors(top, cap, dt, stack, cancel, budget, policy, op_lease):
     del top.reverse, has_reverse, totals
     nz = int(heights @ widths)
     coarse_meta.resize(16*m + 4096)
-    if nz > _INDEX32_MAX:
-        raise Refused(("coarse SuperLU index range", nc, nz))
     _check(cancel)
     pred = max(4*nz,int(2.*1.58*nc**1.39))
     route = L2.select_coarse_route(nc,nz,pred,root,policy)
@@ -1513,7 +1517,7 @@ def _factors(top, cap, dt, stack, cancel, budget, policy, op_lease):
     else:
         candidate.resize(nc,refcheck=False)
         null_lease.resize(8*nc)
-    amount = 96*nz+1024*nc if direct else L2._bytes(nc,nz)
+    amount = 96*nz+1024*nc if direct else L2._bytes(nc,nz,8 if max(nc,nz)>_INDEX32_MAX else 4)
     matrix_lease = stack.enter_context(_ResizableLease(budget,category='heat-hho-twolevel-coarse'))
     matrix_lease.resize(amount)
     with _workspace(budget,32*nz,'heat-hho-coarse-work'), METER.burst(budget,amount+32*nz):

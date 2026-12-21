@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev534 - 2026-12-21
+
+- Route oversized coarse heat matrices to the multilevel solver. Widen sparse indices when needed and budget for temporary conversions. Cell counts, pair ranks and direct leaf solves retain their 32-bit limits.
+- Compile sparse row merges, group packing and aggregation on demand for the index widths in use. Keep reference loops and use the same scaled norm for grouping in both paths.
+- Let the decrease in row count determine hierarchy depth. Limit repeat K-cycle corrections according to the cumulative reduction in rows.
+- Cover mixed index widths, cancellation, near-tied group choices and deep hierarchies.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev533 - 2026-12-21
 
 - Read each primary case once in the 14 single-campaign I01 tools and the closures, transitions and melt segregation checks. Bind the receipt to the same bytes the tool parses, including when decoding fails.

@@ -289,9 +289,12 @@ class DirectHeat(unittest.TestCase):
                         got = l2._combine(left, right, symmetric, budget, None, keep)
                     for field in ('indptr', 'indices', 'data'):
                         self.assertEqual(getattr(got, field).tobytes(), getattr(expected, field).tobytes())
+            expected_sym = l2._combine(a, b, True, budget, None, keep)
             with patch.object(l2, '_LIMIT', 6):
-                with self.assertRaises(core.Refused):
-                    l2._combine(a, b, True, budget, None, keep)
+                wide = l2._combine(a, b, True, budget, None, keep)
+            np.testing.assert_array_equal(wide.data.view(np.uint64), expected_sym.data.view(np.uint64))
+            np.testing.assert_array_equal(wide.indices, expected_sym.indices)
+            np.testing.assert_array_equal(wide.indptr, expected_sym.indptr)
         self.assertEqual(budget.reserved_bytes, 0)
 
     def test_coarse_product(self):
@@ -325,8 +328,7 @@ class DirectHeat(unittest.TestCase):
             with patch.object(l2, '_LIMIT', 2):
                 product(a, b)
             with patch.object(l2, '_LIMIT', 1):
-                with self.assertRaises(core.Refused):
-                    product(a, b)
+                product(a, b)
             for after in (1, 2):
                 calls = []
                 count = l2._sparsetools.csr_matmat_maxnnz
@@ -350,9 +352,8 @@ class DirectHeat(unittest.TestCase):
         with self.assertRaises(ValueError):
             product(a, csr((3, 2)))
         left = csr([[1., 0., 0.]])
-        with patch.object(l2, '_INDEX_LIMIT', 2):
-            with self.assertRaises(core.Refused):
-                product(left, left.T.tocsr())
+        with patch.object(l2, '_LIMIT', 2):
+            product(left, left.T.tocsr())
 
         # Widen indices and use a non-contiguous float32 view. Conversion
         # alone must exceed the cap even when the product is a single scalar.
@@ -1748,4 +1749,283 @@ class DirectHeat(unittest.TestCase):
         self.assertEqual(assemble_all(geo, abort_after=target), target)
         geo = None
         gc.collect()
+        self.assertEqual(budget.reserved_bytes, 0)
+
+    def test_opt_h1_int64_routes_and_promotion(self):
+        from contextlib import ExitStack
+        l2 = core.L2
+        self.assertEqual(l2._bytes(10, 20), 284)
+        self.assertEqual(l2._bytes(10, 20, 8), 408)
+        self.assertEqual(l2.select_coarse_route(l2._LIMIT + 1, 1, 1, None, None), 'l2-sa-fgmres')
+        self.assertEqual(l2.select_coarse_route(10, l2._LIMIT + 1, 1, None, None), 'l2-sa-fgmres')
+        self.assertEqual(l2.select_coarse_route(10, 20, 1, None, None), 'splu')
+
+        # Wide _combine (bound > lowered _LIMIT, narrowing back to int32) with exact parity & downcast charge.
+        budget = WorkBudget(1 << 26)
+        a = core.sparse.csr_matrix([[3., -1., 0.], [-1., 3., -1.], [0., -1., 3.]])
+        b = core.sparse.csr_matrix([[2., 0., -0.5], [0., 2., -0.5], [-0.5, -0.5, 2.]])
+        with ExitStack() as stack:
+            keep = stack.enter_context(core._ResizableLease(budget, category='keep'))
+            prod_lease = stack.enter_context(core._ResizableLease(budget, category='prod'))
+            bursts = []
+            real_burst = l2.METER.burst
+            with patch.object(l2.METER, 'burst', side_effect=lambda bdg, amt: (bursts.append(amt), real_burst(bdg, amt))[1]):
+                with patch.object(l2, '_LIMIT', 2):
+                    got_sym = l2._combine(a.copy(), b.copy(), True, budget, None, keep)
+                    np.testing.assert_allclose(got_sym.toarray(), 0.5*(a+b).toarray(), rtol=0, atol=0)
+                    got_diff = l2._combine(a.copy(), b.copy(), False, budget, None, keep)
+                    np.testing.assert_allclose(got_diff.toarray(), (a-b).toarray(), rtol=0, atol=0)
+                    # Verify downcast bytes were included in the wide _combine charge.
+                    self.assertIn(l2._bytes(3, got_sym.nnz, 8) + 4*(3+1+got_sym.nnz), bursts)
+
+                # 3x1 * 1x3 with _LIMIT=4: both inputs fit in int32 (nnz=3 <= 4), output has 9 entries -> promotion!
+                left = core.sparse.csr_matrix(np.array([[1.0], [2.0], [3.0]]))
+                right = core.sparse.csr_matrix(np.array([[4.0, 5.0, 6.0]]))
+                seen_dtypes = []
+                real_matmat = l2._sparsetools.csr_matmat
+                def spy_matmat(rows, cols, ap, ai, ad, bp, bi, bd, ptr, indices, data):
+                    seen_dtypes.append((ap.dtype, ai.dtype, bp.dtype, bi.dtype, ptr.dtype, indices.dtype))
+                    return real_matmat(rows, cols, ap, ai, ad, bp, bi, bd, ptr, indices, data)
+                bursts.clear()
+                with (patch.object(l2, '_LIMIT', 4),
+                      patch.object(l2._sparsetools, 'csr_matmat', side_effect=spy_matmat)):
+                    got_prod = l2._product(left, right, budget, None, prod_lease)
+                self.assertEqual(seen_dtypes, [(np.int64,)*6])
+                np.testing.assert_array_equal(got_prod.toarray().view(np.uint64),
+                                              (left @ right).toarray().view(np.uint64))
+                self.assertIn(4*(3+1+9), bursts)  # downcast copy burst charged
+                # Cancellation at poll 4 reaches the pre-fill check after lease.resize(before + amount).
+                before_cancel = budget.reserved_bytes
+                with (core._ResizableLease(budget, category='prod_cancel') as cancel_lease,
+                      patch.object(l2, '_LIMIT', 4),
+                      patch.object(l2._sparsetools, 'csr_matmat', side_effect=AssertionError('must not fill'))):
+                    calls = iter((False, False, False, True))
+                    with self.assertRaises(CancelledError) as caught:
+                        l2._product(left, right, budget, lambda: next(calls, True), cancel_lease)
+                    _drop_preserved_workspaces(caught.exception)
+                self.assertEqual(budget.reserved_bytes, before_cancel)
+                self.assertEqual(prod_lease.count, l2._storage(got_prod))
+
+            # _pack_groups int64 path.
+            with patch.object(l2, '_LIMIT', 2):
+                ptr, items = l2._pack_groups(np.array([0, 2, 1, 0], dtype=np.int32), 3)
+                self.assertEqual(ptr.dtype, np.int64)
+                self.assertEqual(items.dtype, np.int64)
+                np.testing.assert_array_equal(ptr, [0, 2, 3, 4])
+                np.testing.assert_array_equal(items, [0, 3, 2, 1])
+                # Leaf splu index guard when leaf_cap exceeds lowered _LIMIT.
+                matrix = stack.enter_context(core._ResizableLease(budget, category='input'))
+                null = stack.enter_context(core._ResizableLease(budget, category='candidate'))
+                with self.assertRaisesRegex(core.Refused, 'coarse leaf index range'):
+                    l2.build([np.ones(3), a.tocsc()], [0, 1, 2, 3],
+                             l2.direct_coarse_policy(force_l2=True, leaf_cap=10),
+                             budget, stack, None, matrix, null)
+        self.assertEqual(budget.reserved_bytes, 0)
+
+        # Genuine nc <= limit < nz with unrestricted root, no forced route, and feasible leaf cap.
+        _, geo, cap, _, budget2 = heat_fixture(2, Q(1, 4))
+        entry2 = budget2.reserved_bytes
+        with core.assemble(geo, 1., budget=budget2) as asm:
+            with (patch.object(l2, '_root_max_bytes', return_value=None),
+                  patch.object(l2, '_LIMIT', 30),
+                  patch.object(core, '_INDEX32_MAX', 30),
+                  patch.object(l2, '_LEAF_CAP', 6)):
+                with core.prepare(asm, cap, DT, {}, coarse_policy=None) as p:
+                    self.assertEqual(p.factors.record['route'], 'l2-sa-fgmres')
+                    self.assertLessEqual(p.factors.record['nc'], 30)
+                    self.assertGreater(p.factors.record['nz'], 30)
+                    old = np.full(len(cap), 300.0)
+                    with core.solve(p, old, np.zeros_like(old), {}) as result:
+                        self.assertLessEqual(result.schur_back, core.TOL)
+                    # Live restore compatibility check uses the same selector and limit.
+                    l2.check_saved(p.factors.record, None, budget2)
+        self.assertEqual(budget2.reserved_bytes, entry2)
+
+    def test_opt_h2_compiled_kernels_and_lazy_dtypes(self):
+        l2 = core.L2
+        l2._merge_route.cache_clear()
+        l2._pack_route.cache_clear()
+        l2._vmb_groups_route.cache_clear()
+        try:
+            import numba
+            jit_enabled = not numba.config.DISABLE_JIT
+        except Exception:
+            jit_enabled = False
+
+        rng = np.random.default_rng(11)
+        a = core.sparse.random(400, 400, density=0.05, format='csr', random_state=rng)
+        b = core.sparse.random(400, 400, density=0.05, format='csr', random_state=rng)
+        a.sort_indices()
+        b.sort_indices()
+        for expected_cache, idx_dt in ((1, np.int32), (2, np.int64)):
+            for sym in (True, False):
+                aa, bb = a.copy(), b.copy()
+                aa.indptr = aa.indptr.astype(idx_dt)
+                aa.indices = aa.indices.astype(idx_dt)
+                bb.indptr = bb.indptr.astype(idx_dt)
+                bb.indices = bb.indices.astype(idx_dt)
+                with patch.object(l2, '_merge_route', return_value=(None, 'reference:disabled')):
+                    ref_n = l2._merge(aa, bb, sym, None)
+                    ref_out = (np.empty(ref_n), np.empty(ref_n, idx_dt), np.zeros(401, idx_dt))
+                    l2._merge(aa, bb, sym, None, ref_out)
+                if jit_enabled:
+                    k, status = l2._merge_route(idx_dt.__name__, idx_dt.__name__, idx_dt.__name__)
+                    self.assertIsNotNone(k, status)
+                    self.assertEqual(status, 'compiled:numba')
+                got_n = l2._merge(aa, bb, sym, None)
+                got_out = (np.empty(got_n), np.empty(got_n, idx_dt), np.zeros(401, idx_dt))
+                l2._merge(aa, bb, sym, None, got_out)
+                self.assertEqual(got_n, ref_n)
+                for x, y in zip(got_out, ref_out, strict=True):
+                    np.testing.assert_array_equal(x.view(np.uint64) if x.dtype == np.float64 else x,
+                                                  y.view(np.uint64) if y.dtype == np.float64 else y)
+            self.assertEqual(l2._merge_route.cache_info().currsize, expected_cache)
+
+        # Mixed int32 input -> int64 output buffer in _merge.
+        a32, b32 = a.copy(), b.copy()
+        a32.indptr = a32.indptr.astype(np.int32)
+        a32.indices = a32.indices.astype(np.int32)
+        b32.indptr = b32.indptr.astype(np.int32)
+        b32.indices = b32.indices.astype(np.int32)
+        n_mix = l2._merge(a32, b32, True, None)
+        out64 = (np.empty(n_mix), np.empty(n_mix, np.int64), np.zeros(401, np.int64))
+        if jit_enabled:
+            km, status = l2._merge_route('int32', 'int32', 'int64')
+            self.assertIsNotNone(km, status)
+        self.assertEqual(l2._merge(a32, b32, True, None, out64), n_mix)
+        self.assertEqual(out64[2][-1], n_mix)
+
+        # Mixed-width (int32, int64) inputs mirroring _next:624-629 (t + scaled).
+        b64 = b.copy()
+        b64.indptr = b64.indptr.astype(np.int64)
+        b64.indices = b64.indices.astype(np.int64)
+        with patch.object(l2, '_merge_route', return_value=(None, 'reference:disabled')):
+            ref_mn = l2._merge(a32, b64, False, None)
+            ref_mout = (np.empty(ref_mn), np.empty(ref_mn, np.int64), np.zeros(401, np.int64))
+            l2._merge(a32, b64, False, None, ref_mout)
+        if jit_enabled:
+            kmx, status = l2._merge_route('int32', 'int64', 'int64')
+            self.assertIsNotNone(kmx, status)
+        got_mn = l2._merge(a32, b64, False, None)
+        got_mout = (np.empty(got_mn), np.empty(got_mn, np.int64), np.zeros(401, np.int64))
+        l2._merge(a32, b64, False, None, got_mout)
+        self.assertEqual(got_mn, ref_mn)
+        for x, y in zip(got_mout, ref_mout, strict=True):
+            np.testing.assert_array_equal(x.view(np.uint64) if x.dtype == np.float64 else x,
+                                          y.view(np.uint64) if y.dtype == np.float64 else y)
+
+        # _pack_groups compiled vs reference exact parity across int32 and int64.
+        asgn = rng.integers(0, 37, size=500, dtype=np.int32)
+        p_got, i_got = l2._pack_groups(asgn, 37)
+        if jit_enabled:
+            kp, status = l2._pack_route('int32', 'int32')
+            self.assertIsNotNone(kp, status)
+        with patch.object(l2, '_pack_route', return_value=(None, 'reference:disabled')):
+            p_ref, i_ref = l2._pack_groups(asgn, 37)
+        np.testing.assert_array_equal(p_got, p_ref)
+        np.testing.assert_array_equal(i_got, i_ref)
+        self.assertEqual(l2._pack_route.cache_info().currsize, 1)
+        p64, i64 = l2._pack_groups(asgn.astype(np.int64), 37)
+        if jit_enabled:
+            kp64, status = l2._pack_route('int64', 'int64')
+            self.assertIsNotNone(kp64, status)
+        np.testing.assert_array_equal(p64, p_ref)
+        np.testing.assert_array_equal(i64, i_ref)
+
+        # _vmb_groups compiled vs reference exact parity on multivector blocks with unequal
+        # nonzero contributions and a near tie (exercising _scaled_hypot accumulation and tie-breaks).
+        offsets = np.array([0, 2, 5, 7, 10, 12, 15, 17, 20, 22, 24], dtype=np.int32)
+        n_v = int(offsets[-1])
+        dense = 10.0 * np.eye(n_v)
+        # Equalise node 1 and node 2 diagonal Frobenius norms (6^2+8^2+10^2 = 200 = 10^2+10^2)
+        # so node 4's attachment is decided solely by the 1e-13 off-diagonal near-tie.
+        dense[2:5, 2:5] = np.diag([6.0, 8.0, 10.0])
+        # Strong pair seeds (0,1) and (2,3); node 4 slightly favours node 2 over node 1.
+        for s0, s1, blk in (
+            (slice(0, 2), slice(2, 5), -np.array([[1.2, 0.3, 1.7], [0.4, 2.1, 0.1]])),
+            (slice(5, 7), slice(7, 10), -np.array([[1.1, 0.5, 1.6], [0.6, 3.0, 0.2]])),
+            (slice(10, 12), slice(2, 5), -np.array([[0.3, 0.4, 0.0], [0.5, 0.0, 0.1]])),
+            (slice(10, 12), slice(5, 7), -np.array([[0.3, 0.4], [0.5, 0.1 + 1e-13]])),
+            (slice(12, 15), slice(15, 17), -np.array([[1.5, 0.2], [0.3, 1.4], [0.7, 0.8]])),
+            (slice(17, 20), slice(20, 22), -np.array([[1.3, 0.6], [0.1, 1.9], [0.5, 0.4]])),
+            (slice(22, 24), slice(20, 22), -np.array([[0.8, 0.3], [0.2, 0.7]])),
+        ):
+            dense[s0, s1] = blk
+            dense[s1, s0] = blk.T
+        c = core.sparse.csr_matrix(dense)
+        c.sort_indices()
+        for idx_dt in (np.int32, np.int64):
+            cc = c.copy()
+            cc.indptr = cc.indptr.astype(idx_dt)
+            cc.indices = cc.indices.astype(idx_dt)
+            got = l2._vmb_groups(cc, offsets, None)
+            if jit_enabled:
+                kv, status = l2._vmb_groups_route(idx_dt.__name__, 'int32', 'int32')
+                self.assertIsNotNone(kv, status)
+            with patch.object(l2, '_vmb_groups_route', return_value=(None, 'reference:disabled')):
+                ref = l2._vmb_groups(cc, offsets, None)
+            self.assertEqual(got[1], ref[1])
+            np.testing.assert_array_equal(got[0], ref[0])
+            np.testing.assert_array_equal(got[2], ref[2])
+            self.assertNotEqual(got[0][1], got[0][2])
+            self.assertEqual(got[0][4], got[0][2])
+        with self.assertRaises(CancelledError):
+            l2._vmb_groups(c, offsets, lambda: True)
+
+    def test_opt_h3_deep_hierarchy_and_kcycle_branch_gate(self):
+        l2 = core.L2
+        # Build an 18-level synthetic hierarchy shrinking 0.8x per level (above the old 15-level limit).
+        sizes = [int(round(1000 * (0.8 ** k))) for k in range(18)]
+        sizes = [max(2, s) for s in sizes]
+        sizes[-1] = 2
+        self.assertGreater(len(sizes), 15)
+        leaf_calls = 0
+
+        class CountingLeaf:
+            def solve(self, rhs):
+                nonlocal leaf_calls
+                leaf_calls += 1
+                return 0.5 * rhs
+
+        levels = []
+        for idx, sz in enumerate(sizes):
+            c_mat = core.sparse.diags([np.full(sz - 1, -0.5), np.full(sz, 2.5), np.full(sz - 1, -0.5)], (-1, 0, 1), format='csr')
+            diag = np.full(sz, 2.5)
+            if idx == len(sizes) - 1:
+                levels.append(core.NS(c=c_mat, inv=0.5*np.ones(sz), leaf=CountingLeaf()))
+            else:
+                nxt = sizes[idx + 1]
+                r_mat = core.sparse.eye(nxt, sz, format='csr')
+                p_mat = r_mat.T.tocsr()
+                levels.append(core.NS(c=c_mat, inv=0.5*np.ones(sz), diag=diag, p=p_mat, r=r_mat))
+
+        # Force k_tol=-1 so every allowed K-cycle branch always takes the 2nd recursive call.
+        rhs = np.linspace(1.0, 3.0, sizes[0])
+        out = l2._kcycle(levels, 0, rhs, k_tol=-1.0)
+        self.assertTrue(np.isfinite(out).all())
+        # Without gating, 17 interior levels would invoke 2^16 = 65,536 leaf solves.
+        self.assertLessEqual(leaf_calls, 16)
+        self.assertGreater(leaf_calls, 1)
+
+        # Verify build() allows > 15 levels when shrinking < 0.85x per level.
+        budget = WorkBudget(1 << 28)
+        n = 128
+        tri = core.sparse.diags(([-1.]*(n-1), [2.5]*n, [-1.]*(n-1)), (-1, 0, 1), format='csc')
+        def slow_next(c, _offsets, _candidate, _inv, _omega, *_rest):
+            m = c.shape[0]
+            nxt = max(1, int(math.floor(0.8 * m)))
+            if nxt == m:
+                nxt = m - 1
+            p = core.sparse.eye(m, nxt, format='csr')
+            r = p.T.tocsr()
+            child = (r @ c @ p).tocsr()
+            return p, r, child, np.ones(nxt), range(nxt + 1)
+        with core._workspace(budget, 0, 'test') as stack, patch.object(l2, '_next', side_effect=slow_next):
+            matrix = stack.enter_context(core._ResizableLease(budget, category='input'))
+            null = stack.enter_context(core._ResizableLease(budget, category='candidate'))
+            null.resize(8 * n)
+            h = l2.build([np.ones(n), tri], range(n + 1),
+                         l2.direct_coarse_policy(force_l2=True, leaf_cap=2),
+                         budget, stack, None, matrix, null)
+            self.assertGreater(len(h.levels), 15)
         self.assertEqual(budget.reserved_bytes, 0)
