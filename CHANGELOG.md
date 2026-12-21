@@ -3,6 +3,11 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev549 - 2026-12-21
+
+- Convert standard `Fraction` values with Python `int` components directly to `mpq` in `functionals_kernel.mq`. Keep the GMP requirement and the existing two-argument conversion for other inputs. Live IV2 time and peak memory remain unmeasured.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev548 - 2026-12-21
 
 - Reuse the ordered lower and upper rows of each MPFR factorisation across the columns of a high-precision heat basis solve. Preserve pivot order, rounding and cancellation polls.

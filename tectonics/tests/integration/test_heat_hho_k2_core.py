@@ -2085,3 +2085,40 @@ class DirectHeat(unittest.TestCase):
                             mpfr_lu.solve(lu, col, cancel=cancel)
                 self.assertEqual(polls, stop)
                 self.assertEqual(list(source), cols[1 + (stop - 1) // 4:])
+
+    def test_functionals_mq_parity_and_guards(self):
+        from atlas_tectonics._private.integration.heat import functionals_kernel as FK
+
+        if FK.G is None:
+            return
+
+        class UnreducedFraction(Q):
+            numerator = 6
+            denominator = 4
+
+        wide = Q((1 << 16384) + 3, (1 << 16384) + 5)
+        backed = Q(FK.G.mpz(-9), FK.G.mpz(6))
+        for value in (Q(-7, 3), Q(0, 1), wide, 1, backed, UnreducedFraction(5, 7)):
+            want = FK.G.mpq(value.numerator, value.denominator)
+            got = FK.mq(value)
+            self.assertIs(type(got), type(want))
+            self.assertEqual((got.numerator, got.denominator), (want.numerator, want.denominator))
+
+    def test_functionals_mq_refuses_python_backend(self):
+        import os
+        import subprocess
+
+        code = """
+from fractions import Fraction
+from atlas_tectonics._private.integration.heat import functionals_kernel as FK
+assert FK.G is None
+try:
+    FK.mq(Fraction(3, 4))
+except RuntimeError as error:
+    assert 'selected sealed GMP backend' in str(error)
+else:
+    raise AssertionError('Expected GMP refusal')
+"""
+        proc = subprocess.run([sys.executable, '-B', '-c', code], capture_output=True, text=True,
+                              env=dict(os.environ, ATLAS_EXACT_ARITHMETIC='python'))
+        self.assertEqual(proc.returncode, 0, proc.stderr)

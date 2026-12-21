@@ -24,6 +24,8 @@ EXPONENTS = [(a, b, d-a-b) for d in range(4) for a in range(d+1) for b in range(
 
 def mq(value):
     K._require_gmp()
+    if type(value) is Q and type(value.numerator) is int and type(value.denominator) is int:
+        return G.mpq(value)
     return G.mpq(value.numerator, value.denominator)
 
 
