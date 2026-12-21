@@ -1,8 +1,10 @@
 """Atlas-120: the direct heat step's LOW predictor computed by one child beside the high assembly."""
 from fractions import Fraction as Q
 import glob
+from contextlib import contextmanager
 import json
 import os
+import struct
 from pathlib import Path
 import sys
 import tempfile
@@ -221,6 +223,116 @@ class LowBeside(unittest.TestCase):
                     self.step(2, cancelled=stop)
                 self.assertEqual((here.called, sides[0].record['consumed']), (False, False))
                 self.left_clean(raised.exception)
+
+    def test_put_rows_declares_meter_burst_for_head_and_oversized_row_before_dump(self):
+        from atlas_shared.execution import process_meter as METER
+        from atlas_tectonics._private.integration.heat.meter_policy import HEAT
+        events, orig_dump, orig_burst = [], FP._dump, METER.burst
+        head = [dict(k=Q(1), old=[1.] * 32, capacity=[2.] * 32, dt=Q(1, 2),
+                     source=[0.] * 32, target=Q(1, 10**11), geometry_id='g')]
+        huge = [((0,), ((Q((1 << 18000) + 1, (1 << 18000) + 3),) * 3,), (Q(1),))]
+
+        @contextmanager
+        def spy_burst(budget, count):
+            events.append(('burst_enter', count))
+            with orig_burst(budget, count):
+                yield
+            events.append(('burst_exit', count))
+
+        def spy_dump(value):
+            encoded = orig_dump(value)
+            events.append(('dump', value[0], len(encoded)))
+            return encoded
+
+        meter = METER.open(self.budget, HEAT)
+        self.assertIsNotNone(meter)
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                out = Path(td) / 'metered.bin'
+                with (mock.patch.object(FP, 'LOW_FRAME_BYTES', 4096),
+                      mock.patch.object(METER, 'burst', spy_burst),
+                      mock.patch.object(FP, '_dump', spy_dump)):
+                    with out.open('wb') as stream:
+                        FP._put_rows(stream, 'head', head, lambda: None, budget=self.budget)
+                        FP._put_rows(stream, 'cells', huge, lambda: None, budget=self.budget)
+                self.assertEqual([e[0] for e in events],
+                                 ['burst_enter', 'dump', 'burst_exit', 'burst_enter', 'dump', 'burst_exit'])
+                self.assertGreaterEqual(events[0][1], FP.RESULT_SCALE * events[1][2])
+                self.assertGreaterEqual(events[3][1], FP.RESULT_SCALE * events[4][2])
+                self.assertEqual(meter.bursts, [])
+                self.assertEqual(FP._rows(out, lambda: None)['head'], head)
+                self.assertEqual(FP._rows(out, lambda: None, budget=self.budget)['cells'], huge)
+
+            # Burst refusal stops BEFORE _dump allocates and propagates MemoryLimitError outside _LowFile.
+            events.clear()
+            with tempfile.TemporaryDirectory() as td:
+                out = Path(td) / 'refused.bin'
+                with (mock.patch.object(METER, 'burst', side_effect=MemoryLimitError('burst refused')),
+                      mock.patch.object(FP, '_dump', spy_dump),
+                      self.assertRaises(MemoryLimitError)):
+                    with out.open('wb') as stream:
+                        FP._put_rows(stream, 'cells', huge, lambda: None, budget=self.budget)
+                self.assertEqual(events, [])
+        finally:
+            METER.finish(meter)
+        self.assertEqual(self.budget.reserved_bytes, 0)
+
+
+class PutRows(unittest.TestCase):
+    def test_put_rows_presizes_skewed_frames_and_frees_rejected_buffer(self):
+        # Row 0 is tiny while later rows pack multi-kilobyte rationals and exceed the frame cap.
+        tiny = ((0, 1), ((Q(1, 3), Q(2, 5), Q(3, 7)),), (Q(1, 11),))
+        large = ((2, 3), ((Q((1 << 18000) + 1, (1 << 18000) + 3),) * 3,), (Q((1 << 18000) + 5, 7),))
+        rows = [tiny, tiny, tiny, large, tiny, large, tiny]
+        dumped, check_data = [], []
+        orig_dump = FP._dump
+
+        def tracked_dump(value):
+            encoded = orig_dump(value)
+            dumped.append(len(encoded))
+            return encoded
+
+        def check():
+            check_data.append(sys._getframe(1).f_locals.get('data'))
+
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / 'rows.bin'
+            with mock.patch.object(FP, 'LOW_FRAME_BYTES', 4096), mock.patch.object(FP, '_dump', tracked_dump):
+                with out.open('wb') as stream:
+                    FP._put_rows(stream, 'cells', rows, check)
+            self.assertEqual(len(dumped), 5)             # [tiny*3], [large], [tiny], [large], [tiny] — 0 halving retries
+            self.assertEqual(check_data, [None] * 5)
+            frame_sizes = []
+            with out.open('rb') as stream:
+                while hdr := stream.read(8):
+                    frame_sizes.append(struct.unpack('>Q', hdr)[0])
+                    stream.seek(frame_sizes[-1], 1)
+            self.assertEqual(frame_sizes, dumped)
+            self.assertLessEqual(frame_sizes[0], 4096)
+            self.assertGreater(frame_sizes[1], 4096)     # single oversized row written alone
+            self.assertEqual(FP._rows(out, lambda: None)['cells'], rows)
+
+        # Forced fallback retry (when _row_bytes is mocked tiny) clears rejected data before check() runs.
+        retry_dumped, retry_data = [], []
+
+        def retry_dump(value):
+            encoded = orig_dump(value)
+            retry_dumped.append(len(encoded))
+            return encoded
+
+        def retry_check():
+            retry_data.append(sys._getframe(1).f_locals.get('data'))
+
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / 'retry.bin'
+            with (mock.patch.object(FP, 'LOW_FRAME_BYTES', 4096),
+                  mock.patch.object(FP, '_row_bytes', return_value=16),
+                  mock.patch.object(FP, '_dump', retry_dump)):
+                with out.open('wb') as stream:
+                    FP._put_rows(stream, 'cells', [large, large], retry_check)
+            self.assertEqual(len(retry_dumped), 3)       # [large, large] rejected -> [large], [large]
+            self.assertEqual(retry_data, [None] * 3)
+            self.assertEqual(FP._rows(out, lambda: None)['cells'], [large, large])
 
 
 if __name__ == '__main__':

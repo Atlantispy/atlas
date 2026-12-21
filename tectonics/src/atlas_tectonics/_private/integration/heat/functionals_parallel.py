@@ -147,6 +147,7 @@ kernel is changed or repeated here, and no physical value is read.
 """
 from contextlib import ExitStack, contextmanager, nullcontext
 from copy import deepcopy
+from fractions import Fraction
 from hashlib import sha256
 import json
 import os
@@ -2489,19 +2490,75 @@ def _filed(call, *inputs, **options):
         raise _LowFile('%s: %s' % (type(error).__name__, error)) from error
 
 
-def _put_rows(stream, name, rows, check):
+def _row_bytes(value):
+    """Conservative pickle payload byte estimate for one row before _dump allocates."""
+    np_mod, gm_mod = sys.modules.get('numpy'), sys.modules.get('gmpy2')
+    mpz_t = None if gm_mod is None else gm_mod.mpz
+    mpq_t = None if gm_mod is None else gm_mod.mpq
+    nd_t = None if np_mod is None else np_mod.ndarray
+    total, pending = 0, [value]
+    while pending:
+        item = pending.pop()
+        kind = type(item)
+        if kind is Fraction or (mpq_t is not None and kind is mpq_t):
+            total += 24+((item.numerator.bit_length()+8) >> 3)+((item.denominator.bit_length()+8) >> 3)
+        elif kind is int or (mpz_t is not None and kind is mpz_t):
+            total += 6+((item.bit_length()+8) >> 3)
+        elif kind is float:
+            total += 12
+        elif kind is str:
+            total += (len(item) if item.isascii() else 4*len(item))+8
+        elif kind in (bytes, bytearray, memoryview):
+            total += len(item)+8
+        elif kind in (tuple, list, set, frozenset):
+            total += 8
+            pending.extend(item)
+        elif kind is dict:
+            total += 12
+            for key, child in item.items():
+                pending.append(key)
+                pending.append(child)
+        elif nd_t is not None and isinstance(item, nd_t):
+            total += 128+int(item.nbytes)
+        elif item is None or kind is bool:
+            total += 4
+        else:
+            total += sys.getsizeof(item, 64)
+    return total
+
+
+def _put_rows(stream, name, rows, check, budget=None):
     """Write ``rows`` under ``name`` in frames of at most LOW_FRAME_ITEMS rows and, unless one row alone is larger,
     LOW_FRAME_BYTES bytes, each behind its length. The caller's check runs between frames."""
-    first, step = 0, LOW_FRAME_ITEMS
-    while first < len(rows):
+    first, total_rows, overhead = 0, len(rows), 64+_row_bytes(name)
+    while first < total_rows:
         check()
-        step = min(step, len(rows)-first)
-        data = _filed(_dump, (name, rows[first:first+step]))
-        if len(data) > LOW_FRAME_BYTES and step > 1:
+        limit = min(total_rows, first+LOW_FRAME_ITEMS)
+        end, est = first, overhead
+        while end < limit:
+            row_est = _row_bytes(rows[end])
+            if end > first and est+row_est > LOW_FRAME_BYTES:
+                break
+            est += row_est
+            end += 1
+        step = end-first
+        while True:
+            burst_bytes = max(64, RESULT_SCALE*est)
+            wrote = False
+            with METER.burst(budget, burst_bytes) if budget is not None else nullcontext():
+                data = _filed(_dump, (name, rows[first:first+step]))
+                try:
+                    if len(data) <= LOW_FRAME_BYTES or step == 1:
+                        _filed(stream.write, struct.pack('>Q', len(data)))
+                        _filed(stream.write, data)
+                        wrote = True
+                finally:
+                    data = None
+            if wrote:
+                break
+            check()
             step = max(1, step//2)
-            continue
-        _filed(stream.write, struct.pack('>Q', len(data)))
-        _filed(stream.write, data)
+            est = overhead+sum(_row_bytes(row) for row in rows[first:first+step])
         first += step
 
 
@@ -2586,14 +2643,14 @@ class _LowBeside:
             with _filed(open, inputs, 'wb') as stream:
                 # The step's own vectors go whole, as the objects they are: one number a cell.
                 _put_rows(stream, 'head', [dict(k=k, old=old, capacity=capacity, dt=dt, source=source, target=target,
-                                                geometry_id=geometry.geometry_id)], check)
+                                                geometry_id=geometry.geometry_id)], check, budget=budget)
                 for name, rows in (('boundary', list(boundary.items())), ('face_ids', face_ids),
                                    ('incidence', incidence), ('cells', picked)):
-                    _put_rows(stream, name, rows, check)
+                    _put_rows(stream, name, rows, check, budget=budget)
                 _filed(stream.close)
         except _LowFile as error:
             return self._fail('its inputs could not be written: %s' % error)
-        picked = None
+        picked = rows = None
         self.pool = _Pool(meter)
         problem = self.pool.start(1, 'low-worker')
         self.worker = self.pool.workers[0] if self.pool.workers else None

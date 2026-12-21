@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev530 - 2026-12-21
+
+- Estimate low-order heat predictor frame sizes before serialising rows. Reserve memory for each parent write and release the buffer before the next meter reading. This avoids serialising the entire mesh before splitting large frames.
+- Cover uneven row sizes, oversized single rows, retry buffer release and refusal before allocation.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev529 - 2026-12-21
 
 - Fix the interval producer crash during heat counter registration. Resolve `metric_identity` through the indexed runtime already loaded by the joined heat consumer. Exercise the complete stage and counter lists in the serial heat test.
