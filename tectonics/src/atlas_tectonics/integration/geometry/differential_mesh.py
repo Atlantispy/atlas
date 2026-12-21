@@ -129,22 +129,55 @@ def _reservoir_thermal_boundaries(faces, cells, native_boxes, basal, budget, are
     boxes = tuple(V.CartesianCell.from_record(r, budget=budget)
                   for r in basal['excluded_cells'])
     cuts = tuple(_cut_faces(boxes, native, budget))
+    if not cuts:
+        return []
+    # Prefilter cuts by the first vertex's world-frame projection along each active local axis.
+    index = {}
+    for order, cut in enumerate(cuts):
+        cell, axis, end = cut
+        by_axis = index.setdefault((cell.origin_m, cell.basis), {})
+        entry = by_axis.get(axis)
+        if entry is None:
+            terms = tuple((i, cell.basis[i][axis]) for i in range(3) if cell.basis[i][axis])
+            shift = sum((b*cell.origin_m[i] for i, b in terms), Q(0))
+            single, scale = terms[0] if len(terms) == 1 else (None, None)
+            entry = by_axis[axis] = (single, terms, shift, scale, {})
+        single, _, shift, scale, by_target = entry
+        at = (cell.lower_m, cell.upper_m)[end][axis]
+        target = at + shift if scale is None else (at + shift) / scale
+        by_target.setdefault(target, []).append((order, cut))
+    planes = tuple((single, terms, by_target)
+                   for by_axis in index.values()
+                   for single, terms, _, _, by_target in by_axis.values())
+    del index
     required = []
     for face in faces:
         if len(face['owners']) != 1:
             continue
-        points = tuple(tuple(map(W._decode, p)) for p in face['vertices_m'])
-        matches = []
-        prev_cell = local = None
-        for cell, axis, end in cuts:
-            # Cuts of one grid share a frame: project the face once per run of equal frames.
-            if prev_cell is None or (cell is not prev_cell and (
-                    cell.origin_m != prev_cell.origin_m or cell.basis != prev_cell.basis)):
+        raw = face['vertices_m']
+        p0 = tuple(map(W._decode, raw[0]))
+        hits = []
+        for single, terms, by_target in planes:
+            coord = p0[single] if single is not None else sum((b*p0[i] for i, b in terms), Q(0))
+            found = by_target.get(coord)
+            if found is not None:
+                hits.extend(found)
+        if not hits:
+            continue
+        if len(hits) > 1:
+            hits.sort(key=lambda item: item[0])
+        points = (p0, *(tuple(map(W._decode, p)) for p in raw[1:]))
+        first_match = None
+        locals_by_frame = {}
+        for _, (cell, axis, end) in hits:
+            frame = (cell.origin_m, cell.basis)
+            local = locals_by_frame.get(frame)
+            if local is None:
                 local = tuple(tuple(sum(cell.basis[i][j]*(p[i]-cell.origin_m[i]) for i in range(3))
                                     for j in range(3)) for p in points)
-            prev_cell = cell
+                locals_by_frame[frame] = local
             at = (cell.lower_m, cell.upper_m)[end][axis]
-            if not all(p[axis] == at for p in local):
+            if not all(p[axis] == at for p in local[1:]):
                 continue
             tangents = tuple(j for j in range(3) if j != axis)
             polygon = tuple((p[tangents[0]], p[tangents[1]]) for p in local)
@@ -158,10 +191,13 @@ def _reservoir_thermal_boundaries(faces, cells, native_boxes, basal, budget, are
             if overlap:
                 if overlap_area != area:
                     raise V.VolumeError('thermal face straddles a reservoir cut; refine its conforming partition')
-                matches.append(dict(cell_id=cell.cell_id, axis=axis, end=end))
-        if matches:
+                if first_match is None:
+                    first_match = dict(cell_id=cell.cell_id, axis=axis, end=end)
+        del locals_by_frame, points
+        local = None
+        if first_match is not None:
             face.update(boundary_role='finite-basal-reservoir-exterior-cut',
-                        reservoir_cut=matches[0])
+                        reservoir_cut=first_match)
             required.append(face['face_id'])
     return required
 

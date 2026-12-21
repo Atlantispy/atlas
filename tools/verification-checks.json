@@ -1119,6 +1119,29 @@
       "cost_note": "Two matched full-chain executions. Reuse a qualifying uninterrupted release reference."
     },
     {
+      "id": "atlas.geometry.reservoir-cut-plane-order",
+      "purpose": "Preserve exact thermal cut selection across rotated and signed frames, reject off-plane faces before clipping and detect later straddles.",
+      "module": "tectonics/tests/integration/test_mesh_saves.py",
+      "entry_point": "python -B -m unittest tectonics.tests.integration.test_mesh_saves.WitnessKnotsAndReservoirCuts.test_reservoir_plane_hits_preserve_cut_order_and_late_straddles -v",
+      "process": "Differential thermal mesh boundary qualification",
+      "owner": "Atlas differential geometry",
+      "consumers": ["Thermal mesh assembly"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Unit regression for exact reservoir boundary classification.",
+      "classification_refs": ["docs/SHARED_ENGINEERING.md", "docs/CODING_SAFETY.md#5-source-only-check-and-change-procedure"],
+      "execution": {
+        "stages": ["unit tests"],
+        "trigger": "When the reservoir plane regression or mesh saves suite runs",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "actual_enabled": "ON_WHEN_INVOKED",
+        "control": "Python unittest"
+      },
+      "on_failure": "Fail the test and inspect plane selection, cut order and overlap handling.",
+      "affected_by": ["tectonics/src/atlas_tectonics/integration/geometry/differential_mesh.py", "tectonics/src/atlas_tectonics/integration/coupling/exterior_mesh.py", "tectonics/src/atlas_tectonics/integration/geometry/volume.py"],
+      "evidence": ["tectonics/tests/integration/test_mesh_saves.py"]
+    },
+    {
       "id": "atlas.restart.receipt-native-mesh",
       "purpose": "Report native save costs and restores in the correct run, omit provider builds and record only the failure type on write errors.",
       "module": "tectonics/tests/integration/test_mesh_saves.py",

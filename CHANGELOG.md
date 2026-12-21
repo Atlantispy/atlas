@@ -3,6 +3,11 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev557 - 2026-12-21
+
+- Filter reservoir cuts by the first vertex’s exact plane projection before decoding the remaining thermal face vertices. Preserve cut order and reject partial overlaps even after a full match. Live IV2 build count and speed impact remain UNMEASURED pending matched comparison.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev556 - 2026-12-21
 
 - GMP volume integration sums signed triangle contributions before dividing once by the common anchor denominator on polygonal faces. Triangles and integer anchors retain direct accumulation. The matched kernel comparison is pending. Live IV2 call share and wall-time impact remain UNMEASURED.

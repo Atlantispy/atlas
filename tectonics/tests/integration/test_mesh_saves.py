@@ -265,6 +265,42 @@ class WitnessKnotsAndReservoirCuts(unittest.TestCase):
                 self.assertEqual([r['reservoir_cut']['axis'] for r in rows], [0, 1, 0])
         self.assertEqual(budget.reserved_bytes, 0)
 
+    def test_reservoir_plane_hits_preserve_cut_order_and_late_straddles(self):
+        from atlas_tectonics.integration.geometry import differential_pressure as DP
+
+        budget = R.WorkBudget(64 << 20, max_predicate_work_units=1 << 30)
+        native = V.CartesianCell((0, 0, 0), (3, 3, 3), budget=budget)
+
+        def classify(points, cuts, arena):
+            face = dict(face_id='f', owners=['a'], vertices_m=list(map(E._point, points)))
+            with mock.patch.object(DP, '_cut_faces', return_value=cuts):
+                required = H._reservoir_thermal_boundaries([face], None, (native,), dict(excluded_cells=[]),
+                                                           budget, arena)
+            return required, face.get('reservoir_cut')
+
+        c, s = Q(3, 5), Q(4, 5)
+        rotated = V.CartesianCell((0, 0, 0), (1, 1, 1), (Q(1, 2), Q(1, 3), 0),
+                                  ((c, -s, 0), (s, c, 0), (0, 0, 1)), budget=budget)
+        x, y = Q(1, 2) + c, Q(1, 3) + s
+        ring = [(x, y, 0), (x-s, y+c, 0), (x-s, y+c, 1), (x, y, 1)]
+        side = [(rotated, 0, 1)]
+        with B._Arena(budget) as arena:
+            tilted = ring[:2] + [(u+c, v+s, z) for u, v, z in ring[2:]]
+            self.assertEqual(classify(tilted, side, arena), ([], None))
+            self.assertEqual(arena.work_units, 0)
+            self.assertEqual(classify(ring, side, arena), (['f'], dict(cell_id=rotated.cell_id, axis=0, end=1)))
+
+            square = [(0, 2, 0), (1, 2, 0), (1, 2, 1), (0, 2, 1)]
+            signed = V.CartesianCell((0, 0, 0), (1, 1, 1), (0, 3, 0),
+                                     ((0, 1, 0), (-1, 0, 0), (0, 0, 1)), budget=budget)
+            apart = V.CartesianCell((2, 1, 0), (3, 2, 1), budget=budget)
+            full = V.CartesianCell((0, 1, 0), (1, 2, 1), budget=budget)
+            half = V.CartesianCell((0, 1, 0), (Q(1, 2), 2, 1), budget=budget)
+            cuts = [(apart, 1, 1), (signed, 0, 1), (full, 1, 1)]
+            self.assertEqual(classify(square, cuts, arena), (['f'], dict(cell_id=signed.cell_id, axis=0, end=1)))
+            with self.assertRaisesRegex(V.VolumeError, 'straddles a reservoir cut'):
+                classify(square, [*cuts, (half, 1, 1)], arena)
+
 class CompactMeshRawSupportReads(unittest.TestCase):
     def _fixture(self, scoped=False):
         from atlas_tectonics._private.codecs import mesh_tables as M
