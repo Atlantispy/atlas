@@ -403,6 +403,47 @@ class ExactGmpWave3BTests(unittest.TestCase):
         from atlas_tectonics.integration.geometry import exact_gmp as EG
         self.EG = EG
 
+    def test_untouched_faces(self):
+        EG = self.EG
+        half = Q(1, 2)
+        unit = V.CartesianCell((0, 0, 0), (1, 1, 1))
+        flat = V.CartesianCell((0, 0, 0), (0, 1, 1))
+        singular = V.CartesianCell((0, 0, 0), (1, 1, 1), basis=((1, 0, 2), (0, 1, 0), (0, 0, 0)))
+        along_y = (0, 1, 0, half)
+
+        def compare(name, cell, planes):
+            for split in (False, True):
+                with self.subTest(case=name, split=split), VB._Arena(WorkBudget(1 << 26)) as ref, \
+                        VB._Arena(WorkBudget(1 << 26)) as arena:
+                    if cell is None:
+                        # Only the coplanar triangle supplies cap vertices.
+                        faces = tuple(tuple((Q(x), Q(y), Q(z)) for x, y in ((0, 0), (1, 0), (0, 1)))
+                                      for z in (0, -1, 1))
+                        settled = {p: EG._settle(tuple(EG.mpq(q) for q in p)) for p in VB._points(faces)}
+                        native = tuple(tuple(settled[p][0] for p in face) for face in faces)
+                        poly = EG._poly(native, {}, dict(settled.values()))
+                        poly.clean = True
+                    else:
+                        faces = VB._box(cell)
+                        poly = EG._owned_box(cell, arena)
+                        if name == "unmarked":
+                            poly = EG._poly(tuple(poly), poly.info, {})
+                    for plane in planes:
+                        row = tuple(map(Q, plane))
+                        expected = VB._cut(faces, row, ref, split)
+                        actual = EG._cut(poly, EG._plane(row), arena, split)
+                        self.assertEqual(actual, expected)
+                        for part, rings in zip(actual, expected, strict=True):
+                            self.assertEqual(EG._exact(EG._volume(part, arena)), VB._volume(rings, ref))
+                        faces, poly = expected[1], actual[1]
+
+        compare("quad", unit, [(1, 0, 0, half), along_y])
+        compare("vertex", unit, [(1, 1, 1, 1)])
+        compare("edge", unit, [(1, 1, 0, 1)])
+        compare("coplanar", None, [(0, 0, 1, 0)])
+        for name, cell in (("flat", flat), ("unmarked", flat), ("singular", singular)):
+            compare(name, cell, [along_y, (0, 1, 0, Q(1, 4))])
+
     def test_volume_fan_parity(self):
         EG = self.EG
         o = (Q(0), Q(0), Q(0))

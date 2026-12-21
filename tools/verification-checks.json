@@ -5,6 +5,42 @@
   "coverage_evidence": [],
   "checks": [
     {
+      "id": "atlas.geometry.gmp-untouched-faces",
+      "purpose": "Preserve ordered faces, cap and exact volume through clipping and splitting, including degenerate boxes.",
+      "module": "tectonics/src/atlas_tectonics/integration/geometry/exact_gmp.py",
+      "process": "Exact polyhedron clipping",
+      "entry_point": "python -B -m unittest tests.integration.test_wave3b_budgets_gmp.ExactGmpWave3BTests.test_untouched_faces",
+      "owner": "Tectonics geometry",
+      "consumers": [
+        "_clip",
+        "_split"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Synthetic cuts against the independent Fraction kernel.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "development"
+        ],
+        "trigger": "Changes to GMP box construction or face handling during cuts",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "actual_enabled": "ON_WHEN_INVOKED",
+        "control": "unittest with gmpy2 selected"
+      },
+      "on_failure": "Reject altered geometry.",
+      "affected_by": [
+        "tectonics/src/atlas_tectonics/integration/geometry/exact_gmp.py",
+        "tectonics/src/atlas_tectonics/integration/geometry/volume_bounds.py"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_wave3b_budgets_gmp.py"
+      ],
+      "cost_note": "Small boxes and one synthetic cap in one process."
+    },
+    {
       "id": "atlas.geometry.gmp-volume-fan",
       "purpose": "Preserve exact signed volume across cancellation, origin skips and wide denominators.",
       "module": "tectonics/src/atlas_tectonics/integration/geometry/exact_gmp.py",

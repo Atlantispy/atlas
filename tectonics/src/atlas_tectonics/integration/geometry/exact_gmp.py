@@ -313,6 +313,7 @@ def _box(cell, *, _det=False):
         faces.append(ring[start:]+ring[:start])
     poly = _poly(tuple(faces), {}, fresh)
     poly.unpaid = poly.extra
+    poly.clean = bool(det) and all(a < b for a, b in zip(lower, upper, strict=True))
     return (poly, bool(det)) if _det else poly
 
 
@@ -744,12 +745,15 @@ def _cut(poly, plane, arena, split):
             intersections, fresh = {}, {}
             try:
                 faces, outer, cap = [], [], set()
+                poly_clean = getattr(poly, 'clean', False)
                 for face in poly:
                     n_verts = len(face)
                     if not n_verts:
                         continue
                     out = []
                     rest = [] if split else None
+                    all_in = poly_clean
+                    all_out = poly_clean and split
                     a0 = a = face[0]
                     na0, da0 = na, da = rows[a]
                     for idx in range(1, n_verts+1):
@@ -762,6 +766,10 @@ def _cut(poly, plane, arena, split):
                             out.append(a)
                             if na == 0:
                                 cap.add(a)
+                            elif all_out:
+                                all_out = False
+                        else:
+                            all_in = False
                         if split and na >= 0:
                             rest.append(a)
                         if (na < 0 < nb) or (nb < 0 < na):
@@ -778,13 +786,19 @@ def _cut(poly, plane, arena, split):
                                 rest.append(point)
                             cap.add(point)
                         a, na, da = b, nb, db
-                    cleaned = _clean_face(out)
-                    if cleaned is not None:
-                        faces.append(cleaned)
-                    if split:
-                        cleaned = _clean_face(rest)
+                    if all_in:
+                        faces.append(face)
+                    else:
+                        cleaned = _clean_face(out)
                         if cleaned is not None:
-                            outer.append(cleaned)
+                            faces.append(cleaned)
+                    if split:
+                        if all_out:
+                            outer.append(face)
+                        else:
+                            cleaned = _clean_face(rest)
+                            if cleaned is not None:
+                                outer.append(cleaned)
                 cap = tuple(sorted(cap)) if len(cap) >= 3 else ()
                 if split:
                     normals = ((outer, (-c0, -c1, -c2, -c3)), (faces, coeff))
@@ -797,6 +811,8 @@ def _cut(poly, plane, arena, split):
                         if ring is not None:
                             kept.append(tuple(cap[i] for i in ring))
                     result = _poly(tuple(kept), poly.info, fresh)
+                    if result:
+                        result.clean = True
                     arena._retain(1024+384*len(result.points)+128*sum(map(len, result))
                                   +4*result.quarters)
                     if result.extra:
