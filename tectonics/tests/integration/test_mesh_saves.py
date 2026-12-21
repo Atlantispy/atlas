@@ -497,3 +497,87 @@ class CompiledSupportReadTests(unittest.TestCase):
             scope.close()
             gc.collect()
             self.assertEqual(budget.reserved_bytes, 0)
+
+
+class CompactMeshPairFormattingTests(unittest.TestCase):
+    def test_bind_published_and_cold_segment_pair_formatting(self):
+        import numpy as np
+        from atlas_tectonics._private.codecs.content_cache import ChargeSpec
+        arrays = cold_arrays = c_ref = f_ref = c0 = f0 = bound = cold = wrapped = None
+        M, budget, scope, view, _, arrays, _ = CompactMeshRawSupportReads()._fixture(scoped=True)
+        events, calls, owners, orig = [], [], [], M.CompactMesh.rational
+        @contextmanager
+        def sealed_read():
+            events.append('batch')
+            yield
+        def make_seg(label, identity=None):
+            owner = scope.reserve(ChargeSpec(label, 64)).commit(None)
+            owners.append(owner)
+            return SimpleNamespace(
+                _owner=owner, scope=scope, resolver=None,
+                info=SimpleNamespace(ref=SimpleNamespace(identity=identity)),
+                check_unchanged=lambda: events.append('check'),
+                _sealed_read=sealed_read, close=lambda: events.append('close'),
+            )
+        def spy_rational(self_view, index):
+            calls.append(index)
+            return orig(self_view, index)
+        try:
+            c_ref, f_ref = view.cell(0), view.face(0)
+            exp_c, exp_f, exp_id = c_ref.value, f_ref.value, view.identity()
+            c_ref = f_ref = None
+            seg = make_seg('test-bound-segment')
+            bound = M.bind_published(view, seg, None)
+            self.assertIs(bound._canonical_pairs, True)
+            self.assertIs(bound._segment, seg)
+            self.assertEqual(bound.identity(), exp_id)
+            self.assertIn('check', events)
+            with mock.patch.object(M.CompactMesh, 'rational', spy_rational):
+                c0, f0 = bound.cell(0), bound.face(0)
+                self.assertEqual((c0.value, f0.value), (exp_c, exp_f))
+                c0 = f0 = None
+                events.clear()
+                raw = b''.join(bound.iter_legacy_json())
+                self.assertEqual((sha256(raw).hexdigest(), len(raw), calls, 'batch' in events),
+                                 (exp_id.sha256, exp_id.canonical_bytes, [], True))
+                self.assertIsInstance(bound.rational(0), Q)
+                self.assertEqual(calls, [0])
+            bound.close()
+            self.assertIn('close', events)
+            bound = None
+            n0, last = len(arrays['int.sign']), int(arrays['int.offset'][-1])
+            cold_arrays = dict(arrays)
+            cold_arrays['int.sign'] = np.append(arrays['int.sign'], np.array([1, 1], dtype='i1'))
+            cold_arrays['int.offset'] = np.append(arrays['int.offset'], np.array([last + 1, last + 2], dtype='<u8'))
+            cold_arrays['int.bytes'] = np.append(arrays['int.bytes'], np.array([2, 4], dtype='u1'))
+            cold_arrays['q.pair'] = arrays['q.pair'].copy()
+            cold_arrays['q.pair'][0] = (n0, n0 + 1)
+            reader_owner = scope.reserve(ChargeSpec('test-cold-reader', 64)).commit(None)
+            owners.append(reader_owner)
+            cold = M.mesh_from_segment(make_seg('test-cold-segment', exp_id), json.loads(view._metadata),
+                                       cold_arrays, SimpleNamespace(owner=reader_owner))
+            wrapped = M.bind_published(cold, make_seg('test-wrap-segment', exp_id), None)
+            self.assertIs(cold._canonical_pairs, False)
+            self.assertIs(wrapped._canonical_pairs, False)
+            calls.clear()
+            with mock.patch.object(M.CompactMesh, 'rational', spy_rational):
+                self.assertEqual((cold._pair(0), wrapped._pair(0), calls), (['0x1', '0x2'], ['0x1', '0x2'], [0, 0]))
+            wrapped.close()
+            wrapped = cold = None
+        finally:
+            c_ref = f_ref = c0 = f0 = None
+            if bound is not None:
+                bound.close()
+            if wrapped is not None:
+                wrapped.close()
+            elif cold is not None:
+                cold._owner.close()
+            if cold is not None:
+                cold._arrays = None  # A traceback can retain the fixture through the cold view.
+            for owner in reversed(owners):
+                owner.close()
+            bound = cold = wrapped = view = arrays = cold_arrays = None
+            gc.collect()
+            scope.close()
+            gc.collect()
+            self.assertEqual(budget.reserved_bytes, 0)

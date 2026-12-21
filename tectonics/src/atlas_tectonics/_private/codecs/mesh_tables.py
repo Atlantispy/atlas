@@ -905,7 +905,8 @@ class CompactMesh:
     """Authenticated storage view, NOT an issued scientific ExteriorMesh."""
     __slots__ = ('_metadata', '_budget', '_reader', '_check', '_arrays', 'geometry_id',
                  '_header', 'cell_count', 'face_count', '_grids', '_tables', '_required', '_sealed',
-                 '_scope', '_owner', '_segment', '_logical_identity', '_width_scan')
+                 '_scope', '_owner', '_segment', '_logical_identity', '_width_scan',
+                 '_canonical_pairs')
 
     def __getitem__(self, key):
         # restore passes the bare sealed view to len(mesh['cells']) and len(mesh['faces']); counts only
@@ -938,6 +939,7 @@ class CompactMesh:
         self._tables = tuple(metadata['support_tables'])
         self._required = metadata['required_faces_present']
         self._scope, self._owner, self._segment = scope, None, None
+        self._canonical_pairs = True
         if scope is not None:
             self._owner = scope.reserve(ChargeSpec('mesh-memory-view', 4096)).commit(
                 None, dependencies=(immutable_owner, *dependencies))
@@ -1103,7 +1105,7 @@ class CompactMesh:
 
     def _pair(self, index):
         index = int(index)
-        if self._segment is not None:
+        if not self._canonical_pairs:
             q = self.rational(index)
             return [hex(q.numerator), hex(q.denominator)]
         n, d = (self.integer(int(v)) for v in self._arrays['q.pair'][index])
@@ -1525,6 +1527,7 @@ def mesh_from_segment(segment, metadata, arrays, reader, *, check=lambda: None):
         raw, dependencies=(segment._owner, reader.owner))
     view = object.__new__(CompactMesh)
     view._metadata, view._scope, view._owner, view._segment = raw, scope, owner, segment
+    view._canonical_pairs = False
     view._budget, view._reader, view._check = scope.run_budget, reader, check
     view._arrays = MappingProxyType(arrays)
     view.geometry_id, view._header = metadata['geometry_id'], canonical(metadata['header'])
@@ -1591,7 +1594,7 @@ def bind_published(view, segment, source, *, check=lambda: None):
         None, dependencies=(segment._owner, view._owner))
     bound = object.__new__(CompactMesh)
     for name in ('_metadata', '_budget', '_arrays', 'geometry_id', '_header', 'cell_count', 'face_count',
-                 '_grids', '_tables', '_required', '_scope', '_logical_identity'):
+                 '_grids', '_tables', '_required', '_scope', '_logical_identity', '_canonical_pairs'):
         setattr(bound, name, getattr(view, name))
     bound._owner, bound._segment, bound._reader, bound._check = owner, segment, reader, check
     bound._width_scan = getattr(view, '_width_scan', None)     # unit A: the produced mesh's scan
