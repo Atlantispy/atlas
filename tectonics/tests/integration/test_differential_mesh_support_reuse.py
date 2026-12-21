@@ -259,6 +259,7 @@ class ComponentVolumeOwnerReuseTests(unittest.TestCase):
         expected = self.pose_query(None)
         self.assertEqual(self.pose_query(shared), expected)
         self.assertEqual(len(shared.rays), 1)
+        self.pose_query(shared, prime=Q(1))
         self.assertEqual(self.pose_query(shared), expected)
 
     def test_full_local_ray_table_preserves_later_work(self):
