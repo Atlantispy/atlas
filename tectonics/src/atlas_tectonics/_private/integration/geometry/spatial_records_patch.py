@@ -244,9 +244,10 @@ def _children(store, refs, *, budget, scope, cancel, source_producer, prove):
     the same authenticated descriptor before any decoded value escapes
     (x-mesh-cert, M17; repeat fix K12).
 
-    Inside the reader's collect_proofs block on this store, the prove=True streams also scan the widths and,
-    after each passes its descriptor comparison, enter it; the reader's identity pass then adopts those records
-    instead of decoding them a second time (I1). Outside a collector nothing scans.
+    Inside the reader's collect_proofs block on this store, prove=True streams
+    scan the widths and enter each record's identity for the identity pass to
+    adopt instead of decoding it a second time (I1). Outside a collector,
+    neither groups nor recipes stream or scan here.
     """
     scope = _scope(store, budget, scope)
     groups, recipes = _split_refs(refs)
@@ -267,12 +268,10 @@ def _children(store, refs, *, budget, scope, cancel, source_producer, prove):
             children[kind] = child
     for kind, (segments, recipe) in recipes.items():
         child = RECIPES.build(recipe, [opened.record(ref) for ref in segments])
-        if prove:
-            scan = WG.OptionalScan() if proofs is not None else None
-            identity = RECIPES.stream_identity(child, lambda: _check(cancel),
-                                               feed=None if scan is None else scan.feed)
-            if scan is not None:
-                proofs.enter(refs[kind], identity, scan)
+        if proofs is not None:
+            scan = WG.OptionalScan()
+            identity = RECIPES.stream_identity(child, lambda: _check(cancel), feed=scan.feed)
+            proofs.enter(refs[kind], identity, scan)
         children[kind] = child
     return roots, children
 

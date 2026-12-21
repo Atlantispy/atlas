@@ -9,6 +9,7 @@ from hashlib import sha256
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics._private.codecs.content_cache import create_retained_scope
@@ -56,7 +57,7 @@ class RecipeIdentityTests(unittest.TestCase):
         self.assertTrue(RECIPES.is_v2(refs['state']), 'fixture must take the recipe path')
         want, _ = self._fed(rows['state'])
         self.assertEqual({k: refs['state'][k] for k in ('bytes', 'sha256')}, want)
-        # prove=True rebuilds from the published segments and requires the descriptor identity.
+        # Open the rebuilt view and compare its identity explicitly below.
         # The publish scan now reads the original's stream; it must give the rebuilt record's scan result.
         original, rebuilt = WG.OptionalScan(), WG.OptionalScan()
         RECIPES.value_identity(rows['state'], scope=self.scope, check=lambda: None, feed=original.feed)
@@ -72,6 +73,29 @@ class RecipeIdentityTests(unittest.TestCase):
         self.assertEqual(self._fed(plain)[1], canonical(plain))
         self._fed(self.ref)
         self._fed({'schema': 's', 'big': self.ref})
+
+    def test_recipe_streams_only_with_active_proof_collector(self):
+        rows = {'state': {'schema': 's', 'big': self.ref}}
+        refs = SR.publish_records(self.candidate, rows, budget=self.budget, source_producer=PRODUCER)
+        self.assertTrue(RECIPES.is_v2(refs['state']), 'fixture must take the recipe path')
+        want = {k: refs['state'][k] for k in ('bytes', 'sha256')}
+        self.assertIsNone(WG.active(self.candidate))
+        with patch.object(RECIPES, 'stream_identity', wraps=RECIPES.stream_identity) as stream:
+            with SR.open_records(self.candidate, refs, budget=self.budget,
+                                 source_producer=PRODUCER, prove=True) as children:
+                self.assertEqual(stream.call_count, 0)
+                self.assertEqual(RECIPES.stream_identity(children['state'], lambda: None), want)
+                del children
+            stream.reset_mock()
+            with WG.collect_proofs(self.candidate) as proofs:
+                with SR.open_records(self.candidate, refs, budget=self.budget,
+                                     source_producer=PRODUCER, prove=True) as children:
+                    self.assertEqual(stream.call_count, 1)
+                    hit = proofs.get(refs['state'])
+                    self.assertIsNotNone(hit)
+                    self.assertEqual(dict(hit[0]), want)
+                    self.assertIsNotNone(hit[1])
+                    del children
 
 
 if __name__ == '__main__':
