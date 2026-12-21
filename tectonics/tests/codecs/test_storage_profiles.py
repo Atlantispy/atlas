@@ -76,6 +76,41 @@ class StorageProfileTests(unittest.TestCase):
                     assert_array_equal(a,decoded)
                     self.assertEqual(s._decode(codec,data,a.dtype,a.size),a.tobytes())
 
+    def test_byte_palette_wire_boundaries(self):
+        with ArrayStore(self.root/'bytes.db', self.limits, Compression('raw')) as store:
+            for dtype in ('u1', 'i1'):
+                for n, length, bits, packed in (
+                    (2, 7, 1, '2a'), (3, 10, 2, '244902'), (5, 18, 4, '103204214310320421'),
+                    (16, 40, 4, '1032547698badcfe' * 2 + '10325476'),
+                ):
+                    with self.subTest(dtype=dtype, n=n):
+                        values = bytes(range(n))
+                        raw = (values * length)[:length]
+                        self.assertEqual(store._encode(raw[:-1], np.dtype(dtype)), ('raw', raw[:-1]))
+                        expected = struct.pack('<HB', n, bits) + values + bytes.fromhex(packed)
+                        self.assertEqual(store._encode(raw, np.dtype(dtype)), ('palette-packed-v1', expected))
+                raw = bytes(range(17)) * 8
+                self.assertEqual(store._encode(raw, np.dtype(dtype)), ('raw', raw))
+                runs = np.repeat(np.arange(17, dtype=dtype), 20).tobytes()
+                expected = struct.pack('<I', 17) + b''.join(struct.pack('<IB', 20, v) for v in range(17))
+                self.assertEqual(store._encode(runs, np.dtype(dtype)), ('rle-v1', expected))
+
+            for values in (b'\x80\xff', b'\x00\x7f'):
+                expected = b'\x02\x00\x01' + values + b'\x55'
+                self.assertEqual(store._encode(values[::-1] * 4, np.dtype('i1')), ('palette-packed-v1', expected))
+            mixed = b'\x00\xff\x7f\x80\x01' * 4
+            expected = bytes.fromhex('050004 80ff00017f 1204234130 1204234130')
+            self.assertEqual(store._encode(mixed, np.dtype('i1')), ('palette-packed-v1', expected))
+            flags = b'\x00\x01\x02' * 50
+            expected = bytes.fromhex('020001 0001') + bytes.fromhex('b66ddb' * 6 + '36')
+            self.assertEqual(store._encode(flags, np.dtype('?')), ('palette-packed-v1', expected))
+            expected = bytes.fromhex('01000000 64000000 02')
+            self.assertEqual(store._encode(b'\x02\x03' * 50, np.dtype('?')), ('rle-v1', expected))
+        legacy = Compression('raw', categorical='legacy')
+        with ArrayStore(self.root/'legacy.db', self.limits, legacy) as store:
+            for dtype in ('u1', 'i1'):
+                self.assertEqual(store._encode(mixed, np.dtype(dtype)), ('raw', mixed))
+
     def test_packed_uint64_and_boolean(self):
         with ArrayStore(self.root/'unsigned.db',self.limits,Compression('raw')) as s:
             for a in (np.resize(np.array([2**63,2**64-1],dtype='<u8'),1001),

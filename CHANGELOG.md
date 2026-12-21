@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev547 - 2026-12-21
+
+- Count distinct byte values when choosing a palette for signed and unsigned byte arrays. Skip palettes that cannot beat the raw size. Ordinary and interval stores retain the same codec order and wire formats.
+- Cover signed ordering, packing boundaries, run-length selection and Boolean encodings. Live IV2 time and memory savings remain unmeasured.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev546 - 2026-12-21
 
 - Convert heat solver residuals and other standard `Fraction` values with Python `int` components directly to GMP rationals. Preserve the existing conversion for saved integer pairs and other representations.

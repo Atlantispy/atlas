@@ -556,16 +556,44 @@ class ArrayStore:
         best_size = len(raw)
         if self.compression.palette and dt.kind in 'biu':
             a = np.frombuffer(raw, dtype=dt)
-            values, inverse = np.unique(a, return_inverse=True)
-            n = len(values)
-            if 1 < n <= 256:
-                indices = inverse.astype('u1')
-                if self.compression.categorical == 'legacy':
+            legacy = self.compression.categorical == 'legacy'
+            palette = None
+            layout = None
+            if dt.str in ('|u1', '|i1'):
+                # A byte per index already costs as much as raw, before the header.
+                if not legacy:
+                    counts = np.bincount(words, minlength=256)
+                    n = int(np.count_nonzero(counts))
+                    if n <= 16:
+                        bits = 1 if n == 2 else 2 if n <= 4 else 4
+                        per_byte = 8 // bits
+                        size = (a.size + per_byte - 1) // per_byte
+                        if 3 + n + size < best_size:
+                            if dt.kind == 'i':
+                                present = np.concatenate((np.flatnonzero(counts[128:]) + 128,
+                                                          np.flatnonzero(counts[:128])))
+                            else:
+                                present = np.flatnonzero(counts)
+                            lut = np.empty(256, dtype='u1')
+                            lut[present] = np.arange(n, dtype='u1')
+                            palette = n, present.astype('u1').view(dt), lut[words]
+                            layout = bits, per_byte, size
+            else:
+                values, inverse = np.unique(a, return_inverse=True)
+                n = len(values)
+                if 1 < n <= 256:
+                    palette = n, values, inverse.astype('u1')
+            if palette is not None:
+                n, values, indices = palette
+                if legacy:
                     candidate = ('palette8', struct.pack('<I', n) + values.tobytes() + indices.tobytes())
                 else:
-                    bits = next(b for b in (1, 2, 4, 8) if n <= 1 << b)
-                    per_byte = 8 // bits
-                    size = (indices.size + per_byte - 1) // per_byte
+                    if layout is None:
+                        bits = next(b for b in (1, 2, 4, 8) if n <= 1 << b)
+                        per_byte = 8 // bits
+                        size = (indices.size + per_byte - 1) // per_byte
+                    else:
+                        bits, per_byte, size = layout
                     packed = np.zeros(size, dtype='u1')
                     for lane in range(per_byte):
                         part = indices[lane::per_byte]
