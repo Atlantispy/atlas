@@ -89,8 +89,17 @@ KEPT_END_VOLUME_MINIMUM_SECONDS = 8.0
 DEFAULT_HORIZON = 4096
 KEPT_WALL_HORIZON = 16384
 KEPT_WALL_BATCH_SECONDS = 4.0
-KEPT_WALL_MINIMUM_SECONDS = 20.0
 RESCREEN_PER_STEP = 32     # waiting walls looked at again before each of the parent's own
+# Trial fallback estimates used only when no sibling family has a measured figure.
+_COLD_START_FALLBACK = 3.0
+_WARM_START_FALLBACK = 0.5
+_HAND_FALLBACK = 0.05
+_FALLBACK_FAMILIES = ('endpoint-volume', 'wall', 'interface')
+
+
+def _adaptive_default(policy):
+    """True when kept rolling passes replace the default 120 s floor with adaptive pricing."""
+    return policy.keep_workers and policy.minimum_seconds == DEFAULT_MINIMUM_SECONDS
 
 
 def _batch_target(policy, family):
@@ -101,13 +110,6 @@ def _batch_target(policy, family):
         if family == 'wall':
             return KEPT_WALL_BATCH_SECONDS
     return policy.batch_seconds
-
-
-def _batch_minimum(policy, family):
-    # shortcut: explicit 120 also selects 20 on kept walls. Add an override field if needed.
-    if family == 'wall' and policy.keep_workers and policy.minimum_seconds == DEFAULT_MINIMUM_SECONDS:
-        return KEPT_WALL_MINIMUM_SECONDS
-    return policy.minimum_seconds
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,9 +145,12 @@ class InterfaceParallelPolicy:
     past it the worker starts no further member and returns the rest, which
     the schedule sends out again or leaves to the parent. Kept interface workers use 10 seconds for the standard
     20-second setting, including an explicit 20. Kept wall workers use
-    4 seconds and 20 minimum seconds for their standard settings,
-    including explicit defaults. Kept end-only volume passes use 4 seconds
-    and 8 minimum seconds on the same basis. Other values pass through independently.
+    4 seconds for their standard 20-second setting, and kept end-only volume
+    passes 4 seconds and 8 minimum seconds for their standard settings. On the
+    other kept rolling passes the standard 120-second minimum_seconds,
+    including an explicit 120, starts workers on the saving expected after
+    their start and hand-over instead of on a fixed minimum. Other values, and
+    keep_workers=False, keep the fixed minimum.
     batch_jobs bounds the requests of one batch and horizon the
     requests a pass may read ahead of its parent. The rolling schedule applies
     minimum_seconds to the eligible work it expects in the whole pass, and
@@ -1384,6 +1389,39 @@ class _WallBatches:
 WIDTH_RECHECK_SECONDS = 30.0    # between a pass's looks at whether its worker limit can rise
 
 
+class _RollingSchedule(RB.Schedule):
+    """Schedule whose unmeasured start/hand overheads use a non-persistent fallback."""
+
+    def _fallback(self, field, default):
+        seen = [
+            value
+            for family in _FALLBACK_FAMILIES
+            if family != self.family
+            and (value := self._times.figure((family, self._kind, field))) is not None
+        ]
+        return max(seen) if seen else default
+
+    def _price(self, session):
+        start, hand = super()._price(session)
+        if start is not None and hand is not None:
+            return start, hand
+        fallback_start = (
+            start if start is not None
+            else self._fallback(
+                'start',
+                _WARM_START_FALLBACK if self._kind == 'kept' else _COLD_START_FALLBACK,
+            )
+        )
+        fallback_hand = (
+            hand if hand is not None
+            else self._fallback('hand', _HAND_FALLBACK)
+        )
+        self.startup, self.transfer = fallback_start, fallback_hand
+        self.worth = self.ratio * (fallback_start + fallback_hand)
+        # Return original (start, hand) so _dispatch_pending keeps its existing lead-time rule.
+        return start, hand
+
+
 class _Rolling:
     """One pass's rolling batch schedule: its estimates, gates, session and report.
 
@@ -1401,10 +1439,12 @@ class _Rolling:
 
     def __init__(self, parent, *, timed=True):
         policy = self.policy = parent.policy
+        end_only = timed and self.family == 'endpoint-volume' and policy.keep_workers
+        adaptive = _adaptive_default(policy) and not end_only    # that pass has its own measured minimum
         self.batch_target = _batch_target(policy, self.family)
         self.batch_jobs = policy.batch_jobs
-        self.batch_minimum = _batch_minimum(policy, self.family)
-        if timed and self.family == 'endpoint-volume' and policy.keep_workers:
+        self.batch_minimum = 0.0 if adaptive else policy.minimum_seconds
+        if end_only:
             if self.batch_target == DEFAULT_BATCH_SECONDS:
                 self.batch_target = KEPT_END_VOLUME_BATCH_SECONDS
             if self.batch_minimum == DEFAULT_MINIMUM_SECONDS:
@@ -1440,14 +1480,20 @@ class _Rolling:
                 chosen = RG.setting(machine)
                 self.workers = _structural_ceiling(policy, parent.budget, machine, chosen)
             self._ceiling = self.workers
-            self.schedule = RB.Schedule(session=self._open, estimate=self._expect, beyond=self._beyond,
+            kept_callback = (
+                self._kept_session
+                if self.family == 'wall' or (adaptive and self.family == 'interface')
+                else None
+            )
+            schedule_cls = _RollingSchedule if adaptive else RB.Schedule
+            self.schedule = schedule_cls(session=self._open, estimate=self._expect, beyond=self._beyond,
                 gate=self._current, shippable=self._shippable, weigh=self._weigh,
                 capacity=D.MAX_BATCH_INPUT, adoption=self.adoption,
                 share=self._share,
                 cutoff_seconds=self.cutoff,
                 reversible_pause=self.family == 'endpoint-volume',
                 fill=getattr(self, '_fill', None),
-                kept_session=getattr(self, '_wall_kept_session', None),
+                kept_session=kept_callback,
                 window_stride=getattr(self, 'limit', 0) if self.family == 'wall' else 0,
                 workers=self.workers, batch_seconds=self.batch_target, batch_jobs=self.batch_jobs,
                 horizon=schedule_horizon, minimum_seconds=self.batch_minimum,
@@ -1659,6 +1705,10 @@ class _Rolling:
 
     def _attached(self, session):
         pass
+
+    def _kept_session(self):
+        shared = getattr(self.parent, 'shared_session', None)
+        return shared if shared is not None and shared.active() else None
 
     def _widen(self):
         """Mid-pass: raise the worker limit when the load that cut it at the open has gone; never lower it.
@@ -1910,10 +1960,6 @@ class _RollingWalls(_Rolling):
         components, queries, _ = self.seen
         left = len(self.components)-components
         return left*queries/components if components and left > 0 else 0
-
-    def _wall_kept_session(self):
-        shared = getattr(self.parent, 'shared_session', None)
-        return shared if shared is not None and shared.active() else None
 
     def hungry(self):
         schedule = self.schedule
@@ -2332,6 +2378,9 @@ class _RollingInterfaces(_Rolling):
             schedule.unlisted()
 
     def _attached(self, session):
+        # The opening span was chosen before admission. Price its launch against the visible pool we got.
+        if _adaptive_default(self.policy):
+            self.schedule._price(session)
         # The enclosure's observer must not teach the store a timing taken beside these workers.
         if self.parent.observer.session is not session:
             self.parent.observer.session = session

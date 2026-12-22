@@ -2551,6 +2551,17 @@ back. Other workers can take later queries when the scheduler predicts a
 saving. Initial, start-only and combined start and end volume measurements
 keep their existing scheduling targets without a worker time limit.
 
+On the other kept rolling passes (walls, interfaces, and initial, start-only or
+combined volume passes), the standard 120-second `minimum_seconds` starts
+workers when the saving expected exceeds the cost of a worker start and a
+hand-over. If either cost has not been measured for a pass, the scheduler uses
+the largest figure measured for another pass with the same kind of worker. If
+there is none, it uses 3 seconds for a new worker, 0.5 for a waiting one and
+0.05 for a hand-over. It does not save these stand-ins as measurements. Wall
+and interface passes also count workers already waiting. A custom minimum,
+including 0, and one-shot workers keep the fixed minimum. One slow early
+sample can still make a pass start workers too soon.
+
 The same module also chooses individual contacts for automatic interface
 and non-rolling wall dispatch. The cost model selects eligible serial
 positions whose estimated saving pays for the workers. The dispatcher

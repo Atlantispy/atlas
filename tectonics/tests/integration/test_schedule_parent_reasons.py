@@ -13,6 +13,7 @@ from atlas_shared.execution import schedule as RB
 from atlas_shared.execution.owner import RevocableOwner
 from atlas_shared.machine import resources_monitor as MON
 from atlas_tectonics.integration import resources as R
+from atlas_tectonics.integration.geometry import component_volume_auto as A
 from atlas_tectonics.integration.geometry import volume as V
 from atlas_tectonics.integration.parallel import dispatch as D
 from atlas_tectonics.integration.parallel import profile as PF
@@ -161,6 +162,254 @@ class HandbackScheduleTests(unittest.TestCase):
     def tearDown(self):
         MON._run.clear()
         MON._unsaved.clear()
+
+    def _rolling(self, cls, policy, *, shared=None, extra=()):
+        budget = BUDGETS.WorkBudget(64 << 20, max_predicate_work_units=1 << 30)
+        parent = SimpleNamespace(
+            policy=policy, budget=budget, store=PF.open_store(None)[0], code='a' * 64,
+            admitted=True, observer=SimpleNamespace(instrumented=False, session=None, components={}, boxes={}),
+            decision={'notes': []}, shared_session=shared, leaves=128, bucket=0,
+        )
+        return cls(parent, *extra)
+
+    def _wire(self, ctrl, session, estimate, *, on_attach=None):
+        def attach():
+            if on_attach is not None:
+                on_attach()
+            ctrl._attached(session)
+            return session
+        ctrl.schedule._open = attach
+        ctrl.schedule._estimate = estimate
+        ctrl.schedule._gate = None
+        ctrl.schedule._weigh = lambda job: ()
+        ctrl.schedule._shippable = lambda job: True
+
+    def test_adaptive_interface_admission_and_policy_wiring(self):
+        with patch.object(MON, '_stored', None):
+            # (a) Default adaptive + warm idle pool admits < 20 s work and _attached reprices pool changes.
+            for drop_before_attach, expected in ((False, 'kept'), (True, 'new')):
+                with self.subTest(case='adaptive_warm', drop_before_attach=drop_before_attach):
+                    MON._run.clear()
+                    session = _HandbackSession(workers=1, batch_seconds=10.0)
+                    session.keep = True
+                    session.kept = [SimpleNamespace(batch=None)]
+                    policy = SEL.InterfaceParallelPolicy(workers=1, batch_jobs=8, horizon=64, keep_workers=True)
+                    ctrl = self._rolling(SEL._RollingInterfaces, policy, shared=session,
+                                         extra=(lambda count=False: iter(()),))
+                    self.assertIsInstance(ctrl.schedule, SEL._RollingSchedule)
+                    self.assertEqual(ctrl.batch_minimum, 0.0)
+                    self.assertEqual(ctrl.schedule._kept_session, ctrl._kept_session)
+                    on_attach = session.kept.clear if drop_before_attach else None
+                    self._wire(ctrl, session, lambda label: (1.0, 1.0), on_attach=on_attach)
+                    ctrl.schedule._times.add(('interface', 'kept', 'start'), 0.2)
+                    for index in range(12):
+                        ctrl.schedule.offer(index, 0.0, 'contact')
+                    ctrl.schedule.advance()
+                    self.assertIsNone(ctrl.schedule.stopped)
+                    self.assertEqual(len(session.launched), 1)
+                    self.assertEqual(ctrl.schedule._kinds[0], expected)
+                    if drop_before_attach:
+                        self.assertEqual(ctrl.schedule.startup, 3.0)
+                        self.assertEqual(ctrl.schedule.worth, 3.05)
+                    session.receive(session.launched[0], body_seconds=8.0)
+                    ctrl.schedule.advance()
+                    self.assertAlmostEqual(ctrl.schedule._figure(expected, 'hand'), 0.06)
+                    if drop_before_attach:
+                        self.assertIsNone(ctrl.schedule._figure('kept', 'hand'))
+
+            # (b) Explicit high minimum (40 s) is never bypassed by an idle warm pool; wall keeps its callback.
+            MON._run.clear()
+            session = _HandbackSession(workers=1, batch_seconds=10.0)
+            session.keep = True
+            session.kept = [SimpleNamespace(batch=None)]
+            high = SEL.InterfaceParallelPolicy(workers=1, batch_jobs=8, horizon=64,
+                                               minimum_seconds=40.0, keep_workers=True)
+            ctrl = self._rolling(SEL._RollingInterfaces, high, shared=session,
+                                 extra=(lambda count=False: iter(()),))
+            self.assertIs(type(ctrl.schedule), RB.Schedule)
+            self.assertEqual(ctrl.batch_minimum, 40.0)
+            self.assertIsNone(ctrl.schedule._kept_session)
+            self._wire(ctrl, session, lambda label: (1.0, 1.0))
+            ctrl.schedule._times.add(('interface', 'kept', 'start'), 0.2)
+            for index in range(32):
+                ctrl.schedule.offer(index, 0.0, 'contact')
+            ctrl.schedule.advance()
+            self.assertIsNone(ctrl.schedule.stopped)
+            self.assertFalse(session.launched)
+            self.assertEqual(ctrl.schedule._kind, 'new')
+            self.assertEqual(ctrl.schedule.reason, 'eligible work below threshold')
+            wall_ctrl = self._rolling(SEL._RollingWalls, high, shared=session)
+            self.assertIs(type(wall_ctrl.schedule), RB.Schedule)
+            self.assertEqual(wall_ctrl.batch_minimum, 40.0)
+            self.assertEqual(wall_ctrl.schedule._kept_session, wall_ctrl._kept_session)
+
+            # (c) Explicit 0.0 and keep_workers=False preserve plain Schedule and legacy 0.0 overhead.
+            for minimum, keep, jobs, cost in ((0.0, True, 2, 0.1), (0.0, False, 2, 0.1), (120.0, False, 125, 1.0)):
+                with self.subTest(case='legacy_zero_overhead', minimum=minimum, keep=keep):
+                    MON._run.clear()
+                    session = _HandbackSession(workers=1, batch_seconds=20.0)
+                    session.keep = keep
+                    session.kept = []
+                    policy = SEL.InterfaceParallelPolicy(workers=1, batch_jobs=8, horizon=256,
+                                                         minimum_seconds=minimum, keep_workers=keep)
+                    ctrl = self._rolling(SEL._RollingInterfaces, policy, shared=session,
+                                         extra=(lambda count=False: iter(()),))
+                    self.assertIs(type(ctrl.schedule), RB.Schedule)
+                    self.assertEqual(ctrl.batch_minimum, minimum)
+                    self.assertIsNone(ctrl.schedule._kept_session)
+                    self._wire(ctrl, session, lambda label, c=cost: (c, c))
+                    for index in range(jobs):
+                        ctrl.schedule.offer(index, 0.0, 'contact')
+                    ctrl.schedule.advance()
+                    self.assertIsNone(ctrl.schedule.stopped)
+                    self.assertEqual((ctrl.schedule.startup, ctrl.schedule.transfer, ctrl.schedule.worth),
+                                     (0.0, 0.0, 0.0))
+                    self.assertTrue(session.launched)
+
+            # (c2) A custom minimum with enough work and a worker waiting: opening doesn't reprice its first launch.
+            for minimum, jobs in ((0.0, 2), (40.0, 125)):
+                with self.subTest(case='custom_waiting', minimum=minimum):
+                    MON._run.clear()
+                    session = _HandbackSession(workers=1, batch_seconds=20.0)
+                    session.keep = True
+                    session.kept = [SimpleNamespace(batch=None)]
+                    policy = SEL.InterfaceParallelPolicy(workers=1, batch_jobs=8, horizon=256,
+                                                         minimum_seconds=minimum, keep_workers=True)
+                    ctrl = self._rolling(SEL._RollingInterfaces, policy, shared=session,
+                                         extra=(lambda count=False: iter(()),))
+                    self._wire(ctrl, session, lambda label: (1.0, 1.0))
+                    ctrl.schedule._times.add(('interface', 'kept', 'start'), 0.2)
+                    for index in range(jobs):
+                        ctrl.schedule.offer(index, 0.0, 'contact')
+                    ctrl.schedule.advance()
+                    self.assertIsNone(ctrl.schedule.stopped)
+                    self.assertTrue(session.launched)
+                    self.assertEqual(ctrl.schedule._kinds[0], 'new')
+
+            # (g) Tiny/fast negative controls stay local under adaptive default (cold and warm).
+            for idle in (False, True):
+                with self.subTest(case='tiny_local', idle=idle):
+                    MON._run.clear()
+                    session = _HandbackSession(workers=1, batch_seconds=10.0)
+                    session.keep = True
+                    session.kept = [SimpleNamespace(batch=None)] if idle else []
+                    policy = SEL.InterfaceParallelPolicy(workers=1, batch_jobs=8, horizon=64, keep_workers=True)
+                    ctrl = self._rolling(SEL._RollingInterfaces, policy, shared=session,
+                                         extra=(lambda count=False: iter(()),))
+                    self._wire(ctrl, session, lambda label: (12.0, 12.0) if label == 'slow' else (0.005, 0.005))
+                    ctrl.schedule.offer(('parent', 0), 0.0, 'slow')
+                    ctrl.schedule.ahead[0][6] = True
+                    for index in range(16):
+                        ctrl.schedule.offer(('tiny', index), 0.0, 'tiny')
+                    ctrl.schedule.advance()
+                    self.assertIsNone(ctrl.schedule.stopped)
+                    self.assertFalse(session.launched)
+                    self.assertEqual(ctrl.schedule.reason, 'predicted saving does not cover overheads')
+
+    def test_adaptive_fallback_siblings_no_mutation_and_dispatch_lead(self):
+        with patch.object(MON, '_stored', None):
+            # (d) Trial constants when empty; unfloored sibling verbatim (including 0.0); no Timings mutation.
+            MON._run.clear()
+            MON._unsaved.clear()
+            idle = _HandbackSession(workers=1, batch_seconds=10.0)
+            idle.keep = True
+            idle.kept = [SimpleNamespace(batch=None)]
+            policy = SEL.InterfaceParallelPolicy(workers=1, batch_jobs=8, horizon=64, keep_workers=True)
+            ctrl = self._rolling(SEL._RollingInterfaces, policy, shared=idle,
+                                 extra=(lambda count=False: iter(()),))
+            sched = ctrl.schedule
+            self.assertEqual(sched._price(None), (None, None))
+            self.assertEqual((sched._kind, sched.startup, sched.transfer, sched.worth), ('kept', 0.5, 0.05, 0.55))
+            self.assertEqual(MON._unsaved, {})
+            empty = _HandbackSession(workers=1, batch_seconds=10.0)
+            empty.keep = True
+            empty.kept = []
+            self.assertEqual(sched._price(empty), (None, None))
+            self.assertEqual((sched._kind, sched.startup, sched.transfer, sched.worth), ('new', 3.0, 0.05, 3.05))
+            self.assertEqual(MON._unsaved, {})
+            added = (
+                (('endpoint-volume', 'kept', 'start'), 0.25),
+                (('wall', 'kept', 'start'), 0.15),
+            )
+            for key, value in added:
+                sched._times.add(key, value)
+            self.assertEqual(sched._price(idle), (None, None))
+            self.assertAlmostEqual(sched.startup, 0.25)
+            self.assertAlmostEqual(sched.transfer, 0.05)
+            self.assertAlmostEqual(sched.worth, 0.30)
+            sched._times.add(('endpoint-volume', 'kept', 'hand'), 0.0)
+            self.assertEqual(sched._price(idle), (None, None))
+            self.assertEqual((sched.startup, sched.transfer, sched.worth), (0.25, 0.0, 0.25))
+            sched._times.add(('interface', 'kept', 'start'), 0.2)
+            sched._times.add(('interface', 'kept', 'hand'), 0.01)
+            self.assertEqual(sched._price(idle), (0.2, 0.01))
+            self.assertEqual((sched.startup, sched.transfer), (0.2, 0.01))
+            self.assertEqual(set(MON._unsaved), {
+                ('endpoint-volume', 'kept', 'start'), ('wall', 'kept', 'start'),
+                ('endpoint-volume', 'kept', 'hand'), ('interface', 'kept', 'start'),
+                ('interface', 'kept', 'hand'),
+            })
+            zero_ratio = SEL.InterfaceParallelPolicy(workers=1, batch_jobs=8, horizon=64,
+                                                     keep_workers=True, benefit_ratio=0.0)
+            ctrl0 = self._rolling(SEL._RollingInterfaces, zero_ratio, shared=empty,
+                                  extra=(lambda count=False: iter(()),))
+            self.assertEqual(ctrl0.schedule._price(empty), (None, None))
+            self.assertEqual((ctrl0.schedule.startup, ctrl0.schedule.transfer, ctrl0.schedule.worth),
+                             (3.0, 0.05, 0.0))
+
+            # (e) _dispatch_pending keeps original (None, None) -> lead=0.0 while applying fallback worth=0.55.
+            for row1_cost, expected_jobs, expected_flag in ((0.4, [('j', 2)], 'lead-time frontier'),
+                                                            (0.65, [('j', 1)], False)):
+                with self.subTest(case='dispatch_lead', row1_cost=row1_cost):
+                    MON._run.clear()
+                    session = _HandbackSession(workers=1, batch_seconds=10.0)
+                    session.keep = True
+                    session.kept = [SimpleNamespace(batch=None)]
+                    ctrl_p = self._rolling(SEL._RollingInterfaces, policy, shared=session,
+                                           extra=(lambda count=False: iter(()),))
+                    costs = {'p0': 0.8, 'r1': row1_cost, 'r2': 0.5}
+                    self._wire(ctrl_p, session, lambda label, m=costs: (m[label], 1.25 * m[label]))
+                    sp = ctrl_p.schedule
+                    sp.clock = lambda: 0.0
+                    sp.session = session
+                    sp.offer(('j', 0), 0.0, 'p0')
+                    sp.offer(('j', 1), 0.0, 'r1')
+                    sp.offer(('j', 2), 0.0, 'r2')
+                    for pos, label, tok in ((1, 'r1', 't1'), (2, 'r2', 't2')):
+                        c = costs[label]
+                        entry = sp.ahead[pos]
+                        entry[2] = {'batch': None}
+                        session.returned.add(tok)
+                        sp.pending.append((entry, pos, (c, 0.0, 0.0, 1.25 * c, c, c), tok))
+                    sp._dispatch_pending(session, settled=True)
+                    self.assertIsNone(sp.stopped)
+                    self.assertEqual(sp.ahead[1][6], expected_flag)
+                    self.assertEqual(session.launched[0]['jobs'], expected_jobs)
+
+            # (f) AutomaticEndpoints cold slow first sample (0.5 s + 4 x 1 ms, 16 remaining -> 1.6128 s < 3.10 s).
+            MON._run.clear()
+            ep_session = _HandbackSession(workers=1, batch_seconds=20.0)
+            ep_session.keep = True
+            ep_session.kept = []
+            ep_policy = SEL.InterfaceParallelPolicy(workers=1, batch_jobs=16, horizon=64, keep_workers=True)
+            ae = self._rolling(A.AutomaticEndpoints, ep_policy, shared=ep_session,
+                               extra=(Q(1, 1000), None, ('start', 'end')))
+            self.assertIsInstance(ae.schedule, SEL._RollingSchedule)
+            self.assertEqual(ae.batch_minimum, 0.0)
+            self.assertIsNone(ae.schedule._kept_session)
+            for sample in (0.5, 0.001, 0.001, 0.001, 0.001):
+                ae._learn('cls', True, sample)
+            ae.schedule._open = lambda: ep_session
+            ae.schedule._gate = None
+            ae.schedule._weigh = lambda job: ()
+            ae.schedule._shippable = lambda job: True
+            for index in range(16):
+                ae.schedule.offer(('ep', index), 0.0, 'cls')
+            ae.schedule.advance()
+            self.assertIsNone(ae.schedule.stopped)
+            self.assertFalse(ep_session.launched)
+            self.assertAlmostEqual(ae.schedule.totals['projected_seconds'], 1.6128)
+            self.assertEqual(ae.schedule.reason, 'predicted saving does not cover overheads')
 
     def test_early_wave1_calibration_and_calibrated_frontier_trim(self):
         now = [0.0]
@@ -1287,7 +1536,8 @@ class WallTimeBoxTests(unittest.TestCase):
             plan = endpoints.schedule
             kind, width, seconds = endpoints._batch_spec()
             self.assertEqual((kind, seconds, plan.cutoff), ('volume', cutoff, cutoff))
-            self.assertEqual((plan.target, plan.minimum), (4., 8.) if cutoff else (20., 120.))
+            self.assertEqual((plan.target, plan.minimum), (4., 8.) if cutoff else (20., 0.))
+            self.assertIs(type(plan), RB.Schedule if cutoff else SEL._RollingSchedule)
             key = endpoints.pass_key
             endpoints.session = plan.session = session.pass_view(
                 key, kind=kind, width_text=width, batch_seconds=seconds)
