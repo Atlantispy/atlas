@@ -4837,29 +4837,6 @@ def _support_component(support, logical_cell_id, budget):
     return _unpack_support_component(_support_kept(support), logical_cell_id, budget)
 
 
-def _decoded_constraint_parts(decoded):
-    kind = decoded[0]
-    if kind == 'fixed-plane':
-        return [*(q for pair in decoded[1] for q in pair), decoded[2]], 5
-    if kind == 'rotated-normal':
-        return [*(q for pair in decoded[1] for q in pair), *decoded[2]], 6
-    if kind == 'moving-ray-edge':
-        values, objects = [], 3
-        for vector, prior, omega in decoded[1]:
-            values.extend(q for pair in vector for q in pair)
-            values.extend(v for old_omega, dt in prior for v in (*old_omega, dt))
-            values.extend(omega)
-            objects += 6 + 2*len(prior)
-        return values, objects
-    values, objects = _decoded_constraint_parts(decoded[2])
-    return [decoded[1], *values, *decoded[3]], objects + 3
-
-
-def _decoded_constraint_bytes(name, decoded):
-    values, objects = _decoded_constraint_parts(decoded)
-    return V._keep_bytes(values, objects) + 4*len(name)
-
-
 def _build_wall_cone_graph(constraints, comp_constraints):
     keys, ids, edges, adjacency = [], {}, {}, {}
     for name, sign in comp_constraints:
@@ -4891,7 +4868,7 @@ def _cone_graph_bytes(logical_cell_id, keys, edges, adjacency):
 
 
 class _WallBoxOwner:
-    """Single-support byte-bounded cache for decoded wall constraint inputs and cone adjacency."""
+    """Single-support byte-bounded cache for whole-interval wall constraint boxes and cone adjacency."""
     MAX_BYTES = 2 << 20
     HEADROOM_BYTES = 8 << 20
 
@@ -4962,13 +4939,16 @@ class _WallBoxOwner:
 
     def constraint_boxes(self, support_id, constraints, name, duration, scratch):
         active = self._activate(support_id, duration)
-        decoded = self._boxes.get(name) if active else None
-        if decoded is not None:
-            return _eval_decoded_constraint(decoded, Q(0), duration, 0, scratch)
-        decoded = _decode_constraint_inputs(constraints[name])
-        result = _eval_decoded_constraint(decoded, Q(0), duration, 0, scratch)
-        if active and self._admit(_decoded_constraint_bytes(name, decoded)):
-            self._boxes[name] = decoded
+        hit = self._boxes.get(name) if active else None
+        if hit is not None:
+            result, work = hit
+            if work:
+                scratch.work(work)      # the row records the work, so it can't depend on which wall came first
+            return result
+        before = scratch.work_units
+        result = box, offset = _constraint_boxes(constraints[name], Q(0), duration, 0, scratch)
+        if active and self._admit(V._keep_bytes((*(q for pair in box for q in pair), offset), 8) + 4*len(name)):
+            self._boxes[name] = result, scratch.work_units-before
         return result
 
     def cone_graph(self, support_id, logical_cell_id, constraints, comp_constraints, duration):

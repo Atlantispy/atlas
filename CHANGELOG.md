@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev583 - 2026-12-22
+
+- Checking whether a fixed wall has zero area needs an enclosure of each of its support's constraints over the whole interval. The box is the same for every wall of that support, but it was worked out again for each one. It is now kept after the first time, until the support or the interval length changes. The same 2 MiB and free-memory limits apply, and a box that doesn't fit is worked out again as before. Each wall still records the same amount of work, so certificates and saved rows are unchanged.
+- In one pair of second-interval replays with seven cores set and six wall workers each, the main process spent 84.6 s instead of 102.0 s on uncached wall queries it resolved by an exact zero-flux or zero-area proof. The whole fixed-wall phase took 219.6 s instead of 239.5 s, but about 3 s of that difference is in work this change doesn't touch. All 163,905 wall rows were identical. Peak RSS was 0.1% higher.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev582 - 2026-12-22
 
 - For cells that need 160-bit arithmetic, the direct heat assembly now finishes the local stiffness in compiled code. It works out each entry on its own and stores it as binary64, instead of building the whole matrix from Python numbers and converting it afterwards. The operations and their order are the same, so the stiffness matches bit for bit. If the reviewed MPFR library isn't available, or the arithmetic raises an exceptional flag, the Python expressions run as before.

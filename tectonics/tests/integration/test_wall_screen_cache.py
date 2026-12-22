@@ -622,6 +622,85 @@ class WallScreenCacheTests(unittest.TestCase):
             D.WallParallelSession.clear_screen(cache)
 
 
+class WallConstraintBoxTests(unittest.TestCase):
+    """A support's walls share each constraint's whole-interval box."""
+
+    def setUp(self):
+        self.budget = R.WorkBudget(64 << 20, max_predicate_work_units=1 << 30)
+        self.owner = G._WallBoxOwner(self.budget)
+        self.addCleanup(self.assertEqual, 0, self.budget.reserved_bytes)
+        self.addCleanup(self.owner.close)
+
+    def _box(self, constraints, name, duration=Q(1), support_id="a", owner=None):
+        with G.B._Arena(self.budget) as arena, G.B._ChildArena(arena) as scratch:
+            box = (G._constraint_boxes(constraints[name], Q(0), duration, 0, scratch) if owner is None else
+                   owner.constraint_boxes(support_id, constraints, name, duration, scratch))
+            return box, arena.work_units
+
+    def test_each_kind_is_evaluated_once_per_support_and_duration(self):
+        spin = [_q(0), _q(Q(1, 9)), _q(Q(1, 7))]
+        ray = dict(direction=[_q(1), _q(2), _q(3)], angular_velocity_rad_s=spin, prior_rotations=[])
+        turned = dict(ray, prior_rotations=[dict(angular_velocity_rad_s=spin[::-1], duration_s=_q(Q(1, 3)))])
+        normal = dict(kind="rotated-normal", normal=[_q(1), _q(0), _q(2)], angular_velocity_rad_s=spin)
+        constraints = {
+            "plane": dict(kind="fixed-plane", normal=[_q(0), _q(1), _q(1)], offset=_q(Q(1, 5))),
+            "normal": normal,
+            "edge": dict(kind="moving-ray-edge", rays=[ray, turned]),
+            "snapshot": dict(kind="snapshot-rotated", snapshot_offset_s=_q(Q(1, 2)), constraint=normal,
+                             angular_velocity_rad_s=spin),
+        }
+        keys = (("a", Q(1)), ("a", Q(2)), ("b", Q(2)))
+        expected = {(name, duration): self._box(constraints, name, duration) for name in constraints for _, duration in keys}
+        with mock.patch.object(G, "_constraint_boxes", wraps=G._constraint_boxes) as evaluated:
+            for support_id, duration in keys:       # a new duration, then a new support, starts again
+                evaluated.reset_mock()
+                for name in (*constraints, *constraints):
+                    self.assertEqual(self._box(constraints, name, duration, support_id, self.owner),
+                                     expected[name, duration])
+                self.assertEqual(evaluated.call_count, len(constraints))
+
+    def test_a_box_is_not_kept_without_free_memory(self):
+        constraints = {"normal": dict(kind="rotated-normal", normal=[_q(1), _q(0), _q(2)],
+                                      angular_velocity_rad_s=[_q(0), _q(Q(1, 9)), _q(Q(1, 7))])}
+        expected = self._box(constraints, "normal")
+        self.assertEqual(self._box(constraints, "normal", owner=self.owner), expected)
+        self.assertGreater(self.owner._retained_bytes, 0)
+        with (self.budget.reserve(self.budget.available_bytes-G._WallBoxOwner.HEADROOM_BYTES+1, category="other"),
+              mock.patch.object(G, "_constraint_boxes", wraps=G._constraint_boxes) as evaluated):
+            for _ in range(2):
+                self.assertEqual(self._box(constraints, "normal", owner=self.owner), expected)
+                self.assertEqual(self.owner._retained_bytes, 0)
+            self.assertEqual(evaluated.call_count, 2)
+
+    def test_edges_sharing_a_ray_fit_the_same_budget(self):
+        rays = [dict(direction=list(map(_q, vector)), angular_velocity_rad_s=[_q(0), _q(0), _q(Q(1, 64))], prior_rotations=[])
+                for vector in ((1, 1, 1), (1, 2, 1), (1, 1, 2))]
+        constraints = {str(j): dict(kind="moving-ray-edge", rays=[ray, rays[(j+1) % 3]]) for j, ray in enumerate(rays)}
+
+        def face(size, shared):
+            budget = R.WorkBudget(size, max_predicate_work_units=1 << 30)
+            owner = G._WallBoxOwner(budget)
+            try:
+                with G.B._Arena(budget) as arena, G.B._ChildArena(arena) as scratch:
+                    return [owner.constraint_boxes("a", constraints, name, Q(1), scratch) if shared else
+                            G._constraint_boxes(constraints[name], Q(0), Q(1), 0, scratch)
+                            for name in constraints], arena.work_units
+            finally:
+                owner.close()
+                self.assertEqual(budget.reserved_bytes, 0)
+
+        low, high = 0, 1 << 20
+        while high-low > 1:     # the smallest budget one face's edges fit in
+            size = (low+high)//2
+            try:
+                face(size, False)
+            except R.MemoryLimitError:
+                low = size
+            else:
+                high = size
+        self.assertEqual(face(high, True), face(high, False))
+
+
 class WaitingWallTests(unittest.TestCase):
     """Walls offered before their class had an estimate are screened once it has one."""
 
