@@ -4063,8 +4063,7 @@ def _partition_body(funding, sphere, geometry, collar, original, regions, grid_l
             return True
 
         owner_fans, carried_planes, carried_whole = kernel.owner_fans, kernel.carried_planes, kernel.carried_whole
-        parallel = (_parallel is not None and not static and pruner is not None
-                    and _parallel[0].mode == 'auto' and _parallel[0].workers > 1)
+        parallel = _parallel is not None and not static and pruner is not None and _parallel[0].mode == 'auto'
         ahead, rows, pending_supports = None, voxel_rows(), []
         while (found := next(rows, None)) is not None:
             step, voxel, ordinal = found

@@ -116,7 +116,10 @@ class LookAhead:
     """
     @classmethod
     def start(cls, rows, missing, arena, parallel, *, fans, **bundle):
-        """None if the queue cannot be booked."""
+        """None if one worker is asked for or the queue cannot be booked."""
+        from atlas_tectonics.integration.parallel import selection as S
+        if S.requested_workers(parallel[0])[0] < 2:     # not policy.workers: that is the interface stage's count at launch
+            return None
         lease = SlotLease.attempt(R, arena.resource, QUEUE_ENTRIES*(2048+8*fans))
         if lease is None:
             return None

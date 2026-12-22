@@ -120,7 +120,7 @@ import sys
 sys.path[:0] = {ROOTS!r}
 """ + '''
 from fractions import Fraction as Q
-import hashlib, json, tempfile
+import hashlib, json, os, tempfile
 from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest import mock
@@ -185,7 +185,12 @@ with RF.radial_differential_fixture(budget=budget, pressure_space='q1-p0', mater
         angular_velocity_by_plate_rad_s={p: tuple(r) for p, r in zip(network.plate_ids, rates)}, max_leaves=64, budget=budget)
     finite = NS(state_id='s', _owner=NS(owner_id='o'),
                 record=lambda: dict(stocks=case['finite_rows'], registry_id=case['registry'].registry_id))
-    policy, before = SEL.InterfaceParallelPolicy(workers=2, child_bytes=320 << 20), budget.reserved_bytes
+    # The launch gave the interface stage one worker, and the setting gives this pass two. Two cores can't show that.
+    stage = 'ale' if MON.machine_cores() > 2 else None
+    if stage:
+        os.environ['ATLAS_RESOURCES'] = 'adaptive,cores=3'
+    policy = SEL.InterfaceParallelPolicy(workers=1 if stage else 2, child_bytes=320 << 20, stage=stage)
+    before = budget.reserved_bytes
 
     def arm(rows, parallel):
         """One assembly from a save that already holds these rows; what it issued and the rows it saved."""
@@ -216,7 +221,15 @@ with RF.radial_differential_fixture(budget=budget, pressure_space='q1-p0', mater
 
     with mock.patch.object(EC.EndpointCheckpoints, 'family_log', opened):
         serial, rows = arm([], False)
-    out = dict(rows=len(rows))
+    out = dict(rows=len(rows), one=PP.LookAhead.start(None, None, None, (SEL.InterfaceParallelPolicy(workers=1),), fans=0),
+               asked=SEL.requested_workers(policy)[0])
+    look, looked = PP.LookAhead._session, []
+
+    def session(self):
+        looked.append(1)
+        return look(self)
+
+    PP.LookAhead._session = session
     for name, target, attribute, value in (('workers', PP.PartitionSupportSession, 'launch', kept_launch),
                                            ('declined', PP, '_request', declined),
                                            ('lost', PP.PartitionSupportSession, 'launch', lost_worker)):
@@ -225,6 +238,7 @@ with RF.radial_differential_fixture(budget=budget, pressure_space='q1-p0', mater
             issued, saved = arm(rows[:-RESUMED], True)
         stats = sessions[0].stats if sessions else {}
         out[name] = dict(same=issued == serial and saved == rows, adopted=stats.get('adopted'), declined=stats.get('declined'))
+    out['looked'] = len(looked)
     # A full restore computes no row, so only the assembly can drop its rows' histories; the interval's own stay.
     held, order = [], G._order_supports
 
@@ -243,6 +257,8 @@ print(json.dumps(out))
         self.assertEqual(run.returncode, 0, run.stderr[-3000:])
         out = json.loads(run.stdout.strip().splitlines()[-1])
         self.assertGreater(out['rows'], 1000)
+        self.assertIsNone(out['one'])       # one worker asked for outright stays serial
+        self.assertEqual((out['asked'], out['looked']), (2, 3))
         for name in ('workers', 'declined', 'lost'):
             self.assertTrue(out[name]['same'], (name, out))
         self.assertTrue(out['restored']['same'], out)

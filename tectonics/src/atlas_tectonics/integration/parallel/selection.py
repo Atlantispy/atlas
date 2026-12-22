@@ -233,14 +233,17 @@ def _requested_workers(policy, chosen, cores):
     return policy.workers
 
 
-def unstarted(policy, admitted):
-    """In set (manual) mode, the tail of a report that a pass started no workers; empty in adaptive mode."""
+def requested_workers(policy):
+    """The count a pass asks its own gate for now, and whether it was set by hand (manual mode)."""
     machine = MON.reading(load=0)
     chosen = RG.setting(machine)
-    if chosen['mode'] != 'manual':
-        return ''
-    requested = _requested_workers(policy, chosen, RG.run_cores(machine, chosen)[0])
-    return '; %d of %d requested workers admitted, none started' % (admitted, requested)
+    return _requested_workers(policy, chosen, RG.run_cores(machine, chosen)[0]), chosen['mode'] == 'manual'
+
+
+def unstarted(policy, admitted):
+    """In set (manual) mode, the tail of a report that a pass started no workers; empty in adaptive mode."""
+    requested, by_hand = requested_workers(policy)
+    return '; %d of %d requested workers admitted, none started' % (admitted, requested) if by_hand else ''
 
 
 def effective_available_memory(machine, chosen):
