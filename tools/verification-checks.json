@@ -5,6 +5,38 @@
   "coverage_evidence": [],
   "checks": [
     {
+      "id": "atlas.mesh.inside-faces-not-issued",
+      "module": "tectonics/tests/integration/test_mesh_mpq_migration.py",
+      "entry_point": "MeshMpqMigrationTests.test_faces_inside_one_cell_are_not_issued",
+      "purpose": "Keep the merged mesh the same when faces inside one cell are not issued and identical polygons are not clipped.",
+      "process": "Thermal mesh unit tests",
+      "owner": "Atlas tectonics",
+      "consumers": ["Differential thermal mesh"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Focused regression outside the production run.",
+      "classification_refs": ["https://github.com/Atlantispy/atlas/issues/123"],
+      "execution": {"stages":["unit tests"],"trigger":"Integration test discovery","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"unittest with PYTHONHASHSEED=0"},
+      "on_failure": "Fail the affected merge case.",
+      "affected_by": ["exterior_mesh._assembled", "_aggregate_cells"],
+      "evidence": ["tectonics/tests/integration/test_mesh_mpq_migration.py"]
+    },
+    {
+      "id": "atlas.mesh.third-face-refused",
+      "module": "tectonics/tests/integration/test_mesh_mpq_migration.py",
+      "entry_point": "MeshMpqMigrationTests.test_a_third_face_on_a_covered_pair_is_still_refused",
+      "purpose": "Refuse two cells on one side of a face even when that face already has an identical partner.",
+      "process": "Thermal mesh unit tests",
+      "owner": "Atlas tectonics",
+      "consumers": ["Differential thermal mesh"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Focused regression outside the production run.",
+      "classification_refs": ["https://github.com/Atlantispy/atlas/issues/123"],
+      "execution": {"stages":["unit tests"],"trigger":"Integration test discovery","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"unittest with PYTHONHASHSEED=0"},
+      "on_failure": "Fail the affected refusal case.",
+      "affected_by": ["exterior_mesh._assembled", "_aggregate_cells"],
+      "evidence": ["tectonics/tests/integration/test_mesh_mpq_migration.py"]
+    },
+    {
       "id": "atlas.restart.restored-support-identities",
       "module": "tectonics/tests/integration/test_pressure_transport_saves.py",
       "entry_point": "PressureAndTransportSaves.test_restored_identities_keep_regions_apart_and_survive_a_refused_booking",

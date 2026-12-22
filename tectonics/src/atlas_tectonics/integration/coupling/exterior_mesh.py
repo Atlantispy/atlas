@@ -537,20 +537,23 @@ def _native_poly(poly, native):
 _FACE_PLANE_ENTRY_BYTES = V._accounting.keep_bytes_from_payload(0, 0, objects=1, base=0)
 
 
-def _assemble(candidates, arena, *, _face_planes=None, _plane_arena=None):
+def _assemble(candidates, arena, *, _face_planes=None, _plane_arena=None, _owner_groups=None):
     """Exact face overlay, including one full collar face vs many subfaces.
+
+    _owner_groups maps pieces to their aggregate cell: a face between two
+    pieces of one cell still covers both, but is not issued.
 
     On the GMP route the overlay runs on native rationals held only by
     _assembled's frame; their surcharge is released once that frame is gone.
     """
     kernel = B._resident()
     if kernel is B:
-        return _assembled(candidates, arena, None, None, _face_planes, _plane_arena)
+        return _assembled(candidates, arena, None, None, _face_planes, _plane_arena, _owner_groups)
     with kernel._NativeRetained(arena) as native:
-        return _assembled(candidates, arena, kernel, native, _face_planes, _plane_arena)
+        return _assembled(candidates, arena, kernel, native, _face_planes, _plane_arena, _owner_groups)
 
 
-def _assembled(candidates, arena, kernel, native, _face_planes, _plane_arena):
+def _assembled(candidates, arena, kernel, native, _face_planes, _plane_arena, _owner_groups):
     groups, cells, shapes = {}, {}, {}
     capture = _OVERLAP_OWNER.get() is not None
     gmp = None if kernel is None else kernel._library
@@ -617,7 +620,9 @@ def _assembled(candidates, arena, kernel, native, _face_planes, _plane_arena):
             handle_b, sign_b, poly_b = entries[j]
             a = handle_a['cell_id'] if capture else handle_a
             b = handle_b['cell_id'] if capture else handle_b
-            shared, area = _intersection_with_area(poly_a, poly_b, arena)
+            # _normalised_face gives both sides one winding and one start: equal polygons cover each other.
+            twin = poly_a == poly_b
+            shared, area = (poly_a, None) if twin else _intersection_with_area(poly_a, poly_b, arena)
             if not shared:
                 continue
             if sign_a == sign_b or a == b:
@@ -636,23 +641,33 @@ def _assembled(candidates, arena, kernel, native, _face_planes, _plane_arena):
                         error.add_note('Overlap witness failed: %s: %s' %
                                        (type(capture_error).__name__, capture_error))
                 raise error
-            try:
-                arena.work(8*len(shared)+2)
-                with (kernel or B)._arithmetic([q for p in shared for q in p], arena.resource):
-                    pass    # the clip already made the area; this keeps the width ceiling and its admission
-                # One rational is shared by the two incident lists. This charge
-                # retains its actual width plus both new list references.
-                if native is None:
-                    arena.keep((area,), 2)
-                    kept = area
-                else:
-                    (kept,) = native.retain_values((area,), 2)
-            finally:
-                area = None    # unretained until here: no refusal leaves it in this frame
-            matched_areas[i].append(kept); matched_areas[j].append(kept)
-            opposite[i].append(poly_b); opposite[j].append(poly_a)
+            if twin:
+                matched_areas[i] = matched_areas[j] = None    # fully covered
+            elif matched_areas[i] is not None and matched_areas[j] is not None:
+                # Any other overlap of a covered face meets its twin's side too: a later pair refuses it.
+                try:
+                    arena.work(8*len(shared)+2)
+                    with (kernel or B)._arithmetic([q for p in shared for q in p], arena.resource):
+                        pass    # the clip already made the area; this keeps the width ceiling and its admission
+                    # One rational is shared by the two incident lists. This charge
+                    # retains its actual width plus both new list references.
+                    if native is None:
+                        arena.keep((area,), 2)
+                        kept = area
+                    else:
+                        (kept,) = native.retain_values((area,), 2)
+                finally:
+                    area = None    # unretained until here: no refusal leaves it in this frame
+                matched_areas[i].append(kept); matched_areas[j].append(kept)
+                opposite[i].append(poly_b); opposite[j].append(poly_a)
+            else:
+                area = None    # not recorded, so not booked: nothing may hold it past here
+            if _owner_groups is not None and _owner_groups.get(a, a) == _owner_groups.get(b, b):
+                continue
             issue(plane, shared, ((a, sign_a), (b, sign_b)), encoded_plane)
         for i, (handle, sign, poly) in enumerate(entries):
+            if matched_areas[i] is None:
+                continue
             key = handle['cell_id'] if capture else handle
             for remaining in _unmatched_parts(poly, opposite[i], matched_areas[i], arena, kernel):
                 issue(plane, remaining, ((key, sign),), encoded_plane)

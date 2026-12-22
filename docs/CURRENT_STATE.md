@@ -1,8 +1,8 @@
 # Atlas: current development state
 
-**Source baseline** — `remake` on 22 December 2026, tectonics `0.1.0.dev569` and `atlas-shared` `0.1.49`.
+**Source baseline** — `remake` on 22 December 2026, tectonics `0.1.0.dev570` and `atlas-shared` `0.1.49`.
 
-Moving interfaces now check for complementary cuts before integration. Individual contact saves use v3. Completed v1 enclosures remain reusable. Live IV2 performance remains unmeasured.
+Moving interfaces now check for complementary cuts before integration. Individual contact saves use v3. Completed v1 enclosures remain reusable. Performance of a complete IV2 interval remains unmeasured.
 
 `heat_payload_indexed_patch.materialise` converts trusted indexed metric pairs directly to `mpq` on published and reopened meshes. The recorded IV2 `direct_hho_k2` run bypasses this path.
 

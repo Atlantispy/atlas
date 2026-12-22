@@ -356,6 +356,55 @@ class MeshMpqMigrationTests(unittest.TestCase):
             self.assertEqual((vol, centre), (Q(0), None))
         self.assertEqual(budget.reserved_bytes, 0)
 
+    def _overlay(self, pieces, groups, *, native, skip=True):
+        """The faces issued and their aggregate, for boxes given as (key, lower, upper, kind)."""
+        budget = WorkBudget(1 << 28, max_predicate_work_units=1 << 26)
+        with mock.patch.object(B, '_resident', B._resident if native else lambda: B), B._Arena(budget) as arena:
+            boxes = {key: V.CartesianCell(low, high, budget=budget) for key, low, high, _ in pieces}
+            cells, faces = E._assemble([(key, B._box(boxes[key]), dict(kind=kind)) for key, _, _, kind in pieces],
+                                       arena, _owner_groups=groups if skip else None)
+            return faces, H._aggregate_cells(cells, faces, groups, boxes, arena)
+
+    def test_faces_inside_one_cell_are_not_issued(self):
+        # b's low side is half a, half c. The collar's low side is b's twin, and d sits on b's twin top.
+        pieces = [('a', (0, 0, 0), (1, 1, 1), 'exterior'), ('b', (1, 0, 0), (2, 2, 1), 'exterior'),
+                  ('c', (0, 1, 0), (1, 2, 1), 'exterior'), ('k', (2, 0, 0), (3, 2, 1), 'collar'),
+                  ('d', (1, 0, 1), (2, 2, 2), 'exterior')]
+        for native in (False, True):
+            for inside in ('ab', 'bd'):     # a partial match and a twin
+                with self.subTest(native=native, inside=inside):
+                    groups, clipped, clip = dict.fromkeys(inside, 'cell'), [], E._intersection_with_area
+
+                    def watched(first, second, arena):
+                        clipped.append(first == second)
+                        return clip(first, second, arena)
+                    with mock.patch.object(E, '_intersection_with_area', watched):
+                        every, wanted = self._overlay(pieces, groups, native=native, skip=False)
+                        kept, merged = self._overlay(pieces, groups, native=native)
+                    self.assertEqual(merged, wanted)
+                    self.assertEqual(kept, [f for f in every if f['owners'] not in ([*inside], [*inside[::-1]])])
+                    self.assertEqual(len(every)-len(kept), 1)
+                    self.assertIn('collar-exterior', [f['kind'] for f in merged[1]])
+                    self.assertTrue(clipped and not any(clipped))       # no twin is clipped
+
+    def test_a_third_face_on_a_covered_pair_is_still_refused(self):
+        # a and b meet exactly at z=0, the first shared plane. c then overlaps both, fully or in part.
+        for native in (False, True):
+            for width in (1, Q(1, 2)):
+                pieces = [('a', (0, 0, -1), (1, 1, 0), 'exterior'), ('b', (0, 0, 0), (1, 1, 1), 'exterior'),
+                          ('c', (0, 0, 0), (width, 1, 1), 'exterior')]
+                seen = []
+                token = E._OVERLAP_OWNER.set(lambda *witness: seen.append(witness))
+                try:
+                    with self.subTest(native=native, width=width), self.assertRaisesRegex(V.VolumeError, 'overlapping cells'):
+                        self._overlay(pieces, dict.fromkeys('abc', 'cell'), native=native)
+                finally:
+                    E._OVERLAP_OWNER.reset(token)
+                (plane, first, second, shared), = seen
+                self.assertEqual((plane, first[0], first[3], second[0], second[3]), ((0, 0, 1, 0), 'b', 1, 'c', 2))
+                self.assertEqual(E._area(shared), width)
+                _assert_pure_boundary(self, (first[2], second[2], shared))
+
     def test_empty_kernel_fallback_routes_and_budget_refusals(self):
         budget = WorkBudget(1 << 32, max_predicate_work_units=1 << 28)
         # U-shaped non-convex aggregate has empty strict star-shaped kernel -> must refuse cleanly with 0 leaks.

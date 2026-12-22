@@ -1050,7 +1050,8 @@ def _build_differential_mesh(funding, bounds, supports, *, endpoint,
         with B._ChildArena(arena) as match_scratch:
             face_planes = {}
             cells, faces = E._assemble(_LIVE_MESH.drain(candidates) if _LIVE_MESH is not None else candidates,
-                                       arena, _face_planes=face_planes, _plane_arena=match_scratch)
+                                       arena, _face_planes=face_planes, _plane_arena=match_scratch,
+                                       _owner_groups=groups)
             del candidates
             if aggregate:
                 cells, faces = _aggregate_cells(cells, faces, groups, boxes, arena)
