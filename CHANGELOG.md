@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev575 - 2026-12-22
+
+- The periodic search for new processes under each batch worker now takes one read of the system's process list, shared by workers due at about the same time. The full search runs only when that list shows a process the parent does not own yet under one it does. Each worker's memory and deadline checks, the 0.25-second search interval and the stop and exit checks are unchanged.
+- Halves the process-tree reads the parent makes while watching its workers and removes about 17 s of monitor CPU in the IV2 pair. Elapsed was lower in that pair, but most of the difference came from scheduling, so no speed-up is claimed.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev574 - 2026-12-22
 
 - During end-only volume measurements, workers finish the current query and return unstarted queries for redistribution when the batch reaches its time target. Kept workers default to a 4-second target and an 8-second minimum projected workload. In one instrumented second-interval pair on dev572, the end-mesh stage took 90.5 seconds instead of 106.8. Parent waiting rose from 9.8 to 15.1 seconds. The first arm started under higher background load and the order was not reversed. These timings cover the end-mesh stage alone.

@@ -1,7 +1,10 @@
 """Kept-worker monitoring in the parallel dispatch: the process survey and the completion signal (speed plan R-3)."""
 import io
+import subprocess
+import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -59,6 +62,68 @@ class DiscoverTest(unittest.TestCase):
             # A live entry that has since died is dropped by the next call.
             child.running = grandchild.running = False
             self.assertEqual(owner._discover(), [((10, 1.0), root)])
+
+
+class SurveyTest(unittest.TestCase):
+    """A surveyed worker, its launcher still running: real processes, one shared read of the parent links."""
+    SPAWN = ('import subprocess, sys\nsys.stdin.readline()\n'
+             'late = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE)\n'
+             'print(late.pid, flush=True)\nsys.stdin.readline()\nlate.communicate()\n')
+    ANSWER = 'import pathlib, sys\n(pathlib.Path(sys.stdin.readline().strip())/"done").write_bytes(b"")\nsys.stdin.read()\n'
+
+    def setUp(self):
+        dispatch._PARENTS = None
+
+    def surveyed(self, code, **options):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        process = subprocess.Popen([sys.executable, '-c', code], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.addCleanup(process.communicate)      # end of input ends it
+        worker = _Child(Path(folder.name), 60, 1 << 40, interval=dispatch.SURVEY, **options)
+        worker.process = process
+        deadline = time.monotonic()+30
+        while not worker._survey(process)[1] or not worker._worker_known():
+            self.assertLess(time.monotonic(), deadline)
+        return worker, process
+
+    @staticmethod
+    def late(process):
+        process.stdin.write(b'\n')
+        process.stdin.flush()
+        return int(process.stdout.readline())
+
+    def next_survey(self, worker, process):
+        time.sleep(max(0.0, worker._surveyed+2*dispatch.SURVEY-time.monotonic()))
+        live, whole = worker._survey(process)
+        self.assertTrue(whole)
+        return {identity[0] for identity, _ in live}
+
+    def test_child_started_after_another_workers_read_is_found(self):
+        worker, process = self.surveyed(self.SPAWN)
+        read, _ = dispatch._parents_since(time.monotonic(), dispatch.SURVEY)     # another worker's, before the child
+        worker._surveyed = read-dispatch.SURVEY/2       # due after that read, however long this thread was held up
+        late = self.late(process)
+        time.sleep(max(0.0, worker._surveyed+dispatch.SURVEY-time.monotonic()))
+        live, whole = worker._survey(process)
+        while not whole:        # the clock may still read just under the due time
+            live, whole = worker._survey(process)
+        self.assertIn(late, {identity[0] for identity, _ in live})
+
+    def test_two_workers_find_their_own_children(self):
+        pairs = [self.surveyed(self.SPAWN) for _ in range(2)]
+        late = [self.late(process) for _, process in pairs]
+        found = [self.next_survey(*pair) for pair in pairs]
+        for own, other, pids in ((*late, found[0]), (*late[::-1], found[1])):
+            self.assertIn(own, pids)
+            self.assertNotIn(other, pids)
+
+    def test_lost_signal_still_finishes(self):
+        worker, _ = self.surveyed(self.ANSWER, kept=True)
+        batch = worker.directory/'batch-0'
+        batch.mkdir()
+        (batch/'binding.json').write_bytes(b'{}')
+        (batch/'result.json').write_bytes(b'{"answer": 1}')
+        self.assertEqual(worker.serve(batch, b'{}'), b'{"answer": 1}')
 
 
 class _Pipe(io.BytesIO):

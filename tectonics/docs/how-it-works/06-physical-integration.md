@@ -2487,6 +2487,11 @@ In the [working snapshot](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd
 
 When no report for the batch can be read, the parent now measures the verified, live worker directly and applies the same threshold. RSS stays unknown only if that worker has gone or cannot be measured. The batch's other reported figures stay missing.
 
+While batches run, the parent measures every process it owns on each check. Every quarter
+of a second it also looks for new processes under each worker. Workers due at about the
+same time share one read of the system's process list, and the full search with its
+ownership checks runs only when that list shows a process the parent does not own yet.
+
 A cold root computes its initial component measurements in serial order, with optional
 batches running ahead. A finished worker can take another batch once the parent has
 funded that batch's full one-shot envelope, predicate allowance and 496 MiB process

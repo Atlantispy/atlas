@@ -820,6 +820,22 @@
       "evidence": ["tectonics/tests/integration/test_schedule_parent_reasons.py"]
     },
     {
+      "id": "atlas.parallel.shared-process-survey",
+      "module": "tectonics/tests/integration/test_dispatch_survey_signal.py",
+      "entry_point": "SurveyTest",
+      "purpose": "Require a worker's process search to find a child started after another worker's read of the process list, to give each worker only its own children, and to finish a batch whose completion signal was lost.",
+      "process": "Parallel session unit tests",
+      "owner": "Atlas tectonics",
+      "consumers": ["_Child.run", "_Child.serve"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Small regression with a few short-lived real processes. It does no Atlas calculation.",
+      "classification_refs": ["https://github.com/Atlantispy/atlas/issues/123"],
+      "execution": {"stages":["unit tests"],"trigger":"Integration test discovery","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"unittest"},
+      "on_failure": "Fail the regression when a new child is missed at a due search, another worker's child is taken or a finished batch is not collected.",
+      "affected_by": ["dispatch._parents_since", "_Child._survey", "_Child._discover", "dispatch.SURVEY", "psutil"],
+      "evidence": ["tectonics/tests/integration/test_dispatch_survey_signal.py"]
+    },
+    {
       "id": "atlas.heat.delivered-accuracy",
       "module": "tectonics/tests/integration/test_heat_accuracy.py",
       "entry_point": "measurements, cosine_convergence_study and HeatAccuracyTests",

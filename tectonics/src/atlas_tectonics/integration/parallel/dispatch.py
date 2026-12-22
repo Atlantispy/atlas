@@ -72,6 +72,22 @@ BATCH_LOG = 32                # finished batches named in a session's report
 BATCH_ROWS = 4096             # finished batches whose timing rows a session keeps for its report
 SURVEY = 0.25                 # seconds between two system-wide process surveys of one batch child
 _FACTS_LIMIT = 512            # bounded oldest-inserted entries in BatchParallelSession._facts
+_PARENTS, _PARENTS_LOCK = None, threading.Lock()    # (read at, {pid: parent pid}) of the whole system
+
+
+def _parents_since(due_at, interval):
+    """(read at, {pid: parent pid}) of the whole system, read after due_at and under interval seconds ago.
+
+    Children due at about the same time share one read. _ppid_map is private to psutil: its children() reads it
+    in 7.2.2, so check it before taking another version.
+    """
+    import psutil
+    global _PARENTS
+    with _PARENTS_LOCK:
+        if _PARENTS is None or _PARENTS[0] <= max(due_at, time.monotonic()-interval):
+            read = time.monotonic()
+            _PARENTS = read, psutil._ppid_map()
+        return _PARENTS
 
 
 def _request(support, key, name, pair, width, leaves):
@@ -737,16 +753,27 @@ class _Child:
 
         A system-wide census costs the parent far more than measuring the
         processes it already owns. With an interval, a child whose worker is
-        known and whose launcher still runs is surveyed only that often; in
-        between, the owned processes are checked and measured every round, so
-        the memory guard and the deadline act as promptly as before. A new
+        known and whose launcher still runs is surveyed only that often, from
+        one read of the system's parent links shared with the other children;
+        a process it does not own under one it does is then looked up in full.
+        In between, the owned processes are checked and measured every round,
+        so the memory guard and the deadline act as promptly as before. A new
         descendant is found at the next survey, and nothing is called finished
         without one.
         """
         if (self.interval is not None and self._surveyed is not None and self._worker_known()
-                and process.poll() is None and time.monotonic()-self._surveyed < self.interval):
-            return [(identity, owned) for identity, owned in self._owned.items()
-                    if self._alive(identity, owned)], False
+                and process.poll() is None):
+            due_at = self._surveyed+self.interval
+            if time.monotonic() < due_at:
+                return [(identity, owned) for identity, owned in self._owned.items()
+                        if self._alive(identity, owned)], False
+            self._worker_record()
+            read, parents = _parents_since(due_at, self.interval)
+            live = [(identity, owned) for identity, owned in self._owned.items() if self._alive(identity, owned)]
+            pids = {identity[0] for identity, _ in live}
+            if not any(parent in pids and pid not in pids for pid, parent in parents.items()):
+                self._surveyed = read
+                return live, True
         live = self._discover()
         if self.interval is not None:
             self._surveyed = time.monotonic()
