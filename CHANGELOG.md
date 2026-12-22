@@ -3,6 +3,11 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev567 - 2026-12-22
+
+- Fresh intervals can prepare the default leaf kernel cache alongside the record and width kernels when two compiler processes fit. In a four-run comparison, mean compiled-route setup on the first cold start of a new build fell from 51.2 to 34.1 seconds. Mean peak resident memory during compilation rose by about 235 MB. Warm starts showed no clear change.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev566 - 2026-12-22
 
 - When a kept worker's end-of-batch report can't be read, the parent now measures that verified, live worker directly. Before this, a lost report restarted a healthy worker as if it were too large. The restart limit is unchanged, and a worker that has gone or can't be measured is still restarted. The lost report's timings stay missing. Live IV2 performance remains UNMEASURED.

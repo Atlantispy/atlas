@@ -41,8 +41,8 @@ import os
 import subprocess
 import sys
 import time
-from concurrent.futures import CancelledError
-from contextlib import contextmanager
+from concurrent.futures import CancelledError, ThreadPoolExecutor
+from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass
 from functools import partial
 from hashlib import sha256
@@ -1183,12 +1183,7 @@ def _advance(*, record, save, guard, store, m, FRESH, PRESEAL, sources, root_run
     from atlas_tectonics.integration.geometry import wall_measures    # function-local, as width_gate below
     memo_path = store_directory.with_name(wall_measures.pose_memo_name(store_directory.name))
     held = frozenset() if lineage is None else wall_measures.load_pose_memo(memo_path)
-    record['compiled_clip'] = _compiled_clip_route()
-    record['compiled_leaf_jets'] = _compiled_leaf_jets_route(source_identity=identities['producer_identity'])
-    record['compiled_record_codec'] = _compiled_record_codec_route(source_identity=identities['producer_identity'])
-    record['compiled_record_emitter'] = _compiled_record_emitter_route(source_identity=identities['producer_identity'])
-    record['compiled_width_scan'] = _compiled_width_scan_route(source_identity=identities['producer_identity'])
-    record['compiled_heat_support'] = _compiled_heat_support_route(source_identity=identities['producer_identity'])
+    record.update(_install_compiled_routes(identities['producer_identity']))
     from atlas_tectonics._private.integration.geometry import mi_native_loader as native
     leaf_route = record['compiled_leaf_jets']['route'] == 'compiled:numba-leaf-limbs'
     native.require_factory(leaf_route)
@@ -1213,6 +1208,43 @@ def _advance(*, record, save, guard, store, m, FRESH, PRESEAL, sources, root_run
         # Only this process's entries: the loaded, older histories can no longer be a prefix.
         wall_measures.save_pose_memo(memo_path, held)    # not in a finally: a failed advance saves nothing
         return sealed
+
+
+def _leaf_prewarm_fits():
+    from atlas_shared.machine import resources_gate as RG
+    child = 384 << 20  # above the sampled cold compiler peak of 356 MiB
+    machine = MONITOR.reading()
+    chosen = RG.setting(machine)
+    if RG.launch_width(machine, chosen, child) < 2:
+        return False
+    if chosen['mode'] == 'manual':  # launch_width only applies memory admission in adaptive mode
+        return RG.under_guard(2, child, min(machine['available_bytes'], chosen['memory_bytes'] + RG.RESERVE_BYTES))
+    return True
+
+
+def _install_compiled_routes(source_identity):
+    clip = _compiled_clip_route()
+    pending = None
+    with ExitStack() as stack:
+        if (not os.environ.get('ATLAS_J3_COMPILED_CACHE') and os.environ.get('NUMBA_DISABLE_JIT') != '1'
+                and _leaf_prewarm_fits()):
+            try:
+                from atlas_tectonics._private.integration.geometry import compiled_leaf_jets as J3
+                pool = stack.enter_context(ThreadPoolExecutor(max_workers=1))
+                pending = pool.submit(J3.ensure_warm_cache, J3.default_cache_root(), source_identity=source_identity)
+            except Exception:
+                pass  # Optional import or thread unavailable. Use the ordinary serial route.
+        if pending is None:
+            leaf = _compiled_leaf_jets_route(source_identity=source_identity)
+        codec = _compiled_record_codec_route(source_identity=source_identity)
+        emitter = _compiled_record_emitter_route(source_identity=source_identity)
+        width = _compiled_width_scan_route(source_identity=source_identity)
+    # Only cache preparation overlaps. Install hooks and set the heat worker environment after join.
+    if pending is not None:
+        leaf = _compiled_leaf_jets_route(source_identity=source_identity, pending=pending)
+    return dict(compiled_clip=clip, compiled_leaf_jets=leaf, compiled_record_codec=codec,
+                compiled_record_emitter=emitter, compiled_width_scan=width,
+                compiled_heat_support=_compiled_heat_support_route(source_identity=source_identity))
 
 
 def _compiled_width_scan_route(*, cache_root=None, enable=True, source_identity=None):
@@ -1293,7 +1325,7 @@ def _compiled_heat_support_route(*, source_identity=None):
         return {'route': 'unavailable:' + getattr(exc, 'reason_code', type(exc).__name__), 'generation': None}
 
 
-def _compiled_leaf_jets_route(*, cache_root=None, enable=True, source_identity=None):
+def _compiled_leaf_jets_route(*, cache_root=None, enable=True, source_identity=None, pending=None):
     """Interval producers only: moving_interface_moments._compiled_leaf_factory compiled J-3 route.
 
     On by default using a shared keyed cache under ``compiled_leaf_jets.default_cache_root()``
@@ -1316,8 +1348,11 @@ def _compiled_leaf_jets_route(*, cache_root=None, enable=True, source_identity=N
         if configured:
             route = J3.install()
         else:
-            root = J3.default_cache_root() if cache_root is None else cache_root
-            cache_dir, _ = J3.ensure_warm_cache(root, source_identity=source_identity)
+            if pending is None:
+                root = J3.default_cache_root() if cache_root is None else cache_root
+                cache_dir, _ = J3.ensure_warm_cache(root, source_identity=source_identity)
+            else:
+                cache_dir, _ = pending.result()
             route = J3.install(cache_dir)
         return {'route': route, 'generation': J3.installed_generation()}
     except Exception as error:

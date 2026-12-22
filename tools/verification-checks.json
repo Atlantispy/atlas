@@ -5,6 +5,22 @@
   "coverage_evidence": [],
   "checks": [
     {
+      "id": "atlas.interval.leaf-prewarm",
+      "module": "tectonics/tests/integration/test_run_fresh_interval_prewarm.py",
+      "entry_point": "PrewarmTest",
+      "purpose": "Exercise guarded overlap, hook order, serial fallback and failure isolation without running a compiler.",
+      "process": "Fresh interval unit tests",
+      "owner": "Atlas tectonics",
+      "consumers": ["run_fresh_interval"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Exercises the installer with stand-in compilers during test discovery.",
+      "classification_refs": ["https://github.com/Atlantispy/atlas/issues/123"],
+      "execution": {"stages":["unit tests"],"trigger":"Integration test discovery","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"unittest"},
+      "on_failure": "Fail the affected compiler scheduling case.",
+      "affected_by": ["_install_compiled_routes", "_leaf_prewarm_fits", "_compiled_leaf_jets_route"],
+      "evidence": ["tectonics/tests/integration/test_run_fresh_interval_prewarm.py"]
+    },
+    {
       "id": "atlas.restart.multi-array-read",
       "purpose": "Read empty, single-chunk and multi-chunk arrays through one segment view, keep each output's charge while a slice lives and recover after a failed chunk.",
       "module": "tectonics/src/atlas_tectonics/_private/codecs/compact_restart_store.py",
