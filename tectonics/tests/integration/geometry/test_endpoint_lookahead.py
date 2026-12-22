@@ -1,13 +1,37 @@
 """Endpoint passes of one-job supports still reach a first open, within one horizon of lookahead."""
+from collections import deque
 from fractions import Fraction as Q
+import gc
+import json
+import sys
 from types import SimpleNamespace
 import unittest
 from unittest import mock
 
 from atlas_shared.execution import budgets as R
+from atlas_tectonics._private.codecs.content_cache import create_retained_scope
+from atlas_tectonics._private.integration.geometry import partition_adapter as PA
+from atlas_tectonics._private.integration.geometry import partition_native_patch as PN
+from atlas_tectonics._private.integration.geometry import partition_routing_patch as PR
+from atlas_tectonics.integration.coupling import routing_views as RV
 from atlas_tectonics.integration.geometry import component_volume_auto as A
+from atlas_tectonics.integration.geometry import differential_geometry as G
+from atlas_tectonics.integration.parallel import dispatch as D
 from atlas_tectonics.integration.parallel import profile as PF
 from atlas_tectonics.integration.parallel import selection as SEL
+
+if __package__ == "integration.geometry":
+    from integration.test_differential_mesh_support_reuse import _make_partition_data
+else:
+    from ..test_differential_mesh_support_reuse import _make_partition_data
+
+
+def _parent(budget, policy):
+    store = PF.open_store(None)[0]
+    record = PF.current_binding(budget, code="a" * 64, family="endpoint-volume")
+    return SimpleNamespace(policy=policy, budget=budget, store=store, code="a" * 64, admitted=True,
+                           observer=SimpleNamespace(instrumented=False, session=None),
+                           decision={"binding": dict(record, timing_changed=False), "notes": []})
 
 
 def _pass(costs, *, defer=0, batch_jobs=512, horizon=4096):
@@ -19,11 +43,7 @@ def _pass(costs, *, defer=0, batch_jobs=512, horizon=4096):
     policy = SEL.InterfaceParallelPolicy(mode="auto", minimum_seconds=120.0, workers=6, lookahead=16,
                                          minimum_samples=5, benefit_ratio=1.0, use_exact=False,
                                          batch_seconds=20.0, batch_jobs=batch_jobs, horizon=horizon)
-    store = PF.open_store(None)[0]
-    record = PF.current_binding(budget, code="a" * 64, family="endpoint-volume")
-    parent = SimpleNamespace(policy=policy, budget=budget, store=store, code="a" * 64, admitted=True,
-                             observer=SimpleNamespace(instrumented=False, session=None),
-                             decision={"binding": dict(record, timing_changed=False), "notes": []})
+    parent = _parent(budget, policy)
     now, opened = [0.0], []
     clock = lambda: now[0]  # noqa: E731
 
@@ -82,6 +102,72 @@ class EndpointLookahead(unittest.TestCase):
         self.assertEqual(opened, [])
         self.assertTrue(ae.sated)
         self.assertLessEqual(read.call_count, 32)
+
+
+class DirectReadAhead(unittest.TestCase):
+    """A small support of an in-memory partition is read ahead without writing out its JSON."""
+
+    def setUp(self):
+        self.budget = R.WorkBudget(128 << 20, max_predicate_work_units=1 << 30)
+        self.scope = create_retained_scope(self.budget, process_epoch="direct-read-ahead-test")
+        body, row = _make_partition_data(self.budget)
+        self.view = PA.pack_partition_v2(body, iter([row]), expected_partition_id=G._record_hash(body),
+                                         scope=self.scope)
+
+    def tearDown(self):
+        self.view.close()
+        gc.collect()
+        self.scope.close()
+        gc.collect()
+        self.assertEqual(self.budget.reserved_bytes, 0, self.budget.statistics())
+
+    def _read(self, storage, keep=None):
+        """What one read-ahead leaves for the schedule, and the decoded size its handle states."""
+        policy = SEL.InterfaceParallelPolicy(mode="auto", workers=6, lookahead=16, minimum_samples=5,
+                                             use_exact=False, batch_seconds=20.0, batch_jobs=8, horizon=32)
+        ae = A.AutomaticEndpoints(_parent(self.budget, policy), Q(1, 1000), keep, ("start", "end"))
+        ae.prepare(PN._Supports(self.view))
+        with mock.patch.object(D, "PARENT_STORAGE", storage):
+            ae._read_ahead()
+        jobs = list(ae.jobs or ())
+        handles = [handle for _, handle in ae.handles]
+        for held in handles:
+            self.assertIs(type(held), PR.CompactSupport)
+        found = ([(index, key, endpoint, rest) for index, _, key, endpoint, _, rest in jobs], list(ae.unbound),
+                 ae.cursor, ae.left, ae.read, [(h.support_id, h.encoded_size, h._header.value, h._ref.index)
+                                               for h in handles])
+        sizes = [h.decoded_capacity for h in handles]
+        ae.close()
+        self.assertEqual((ae.handles, ae.unbound, ae.jobs), (deque(), deque(), None))
+        return found, sizes
+
+    def test_same_jobs_and_handle_as_the_full_route(self):
+        # With no transport room the direct handle is refused, so the full route runs.
+        for keep, count in ((None, 1), (lambda key: False, 0)):
+            direct, unknown = self._read(D.PARENT_STORAGE, keep)
+            full, exact = self._read(0, keep)
+            self.assertEqual(direct, full)
+            self.assertEqual(unknown, [None] * count)
+            self.assertEqual(len(exact), count)
+            self.assertTrue(all(type(size) is int for size in exact))
+
+    def test_transport_of_an_unknown_size_uses_its_upper_bound(self):
+        held = object.__new__(PR.CompactSupport)
+        for name, value in (("support_id", "s"), ("decoded_capacity", None), ("encoded_size", 167116)):
+            object.__setattr__(held, name, value)
+        self.assertEqual(D.transport(held), ("s", 167116))
+        object.__setattr__(held, "encoded_size", 167117)
+        self.assertIsNone(D.transport(held))
+        object.__setattr__(held, "decoded_capacity", 1 << 20)    # known, so the bound is not used
+        self.assertEqual(D.transport(held), ("s", 167117))
+
+    def test_decoded_size_stays_within_the_bound(self):
+        digits = 10 ** (sys.int_info.str_digits_check_threshold - 1)
+        for value in ({}, {"": {}}, {"": ""}, {"": 0}, [[[]]], [{}, {}], [0, 9], 0, "", '"\\\n', "\u0001\u00e9\U0001f600",
+                      10 ** 9, -digits, 1.5, 1e-300, [True, False, None]):
+            encoded = json.dumps(value, separators=(",", ":")).encode()
+            with self.subTest(encoded=encoded[:40]):
+                self.assertLessEqual(RV._decoded_json_capacity(encoded), 96 * len(encoded))
 
 
 if __name__ == "__main__":

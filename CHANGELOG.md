@@ -3,6 +3,11 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev571 - 2026-12-22
+
+- Reading supports ahead for endpoint volumes no longer writes out each small support's full JSON only to discard it. This applies to partitions held in memory. Whether a worker can take a support is decided from a safe upper bound on its decoded size. Supports too large for that bound, and saved partitions, keep the exact route. The requests offered and the results are unchanged. In two pairs of second-interval replays, run in opposite orders on dev567, reading ahead took 13.4 and 10.9 seconds less. The enclosure and end mesh together took 34.1 and 16.5 seconds less, but part of that comes from worker timings that vary between runs. Each pair missed one agreed limit. In the first, the enclosure's booking peak was 0.3% higher. In the second, the enclosure took 4.5% longer, mostly in wall work that this doesn't change. The change wasn't timed again on this version.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev570 - 2026-12-22
 
 - Building a thermal mesh no longer issues faces between two pieces of the same physical cell. They were measured, hashed and sorted, then dropped when the pieces were merged. Identical polygons on the two sides of a plane now count as covering each other without being clipped. The merged mesh is unchanged, and overlapping cells are still refused with the same evidence. In one matched pair of second-interval replays, matching the faces and merging the pieces of the end mesh took 85.1 seconds instead of 109.6, and the whole end-mesh build took 311 instead of 339. Peak resident memory during matching and merging fell from 3.02 to 2.71 GB. The finished mesh was identical. The second replay started while the machine was busier, so the pair gives no whole-interval figure. Other intervals and complete runs weren't measured.

@@ -5,6 +5,22 @@
   "coverage_evidence": [],
   "checks": [
     {
+      "id": "atlas.endpoint.direct-read-ahead",
+      "module": "tectonics/tests/integration/geometry/test_endpoint_lookahead.py",
+      "entry_point": "DirectReadAhead",
+      "purpose": "Match the direct and full read-ahead routes, and hold the decoded-size bound that worker admission relies on.",
+      "process": "Endpoint volume read-ahead",
+      "owner": "Atlas tectonics",
+      "consumers": ["AutomaticEndpoints", "compact_transport"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Small synthetic partition and size controls during test discovery.",
+      "classification_refs": ["https://github.com/Atlantispy/atlas/issues/123"],
+      "execution": {"stages":["unit tests"],"trigger":"Integration test discovery","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"unittest"},
+      "on_failure": "Reject changed endpoint requests or an unsafe size bound.",
+      "affected_by": ["AutomaticEndpoints._read_ahead", "compact_transport", "_decoded_json_capacity"],
+      "evidence": ["tectonics/tests/integration/geometry/test_endpoint_lookahead.py"]
+    },
+    {
       "id": "atlas.mesh.inside-faces-not-issued",
       "module": "tectonics/tests/integration/test_mesh_mpq_migration.py",
       "entry_point": "MeshMpqMigrationTests.test_faces_inside_one_cell_are_not_issued",

@@ -889,7 +889,10 @@ def compact_transport(support, maximum, storage):
     """The native transport() size filters, from sizes counted on the issued bytes."""
     if type(support) is not CompactSupport:
         raise TypeError('compact support handle required')
-    if support.encoded_size <= maximum and support.decoded_capacity+65536+4*support.encoded_size <= storage//4:
+    capacity = support.decoded_capacity
+    if capacity is None:    # canonical JSON counts at most 96 bytes per byte ({} and :), see _decoded_json_capacity
+        capacity = 96*support.encoded_size
+    if support.encoded_size <= maximum and capacity+65536+4*support.encoded_size <= storage//4:
         return support.support_id, support.encoded_size
     return None
 

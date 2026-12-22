@@ -136,8 +136,11 @@ class AutomaticEndpoints(S._Rolling):
         The routing-row projector is not called ahead of its serial position.
         """
         index = self.cursor
-        support = self.supports[index]
-        compact = getattr(support, '_compact_ref', None) is not None
+        support = _direct_handle(self.supports, index)
+        compact = support is not None
+        if not compact:
+            support = self.supports[index]
+            compact = getattr(support, '_compact_ref', None) is not None
         if compact:
             # Step 8's retained handle and charged field read; the temporary native support
             # and its retained bytes die here.
@@ -306,6 +309,19 @@ class AutomaticEndpoints(S._Rolling):
         except Exception as error:
             self.parent.decision['notes'].append('endpoint report unavailable: ' + S._text(error))
         self.finished = True
+
+
+def _direct_handle(supports, index):
+    """The retained handle of an in-memory PartitionV2 support, made without writing out its JSON.
+
+    None when its size alone does not show that a worker can take it: the full route counts it exactly."""
+    from atlas_tectonics._private.codecs.record_views import _Memory
+    from atlas_tectonics._private.integration.geometry.partition_native_patch import _is_v2, _Supports
+    if type(supports) is not _Supports or not _is_v2(supports.view) or type(supports.view.record._columns) is not _Memory:
+        return None
+    from atlas_tectonics._private.integration.geometry.partition_routing_patch import retain_compact_by_id
+    held = retain_compact_by_id(supports.view, supports.view.support_id(index))
+    return held if S.D.transport(held) is not None else None
 
 
 def _summary(parts, keep=None, skip_start=None, support=None, row=None):
