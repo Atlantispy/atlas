@@ -3,6 +3,15 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev569 - 2026-12-22
+
+### Documentation
+
+- Explain when geometry rules out material exchange between touching regions.
+- Describe how Atlas matches thermal boundaries and assembles the heat equations.
+- Explain how startup work, memory limits and ordered results affect worker availability.
+- Describe how a restart reads saved arrays and reuses partition constraints.
+
 ## 0.1.0.dev568 - 2026-12-22
 
 - A restarted interval now recognises the constraints of saved partition rows by name and region when it counts pair queries. Before this, each decoded row looked new, so its plane keys were worked out again and kept. Decoded rows also skip a conversion that never changes them. In one matched pair of second-interval replays that restored all 5,966 saved rows, preparing the forces took 47.8 seconds instead of 60.7, and peak resident memory in that stage fell from 1.36 to 0.81 GB. The partition and pair counts were identical. Fresh rows take the same path as before. Fresh, partly restored, first-interval and full-interval runs weren't measured.

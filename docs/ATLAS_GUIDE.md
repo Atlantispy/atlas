@@ -117,6 +117,12 @@ Yes. Imagine a strip of rock that enters a grid cell and leaves again before the
 
 To estimate how much of a box a curved piece of rock occupies, Atlas can draw a simpler shape that safely contains the rock. If that shape fits in a much smaller box, Atlas cuts away the unused space. If the answer is still too uncertain, it splits the box along its longest side. Think of a thin strip crossing a wide map square. Most of the square can be ruled out before measuring the strip in detail.
 
+### Can two pieces touch without exchanging rock?
+
+Yes. Imagine two flat sheets crossing along a line. They touch, but that line has no area through which material can flow. Sometimes the rules defining a moving boundary squeeze the possible contact onto just such a line. The sheets might even line up for an instant. A single instant contributes no lasting transfer at a finite flow rate.
+
+Atlas can skip the detailed calculation when it proves this for the whole interval. If the sheets could remain aligned for part of the interval, the argument fails and Atlas still has to work out the transfer.
+
 ## When a computer has to decide
 
 Suppose a point lies very close to a plate boundary. A tiny numerical error can put it on the wrong side. When fast arithmetic establishes the side unambiguously, that answer can be used. Otherwise a more exact calculation may be needed. An exact tie can have its own physical ownership rule.
@@ -139,6 +145,12 @@ A memory reservation is space the program sets aside in its budget. The operatin
 
 [Execution and resources](SYSTEMS_REFERENCE.md#execution-and-resources) · [Machine limits](../shared/docs/machine.md)
 
+### Why might a worker be idle when work is waiting?
+
+Suppose the first measurement is slow and the next ten finish quickly. Atlas must use the answers in order. It can keep the ten answers without reserving space for ten extra copies of the programs that produced them. During initial measurements it hands a worker's memory booking on to its next batch. The waiting answers still need space, but that worker can get on with the next measurement.
+
+On a first run, Atlas may also have to translate parts of the calculation into machine code. It can prepare two parts at once if there is room. This can shorten startup at the cost of extra memory. A later run can already have both parts ready.
+
 ### Why solve a smaller heat problem?
 
 Imagine a temperature estimate that is a little too warm across an entire region. Correcting one cell at a time may take many passes to clear that broad error. Atlas can group cells through their shared boundaries, estimate a correction on a smaller problem and carry it back to the detailed one. It limits extra passes when the groups have barely reduced the work. The detailed calculation still has to meet its accuracy requirements.
@@ -160,6 +172,10 @@ One interval ends at the instant the next begins. Suppose Atlas established that
 A checkpoint is a place from which some work can be recovered. A summary is a report. Sharing a summary does not give its recipient the data needed to resume a simulation.
 
 When you submit a world or tectonics job again, `preparing` can mean the original submission is still under way. If the job was recorded but its submitter stopped before a worker started, the tools can report `interrupted`. That job can resume. The status alone tells you nothing about whether a physical calculation succeeded.
+
+### Why can a saved interval take time to open?
+
+Think of looking up 239 tables in one book. Atlas can open the index once and use it to find all the requested tables. It still has to read their contents. When rebuilding the heat calculation it can also read just the outlines and positions of the faces it needs. A faster lookup affects only that part of the restart.
 
 ### Can I continue after updating Atlas?
 
