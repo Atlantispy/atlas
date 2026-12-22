@@ -554,6 +554,12 @@ class _Basis:
         H[:,10:] -= WD.T
         GR = mul(G,R)
         GR[9:] += H[10:]
+        scale = self.cast(kappa)
+        if hp and F.K._h3_module() is not None:
+            from .compiled_stiffness import stiffness
+            out = stiffness(R,GR,H,WD,np.array([W for _,W in diag]),scale,BITS,_BLOCK,lambda: _check(self.cancel))
+            if out is not None:
+                return out, np.asarray(m0,float)
         K = mul(R.T,GR)
         K[:10] += H[:10]
         step = _BLOCK if hp else max(1,len(WD))
@@ -563,7 +569,6 @@ class _Basis:
             K[10+s:10+s+step] -= times_P(WD[s:s+step])
         for sl,W in diag:
             K[sl,sl] += W
-        scale = self.cast(kappa)
         if not hp:
             K *= scale
             return K, np.asarray(m0,float)

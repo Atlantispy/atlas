@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev582 - 2026-12-22
+
+- For cells that need 160-bit arithmetic, the direct heat assembly now finishes the local stiffness in compiled code. It works out each entry on its own and stores it as binary64, instead of building the whole matrix from Python numbers and converting it afterwards. The operations and their order are the same, so the stiffness matches bit for bit. If the reviewed MPFR library isn't available, or the arithmetic raises an exceptional flag, the Python expressions run as before.
+- On one saved second-interval mesh, with one thread, heat assembly took 78.2 s instead of 104.3 s with byte-identical results. Mesh setup also ran about 6% faster in the second run, so the comparison cannot isolate the exact saving from the code change. Peak memory was about the same. The heat stage as a whole has not been timed.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev581 - 2026-12-22
 
 - A moving partition now decides whether to use workers from its own requested count. Before this it used the number of interface workers that fitted at launch. If only one fitted, the partition ran without workers and wrote no message, even when it had room for them. In one second-interval replay on dev579, with seven cores set and about 8.4 GB of free memory at launch, the parent worked out all 5,966 rows itself. The partition's own processor, memory and ledger limits still decide how many workers start. This applies with a manual setting and without one. In tests with real workers, the partition and its saved rows matched a serial run. No timing has been measured.

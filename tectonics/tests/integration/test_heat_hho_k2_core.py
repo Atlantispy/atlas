@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import Mock, patch
 import warnings
 
+import gmpy2
 import numpy as np
 from scipy.linalg import LinAlgWarning
 
@@ -1826,6 +1827,62 @@ class DirectHeat(unittest.TestCase):
         geo = None
         gc.collect()
         self.assertEqual(budget.reserved_bytes, 0)
+
+    def test_compiled_stiffness_is_the_python_result_and_declines_a_flag(self):
+        H = core.closure
+        if H.F.K._h3_module() is None:
+            self.skipTest('the reviewed MPFR library is not here')
+        from atlas_tectonics._private.integration.heat import compiled_stiffness
+        rng = np.random.default_rng(9)
+
+        def values(*shape):
+            drawn = np.ldexp(rng.uniform(-1, 1, shape), rng.integers(-60, 60, shape))
+            drawn[rng.random(shape) < .1] = 0.
+            drawn[rng.random(shape) < .1] = -0.
+            made = np.empty(shape, object)
+            made.flat = [gmpy2.mpfr(float(v))/3 for v in drawn.flat]
+            return made
+
+        polls = []
+
+        def stiffness(*operands, scale):
+            return compiled_stiffness.stiffness(*operands, scale, H.BITS, H._BLOCK, lambda: polls.append(1))
+
+        with gmpy2.context(precision=H.BITS):
+            faces, nl = 5, 40
+            R, GR, M, WD, W = operands = [values(*shape) for shape in
+                                          ((19, nl), (19, nl), (20, nl), (6*faces, 20), (faces, 6, 6))]
+            GR[:, 20] = gmpy2.mpfr('-0.0')      # with R[:, 3] positive, K[3, 20] is a sum of -0 terms and stays -0
+            R[:, 3], M[3, 20] = gmpy2.mpfr(1)/7, gmpy2.mpfr('-0.0')
+            scale = gmpy2.mpfr(1)/7
+            K = R.T@GR
+            K[:10] += M[:10]
+            Y = WD[:, 10:]@R[9:]
+            Y[:, :10] += WD[:, :10]
+            K[10:] -= Y
+            for face in range(faces):
+                at = slice(10+6*face, 16+6*face)
+                K[at, at] += W[face]
+            expected = (K*scale).astype(float)
+            self.assertEqual(expected[3, 20], 0.)
+            self.assertTrue(np.signbit(expected[3, 20]))
+            self.assertEqual(stiffness(*operands, scale=scale).tobytes(), expected.tobytes())
+            self.assertEqual(len(polls), 3)     # cancellation is asked before each block of 16 rows
+            self.assertIsNone(stiffness(*operands, scale=gmpy2.inf()))      # 0*inf: the Python expressions decide
+
+        # A real assembly takes the compiled step, and where the library is missing gives the same bytes without it.
+        budget = WorkBudget(1 << 28)
+        geometry = MH.MimeticGeometry(_sheared_grid(2, indexed=True), budget=budget)
+        frame, made = H._frame, []
+        with patch.object(H, '_frame', lambda S: (frame(S)[0], True)):
+            for module in (H.F.K._h3_module(), None):
+                with (patch.object(H.F.K, '_h3_module', lambda module=module: module),
+                      patch.object(compiled_stiffness, 'stiffness', wraps=compiled_stiffness.stiffness) as step,
+                      core.assemble(geometry, 1.7, budget=budget) as assembly):
+                    made.append([(cell.hp, cell.K.tobytes(), cell.m.tobytes()) for cell in assembly.cells])
+                self.assertEqual(step.call_count, len(made[0]) if module else 0)
+        self.assertTrue(all(hp for hp, *_ in made[0]))
+        self.assertEqual(*made)
 
     def test_opt_h1_int64_routes_and_promotion(self):
         from contextlib import ExitStack
