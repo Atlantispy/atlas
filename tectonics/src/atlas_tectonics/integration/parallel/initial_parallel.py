@@ -121,6 +121,11 @@ class InitialParallelSession(ComponentParallelSession):
         header = self._support_headers.get(support.support_id)
         return super()._support_header(support) if header is None else header
 
+    def has_room(self, batches):
+        """Room for one more: fewer than `batches` held, or no more booked than `batches` unfinished ones book."""
+        return len(self.batches) < batches or self.can_hold_batch(
+            ceiling=P.PARENT_STORAGE+batches*(self.child_bytes+P.CHILD_BASELINE))
+
     def close(self):
         try:
             super().close()
@@ -137,9 +142,10 @@ class InitialParallel:
     """Context-scoped opt-in around the initial metrics; see the module docstring.
 
     workers run at most `workers` batches of `batch_jobs` contiguous queries at
-    once; at most `outstanding` launched batches are not yet fully claimed, so
-    a slow early batch does not stop later workers. Nothing here estimates or
-    reorders: batches follow the serial order exactly.
+    once. Launched batches not yet fully claimed may book what `outstanding`
+    unfinished ones do. One whose worker has moved on books its answers only, so
+    more of those fit and a slow early batch does not stop later workers. Nothing
+    here estimates or reorders: batches follow the serial order exactly.
     """
 
     def __init__(self, *, workers, budget, context, batch_jobs=BATCH_JOBS, outstanding=None,
@@ -248,7 +254,7 @@ class InitialParallel:
             return
         try:
             while (self.jobs is not None and session.check() and session.running() < session.workers
-                   and len(session.batches) < self.outstanding):
+                   and session.has_room(self.outstanding)):
                 taken, done = [], False
                 while len(taken) < self.batch_jobs:
                     item = next(self.jobs, None)

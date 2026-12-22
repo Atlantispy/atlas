@@ -3,6 +3,11 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev565 - 2026-12-22
+
+- During a cold root's initial component measurements, a finished batch returns its 496 MiB process booking as soon as its worker's next batch is registered. Later batches can use that room, so a slow early batch no longer leaves workers idle once 15 batches (with five workers) are waiting. The byte ceiling, serial claim order and results are unchanged. Live IV2 performance remains UNMEASURED.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev564 - 2026-12-21
 
 - Each direct heat call's guard record now includes its correction-step count, coarse solver and Krylov basis storage. The solver calculations are unchanged. Live IV2 performance remains UNMEASURED.

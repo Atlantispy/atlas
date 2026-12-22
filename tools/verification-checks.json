@@ -676,6 +676,22 @@
       "evidence": ["tectonics/tests/integration/test_schedule_parent_reasons.py"]
     },
     {
+      "id": "atlas.parallel.initial-launch-window",
+      "module": "tectonics/tests/integration/test_schedule_parent_reasons.py",
+      "entry_point": "The four EndpointVolumeScheduleTests for a returned process booking, a failed launch, the initial window and initial read-ahead",
+      "purpose": "Require a finished initial batch to return its process booking once its successor is registered and to keep it when the launch fails first. Require the window to open only within its byte ceiling, and read-ahead to wait for a full budget and then resume.",
+      "process": "Parallel session unit tests",
+      "owner": "Atlas tectonics",
+      "consumers": ["InitialParallelSession", "InitialParallel"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Small regression on a real budget with stand-in workers. It starts no worker process.",
+      "classification_refs": ["https://github.com/Atlantispy/atlas/issues/123"],
+      "execution": {"stages":["unit tests"],"trigger":"Integration test discovery","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"unittest"},
+      "on_failure": "Fail the regression when a live worker loses its booking, a finished batch keeps one, the ceiling is passed or waiting turns the rest serial.",
+      "affected_by": ["BatchParallelSession._start", "BatchParallelSession._worker_for_successor", "BatchParallelSession.can_hold_batch", "InitialParallelSession.has_room", "InitialParallel._fill"],
+      "evidence": ["tectonics/tests/integration/test_schedule_parent_reasons.py"]
+    },
+    {
       "id": "atlas.heat.delivered-accuracy",
       "module": "tectonics/tests/integration/test_heat_accuracy.py",
       "entry_point": "measurements, cosine_convergence_study and HeatAccuracyTests",

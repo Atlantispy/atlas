@@ -1,6 +1,8 @@
 """R-11: the planner books each request the parent ran itself, with its seconds, under the reason that stood."""
 from collections import deque
+from concurrent.futures import Future
 from fractions import Fraction as Q
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -16,7 +18,7 @@ from atlas_tectonics.integration.parallel import dispatch as D
 from atlas_tectonics.integration.parallel import profile as PF
 from atlas_tectonics.integration.parallel import selection as SEL
 from atlas_tectonics.integration.parallel.binding import OwnedBatchDispatch, VOLUME_SCHEMA
-from atlas_tectonics.integration.parallel.initial_parallel import InitialParallelSession
+from atlas_tectonics.integration.parallel.initial_parallel import InitialParallel, InitialParallelSession
 from atlas_tectonics.integration.parallel.results import FitWitness, SlotLease, raw_capacity
 
 
@@ -637,6 +639,80 @@ class EndpointVolumeScheduleTests(unittest.TestCase):
             sess.kept.clear()
             sess.batches.clear()
             sess.close()
+
+    def _initial_session(self, finished):
+        """An initial session holding `finished` returned batches, each with its own process booking."""
+        with patch('atlas_tectonics.integration.parallel.initial_parallel.initial_ceiling', return_value=2):
+            budget, sess = self._make_batch_session(cls=InitialParallelSession)
+        sess.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(sess.close)
+        sess.pool = SimpleNamespace(submit=lambda *_: Future(), shutdown=lambda **_: None)
+        for index in range(finished):
+            batch, worker, _ = self._attach_batch(sess, index=index)
+            batch['baseline'], worker.baseline = worker.baseline, None
+        sess.stats['started'] = finished
+        return budget, sess
+
+    def _launch_on_finished_worker(self, sess):
+        """The real _start on the first finished worker; only the worker's receipt and the binding are made up."""
+        token = 'tok-%d' % sess.stats['started']
+        binding = SimpleNamespace(encoded=b'{}', record=lambda: {'requests': [{}], 'batch_seconds': None},
+                                  _verify_record=lambda *_, **__: None)
+        with sess.owner.condition, patch.object(D.BatchBinding, '_create_validated', return_value=binding), \
+                patch.object(OwnedBatchDispatch, '_measure_result', side_effect=lambda **_: [(b'answer', 'a'*64)]):
+            return sess._start([{'schema': VOLUME_SCHEMA}], [token], {}, 60.0)
+
+    def test_a_finished_batch_returns_its_process_booking_once_its_successor_is_registered(self):
+        for rss in (64 << 20, D.RECYCLE_RSS_BYTES+1):       # the worker is reused, or stopped and replaced
+            with self.subTest(rss=rss):
+                budget, sess = self._initial_session(1)
+                previous, worker = sess.batches[0], sess.kept[0]
+                worker.rss = rss
+                before = budget.reserved_bytes
+                started = self._launch_on_finished_worker(sess)
+                self.assertEqual(started['child'].worker is worker, rss == 64 << 20)
+                self.assertEqual(previous['baseline'].count, 0)
+                self.assertEqual(budget.reserved_bytes-before, sess.child_bytes)
+
+    def test_a_launch_that_fails_before_registration_leaves_the_finished_batch_its_booking(self):
+        budget, sess = self._initial_session(1)
+        previous, before = sess.batches[0], budget.reserved_bytes
+        with patch.object(sess, '_sync_pose_memo', side_effect=OSError('disk full')), self.assertRaises(OSError):
+            self._launch_on_finished_worker(sess)
+        self.assertEqual(sess.batches, [previous])
+        self.assertEqual(previous['baseline'].count, D.CHILD_BASELINE)
+        self.assertEqual(budget.reserved_bytes, before)
+
+    def test_the_initial_window_opens_after_two_returned_process_bookings(self):
+        _, sess = self._initial_session(3)
+        self.assertTrue(sess.has_room(4))
+        self.assertFalse(sess.has_room(3))
+        sess.batches[0]['baseline'].close()
+        self.assertFalse(sess.has_room(3))      # 496 MiB returned, 624 MiB needed
+        sess.batches[1]['baseline'].close()
+        self.assertTrue(sess.has_room(3))
+
+    def test_initial_read_ahead_waits_for_budget_and_then_resumes(self):
+        budget, sess = self._initial_session(3)
+        for batch in sess.batches[:2]:
+            batch['baseline'].close()
+        with patch('atlas_tectonics.integration.parallel.initial_parallel.initial_ceiling', return_value=2):
+            ahead = InitialParallel(workers=2, budget=budget, context=None, batch_jobs=1, outstanding=3)
+        ahead.session, ahead.cursor = sess, 3
+        ahead.jobs = ahead._jobs([SimpleNamespace(support_id='s')], [('a', 'b', 'c', 'd')], lambda: ahead.cursor)
+        launched = []
+
+        def launch(_, taken):
+            launched.extend(index for index, _, _ in taken)
+
+        with patch.object(sess, 'check', return_value=True), patch.object(ahead, '_launch', side_effect=launch):
+            other = budget.reserve(budget.available_bytes-sess.child_bytes)
+            with other:
+                ahead._fill()
+                self.assertEqual((launched, ahead.cursor), ([], 3))
+                self.assertIsNotNone(ahead.jobs)
+            ahead._fill()
+        self.assertEqual(launched, [3])
 
 
 class ColdPlannerTests(unittest.TestCase):

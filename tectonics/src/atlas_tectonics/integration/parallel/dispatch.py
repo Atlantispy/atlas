@@ -1846,7 +1846,7 @@ class BatchParallelSession(InterfaceParallelSession):
     A real unconfirmed shutdown remains failed and charged. These safeguards
     do not make the lower-level funding operations interruption-atomic.
     """
-    _immediate_reuse = False  # cold root keeps the one-shot booking for each batch
+    _immediate_reuse = False  # cold root books a worker process with each batch, not with each kept worker
 
     def __init__(self, *, budget, max_width_m3, max_leaves, wall, workers=2, child_bytes=128 << 20,
                  predicate_units=1 << 34, timeout_seconds=1800, budget_fraction=1.0, keep_workers=False,
@@ -2260,11 +2260,16 @@ class BatchParallelSession(InterfaceParallelSession):
             batch['baseline'].count for batch in tuple(self.batches) if batch.get('baseline') is not None)
         return None, held, self.child_bytes+CHILD_BASELINE
 
-    def can_hold_batch(self, *, kind=None, batch_seconds=_UNSET):
-        """The scheduler's forecast of the funding and answer checks that _start makes under the owner lock."""
+    def can_hold_batch(self, *, kind=None, batch_seconds=_UNSET, ceiling=None):
+        """The scheduler's forecast of the funding and answer checks that _start makes under the owner lock.
+
+        ``ceiling``: the most bytes this session may then have booked, where a caller sets one.
+        """
         if self.owner is None or self.closed or self.budget is None or self.owner.state != 'ACTIVE':
             return False
         worker, held, need = self._next_booking_need()
+        if ceiling is not None and held+need > ceiling:
+            return False
         if self.keep and not self._immediate_reuse and worker is None and len(self.kept) >= self.workers:
             return False
         kind = self.kind if kind is None else kind
@@ -2467,7 +2472,7 @@ class BatchParallelSession(InterfaceParallelSession):
         if fit is None:
             self._record_stat(pass_key, 'refused')
             return None
-        baseline = batch = None
+        baseline = batch = handed = None
         try:
             if worker is None:
                 baseline = SlotLease.attempt(R, self.budget, CHILD_BASELINE)
@@ -2495,7 +2500,7 @@ class BatchParallelSession(InterfaceParallelSession):
                 child = _Child(path, timeout, CHILD_BASELINE+self.child_bytes, interval=SURVEY, leaf_cache=self._leaf_cache)
             else:
                 if self._immediate_reuse:
-                    worker = self._worker_for_successor()
+                    worker, handed = self._worker_for_successor()
                 if worker is None:
                     home = Path(self.directory.name)/('worker-%d' % self._homes)
                     home.mkdir()
@@ -2536,6 +2541,9 @@ class BatchParallelSession(InterfaceParallelSession):
                 if memo_version is not None:
                     worker._pose_memo_version = memo_version
             self.batches.append(batch)
+            if handed is not None:
+                # The batch just registered books the worker process now; a launch that fails earlier leaves this.
+                handed['baseline'].close()
             for identity in batch['input_ids']:
                 self._input_refs[identity] = self._input_refs.get(identity, 0)+1
             self._trim_inputs()
@@ -2648,15 +2656,19 @@ class BatchParallelSession(InterfaceParallelSession):
                 on_wait()
 
     def _worker_for_successor(self):
-        """The successor already holds its full one-shot booking and its binding is ready."""
+        """(free worker or None, the finished batch received for it or None).
+
+        The successor already holds its full one-shot booking and its binding is ready. The finished
+        batch comes back even when its worker was recycled: the successor's booking replaces its own.
+        """
         for worker in self.kept:
             previous = worker.batch
             if previous is not None and self.done(previous):
                 ready = self._receive(previous, redispatch=True)
                 if previous['failed']:
                     raise RuntimeError(self.last_error or 'worker handback failed')
-                return ready
-        return None
+                return ready, previous
+        return None, None
 
     def _member(self, batch, index, request, budget):
         """One member at its serial position: (funded measure or None, whether to revoke)."""
@@ -2667,9 +2679,6 @@ class BatchParallelSession(InterfaceParallelSession):
             self._record_stat(pass_key, 'declined')
             batch['declined'] += 1
             return None, True
-        if self._immediate_reuse and batch['baseline'].count:
-            # Early receipt for redispatch leaves this lease at its original serial release point.
-            batch['baseline'].close()
         answer, batch['answers'][index] = batch['answers'][index], None
         batch['left'] -= 1
         result, failed = None, False
@@ -2725,7 +2734,7 @@ class BatchParallelSession(InterfaceParallelSession):
             self._record_peak(pass_key, 'peak_child_rss', child.peak_rss)
             batch['fit'].complete()
             # The child process is gone, or a kept worker has finished with this batch and keeps
-            # a funded baseline. Early redispatch preserves the old booking until its first claim.
+            # a funded baseline. On a redispatch _start returns the old booking once the successor is registered.
             if batch['baseline'] is not None and not redispatch:
                 batch['baseline'].close()
             cut = None

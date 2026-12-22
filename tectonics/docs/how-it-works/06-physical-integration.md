@@ -2487,8 +2487,13 @@ In the [working snapshot](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd
 
 A cold root computes its initial component measurements in serial order, with optional
 batches running ahead. A finished worker can take another batch once the parent has
-funded that batch's full one-shot envelope, predicate allowance and 256 MiB baseline.
-The previous batch keeps its original booking until its first claim or retirement.
+funded that batch's full one-shot envelope, predicate allowance and 496 MiB process
+booking. Once the new batch is registered, the previous batch returns its own process
+booking and keeps its 128 MiB envelope until it is claimed or retired. A launch that
+fails earlier leaves the previous booking in place. Finished batches waiting for the
+parent therefore take little room, and later batches can start while a slow early one
+runs. The waiting and running batches may book no more bytes than three unfinished
+batches per worker. Beyond that number of batches, a full budget makes the launch wait.
 When the parent receives a result without an admitted successor, it stops the worker
 before adopting the result. Unknown or over-baseline worker RSS requires recycling.
 Seeded readers and restart use their existing admission policy. Successor intervals
