@@ -405,6 +405,47 @@ class MeshMpqMigrationTests(unittest.TestCase):
                 self.assertEqual(E._area(shared), width)
                 _assert_pure_boundary(self, (first[2], second[2], shared))
 
+    def test_two_polygons_that_do_not_overlap_are_clipped_once_a_plane(self):
+        # A cube each side of z=0, both cut along one diagonal: the four halves meet z=0 as two triangles, twice each.
+        def assemble(native, extra=False, back=False):
+            budget, found, clip = WorkBudget(1 << 28, max_predicate_work_units=1 << 26), [], E._intersection_with_area
+
+            def watched(first, second, arena):
+                got = clip(first, second, arena)
+                found.append(bool(got[0]))
+                return got
+            with mock.patch.object(B, '_resident', B._resident if native else lambda: B), B._Arena(budget) as arena, \
+                    mock.patch.object(E, '_intersection_with_area', watched):
+                pieces = []
+                for side, low in (('below', -1), ('above', 0)):
+                    cube = B._box(V.CartesianCell((0, 0, low), (1, 1, low+1), budget=budget))
+                    halves = B._split(cube, (Q(1), Q(1), Q(0), Q(1)), arena)
+                    pieces += [(f'{half} {side}', part, dict(kind='exterior')) for half, part in zip('ab', halves, strict=True)]
+                if extra:
+                    small = V.CartesianCell((0, 0, 0), (Q(1, 4), Q(1, 4), 1), budget=budget)
+                    pieces.append(('c', B._box(small), dict(kind='exterior')))
+                return E._assemble(pieces[::-1] if back else pieces, arena), found
+
+        for native in (False, True):
+            with self.subTest(native=native):
+                (cells, faces), found = assemble(native)
+                self.assertEqual(found, [False]*3)      # once each on z=-1, 0 and 1
+                shared = sorted(sorted(f['owners']) for f in faces if len(f['owners']) == 2)
+                self.assertEqual(shared, [['a above', 'a below'], ['a above', 'b above'],
+                                          ['a below', 'b below'], ['b above', 'b below']])
+                self.assertEqual(len(faces), 16)
+                self.assertEqual(assemble(native, back=True)[0][0], cells)
+                # Remembering that the halves miss each other must not hide a third cell inside one of them.
+                seen = []
+                token = E._OVERLAP_OWNER.set(lambda *witness: seen.append(witness))
+                try:
+                    with self.assertRaisesRegex(V.VolumeError, 'overlapping cells'):
+                        assemble(native, extra=True)
+                finally:
+                    E._OVERLAP_OWNER.reset(token)
+                (plane, first, second, shared), = seen
+                self.assertEqual((plane, {first[0], second[0]}, E._area(shared)), ((0, 0, 1, 0), {'b above', 'c'}, Q(1, 16)))
+
     def test_empty_kernel_fallback_routes_and_budget_refusals(self):
         budget = WorkBudget(1 << 32, max_predicate_work_units=1 << 28)
         # U-shaped non-convex aggregate has empty strict star-shaped kernel -> must refuse cleanly with 0 leaks.

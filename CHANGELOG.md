@@ -3,6 +3,11 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev572 - 2026-12-22
+
+- Building a thermal mesh no longer compares the same two polygons again once they are known not to overlap. Most polygons lie on a plane twice, once from each side, so such a pair could be compared up to four times. The mesh is unchanged, and overlapping cells are still refused with the same evidence. Skipping comparisons also skips their work charges. In one matched pair of second-interval replays, matching the faces of the end mesh took 45.8 seconds instead of 66.3, and the whole end-mesh build took 264 instead of 284. Comparisons fell from 170,285 to 52,451, and both runs found the same 604 overlaps. The finished mesh was identical. Peak resident memory was about the same, while peak committed memory and the booking peak rose by 0.01% or less. Both runs carried light timing instrumentation. The order wasn't reversed, and other intervals and complete runs weren't measured.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev571 - 2026-12-22
 
 - Reading supports ahead for endpoint volumes no longer writes out each small support's full JSON only to discard it. This applies to partitions held in memory. Whether a worker can take a support is decided from a safe upper bound on its decoded size. Supports too large for that bound, and saved partitions, keep the exact route. The requests offered and the results are unchanged. In two pairs of second-interval replays, run in opposite orders on dev567, reading ahead took 13.4 and 10.9 seconds less. The enclosure and end mesh together took 34.1 and 16.5 seconds less, but part of that comes from worker timings that vary between runs. Each pair missed one agreed limit. In the first, the enclosure's booking peak was 0.3% higher. In the second, the enclosure took 4.5% longer, mostly in wall work that this doesn't change. The change wasn't timed again on this version.

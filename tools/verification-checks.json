@@ -21,6 +21,22 @@
       "evidence": ["tectonics/tests/integration/geometry/test_endpoint_lookahead.py"]
     },
     {
+      "id": "atlas.mesh.missed-pairs-clipped-once",
+      "module": "tectonics/tests/integration/test_mesh_mpq_migration.py",
+      "entry_point": "MeshMpqMigrationTests.test_two_polygons_that_do_not_overlap_are_clipped_once_a_plane",
+      "purpose": "Compare two polygons that do not overlap once a plane, and still refuse a third cell that overlaps one of them.",
+      "process": "Thermal mesh unit tests",
+      "owner": "Atlas tectonics",
+      "consumers": ["Differential thermal mesh"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Focused regression outside the production run.",
+      "classification_refs": ["https://github.com/Atlantispy/atlas/issues/123"],
+      "execution": {"stages":["unit tests"],"trigger":"Integration test discovery","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"unittest with PYTHONHASHSEED=0"},
+      "on_failure": "Fail the affected comparison or refusal case.",
+      "affected_by": ["exterior_mesh._assembled"],
+      "evidence": ["tectonics/tests/integration/test_mesh_mpq_migration.py"]
+    },
+    {
       "id": "atlas.mesh.inside-faces-not-issued",
       "module": "tectonics/tests/integration/test_mesh_mpq_migration.py",
       "entry_point": "MeshMpqMigrationTests.test_faces_inside_one_cell_are_not_issued",

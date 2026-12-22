@@ -614,57 +614,68 @@ def _assembled(candidates, arena, kernel, native, _face_planes, _plane_arena, _o
         encoded_plane = [_enc(q) for q in plane]
         opposite = {i: [] for i in range(len(entries))}
         matched_areas = {i: [] for i in range(len(entries))}
-        # The extents are vertices _native_poly already settled: only the reference allowance is new.
-        for i, j in _candidate_pairs(entries, arena, None if native is None else native.keep):
-            handle_a, sign_a, poly_a = entries[i]
-            handle_b, sign_b, poly_b = entries[j]
-            a = handle_a['cell_id'] if capture else handle_a
-            b = handle_b['cell_id'] if capture else handle_b
-            # _normalised_face gives both sides one winding and one start: equal polygons cover each other.
-            twin = poly_a == poly_b
-            shared, area = (poly_a, None) if twin else _intersection_with_area(poly_a, poly_b, arena)
-            if not shared:
-                continue
-            if sign_a == sign_b or a == b:
-                area = None
-                error = V.VolumeError('positive same-side thermal-face overlap reveals overlapping cells')
-                owner = _OVERLAP_OWNER.get()
-                if owner is not None:
-                    if kernel is not None:
-                        # The diagnostic owner sees the reference's Fractions.
-                        poly_a, poly_b, shared = (tuple(tuple(map(kernel._exact, p)) for p in poly)
-                                                  for poly in (poly_a, poly_b, shared))
+        # Most polygons are here twice, once from each side, so two that miss each other would be clipped up to four times.
+        # shortcut: held inside _candidate_pairs' allowance per entry and pair, book them if that allowance shrinks.
+        first, empty = {}, set()
+        try:
+            ids = [first.setdefault(poly, i) for i, (_, _, poly) in enumerate(entries)]
+            # The extents are vertices _native_poly already settled: only the reference allowance is new.
+            for i, j in _candidate_pairs(entries, arena, None if native is None else native.keep):
+                handle_a, sign_a, poly_a = entries[i]
+                handle_b, sign_b, poly_b = entries[j]
+                a = handle_a['cell_id'] if capture else handle_a
+                b = handle_b['cell_id'] if capture else handle_b
+                # _normalised_face gives both sides one winding and one start: equal polygons cover each other.
+                pair = min(ids[i], ids[j]), max(ids[i], ids[j])
+                if pair in empty:
+                    continue
+                twin = ids[i] == ids[j]
+                shared, area = (poly_a, None) if twin else _intersection_with_area(poly_a, poly_b, arena)
+                if not shared:
+                    empty.add(pair)
+                    continue
+                if sign_a == sign_b or a == b:
+                    area = None
+                    error = V.VolumeError('positive same-side thermal-face overlap reveals overlapping cells')
+                    owner = _OVERLAP_OWNER.get()
+                    if owner is not None:
+                        if kernel is not None:
+                            # The diagnostic owner sees the reference's Fractions.
+                            poly_a, poly_b, shared = (tuple(tuple(map(kernel._exact, p)) for p in poly)
+                                                      for poly in (poly_a, poly_b, shared))
+                        try:
+                            owner(plane, (a, sign_a, poly_a, i, handle_a),
+                                  (b, sign_b, poly_b, j, handle_b), shared)
+                        except Exception as capture_error:
+                            error.add_note('Overlap witness failed: %s: %s' %
+                                           (type(capture_error).__name__, capture_error))
+                    raise error
+                if twin:
+                    matched_areas[i] = matched_areas[j] = None    # fully covered
+                elif matched_areas[i] is not None and matched_areas[j] is not None:
+                    # Any other overlap of a covered face meets its twin's side too: a later pair refuses it.
                     try:
-                        owner(plane, (a, sign_a, poly_a, i, handle_a),
-                              (b, sign_b, poly_b, j, handle_b), shared)
-                    except Exception as capture_error:
-                        error.add_note('Overlap witness failed: %s: %s' %
-                                       (type(capture_error).__name__, capture_error))
-                raise error
-            if twin:
-                matched_areas[i] = matched_areas[j] = None    # fully covered
-            elif matched_areas[i] is not None and matched_areas[j] is not None:
-                # Any other overlap of a covered face meets its twin's side too: a later pair refuses it.
-                try:
-                    arena.work(8*len(shared)+2)
-                    with (kernel or B)._arithmetic([q for p in shared for q in p], arena.resource):
-                        pass    # the clip already made the area; this keeps the width ceiling and its admission
-                    # One rational is shared by the two incident lists. This charge
-                    # retains its actual width plus both new list references.
-                    if native is None:
-                        arena.keep((area,), 2)
-                        kept = area
-                    else:
-                        (kept,) = native.retain_values((area,), 2)
-                finally:
-                    area = None    # unretained until here: no refusal leaves it in this frame
-                matched_areas[i].append(kept); matched_areas[j].append(kept)
-                opposite[i].append(poly_b); opposite[j].append(poly_a)
-            else:
-                area = None    # not recorded, so not booked: nothing may hold it past here
-            if _owner_groups is not None and _owner_groups.get(a, a) == _owner_groups.get(b, b):
-                continue
-            issue(plane, shared, ((a, sign_a), (b, sign_b)), encoded_plane)
+                        arena.work(8*len(shared)+2)
+                        with (kernel or B)._arithmetic([q for p in shared for q in p], arena.resource):
+                            pass    # the clip already made the area; this keeps the width ceiling and its admission
+                        # One rational is shared by the two incident lists. This charge
+                        # retains its actual width plus both new list references.
+                        if native is None:
+                            arena.keep((area,), 2)
+                            kept = area
+                        else:
+                            (kept,) = native.retain_values((area,), 2)
+                    finally:
+                        area = None    # unretained until here: no refusal leaves it in this frame
+                    matched_areas[i].append(kept); matched_areas[j].append(kept)
+                    opposite[i].append(poly_b); opposite[j].append(poly_a)
+                else:
+                    area = None    # not recorded, so not booked: nothing may hold it past here
+                if _owner_groups is not None and _owner_groups.get(a, a) == _owner_groups.get(b, b):
+                    continue
+                issue(plane, shared, ((a, sign_a), (b, sign_b)), encoded_plane)
+        finally:
+            first = ids = empty = None      # no refusal leaves them in this frame
         for i, (handle, sign, poly) in enumerate(entries):
             if matched_areas[i] is None:
                 continue
