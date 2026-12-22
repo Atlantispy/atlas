@@ -1645,7 +1645,7 @@
     },
     {
       "id": "atlas.geometry.fixed-wall-lookahead",
-      "purpose": "Exercise fixed-wall cost prediction and conditional unscreened scaling, window-stride/cutoff progress, per-class screen disablement, exact zero wall carry with matching record, work, progress, credit and bounded reservations, single-support screen reuse with exceptional _WallBoxOwner release, and physical visit order when a waiting worker requests more events.",
+      "purpose": "Exercise fixed-wall cost prediction and conditional unscreened scaling, window-stride/cutoff progress, per-class screen disablement, a second look at walls queued before their class had an estimate, exact zero wall carry with matching record, work, progress, credit and bounded reservations, single-support screen reuse with exceptional _WallBoxOwner release, and physical visit order when a waiting worker requests more events.",
       "module": "atlas_shared.execution.schedule and atlas_tectonics.integration.geometry/parallel",
       "process": "Fixed-wall scheduling qualification",
       "entry_point": "unittest test_schedule_parent_reasons, test_wall_screen_cache and test_exterior_wall_facts_cache",
@@ -1661,7 +1661,7 @@
         "actual_enabled": "ON_WHEN_INVOKED",
         "control": "Tectonics test discovery"
       },
-      "on_failure": "A focused test fails on incorrect pricing or conditional unscreened scaling, stalled window-stride or cutoff progress, cross-class screening disablement, lost event order, incorrect proof reuse, lost ledger or timing credit, or leaked _WallBoxOwner/retained scratch on unwind.",
+      "on_failure": "A focused test fails on incorrect pricing or conditional unscreened scaling, stalled window-stride or cutoff progress, cross-class screening disablement, waiting walls left unscreened or wrongly booked, lost event order, incorrect proof reuse, lost ledger or timing credit, or leaked _WallBoxOwner/retained scratch on unwind.",
       "affected_by": ["wall schedule, window stride, per-class screening, and scratch ownership changes"],
       "evidence": [
         "tectonics/tests/integration/test_schedule_parent_reasons.py",

@@ -2514,6 +2514,17 @@ as a newly measured endpoint. If that query was already in a speculative batch,
 the scheduler keeps the batch funded until its remaining queries are consumed
 and excludes the affected batch from timing estimates.
 
+The wall pass can try an exact zero proof on an eligible queued wall once its
+class has a time estimate. A class needs five timed full calculations by
+default, so the earliest walls are queued without that check. When the
+estimate arrives, the pass returns to the waiting walls of that class, nearest
+first, and checks up to 32 queued positions before each wall the parent
+handles. The scheduler then prices the undecided walls as full calculations
+and leaves the zero ones out. After 512 checks, a class stops being screened if
+the checks have cost at least as much time as the zero walls they removed and
+the full walls they found are worth. Using a stored zero proof later returns
+time to its class, so a stopped class can start being screened again.
+
 The same module also chooses individual contacts for automatic interface
 and non-rolling wall dispatch. The cost model selects eligible serial
 positions whose estimated saving pays for the workers. The dispatcher

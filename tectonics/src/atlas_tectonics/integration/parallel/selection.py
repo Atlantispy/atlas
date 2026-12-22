@@ -88,6 +88,7 @@ DEFAULT_HORIZON = 4096
 KEPT_WALL_HORIZON = 16384
 KEPT_WALL_BATCH_SECONDS = 4.0
 KEPT_WALL_MINIMUM_SECONDS = 20.0
+RESCREEN_PER_STEP = 32     # waiting walls looked at again before each of the parent's own
 
 
 def _batch_target(policy, family):
@@ -1878,6 +1879,7 @@ class _RollingWalls(_Rolling):
         self._screen_cache = [None]     # the last screened support's decode: a support's walls come together
         self._class_screen = {}
         self._screen_verdicts = _ScreenVerdicts(self.report['screen'])
+        self._late = []     # positions still to screen, nearest last: offered before their class had an estimate
         self._pull = None
 
     def _fill(self):
@@ -1946,8 +1948,40 @@ class _RollingWalls(_Rolling):
             self._clear_screen()
 
     def _clear_screen(self):
+        self._late.clear()
         self._screen_verdicts.clear()
         D.WallParallelSession.clear_screen(self._screen_cache)
+
+    def _learn(self, label, integrator, seconds):
+        # Only a timed full calculation can give a class its estimate, and only a running schedule can use it.
+        live = integrator and seconds is not None and self.schedule is not None and self.schedule.stopped is None
+        before = self._expect(label) if live else None
+        super()._learn(label, integrator, seconds)
+        if not live or before is not None and before[0] > 0:
+            return
+        now = self._expect(label)
+        if now is not None and now[0] > 0:
+            waiting = (at for at, entry in enumerate(self.schedule.ahead, self.schedule.position) if entry[3] == label)
+            self._late = sorted({*self._late, *waiting}, reverse=True)
+
+    def _look_again(self):
+        """Screen the nearest waiting walls, booking each answer as Schedule.offer would have."""
+        schedule, late = self.schedule, self._late
+        for _ in range(min(len(late), RESCREEN_PER_STEP)):
+            at = late.pop()-schedule.position
+            if at <= 0:
+                continue    # passed, or the parent's next: a screen cannot pay for itself there
+            entry = schedule.ahead[at]
+            if entry[2] is not None or entry[4] is not None or entry[6] or entry[7]:
+                continue
+            verdict = self._screen(schedule, entry[0], entry[3])
+            if verdict == 'decided':
+                entry[4] = 0.0, 0.0
+            elif verdict == 'integrator':
+                entry[7], entry[5] = True, self._expect(entry[3])[0]/self._share(entry[3])
+                schedule._sight += entry[5]     # it added nothing when offered
+                schedule._tail_sight = None
+                schedule.wake()
 
     @property
     def screen_consumer(self):
@@ -1975,7 +2009,8 @@ class _RollingWalls(_Rolling):
     def _screen(self, schedule, job, label):
         """Screen only classes for which the lookahead proof pays.
 
-        Only exact zero proofs can displace the parent's prefix. Unresolved walls still pay twice.
+        Only exact zero proofs can displace the parent's prefix. Unresolved walls still pay twice, but the look
+        has found the scheduler a full calculation, so the class is credited with the price it now carries.
         """
         screen = self.report['screen']
         found = schedule._estimate(label)
@@ -2010,7 +2045,7 @@ class _RollingWalls(_Rolling):
         screen['decided'] += outcome == 'decided'
         screen['saved'] += saved
         stats[0] += 1
-        stats[1] += saved-elapsed
+        stats[1] += (found[0]/schedule._share(label)*schedule.scale if outcome == 'integrator' else saved)-elapsed
         if stats[0] >= 512 and stats[1] <= 0:
             if all(other[0] >= 512 and other[1] <= 0 for other in self._class_screen.values()):
                 screen['off'] = True    # every class screened so far has stopped screening
@@ -2064,8 +2099,16 @@ class _RollingWalls(_Rolling):
             self._pinned = self.batch_target is not None
             if not self._pinned:
                 schedule.reached()
+            if self._late and schedule.stopped is None:
+                try:
+                    self._look_again()
+                except Exception as error:
+                    schedule._stop('schedule error', _text(error))
+                    self._clear_screen()
             self._widen()
             schedule.advance()
+            if schedule.stopped is not None:
+                self._late.clear()
         self._begin()
         if self.window is not None:
             self.window.begin_interface()

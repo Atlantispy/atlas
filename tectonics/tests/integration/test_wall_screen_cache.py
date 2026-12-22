@@ -2,6 +2,7 @@
 from collections import deque
 from fractions import Fraction as Q
 import gc
+from itertools import count
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -21,8 +22,10 @@ from atlas_tectonics._private.integration.geometry import partition_routing_patc
 
 if __package__ == 'integration':
     from fixtures.differential_fixtures import ident as _ident
+    from integration.test_schedule_parent_reasons import _HandbackSession
 else:
     from ..fixtures.differential_fixtures import ident as _ident
+    from .test_schedule_parent_reasons import _HandbackSession
 
 
 def _q(val):
@@ -131,13 +134,13 @@ def _make_partition_data(budget, count=3):
     return body, supports
 
 
-def _make_rolling_walls(budget, *, screen_bytes=8 << 20, screen_units=65536, batch_seconds=20.0):
+def _make_rolling_walls(budget, *, screen_bytes=8 << 20, screen_units=65536, batch_seconds=20.0, minimum_samples=1):
     policy = SEL.InterfaceParallelPolicy(
         mode="auto",
         minimum_seconds=0.0,
         workers=2,
         lookahead=16,
-        minimum_samples=1,
+        minimum_samples=minimum_samples,
         benefit_ratio=1.0,
         screen_bytes=screen_bytes,
         screen_units=screen_units,
@@ -484,7 +487,7 @@ class WallScreenCacheTests(unittest.TestCase):
         try:
             row0 = self.supports[0]
             k0 = row0["components"][0]["logical_cell_id"]
-            self._seed_class(rolling, components, boxes, k0, row0, row0["components"][0], 2, 0, mean_s=0.01)
+            self._seed_class(rolling, components, boxes, k0, row0, row0["components"][0], 2, 0, mean_s=0.0015)
             ticks = [0.0]
             screen_calls = [0]
 
@@ -503,12 +506,12 @@ class WallScreenCacheTests(unittest.TestCase):
                 self.assertEqual(rolling.report["screen"]["screened"], 64)
                 self.assertFalse(rolling.report["screen"]["off"])
 
-                # 447 more undecided walls (511 total < 512): still stays enabled.
+                # 447 more undecided walls, each found to cost less than its screen (511 total < 512): still enabled.
                 rolling.offer(window64 * 6 + window64[:63])
                 self.assertEqual(rolling.report["screen"]["screened"], 511)
                 self.assertFalse(rolling.report["screen"]["off"])
 
-                # Crossing 512 cumulative screened walls with seconds >= saved disables screening.
+                # At 512 screened walls, a class that has cost more than it found stops.
                 rolling.offer(window64[:1])
                 self.assertEqual(rolling.report["screen"]["screened"], 512)
                 self.assertGreater(rolling.report["screen"]["seconds"], rolling.report["screen"]["saved"])
@@ -617,6 +620,164 @@ class WallScreenCacheTests(unittest.TestCase):
             self.assertEqual(prepared.budget.reserved_bytes, 0)
         finally:
             D.WallParallelSession.clear_screen(cache)
+
+
+class WaitingWallTests(unittest.TestCase):
+    """Walls offered before their class had an estimate are screened once it has one."""
+
+    def setUp(self):
+        self.budget = R.WorkBudget(64 << 20, max_predicate_work_units=1 << 30)
+        self.rolling = _make_rolling_walls(self.budget, minimum_samples=5)[0]
+        self.schedule = self.rolling.schedule
+        self.label = '["wall",8,0,%d]'.__mod__
+        self.asked = []
+        for patch in (mock.patch.object(self.rolling, "_label", side_effect=lambda key, axis, end: self.label(axis)),
+                      mock.patch.object(self.rolling, "_shippable", return_value=True),
+                      mock.patch.object(self.rolling, "_weigh", return_value=()),
+                      mock.patch.object(D, "_wall_request", side_effect=lambda support, key, *rest: key),
+                      mock.patch.object(D.WallParallelSession, "_screen", side_effect=self._screen)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        # The schedule holds these two by reference from its construction.
+        self.schedule._shippable, self.schedule._weigh = self.rolling._shippable, self.rolling._weigh
+
+    def tearDown(self):
+        self.rolling.close()
+        self.assertEqual(self.budget.reserved_bytes, 0)
+
+    def _screen(self, _, support, session, key, **options):
+        self.asked.append(key)
+        return {"f": "integrator", "z": "decided", "r": "refused"}[key[0]]
+
+    def _offer(self, *walls):
+        """Walls named by what a screen says of them: (f)ull, (z)ero or (r)efused, with their class's axis."""
+        self.rolling.offer([dict(key="%s%d" % (name, self.schedule.offered+at), support=object(), axis=axis, end=0, query=True)
+                            for at, (name, axis) in enumerate(walls)])
+
+    def _learn(self, axis, times=5, seconds=2.0, integrator=True):
+        for _ in range(times):
+            self.rolling._learn(self.label(axis), integrator, seconds)
+
+    def _check_sight(self):
+        waiting = [entry for entry in self.schedule.ahead if entry[2] is None]
+        self.assertAlmostEqual(self.schedule._sight, sum(entry[5] for entry in waiting))
+        self.assertEqual(self.schedule._free, len(waiting))
+
+    def test_only_the_fifth_timed_calculation_queues_the_class(self):
+        self._offer(*[("z", 0), ("z", 1)]*4)
+        self._learn(0, times=9, integrator=False)
+        self._learn(0, seconds=None)
+        self._learn(0, times=4)
+        self.assertEqual((self.asked, self.rolling._late), ([], []))
+        self._learn(0, times=1)
+        self.assertEqual(self.rolling._late, [6, 4, 2, 0])
+        self._learn(0)
+        self._learn(1)
+        self.assertEqual(self.rolling._late, list(range(8))[::-1])      # both classes, nearest wall last
+        self._offer(("z", 0))
+        self.assertEqual((self.asked, len(self.rolling._late)), (["z8"], 8))     # a later wall is screened as offered
+
+        known = _make_rolling_walls(self.budget, minimum_samples=5)[0]
+        try:
+            known.rows[self.label(0)] = [0, 5, deque([2.0]*5, maxlen=PF.MAX_SAMPLES)]
+            known.schedule.offer(("job",), 0.0, self.label(0))
+            known._learn(self.label(0), True, 2.0)
+            self.assertEqual(known._late, [])
+        finally:
+            known.close()
+
+    def test_each_step_looks_at_no_more_than_its_share_and_books_the_answers(self):
+        cap = SEL.RESCREEN_PER_STEP
+        self._offer(*[("z", 0), ("f", 0), ("r", 0)]*20)
+        self._learn(0, times=5, integrator=False)       # half its walls are zero
+        self._learn(0)
+        self.schedule._again = again = (0, 0, 0, 0, 0, None)
+        ahead = list(self.schedule.ahead)
+        ahead[3][4] = 0.0, 0.0          # known exactly by now
+        ahead[4][6] = True              # not for a worker
+        self.rolling._look_again()
+        self.assertEqual(len(self.rolling._late), 60-cap)
+        self.assertEqual([int(key[1:]) for key in self.asked], [at for at in range(1, cap) if at not in (3, 4)])
+        for at, entry in enumerate(ahead):
+            screened = at < cap and at not in (0, 3, 4)
+            self.assertEqual(entry[7], screened and at % 3 == 1)
+            self.assertEqual(entry[4], (0.0, 0.0) if at == 3 or screened and at % 3 == 0 else None)
+            self.assertEqual(entry[5], 2.0 if entry[7] else 0.0)
+        self.assertIsNone(self.schedule._again)
+        self._check_sight()
+
+        # A zero wall alone gives the planner no new reason to plan.
+        self.rolling._late, self.schedule._again = [33], again
+        self.rolling._look_again()
+        self.assertEqual((ahead[33][4], self.schedule._again), ((0.0, 0.0), again))
+        self._check_sight()
+
+    def test_passed_walls_and_a_class_that_stopped_screening_are_left(self):
+        self._offer(*[("z", 0)]*6, *[("z", 1)]*2)
+        self._learn(0)
+        self._learn(1)
+        for _ in range(3):
+            self.schedule.reached()
+        self.rolling._class_screen[self.label(0)] = [512, -1.0]
+        self.rolling._look_again()
+        self.assertEqual((self.asked, self.rolling._late), (["z6", "z7"], []))
+        self._check_sight()
+
+    def test_a_class_is_credited_with_the_full_walls_it_finds(self):
+        # A quarter of the class is full at 3 ms, the scale is 2 and a look takes 4 ms: a found full wall is priced
+        # at 6 ms, a zero wall saves the class average of 1.5 ms and a refused look earns nothing.
+        self.schedule.scale = 2.0
+        for axis, (name, credit) in enumerate((("f", 0.006), ("z", 0.0015), ("r", 0.0))):
+            label, screen = self.label(axis), self.rolling.report["screen"]
+            self.rolling.rows[label] = [15, 5, deque([0.003]*5, maxlen=PF.MAX_SAMPLES)]
+            saved, looks = screen["saved"], len(self.asked)
+            ticks = count(step=0.004)
+            with self.subTest(name), mock.patch.object(SEL, "perf_counter", side_effect=lambda: next(ticks)):
+                for at in range(513):
+                    self.rolling._screen(self.schedule, (object(), "%s%d" % (name, at), axis, {}), label)
+                stays = name == "f"
+                self.assertEqual(len(self.asked)-looks, 513 if stays else 512)
+                self.assertAlmostEqual(self.rolling._class_screen[label][1], (credit-0.004)*(513 if stays else 512))
+                self.assertAlmostEqual(screen["saved"]-saved, 512*credit if name == "z" else 0.0)
+
+    def test_a_waiting_full_wall_goes_to_a_worker(self):
+        session = _HandbackSession()
+        self.schedule._open = lambda: session
+        self.schedule.minimum = 0.0
+        self.schedule.worth = 0.0
+        self._offer(*[("z", 0)]*8, ("f", 0), ("f", 0), *[("z", 0)]*6)
+        with mock.patch.object(self.rolling, "_widen"):
+            self.rolling.begin_wall()
+            self.assertEqual(session.launched, [])
+            self._learn(0)
+            self.rolling.begin_wall()
+        self.assertIsNone(self.schedule.stopped)
+        sent = [job[1] for batch in session.launched for job in batch["jobs"]]
+        self.assertEqual(sorted(sent), ["f8", "f9"])
+        self.schedule.session = None
+
+    def test_a_stop_or_an_error_leaves_nothing_waiting(self):
+        self._offer(*[("z", 0)]*50)
+        self._learn(0)
+        with mock.patch.object(self.rolling, "_widen"), \
+                mock.patch.object(self.schedule, "advance", side_effect=lambda: self.schedule._stop("ended", None)):
+            self.rolling.begin_wall()
+        self.assertEqual((len(self.asked), self.rolling._late), (SEL.RESCREEN_PER_STEP-1, []))
+        self.schedule.offer(("job",), 0.0, self.label(1))
+        self._learn(1)      # the parent still times its own walls after a stop
+        self.assertEqual((self.rolling._expect(self.label(1))[0], self.rolling._late), (2.0, []))
+
+        other = _make_rolling_walls(self.budget, minimum_samples=5)[0]
+        try:
+            other.schedule.offer(("job",), 0.0, "class")
+            other.schedule.offer(("job",), 0.0, "class")
+            other._late = [1]
+            with mock.patch.object(other, "_screen", side_effect=ValueError("screen failed")), \
+                    mock.patch.object(other, "_widen"):
+                other.begin_wall()
+            self.assertEqual((other.schedule.stopped, other._late), ("schedule error", []))
+        finally:
+            other.close()
 
 
 class WallFrontierPinTests(unittest.TestCase):
