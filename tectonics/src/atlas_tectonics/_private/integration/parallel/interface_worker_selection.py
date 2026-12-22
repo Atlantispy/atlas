@@ -8,7 +8,8 @@ measured parent footprint by the interface policy's own admission formula
 (integration_parallel_selection's _resources, evaluated here at launch with the parent's
 measured peaks):
 
-- cores: free physical cores >= n + 1 (the parent keeps one core beside its workers);
+- cores: free physical cores >= n + 1 (the parent keeps one core beside its workers); in set (manual)
+  mode more than one set core, whatever the processor load;
 - memory: available physical memory - the parent's measured real peak
   >= n x per-worker booking + policy.ram_reserve_bytes;
 - budget: the parent's fixed storage + n x (per-worker booking + one raw result)
@@ -37,14 +38,14 @@ def first_interval_workers(policy, load=None, stage=None):
 
 
 def _fits(workers, *, booking, raw, fixed, policy, parent, machine, logical_budget_bytes,
-          cores=None, available_bytes=None):
+          cores=None, available_bytes=None, mode='adaptive'):
     from atlas_shared.machine.resources_gate import available_cores, under_guard
     cores = machine['physical_cores'] if cores is None else cores
     available = machine['available_bytes'] if available_bytes is None else available_bytes
     free_cores = available_cores(machine, cores)
     free_memory = available-parent['real_peak_bytes']
     free_budget = logical_budget_bytes-parent['logical_peak_bytes']
-    checks = {'cores': free_cores >= workers+1,
+    checks = {'cores': cores > 1 if mode == 'manual' else free_cores >= workers+1,
               'memory': (free_memory >= workers*booking+policy.ram_reserve_bytes
                          and under_guard(workers, booking, free_memory)),
               'budget': fixed+workers*(booking+raw) <= policy.budget_fraction*free_budget}
@@ -53,7 +54,7 @@ def _fits(workers, *, booking, raw, fixed, policy, parent, machine, logical_budg
 
 
 def select(*, policy_type, child_baseline_bytes, parent_storage_bytes, raw_result_bytes, parent, machine,
-           logical_budget_bytes, ceiling=None, cores=None, available_bytes=None):
+           logical_budget_bytes, ceiling=None, cores=None, available_bytes=None, mode='adaptive'):
     """The interface worker ceiling and the record run.json keeps.
 
     parent: {'real_peak_bytes', 'logical_peak_bytes'}, the parent's measured peaks (the
@@ -81,13 +82,21 @@ def select(*, policy_type, child_baseline_bytes, parent_storage_bytes, raw_resul
     fixed = parent_storage_bytes+PARENT_FIXED_EXTRA
     options = {'booking': booking, 'raw': raw_result_bytes, 'fixed': fixed, 'policy': policy, 'parent': parent,
                'machine': machine, 'logical_budget_bytes': logical_budget_bytes, 'cores': cores,
-               'available_bytes': effective_available}
+               'available_bytes': effective_available, 'mode': mode}
     from atlas_shared.machine.resources_gate import step_down
     ceiling = max(1, machine['physical_cores']-1 if ceiling is None else ceiling)
-    chosen = max(1, step_down(ceiling, lambda n: all(_fits(n, **options)[0].values())))
-    checks, free = _fits(chosen, **options)
+    tried = []
+
+    def fits(n):
+        tried[1:] = [_fits(n, **options)]    # the first count's checks and the last's
+        return all(tried[-1][0].values())
+
+    chosen = max(1, step_down(ceiling, fits))
+    checks, free = tried[-1]
     if all(checks.values()):
         reason = f'{chosen} of a ceiling of {ceiling} fit the measured parent footprint by the policy formula'
+        if mode == 'manual' and chosen < ceiling:
+            reason += f'; {ceiling} requested, refused by: ' + ', '.join(name for name, ok in tried[0][0].items() if not ok)
     else:
         reason = 'one: no count fits: ' + ', '.join(name for name, ok in checks.items() if not ok)
     return {'schema': SCHEMA, 'chosen': chosen, 'selected': chosen, 'ceiling': ceiling, 'reason': reason,
@@ -124,7 +133,9 @@ def select_composed(*, parent, logical_budget_bytes):
     result = select(policy_type=lambda: ALE_DEFAULT_POLICY, child_baseline_bytes=dispatch.CHILD_BASELINE,
                     parent_storage_bytes=dispatch.PARENT_STORAGE, raw_result_bytes=raw_capacity(0), parent=parent,
                     machine=machine, logical_budget_bytes=logical_budget_bytes, ceiling=ceiling, cores=host,
-                    available_bytes=effective_available)
+                    available_bytes=effective_available, mode=chosen_setting['mode'])
+    if chosen_setting['mode'] == 'manual':    # the pressure pass admits workers from its own width, not this count
+        result['stage_widths'] = {'pressure': stage_worker_ceiling(chosen_setting, host, 'pressure')}
     result['ceiling_source'] = source
     result['load_series'] = series
     return result
@@ -139,7 +150,7 @@ def policy_from_selection(selection, *, stage='ale', keep_workers=True):
     parent = decision['inputs']['parent']
     return {
         'mode': 'auto',
-        'workers': decision['chosen'],
+        'workers': decision.get('stage_widths', {}).get(stage, decision['chosen']),
         'keep_workers': keep_workers,
         'stage': stage,
         **({'child_bytes': ALE_CHILD_BYTES} if stage == 'ale' else {}),

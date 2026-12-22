@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev579 - 2026-12-22
+
+- With `ATLAS_RESOURCES=manual,...`, a busy processor no longer reduces the workers a pass may use. Before this, other work on the machine could take one or more away: with seven cores set on an eight-core machine, a pass that asked for six workers could get five. Free memory and the ledger can still reduce the count. When they do, or when workers can't start, wall, interface, volume and pressure passes record how many were asked for and what stopped the rest. A moving partition writes the same message to the run log. In either mode, a heat reconstruction that gets fewer workers names the reason, including when it restarts them after a failure.
+- With that setting, from the second interval on, the pressure width recorded at launch is the pressure stage's own instead of the moving-interface count. Adaptive runs still step down when the processor is busy. Results are unchanged. No timing has been measured.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev578 - 2026-12-22
 
 - Kept wall and interface passes, and volume passes other than end-only ones, no longer wait for a fixed amount of queued work before starting workers under the standard settings (20 seconds for walls, 120 for the others). They start when the saving they expect exceeds the cost of starting a worker and handing over a batch. Where that cost has not been measured yet, the largest figure measured for another pass is used, or 3 seconds for a new worker, 0.5 for a waiting one and 0.05 for a hand-over. These stand-ins are never saved as measurements.

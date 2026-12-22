@@ -241,7 +241,8 @@ takes, saves and issues every row in grid order. It computes any row that a
 worker didn't answer, and all remaining rows if a worker is lost. Work done
 while reading ahead is charged when the assembly reaches the entry, and an
 error found ahead is raised there. Too few missing rows, too little free
-memory or processor time, or a policy with one worker keeps the walk serial.
+memory, a policy with one worker or, in adaptive mode, too little free
+processor time keeps the walk serial.
 
 The proof that a carried chart is empty visits possible parent boxes first,
 then the remaining candidates in grid order. It builds boxes on demand.
@@ -2493,6 +2494,12 @@ full-jet fallback.
 The [Plan16 selection](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan16/README.md) sets a successor's
 worker ceiling from authenticated parent measurements and resource limits. Its sampled
 geometry proof and timing are component evidence, not whole-interval performance.
+
+In adaptive mode the ceiling also falls when other work keeps processor cores busy. In
+set mode (`ATLAS_RESOURCES=manual,...`) it doesn't: the set cores less one for the parent,
+or the width set for the stage, holds whatever the processor load. Free memory and the
+ledger can still reduce it in either mode. In set mode the pass then records the number
+asked for, the number admitted and what stopped the rest. One set core starts no worker.
 
 In the [working snapshot](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#attribute-kept-worker-rss-to-the-batch-it-served), a kept worker stamps its post-collection memory report with the batch it served. The parent uses RSS only from that batch; an older report leaves RSS unknown and invokes the existing recycle rule. Live monitoring and thresholds are unchanged. The stale-report and serve controls cover this route with its timing marks retained.
 

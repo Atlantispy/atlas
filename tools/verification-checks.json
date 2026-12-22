@@ -788,6 +788,22 @@
       "evidence": ["tectonics/tests/integration/test_schedule_parent_reasons.py"]
     },
     {
+      "id": "atlas.parallel.set-mode-workers",
+      "module": "tectonics/tests/integration/test_resources_gate_launch_width.py",
+      "entry_point": "SetMode",
+      "purpose": "Require set mode to keep the requested workers when the processor is busy, adaptive mode to step down, and every pass that gets fewer to report how many were requested and what stopped the rest.",
+      "process": "Worker admission",
+      "owner": "Atlas tectonics",
+      "consumers": ["_Automatic", "_Rolling", "select_composed", "LookAhead", "differential_pressure_forcing", "reconstruct_faces"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Made-up machine readings and sessions. No worker starts and nothing is timed.",
+      "classification_refs": ["https://github.com/Atlantispy/atlas/issues/120"],
+      "execution": {"stages":["unit tests"],"trigger":"Integration test discovery","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"unittest"},
+      "on_failure": "Fail the regression when load cuts a set count, adaptive mode stops stepping down, or a shortfall in set mode is not reported.",
+      "affected_by": ["_Automatic._resources", "_Rolling._open", "interface_worker_selection", "LookAhead._session", "pressure_walls._Run._open", "resources_gate"],
+      "evidence": ["tectonics/tests/integration/test_resources_gate_launch_width.py"]
+    },
+    {
       "id": "atlas.parallel.partition-rows",
       "module": "tectonics/tests/integration/geometry/test_partition_parallel.py",
       "entry_point": "PartitionWorkerParity.test_partition_and_saves_match_serial",

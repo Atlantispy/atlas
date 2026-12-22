@@ -397,6 +397,11 @@ def _count(budget, faces):
     return count, None
 
 
+def _limited(count, why, faces):
+    """What held a call below the workers set and the faces it has: _count's own reason, the ledger, or None."""
+    return why or ('ledger' if 0 < count < min(_state['workers'], faces) else None)
+
+
 def _not_started(faces, why):
     """A call that should use workers cannot start two: record it, call fell_back(None), raise when strict."""
     on = strict()
@@ -1608,6 +1613,8 @@ def reconstruct_faces(kernel, prepared, face_ids, *, budget, cancelled, certific
                 worker_polygon_moment_bytes=0, slowest_face=None, slowest_face_seconds=0., worker_traceback=None,
                 release=[], processes=[], saved_faces=0, saved_bytes=0, saved_refused=0, saved_notes=[],
                 saved_written_bytes=0, saved_write_seconds=0.0)
+    if limit := _limited(count, None, wanted):
+        call['limited_by'] = limit
     _state['calls'].append(call)
     del _state['calls'][:-KEPT_CALLS]
     arguments = dict(budget=budget, cancelled=cancelled, certification_precisions=certification_precisions,
@@ -1677,8 +1684,11 @@ def reconstruct_faces(kernel, prepared, face_ids, *, budget, cancelled, certific
                 _serial(kernel, prepared, face_ids, [first], rows, census, done, moments, **arguments)
                 order.remove(first)
                 # It succeeded here, so the fault was the worker's: fresh workers for the rest, once.
-                count, _ = _count(budget, _to_reconstruct(prepared, face_ids, order))
+                left = _to_reconstruct(prepared, face_ids, order)
+                count, unstarted = _count(budget, left)
                 again = count >= 2
+                if limit := _limited(count, unstarted, left):
+                    call.update(retry_workers=count, retry_limited_by=limit)
             if not again:
                 call['in_caller'] += len(order)
                 _serial(kernel, prepared, face_ids, order, rows, census, done, moments, **arguments)
@@ -1702,7 +1712,8 @@ def reconstruct_faces(kernel, prepared, face_ids, *, budget, cancelled, certific
         if call['fallback'] is not None and len(_state['fallbacks']) < KEPT_CALLS:
             _state['fallbacks'].append({name: call[name] for name in (
                 'faces', 'to_reconstruct', 'workers', 'collected', 'in_caller', 'fallback', 'failed_face', 'restarted',
-                'second_fallback', 'seconds')} | dict(call_number=totals['calls']))
+                'second_fallback', 'seconds')} | dict(call_number=totals['calls'])
+                | {name: call[name] for name in ('retry_workers', 'retry_limited_by') if name in call})
     return rows, census, validated
 
 

@@ -825,11 +825,12 @@ class _Run:
             self.session = session
             if not session.open(lambda: context):
                 self.session = None
-                return self._serial('session', session.plan.get('funding') or (session.last_error or 'not opened'))
+                return self._serial('session', (session.plan.get('funding') or session.last_error or 'not opened')
+                                    + S.unstarted(policy, probe.workers))
             session.on_wait = self._on_wait
             self.workers, self.timeout, self.ids = probe.workers, policy.timeout_seconds, ids
             self.max_leaves = args['max_leaves']
-            self.report.update(route='parallel', workers=probe.workers)
+            self.report.update(route='parallel', workers=probe.workers, detail='; '.join(probe.decision['notes']) or None)
             self.top_up(0)
             return True
         finally:

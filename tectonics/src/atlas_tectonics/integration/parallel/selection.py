@@ -226,6 +226,23 @@ def stage_worker_ceiling(chosen, cores, stage):
     return (chosen['widths'].get(stage) or max(1, cores-1)) if chosen['mode'] == 'manual' else max(1, cores-1)
 
 
+def _requested_workers(policy, chosen, cores):
+    """The count admission starts from: the stage's own where the policy names one, else the policy's."""
+    if policy.stage is not None and policy.mode == 'auto':
+        return stage_worker_ceiling(chosen, cores, policy.stage)
+    return policy.workers
+
+
+def unstarted(policy, admitted):
+    """In set (manual) mode, the tail of a report that a pass started no workers; empty in adaptive mode."""
+    machine = MON.reading(load=0)
+    chosen = RG.setting(machine)
+    if chosen['mode'] != 'manual':
+        return ''
+    requested = _requested_workers(policy, chosen, RG.run_cores(machine, chosen)[0])
+    return '; %d of %d requested workers admitted, none started' % (admitted, requested)
+
+
 def effective_available_memory(machine, chosen):
     """Effective physical memory available under manual or automatic machine limits."""
     return (min(machine['available_bytes'], chosen['memory_bytes']+RG.RESERVE_BYTES)
@@ -824,6 +841,7 @@ class _Automatic:
     def _resources(self, *, first_sample=False, retry_sample=False, load=None):
         """Machine and ledger hints for the policy's workers, cut down until all fit; nothing is reserved.
 
+        In set (manual) mode the processor load is recorded and never cuts the count; memory and the ledger do.
         ``load``: a load already measured (percent), used in place of a sample taken here."""
         begun = perf_counter()
         policy, budget = self.policy, self.budget
@@ -835,16 +853,14 @@ class _Automatic:
                 self._serial('psutil', 'psutil is required to watch and stop a worker')
                 return False
             machine = MON.reading(load)
-            if first_sample:
+            chosen = RG.setting(machine)
+            manual = chosen['mode'] == 'manual'
+            if first_sample and not manual:
                 self.load_series = MON.load_series(machine['load_percent'])
                 machine = MON.reading(load=self.load_series['median_percent'])
-            chosen = RG.setting(machine)
             cores, _ = RG.run_cores(machine, chosen)
-            if policy.stage is not None and policy.mode == 'auto':
-                workers = stage_worker_ceiling(chosen, cores, policy.stage)
-            else:
-                workers = policy.workers
-            if retry_sample and RG.available_cores(machine, cores) < workers+1:
+            requested = workers = _requested_workers(policy, chosen, cores)
+            if retry_sample and not manual and RG.available_cores(machine, cores) < workers+1:
                 series = MON.load_series(machine['load_percent'], count=3)
                 machine = MON.reading(load=series['median_percent'])
             self.machine = machine
@@ -890,10 +906,16 @@ class _Automatic:
                     avail = max(0, base-parent_growth)
                 return avail >= n*peak+policy.ram_reserve_bytes and RG.under_guard(n, peak, avail)
 
+            cpu = dict(physical_cores=cores, logical_cpus=logical, busy_cpus=round(busy, 2),
+                       free_cores=round(free, 2), idle_cores=round(cores*(1-load/100), 2))
+            none = ''
+            if manual:
+                cpu.update(requested_workers=requested, cpu_load_applied=False)
+                none = '; 0 of %d requested workers admitted' % requested
             limits = (
-                ('cpu', dict(physical_cores=cores, logical_cpus=logical, busy_cpus=round(busy, 2),
-                             free_cores=round(free, 2), idle_cores=round(cores*(1-load/100), 2)),
-                 lambda n: free >= n+1, 'fewer free cores than the parent and its workers need'),
+                ('cpu', cpu, (lambda n: cores > 1 and n <= RG.pool_ceiling(machine, chosen)) if manual
+                 else (lambda n: free >= n+1), 'the parent needs the one set core' if manual
+                 else 'fewer free cores than the parent and its workers need'),
                 ('memory', dict(available_bytes=memory, per_worker_bytes=peak, reserve_bytes=policy.ram_reserve_bytes),
                  _memory_fits, 'not enough free physical memory beside the reserve'),
                 ('budget', dict(available_bytes=free_bytes, fixed_bytes=fixed, per_worker_bytes=one+raw_capacity(0)),
@@ -903,14 +925,18 @@ class _Automatic:
                  lambda n: n*policy.predicate_units <= policy.budget_fraction*free_units,
                  'the worker unit envelope exceeds the allowed fraction of the available predicate units'))
             for name, value, fits, refusal in limits:
-                workers = RG.step_down(workers, fits)
+                before, workers = workers, RG.step_down(workers, fits)
+                if manual and 0 < workers < before:
+                    note = '%s: %d of %d requested workers admitted' % (name, workers, requested)
+                    if note not in self.decision['notes']:
+                        self.decision['notes'].append(note)
                 if not self._gate(name, dict(value, workers=workers), workers > 0):
                     if name == 'cpu' and not _memory_fits(1):
                         self._gate('memory', dict(available_bytes=memory, per_worker_bytes=peak,
                                                   reserve_bytes=policy.ram_reserve_bytes, workers=0), False)
-                        self._serial('memory', 'not enough free physical memory beside the reserve')
+                        self._serial('memory', 'not enough free physical memory beside the reserve'+none)
                         return False
-                    self._serial(name, refusal)
+                    self._serial(name, refusal+none)
                     return False
             self.workers = self.decision['plan']['workers'] = workers
             return True
@@ -1465,6 +1491,7 @@ class _Rolling:
         self.cached = 2*schedule_horizon+64
         self.workers, self.gates, self.notes = policy.workers, [], []
         self.first_machine_check, self.machine_checks, self._width_mark = None, 0, None
+        self.cuts = []    # set mode: what cut the last look's admitted count, for the pass that opens on it
         self._ceiling = self.workers
         self.exact = policy.use_exact and bool(PF.exact_rows(parent.store, self.digest))
         self.prefix = [0, 0.0]    # exact-prefix count and seconds: the parent's own shortcuts
@@ -1635,7 +1662,7 @@ class _Rolling:
         if self.first_machine_check is None and machine is not None:
             self.first_machine_check = dict(workers=probe.workers if admitted else 0, admitted=admitted,
                 gates=list(self.gates), load_series=probe.load_series)
-        self.workers = probe.workers if admitted else 0
+        self.workers, self.cuts = probe.workers if admitted else 0, probe.decision['notes']
         return None if admitted else (probe.decision['reason'], probe.decision['detail'])
 
     def _batch_spec(self):
@@ -1669,6 +1696,7 @@ class _Rolling:
             if refusal[0] == 'memory' and shared is not None and shared.active():
                 shared.admit_workers(0)
             return self._refused(refusal)
+        self.notes.extend(self.cuts)
         kind, width_text, batch_seconds = self._batch_spec()
         if shared is None:
             shared = D.BatchParallelSession(budget=parent.budget, max_width_m3=G.W._decode(width_text),
@@ -1679,7 +1707,8 @@ class _Rolling:
                 forward_installed_leaf_cache=policy.keep_workers and self.batch_target is not None)
             if not shared.open(parent.context):
                 self.session = None
-                self.notes.append('session: %s' % (shared.plan.get('funding') or _public(shared.last_error or 'not opened')))
+                self.notes.append('session: %s' % (shared.plan.get('funding') or _public(shared.last_error or 'not opened'))
+                                  + unstarted(policy, self.workers))
                 return None
             parent.shared_session = shared
             observer = getattr(parent, 'observer', None)
@@ -1690,7 +1719,7 @@ class _Rolling:
         elif not shared.active():
             reason, detail = shared.ended()
             self.session = None
-            self.notes.append('session: %s' % _public(detail or reason))
+            self.notes.append('session: %s' % _public(detail or reason)+unstarted(policy, self.workers))
             return None
         else:
             shared.admit_workers(self.workers)

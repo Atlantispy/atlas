@@ -13,6 +13,7 @@ from pathlib import Path
 import time
 
 from atlas_shared.execution import budgets as R
+from atlas_shared.execution.run_logging import emit
 from atlas_tectonics._private.integration.geometry.live_partition_patch import owned_support
 from atlas_tectonics.integration import endpoint_checkpoints as EC
 from atlas_tectonics.integration.geometry import differential_geometry as G
@@ -206,12 +207,17 @@ class LookAhead:
             self.unsent.popleft()
         self._refill()
 
+    def _unopened(self, why, admitted=0):
+        from atlas_tectonics.integration.parallel import selection as S
+        if count := S.unstarted(self.policy, admitted):
+            emit('WARNING', 'partition workers: '+why+count)
+
     def _session(self):
         from atlas_tectonics.integration.coupling.pressure_walls import _decoded_bound, _transport_fits
         from atlas_tectonics.integration.parallel import selection as S
         policy, budget, made = self.policy, self.resource, self.bundle
         if budget._predicate_work is None:
-            return None
+            return self._unopened('the legacy byte-charged work ledger cannot fund a worker')
         grid = made['grid']
         record = dict(interval=made['geometry'].interval_id, current=made['current'],
             regions=[{name: region[name] for name in REGION_FIELDS if name in region} for region in made['regions']],
@@ -219,21 +225,24 @@ class LookAhead:
             basis=[G._store_vec(row) for row in grid.basis], max_components=made['max_components'], kept_bytes=policy.child_bytes-ROW_BYTES)
         lease = SlotLease.attempt(R, budget, G._restore_scratch(record))    # its bytes and their copies in the session
         if lease is None:
-            return None
+            return self._unopened('budget: no room for the shared inputs')
         with ExitStack() as unused:
             unused.callback(lease.close)
             raw, kept = canonical(record), record['kept_bytes']
             del record
             if not _transport_fits(len(raw), _decoded_bound(raw), kept):
-                return None
+                return self._unopened('the shared inputs exceed the transport envelope')
             probe = S._Automatic()
             probe.policy, probe.budget, probe.family = policy, budget, 'partition'     # not the interface workers' peak
             if not probe._resources():
-                return None
+                return self._unopened(probe.decision['reason'])
             session = PartitionSupportSession(chunks=[raw[i:i+D.MAX_INPUT] for i in range(0, len(raw), D.MAX_INPUT)],
                 kept_bytes=kept, policy=policy, workers=probe.workers, budget=budget)
             if not session.open(lambda: self.context):
-                return None
+                return self._unopened('session: '+(session.plan.get('funding') or S._public(session.last_error or 'not opened')),
+                                      probe.workers)
+            for cut in probe.decision['notes']:
+                emit('WARNING', 'partition workers: '+cut)
             self.arena.stack.push(unused.pop_all())
             return session
 
