@@ -676,6 +676,22 @@
       "evidence": ["tectonics/tests/integration/test_schedule_parent_reasons.py"]
     },
     {
+      "id": "atlas.parallel.lost-worker-report",
+      "module": "tectonics/tests/integration/test_dispatch_survey_signal.py",
+      "entry_point": "The two SignalTest cases for a lost end-of-batch report",
+      "purpose": "Require a kept worker whose memory report is lost to be measured directly, and to stay unmeasured when its PID was reused, it cannot be read or it was never verified. The finished batch completes in every case.",
+      "process": "Parallel session unit tests",
+      "owner": "Atlas tectonics",
+      "consumers": ["BatchParallelSession"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Small regression with a stand-in launcher and this process as the worker. It starts no worker process.",
+      "classification_refs": ["https://github.com/Atlantispy/atlas/issues/123"],
+      "execution": {"stages":["unit tests"],"trigger":"Integration test discovery","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"unittest"},
+      "on_failure": "Fail the regression when a healthy worker is left unmeasured, another process supplies the figure or a finished batch is lost.",
+      "affected_by": ["_Child._final_record", "_Child.serve", "_Child._alive"],
+      "evidence": ["tectonics/tests/integration/test_dispatch_survey_signal.py"]
+    },
+    {
       "id": "atlas.parallel.initial-launch-window",
       "module": "tectonics/tests/integration/test_schedule_parent_reasons.py",
       "entry_point": "The four EndpointVolumeScheduleTests for a returned process booking, a failed launch, the initial window and initial read-ahead",

@@ -872,15 +872,28 @@ class _Child:
             self.elapsed = time.perf_counter()-launched
 
     def _final_record(self, looks=5, pause=0.01):
+        import psutil
         # The worker wrote its report before done. One read can still miss it (a sharing violation while the
-        # report was being replaced), and a missing figure costs a worker restart: look a few times.
+        # report was being replaced), so look a few times.
         for look in range(looks):
             with self.lock:
                 if self.kept and self.rss is not None:
                     return    # a survey already read this batch's report: every figure of it came from that one read
                 self._worker_record()
-            if not self.kept or self.rss is not None or look+1 == looks:
-                return
+                if not self.kept or self.rss is not None:
+                    return
+                if look+1 == looks:
+                    # Lost report: measure the verified worker itself, or a healthy one would be recycled.
+                    identity = self._worker_verified
+                    process = self._owned.get(identity)
+                    try:
+                        if process is not None:
+                            rss = process.memory_info().rss
+                            if self._alive(identity, process):    # after the read: a reused PID supplies no figure
+                                self.rss = rss
+                    except (psutil.Error, OSError):
+                        pass    # it is ending: no figure, so it is recycled
+                    return
             time.sleep(pause)
 
     def stop(self):

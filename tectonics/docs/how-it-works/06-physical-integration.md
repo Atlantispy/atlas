@@ -2485,6 +2485,8 @@ geometry proof and timing are component evidence, not whole-interval performance
 
 In the [working snapshot](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#attribute-kept-worker-rss-to-the-batch-it-served), a kept worker stamps its post-collection memory report with the batch it served. The parent uses RSS only from that batch; an older report leaves RSS unknown and invokes the existing recycle rule. Live monitoring and thresholds are unchanged. The stale-report and serve controls cover this route with its timing marks retained.
 
+When no report for the batch can be read, the parent now measures the verified, live worker directly and applies the same threshold. RSS stays unknown only if that worker has gone or cannot be measured. The batch's other reported figures stay missing.
+
 A cold root computes its initial component measurements in serial order, with optional
 batches running ahead. A finished worker can take another batch once the parent has
 funded that batch's full one-shot envelope, predicate allowance and 496 MiB process

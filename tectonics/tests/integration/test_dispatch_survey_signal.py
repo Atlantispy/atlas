@@ -80,7 +80,7 @@ class _Launched:
 
 
 class SignalTest(unittest.TestCase):
-    def serve(self, *, make_done, deadline):
+    def serve(self, *, make_done, deadline, owned=None):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         home, batch = Path(folder.name)/'worker', Path(folder.name)/'batch-0'
@@ -97,6 +97,9 @@ class SignalTest(unittest.TestCase):
                 (batch/'done').write_bytes(b'')
             worker._signals[line.rstrip(b'\n').decode('utf8')].set()
         worker.process = _Launched(written)
+        if owned is not None:
+            worker._worker_verified = owned.pid, owned.create_time()
+            worker._owned[worker._worker_verified] = owned
         worker._measure = lambda process: ([((2, 1.0), None)], False)
         return worker.serve(batch, b'{}'), worker
 
@@ -104,6 +107,25 @@ class SignalTest(unittest.TestCase):
         result, worker = self.serve(make_done=True, deadline=60)
         self.assertEqual(result, b'{"answer": 1}')
         self.assertEqual(worker._signals, {})
+
+    def test_lost_report_reads_the_live_worker(self):
+        # No resource.json: the verified worker is measured directly, and the report's other figures stay unknown.
+        _, worker = self.serve(make_done=True, deadline=60, owned=psutil.Process())
+        self.assertGreater(worker.rss, 0)
+        self.assertIsNone(worker.body_seconds)
+
+    def test_lost_report_without_a_live_verified_worker_stays_unknown(self):
+        # The batch still completes: a reused PID, an unreadable worker or an unverified one only supplies no figure.
+        def refused():
+            raise psutil.AccessDenied()
+        reused, unreadable = psutil.Process(), psutil.Process()
+        reused.is_running = lambda: False
+        unreadable.memory_info = refused
+        for owned in (reused, unreadable, None):
+            with self.subTest(owned=owned):
+                result, worker = self.serve(make_done=True, deadline=60, owned=owned)
+                self.assertEqual(result, b'{"answer": 1}')
+                self.assertIsNone(worker.rss)
 
     def test_signal_without_done_does_not_finish(self):
         # T-R3b: the signal alone never completes a batch; the deadline guard is reached instead.
