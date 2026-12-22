@@ -2859,6 +2859,22 @@
       "cost_note": "One physical cell, one transport solve and one adoption; no call during ordinary simulation."
     },
     {
+      "id": "atlas.geometry.angular-proof-texts",
+      "module": "tectonics/tests/integration/geometry/test_geometry_speed_equality.py",
+      "entry_point": "AngularProofTexts",
+      "purpose": "Require the angular proof cache to hold and book each key text once, to find a proof again by value, and to keep nothing of a proof whose booking is refused.",
+      "process": "Geometry unit tests",
+      "owner": "Atlas tectonics geometry",
+      "consumers": ["partition_physical_support", "prepare_interval_partition"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Small regression on synthetic planes. It does no Atlas calculation.",
+      "classification_refs": ["https://github.com/Atlantispy/atlas/issues/123"],
+      "execution": {"stages":["unit tests"],"trigger":"Integration test discovery","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"unittest"},
+      "on_failure": "Fail the regression when a text is held or booked twice, a repeated proof is not found or a refused proof leaves anything behind.",
+      "affected_by": ["_AngularCache", "_angular_possible"],
+      "evidence": ["tectonics/tests/integration/geometry/test_geometry_speed_equality.py"]
+    },
+    {
       "id": "atlas.geometry.component-pose-work-parity",
       "purpose": "Compare exact point poses and each work charge total against direct posing with a query-owned ray cache, including a repeat that must still pay for an unretained ray.",
       "module": "tectonics/src/atlas_tectonics/integration/geometry/differential_geometry.py",

@@ -798,6 +798,74 @@ class AxialSeparatorZeroVolume(unittest.TestCase):
         self.assertTrue(0 < x < 1 and -1 < y < 1 and 0 < z < 1)
 
 
+class AngularProofTexts(unittest.TestCase):
+    """_AngularCache holds and books each key text once, however many proofs use it."""
+    CATEGORY = 'differential-angular-proof-cache'
+    OMEGA = (Q(0), Q(0), Q(1, 20))
+
+    def setUp(self):
+        self.budget = WorkBudget(1 << 30)
+        self.arena = self.enterContext(B._Arena(self.budget))
+        self.cache = DG._AngularCache(self.arena)
+
+    def prove(self, *literals):
+        """One proof as a new support makes it: every key text is encoded afresh."""
+        constraints = {name: dict(kind='rotated-normal', normal=_vec(*normal), angular_velocity_rad_s=_vec(*self.OMEGA))
+                       for name, normal in dict(x=(1, 0, 0), y=(0, 1, 0), z=(1, 1, 0), same=(1, 0, 0)).items()}
+        return DG._angular_possible(literals, constraints, self.OMEGA, Q(1), self.arena, self.cache, _frames={})
+
+    def booked(self):
+        return self.budget.statistics()['categories'].get(self.CATEGORY, 0)
+
+    def proofs(self):
+        return [key for key in self.cache.entries if type(key) is tuple]
+
+    def test_proofs_share_each_text(self):
+        first = self.prove(('x', 1), ('y', 1))
+        self.prove(('x', 1), ('z', 1))
+        self.prove(('x', -1), ('y', 1))
+        proofs = self.proofs()
+        self.assertEqual(len(proofs), 3)
+        held = [text for angular, context in proofs for text in (context, *(text for text, _ in angular))]
+        self.assertEqual(len({id(text) for text in held}), 4)     # x, y, z and the one context
+        self.assertEqual({id(text) for text in held}, {id(text) for text in self.cache.texts})
+        work, booked = self.arena.work_units, self.booked()
+        self.assertEqual(self.prove(('x', 1), ('y', 1)), first)   # found by value, not by object
+        self.assertEqual((self.arena.work_units, self.booked(), self.proofs()), (work, booked, proofs))
+
+    def rays(self, context):
+        return 128+2*len(context)+V._keep_bytes((), 1)      # the context's own entry, for no owner rays
+
+    def test_a_text_repeated_in_one_proof_is_booked_once(self):
+        self.prove(('x', 1), ('same', 1))
+        (((x, _), (again, _)), context), = self.proofs()
+        self.assertIs(x, again)
+        self.assertEqual(self.booked(), self.rays(context)+192+2*72+sum(128+2*len(text) for text in (x, context)))
+
+    def test_each_text_is_booked_once(self):
+        self.prove(('x', 1), ('y', 1))
+        (((x, _), (y, _)), context), = self.proofs()
+        self.assertEqual(self.booked(), self.rays(context)+192+2*72+sum(128+2*len(text) for text in (x, y, context)))
+        for literals, fresh in (((('y', 1), ('x', 1)), 0), ((('x', 1), ('z', 1)), 1), ((('x', 1), ('same', -1)), 0)):
+            with self.subTest(literals=literals):
+                before = self.booked()
+                self.prove(*literals)
+                added = list(self.cache.texts)[-fresh:] if fresh else []
+                self.assertEqual(self.booked()-before, 192+2*72+sum(128+2*len(text) for text in added))
+
+    def test_a_refused_proof_keeps_nothing(self):
+        self.prove(('x', 1), ('y', 1))      # the context's own entry is legal without a proof, so it is kept first
+        entries, texts, booked, reserve = dict(self.cache.entries), dict(self.cache.texts), self.booked(), WorkBudget.reserve
+
+        def refuse(budget, size, *, category):
+            if category == self.CATEGORY:
+                raise MemoryLimitError('refused')
+            return reserve(budget, size, category=category)
+        with mock.patch.object(WorkBudget, 'reserve', refuse), self.assertRaises(MemoryLimitError):
+            self.prove(('x', 1), ('z', 1))
+        self.assertEqual((self.cache.entries, self.cache.texts, self.booked()), (entries, texts, booked))
+
+
 class DifferentialGeometryResidentParity(unittest.TestCase):
     """#68: 3-site differential_geometry B._resident() parity (GMP vs pure-Python fallback)."""
 

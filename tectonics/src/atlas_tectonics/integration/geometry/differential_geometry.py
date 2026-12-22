@@ -2430,10 +2430,11 @@ def _interface_identity(constraint, *, _plane=None, _memo=None):
 
 class _AngularCache:
     """Proof cache for one partition assembly."""
-    __slots__ = ('entries', 'fans', 'owner')
+    __slots__ = ('entries', 'fans', 'owner', 'texts')
 
     def __init__(self, owner):
         self.entries = {}
+        self.texts = {}   # each text used in the proof keys, held and booked once
         self.owner = owner
         # (id(chart), plate, owner fan) -> [chart, consistent literals, angular outcome or None]
         self.fans = {}
@@ -2607,10 +2608,7 @@ def _angular_possible(literals, constraints, omega, duration, arena, cache, owne
     if owner_rays is None and decoded_rays is not None and any(
             any(O._cross(decoded_rays[name][1], omega)) for name in owner_ray_ids):
         return True
-    if type(cache) is _AngularCache:
-        entries, owner = cache.entries, cache.owner
-    else:
-        entries, owner = cache if cache is not None else ({}, arena)
+    entries, owner = ({}, arena) if cache is None else (cache.entries, cache.owner)
     angular = []
     for name, sign in literals:
         original = constraints[name]
@@ -2692,10 +2690,12 @@ def _angular_possible(literals, constraints, omega, duration, arena, cache, owne
                 break
         result = bool(poly) and K._volume(poly, scratch) > 0
     if cache is not None:
-        owner.stack.enter_context(owner.resource.reserve(192+2*len(context_key)+
-            sum(64+2*len(k) for k, _ in angular_key),
-                                                         category='differential-angular-proof-cache'))
-        entries[key] = result
+        texts = cache.texts
+        fresh = {text for text in (context_key, *(text for text, _ in angular_key)) if text not in texts}
+        owner.stack.enter_context(owner.resource.reserve(
+            192+72*len(angular_key)+sum(128+2*len(text) for text in fresh), category='differential-angular-proof-cache'))
+        texts.update(zip(fresh, fresh, strict=True))
+        entries[tuple((texts[text], sign) for text, sign in angular_key), texts[context_key]] = result
     return result
 
 
