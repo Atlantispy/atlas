@@ -1,14 +1,115 @@
 """A moving partition computed with workers equals the serial one, through a resume, a declined row and a lost worker."""
+from fractions import Fraction as Q
 from importlib.util import find_spec
 import json
 from pathlib import Path
 import subprocess
 import sys
+import tracemalloc
 import unittest
 
 from atlas_tectonics.integration.parallel.worker_bootstrap import clean_child_env
 
 ROOTS = [str(Path(find_spec(name).origin).parents[1]) for name in ('atlas_tectonics', 'atlas_shared')]
+
+
+class SupportOrder(unittest.TestCase):
+    """One voxel's rows keep the order their full exact keys give, inside what the ordering books."""
+    def setUp(self):
+        from atlas_shared.execution.budgets import WorkBudget
+        from atlas_tectonics._private.integration.geometry.live_partition_patch import _object_storage, owned_support
+        from atlas_tectonics._private.codecs.partition_tables import _Arena
+        from atlas_tectonics.integration.geometry import differential_geometry as G
+        from atlas_tectonics.integration.parallel.results import decoded_capacity
+        self.G, self.budget = G, WorkBudget(1 << 32)
+        self.owned, self.capacity = owned_support, decoded_capacity
+        self.storage = lambda value: _object_storage(value, _Arena(self.budget))[0]
+        self.addCleanup(G._reset_history)
+
+    def rows(self, steps):
+        """Rows as the assembly computes them: edges of one fan share their ray records, and rows repeat edges."""
+        vec, text = lambda *v: self.G._store_vec(map(Q, v)), lambda v: self.G._qtext(Q(v))
+        history = [dict(angular_velocity_rad_s=vec('1/7', 0, f'-{i+2}/9'), duration_s=text(f'{i+1}/3')) for i in range(steps)]
+        rays = [dict(direction=vec(f'{i}/11', '2/5', 1), angular_velocity_rad_s=vec(0, f'1/{i+3}', 0), prior_rotations=history)
+                for i in range(6)]
+        edges = [dict(kind='moving-ray-edge', rays=[rays[i], rays[(i+1) % 6]]) for i in range(6)]
+        turned = dict(kind='snapshot-rotated', snapshot_offset_s=text('1/2'), angular_velocity_rad_s=vec(0, 0, '1/8'),
+                      constraint=edges[0])
+        layer = dict(convention='depth', radius_m=text(6000), top_depth_m=text(0), bottom_depth_m=text(10))
+        made = []
+        for i in range(14):
+            # The same name can mean another constraint in another row, and the last two rows tie with the first two.
+            pick = i % 12
+            constraints = dict(a=edges[pick % 6], b=edges[(pick+2) % 6], c=turned if pick % 4 else edges[3],
+                               d=dict(kind='fixed-plane', normal=vec(0, 0, 1), offset=text(pick//5)))
+            parts = [dict(constraints=[['a', 1], ['b', -1]]), dict(constraints=[['d', 1 if pick % 2 else -1], ['c', 1]])]
+            made.append(dict(number=i, radial_layer=layer, kind='inherited', material_angular_velocity_rad_s=vec(0, 0, '1/5'),
+                             duration_s=text(9), constraints=constraints, components=parts[::1 if pick % 3 else -1]))
+        return made
+
+    def expected(self, rows):
+        """The full key of every row, written out: no ranks and no shared work."""
+        G = self.G
+
+        def key(row):
+            exact = {name: G._constraint_key(value) for name, value in row['constraints'].items()}
+            return (G._layer_order_key(row['radial_layer']), row['kind'], G._load_vec(row['material_angular_velocity_rad_s']),
+                    G.W._decode(row['duration_s']),
+                    tuple(sorted(tuple(sorted((exact[n], sign) for n, sign in part['constraints'])) for part in row['components'])))
+        return [row['number'] for row in sorted(rows, key=key, reverse=True)]
+
+    def pending(self, rows, saved):
+        """(owned row, region or None) as the assembly holds them: a saved row is a decoded tree, a computed one shares its rays."""
+        made = []
+        for i, row in enumerate(rows):
+            text = self.G.canonical_json(row)
+            made.append((self.owned(json.loads(text), self.budget, decoded=self.capacity(text)), i) if saved(i) else
+                        (self.owned(row, self.budget), None))
+        return made
+
+    def test_computed_saved_and_mixed_rows_keep_the_exact_order_within_the_booking(self):
+        for steps in (0, 1, 40):
+            rows = self.rows(steps)
+            expected = self.expected(rows)
+            for name, saved in (('computed', lambda i: False), ('saved', lambda i: True), ('mixed', lambda i: i % 3 == 0)):
+                with self.subTest(steps=steps, rows=name):
+                    pending = self.pending(rows, saved)
+                    self.G._reset_history()
+                    tracemalloc.start()
+                    try:
+                        lease = self.G._order_supports(pending, self.budget)
+                        peak = tracemalloc.get_traced_memory()[1]
+                    finally:
+                        tracemalloc.stop()
+                    self.assertEqual([row.value['number'] for row, _ in pending], expected)
+                    self.assertLess(peak, lease.size)
+
+    def test_a_computed_row_is_booked_for_every_repeat_of_a_ray_its_edges_share(self):
+        row = self.rows(200)[0]
+        shared = row['constraints']['a']['rays'][0]
+        row['constraints'] = {str(i): dict(kind='moving-ray-edge', rays=[shared, dict(
+            shared, prior_rotations=[], direction=self.G._store_vec((Q(i), Q(1), Q(1))))]) for i in range(120)}
+        row['components'] = [dict(constraints=[[str(i), 1] for i in range(120)])]
+        pending = [(self.owned(row, self.budget), None)]
+        tracemalloc.start()
+        try:
+            lease = self.G._order_supports(pending, self.budget)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertGreater(peak, pending[0][0]._owner.size)     # the row's own booking counts that ray once
+        self.assertLess(peak, lease.size)
+
+    def test_a_saved_row_is_booked_for_the_fields_the_assembly_adds(self):
+        for steps in (0, 40):
+            text = self.G.canonical_json(self.rows(steps)[0])
+            owned = self.owned(json.loads(text), self.budget, decoded=self.capacity(text))
+            row = owned.value
+            row.update((name, f'{name:<64}') for name in ('grid_id', 'radial_band', 'chart', 'source_chart_id', 'finite_stock_id',
+                                                         'stock_lineage', 'birth_boundary_id', 'birth_side'))
+            for i, part in enumerate(row['components']):
+                part.update(logical_cell_id=f'{i:064x}', parent_cell_id=f'{i+9:064x}', start_identity=f'{i:<120}')
+            self.assertLess(self.storage(row), owned._owner.size-65536)
 
 
 class PartitionWorkerParity(unittest.TestCase):
@@ -124,6 +225,16 @@ with RF.radial_differential_fixture(budget=budget, pressure_space='q1-p0', mater
             issued, saved = arm(rows[:-RESUMED], True)
         stats = sessions[0].stats if sessions else {}
         out[name] = dict(same=issued == serial and saved == rows, adopted=stats.get('adopted'), declined=stats.get('declined'))
+    # A full restore computes no row, so only the assembly can drop its rows' histories; the interval's own stay.
+    held, order = [], G._order_supports
+
+    def ordering(pending, budget):
+        held.append(len(G._history_rows))
+        return order(pending, budget)
+
+    with mock.patch.object(G, '_order_supports', ordering):
+        issued, saved = arm(rows, False)
+    out['restored'] = dict(same=issued == serial and saved == rows, voxels=len(held), held=sorted(set(held[1:])))
     out['reserved'] = budget.reserved_bytes-before
 print(json.dumps(out))
 '''
@@ -134,6 +245,8 @@ print(json.dumps(out))
         self.assertGreater(out['rows'], 1000)
         for name in ('workers', 'declined', 'lost'):
             self.assertTrue(out[name]['same'], (name, out))
+        self.assertTrue(out['restored']['same'], out)
+        self.assertEqual(len(out['restored']['held']), 1, out)
         self.assertEqual(out['reserved'], 0)
         if out['workers']['adopted'] is None:
             self.skipTest('this host has no room for partition workers')

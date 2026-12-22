@@ -67,8 +67,14 @@ def _object_storage(value, arena):
     return total, nodes
 
 
-def owned_support(row, budget, *, normalise=True):
-    """Transfer the scientific result before its arena leaves the producer. Decoded JSON is already normal."""
+def owned_support(row, budget, *, decoded=None):
+    """Transfer the scientific result before its arena leaves the producer.
+
+    decoded: results.decoded_capacity of the JSON the row was just read from. Such a row is already normal and that
+    figure bounds its storage; the second one covers the fields the assembly adds to the row and its components.
+    """
+    if decoded is not None:
+        return M.OwnedRow(row, M._Allocation(budget, 65536+2*decoded))
     # Charge traversal growth before each set/stack extension. Distinct backing,
     # rather than expanded DAG mentions, funds the retained result. Two backing
     # copies plus per-node memo/carrier space also cover tuple normalisation.
@@ -76,7 +82,7 @@ def owned_support(row, budget, *, normalise=True):
     scratch.hold(65536)
     size, nodes = _object_storage(row, scratch)
     owner = M._Allocation(budget, 65536+2*size+512*nodes)
-    result = M.OwnedRow(_normalise(row, {}) if normalise else row, owner)
+    result = M.OwnedRow(_normalise(row, {}), owner)
     del scratch
     return result
 

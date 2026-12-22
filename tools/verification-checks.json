@@ -807,7 +807,7 @@
       "id": "atlas.parallel.partition-rows",
       "module": "tectonics/tests/integration/geometry/test_partition_parallel.py",
       "entry_point": "PartitionWorkerParity.test_partition_and_saves_match_serial",
-      "purpose": "Require a moving partition whose missing rows go to workers to match the serial partition, saved rows and work counts when it resumes, when workers decline rows and when a worker is lost.",
+      "purpose": "Require a moving partition whose missing rows go to workers to match the serial partition, saved rows and work counts when it resumes, when workers decline rows and when a worker is lost. Require a full restore to match too, without its rows' rotation histories building up from voxel to voxel.",
       "process": "Moving partition assembly",
       "owner": "Atlas tectonics",
       "consumers": ["prepare_interval_partition", "PartitionSupportSession", "LookAhead"],
@@ -817,6 +817,22 @@
       "execution": {"stages":["unit tests"],"trigger":"Integration test discovery","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"unittest"},
       "on_failure": "Fail the regression when any arm differs from the serial partition or its saved rows, or leaves memory booked.",
       "affected_by": ["_partition_body", "_SupportRows", "partition_parallel", "dispatch._kept_worker", "BatchBinding"],
+      "evidence": ["tectonics/tests/integration/geometry/test_partition_parallel.py"]
+    },
+    {
+      "id": "atlas.geometry.partition-row-order",
+      "module": "tectonics/tests/integration/geometry/test_partition_parallel.py",
+      "entry_point": "SupportOrder",
+      "purpose": "Require one voxel's computed, restored and mixed rows, ties included, to keep the order of their full exact keys, and the ordering work and a restored row's later fields to fit what is booked for them.",
+      "process": "Moving partition assembly",
+      "owner": "Atlas tectonics",
+      "consumers": ["_partition_body", "_restore_psup_row", "PartitionSupportSession._adopt"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Small synthetic rows whose edges share rays with long rotation histories, against a key written out in the test.",
+      "classification_refs": ["https://github.com/Atlantispy/atlas/issues/120"],
+      "execution": {"stages":["unit tests"],"trigger":"Integration test discovery","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"unittest"},
+      "on_failure": "Fail the regression when the order differs from the exact keys or the work outgrows its booking.",
+      "affected_by": ["_order_supports", "_support_order_key", "_constraint_key", "owned_support", "decoded_capacity"],
       "evidence": ["tectonics/tests/integration/geometry/test_partition_parallel.py"]
     },
     {

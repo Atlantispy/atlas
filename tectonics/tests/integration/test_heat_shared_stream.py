@@ -65,7 +65,8 @@ class Unwind(TestCase):
         def collect(*a, shared, **k):
             shared.append(lease)
             raise CancelledError('stopped in the shared stream')
-        with mock.patch.object(FP.METER, 'active', lambda *a: object()), \
+        state = dict(FP._state, calls=[], totals=dict(FP._state['totals']))    # this call is not the process's own
+        with mock.patch.object(FP, '_state', state), mock.patch.object(FP.METER, 'active', lambda *a: object()), \
                 mock.patch('atlas_tectonics._private.integration.heat.check3_recording.reconstruction_entry',
                            lambda *a: None), \
                 mock.patch.object(FP, 'workers', lambda budget, wanted: 2), \

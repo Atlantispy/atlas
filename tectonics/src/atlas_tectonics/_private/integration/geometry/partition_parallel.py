@@ -15,12 +15,11 @@ import time
 from atlas_shared.execution import budgets as R
 from atlas_shared.execution.run_logging import emit
 from atlas_tectonics._private.integration.geometry.live_partition_patch import owned_support
-from atlas_tectonics.integration import endpoint_checkpoints as EC
 from atlas_tectonics.integration.geometry import differential_geometry as G
 from atlas_tectonics.integration.geometry import volume_bounds as B
 from atlas_tectonics.integration.parallel import dispatch as D
 from atlas_tectonics.integration.parallel.binding import PARTITION_SCHEMA, _batch_worker_complete, canonical
-from atlas_tectonics.integration.parallel.results import SlotLease, raw_capacity
+from atlas_tectonics.integration.parallel.results import SlotLease, _validation_bytes, decoded_capacity, raw_capacity
 from atlas_tectonics.regional.execution3d import _cancel
 
 OPEN_MISSES = 768           # queued missing rows that start the workers: fewer do not repay the start
@@ -81,13 +80,14 @@ class PartitionSupportSession(D.BatchParallelSession):
         # The batch still holds its reply lease here. A refusal is the assembly's own and propagates.
         begun = time.perf_counter()
         log, saved_request = self._saving
-        with budget.reserve(EC.validation_capacity(answer), category='partition-row-decode'):
+        decoded = decoded_capacity(answer)
+        with budget.reserve(_validation_bytes(len(answer), decoded), category='partition-row-decode'):
             row = json.loads(answer)
             units = row['work_units']
             if 'empty' in row:
                 support, answer = G._EMPTY_PSUP, b'{"empty":true}'
             else:
-                support = owned_support(row, budget, normalise=False)
+                support = owned_support(row, budget, decoded=decoded)
             del row
         if log is not None:
             log.put(saved_request, answer, work_units=units, budget=budget)

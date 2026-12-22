@@ -27,6 +27,7 @@ from fractions import Fraction as Q
 import hashlib
 import heapq
 import json
+import marshal
 import math
 import sys
 import threading
@@ -108,12 +109,14 @@ def _restore_psup_row(payload, budget):
     if payload == b'{"empty":true}':
         return _EMPTY_PSUP
     from atlas_tectonics.integration import endpoint_checkpoints as EC
+    from atlas_tectonics.integration.parallel import results as RS
     from atlas_tectonics._private.integration.geometry.live_partition_patch import owned_support
-    with budget.reserve(EC.validation_capacity(payload), category='psup-checkpoint-validation'):
+    decoded = RS.decoded_capacity(payload)
+    with budget.reserve(RS._validation_bytes(len(payload), decoded), category='psup-checkpoint-validation'):
         row = json.loads(payload)
     if type(row) is not dict or type(row.get('components')) is not list or not row['components']:
         raise EC.CheckpointRefused('saved partition support row is malformed')
-    return owned_support(row, budget, normalise=False)
+    return owned_support(row, budget, decoded=decoded)
 
 
 def _restore_scratch(*records, widest=0):
@@ -3166,8 +3169,8 @@ def _layer_order_key(layer):
             ('radius_m', 'top_depth_m', 'bottom_depth_m')))
 
 
-def _support_order_key(row):
-    constraints = {name: _constraint_key(value) for name, value in row['constraints'].items()}
+def _support_order_key(row, constraints):
+    """constraints: every name's _constraint_key, or numbers that compare as those keys do."""
     components = tuple(sorted(tuple(sorted((constraints[name], sign) for name, sign in part['constraints']))
                               for part in row['components']))
     return (_layer_order_key(row['radial_layer']), row['kind'],
@@ -3207,6 +3210,40 @@ def _owned_order_key(row, make_key, budget):
     from atlas_tectonics.integration.coupling.regional_inventory import _width
     owner = _Allocation(budget, 512+4*_width(row))
     return OwnedRow(make_key(row), owner)
+
+
+def _order_supports(pending, budget):
+    """Sort one voxel's (owned row, saved region or None) pairs by _support_order_key, first row last.
+
+    Its rows mostly repeat each other's constraints, so each distinct one is decoded once and the rows compare its rank
+    among them. Two texts of one constraint only decode it twice: equal keys share a rank.
+    Returns the lease of the work, which then funds the voxel's stream tokens.
+    """
+    from atlas_tectonics._private.codecs.mesh_tables import _Allocation
+    from atlas_tectonics.integration.coupling.regional_inventory import _width
+    # A saved row is a plain tree its own lease covers twice. A row computed here shares its rays, which every text repeats.
+    owner = _Allocation(budget, sum(512+4*_width(row.value) if region is None else row._owner.size
+                                    for row, region in pending))
+    numbers, keys, rows = {}, [], []
+    for item in pending:
+        named = {}
+        for name, value in item[0].value['constraints'].items():
+            text = marshal.dumps(value, 2)
+            if text not in numbers:
+                numbers[text] = len(keys)
+                keys.append(_constraint_key(value))
+            named[name] = numbers[text]
+        rows.append((item, named))
+    ranks, last = [0]*len(keys), None
+    for place, number in enumerate(sorted(range(len(keys)), key=keys.__getitem__)):
+        if keys[number] != last:
+            rank, last = place, keys[number]
+        ranks[number] = rank
+    numbers = keys = last = text = None
+    ordered = sorted(((_support_order_key(item[0].value, {name: ranks[number] for name, number in named.items()}), item)
+                      for item, named in rows), key=lambda pair: pair[0], reverse=True)
+    pending[:] = [item for _, item in ordered]
+    return owner
 
 
 def _require_funding_remainder_rows(keys, rows):
@@ -4094,15 +4131,14 @@ def _partition_body(funding, sphere, geometry, collar, original, regions, grid_l
                 component_count += len(row['components'])
                 if component_count > max_components:
                     raise V.VolumeError('complete source partition exceeds explicit component count; nothing omitted')
-                pending_supports.append((_owned_order_key(row, _support_order_key, budget), row_owner, restored))
+                pending_supports.append((row_owner, restored))
                 support = row = part = row_owner = None
                 continue
-            pending_supports.sort(key=lambda item: item[0].value, reverse=True)
-            # Transfer the spent ordering workspace to this voxel's stream tokens.
-            token_leases = []
+            # The spent ordering workspace then funds this voxel's stream tokens.
+            token_lease = _order_supports(pending_supports, budget)
             contact = at in needed
             while pending_supports:
-                _key_owner, row_owner, restored = pending_supports.pop()
+                row_owner, restored = pending_supports.pop()
                 row = row_owner.value
                 body._retain(192, 'partition-support-ids')
                 if compact_scope is None:
@@ -4130,10 +4166,10 @@ def _partition_body(funding, sphere, geometry, collar, original, regions, grid_l
                         _restored_identity_key(name, c[name], region, restored_identities, arena),
                     ),
                 )
-                token_leases.append(_key_owner._owner)
-                _key_owner = row_owner = row = None
+                row_owner = row = None
             stream_counter.end_scope()
-            del token_leases
+            _reset_history(kernel.ray_pair)     # as _unpack does for a computed row; a saved one never gets there
+            del token_lease
         if psup_log is not None:
             endpoint_checkpoints.flush()        # the stage's last held rows; a raise above publishes none of them
         contacts = {}

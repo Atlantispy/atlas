@@ -257,7 +257,7 @@ class SetMode(unittest.TestCase):
     def test_heat_call_names_the_ledger_when_it_cuts_the_workers(self):
         for asked, free_workers, expected in ((6, 3, 'ledger'), (6, 6, None), (200, 200, None)):    # 100 faces
             budget = SimpleNamespace(available_bytes=FP.LEDGER_HEADROOM+free_workers*FP.METER.CHILD_START)
-            state = dict(FP._state, workers=asked, again=None, calls=[])
+            state = dict(FP._state, workers=asked, again=None, calls=[], totals=dict(FP._state['totals']))
             with mock.patch.object(FP, '_state', state), \
                  mock.patch.object(FP.METER, 'active', return_value=SimpleNamespace(categories=None, failed=False)), \
                  mock.patch('atlas_tectonics._private.integration.heat.check3_recording.reconstruction_entry'), \

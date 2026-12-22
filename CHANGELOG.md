@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev580 - 2026-12-22
+
+- The moving-partition assembly repeats less work on each row a worker answers or a save restores. It books the row from the bound already taken from its bytes, instead of measuring every object in it. It also puts one voxel's rows in order by decoding each distinct constraint once, instead of once per row. The order, the partition, its identifiers and the saved file are unchanged.
+- Ordering those rows also left their decoded rotation histories in memory until the assembly next computed a row itself, or ended. That memory was never booked. It is now dropped after each voxel.
+- In one pair of IV2 replays with six partition workers each, the prepare step took 61.5 s instead of 69.3 s, and the peak memory of all its processes was 1,955 MiB instead of 2,243 MiB. The step's saved files were identical.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev579 - 2026-12-22
 
 - With `ATLAS_RESOURCES=manual,...`, a busy processor no longer reduces the workers a pass may use. Before this, other work on the machine could take one or more away: with seven cores set on an eight-core machine, a pass that asked for six workers could get five. Free memory and the ledger can still reduce the count. When they do, or when workers can't start, wall, interface, volume and pressure passes record how many were asked for and what stopped the rest. A moving partition writes the same message to the run log. In either mode, a heat reconstruction that gets fewer workers names the reason, including when it restarts them after a failure.
