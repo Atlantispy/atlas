@@ -2525,6 +2525,16 @@ the checks have cost at least as much time as the zero walls they removed and
 the full walls they found are worth. Using a stored zero proof later returns
 time to its class, so a stopped class can start being screened again.
 
+In automatic end-only passes, kept workers use a 4-second batch target
+and an 8-second minimum projected workload in place of the standard
+20 and 120 seconds. Each nonstandard setting is honoured independently.
+The target applies to time spent measuring volumes. A worker finishes the query in progress
+even if it takes longer. It then returns the unstarted queries. The parent
+keeps its current place until it collects the answer or takes that query
+back. Other workers can take later queries when the scheduler predicts a
+saving. Initial, start-only and combined start and end volume measurements
+keep their existing scheduling targets without a worker time limit.
+
 The same module also chooses individual contacts for automatic interface
 and non-rolling wall dispatch. The cost model selects eligible serial
 positions whose estimated saving pays for the workers. The dispatcher

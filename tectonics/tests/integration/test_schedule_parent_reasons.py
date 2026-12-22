@@ -1255,18 +1255,73 @@ class WallTimeBoxTests(unittest.TestCase):
         self.assertEqual(answers, ['decided', 'declined', b'{"met":true}', b'{"met":true}', b'{"met":true}'])
         self.assertAlmostEqual(observed['refused'], 0.7)     # an untimed wall batch is as before
 
-    def test_only_wall_and_interface_batches_are_timed(self):
+    def test_only_shared_volume_batches_take_an_explicit_cutoff(self):
         self.assertTrue(D._timed_batch('wall', 4.0) and D._timed_batch('interface', 4.0))
-        self.assertFalse(D._timed_batch('volume', 4.0) or D._timed_batch('wall', None))
+        self.assertTrue(D._timed_batch('volume', 4.0))
+        self.assertFalse(D._timed_batch('wall', None))
         budget, sess = self._make_batch_session(keep_workers=True, kind='wall')
         try:
             self.assertEqual(sess._resolve_batch_seconds('wall', 4.0), 4.0)
             self.assertIsNone(sess._resolve_batch_seconds('wall', D._UNSET))
-            with self.assertRaisesRegex(ValueError, 'wall or interface'):
-                sess.pass_view('p', kind='volume', batch_seconds=4.0)
+            self.assertIsNone(sess.pass_view('untimed', kind='volume').batch_seconds)
+            self.assertEqual(sess.pass_view('volumes', kind='volume', batch_seconds=4.0).batch_seconds, 4.0)
             self.assertEqual(sess.pass_view('p', kind='wall', batch_seconds=4.0).batch_seconds, 4.0)
         finally:
             sess.close()
+        budget, initial = self._make_batch_session(cls=InitialParallelSession)
+        try:
+            with self.assertRaisesRegex(ValueError, 'shared batch session'):
+                initial.pass_view('p', kind='volume', batch_seconds=4.0)
+        finally:
+            initial.close()
+
+    def test_endpoint_claim_keeps_the_last_member_until_collection(self):
+        self._endpoint_claim(('end',), 4.0, 'returned', None)
+        self._endpoint_claim(('start', 'end'), None, (b'c', 'c'*64), 'adopted')
+
+    def _endpoint_claim(self, passes, cutoff, last_answer, expected):
+        from .test_endpoint_carry import _automatic
+        budget, session = self._make_batch_session()
+        try:
+            endpoints = _automatic(budget, passes, keep_workers=True)
+            plan = endpoints.schedule
+            kind, width, seconds = endpoints._batch_spec()
+            self.assertEqual((kind, seconds, plan.cutoff), ('volume', cutoff, cutoff))
+            self.assertEqual((plan.target, plan.minimum), (4., 8.) if cutoff else (20., 120.))
+            key = endpoints.pass_key
+            endpoints.session = plan.session = session.pass_view(
+                key, kind=kind, width_text=width, batch_seconds=seconds)
+            requests = [dict(schema=VOLUME_SCHEMA, logical_cell_id=str(i), endpoint='end') for i in range(3)]
+            tokens = [R.canonical_json(req) for req in requests]
+            batch, _, _ = self._attach_batch(session, batch_seconds=seconds, token=tokens[0])
+            batch.update(requests=requests.copy(), tokens=tokens, left=3, pass_key=key)
+            session.stats['returned'] = 0
+            for i, token in enumerate(tokens):
+                session.members[token] = batch, i
+                endpoints.order.append((i, str(i), 'end', 'label'))
+                plan.offer(requests[i], 0.0, 'label', exact=(1.0, 1.0))
+            plan._launched(batch, list(plan.ahead), 3.0, 0.0, 3.0, 0, 2, 60.0)
+            # After a restored query only the timed pass can hand the last query back.
+            endpoints.checkpoint_consumed('0', 'end')
+            with patch.object(OwnedBatchDispatch, '_measure_result',
+                              return_value=[(b'a', 'a'*64), (b'b', 'b'*64), last_answer]), \
+                    patch.object(session, '_adopt', return_value='adopted'):
+                self.assertEqual(endpoints.claim(requests[1], budget), 'adopted')
+                self.assertEqual(endpoints.claim(requests[2], budget), expected)
+            self.assertEqual(plan.position, 3)
+            self.assertFalse(plan.pending or session.returned or endpoints.order)
+            if cutoff is None:
+                # Untimed passes retain the restored member until the next advance past it or close.
+                self.assertEqual(len(session.batches), 1)
+                self.assertEqual(batch['left'], 1)
+                self.assertEqual(batch['answers'], [b'a', None, None])
+            else:
+                self.assertFalse(session.batches)
+            self.assertIsNone(plan.stopped)
+        finally:
+            session.close()
+        self.assertFalse(session.batches)
+        self.assertEqual(budget.reserved_bytes, 0)
 
     def test_parent_receives_a_cut_wall_batch(self):
         budget, sess = self._make_batch_session(keep_workers=True, kind='wall')

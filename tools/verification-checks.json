@@ -5,6 +5,22 @@
   "coverage_evidence": [],
   "checks": [
     {
+      "id": "atlas.geometry.endpoint-handback",
+      "module": "tectonics/tests/integration/test_schedule_parent_reasons.py",
+      "entry_point": "WallTimeBoxTests and ComponentVolumeOwnerReuseTests.test_worker_baseline_pressure_and_leak",
+      "purpose": "Exercise end-only volume hand-back, untimed combined passes, completion before retirement, checkpoint order and refusal precedence.",
+      "process": "Geometry dispatch unit tests",
+      "owner": "Atlas tectonics",
+      "consumers": ["AutomaticEndpoints", "BatchParallelSession", "component_answers"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Unit fixtures exercise worker measurements and receipt handling without a live interval.",
+      "classification_refs": ["https://github.com/Atlantispy/atlas/issues/123"],
+      "execution": {"stages":["unit tests"],"trigger":"Integration test discovery","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"unittest"},
+      "on_failure": "Fail the affected endpoint case.",
+      "affected_by": ["AutomaticEndpoints.claim", "component_answers", "Schedule", "BatchParallelSession"],
+      "evidence": ["tectonics/tests/integration/test_schedule_parent_reasons.py", "tectonics/tests/integration/test_endpoint_carry.py", "tectonics/tests/integration/test_differential_mesh_support_reuse.py"]
+    },
+    {
       "id": "atlas.endpoint.direct-read-ahead",
       "module": "tectonics/tests/integration/geometry/test_endpoint_lookahead.py",
       "entry_point": "DirectReadAhead",

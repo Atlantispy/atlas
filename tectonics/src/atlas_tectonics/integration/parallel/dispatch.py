@@ -403,7 +403,7 @@ def _complete(directory, binding_bytes, requests, inputs, record, observed, *, b
         answers, held, room = [], None, MAX_RECEIPT-2*len(binding_bytes)-65536
         if requests[0].get('schema') == VOLUME_SCHEMA:
             from atlas_tectonics.integration.geometry.component_volume_parallel import component_answers
-            return component_answers(requests, inputs, new_ledger, room, observed)
+            return component_answers(requests, inputs, new_ledger, room, observed, batch_seconds=batch_seconds)
         if not wall:
             _compiled_leaf_jets_route()
         for index, request in enumerate(requests):
@@ -1626,11 +1626,10 @@ class _Served:
 
 _UNSET = object()
 BATCH_KINDS = ('volume', 'wall', 'interface')
-TIMED_BATCH_KINDS = ('wall', 'interface')    # a worker of these stops at batch_seconds and returns its unstarted suffix
 
 
 def _timed_batch(kind, batch_seconds):
-    return kind in TIMED_BATCH_KINDS and batch_seconds is not None
+    return batch_seconds is not None and kind in BATCH_KINDS
 
 
 class _SharedPassSession:
@@ -1883,9 +1882,8 @@ class BatchParallelSession(InterfaceParallelSession):
         self.wall, self.kind, self.workers, self.fraction = wall, kind, workers, budget_fraction
         self._width_text = G._qtext(G.W._q(max_width_m3))
         self.batches, self.members, self._facts = [], {}, {}
-        self._completed_pool = _CompletedEnvelopePool()    # used by timed (wall or interface) batches only
+        self._completed_pool = _CompletedEnvelopePool()    # shared by timed batches
         self._retained_inputs, self._retained_input_bytes, self._input_refs, self._input_seq = {}, 0, {}, 0
-        # Only the rolling interface owner supplies this private execution limit.
         self.batch_seconds, self.handbacks, self.returned = batch_seconds, deque(), set()
         self._returned_pass = {}
         self._received_timings = {}
@@ -2002,8 +2000,8 @@ class BatchParallelSession(InterfaceParallelSession):
     def _resolve_batch_seconds(self, kind, batch_seconds):
         if batch_seconds is _UNSET:
             return self.batch_seconds if kind == 'interface' else None
-        if kind not in TIMED_BATCH_KINDS and batch_seconds is not None:
-            raise ValueError('batch_seconds applies only to wall or interface batches')
+        if kind == 'volume' and batch_seconds is not None and type(self) is not BatchParallelSession:
+            raise ValueError('timed volume batches require the shared batch session')
         return batch_seconds
 
     def held_bytes(self):
@@ -2286,7 +2284,7 @@ class BatchParallelSession(InterfaceParallelSession):
         if self.keep and not self._immediate_reuse and worker is None and len(self.kept) >= self.workers:
             return False
         kind = self.kind if kind is None else kind
-        batch_seconds = self.batch_seconds if batch_seconds is _UNSET else batch_seconds
+        batch_seconds = self._resolve_batch_seconds(kind, batch_seconds)
         if (type(self) is BatchParallelSession and _timed_batch(kind, batch_seconds)
                 and self._timed_answer_bytes()+_MAX_BATCH_ANSWERS > PARENT_STORAGE):
             return False

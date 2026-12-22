@@ -3,6 +3,11 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev574 - 2026-12-22
+
+- During end-only volume measurements, workers finish the current query and return unstarted queries for redistribution when the batch reaches its time target. Kept workers default to a 4-second target and an 8-second minimum projected workload. In one instrumented second-interval pair on dev572, the end-mesh stage took 90.5 seconds instead of 106.8. Parent waiting rose from 9.8 to 15.1 seconds. The first arm started under higher background load and the order was not reversed. These timings cover the end-mesh stage alone.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev573 - 2026-12-22
 
 - Exterior walls queued before their class had a time estimate can now be screened once it has one, up to 32 waiting positions before each wall the parent handles. Screening a class now also earns credit for the full calculations it finds. Until now it was credited only for walls proved zero, so it could stop while it was finding expensive ones. Walls and their results are unchanged. In one matched pair of second-interval replays, the wall pass took 236.5 seconds instead of 244.6. The parent's own full calculations took 58.5 seconds instead of 80.4, while screening took 30.2 instead of 22.0 and waiting for workers 11.1 instead of 5.0. Peak booked memory was slightly lower, and no memory figure rose by more than 1%. Both runs carried light timing instrumentation. The order wasn't reversed, and the first run, without this change, started with slightly more background load. The interface and end-mesh stages also took less time, but nothing ties that to this change, so it isn't counted. Other intervals and complete runs weren't measured.

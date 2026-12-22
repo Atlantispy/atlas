@@ -37,7 +37,7 @@ class AutomaticEndpoints(S._Rolling):
         self.handles, self.peak, self.sated = deque(), [0, 0], False
         # set when a class first becomes estimable with no session open: plan and read again now.
         self.deferrals, self._recheck = 0, False
-        super().__init__(parent)
+        super().__init__(parent, timed=endpoints == ('end',))
         # WP18 part 1: the policy's general batch bounds (batch_jobs, horizon), as for walls
         # and interfaces. The schedule was built with them and self.cached = 2*horizon+64
         # already; one batch's shipped supports stay within D.MAX_BATCH_INPUT through the
@@ -219,15 +219,20 @@ class AutomaticEndpoints(S._Rolling):
             self._drop_reading()
 
     def _batch_spec(self):
-        return 'volume', G._qtext(self.width), None
+        return 'volume', G._qtext(self.width), self.cutoff
 
     def claim(self, request, budget):
         self.label = self.started = None
         schedule = self.schedule
+        pinned = False
         if schedule is not None and not self.closed:
             if self.order and self.order[0][1:3] == (request['logical_cell_id'], request['endpoint']):
-                _, _, _, self.label = self.order.popleft()
-                schedule.reached()
+                # A timed claim can return this very request. Keep its span live until collection.
+                self.label = self.order[0][3]
+                pinned = self.session is not None and self.session.batch_seconds is not None
+                if not pinned:
+                    self.order.popleft()
+                    schedule.reached()
             else:
                 schedule.unlisted()
             self._widen()
@@ -235,6 +240,11 @@ class AutomaticEndpoints(S._Rolling):
             schedule.advance()
         self._begin()
         result = super().claim(request, budget)
+        if pinned:
+            self.order.popleft()
+            schedule.reached()
+            self._fill()
+            schedule.advance()
         # Selection/transfer time is not learnt as endpoint numerical work.
         self.started = perf_counter()
         return result

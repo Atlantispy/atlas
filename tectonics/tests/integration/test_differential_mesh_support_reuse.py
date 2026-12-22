@@ -327,15 +327,18 @@ class ComponentVolumeOwnerReuseTests(unittest.TestCase):
         inputs = {self.support.support_id: self.support._json}
         expected = [self.fresh(i)[0] for i in order]
 
-        def batch(ledger, items):
+        def batch(ledger, items, cutoff=None):
             observed = dict(peak=0, body=0)
-            answers = CP.component_answers(items, inputs, lambda: ledger, 1 << 20, observed)
+            answers = CP.component_answers(items, inputs, lambda: ledger, 1 << 20, observed, batch_seconds=cutoff)
             self.assertEqual(observed['peak'], ledger.peak_reserved_bytes)
             self.assertGreater(ledger.statistics()['category_peaks'][self.category], 0)
             return answers
 
         ledger = self.budget()
         self.assertEqual(batch(ledger, requests), expected)
+        # A zero target still completes one query. Equality at the cutoff returns the untouched suffix.
+        with patch.object(CP.time, 'perf_counter', return_value=0.0):
+            self.assertEqual(batch(ledger, requests, 0.0), expected[:1] + ['returned'] * 3)
         self.assertEqual(ledger.reserved_bytes, 0)
         plain = self.budget()
         with D._defer_worker_measure_id():
@@ -366,7 +369,7 @@ class ComponentVolumeOwnerReuseTests(unittest.TestCase):
                     leak.enter_context(ledger.reserve(1))
                     yield from self[1:]
 
-            self.assertEqual(batch(ledger, Requests(requests)), expected[:1] + ['declined'] * 3)
+            self.assertEqual(batch(ledger, Requests(requests), 0.0), expected[:1] + ['declined'] * 3)
             self.assertEqual(ledger.reserved_bytes, 1)
         self.assertEqual(ledger.reserved_bytes, 0)
 

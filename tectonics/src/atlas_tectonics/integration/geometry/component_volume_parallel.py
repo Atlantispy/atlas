@@ -19,7 +19,7 @@ def request_for(support, logical_cell_id, endpoint, time_s, width, leaves, *, _w
         max_width_m3=G._qtext(width) if _width_text is None else list(_width_text), max_leaves=leaves)
 
 
-def component_answers(requests, inputs, new_ledger, room, observed):
+def component_answers(requests, inputs, new_ledger, room, observed, *, batch_seconds=None):
     """Same-support decode reuse under one exact child ledger, fresh query arenas.
 
     The expected empty-query baseline is derived from the unchanged issued
@@ -49,6 +49,9 @@ def component_answers(requests, inputs, new_ledger, room, observed):
                     # do all remaining members serially after this child exits.
                     answers.extend(['declined'] * (len(requests)-len(answers)))
                     return answers
+                if answers and batch_seconds is not None and observed['body'] >= batch_seconds:
+                    answers.extend(['returned'] * (len(requests)-len(answers)))
+                    break
                 if identity != request['support_id']:
                     begun = time.perf_counter()
                     try:

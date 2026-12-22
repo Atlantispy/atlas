@@ -43,14 +43,14 @@ def _rows(budget):
     return funding, old, new
 
 
-def _automatic(budget):
+def _automatic(budget, endpoints=('start', 'end'), *, keep_workers=False):
     policy = ALE.S.InterfaceParallelPolicy(mode='auto', minimum_seconds=120., workers=2,
-        lookahead=16, minimum_samples=5, benefit_ratio=1., use_exact=False, batch_seconds=20.)
+        lookahead=16, minimum_samples=5, benefit_ratio=1., use_exact=False, batch_seconds=20., keep_workers=keep_workers)
     record = PF.current_binding(budget, code='a'*64, family='endpoint-volume')
     parent = NS(policy=policy, budget=budget, store=PF.open_store(None)[0], code='a'*64,
                 admitted=True, observer=NS(instrumented=False, session=None),
                 decision=dict(binding=dict(record, timing_changed=False), notes=[]))
-    return ALE.E.AutomaticEndpoints(parent, Q(2))
+    return ALE.E.AutomaticEndpoints(parent, Q(2), endpoints=endpoints)
 
 
 def _bounds(funding, row, budget, saves=None, controller=None, leaves=128, *, parent_pid=None, partition_id=None):

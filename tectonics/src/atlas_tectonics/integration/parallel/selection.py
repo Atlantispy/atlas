@@ -84,6 +84,8 @@ DEFAULT_BATCH_SECONDS = 20.0
 DEFAULT_BATCH_JOBS = 512
 DEFAULT_MINIMUM_SECONDS = 120.0
 KEPT_INTERFACE_BATCH_SECONDS = 10.0
+KEPT_END_VOLUME_BATCH_SECONDS = 4.0
+KEPT_END_VOLUME_MINIMUM_SECONDS = 8.0
 DEFAULT_HORIZON = 4096
 KEPT_WALL_HORIZON = 16384
 KEPT_WALL_BATCH_SECONDS = 4.0
@@ -137,12 +139,13 @@ class InterfaceParallelPolicy:
 
     batch_seconds is the expected integrator seconds one worker batch of the
     rolling schedule is cut at; None leaves both passes to the single-contact
-    rule alone. It is also the worker's time box for a wall or interface batch:
+    rule alone. It is also the worker's time box for a wall, interface or end-only volume batch:
     past it the worker starts no further member and returns the rest, which
     the schedule sends out again or leaves to the parent. Kept interface workers use 10 seconds for the standard
     20-second setting, including an explicit 20. Kept wall workers use
     4 seconds and 20 minimum seconds for their standard settings,
-    including explicit defaults. Other values pass through independently.
+    including explicit defaults. Kept end-only volume passes use 4 seconds
+    and 8 minimum seconds on the same basis. Other values pass through independently.
     batch_jobs bounds the requests of one batch and horizon the
     requests a pass may read ahead of its parent. The rolling schedule applies
     minimum_seconds to the eligible work it expects in the whole pass, and
@@ -1396,11 +1399,17 @@ class _Rolling:
     """
     family, adoption = None, 1.0
 
-    def __init__(self, parent):
+    def __init__(self, parent, *, timed=True):
         policy = self.policy = parent.policy
         self.batch_target = _batch_target(policy, self.family)
         self.batch_jobs = policy.batch_jobs
         self.batch_minimum = _batch_minimum(policy, self.family)
+        if timed and self.family == 'endpoint-volume' and policy.keep_workers:
+            if self.batch_target == DEFAULT_BATCH_SECONDS:
+                self.batch_target = KEPT_END_VOLUME_BATCH_SECONDS
+            if self.batch_minimum == DEFAULT_MINIMUM_SECONDS:
+                self.batch_minimum = KEPT_END_VOLUME_MINIMUM_SECONDS
+        self.cutoff = self.batch_target if timed else None
         self.parent, self.session, self.schedule = parent, None, None
         self.pass_key = self.family
         self.components = self.boxes = None
@@ -1435,7 +1444,7 @@ class _Rolling:
                 gate=self._current, shippable=self._shippable, weigh=self._weigh,
                 capacity=D.MAX_BATCH_INPUT, adoption=self.adoption,
                 share=self._share,
-                cutoff_seconds=self.batch_target if self.family in D.TIMED_BATCH_KINDS else None,
+                cutoff_seconds=self.cutoff,
                 reversible_pause=self.family == 'endpoint-volume',
                 fill=getattr(self, '_fill', None),
                 kept_session=getattr(self, '_wall_kept_session', None),
@@ -1584,9 +1593,7 @@ class _Rolling:
         return None if admitted else (probe.decision['reason'], probe.decision['detail'])
 
     def _batch_spec(self):
-        return (('wall' if self.family == 'wall' else 'interface'),
-                self.parent.width_text,
-                self.batch_target if self.family in D.TIMED_BATCH_KINDS else None)
+        return self.family, self.parent.width_text, self.cutoff
 
     def _refused(self, refusal):
         """A machine-gate refusal of the first open: RB.LATER to look again, or None if it can never pass.
