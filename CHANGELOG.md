@@ -3,6 +3,11 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev568 - 2026-12-22
+
+- A restarted interval now recognises the constraints of saved partition rows by name and region when it counts pair queries. Before this, each decoded row looked new, so its plane keys were worked out again and kept. Decoded rows also skip a conversion that never changes them. In one matched pair of second-interval replays that restored all 5,966 saved rows, preparing the forces took 47.8 seconds instead of 60.7, and peak resident memory in that stage fell from 1.36 to 0.81 GB. The partition and pair counts were identical. Fresh rows take the same path as before. Fresh, partly restored, first-interval and full-interval runs weren't measured.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev567 - 2026-12-22
 
 - Fresh intervals can prepare the default leaf kernel cache alongside the record and width kernels when two compiler processes fit. In a four-run comparison, mean compiled-route setup on the first cold start of a new build fell from 51.2 to 34.1 seconds. Mean peak resident memory during compilation rose by about 235 MB. Warm starts showed no clear change.

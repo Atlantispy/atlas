@@ -113,7 +113,7 @@ def _restore_psup_row(payload, budget):
         row = json.loads(payload)
     if type(row) is not dict or type(row.get('components')) is not list or not row['components']:
         raise EC.CheckpointRefused('saved partition support row is malformed')
-    return owned_support(row, budget)
+    return owned_support(row, budget, normalise=False)
 
 
 def _restore_scratch(*records, widest=0):
@@ -2411,10 +2411,10 @@ def _cached_plane_identity(name, constraint, memo, owner):
 
 
 def _retained_key_bytes(value):
-    """Bytes of a memo key's tuples, strings and integers; other referenced objects are owned elsewhere."""
+    """Bytes of a memo key's tuples, strings, bytes and integers; other referenced objects are owned elsewhere."""
     if type(value) is tuple:
         return sys.getsizeof(value)+sum(map(_retained_key_bytes, value))
-    return sys.getsizeof(value) if type(value) in (str, int) else 0
+    return sys.getsizeof(value) if type(value) in (str, int, bytes) else 0
 
 
 def _interface_identity(constraint, *, _plane=None, _memo=None):
@@ -2452,6 +2452,24 @@ def _constraint_identity_key(name, constraint, memo=None, owner=None):
     identity = (_interface_identity(constraint) if memo is None else
                 _interface_identity(constraint, _plane=name, _memo=(memo, owner)))
     return identity[0] if identity is not None else name
+
+
+def _restored_identity_key(name, constraint, region, memo, owner):
+    """_constraint_identity_key of a saved row's constraint, kept in ``memo`` for one assembly.
+
+    A decoded row shares no objects with the assembly, so the object-based memo can't match it. Its save key fixes
+    the geometry and region, and partition_physical_support builds an owner edge from its name alone and every other
+    constraint from its name and region.
+    """
+    at = name if name.startswith('owner:') else (region, name)
+    key = memo.get(at)
+    if key is None:
+        key = _constraint_identity_key(name, constraint)
+        values = tuple(q for vector in key[1] for q in vector) if key[0] == 'rigid' else ()
+        if _optional_keep(owner, 256+V._keep_bytes(values, 5)+_retained_key_bytes((at, key)),
+                          'differential-restored-identities'):
+            memo[at] = key
+    return key
 
 
 def partition_stream_query_counts(partition):
@@ -3833,7 +3851,7 @@ def _partition_body(funding, sphere, geometry, collar, original, regions, grid_l
             cleanup.callback(supports.close)
         pose_cache = _PoseCache(arena)
         angular_cache = _AngularCache(arena)
-        plane_identities = {}
+        plane_identities, restored_identities = {}, {}
         owner_fans = {}
         current_duration = W._decode(current['duration_s'])
         plate_parts, fan_poses, chart_poses = {}, {}, {}     # what each support would decode and look up again
@@ -3940,6 +3958,7 @@ def _partition_body(funding, sphere, geometry, collar, original, regions, grid_l
                 if support is _EMPTY_PSUP:
                     support = None
                     continue
+                restored = None if support is None else ordinal
                 if support is None:
                     plate = region['plate_id']
                     # Only a moving support miss needs the fan ordinals. An empty tuple rules out all fans.
@@ -3999,14 +4018,14 @@ def _partition_body(funding, sphere, geometry, collar, original, regions, grid_l
                 component_count += len(row['components'])
                 if component_count > max_components:
                     raise V.VolumeError('complete source partition exceeds explicit component count; nothing omitted')
-                pending_supports.append((_owned_order_key(row, _support_order_key, budget), row_owner))
+                pending_supports.append((_owned_order_key(row, _support_order_key, budget), row_owner, restored))
                 support = row = part = row_owner = None
             pending_supports.sort(key=lambda item: item[0].value, reverse=True)
             # Transfer the spent ordering workspace to this voxel's stream tokens.
             token_leases = []
             contact = at in needed
             while pending_supports:
-                _key_owner, row_owner = pending_supports.pop()
+                _key_owner, row_owner, restored = pending_supports.pop()
                 row = row_owner.value
                 body._retain(192, 'partition-support-ids')
                 if compact_scope is None:
@@ -4029,8 +4048,9 @@ def _partition_body(funding, sphere, geometry, collar, original, regions, grid_l
                     part = None
                 stream_counter.add_owned_components(
                     row['components'],
-                    lambda name, sc=row['source_chart_id'], c=row['constraints'], memo=plane_identities: (
-                        sc, _constraint_identity_key(name, c[name], memo, arena),
+                    lambda name, sc=row['source_chart_id'], c=row['constraints'], region=restored: (
+                        sc, _constraint_identity_key(name, c[name], plane_identities, arena) if region is None else
+                        _restored_identity_key(name, c[name], region, restored_identities, arena),
                     ),
                 )
                 token_leases.append(_key_owner._owner)

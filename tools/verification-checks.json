@@ -5,6 +5,22 @@
   "coverage_evidence": [],
   "checks": [
     {
+      "id": "atlas.restart.restored-support-identities",
+      "module": "tectonics/tests/integration/test_pressure_transport_saves.py",
+      "entry_point": "PressureAndTransportSaves.test_restored_identities_keep_regions_apart_and_survive_a_refused_booking",
+      "purpose": "Give a saved row's constraint its uncached plane key when two regions share a name and when the memo can't be booked.",
+      "process": "Partition restart unit tests",
+      "owner": "Atlas tectonics",
+      "consumers": ["Differential partition restart"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Focused regression outside the production run.",
+      "classification_refs": ["https://github.com/Atlantispy/atlas/issues/123"],
+      "execution": {"stages":["unit tests"],"trigger":"Integration test discovery","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"unittest with PYTHONHASHSEED=0"},
+      "on_failure": "Fail the affected identity case.",
+      "affected_by": ["_restored_identity_key", "_constraint_identity_key"],
+      "evidence": ["tectonics/tests/integration/test_pressure_transport_saves.py"]
+    },
+    {
       "id": "atlas.interval.leaf-prewarm",
       "module": "tectonics/tests/integration/test_run_fresh_interval_prewarm.py",
       "entry_point": "PrewarmTest",

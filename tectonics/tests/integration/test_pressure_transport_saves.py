@@ -350,6 +350,21 @@ class PressureAndTransportSaves(unittest.TestCase):
         self.assertEqual(tiny_wall_budget.reserved_bytes, 0)
         self.assertEqual(budget.reserved_bytes, reserved_before)
 
+    def test_restored_identities_keep_regions_apart_and_survive_a_refused_booking(self):
+        def plane(x):
+            return dict(kind='rotated-normal', normal=G._store_vec((Q(x), Q(1), Q(0))),
+                        angular_velocity_rad_s=G._store_vec((Q(0), Q(0), Q(1))))
+
+        rows = ((0, plane(1)), (1, plane(2)), (0, plane(1)))
+        want = [G._constraint_identity_key('carried:x', constraint) for _, constraint in rows]
+        self.assertNotEqual(want[0], want[1])
+        for keep, kept in ((G._optional_keep, 2), (lambda *a: False, 0)):
+            memo = {}
+            with G.B._Arena(R.WorkBudget(1 << 20)) as arena, mock.patch.object(G, '_optional_keep', keep):
+                self.assertEqual([G._restored_identity_key('carried:x', constraint, region, memo, arena)
+                                  for region, constraint in rows], want)
+            self.assertEqual(len(memo), kept)
+
     def test_psup_trace_pressure_and_transport_chunk_stop_resume_and_parity(self):
         budget = R.WorkBudget(1 << 30, max_predicate_work_units=1 << 30)
         with RF.radial_differential_fixture(budget=budget, pressure_space='q1-p0', material_quadrature=True) as case:
@@ -416,6 +431,7 @@ class PressureAndTransportSaves(unittest.TestCase):
                 pstats2 = saves2.family_stats('psup')
             self.assertEqual(resumed_part.partition_id, uninterrupted_part.partition_id)
             self.assertEqual(resumed_part._json, uninterrupted_part._json)
+            self.assertEqual(resumed_part._stream_query_counts, uninterrupted_part._stream_query_counts)
             self.assertEqual(pstats2['hits'], EC.HOLD_ENTRIES)
             self.assertGreater(pstats2['misses'], 0)
             self.assertGreater(pstats2['written_bytes'], 0)
@@ -426,12 +442,14 @@ class PressureAndTransportSaves(unittest.TestCase):
                 context=SimpleNamespace(identity='c' * 64, backend='serial', _runtime={'versions': {}, 'binaries': {}}),
                 budget=budget,
             ) as saves3:
-                with mock.patch.object(G, 'partition_physical_support', side_effect=AssertionError('all psup saved')):
+                with mock.patch.object(G, 'partition_physical_support', side_effect=AssertionError('all psup saved')), \
+                        mock.patch.object(G, '_cached_plane_identity', side_effect=AssertionError('objects not shared')):
                     resumed_part2 = G.prepare_differential_partition(
                         funding, sphere, current, collar, grid_lines=lines,
                         max_components=4096, budget=budget, endpoint_checkpoints=saves3)
                 pstats3 = saves3.family_stats('psup')
             self.assertEqual(resumed_part2.partition_id, uninterrupted_part.partition_id)
+            self.assertEqual(resumed_part2._stream_query_counts, uninterrupted_part._stream_query_counts)
             self.assertEqual(pstats3['misses'], 0)
             self.assertGreater(pstats3['hits'], 2)
 
