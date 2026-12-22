@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev584 - 2026-12-22
+
+- Heat assembly now uses available cores for 160-bit local stiffness cells when threading is estimated to save time over empty-dispatch overhead. In manual mode it caps threads alongside an active low-order child process, reports the reduction once per state change, and restores the requested width once that child finishes without re-sampling load. In adaptive mode it re-samples every 10 seconds. Results match serial Python bit for bit.
+- In one stage-only indexed second-interval `heat-hho-assemble` pair (`manual,cores=7,memory_gib=8`, `low_beside=false`, 1,224 cells / 486 high-precision), heat assembly fell from 82.2 to 56.7 s (-25.4 s, -31%), stiffness calls from 30.9 to 7.5 s (-23.4 s, 4.1×, 485 of 486 high-precision cells pooled on 6 threads), processor time rose from 81.9 to 87.4 s (+6.7%), peak RSS rose 0.12% and commit 0.15%, with byte-identical products. This does not measure IV1, `LOW` overlap, adaptive re-sampling or a whole interval.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev583 - 2026-12-22
 
 - Checking whether a fixed wall has zero area needs an enclosure of each of its support's constraints over the whole interval. The box is the same for every wall of that support, but it was worked out again for each one. It is now kept after the first time, until the support or the interval length changes. The same 2 MiB and free-memory limits apply, and a box that doesn't fit is worked out again as before. Each wall still records the same amount of work, so certificates and saved rows are unchanged.

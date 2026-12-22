@@ -162,6 +162,7 @@ import subprocess
 import sys
 import threading
 from time import perf_counter, sleep
+import weakref
 
 if __name__ != '__main__':
     # A worker runs this file as its script and selects the runtime clone
@@ -2685,6 +2686,7 @@ class _LowBeside:
         self.worker = self.pool.workers[0] if self.pool.workers else None
         if problem is not None:
             return self._fail(problem)
+        _state.setdefault('low_beside', weakref.WeakSet()).add(self)
         self.worker.outbox.put(_pack(('hello', dict(clone=_clone(), shared=_shared_root(), caller=os.getpid(),
             context=decimal.getcontext().copy(), settings=self.settings, ledger=WORKER_LEDGER, inputs=inputs,
             result=self.result))))
@@ -2692,9 +2694,13 @@ class _LowBeside:
         return None
 
     def _stop(self, wait=0.):
-        pool, self.pool = self.pool, None
-        if pool is not None:
-            pool.stop(wait, quiet=False)
+        pool = self.pool
+        try:
+            if pool is not None:
+                pool.stop(wait, quiet=False)
+        finally:
+            self.pool = None
+            _state.get('low_beside', set()).discard(self)
 
     def _fail(self, reason):
         """A worker problem: end the child and give its charge back; then the caller computes LOW, or strict raises.
@@ -2796,13 +2802,23 @@ class _LowBeside:
 
     def __exit__(self, kind, error, trace):
         try:
-            if self.pool is not None:
-                pool, self.pool = self.pool, None
-                pool.stop(0., quiet=kind is not None)
+            pool = self.pool
+            try:
+                if pool is not None:
+                    pool.stop(0., quiet=kind is not None)
+            finally:
+                self.pool = None
+                _state.get('low_beside', set()).discard(self)
         finally:
             if self.folder is not None:
                 self.folder.cleanup()
         return False
+
+
+def low_beside_workers():
+    """Count of active low_beside child processes from actual launch until done or safe release."""
+    return sum(1 for side in list(_state.get('low_beside', ()))
+               if side.pool is not None and side.worker is not None and not side.done)
 
 
 def low_beside(*inputs):

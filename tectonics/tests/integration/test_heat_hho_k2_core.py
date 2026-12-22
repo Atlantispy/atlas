@@ -1884,6 +1884,425 @@ class DirectHeat(unittest.TestCase):
         self.assertTrue(all(hp for hp, *_ in made[0]))
         self.assertEqual(*made)
 
+    def test_compiled_stiffness_threaded_strips_flags_and_drain(self):
+        H = core.closure
+        if H.F.K._h3_module() is None:
+            self.skipTest('the reviewed MPFR library is not here')
+        from concurrent.futures import ThreadPoolExecutor
+        import os
+        import threading
+        from atlas_shared.exact.exact_arithmetic import mpfr_key
+        from atlas_shared.machine import resources_monitor
+        from atlas_tectonics._private.integration.heat import compiled_stiffness as CS
+        rng = np.random.default_rng(17)
+
+        def make_operands(faces):
+            nl = 10+6*faces
+            def values(*shape):
+                drawn = np.ldexp(rng.uniform(-1, 1, shape), rng.integers(-60, 60, shape))
+                drawn[rng.random(shape) < .1] = 0.
+                drawn[rng.random(shape) < .1] = -0.
+                made = np.empty(shape, object)
+                made.flat = [gmpy2.mpfr(float(v))/3 for v in drawn.flat]
+                return made
+            operands = [values(*shape) for shape in ((19, nl), (19, nl), (20, nl), (6*faces, 20), (faces, 6, 6))]
+            R, GR, M, WD, W = operands
+            GR[:, 20] = gmpy2.mpfr('-0.0')
+            R[:, 3], M[3, 20] = gmpy2.mpfr(1)/7, gmpy2.mpfr('-0.0')
+            R[:, 4], GR[:, 4] = gmpy2.mpfr(0), gmpy2.mpfr(0)
+            R[0, 4], GR[0, 4] = gmpy2.mpfr(math.ldexp(1., -1074)), gmpy2.mpfr(1)
+            M[4, 4] = gmpy2.mpfr(0)
+            R[0, 5], GR[0, 5] = gmpy2.mpfr(math.ldexp(1., -1075)), gmpy2.mpfr(1)
+            R[1:19, 5], M[5, 5] = gmpy2.mpfr(0), gmpy2.mpfr(0)
+            R[0, 6], GR[0, 6] = gmpy2.mpfr(1)+gmpy2.mpfr(math.ldexp(1., -53)), gmpy2.mpfr(1)
+            R[1:19, 6], M[6, 6] = gmpy2.mpfr(0), gmpy2.mpfr(0)
+            if nl > 40:
+                R[0, 22], GR[0, 22] = gmpy2.mpfr(1)+gmpy2.mpfr(math.ldexp(3., -53)), gmpy2.mpfr(1)
+                R[1:19, 22] = gmpy2.mpfr(0)
+            return nl, operands, gmpy2.mpfr(1)/7
+
+        def python_ref(faces, operands, scale):
+            R, GR, M, WD, W = operands
+            K = R.T@GR
+            K[:10] += M[:10]
+            Y = WD[:, 10:]@R[9:]
+            Y[:, :10] += WD[:, :10]
+            K[10:] -= Y
+            for face in range(faces):
+                at = slice(10+6*face, 16+6*face)
+                K[at, at] += W[face]
+            return (K*scale).astype(float)
+
+        def snapshot(operands, scale):
+            return tuple(tuple(mpfr_key(x, include_rc=True) for x in arr.flat) for arr in operands) + (
+                mpfr_key(scale, include_rc=True),)
+
+        # 1. TLS_SAFE=False fails closed even when pool is supplied.
+        with patch.object(CS, 'TLS_SAFE', False):
+            self.assertEqual(CS.thread_plan(), (1, 'manual', 1))
+            forbidden = Mock()
+            forbidden.submit.side_effect = AssertionError('TLS_SAFE=False must stay serial')
+            with gmpy2.context(precision=H.BITS):
+                nl, operands, scale = make_operands(6)
+                CS.stiffness(*operands, scale, H.BITS, H._BLOCK, lambda: None, pool=forbidden)
+            forbidden.submit.assert_not_called()
+
+        # 2. Portable thread_plan() delegates directly to launch_width(..., stage='heat') without baking in low_beside.
+        from atlas_shared.execution import run_logging
+        from atlas_tectonics._private.integration.heat import functionals_parallel as FP
+        fake_machine = dict(physical_cores=8, logical_cpus=8, load_percent=0.0, busy_cores=0.0,
+                            available_bytes=12 << 30, total_bytes=16 << 30)
+        with (patch.object(CS, 'TLS_SAFE', True),
+              patch.object(resources_monitor, 'reading', return_value=fake_machine)):
+            with patch.dict(os.environ, {'ATLAS_RESOURCES': 'manual,cores=7,memory_gib=8'}):
+                self.assertEqual(CS.thread_plan(), (6, 'manual', 7))
+            with patch.dict(os.environ, {'ATLAS_RESOURCES': 'manual,cores=7,memory_gib=8,heat=3'}):
+                self.assertEqual(CS.thread_plan(), (3, 'manual', 7))
+            with patch.dict(os.environ, {'ATLAS_RESOURCES': 'manual,cores=7,memory_gib=8,heat=7'}):
+                self.assertEqual(CS.thread_plan(), (7, 'manual', 7))
+
+        # 3. Work-vs-overhead gate scales linearly with n_strips via overhead_per_submit_ns.
+        dispatcher = CS.Dispatcher()
+        try:
+            dispatcher.width = 4
+            dispatcher.pool = Mock()
+            dispatcher.ns_per_entry = 1000.0
+            dispatcher.overhead_per_submit_ns = 1e7
+            self.assertFalse(dispatcher.worth_threading(46, 16))
+            dispatcher.overhead_per_submit_ns = 1e4
+            self.assertTrue(dispatcher.worth_threading(46, 16))
+            self.assertFalse(dispatcher.worth_threading(16, 16))
+        finally:
+            dispatcher.pool = None
+
+        # 4. Adaptive periodic re-sampling recovers, re-measures when open or resized; manual handles dynamic low_beside.
+        clock = [0.0]
+        plans = iter([(1, 'adaptive', 8), (4, 'adaptive', 8), (4, 'adaptive', 8), (2, 'adaptive', 8)])
+        latencies = iter([100.0, 200.0, 300.0])
+        tracked = []
+
+        class _TrackedPool(ThreadPoolExecutor):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                self.shutdown_calls = 0
+                tracked.append(self)
+
+            def shutdown(self, wait=True, *, cancel_futures=False):
+                self.shutdown_calls += 1
+                super().shutdown(wait=wait, cancel_futures=cancel_futures)
+
+        with (patch.object(CS, 'perf_counter', side_effect=lambda: clock[0]),
+              patch.object(CS, 'thread_plan', side_effect=lambda: next(plans)) as tp,
+              patch.object(CS, '_measure_dispatch', side_effect=lambda pool, width: next(latencies)) as md,
+              patch.object(CS, 'ThreadPoolExecutor', _TrackedPool)):
+            d = CS.Dispatcher()
+            try:
+                d._refresh()
+                self.assertEqual((d.width, d.pool, md.call_count), (1, None, 0))
+                clock[0] = 5.0
+                d._refresh()                                  # within RECHECK_SECONDS (10.0): no re-sample
+                self.assertEqual((tp.call_count, md.call_count), (1, 0))
+                clock[0] = 10.5
+                d._refresh()                                  # recovers to 4 threads and measures dispatch
+                self.assertEqual((d.width, len(tracked), d.overhead_per_submit_ns), (4, 1, 100.0))
+                clock[0] = 21.0
+                d._refresh()                                  # width unchanged: keeps pool, re-measures overhead
+                self.assertEqual((d.width, len(tracked), md.call_count, d.overhead_per_submit_ns), (4, 1, 2, 200.0))
+                clock[0] = 31.5
+                d._refresh()                                  # shrinks to 2 threads, closes old, re-measures
+                self.assertEqual((d.width, len(tracked), tracked[0].shutdown_calls, d.overhead_per_submit_ns),
+                                 (2, 2, 1, 300.0))
+            finally:
+                d.close()
+            self.assertEqual(tracked[1].shutdown_calls, 1)
+
+        # Manual mode (cores=7, heat=7): inline LOW has 0 debit; launched child counts from launch until safe release.
+        inline_side = FP._LowBeside()
+        self.assertEqual(FP.low_beside_workers(), 0)
+        side = FP._LowBeside()
+        seen_during_stop = []
+        stop_pool = Mock()
+        stop_pool.stop.side_effect = lambda wait=0., quiet=False: seen_during_stop.append(FP.low_beside_workers())
+        side.pool, side.worker = stop_pool, object()
+        self.assertFalse(side.record['admitted'])
+        live = FP._state.setdefault('low_beside', __import__('weakref').WeakSet())
+        live.add(side)
+        emitted = []
+        try:
+            with (patch.object(CS, 'TLS_SAFE', True),
+                  patch.object(resources_monitor, 'reading', return_value=fake_machine) as rd,
+                  patch.dict(os.environ, {'ATLAS_RESOURCES': 'manual,cores=7,memory_gib=8,heat=7'}),
+                  patch.object(run_logging, 'emit', side_effect=lambda lvl, msg: emitted.append((lvl, msg))),
+                  patch.object(CS, '_measure_dispatch', side_effect=[100.0, 150.0]) as md,
+                  patch.object(CS, 'ThreadPoolExecutor', _TrackedPool)):
+                tracked.clear()
+                d = CS.Dispatcher()
+                try:
+                    d._refresh()
+                    self.assertEqual((d.width, d.base_width, rd.call_count, md.call_count), (6, 7, 1, 1))
+                    self.assertEqual(len(emitted), 1)
+                    self.assertEqual(emitted[0][0], 'WARNING')
+                    self.assertIn('6 of 7', emitted[0][1])
+                    d._refresh()                              # still active: no re-sample, no duplicate warning
+                    self.assertEqual((d.width, rd.call_count, md.call_count, len(emitted)), (6, 1, 1, 1))
+                    side._stop()                              # safe release: counted until pool.stop() finishes
+                    self.assertEqual(seen_during_stop, [1])
+                    self.assertEqual(FP.low_beside_workers(), 0)
+                    d._refresh()                              # LOW released: restores 7 with zero load re-sample
+                    self.assertEqual((d.width, rd.call_count, md.call_count, len(tracked),
+                                      tracked[0].shutdown_calls, d.overhead_per_submit_ns), (7, 1, 2, 2, 1, 150.0))
+                finally:
+                    d.close()
+                self.assertEqual(tracked[1].shutdown_calls, 1)
+        finally:
+            live.discard(side)
+            del inline_side
+
+        if not CS.TLS_SAFE:
+            self.skipTest('MPFR in this runtime is not TLS-safe')
+
+        # 5. Pre-submit cancellation check queues 0 futures.
+        with gmpy2.context(precision=H.BITS):
+            nl, operands, scale = make_operands(26)
+            forbidden = Mock()
+            forbidden.submit.side_effect = AssertionError('already-cancelled call must queue 0 futures')
+            def cancelled():
+                raise CancelledError()
+            with self.assertRaises(CancelledError):
+                CS.stiffness(*operands, scale, H.BITS, 16, cancelled, pool=forbidden)
+            forbidden.submit.assert_not_called()
+
+        # 6. Bit-identical parity across 1/2/4/6 threads, nl=46/166/304, _BLOCK=1 and 16.
+        with gmpy2.context(precision=H.BITS):
+            for faces, blocks in ((6, (1, 16)), (26, (1, 16)), (49, (16,))):
+                nl, operands, scale = make_operands(faces)
+                expected = python_ref(faces, operands, scale).tobytes()
+                for block in blocks:
+                    got = CS.stiffness(*operands, scale, H.BITS, block, lambda: None)
+                    self.assertEqual(got.tobytes(), expected, (nl, block, 1))
+                    for threads in (2, 4, 6):
+                        with ThreadPoolExecutor(max_workers=threads) as pool:
+                            got = CS.stiffness(*operands, scale, H.BITS, block, lambda: None, pool=pool)
+                        self.assertEqual(got.tobytes(), expected, (nl, block, threads))
+
+        # 7. End-to-end Dispatcher.run() calibrates ns_per_entry and empty-dispatch overhead without manual injection.
+        with (gmpy2.context(precision=H.BITS),
+              patch.object(CS, 'thread_plan', return_value=(2, 'manual', 8)),
+              patch.object(CS, 'ThreadPoolExecutor', _TrackedPool)):
+            tracked.clear()
+            nl, operands, scale = make_operands(6)
+            expected = python_ref(6, operands, scale).tobytes()
+            d = CS.Dispatcher()
+            try:
+                out0 = d.run(*operands, scale, H.BITS, 16, lambda: None)
+                self.assertEqual(out0.tobytes(), expected)
+                self.assertGreater(d.ns_per_entry, 0.0)
+                self.assertIsNone(d.overhead_per_submit_ns)
+                out1 = d.run(*operands, scale, H.BITS, 16, lambda: None)
+                self.assertEqual(out1.tobytes(), expected)
+                self.assertGreater(d.overhead_per_submit_ns, 0.0)
+                self.assertEqual(len(tracked), 1)
+            finally:
+                d.close()
+            self.assertEqual(tracked[0].shutdown_calls, 1)
+
+        # 8. Per-thread TLS MPFR flag fallback drains running strips and preserves parent flags and operands.
+        with gmpy2.context(precision=H.BITS):
+            nl, operands, scale = make_operands(26)
+            operands[0][0, 20] = gmpy2.inf()    # row 20 is in strip 1 [16, 32); strip 0 stays finite
+            operands[1][0, 5] = gmpy2.mpfr(0)   # 0 * inf triggers FLAGS_BAD only on strip 1's worker thread
+            before = snapshot(operands, scale)
+            parent_tid = threading.get_ident()
+            lock = threading.Lock()
+            active = 0
+            worker_seen = []
+            orig_rows = CS._rows
+
+            def tracked_rows(first, last, *args):
+                nonlocal active
+                with lock:
+                    active += 1
+                try:
+                    bad = orig_rows(first, last, *args)
+                    with lock:
+                        worker_seen.append((first, threading.get_ident(), bad))
+                    return bad
+                finally:
+                    with lock:
+                        active -= 1
+
+            CS.mpfr_flags_restore(8, CS.FLAGS_ALL)
+            with (patch.object(CS, '_rows', tracked_rows),
+                  ThreadPoolExecutor(max_workers=4) as pool):
+                got = CS.stiffness(*operands, scale, H.BITS, 16, lambda: None, pool=pool)
+            self.assertIsNone(got)
+            self.assertEqual(active, 0)
+            self.assertEqual(CS.mpfr_flags_save(), 8)
+            CS.mpfr_flags_clear(CS.FLAGS_ALL)
+            self.assertEqual(snapshot(operands, scale), before)
+            bad_hits = [(tid, flags) for first, tid, flags in worker_seen if first == 16 and flags]
+            self.assertEqual(len(bad_hits), 1)
+            self.assertNotEqual(bad_hits[0][0], parent_tid)
+            self.assertTrue(bad_hits[0][1] & CS.FLAGS_BAD)
+
+        # 9. Cancellation polls on parent thread, cancels unstarted strips, and wait()-drains running strip.
+        with gmpy2.context(precision=H.BITS):
+            nl, operands, scale = make_operands(26)
+            before = snapshot(operands, scale)
+            strip1_started = threading.Event()
+            strip1_release = threading.Event()
+            finished_strips = []
+            poll_threads = []
+            lock = threading.Lock()
+            orig_rows = CS._rows
+
+            def slow_rows(first, last, *args):
+                if first == 16:
+                    strip1_started.set()
+                    strip1_release.wait(timeout=5)
+                elif first == 32:
+                    strip1_release.wait(timeout=5)
+                res = orig_rows(first, last, *args)
+                with lock:
+                    finished_strips.append(first)
+                return res
+
+            raised = []
+            drained_at_except = []
+            polls = 0
+
+            def cancel_on_second():
+                nonlocal polls
+                poll_threads.append(threading.get_ident())
+                polls += 1
+                if polls == 2:
+                    strip1_started.wait(timeout=5)
+                    raise CancelledError()
+
+            def invoke():
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    try:
+                        CS.stiffness(*operands, scale, H.BITS, 16, cancel_on_second, pool=pool)
+                    except BaseException as exc:
+                        drained_at_except.append(16 in finished_strips)
+                        raised.append(exc)
+
+            with patch.object(CS, '_rows', slow_rows):
+                caller = threading.Thread(target=invoke)
+                caller.start()
+                self.assertTrue(strip1_started.wait(timeout=5))
+                caller.join(timeout=0.05)
+                self.assertTrue(caller.is_alive())
+                strip1_release.set()
+                caller.join(timeout=5)
+                self.assertFalse(caller.is_alive())
+            self.assertEqual(len(raised), 1)
+            self.assertIsInstance(raised[0], CancelledError)
+            self.assertEqual(drained_at_except, [True])
+            self.assertEqual(len(set(poll_threads)), 1)
+            self.assertIn(16, finished_strips)
+            self.assertNotIn(48, finished_strips)
+            self.assertEqual(snapshot(operands, scale), before)
+
+        # 10. submit() failure after enqueue shuts down and drains the pool before unwinding.
+        with gmpy2.context(precision=H.BITS):
+            nl, operands, scale = make_operands(26)
+            enqueued_started = threading.Event()
+            enqueued_release = threading.Event()
+            enqueued_done = []
+            orig_rows = CS._rows
+
+            def slow_enqueued(first, last, *args):
+                if first == 16:
+                    enqueued_started.set()
+                    enqueued_release.wait(timeout=5)
+                res = orig_rows(first, last, *args)
+                if first == 16:
+                    enqueued_done.append(True)
+                return res
+
+            class _FailingPool(ThreadPoolExecutor):
+                def __init__(self, *args, **kwargs):
+                    super().__init__(*args, **kwargs)
+                    self.shutdown_calls = 0
+
+                def submit(self, fn, *args, **kwargs):
+                    fut = super().submit(fn, *args, **kwargs)
+                    if args and args[0] == 16:
+                        enqueued_started.wait(timeout=5)
+                        raise RuntimeError('thread start failed')
+                    return fut
+
+                def shutdown(self, wait=True, *, cancel_futures=False):
+                    self.shutdown_calls += 1
+                    super().shutdown(wait=wait, cancel_futures=cancel_futures)
+
+            raised_submit = []
+            drained_submit = []
+            pool_box = []
+
+            def invoke_submit_fail():
+                pool = _FailingPool(max_workers=2)
+                pool_box.append(pool)
+                try:
+                    CS.stiffness(*operands, scale, H.BITS, 16, lambda: None, pool=pool)
+                except BaseException as exc:
+                    drained_submit.append(list(enqueued_done))
+                    raised_submit.append(exc)
+
+            with patch.object(CS, '_rows', slow_enqueued):
+                caller = threading.Thread(target=invoke_submit_fail)
+                caller.start()
+                self.assertTrue(enqueued_started.wait(timeout=5))
+                caller.join(timeout=0.05)
+                self.assertTrue(caller.is_alive())
+                enqueued_release.set()
+                caller.join(timeout=5)
+                self.assertFalse(caller.is_alive())
+            self.assertEqual(len(raised_submit), 1)
+            self.assertIsInstance(raised_submit[0], RuntimeError)
+            self.assertEqual(drained_submit, [[True]])
+            self.assertEqual(pool_box[0].shutdown_calls, 1)
+
+        # 11. Real forced-hp assembly reuses and closes one pool with zero WorkBudget delta on return and cancel.
+        budget = WorkBudget(1 << 28)
+        geometry = MH.MimeticGeometry(_sheared_grid(2, indexed=True), budget=budget)
+        entry = budget.reserved_bytes
+        frame = H._frame
+        with (patch.object(H, '_frame', lambda S: (frame(S)[0], True)),
+              patch.object(CS, 'thread_plan', return_value=(1, 'manual', 8))):
+            with core.assemble(geometry, 1.7, budget=budget) as asm_serial:
+                serial_cells = [(c.K.tobytes(), c.m.tobytes()) for c in asm_serial.cells]
+            self.assertEqual(budget.reserved_bytes, entry)
+
+        tracked.clear()
+        with (patch.object(H, '_frame', lambda S: (frame(S)[0], True)),
+              patch.object(CS, 'thread_plan', return_value=(2, 'manual', 8)) as tp,
+              patch.object(CS, 'ThreadPoolExecutor', _TrackedPool)):
+            with core.assemble(geometry, 1.7, budget=budget) as asm_thr:
+                thr_cells = [(c.K.tobytes(), c.m.tobytes()) for c in asm_thr.cells]
+            self.assertEqual(tp.call_count, 1)
+            self.assertEqual(len(tracked), 1)
+            self.assertEqual(tracked[0].shutdown_calls, 1)
+            self.assertEqual(thr_cells, serial_cells)
+            self.assertEqual(budget.reserved_bytes, entry)
+
+        tracked.clear()
+        with (patch.object(H, '_frame', lambda S: (frame(S)[0], True)),
+              patch.object(CS, 'thread_plan', return_value=(2, 'manual', 8)),
+              patch.object(CS, 'ThreadPoolExecutor', _TrackedPool)):
+            try:
+                with core.assemble(geometry, 1.7, budget=budget, cancel=lambda: bool(tracked)):
+                    self.fail('expected cancellation')
+            except CancelledError as err:
+                _drop_preserved_workspaces(err)
+            self.assertEqual(len(tracked), 1)
+            self.assertEqual(tracked[0].shutdown_calls, 1)
+            self.assertEqual(budget.reserved_bytes, entry)
+        del geometry
+        gc.collect()
+        self.assertEqual(budget.reserved_bytes, 0)
+
     def test_opt_h1_int64_routes_and_promotion(self):
         from contextlib import ExitStack
         l2 = core.L2

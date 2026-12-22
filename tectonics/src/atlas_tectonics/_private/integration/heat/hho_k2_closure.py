@@ -401,6 +401,7 @@ class _Basis:
         self.sqrt = g.sqrt if hp else math.sqrt
         self.cancel = cancel
         self.faces = {}
+        self._stiffness = None
         if not hp:
             self.grad = grad.astype(self.dtype)
             self.hess = hess.reshape(9,-1).astype(self.dtype)
@@ -409,6 +410,11 @@ class _Basis:
         u,v = np.repeat(s,4),np.tile(s,4)
         self.bary = np.column_stack((1-u,u*(1-v),u*v))
         self.w = 2*u*np.outer(w,w).ravel()
+
+    def close(self):
+        if self._stiffness is not None:
+            self._stiffness.close()
+            self._stiffness = None
 
     def arr(self,x):
         return np.array([self.cast(t) for t in x],dtype=self.dtype)
@@ -556,8 +562,11 @@ class _Basis:
         GR[9:] += H[10:]
         scale = self.cast(kappa)
         if hp and F.K._h3_module() is not None:
-            from .compiled_stiffness import stiffness
-            out = stiffness(R,GR,H,WD,np.array([W for _,W in diag]),scale,BITS,_BLOCK,lambda: _check(self.cancel))
+            from .compiled_stiffness import Dispatcher
+            if self._stiffness is None:
+                self._stiffness = Dispatcher()
+            out = self._stiffness.run(R,GR,H,WD,np.array([W for _,W in diag]),scale,BITS,_BLOCK,
+                                      lambda: _check(self.cancel))
             if out is not None:
                 return out, np.asarray(m0,float)
         K = mul(R.T,GR)
@@ -701,15 +710,13 @@ class _CellTable(_Table):
         return self.store.read_slice(start, start+n*n, max_copy_bytes=8*n*n).reshape(n, n)
 
 
-def build(geometry,conductivity,append,keys,budget,cancel,quad_live,wall_lease,cells):
-    """Decode once. Adjacent owners share panels only at matching precision."""
+def _build(geometry,conductivity,append,keys,budget,cancel,quad_live,wall_lease,cells,arms):
     view = getattr(geometry,'_indexed',None)
     record = None if view is not None else geometry.record()
     faces = {}
     walls = {}
     frontier = _FrontierLease(quad_live)
     live = 0
-    arms = {}
     templates = {}
     I = _Directed()
     for i,cell in enumerate(geometry._cells):
@@ -796,6 +803,16 @@ def build(geometry,conductivity,append,keys,budget,cancel,quad_live,wall_lease,c
         frontier.trim(live)
     assert live == 0
     return walls
+
+
+def build(geometry,conductivity,append,keys,budget,cancel,quad_live,wall_lease,cells):
+    """Decode once. Adjacent owners share panels only at matching precision."""
+    arms = {}
+    try:
+        return _build(geometry,conductivity,append,keys,budget,cancel,quad_live,wall_lease,cells,arms)
+    finally:
+        for arm in arms.values():
+            arm.close()
 
 
 def phi(x):
