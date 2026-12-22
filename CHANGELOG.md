@@ -3,6 +3,11 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev577 - 2026-12-22
+
+- A moving partition can now compute its missing supports in worker processes, under the worker policy already used for endpoint volumes. The assembly still walks the grid, issues supports and saves rows in the original order, and it computes any row a worker doesn't answer. Workers start only once 768 missing rows are waiting, so restoring a finished partition starts none. The partition, its identifiers and the saved file are the same as before. Each worker spends a few seconds starting and filling its caches, so a small partition gains little: on dev572, one of 1,747 rows took 14.1 to 14.5 seconds without workers in three runs, 14.4 to 14.5 with two workers in three runs, and 11.1 and 11.4 with five. Each worker keeps its own copy of the inputs and proof caches, so more memory is booked while they run. In one second-interval replay against dev576, both runs used a seven-core setting and an 8 GiB memory limit. Five of six requested workers started, with no cache resets. Force preparation fell from 86.8 seconds in serial to 69.4 seconds with workers, saving 17.4 seconds (20%). Supports, saved rows, partition and contact certificates matched. Peak sampled resident memory during preparation rose from 538 to 1,958 MiB. Across the replay through the end mesh, peak sampled resident memory fell 0.2% and peak committed memory rose 0.15%. We have no first-interval measurement.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev576 - 2026-12-22
 
 - The moving-partition assembly keeps the outcome of each angular proof with the exact texts it depends on. It now holds each text once and books it once, however many proofs use it. On a moving test partition of 1,747 candidate supports, the serial assembly's peak booked memory falls from 205.8 to 143.6 MB with an identical result. No speed-up is claimed.

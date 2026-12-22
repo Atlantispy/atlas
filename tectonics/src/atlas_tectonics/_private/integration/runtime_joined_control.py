@@ -219,7 +219,7 @@ def _advance_current_interval(_fresh_mode, /, test, case, workflow, *, current, 
                               heat_execution=None, absolute_heat_residual_target=None, cancel=None,
                               before_advance=None, completed_observer=None, max_partition_components=8192,
                               endpoint_checkpoints=None, end_geometry_provider_factory=None,
-                              end_mesh_scope=nullcontext):
+                              end_mesh_scope=nullcontext, partition_context=None):
     """One proposal/publication from the actual head; no initial-state fallback.
 
     The helper's local proposal, iteration and mesh leave scope before a second
@@ -227,7 +227,8 @@ def _advance_current_interval(_fresh_mode, /, test, case, workflow, *, current, 
     Optional resource keywords are prospective work ceilings, not changed
     physical accuracy, force controls, retry counts or publication authority.
     ``ale_parallel`` is the enclosure's InterfaceParallelPolicy; None takes it
-    from the launch environment. It schedules exact interface queries only.
+    from the launch environment. It schedules exact interface queries, and with the
+    caller's open ``partition_context`` (an ExecutionContext) the partition's missing rows.
     """
     if type(max_partition_components) is not int or max_partition_components < 1:
         raise ValueError('max_partition_components must be an explicit positive integer work ceiling')
@@ -267,6 +268,7 @@ def _advance_current_interval(_fresh_mode, /, test, case, workflow, *, current, 
             supplies=case['supplies'], sinks=case['sinks'], prior_interval=prior_interval, max_attempts=4,
             max_orientation_leaves=orientation_max_leaves, max_partition_components=max_partition_components,
             endpoint_checkpoints=endpoint_checkpoints,
+            _partition_parallel=None if partition_context is None else (ale_parallel, partition_context, cancel),
             heat_source='test:no extra heat; native mechanical source booked once', budget=budget,
             _runtime_transfer=parent_geometry_transfer(workflow, parent)) as iteration, \
             ExitStack() as predictors:

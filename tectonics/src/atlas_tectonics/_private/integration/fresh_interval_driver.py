@@ -446,7 +446,7 @@ def advance_first_interval(m, *, store, expected_root, budget, artifacts, phase,
                         **({} if end_geometry_provider_factory is None else dict(
                             end_geometry_provider_factory=functools.partial(end_geometry_provider_factory,
                                 ale_parallel=ale_policy, component_return=guard.check))),
-                        ale_parallel=ale_policy,
+                        ale_parallel=ale_policy, partition_context=a.reference_execution,
                         **m.D.ADVANCE_OPTIONS, **extra)
                     record['joined_global_and_created_tracer_controls'] = report
                     m.joined._check_reopened(test, workflow, restored)

@@ -788,6 +788,22 @@
       "evidence": ["tectonics/tests/integration/test_schedule_parent_reasons.py"]
     },
     {
+      "id": "atlas.parallel.partition-rows",
+      "module": "tectonics/tests/integration/geometry/test_partition_parallel.py",
+      "entry_point": "PartitionWorkerParity.test_partition_and_saves_match_serial",
+      "purpose": "Require a moving partition whose missing rows go to workers to match the serial partition, saved rows and work counts when it resumes, when workers decline rows and when a worker is lost.",
+      "process": "Moving partition assembly",
+      "owner": "Atlas tectonics",
+      "consumers": ["prepare_interval_partition", "PartitionSupportSession", "LookAhead"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "One small moving interval in a clean child process with two workers and lower start thresholds. A host without room for workers still checks parity, then skips the worker counts.",
+      "classification_refs": ["https://github.com/Atlantispy/atlas/issues/120"],
+      "execution": {"stages":["unit tests"],"trigger":"Integration test discovery","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"unittest"},
+      "on_failure": "Fail the regression when any arm differs from the serial partition or its saved rows, or leaves memory booked.",
+      "affected_by": ["_partition_body", "_SupportRows", "partition_parallel", "dispatch._kept_worker", "BatchBinding"],
+      "evidence": ["tectonics/tests/integration/geometry/test_partition_parallel.py"]
+    },
+    {
       "id": "atlas.parallel.lost-worker-report",
       "module": "tectonics/tests/integration/test_dispatch_survey_signal.py",
       "entry_point": "The two SignalTest cases for a lost end-of-batch report",

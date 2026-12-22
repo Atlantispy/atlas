@@ -420,7 +420,7 @@ def advance_prepared_interval(*, case, workflow, base, execution, guard, record,
                 # Only fresh successors use an unmonitored END mesh build.
                 **({'end_mesh_scope': end_mesh_scope} if ordinary else {}),
                 ale_parallel=InterfaceParallelPolicy(**selected_ale,
-                    profile_path=str(profile_path)), **options)
+                    profile_path=str(profile_path)), partition_context=ref_exec, **options)
         finally:
             pressure_walls._PARALLEL.reset(token)
         record['joined_global_and_created_tracer_controls'] = report

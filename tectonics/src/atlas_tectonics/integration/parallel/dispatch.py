@@ -47,7 +47,7 @@ from atlas_shared.execution import budgets as R
 from atlas_tectonics.integration.parallel.worker_bootstrap import launch as _worker_launch
 from atlas_tectonics.integration.parallel.binding import (BATCH_LIMIT, WALL_KIND, BatchBinding, JobBinding,
     OwnedBatchDispatch, OwnedDispatch, canonical, capture_runtime,
-    VOLUME_SCHEMA)
+    PARTITION_SCHEMA, VOLUME_SCHEMA)
 from atlas_tectonics.integration.parallel.binding import (_BATCH_SCHEMA as BATCH_SCHEMA,
     _batch_worker_complete as _bound_batch_complete, _worker_complete)
 from atlas_shared.execution.owner import RevocableOwner
@@ -500,11 +500,16 @@ def _kept_worker(home, process):
         requests = record['requests']
         cpu_start = time.process_time()
         marks.append(time.perf_counter())
-        inputs = _read_inputs(directory, requests)
+        partition = requests[0].get('schema') == PARTITION_SCHEMA    # its worker keeps its own inputs
+        inputs = None if partition else _read_inputs(directory, requests)
         marks.append(time.perf_counter())
         observed, counted = dict(body=0.0, peak=0), _exact_counts()
-        _complete(directory, binding_bytes, requests, inputs, record, observed,
-                  batch_seconds=record.get('batch_seconds'))
+        if partition:
+            from atlas_tectonics._private.integration.geometry.partition_parallel import worker_batch
+            worker_batch(directory, binding_bytes, requests, record, observed)
+        else:
+            _complete(directory, binding_bytes, requests, inputs, record, observed,
+                      batch_seconds=record.get('batch_seconds'))
         marks.append(time.perf_counter())
         # The figure the recycle rule reads is taken after the batch is dropped and collected. A young
         # collection drops the batch; the full one, which walks every long-lived object, is taken only where
@@ -1886,6 +1891,10 @@ class BatchParallelSession(InterfaceParallelSession):
     do not make the lower-level funding operations interruption-atomic.
     """
     _immediate_reuse = False  # cold root books a worker process with each batch, not with each kept worker
+    _reuse_tokens = False     # a subclass whose _bind_jobs makes every request may ship its tokens as they are
+    _shared_inputs = None     # what a subclass's batches name once in their binding, not in every request
+    _baseline_bytes = CHILD_BASELINE    # one worker process, with whatever a subclass keeps in it between batches
+    _reply_bytes = 0          # received answers a subclass has booked until the parent reaches them
 
     def __init__(self, *, budget, max_width_m3, max_leaves, wall, workers=2, child_bytes=128 << 20,
                  predicate_units=1 << 34, timeout_seconds=1800, budget_fraction=1.0, keep_workers=False,
@@ -2038,7 +2047,7 @@ class BatchParallelSession(InterfaceParallelSession):
             total += self._owner_bytes
         total += sum(w.baseline.count for w in self.kept if w.baseline is not None)
         total += sum(batch['baseline'].count for batch in tuple(self.batches) if batch.get('baseline') is not None)
-        return total+self._fit_charge_totals()[0]
+        return total+self._reply_bytes+self._fit_charge_totals()[0]
 
     def held_units(self):
         """Optional predicate units currently held on self.budget by this session."""
@@ -2292,11 +2301,11 @@ class BatchParallelSession(InterfaceParallelSession):
         fit_bytes = self._fit_charge_totals()[0]
         if self.keep and not self._immediate_reuse:
             worker = next((kept for kept in self.kept if kept.batch is None), None)
-            held = PARENT_STORAGE+fit_bytes+CHILD_BASELINE*len(self.kept)
-            return worker, held, self.child_bytes+(0 if worker is not None else CHILD_BASELINE)
-        held = PARENT_STORAGE+fit_bytes+sum(
+            held = PARENT_STORAGE+fit_bytes+self._reply_bytes+self._baseline_bytes*len(self.kept)
+            return worker, held, self.child_bytes+(0 if worker is not None else self._baseline_bytes)
+        held = PARENT_STORAGE+fit_bytes+self._reply_bytes+sum(
             batch['baseline'].count for batch in tuple(self.batches) if batch.get('baseline') is not None)
-        return None, held, self.child_bytes+CHILD_BASELINE
+        return None, held, self.child_bytes+self._baseline_bytes
 
     def can_hold_batch(self, *, kind=None, batch_seconds=_UNSET, ceiling=None):
         """The scheduler's forecast of the funding and answer checks that _start makes under the owner lock.
@@ -2449,7 +2458,7 @@ class BatchParallelSession(InterfaceParallelSession):
             (inputs_dir/(identity+'.json')).unlink(missing_ok=True)
 
     def _sync_pose_memo(self, batch_path, requests, worker=None):
-        if not W._pose_memo or requests[0].get('schema') == 'atlas.private.pressure-wall.r1':
+        if not W._pose_memo or requests[0].get('schema') in ('atlas.private.pressure-wall.r1', PARTITION_SCHEMA):
             return None
         with W._pose_lock:
             state = (W._pose_version, len(W._pose_memo))
@@ -2513,7 +2522,7 @@ class BatchParallelSession(InterfaceParallelSession):
         baseline = batch = handed = None
         try:
             if worker is None:
-                baseline = SlotLease.attempt(R, self.budget, CHILD_BASELINE)
+                baseline = SlotLease.attempt(R, self.budget, self._baseline_bytes)
                 if baseline is None:
                     fit.release()
                     self._record_stat(pass_key, 'refused')
@@ -2521,10 +2530,12 @@ class BatchParallelSession(InterfaceParallelSession):
             if timed:
                 self.stats.setdefault('returned', 0)
             factory = BatchBinding._create_owned if interface else BatchBinding._create_validated
-            reuse_tokens = type(self)._bind_jobs is BatchParallelSession._bind_jobs and type(self)._adopt is BatchParallelSession._adopt
+            reuse_tokens = self._reuse_tokens or (type(self)._bind_jobs is BatchParallelSession._bind_jobs
+                                                  and type(self)._adopt is BatchParallelSession._adopt)
             binding = factory(requests=requests, _tokens=tokens if reuse_tokens else None,
                 context=self.context, child_bytes=self.child_bytes, predicate_units=self.units,
-                batch_seconds=batch_seconds if timed else None)
+                batch_seconds=batch_seconds if timed else None,
+                **({} if self._shared_inputs is None else {'shared_inputs': self._shared_inputs}))
             path = Path(self.directory.name)/('batch-%d' % self.stats['started'])
             path.mkdir(parents=True)
             # One encoded copy per distinct input in this session; each child still verifies every digest.
@@ -2535,7 +2546,7 @@ class BatchParallelSession(InterfaceParallelSession):
                 self._leaf_cache_selected = True
                 self._leaf_cache = _select_leaf_cache_once()
             if not self.keep:
-                child = _Child(path, timeout, CHILD_BASELINE+self.child_bytes, interval=SURVEY, leaf_cache=self._leaf_cache)
+                child = _Child(path, timeout, self._baseline_bytes+self.child_bytes, interval=SURVEY, leaf_cache=self._leaf_cache)
             else:
                 if self._immediate_reuse:
                     worker, handed = self._worker_for_successor()
@@ -2544,7 +2555,7 @@ class BatchParallelSession(InterfaceParallelSession):
                     home.mkdir()
                     with (home/'kept').open('xb'):
                         pass
-                    worker = _Child(home, timeout, CHILD_BASELINE+self.child_bytes, interval=SURVEY, kept=True, leaf_cache=self._leaf_cache)
+                    worker = _Child(home, timeout, self._baseline_bytes+self.child_bytes, interval=SURVEY, kept=True, leaf_cache=self._leaf_cache)
                     worker.slot = self._homes
                     if not self._immediate_reuse:
                         worker.baseline, baseline = baseline, None
@@ -2743,6 +2754,9 @@ class BatchParallelSession(InterfaceParallelSession):
             self._finish(batch)
         return result, failed
 
+    def _hold_answers(self, batch, size):
+        """Book the answers about to be published; raising refuses them and revokes the session."""
+
     def _receive(self, batch, *, redispatch=False):
         # owner.condition is held through decoding and validation, as for one job.
         begun = time.perf_counter()
@@ -2813,7 +2827,9 @@ class BatchParallelSession(InterfaceParallelSession):
             if interface or type(dispatch) is OwnedBatchDispatch and type(self)._adopt is BatchParallelSession._adopt:
                 dispatch._consumed = batch['requests']
             # The tally first: an unlocked reader that finds the answers finds their size with them.
-            batch['answer_bytes'] = sum(len(answer) for answer in answers if type(answer) is bytes)
+            size = sum(len(answer) for answer in answers if type(answer) is bytes)
+            self._hold_answers(batch, size)
+            batch['answer_bytes'] = size
             batch['answers'] = answers
             # result() consumed this Future once. Its raw receipt need not outlive acceptance.
             batch['dispatch']._future = None

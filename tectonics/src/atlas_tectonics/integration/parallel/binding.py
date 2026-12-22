@@ -44,6 +44,9 @@ VOLUME_REQUEST_FIELDS = frozenset((
 # initpar r1 (the initial-parallel transform): the initial-query family, start endpoint, with its exact
 # relative error carried; positive_witness=True as above.
 INITIAL_VOLUME_REQUEST_FIELDS = VOLUME_REQUEST_FIELDS | {'relative_error'}
+# One row of a moving partition (partition_parallel.py); the regions and the interval travel once per batch binding.
+PARTITION_SCHEMA = 'atlas.private.partition-support.r1'
+PARTITION_REQUEST_FIELDS = frozenset(('schema', 'at', 'ordinal', 'fans'))
 WALL_KIND = 'component-fixed-voxel-face'
 WALL_REQUEST_FIELDS = frozenset((
     'schema', 'kind', 'support_id', 'interval_id', 'logical_cell_id', 'axis', 'end',
@@ -87,6 +90,8 @@ def _request_fields(request, *, session):
         # Pressure P1: the pressure-wall shape is checked by its own module.
         from atlas_tectonics.integration.coupling.pressure_walls import check_request
         return check_request(request)
+    if schema == PARTITION_SCHEMA:
+        return PARTITION_REQUEST_FIELDS
     if schema == VOLUME_SCHEMA:
         return INITIAL_VOLUME_REQUEST_FIELDS if 'relative_error' in request else VOLUME_REQUEST_FIELDS
     if request.get('kind') == WALL_KIND:
@@ -260,9 +265,11 @@ class BatchBinding:
 
     @classmethod
     def _create_validated(cls, *, requests, context, child_bytes, predicate_units,
-                          dispatch_token=None, batch_seconds=None, _tokens=None):
+                          dispatch_token=None, batch_seconds=None, _tokens=None, shared_inputs=None):
         record = _batch_record(requests=requests, context=context, child_bytes=child_bytes,
             predicate_units=predicate_units, dispatch_token=dispatch_token, batch_seconds=batch_seconds)
+        if shared_inputs is not None:
+            record['shared_inputs'] = shared_inputs
         # Session tokens already freeze the ordinary request bytes. Pressure
         # inputs still need their independent list snapshot below.
         if _tokens is not None:

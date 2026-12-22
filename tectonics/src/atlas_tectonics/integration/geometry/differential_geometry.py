@@ -3702,11 +3702,118 @@ def _partition_walk(grid, native, excluded, regions, arena, *, lazy_boxes=False)
     return needed, ordered()
 
 
+class _Voxel:
+    """One grid box while rows still need it. held: the box, its corners, their sizes and whole-number points."""
+    __slots__ = ('grid', 'at', 'fans', 'held')
+
+    def __init__(self, grid, at):
+        self.grid, self.at, self.fans, self.held = grid, at, {}, None
+
+    def shape(self, box=None):
+        if self.held is None:
+            box = self.grid.box(self.at) if box is None else box
+            vertices = box._vertices()
+            self.held = box, vertices, sum(max(abs(p[j]) for p in vertices) for j in range(3)), _v2_points(vertices)
+        return self.held
+
+
+class _SupportRows:
+    """What one assembly's partition supports share, and the one call that computes a row from it.
+
+    The assembly builds it on its own arena. A partition worker builds the same thing from the shipped
+    regions (partition_parallel.py), so both run this one call.
+    """
+    def __init__(self, geometry, current, regions, max_components, arena, budget):
+        self.geometry, self.current, self.max_components, self.arena = geometry, current, max_components, arena
+        self.static = type(geometry) is CurrentGeometry
+        # Prepared layers, cone vectors, whole normals and one pending list.
+        # Releasing these and the shell freed <210 KiB for 36 initial charts
+        # (288 KiB plus cone edges here). At assembly, excluding the old grid
+        # charge, live leases grew by 2.20 and 16.14 MB vs 0.77 and 13.86 MB
+        # private on 120 -> 1000 -> 10648 boxes. These are fixture margins only.
+        arena._retain(8192*len(regions), 'partition-prepared-regions')
+        prepared = self.prepared = []
+        layer_squares = {}
+        for region in regions:
+            if 'original_cone' in region:
+                arena._retain(2048*len(region['original_cone']), 'partition-cone-edges')
+            g = region['radial_layer']
+            layer = V.RadialLayer(*(W._decode(g[k]) for k in ('radius_m', 'top_depth_m', 'bottom_depth_m')), budget=arena.resource)
+            cone = None if 'original_cone' not in region else tuple(_load_vec(p) for p in region['original_cone'])
+            squares = layer_squares.setdefault(layer._geometry(), [None, None])
+            cone_cache = None if cone is None else [None]
+            prepared.append((region, layer, cone, squares, None if cone is None else V._cone_normals(cone), cone_cache))
+        # Fan incidence, decoded rays and history maps survive individual queries.
+        # _cached_constraint_pose already owns the exact poses.
+        edges = sum(len(row['ray_ids']) for row in current['ownership_fans'])
+        histories = sum(len(ray.get('prior_rotations', ())) for ray in current['rays'].values())
+        arena._retain(4096*len(current['rays'])+1024*edges+2048*histories, 'partition-ray-tables')
+        arena.stack.callback(_reset_history)  # retire the last query's borrowed ray histories
+        start_fans, ray_pair = self.start_fans, self.ray_pair = {}, []
+        for plate in sorted({r['plate_id'] for r in regions if r.get('kind') == 'birth'}):
+            start_record, _, start_rays, _ = _unpack(geometry, plate, budget, _record=current, _rays=ray_pair)
+            arena._retain(256*edges, 'partition-start-fans')
+            other_fans = tuple(tuple(row['ray_ids']) for row in start_record['ownership_fans'] if row['plate_id'] != plate)
+            start_fans[plate] = _merged_start_fans(start_record, other_fans, start_rays, budget)
+        pose_cache = self.pose_cache = _PoseCache(arena)
+        self.angular_cache, self.plane_identities = _AngularCache(arena), {}
+        owner_fans = self.owner_fans = {}
+        current_duration = W._decode(current['duration_s'])
+        # What each support would decode and look up again.
+        plate_parts, fan_poses, chart_poses = self.plate_parts, self.fan_poses, self.chart_poses = {}, {}, {}
+        if not self.static:
+            plates = sorted({r['plate_id'] for r in regions})
+            fans_by_plate = {plate: [] for plate in plates}
+            for fan_row in current['ownership_fans']:
+                bucket = fans_by_plate.get(fan_row['plate_id'])
+                if bucket is not None:
+                    bucket.append(tuple(fan_row['ray_ids']))
+            for plate in plates:
+                posed_fans = tuple(tuple(_cached_constraint_pose(dict(kind='moving-ray-edge',
+                    rays=[current['rays'][a], current['rays'][b]]), current_duration, arena, pose_cache, _with_whole=True)
+                    for a, b in zip(fan, fan[1:]+fan[:1])) for fan in fans_by_plate[plate])
+                for fan, group in zip(fans_by_plate[plate], posed_fans, strict=True):
+                    fan_poses.update(zip(zip(fan, fan[1:]+fan[:1], strict=True), group, strict=True))
+                # A plate the record does not move is left to _unpack, which refuses it as before.
+                if type(geometry) is DifferentialInterval and plate in current['plate_angular_velocity_rad_s']:
+                    plate_parts[plate] = (_load_vec(current['plate_angular_velocity_rad_s'][plate]),
+                                          tuple(fans_by_plate[plate]))
+                owner_fans[plate] = posed_fans
+        carried_planes, carried_whole = self.carried_planes, self.carried_whole = {}, {}
+        for region in regions:
+            chart = region.get('source_constraint_chart')
+            if chart is not None:
+                arena._retain(768*len(chart['literals']), 'partition-chart-poses')
+                posed_carried = tuple((sign, *_cached_constraint_pose(
+                    chart['constraints'][name], current_duration, arena, pose_cache, _with_whole=True))
+                    for name, sign in chart['literals'])
+                chart_poses[id(chart)] = {name: item[1:] for (name, _), item in
+                                          zip(chart['literals'], posed_carried, strict=True)}
+                carried_planes[region['source_chart_id']] = tuple(item[:4] for item in posed_carried)
+                carried_whole[region['source_chart_id']] = tuple(item[4] for item in posed_carried)
+
+    def compute(self, ordinal, shape, fans, budget):
+        region, layer, cone, _, _, cone_cache = self.prepared[ordinal]
+        box, vertices, absolute, points = shape
+        plate, chart = region['plate_id'], region.get('source_constraint_chart')
+        return partition_physical_support(self.geometry, plate, layer, box,
+            source_key=region['source_key'], source_cones=None if cone is None else (cone,),
+            kind=region.get('kind', 'inherited'), max_components=self.max_components, budget=budget,
+            _source_chart=chart, _start_fans=self.start_fans.get(plate), _owner_fan_indices=fans,
+            _pose_cache=self.pose_cache, _angular_cache=self.angular_cache,
+            _plane_identities=self.plane_identities, _identity_owner=self.arena,
+            _interval_record=self.current, _rays=self.ray_pair,
+            _owner_face_ids=(region['source_face_id'],) if self.static else None,
+            _owned_result=True, _points=points, _vertices=(vertices, absolute),
+            _plate=self.plate_parts.get(plate), _fan_poses=self.fan_poses,
+            _chart_poses=self.chart_poses.get(id(chart)), _component_ids=False, _cone_cache=cone_cache)
+
+
 @inclusive_timing('_assemble_partition')
 def _assemble_partition(funding, sphere, geometry, collar, original, regions, *,
                         grid_lines, max_components, budget, parent_partition=None,
                         compact_scope=None, _final_fields=None, _carried_prefixes=None,
-                        endpoint_checkpoints=None):
+                        endpoint_checkpoints=None, _parallel=None):
     from atlas_tectonics._private.integration.geometry.live_partition_patch import resolve_scope, finish, owned_support
     compact_scope = resolve_scope(budget, compact_scope, parent_partition)
     # Drop the grid frame (including last-loop references and caches) before
@@ -3714,7 +3821,7 @@ def _assemble_partition(funding, sphere, geometry, collar, original, regions, *,
     with ExitStack() as cleanup, B._Arena(budget) as body:
         result, supports, stream_counts = _partition_body(
             funding, sphere, geometry, collar, original, regions, grid_lines, max_components,
-            budget, parent_partition, compact_scope, _carried_prefixes, endpoint_checkpoints, body, cleanup)
+            budget, parent_partition, compact_scope, _carried_prefixes, endpoint_checkpoints, body, cleanup, _parallel)
         if _final_fields is not None:
             result.update(_final_fields)
         if compact_scope is None:
@@ -3731,7 +3838,9 @@ def _assemble_partition(funding, sphere, geometry, collar, original, regions, *,
 
 
 def _partition_body(funding, sphere, geometry, collar, original, regions, grid_lines, max_components,
-                    budget, parent_partition, compact_scope, _carried_prefixes, endpoint_checkpoints, body, cleanup):
+                    budget, parent_partition, compact_scope, _carried_prefixes, endpoint_checkpoints, body, cleanup,
+                    _parallel=None):
+    # _parallel: (policy, context, cancel) lets workers compute missing rows of a moving partition; None is serial.
     from atlas_tectonics._private.integration.geometry.live_partition_patch import SupportBatch
     from atlas_tectonics.integration.coupling.routing_views import _decoded_json_capacity, _decode_workspace
     with B._Arena(budget) as arena:
@@ -3812,80 +3921,15 @@ def _partition_body(funding, sphere, geometry, collar, original, regions, grid_l
                 regions = [region for _, region in ordered_regions]
                 del ordered_regions
             del order_key, points, ray_keys
-        # Prepared layers, cone vectors, whole normals and one pending list.
-        # Releasing these and the shell freed <210 KiB for 36 initial charts
-        # (288 KiB plus cone edges here). At assembly, excluding the old grid
-        # charge, live leases grew by 2.20 and 16.14 MB vs 0.77 and 13.86 MB
-        # private on 120 -> 1000 -> 10648 boxes. These are fixture margins only.
-        arena._retain(8192*len(regions), 'partition-prepared-regions')
-        prepared_regions = []
-        layer_squares = {}
-        for region in regions:
-            if 'original_cone' in region:
-                arena._retain(2048*len(region['original_cone']), 'partition-cone-edges')
-            g = region['radial_layer']
-            layer = V.RadialLayer(*(W._decode(g[k]) for k in ('radius_m', 'top_depth_m', 'bottom_depth_m')), budget=budget)
-            cone = None if 'original_cone' not in region else tuple(_load_vec(p) for p in region['original_cone'])
-            squares = layer_squares.setdefault(layer._geometry(), [None, None])
-            cone_cache = None if cone is None else [None]
-            prepared_regions.append((region, layer, cone, squares, None if cone is None else V._cone_normals(cone), cone_cache))
-        cone_cache = None
-        del layer_squares
+        kernel = _SupportRows(geometry, current, regions, max_components, arena, budget)
+        prepared_regions = kernel.prepared
         native_voxels, excluded_cell_ids, contact_voxels = {}, {}, {}
         support_ids, identities = [], []
         component_count = 0
-        # Fan incidence, decoded rays and history maps survive individual queries.
-        # _cached_constraint_pose already owns the exact poses.
-        edges = sum(len(row['ray_ids']) for row in current['ownership_fans'])
-        histories = sum(len(ray.get('prior_rotations', ())) for ray in current['rays'].values())
-        arena._retain(4096*len(current['rays'])+1024*edges+2048*histories, 'partition-ray-tables')
-        arena.stack.callback(_reset_history)  # retire the last query's borrowed ray histories
-        start_fans, ray_pair = {}, []
-        for plate in sorted({r['plate_id'] for r in regions if r.get('kind') == 'birth'}):
-            start_record, _, start_rays, _ = _unpack(geometry, plate, budget, _record=current, _rays=ray_pair)
-            arena._retain(256*edges, 'partition-start-fans')
-            other_fans = tuple(tuple(row['ray_ids']) for row in start_record['ownership_fans'] if row['plate_id'] != plate)
-            start_fans[plate] = _merged_start_fans(start_record, other_fans, start_rays, budget)
         supports = [] if compact_scope is None else SupportBatch(compact_scope)
         if compact_scope is not None:
             cleanup.callback(supports.close)
-        pose_cache = _PoseCache(arena)
-        angular_cache = _AngularCache(arena)
-        plane_identities, restored_identities = {}, {}
-        owner_fans = {}
-        current_duration = W._decode(current['duration_s'])
-        plate_parts, fan_poses, chart_poses = {}, {}, {}     # what each support would decode and look up again
-        if not static:
-            plates = sorted({r['plate_id'] for r in regions})
-            fans_by_plate = {plate: [] for plate in plates}
-            for fan_row in current['ownership_fans']:
-                bucket = fans_by_plate.get(fan_row['plate_id'])
-                if bucket is not None:
-                    bucket.append(tuple(fan_row['ray_ids']))
-            for plate in plates:
-                posed_fans = tuple(tuple(_cached_constraint_pose(dict(kind='moving-ray-edge',
-                    rays=[current['rays'][a], current['rays'][b]]), current_duration, arena, pose_cache, _with_whole=True)
-                    for a, b in zip(fan, fan[1:]+fan[:1])) for fan in fans_by_plate[plate])
-                for fan, group in zip(fans_by_plate[plate], posed_fans, strict=True):
-                    fan_poses.update(zip(zip(fan, fan[1:]+fan[:1], strict=True), group, strict=True))
-                # A plate the record does not move is left to _unpack, which refuses it as before.
-                if type(geometry) is DifferentialInterval and plate in current['plate_angular_velocity_rad_s']:
-                    plate_parts[plate] = (_load_vec(current['plate_angular_velocity_rad_s'][plate]),
-                                          tuple(fans_by_plate[plate]))
-                owner_fans[plate] = posed_fans
-        carried_planes = {}
-        carried_whole = {}
-        for region in regions:
-            chart = region.get('source_constraint_chart')
-            if chart is not None:
-                arena._retain(768*len(chart['literals']), 'partition-chart-poses')
-                posed_carried = tuple((sign, *_cached_constraint_pose(
-                    chart['constraints'][name], current_duration, arena, pose_cache, _with_whole=True))
-                    for name, sign in chart['literals'])
-                chart_poses[id(chart)] = {name: item[1:] for (name, _), item in
-                                          zip(chart['literals'], posed_carried, strict=True)}
-                carried_planes[region['source_chart_id']] = tuple(item[:4] for item in posed_carried)
-                carried_whole[region['source_chart_id']] = tuple(item[4] for item in posed_carried)
+        plane_identities, restored_identities = kernel.plane_identities, {}
         # V-2: every normal written once as whole numbers for the whole grid.
         region_whole = [None if normals is None else tuple(map(_v2_scaled, normals))
                         for *_, normals, _ in prepared_regions]
@@ -3902,93 +3946,125 @@ def _partition_body(funding, sphere, geometry, collar, original, regions, grid_l
         stream_counter = _counting.PairQueryCounter(contiguous=True)
         grid = _RadialGrid(lines, origin, basis, arena)
         needed, walk = _partition_walk(grid, native, excluded, prepared_regions, arena, lazy_boxes=True)
-        pruner = _AxisPruner.prepare(grid, arena, prepared_regions, static, carried_planes, owner_fans)
-        for at, owner, box, radial in walk:
-            if owner is not None:
-                if owner < 0:
-                    body._retain(448, 'partition-excluded-id')
-                    excluded_cell_ids[at] = box.cell_id
+        pruner = _AxisPruner.prepare(grid, arena, prepared_regions, static, kernel.carried_planes, kernel.owner_fans)
+
+        def voxel_rows():
+            """Every row the walk may need, chosen but not computed, in serial order."""
+            for at, owner, box, radial in walk:
+                if owner is not None:
+                    yield ('excluded', at, box.cell_id) if owner < 0 else ('native', at, owner)
+                    continue
+                if pruner is None:
+                    candidates = range(len(prepared_regions))
                 else:
-                    arena._retain(320, 'partition-native-index')
-                    native_voxels[at] = owner
-                continue
+                    mask = pruner.regions_at(at)
+                    if not mask:
+                        continue
+                    candidates = _mask_indices(mask)
+                voxel = _Voxel(grid, at)
+                radial_min, radial_max = radial
+                _, vertices, absolute, points = voxel.shape(box)
+                chosen = False
+                for ordinal in candidates:
+                    region, layer, cone, squares, normals, _ = prepared_regions[ordinal]
+                    bottom2, top2 = squares
+                    if top2 is None:
+                        top2 = _layer_square(layer, 1, arena, squares, category='differential-layer-squares')
+                    if radial_min >= top2:
+                        continue
+                    if bottom2 is None:
+                        bottom2 = _layer_square(layer, 0, arena, squares, category='differential-layer-squares')
+                    if radial_max <= bottom2:
+                        continue
+                    # Convex linear predicates: an entire box outside one source
+                    # halfspace has exactly zero source volume. No angular sliver
+                    # or near-zero margin is removed by this broad phase.
+                    if static and normals is not None and any(_v2_max(normal, whole, vertices, points) <= 0
+                            for normal, whole in zip(normals, region_whole[ordinal], strict=True)):
+                        continue
+                    chart_id = region['source_chart_id']
+                    if any(_v2_max(normal, whole, vertices, points, offset, sign)+error*absolute <= 0
+                           for (sign, normal, error, offset), whole in zip(carried_planes.get(chart_id, ()),
+                                                                          carried_whole.get(chart_id, ()), strict=True)):
+                        continue
+                    chosen = True
+                    yield 'row', voxel, ordinal
+                if chosen:
+                    yield 'end', voxel, None
+                voxel.held = None       # made again if a row read ahead still needs it
+
+        def saved_request(voxel, ordinal):
+            return dict(region_canonical_hash=region_hashes[ordinal], geometry_id=psup_geom_id, grid_id=grid_id,
+                        voxel_index=list(voxel.at), max_components=max_components, static=static)
+
+        def fans_at(voxel, plate):
+            # Only a moving support miss needs the fan ordinals. An empty tuple rules out all fans.
+            if static or plate in voxel.fans:
+                return None if static else voxel.fans[plate]
+            groups = owner_fans[plate]
             if pruner is None:
-                candidates = range(len(prepared_regions))
+                indices, payer = range(len(groups)), arena
             else:
-                mask = pruner.regions_at(at)
-                if not mask:
-                    continue
-                candidates = _mask_indices(mask)
-            if box is None:
-                box = grid.box(at)
-            radial_min, radial_max = radial
-            vertices = box._vertices()
-            absolute = sum(max(abs(p[j]) for p in vertices) for j in range(3))
-            points = _v2_points(vertices)
-            fan_candidates = {}
-            pending_supports = []
-            for ordinal in candidates:
-                region, layer, cone, squares, normals, cone_cache = prepared_regions[ordinal]
-                wholes, rhash = region_whole[ordinal], region_hashes[ordinal]
-                bottom2, top2 = squares
-                if top2 is None:
-                    top2 = _layer_square(layer, 1, arena, squares, category='differential-layer-squares')
-                if radial_min >= top2:
-                    continue
-                if bottom2 is None:
-                    bottom2 = _layer_square(layer, 0, arena, squares, category='differential-layer-squares')
-                if radial_max <= bottom2:
-                    continue
-                # Convex linear predicates: an entire box outside one source
-                # halfspace has exactly zero source volume. No angular sliver
-                # or near-zero margin is removed by this broad phase.
-                if static and normals is not None and any(_v2_max(normal, whole, vertices, points) <= 0
-                                                          for normal, whole in zip(normals, wholes, strict=True)):
-                    continue
-                chart_id = region['source_chart_id']
-                if any(_v2_max(normal, whole, vertices, points, offset, sign)+error*absolute <= 0
-                       for (sign, normal, error, offset), whole in zip(carried_planes.get(chart_id, ()),
-                                                                      carried_whole.get(chart_id, ()), strict=True)):
-                    continue
-                psup_req = None if psup_log is None else dict(
-                    region_canonical_hash=rhash, geometry_id=psup_geom_id, grid_id=grid_id,
-                    voxel_index=list(at), max_components=max_components, static=static)
-                support = (None if psup_log is None else psup_log.get(
+                pruner.regions_at(voxel.at)     # fans_at answers for the last (i, j) row asked about
+                indices, payer = pruner.fans_at(plate, voxel.at[2]), pruner.arena
+            _, vertices, absolute, points = voxel.shape()
+            kept = []
+            for index in indices:
+                planes = groups[index]
+                payer.work((16+8*len(vertices))*len(planes))
+                if not any(_v2_max(normal, whole, vertices, points, offset)+error*absolute <= 0
+                           for normal, error, offset, whole in planes):
+                    kept.append(index)
+            voxel.fans[plate] = tuple(kept)
+            return voxel.fans[plate]
+
+        def missing(voxel, ordinal):
+            """Whether a row read ahead has no saved result. Its fans are then found here, for the worker's request."""
+            if psup_log is not None and psup_log.has(saved_request(voxel, ordinal), count_miss=True):
+                return False
+            fans_at(voxel, prepared_regions[ordinal][0]['plate_id'])
+            return True
+
+        owner_fans, carried_planes, carried_whole = kernel.owner_fans, kernel.carried_planes, kernel.carried_whole
+        parallel = (_parallel is not None and not static and pruner is not None
+                    and _parallel[0].mode == 'auto' and _parallel[0].workers > 1)
+        ahead, rows, pending_supports = None, voxel_rows(), []
+        while (found := next(rows, None)) is not None:
+            step, voxel, ordinal = found
+            if step == 'excluded':
+                body._retain(448, 'partition-excluded-id')
+                excluded_cell_ids[voxel] = ordinal
+                continue
+            if step == 'native':
+                arena._retain(320, 'partition-native-index')
+                native_voxels[voxel] = ordinal
+                continue
+            at = voxel.at
+            if step != 'end':
+                region = prepared_regions[ordinal][0]
+                psup_req = None if psup_log is None else saved_request(voxel, ordinal)
+                support = (None if psup_log is None or step == 'missed' else psup_log.get(
                     psup_req, budget, restore=lambda payload: _restore_psup_row(payload, budget)))
+                if support is None:
+                    fans = fans_at(voxel, region['plate_id'])
+                if support is None and parallel:
+                    if ahead is None:
+                        from atlas_tectonics._private.integration.geometry.partition_parallel import LookAhead
+                        ahead = LookAhead.start(rows, missing, arena, _parallel, geometry=geometry, current=current,
+                                                regions=regions, grid=grid, max_components=max_components,
+                                                fans=sum(map(len, owner_fans.values())))
+                        if ahead is None:
+                            parallel = False
+                        else:
+                            pruner.arena, rows = ahead, iter(ahead)
+                    if ahead is not None:
+                        support = ahead.claim(voxel, ordinal, fans, psup_log, psup_req)
                 if support is _EMPTY_PSUP:
                     support = None
                     continue
                 restored = None if support is None else ordinal
                 if support is None:
-                    plate = region['plate_id']
-                    # Only a moving support miss needs the fan ordinals. An empty tuple rules out all fans.
-                    if not static and plate not in fan_candidates:
-                        groups = owner_fans[plate]
-                        indices = range(len(groups)) if pruner is None else pruner.fans_at(plate, at[2])
-                        kept = []
-                        for index in indices:
-                            planes = groups[index]
-                            arena.work((16+8*len(vertices))*len(planes))
-                            if not any(
-                                    _v2_max(normal, whole, vertices, points, offset)+error*absolute <= 0
-                                    for normal, error, offset, whole in planes):
-                                kept.append(index)
-                        fan_candidates[plate] = tuple(kept)
-                    support = partition_physical_support(geometry, plate, layer, box,
-                        source_key=region['source_key'], source_cones=None if cone is None else (cone,),
-                        kind=region.get('kind', 'inherited'), max_components=max_components, budget=budget,
-                        _source_chart=region.get('source_constraint_chart'),
-                        _start_fans=start_fans.get(plate),
-                        _owner_fan_indices=None if static else fan_candidates[plate],
-                        _pose_cache=pose_cache,
-                        _angular_cache=angular_cache,
-                        _plane_identities=plane_identities, _identity_owner=arena,
-                        _interval_record=current, _rays=ray_pair,
-                        _owner_face_ids=(region['source_face_id'],) if static else None,
-                        _owned_result=True, _points=points, _vertices=(vertices, absolute),
-                        _plate=plate_parts.get(plate), _fan_poses=fan_poses,
-                        _chart_poses=chart_poses.get(id(region.get('source_constraint_chart'))),
-                        _component_ids=False, _cone_cache=cone_cache)
+                    support = kernel.compute(ordinal, voxel.shape(), fans, budget)
                     if psup_log is not None:
                         raw_row = support.value
                         raw_payload = b'{"empty":true}' if not raw_row['components'] else canonical_json(raw_row)
@@ -4020,6 +4096,7 @@ def _partition_body(funding, sphere, geometry, collar, original, regions, grid_l
                     raise V.VolumeError('complete source partition exceeds explicit component count; nothing omitted')
                 pending_supports.append((_owned_order_key(row, _support_order_key, budget), row_owner, restored))
                 support = row = part = row_owner = None
+                continue
             pending_supports.sort(key=lambda item: item[0].value, reverse=True)
             # Transfer the spent ordering workspace to this voxel's stream tokens.
             token_leases = []
@@ -4245,7 +4322,7 @@ def _growth_drop_empty_charts(regions, step, old_time, grid_lines, collar, budge
 
 def prepare_interval_partition(parent_partition, interval, funding, sphere, collar, *,
                                finite_stock_state, max_components, budget, _runtime_transfer=None, compact_scope=None,
-                               endpoint_checkpoints=None):
+                               endpoint_checkpoints=None, _parallel=None):
     """Transport accepted clipped charts and retain exact start-field lineage.
 
     Each old chart/owner-fan intersection becomes a material chart BEFORE the
@@ -4340,7 +4417,7 @@ def prepare_interval_partition(parent_partition, interval, funding, sphere, coll
         list(regions.values()), grid_lines=grid_lines,
         max_components=max_components, budget=budget, parent_partition=parent_partition,
         compact_scope=compact_scope, _final_fields=final_fields, _carried_prefixes=carried_prefixes,
-        endpoint_checkpoints=endpoint_checkpoints)
+        endpoint_checkpoints=endpoint_checkpoints, _parallel=_parallel)
     return result
 
 

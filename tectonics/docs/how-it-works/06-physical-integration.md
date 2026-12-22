@@ -232,6 +232,17 @@ Even an empty selection goes through the support calculation so that the
 producer can save an empty row. The walk charges the plate's plane tests
 once when it makes the selection.
 
+When many of those rows are missing, worker processes can compute them. From
+the first missing row the walk reads ahead, and once 768 missing rows are
+queued it sends them out in blocks of 64. The assembly computes the first 256
+itself while the workers start. A worker makes the same support calculation
+from the same regions and returns the row's saved form. The assembly still
+takes, saves and issues every row in grid order. It computes any row that a
+worker didn't answer, and all remaining rows if a worker is lost. Work done
+while reading ahead is charged when the assembly reaches the entry, and an
+error found ahead is raised there. Too few missing rows, too little free
+memory or processor time, or a policy with one worker keeps the walk serial.
+
 The proof that a carried chart is empty visits possible parent boxes first,
 then the remaining candidates in grid order. It builds boxes on demand.
 The cone proof can reuse the same voxel's axes and vertices across charts

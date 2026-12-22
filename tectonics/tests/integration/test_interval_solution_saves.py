@@ -153,7 +153,7 @@ class SavedSolution(unittest.TestCase):
                                _end_step=1, _supplies=case['supplies'], _sinks=case['sinks'],
                                _orientation_leaves=1, _prior=None, _funding=case['funding'],
                                _sphere=case['source'][0], _max_components=1, _runtime_transfer=None,
-                               _endpoint_checkpoints=None)
+                               _endpoint_checkpoints=None, _partition_parallel=None)
                 with patch.object(lift, 'Fraction', decode), \
                      patch.object(DC, 'measure_native_faces', return_value=NS(measure_id='fixed')), \
                      patch.object(DC.G, 'prepare_differential_interval', return_value=geometry), \
