@@ -22,7 +22,7 @@ from atlas_tectonics.integration.parallel.binding import PARTITION_SCHEMA, _batc
 from atlas_tectonics.integration.parallel.results import SlotLease, _validation_bytes, decoded_capacity, raw_capacity
 from atlas_tectonics.regional.execution3d import _cancel
 
-OPEN_MISSES = 768           # queued missing rows that start the workers: fewer do not repay the start
+OPEN_MISSES = 768           # queued missing rows that start the workers; a full queue starts them with fewer (_fill)
 START_ROWS = 256            # of those, the rows the parent computes while the workers start
 BATCH_ROWS = 64             # rows of one batch: their answers fit one receipt
 QUEUE_ENTRIES = 2048        # entries read ahead of the parent
@@ -111,8 +111,8 @@ class LookAhead:
     walk's arena: work done while reading ahead is only counted, and is charged when the assembly reaches the entry,
     so the assembly is charged, and refused, in serial order. An error met ahead is raised there too.
 
-    shortcut: rows whose saved neighbours keep fewer than OPEN_MISSES misses in the queue stay with the parent;
-    upgrade when a real mixed resume leaves over a thousand such rows.
+    shortcut: rows stay with the parent while a full queue holds fewer than START_ROWS+BATCH_ROWS missing ones, or if the
+    walk ends before the workers open; upgrade when a real partition leaves over a thousand such rows.
     """
     @classmethod
     def start(cls, rows, missing, arena, parallel, *, fans, **bundle):
@@ -190,7 +190,9 @@ class LookAhead:
             self._refill()
         while self.looking and self.session is None and not self.ended and len(self.queue) < QUEUE_ENTRIES:
             self._read()
-            if len(self.unsent) == OPEN_MISSES:
+            # Entries that are not missing rows can fill the queue before OPEN_MISSES is reached.
+            if (len(self.unsent) == OPEN_MISSES
+                    or not self.ended and len(self.queue) == QUEUE_ENTRIES and len(self.unsent) >= START_ROWS+BATCH_ROWS):
                 self._open()
         if not self.queue:
             self._read()

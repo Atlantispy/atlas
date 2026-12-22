@@ -1,4 +1,5 @@
 """A moving partition computed with workers equals the serial one, through a resume, a declined row and a lost worker."""
+from contextlib import nullcontext
 from fractions import Fraction as Q
 from importlib.util import find_spec
 import json
@@ -11,6 +12,48 @@ import unittest
 from atlas_tectonics.integration.parallel.worker_bootstrap import clean_child_env
 
 ROOTS = [str(Path(find_spec(name).origin).parents[1]) for name in ('atlas_tectonics', 'atlas_shared')]
+
+
+class OpeningWorkers(unittest.TestCase):
+    """When the rows read ahead are enough to start the workers."""
+    def opened(self, *runs, fault=False):
+        """Queue and missing rows at the opening, if any, of a walk made of (count, missing) runs of entries."""
+        from types import SimpleNamespace
+        from unittest import mock
+        from atlas_tectonics._private.integration.geometry import partition_parallel as PP
+        voxel, seen = SimpleNamespace(fans={'p': ()}), []
+        walk = ['row' if missing else 'native' for count, missing in runs for _ in range(count)]
+
+        def rows():
+            yield from ((step, voxel, 0) for step in walk)
+            if fault:
+                raise RuntimeError('the walk failed')
+
+        ahead = PP.LookAhead(rows(), lambda *_: True, None, (None, None, None), dict(regions=[dict(plate_id='p')]))
+
+        def opening():
+            seen.append((len(ahead.queue), len(ahead.unsent)))
+            ahead._stop_looking()
+
+        count = 0
+        with mock.patch.object(ahead, '_open', opening), self.assertRaises(RuntimeError) if fault else nullcontext():
+            for step, *row in ahead:
+                count += 1
+                if step == 'missed':
+                    self.assertIsNone(ahead.claim(*row, (), None, None))
+        self.assertEqual(count, len(walk))
+        return seen
+
+    def test_workers_open_on_enough_missing_rows_or_a_full_queue(self):
+        self.assertEqual(self.opened((3000, True)), [(768, 768)])
+        self.assertEqual(self.opened(*[(1, True), (3, False)]*1500), [(2048, 512)])     # native cells leave no room for 768
+        self.assertEqual(self.opened((319, True), (3000, False)), [])
+        self.assertEqual(self.opened((320, True), (3000, False)), [(2048, 320)])
+        self.assertEqual(self.opened((3000, False), (400, True)), [(2048, 320)])        # the queue moves on to them
+
+    def test_a_walk_that_has_ended_opens_no_workers(self):
+        for fault in (False, True):
+            self.assertEqual(self.opened((320, True), (1727, False), fault=fault), [])  # its end is the 2,048th entry
 
 
 class SupportOrder(unittest.TestCase):

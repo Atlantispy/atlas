@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev585 - 2026-12-22
+
+- A moving partition now also starts its workers when its read-ahead queue is full and holds at least 320 missing rows. Before this they started only at 768. Unchanged cells take places in the same 2,048-entry queue, so on a mesh with many of them 768 missing rows might never fit, and the parent worked out every row itself. The results are the same either way.
+- The saved second-interval case reaches 768 missing rows early, so this doesn't change it. No timing gain is claimed.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev584 - 2026-12-22
 
 - Heat assembly now uses available cores for 160-bit local stiffness cells when threading is estimated to save time over empty-dispatch overhead. In manual mode it caps threads alongside an active low-order child process, reports the reduction once per state change, and restores the requested width once that child finishes without re-sampling load. In adaptive mode it re-samples every 10 seconds. Results match serial Python bit for bit.
