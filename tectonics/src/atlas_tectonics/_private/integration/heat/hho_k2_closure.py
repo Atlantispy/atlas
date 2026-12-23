@@ -70,7 +70,7 @@ for e in powers[4:]:
 
 def values(X,n):
     t = np.empty((len(X),n),X.dtype)
-    t[:,0] = 1
+    t[:,0] = g.mpfr(1,BITS) if X.dtype == object else 1     # compiled products need an MPFR number in every entry
     t[:,1:4] = X
     for j,(prev,k) in enumerate(parents[:n-4],4):
         t[:,j] = t[:,prev]*X[:,k]
@@ -430,6 +430,14 @@ class _Basis:
         lu = mpfr_lu.factor([list(enumerate(row)) for row in A],precision=BITS,cancel=self.cancel)
         return np.array(mpfr_lu.solve_many(lu, B.T, cancel=self.cancel), object).T
 
+    def matmul(self,A,B):
+        if self.dtype is object and F.K._h3_module() is not None:
+            from .compiled_stiffness import matmul
+            X = matmul(A,B,BITS)
+            if X is not None:
+                return X
+        return A@B
+
     def quadrature(self,f):
         if f.j in self.faces:
             return self.faces.pop(f.j)
@@ -444,9 +452,9 @@ class _Basis:
             w.append(self.w*frac)
         y,w = np.vstack(y),np.concatenate(w)
         u,v = np.vstack(uv).T
-        chi = np.column_stack((np.ones(len(u),int),u,v,u*u,u*v,v*v))
+        chi = np.column_stack((np.full(len(u),self.cast(1),self.dtype),u,v,u*u,u*v,v*v))
         W = chi.T*w
-        M = W@chi
+        M = self.matmul(W,chi)
         p = NS(A=A, n=np.asarray(a,dtype=self.dtype)/A, w=w, y=y, M=M, W=W, project=self.solve(M,W))
         if not f.wall and f.remaining:
             self.faces[f.j] = p
@@ -469,8 +477,8 @@ class _Basis:
                 walls[f.j] = _wall(f,p)
             x = (p.y+np.asarray(off,dtype=self.dtype))@B.T
             mon = values(x,len(powers))
-            moments += (p.w@mon)*cone
-            T = p.project@mon[:,:20]
+            moments += (self.matmul(p.w[None],mon)[0] if hp else p.w@mon)*cone
+            T = self.matmul(p.project,mon[:,:20])
             normal = (B@p.n)*s
             sl = slice(10+6*pos,16+6*pos)
             if hp:
@@ -540,19 +548,19 @@ class _Basis:
                 _check(self.cancel)
             r = slice(6*pos,6*pos+6)
             D[r,:10] = T[:,:10]
-            D[r,10:] = T[:,10:]-T[:,:10]@Cc
+            D[r,10:] = T[:,10:]-self.matmul(T[:,:10],Cc)
             W = p.M*(p.A/d)
-            WD[r] = W@D[r]
+            WD[r] = self.matmul(W,D[r])
             diag.append((sl,W))
 
         # Row-blocked products let cancellation interrupt object matrices while preserving dot order.
         def mul(A,B):
             if not hp or len(A)<=_BLOCK:
-                return A@B
+                return self.matmul(A,B)
             out = np.empty((len(A),B.shape[1]),self.dtype)
             for s in range(0,len(A),_BLOCK):
                 _check(self.cancel)
-                out[s:s+_BLOCK] = A[s:s+_BLOCK]@B
+                out[s:s+_BLOCK] = self.matmul(A[s:s+_BLOCK],B)
             return out
 
         # Block form keeps the identity out of dense object products.

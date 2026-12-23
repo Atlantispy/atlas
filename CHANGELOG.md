@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev616 - 2026-12-23
+
+- High-precision heat cells now form their larger 160-bit matrix products in compiled code. The kernel rounds each multiplication and addition separately, in NumPy's order. An exceptional arithmetic flag such as overflow hands the product back to Python. Ordinary cells use the same operations as before.
+- On 40 high-precision cells from a saved IV2 mesh, building the cells took 2.461 seconds on one core, down from 2.845 in dev615 (13.5% less). With six threads it took 1.701 seconds, down from 2.101 (19.0% less). These are sums of each cell's median over eight passes, and every cell had a faster median. The comparison covers warm builds of these cells only, on a computer in light use. It records the chosen thread width but not the threads that ran, and gives no interval time.
+- Stiffness and mean weights keep the same bytes in all 2,156 cells built for two saved meshes, 720 of them high-precision. Four small grids forced to 160 bits also give the same stiffness, temperatures and fluxes.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev615 - 2026-12-23
 
 - The compiled last step of high-precision heat cells now computes only the upper half of the symmetric stiffness matrix and copies it across. The Python route still computes both halves, then keeps the upper one the same way. An arithmetic flag raised only in the lower half no longer sends the compiled route back to Python.

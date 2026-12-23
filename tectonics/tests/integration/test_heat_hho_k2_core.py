@@ -2673,6 +2673,43 @@ class DirectHeat(unittest.TestCase):
                 H._Basis(True, cancel, None).solve(cases[0], cases[0])
             self.assertEqual(len(polls), stop)
 
+    def test_compiled_product_is_the_python_product(self):
+        H = core.closure
+        if H.F.K._h3_module() is None:
+            self.skipTest('the reviewed MPFR library is not here')
+        from atlas_shared.exact.exact_arithmetic import mpfr_key
+        from atlas_tectonics._private.integration.heat.compiled_stiffness import matmul
+
+        def numbers(rows):
+            rows = np.asarray(rows, object)
+            made = np.empty(rows.shape, object)
+            made.flat = [gmpy2.mpfr(v) for v in rows.flat]
+            return made
+
+        def keys(X):
+            return [mpfr_key(v, include_rc=True) for v in X.flat]
+
+        rng = np.random.default_rng(13)
+        with gmpy2.context(precision=H.BITS):
+            def drawn(*shape):
+                return numbers(rng.uniform(-1, 1, shape))/3
+
+            point, modes = drawn(32, 56), drawn(48, 20)
+            tiny = gmpy2.exp2(-100)
+            pairs = [(drawn(1, 32), point), (drawn(6, 32), point[:, :20]), (drawn(6, 10), drawn(10, 10)),
+                     (modes.T[:16], drawn(48, 20)), (modes[::3, 10:], drawn(19, 58)[9:]), (modes[:6, :1], modes[:1]),
+                     (numbers([['-0.0', '-0.0'], ['-0.0', 1]]), numbers([[0, 1, 1], [1, 0, 1]])),
+                     (numbers([[-1, 1+tiny]]), numbers([[1], [1-tiny]]))]       # a fused multiply-add keeps -2**-200
+            for A, B in pairs:
+                before = keys(A)+keys(B)
+                got = matmul(A, B, H.BITS)
+                self.assertEqual(got.shape, (len(A), B.shape[1]))
+                self.assertEqual(keys(got), keys(A@B))
+                self.assertEqual(keys(A)+keys(B), before)
+            huge = numbers([[gmpy2.exp2(gmpy2.get_context().emax-1)]])
+            self.assertIsNone(matmul(huge, numbers([[2]]), H.BITS))
+            self.assertEqual(keys(H._Basis(True, None, None).matmul(huge, numbers([[2]]))), keys(huge@numbers([[2]])))
+
     def test_mpfr_columns_restore_context(self):
         import gmpy2 as G
         from atlas_shared.exact.exact_arithmetic import mpfr_key

@@ -1,4 +1,4 @@
-"""Compiled dense solve and last step of the 160-bit local stiffness in hho_k2_closure._Basis.
+"""Compiled dense solves, products and last step of the 160-bit local stiffness in hho_k2_closure._Basis.
 
 Each computed entry gets the operations of the Python expressions there, or of mpfr_lu, in the same order on the same
 MPFR values. The results are the same bit for bit. Import only once certification_kernel._h3_module() has returned the
@@ -150,6 +150,23 @@ def _substitute(a, rows, order, count, B, X, total, product):
     return bad
 
 
+@njit(nogil=True, fastmath=False, cache=False)
+def _product(A, B, X, product):
+    """A @ B into X. Returns the MPFR flags no result may have."""
+    saved = mpfr_flags_save()
+    mpfr_flags_clear(FLAGS_ALL)
+    for i in range(A.shape[0]):
+        for j in range(B.shape[1]):
+            rc = mpfr_mul(X[i, j], A[i, 0], B[0, j], RNDN)     # as in _rows, a sum starts at its first product
+            for t in range(1, B.shape[0]):
+                mpfr_mul(product, A[i, t], B[t, j], RNDN)
+                rc = mpfr_add(X[i, j], X[i, j], product, RNDN)
+            _store_i32(X[i, j]+RC_FROM_MPFR, rc)
+    bad = mpfr_flags_save() & FLAGS_BAD
+    mpfr_flags_restore(saved, FLAGS_ALL)
+    return bad
+
+
 def _addresses(values):
     held = np.ascontiguousarray(values)     # an object array holds its elements' addresses
     return np.frombuffer((ctypes.c_char*held.nbytes).from_address(held.ctypes.data), np.int64).reshape(held.shape)+_H3.MPFR_OFFSET
@@ -171,6 +188,17 @@ def solve(A, B, precision, check):
     if _substitute(a, rows, order, count, _addresses(B), _addresses(X), total, product):
         return None
     return X
+
+
+def matmul(A, B, precision):
+    """A @ B as NumPy evaluates it on MPFR numbers, or None for an exceptional MPFR flag: A @ B then decides.
+
+    Values, signs of zero and the last operation's rc are the same. An inexact result alone is not exceptional.
+    A and B are matching matrices with no empty side. Their elements and the context must be as for solve, and the
+    context must round to nearest.
+    """
+    X = -np.full((len(A), B.shape[1]), G.mpfr(0, precision), object)    # a new number in every entry
+    return None if _product(_addresses(A), _addresses(B), _addresses(X), _scratch_for(precision)[0]) else X
 
 
 def _scratch_for(precision):
