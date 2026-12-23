@@ -3,6 +3,16 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev606 - 2026-12-23
+
+- The thermal mesh now skips blocks of grid tiles that miss a component's radial layer, below its inner radius or beyond its outer one, before cutting them. It used to cut out and measure every tile, then drop the ones that missed the layer. The kept pieces and their order don't change.
+- Where only one half of a split can reach the layer, only that half is cut.
+- Compared with dev605, mean time for the mesh's loop over supports fell from 10.394 to 8.648 s (16.8% less, 1.20× as fast). Every new run was faster than every old one, and mean CPU time fell by 16.9%.
+- The replay ran `_support_cells` on the same 1,112 of 4,446 supports as for dev605, with the same grid, supplied saved volumes and single core, in three rounds of old, new, new, old. All 12 outputs matched, and each cell's volume error equalled the saved mesh's. Other grids, measuring the volumes, the rest of the mesh build, workers, a full stage and a whole interval were not timed.
+- In the replay, counted work fell by 27.6% and peak booking by 19.3%, or 61,974,528 bytes. Bookings include a charge for counted work. Peak process memory showed no saving: the two versions' ranges overlapped. A component with nothing to skip counts slightly more work, for the test.
+- `clipped_tiles` takes the layer as an optional argument. Callers that don't pass one get the same tiles, work and bookings as before.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev605 - 2026-12-23
 
 - When a component is cut into the thermal mesh's grid tiles, each split now makes one cut that gives both halves. It used to cut the same polyhedron twice, once for each side. Pieces and their order don't change.

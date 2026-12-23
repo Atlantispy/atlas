@@ -526,11 +526,7 @@ def _support_cells(support, *, endpoint, integration_width, max_leaves, budget, 
                     angular = poly
                     pieces, volume = [], Q(0)
                     for tile, angular_piece in clipped_tiles(voxel, angular, subdivisions=subdivisions,
-                            shared_lines=shared_lines, arena=arena, kernel=K):
-                        minimum, maximum = tile._radial_bounds()
-                        if minimum >= layer.top_radius_m**2 or maximum <= layer.bottom_radius_m**2:
-                            del angular_piece  # a native piece lives only until the generator is advanced
-                            continue
+                            shared_lines=shared_lines, arena=arena, kernel=K, layer=layer):
                         with B._Arena(budget) as scratch:
                             try:
                                 poly = angular_piece

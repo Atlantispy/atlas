@@ -2998,6 +2998,22 @@
       "evidence": ["tectonics/tests/integration/test_exact_split.py"]
     },
     {
+      "id": "atlas.geometry.mesh-tile-layer",
+      "module": "tectonics/tests/integration/test_exact_split.py",
+      "entry_point": "SplitTests.test_a_layer_leaves_out_only_the_tiles_that_miss_it",
+      "purpose": "Compare the tiles walked with a radial layer against the full walk filtered by each tile's own radial bounds, for turned, mirrored and shifted cells, zero inside an axis, tiles that touch either sphere, a full ball, no thickness and single tiles. Nothing may stay booked after a full walk, an early close or a refusal.",
+      "process": "Geometry unit tests",
+      "owner": "Atlas tectonics geometry",
+      "consumers": ["differential_mesh._support_cells"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Exact regression for skipping blocks of thermal mesh tiles, on both kernels.",
+      "classification_refs": ["https://github.com/Atlantispy/atlas/issues/123"],
+      "execution": {"stages":["unit tests"],"trigger":"Integration test discovery","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"unittest"},
+      "on_failure": "Fail on a missing, extra, reordered or changed tile, on work not saved, or on a leftover booking.",
+      "affected_by": ["poly_tiles.clipped_tiles", "volume.CartesianCell._radial_bounds"],
+      "evidence": ["tectonics/tests/integration/test_exact_split.py"]
+    },
+    {
       "id": "atlas.geometry.angular-proof-texts",
       "module": "tectonics/tests/integration/geometry/test_geometry_speed_equality.py",
       "entry_point": "AngularProofTexts",
