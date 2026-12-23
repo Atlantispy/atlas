@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev590 - 2026-12-23
+
+- Correct meter ordering for large solves in `hho_k2_solver.py` (`_solve_schur`, flexible `l2-sa-fgmres` route): call `METER.tick(budget)` when due with an active meter scope before automatic `z_disk` selection (matching `v_disk`) whenever `_Z_THRESHOLD is None or _V_THRESHOLD is None`. Explicit overrides for both thresholds perform zero ticks; the existing 25% `effective_threshold` rule and `16 MiB` floor are unchanged.
+- Add `tectonics/tests/integration/test_heat_krylov_spill.py` covering `METER.tick` ordering (including the 25% rule, explicit `_V_THRESHOLD`, and dual-override zero-tick branches) and `V`-on-disk multi-chunk parity, cancellation, and tight-budget OOM unwinding.
+- No measured elapsed-time, peak-memory, or spill reduction is claimed: neither saved `aiv565` interval used this route.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules; runtime behaviour changes only for solves entering this `_solve_schur` branch in `hho_k2_solver.py`.
+
 ## 0.1.0.dev589 - 2026-12-23
 
 - Lower the LOW heat worker's memory estimate from 48 to 40 KiB per cell or face, because dev587 cut what the worker holds. The estimate decides whether the worker may start. On a saved second-interval mesh, with made-up temperatures and heat capacities and no boundary values, it falls from 1,664 to 1,435 MiB including the 128 MiB margin. The worker's committed memory peaked at 860 MiB. Results don't change.

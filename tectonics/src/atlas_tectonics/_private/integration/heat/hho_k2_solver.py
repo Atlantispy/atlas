@@ -1719,12 +1719,13 @@ def _solve_schur(p,rhs,cancel,basis_info=None):
         from atlas_tectonics.regional import multigrid3d
         budget = p.assembly.budget
         n, r = len(rhs), _KRYLOV_RESTART
+        if _Z_THRESHOLD is None or _V_THRESHOLD is None:
+            METER.tick(budget)
         z_disk = 8*r*n > effective_threshold(budget, threshold_bytes=_Z_THRESHOLD)
         z_width = min(multigrid3d._Z_CHUNK, n) if z_disk else 0
         dense_z = 0 if z_disk else 8*r*n
         ram_v = 8*(r+1)*n
         if _V_THRESHOLD is None:
-            METER.tick(budget)
             ram_need = ram_v + dense_z + 8*r*z_width + work + mode_bytes
             v_disk = ram_need > budget.available_bytes
         else:
