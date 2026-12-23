@@ -2337,17 +2337,24 @@ class _RollingInterfaces(_Rolling):
 
     def _expect(self, label):
         ceiling = self._expect_ceiling()
-        if label not in self.cache:
-            row = self.rows.get(label)
-            found = None if row is None else RB.expectation(
-                row[0], row[1], row[2], self.policy.minimum_samples, ceiling=ceiling)
-            if found is None:
-                borrowed = self.borrowed.get(label)
-                if borrowed is not None:
-                    found = RB.expectation(
-                        borrowed[0], borrowed[1], borrowed[2], self.policy.minimum_samples, ceiling=ceiling)
+        if label in self.cache:
+            found = self.cache[label]
+        else:
+            for rows in (self.rows, self.borrowed):
+                row = rows.get(label)
+                found = None if row is None else RB.expectation(
+                    row[0], row[1], row[2], self.policy.minimum_samples, ceiling=ceiling)
+                if found is not None:
+                    found = *found, row[0]/(row[0]+row[1])
+                    break
             self.cache[label] = found
-        return self.cache[label]
+        if found is None:
+            return None
+        # An answered shortcut saves the parent its seconds too, but the schedule drops a request whose offered
+        # prefix outweighs its expectation.
+        # shortcut: they are added to the expectation, until atlas-shared prices a prefix that adoption saves whole.
+        prefix = self._typical_prefix()
+        return found[0]+found[2]*prefix, max(found[1], 1.25*prefix)
 
     def _share(self, label):
         row = self.rows.get(label)
@@ -2389,7 +2396,8 @@ class _RollingInterfaces(_Rolling):
                         None if pair.get('other_support') is None else self._identity(pair['other_support']),
                         other, self.parent.width_text, self.parent.leaves))
                     if held is not None:
-                        exact = (held[1], 1.25*held[1]) if held[0] == 'integrator' else (0.0, 0.0)
+                        seconds = held[1] if held[0] == 'integrator' else self._typical_prefix()
+                        exact = seconds, 1.25*seconds
                 self.order.append((key, name, other))
                 schedule.offer(job, 0.0, self._label(key, other is not None), exact)
         except Exception as error:

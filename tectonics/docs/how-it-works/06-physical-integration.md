@@ -2564,6 +2564,12 @@ as a newly measured endpoint. If that query was already in a speculative batch,
 the scheduler keeps the batch funded until its remaining queries are consumed
 and excludes the affected batch from timing estimates.
 
+Many interface contacts have a known exact answer, found from their two supports without
+the full integration. When a worker returns one, the parent skips that work too. The
+estimate for a class of contacts therefore includes its share of these shortcuts at the
+parent's average time for one. This affects only which contacts go to a worker, never
+their results.
+
 The wall pass can try an exact zero proof on an eligible queued wall once its
 class has a time estimate. A class needs five timed full calculations by
 default, so the earliest walls are queued without that check. When the

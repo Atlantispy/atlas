@@ -3,6 +3,17 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev624 - 2026-12-23
+
+- When the scheduler decides whether moving-interface contacts are worth sending to a worker, it now counts the time the parent saves on contacts with a known exact answer. Before, it counted those as saving nothing and kept too much work on the parent. This changes which process does the work, not the results.
+- In one replay of the saved IV2 enclosure on each version, with six workers, the interface phase took 72.3 seconds, down from 111.9 in dev623 (35.4% less). The parent handled 7,550 contacts itself, down from 28,103. Workers used 230.8 processor seconds, up from at least 164.6, in 603 batches instead of 127. One dev623 batch did not record its time, so the increase is at most 66.22 seconds.
+- The size of that saving is uncertain. The old version ran first, the order was not reversed, and both runs started without saved class timings, unlike a real chain. The wall phase was also 21.6 seconds faster, though this change doesn't touch it, so the whole enclosure's 53.4 seconds is not claimed.
+- Sampled peak memory across all processes was 5,684 MiB, up from 5,236 (8.6%). The peak ended with a jump of 376 MiB in the main process, seen in one sample in the closing step. Samples were 0.25 seconds apart, so its duration is unknown.
+- The samples also missed the old version's highest point. The operating system recorded a main process peak of 2,998 MiB in dev623 and 2,945 in this version, but not when either happened. The other processes, mostly workers, held up to 2,761 MiB together in the samples, up from 2,628 (5.1%). Adding the two gives 5,706 MiB, up from 5,627 (1.4%). That sum is only an estimate, because the peaks may not have coincided.
+- Across all processes, the highest level held for three samples rose 1.3% (5,212 to 5,281 MiB) and peak committed memory rose 1.4%. Within the interface phase, the sampled peak rose 1.7% (4,839 to 4,921 MiB) and the level held for three samples rose 1.9% (4,825 to 4,918 MiB). Peak logical bookings rose by 39,185 bytes.
+- Both replays gave identical bounds and surfaces, and all 38,620 interface records were identical.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev623 - 2026-12-23
 
 - When no component of a support has booked volume, both thermal mesh passes now skip it without building its voxel, radial layer or volume query. Its components are still listed as unbooked, in the same order.

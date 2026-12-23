@@ -959,6 +959,22 @@
       "evidence": ["tectonics/tests/integration/test_schedule_parent_reasons.py"]
     },
     {
+      "id": "atlas.parallel.interface-shortcut-estimate",
+      "module": "tectonics/tests/integration/test_schedule_parent_reasons.py",
+      "entry_point": "HandbackScheduleTests.test_interface_estimates_include_the_shortcut_seconds_a_worker_saves",
+      "purpose": "Check that interface estimates include the parent's shortcut seconds, use the shortcut share of the class row that supplied the estimate, follow a newly learned shortcut time, price a remembered shortcut, and let mostly shortcut contacts reach a warm worker.",
+      "process": "Parallel session unit tests",
+      "owner": "Atlas tectonics",
+      "consumers": ["_RollingInterfaces", "Schedule"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Exercises interface pricing and dispatch with stand-in sessions and no worker processes.",
+      "classification_refs": ["https://github.com/Atlantispy/atlas/issues/123"],
+      "execution": {"stages":["unit tests"],"trigger":"Integration test discovery","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"unittest"},
+      "on_failure": "Fail when shortcut seconds are left out, counted for full integrations or taken with another row's share, or when a batch of mostly shortcuts is declined.",
+      "affected_by": ["_RollingInterfaces._expect", "_RollingInterfaces._fill", "_Rolling._typical_prefix", "Schedule._price_member", "Schedule._choose"],
+      "evidence": ["tectonics/tests/integration/test_schedule_parent_reasons.py"]
+    },
+    {
       "id": "atlas.parallel.initial-launch-window",
       "module": "tectonics/tests/integration/test_schedule_parent_reasons.py",
       "entry_point": "The four EndpointVolumeScheduleTests for a returned process booking, a failed launch, the initial window and initial read-ahead",

@@ -306,6 +306,61 @@ class HandbackScheduleTests(unittest.TestCase):
                     self.assertFalse(session.launched)
                     self.assertEqual(ctrl.schedule.reason, 'predicted saving does not cover overheads')
 
+    def test_interface_estimates_include_the_shortcut_seconds_a_worker_saves(self):
+        policy = SEL.InterfaceParallelPolicy(workers=2, batch_jobs=512, horizon=4096, keep_workers=True)
+
+        def rolling(shared=None):
+            return self._rolling(SEL._RollingInterfaces, policy, shared=shared,
+                                 extra=(lambda count=False: iter(()),))
+        slow, five = 0.05, deque([0.05]*5)
+        ctrl = rolling()
+        ctrl.prefix = [10, 0.03]
+        ctrl.rows = {'mixed': [495, 5, five], 'shortcuts': [10, 0, deque()], 'integrators': [0, 10, five],
+                     'unknown': [1, 0, deque()], 'one integrator': [0, 1, deque([slow])],
+                     'one shortcut': [1, 0, deque()]}
+        # A class with too few contacts of its own takes both the estimate and the shortcut share it borrows.
+        ctrl.borrowed = {'one integrator': [10, 0, deque()], 'one shortcut': [0, 10, five]}
+        for label, seconds, high in (('mixed', 0.01*slow+0.99*0.003, 1.25*slow), ('shortcuts', 0.003, 0.00375),
+                                     ('integrators', slow, 1.25*slow), ('one integrator', 0.003, 0.00375),
+                                     ('one shortcut', slow, 1.25*slow)):
+            with self.subTest(label=label):
+                expected, longest = ctrl._expect(label)
+                self.assertAlmostEqual(expected, seconds)
+                self.assertAlmostEqual(longest, high)
+        self.assertIsNone(ctrl._expect('unknown'))
+        ctrl._learn('other', False, 0.014)      # the typical shortcut is now 4 ms for every class
+        self.assertAlmostEqual(ctrl._expect('shortcuts')[0], 0.004)
+
+        # A contact remembered as a shortcut costs its seconds as well.
+        ctrl.exact, ctrl.left = True, 1
+        ctrl.jobs = iter([(SimpleNamespace(support_id='s0'), 'c0', 'f0', {})])
+        ctrl.parent.width_text = '0x1'
+        with patch.object(PF, 'exact_row', return_value=('shortcut', 0.0)), patch.object(
+                ctrl, '_label', return_value='shortcuts'):
+            ctrl._fill()
+        self.assertIsNone(ctrl.schedule.stopped)
+        plain, _, _, high, expected = ctrl.schedule._price_member(ctrl.schedule.ahead[-1])[:5]
+        self.assertEqual(plain, 0.0)        # known on its own, so it never rates the class estimates
+        self.assertAlmostEqual(expected, 0.004)
+        self.assertAlmostEqual(high, 0.005)
+
+        # Mostly shortcut contacts now pay for a warm worker. Without a shortcut time they don't.
+        for seconds, launched in ((0.0, False), (22.0, True)):
+            with self.subTest(prefix=seconds), patch.object(MON, '_stored', None):
+                MON._run.clear()
+                session = _HandbackSession(workers=2, batch_seconds=10.0)
+                session.keep, session.kept = True, [SimpleNamespace(batch=None) for _ in range(2)]
+                ctrl = rolling(session)
+                ctrl.rows, ctrl.prefix = {'mixed': [4995, 5, five]}, [10000, seconds]
+                self._wire(ctrl, session, ctrl._expect)
+                for name, value in (('start', 0.08), ('hand', 0.01)):
+                    ctrl.schedule._times.add(('interface', 'kept', name), value)
+                for index in range(4096):
+                    ctrl.schedule.offer(index, 0.0, 'mixed')
+                ctrl.schedule.advance()
+                self.assertIsNone(ctrl.schedule.stopped)
+                self.assertEqual([len(batch['jobs']) for batch in session.launched], [512, 512] if launched else [])
+
     def test_adaptive_fallback_siblings_no_mutation_and_dispatch_lead(self):
         with patch.object(MON, '_stored', None):
             # (d) Trial constants when empty; unfloored sibling verbatim (including 0.0); no Timings mutation.
