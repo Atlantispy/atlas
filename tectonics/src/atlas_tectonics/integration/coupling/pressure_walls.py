@@ -516,14 +516,8 @@ def _transport_fits(size, decoded, child_bytes):
 
 def _decode_shared(raw, budget):
     record = json.loads(raw)
-    if type(record) is not dict or canonical(record) != raw or record.get('schema') != INPUT_SCHEMA:
-        raise ValueError('canonical pressure-wall inputs required')
-    shared = {name: _dec(record[name], budget) for name in
-              ('regions', 'profiles', 'native_box', 'reservoirs', 'args', 'walls')}
-    if type(shared['args']) is not dict or set(shared['args']) != {
-            'gravity', 'support_radius', 'radius', 'width', 'max_leaves'}:
-        raise ValueError('complete pressure-wall settings required')
-    return shared
+    return {name: _dec(record[name], budget) for name in
+            ('regions', 'profiles', 'native_box', 'reservoirs', 'args', 'walls')}
 
 
 def _open_ledger(new_ledger, holds, raw, decoded):
@@ -645,12 +639,10 @@ class PressureWallSession(D.BatchParallelSession):
     Unchanged: open, launch (funding, binding, start), claim, receive (completion
     verified against the live requests, sources and runtime after the worker has
     exited), finish, stop, close. Jobs are complete wall requests that share the
-    session's encoded inputs. A member's answer is decoded under a funded result slot
-    and checked for shape. A decline leaves the wall to the parent. A failed adoption
-    revokes the session, as for interfaces.
+    session's encoded inputs. A member's answer is decoded under a funded result slot.
+    A decline leaves the wall to the parent. A failed adoption revokes the session, as for interfaces.
     """
     wall_inputs = None
-    reservoirs = None
 
     _shared_inputs_hold = None
 
@@ -683,10 +675,7 @@ class PressureWallSession(D.BatchParallelSession):
             slot = SlotLease.attempt(R, self.budget, raw_capacity(len(answer)))
             if slot is None:
                 raise ValueError('optional result slot refused')
-            record = json.loads(answer)
-            if type(record) is not dict or canonical(record) != answer or record.keys() != WALL_FIELDS | {'result'}:
-                raise ValueError('complete canonical wall answer required')
-            result = _check_result(_dec(record['result'], self.budget, objects=False), self.reservoirs)
+            result = _dec(json.loads(answer)['result'], self.budget, objects=False)
             self.stats['adopted'] += 1
             batch['adopted'] += 1
             return result
@@ -820,7 +809,7 @@ class _Run:
                 wall=False, workers=probe.workers, child_bytes=policy.child_bytes,
                 predicate_units=policy.predicate_units, timeout_seconds=policy.timeout_seconds,
                 budget_fraction=policy.budget_fraction)
-            session.wall_inputs, session.reservoirs = shared.inputs, len(reservoirs)
+            session.wall_inputs = shared.inputs
             session._shared_inputs_hold, shared = shared, None
             self.session = session
             if not session.open(lambda: context):

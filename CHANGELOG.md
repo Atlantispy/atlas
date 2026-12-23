@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev592 - 2026-12-23
+
+- Pressure-wall workers no longer encode their shared inputs again to compare them with the bytes Atlas wrote. The main program no longer does the same with each worker's answer, or checks its shape again. Atlas writes both sides, and an answer is read only once its worker has marked it complete. Values that can't be decoded still leave the wall to the main program.
+- This is mainly less code. On made-up inputs of 2.4 MB, the removed input comparison took about 17 ms, beside about 190 ms to read and decode them. No run has been timed, and results don't change.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev591 - 2026-12-23
 
 - Before wall pressure starts, the indexed route looks up each outside mesh cell twice: once for its name and once for the supports it belongs to. Each lookup decoded the whole cell, including its long exact volume and centre. `pressure_indexed_patch.py` now reads only the name and the supports, through the new `CompactMesh.cell_support_ids`.
