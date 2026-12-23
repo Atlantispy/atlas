@@ -3,6 +3,10 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev621 - 2026-12-23
+
+- The volume cutoff test now uses one initial worker so it can reach its assertion on runners limited to one worker. Production worker limits are unchanged.
+
 ## 0.1.0.dev620 - 2026-12-23
 
 - When thermal mesh assembly looks for faces that touch, it now uses ordinary floating-point bounds to rule out pairs that share no area. The exact clip runs only for pairs the bounds can't settle. In a capture of 36,407 pairs from saved IV2 supports, this settled 35,077 of the 36,023 pairs that share no area and none of the 384 that do.

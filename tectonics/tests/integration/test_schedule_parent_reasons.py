@@ -760,7 +760,7 @@ class EndpointVolumeScheduleTests(unittest.TestCase):
         budget = BUDGETS.WorkBudget(4 << 30, max_predicate_work_units=1 << 40)
         if cls is InitialParallelSession:
             sess = InitialParallelSession(
-                budget=budget, max_width_m3=Q(1), max_leaves=8, workers=2,
+                budget=budget, max_width_m3=Q(1), max_leaves=8,
                 relative_error=Q(1, 10), keep_workers=keep_workers, **extra,
             )
         else:
@@ -874,7 +874,7 @@ class EndpointVolumeScheduleTests(unittest.TestCase):
 
     def test_initial_parallel_session_keep_workers_must_not_be_killed_by_check(self):
         with patch('atlas_tectonics.integration.parallel.initial_parallel.initial_ceiling', return_value=2):
-            budget, sess = self._make_batch_session(cls=InitialParallelSession, keep_workers=True)
+            budget, sess = self._make_batch_session(cls=InitialParallelSession, workers=2, keep_workers=True)
         try:
             self.assertTrue(sess.keep)
             self.assertTrue(sess._immediate_reuse)
@@ -892,7 +892,7 @@ class EndpointVolumeScheduleTests(unittest.TestCase):
     def _initial_session(self, finished):
         """An initial session holding `finished` returned batches, each with its own process booking."""
         with patch('atlas_tectonics.integration.parallel.initial_parallel.initial_ceiling', return_value=2):
-            budget, sess = self._make_batch_session(cls=InitialParallelSession)
+            budget, sess = self._make_batch_session(cls=InitialParallelSession, workers=2)
         sess.directory = tempfile.TemporaryDirectory()
         self.addCleanup(sess.close)
         sess.pool = SimpleNamespace(submit=lambda *_: Future(), shutdown=lambda **_: None)
