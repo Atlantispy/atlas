@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev596 - 2026-12-23
+
+- Partition assembly now adjusts the parent's opening share to leave one batch per admitted worker where possible. The queue thresholds and two-batch-per-worker cap are unchanged.
+- In one synthetic IV2 sparse restart comparison with six workers, 512 missing rows left six initial batches instead of four. Prepare took 47.815 s before and 46.244 s after. Both arms wrote identical segments for 1,281 new rows. Dense starts and full intervals were not timed in this comparison.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev595 - 2026-12-23
 
 - Added a keyword-only `exact=False` flag on `moving_face_moments._rotated` and `_normal` (`+17` net production lines total across both geometry files) so `world_jet` exits early when the order-0 pose is non-point, avoiding discarded `_cross` calls and higher-order jet expansions while keeping zero-factor interval collapse (checking the order-0 cross product on `moving-ray-edge`), `not exact` cache isolation, and the exact full-interval/IV1 routes unchanged. In `moving_interface_moments` (`exact_coefficients` and `numerator_exact`), `world_jet(('interface',))` is now checked before `world_jet(name)` so dead plane calls are skipped when the face is non-point.

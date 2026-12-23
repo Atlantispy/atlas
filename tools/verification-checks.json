@@ -804,6 +804,22 @@
       "evidence": ["tectonics/tests/integration/test_resources_gate_launch_width.py"]
     },
     {
+      "id": "atlas.parallel.partition-opening",
+      "module": "tectonics/tests/integration/geometry/test_partition_parallel.py",
+      "entry_point": "OpeningWorkers",
+      "purpose": "Preserve dense and full-queue opening, terminal and fault boundaries and the ordered first batches left after the parent prefix at the admitted width.",
+      "process": "Moving partition assembly",
+      "owner": "Atlas tectonics",
+      "consumers": ["LookAhead", "PartitionSupportSession"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Synthetic walks and admitted sessions without launching workers.",
+      "classification_refs": ["https://github.com/Atlantispy/atlas/issues/123"],
+      "execution": {"stages":["unit tests"],"trigger":"Integration test discovery","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"unittest"},
+      "on_failure": "Fail for incorrect opening or a wrong first batch boundary.",
+      "affected_by": ["LookAhead._fill", "LookAhead._open"],
+      "evidence": ["tectonics/tests/integration/geometry/test_partition_parallel.py"]
+    },
+    {
       "id": "atlas.parallel.partition-rows",
       "module": "tectonics/tests/integration/geometry/test_partition_parallel.py",
       "entry_point": "PartitionWorkerParity.test_partition_and_saves_match_serial",

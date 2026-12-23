@@ -16,6 +16,18 @@ ROOTS = [str(Path(find_spec(name).origin).parents[1]) for name in ('atlas_tecton
 
 class OpeningWorkers(unittest.TestCase):
     """When the rows read ahead are enough to start the workers."""
+    def test_parent_leaves_first_batches_for_admitted_workers(self):
+        from unittest.mock import Mock
+        from atlas_tectonics._private.integration.geometry.partition_parallel import LookAhead
+
+        for misses, workers, prefix in ((320, 1, 256), (320, 6, 64), (512, 6, 128), (768, 8, 256), (768, 9, 192)):
+            ahead = LookAhead(None, None, Mock(), (None, None, None), {})
+            ahead.unsent.extend(range(misses))
+            ahead._session = Mock(return_value=Mock(workers=workers))
+            ahead._refill = Mock()
+            ahead._open()
+            self.assertEqual(list(ahead.unsent), list(range(prefix, misses)), (misses, workers))
+
     def opened(self, *runs, fault=False):
         """Queue and missing rows at the opening, if any, of a walk made of (count, missing) runs of entries."""
         from types import SimpleNamespace

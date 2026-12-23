@@ -23,7 +23,7 @@ from atlas_tectonics.integration.parallel.results import SlotLease, _validation_
 from atlas_tectonics.regional.execution3d import _cancel
 
 OPEN_MISSES = 768           # queued missing rows that start the workers; a full queue starts them with fewer (_fill)
-START_ROWS = 256            # of those, the rows the parent computes while the workers start
+START_ROWS = 256            # maximum parent prefix while the workers start
 BATCH_ROWS = 64             # rows of one batch: their answers fit one receipt
 QUEUE_ENTRIES = 2048        # entries read ahead of the parent
 ROW_BYTES = 64 << 20        # a worker's ledger for the rows themselves; the rest of its envelope keeps inputs and caches
@@ -208,7 +208,9 @@ class LookAhead:
             return
         self.arena.stack.callback(self.session.close)
         self.session.on_wait = self._refill
-        for _ in range(START_ROWS):
+        # Leave a full first batch per admitted worker where possible, keeping one for the parent.
+        prefix = min(START_ROWS, max(BATCH_ROWS, len(self.unsent) - self.session.workers * BATCH_ROWS))
+        for _ in range(prefix):
             self.unsent.popleft()
         self._refill()
 
