@@ -39,7 +39,7 @@ each method's inputs, calculation, outputs and independent checks in plain Engli
 | W03 compaction and column assembly | Fixed grains, loading/unloading memory, continuum integral refinement, finite-fluid accounts | Drained approximation and material coefficients require basin-specific evidence | Stationary fixed-area ordered columns; not transient pore-flow/heat/deformation coupling |
 | W04 loads and elastic response | Analytic/quadrature/interface checks, mesh/domain/boundary sensitivity; independent changed-rigidity Fourier oracle added | Field-constrained loads, boundary forcing and effective rigidity unresolved | Supported W03 load routes and dated changing-rigidity equilibria; uniform finite validity is sampled, not a global extrema certificate |
 | W05 extension and support | Exact characteristics, thickness/export accounts, independent flexure, domain/cell/output refinement | Fault geometry and motion are supplied; analogue/field challenge not yet bound | Bounded dry listric 1D route and recovery; not predicted fault initiation |
-| W06 spreading, histories and inherited margins | Exact event/birth/first-exit controls, cell/depth integrals, heat/material/water accounts and refinement | 50 mature-ocean heat-flow bins; no independent age-depth acceptance or newborn-crust validation | Separate supported scenarios; no automatic W06-to-W07 heterogeneous evolution bridge |
+| W06 spreading, histories and inherited margins | Exact event/birth/first-exit controls, cell/depth integrals, heat/material/water accounts and refinement | 50 mature-ocean heat-flow bins; a published Earth plate fitted to 65 depth bins; no independent age-depth acceptance or newborn-crust validation | Separate supported scenarios; no automatic W06-to-W07 heterogeneous evolution bridge |
 | W07 mechanics, rheology and strength | Manufactured/hydrostatic/rigid/interface controls, spatial refinement, current-law residuals, physical pressure datum | Geological forcing, viscosity and strength calibration unresolved | Explicit homogeneous/steady routes; perfect yielding does not establish a physical shear-band width |
 | W07 free surface and thermal feedback | Independent small-wave relaxation; added active same-grid coupling refinement with separately resolved heat error | No finite-amplitude landscape or field-coupling validation | Nonlinear thermal interval API is tested separately from the constant-viscosity assembled workflow |
 | W08 shortening, transform and underthrust | Analytic maps, area/centroid balances, continuous-path collision checks, frame/side reversal, finite exports | Prescribed deformation/geometry, not force-predicted natural fault systems | Supported regional regimes and their exact ownership/work accounts |
@@ -245,6 +245,53 @@ hydrothermal effects, spatial sampling and correlation limit interpretation;
 their uncertainty is not quantified by this screen. It does not validate newborn
 ocean cooling, independent age-depth behaviour or arbitrary planetary conditions.
 
+## Earth reference for ocean depth and heat flow
+
+The frozen W06 plate is a synthetic check, and it makes old ocean floor over 1 km
+too shallow ([#128](https://github.com/Atlantispy/atlas/issues/128)). Atlas's
+depths agree with the plate-cooling series. The plate's constants were never meant
+to match Earth. A second [case](../cases/w10_ocean_earth_plate_r1.json) therefore
+holds a published plate, model HWR-2 of [Holdt, White and Richards
+(2025)](https://doi.org/10.1029/2024JB029890), with their [depth
+bins](https://doi.org/10.5281/zenodo.14691107). W06 is unchanged.
+
+HWR-2 is 105 km thick, with its surface at 0 °C and its base at 1326 °C. It has
+conductivity 3.8 W/(m K), heat capacity 1171.52 J/(kg K), expansion 3.2e-5 /K, a
+ridge depth of 2.5 km, mantle density 3300 kg/m3 and water density 1030 kg/m3. The
+depths are water-loaded depths to basement. The authors already corrected them for
+sediment and crust, so no further correction is applied. Atlas's own plate and
+support functions give:
+
+| Model minus bin median | Frozen W06 plate | HWR-2 |
+| --- | ---: | ---: |
+| Depths inside the quartiles, 65 bins, 5-168 Ma | 1 | 64 |
+| Mean depth difference, 0-20 Ma | -289 m | +54 m |
+| 20-40 Ma | -590 m | +114 m |
+| 40-80 Ma | -880 m | +99 m |
+| 80-120 Ma | -1093 m | +56 m |
+| 120-168 Ma | -1299 m | -83 m |
+| The same, measured from the 1.25 Ma bin, 120-168 Ma | -1184 m | -34 m |
+| W10 heat flow inside the quartiles, 50 bins | 24 | 50 |
+| W10 heat flow, mean difference | -8.78 mW/m2 | -1.04 mW/m2 |
+
+The 0-20 Ma row includes the two youngest bins, which the count leaves out because
+the paper does not fit them. The W06 depths here use one density of 3300 kg/m3
+throughout. The layered W06 column, with its lighter crust, is another 31 m
+shallower at equilibrium.
+
+HWR-2 was fitted to these depths, so its differences are calibration residuals,
+not validation. Its heat-flow data build on earlier compilations and may share
+measurements with the W10 set. How many is unknown. The quartiles describe spread,
+not measurement error. The largest differences are near 140 Ma, where the model is
+up to 299 m too shallow. The paper's Table 1 prints a mantle density of 3.30
+Mg/m3. Of the two densities tried, 3.33 reproduced its printed joint misfits to
+three decimals and 3.30 did not. This does not identify the density the authors
+used. The choice changes the equilibrium depth by 13 m.
+
+A regression test repeats both quartile counts. The depth function already has
+checks against the plate temperatures, the young-floor limit and the final depth.
+No generated world uses this plate yet.
+
 ## Numerical coverage and honest evidence reuse
 
 The historical [26-method profile at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/cases/w10_tectonics_r1.json) (retired in #111 with `check_w10.py`) had no all-tests
@@ -282,6 +329,7 @@ negative assessment, never converted into a passing physical claim.
 | Envelope | W10 disposition |
 | --- | --- |
 | Constant-property oceanic cooling, 40-165 Ma | Consistent with this observed heat-flow dispersion; systematic underprediction retained |
+| Published Earth plate (HWR-2), depth 5-168 Ma and heat flow 40-165 Ma | Fits both sets of bins; calibration, not independent validation |
 | Rigid/prescribed motion and supported deformation accounts | Selected analytic/manufactured implementation checks pass; this is numerical verification |
 | Extension, collision/underthrust and fault behaviour | Independent analogue/field deformation and forcing validation unresolved; supplied geometry does not predict fault initiation |
 | Regional rheology and elastic support | Field-constrained strength, viscosity, boundary forcing and effective elastic thickness remain unresolved |

@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev633 - 2026-12-23
+
+- Added a reference plate for Earth's ocean floor, model HWR-2 of Holdt, White and Richards (2025), with the depths it was fitted to ([#128](https://github.com/Atlantispy/atlas/issues/128)). The frozen W06 plate is synthetic and made ocean floor older than 120 Ma about 1.3 km too shallow.
+- With the published plate, Atlas's existing functions put 64 of 65 depth bins and all 50 heat-flow bins inside their quartiles. The W06 plate manages 1 and 24. The published plate was fitted to these depths, so this is calibration, not independent validation.
+- The equations, the W06 cases and their results are unchanged. No generated world uses the new plate yet. A regression test covers it.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev632 - 2026-12-23
 
 - Documented three limits in `tectonics/docs/how-it-works/06-physical-integration.md` for enclosing both directions of flow through a moving face in one step: a contact that opens and closes inside the step can get a lower bound of zero if the split limit is reached first (in the tested cases with a known volume, the bounds still contained it, but the requested width was not met); separately, a check before any splitting refuses a face on inability to certify one radial chart over the step, asking for a shorter time step; and on the tested contacts whose flow reverses on the symmetric line `u = v`, the split at the event did not run and the step was halved at its midpoint instead.

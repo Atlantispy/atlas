@@ -188,6 +188,12 @@ The result supports limited consistency with observed dispersion while retaining
 systematic underprediction. The threshold is a screening choice, not statistical
 significance, and dispersion is not a confidence interval.
 
+The same plate also makes old ocean floor over 1 km too shallow. A
+[separate Earth case](../W10_VALIDATION.md#earth-reference-for-ocean-depth-and-heat-flow)
+holds a published plate that matches both the observed depths and the heat flow.
+It was fitted to those depths, so this shows that Atlas's equations can reproduce
+them. It is not independent validation.
+
 [Ocean-screen tests](../../tests/integration/test_w10_ocean.py) independently check the
 surface derivative and statistic. Fixed parameter variations are sensitivity
 cases, not calibrated uncertainty. Natural deformation, forcing, rheology,

@@ -10,6 +10,9 @@ import numpy as np
 from numpy.testing import assert_allclose
 
 from atlas_shared.execution.budgets import WorkBudget
+from atlas_tectonics.materials.constitutive import BoussinesqMaterial
+from atlas_tectonics.planet.parameters import PlateCoolingParameters, ThermalParameters
+from atlas_tectonics.thermal.thermal_support import ThermalSupportParameters, plate_thermal_response
 
 SPEC = importlib.util.spec_from_file_location('w10_ocean', Path(__file__).resolve().parents[2]/'tools/run/w10_ocean.py')
 w10 = importlib.util.module_from_spec(SPEC)
@@ -80,6 +83,32 @@ class W10OceanTests(unittest.TestCase):
         self.assertEqual(result['model_input']['constants']['conductivity_w_m_k'], 3.3)
         self.assertEqual(result['resources']['accounted_kernel_budget']['reserved_bytes'], 0)
         json.dumps(result, allow_nan=False)
+
+    def test_published_earth_plate_gives_the_observed_depth_and_heat_flow(self):
+        # #128. One published plate has to give both. The frozen W06 plate is over 1 km too shallow on old ocean floor.
+        case = json.loads((w10.ROOT/'cases/w10_ocean_earth_plate_r1.json').read_text(encoding='utf-8'))
+        _, data, heat_sha = w10._load_validated_case()
+        self.assertEqual(case['heat_flow']['case_sha256'], heat_sha)
+        m, budget = case['model'], WorkBudget(16 << 20)
+        surface, base, thickness, density = (m[k] for k in (
+            'surface_temperature_k', 'base_temperature_k', 'plate_thickness_m', 'mantle_density_kg_m3'))
+        diffusivity = m['conductivity_w_m_k']/(density*m['heat_capacity_j_kg_k'])
+        plate = PlateCoolingParameters(ThermalParameters(m['name'], case['source']['article_doi'], surface, base, diffusivity),
+                                       thickness, m['conductivity_w_m_k'])
+        material = BoussinesqMaterial(m['name'], case['source']['article_doi'], density, m['heat_capacity_j_kg_k'],
+            m['conductivity_w_m_k'], m['expansion_per_k'], surface, 0., 0., (surface, base))
+        support = ThermalSupportParameters(m['name'], case['source']['article_doi'], 'sea level', 'column-isostasy',
+            density, m['water_density_kg_m3'], 9.81, .05)
+        bins = np.array(case['observations'])
+        seconds = bins[:, 0]*1e6*m['seconds_per_year']
+        depth = m['ridge_depth_m']+plate_thermal_response(seconds, 0., plate, material, support, budget=budget)[..., 2]
+        fitted = bins[:, 0] > case['fit_age_min_ma']
+        inside = (bins[:, 4] <= depth/1e3) & (depth/1e3 <= bins[:, 5])
+        self.assertEqual((int(inside[fitted].sum()), int(fitted.sum())), (64, 65))
+        flux, refinement = w10._evaluate(data[:, 0], plate, m['seconds_per_year'], budget)
+        self.assertTrue(refinement['passed'])
+        self.assertEqual(w10.comparison(data, flux)['quartile_coverage_count'], 50)
+        self.assertEqual(budget.reserved_bytes, 0)
 
 
 if __name__ == '__main__':

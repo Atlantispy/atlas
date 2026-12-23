@@ -182,7 +182,9 @@ This Windows evidence is not a Linux qualification.
 - [Richards et al. (2018), selected full-text modelling and heat/depth sections](https://freddrichards.github.io/documents/papers/richards_etal_2018_jgr.pdf):
   finite-plate cooling, water-loaded subsidence and the distinction between this
   constant-property control and more elaborate Earth-calibrated thermal models.
-  No Earth calibration or paper implementation was imported/executed.
+  No Earth calibration or paper implementation was imported/executed. The W06 constants
+  stay synthetic: against published depths they leave old ocean floor over 1 km too shallow.
+  An [Earth reference](W10_VALIDATION.md#earth-reference-for-ocean-depth-and-heat-flow) is kept separately.
 - [Official pyGPlates crustal-thickness/subsidence example](https://www.gplates.org/docs/pygplates/sample-code/pygplates_reconstruct_crustal_thickness_and_tectonic_subsidence):
   documentation and example code inspected for inherited scalar histories. Example
   defaults are not physical initial conditions and deactivated points do not replace

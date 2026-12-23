@@ -766,6 +766,22 @@
       "evidence": ["tectonics/tests/integration/test_heat_curved_sliver_accuracy.py","tectonics/tests/integration/geometry/test_enclosure_known_answers.py","tectonics/tests/integration/test_heat_accuracy.py","tectonics/docs/how-it-works/06-physical-integration.md"]
     },
     {
+      "id": "atlas.ocean.earth-reference",
+      "module": "tectonics/tests/integration/test_w10_ocean.py",
+      "entry_point": "W10OceanTests.test_published_earth_plate_gives_the_observed_depth_and_heat_flow",
+      "purpose": "Compare a published ocean plate, run through the plate, thermal-support and W10 functions, with observed basement depths and heat flow. The frozen synthetic W06 plate is over 1 km too shallow on old ocean floor.",
+      "process": "Ocean depth and heat-flow comparison",
+      "owner": "Atlas tectonics",
+      "consumers": ["Ocean cooling reviewers"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "The frozen W06 checks establish the equations, not agreement with Earth's ocean depths.",
+      "classification_refs": ["https://github.com/Atlantispy/atlas/issues/128","tectonics/docs/W10_VALIDATION.md"],
+      "execution": {"stages":["unit tests"],"trigger":"unittest","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"unittest"},
+      "on_failure": "Fail the test. The published case and its source stay as they are.",
+      "affected_by": ["Plate cooling, thermal support, W10 surface flux and the bound Earth and heat-flow cases"],
+      "evidence": ["tectonics/tests/integration/test_w10_ocean.py","tectonics/cases/w10_ocean_earth_plate_r1.json","tectonics/docs/W10_VALIDATION.md"]
+    },
+    {
       "id": "atlas.heat.direct-operator",
       "module": "tectonics/tests/integration/test_heat_hho_k2_core.py",
       "entry_point": "DirectHeat",
