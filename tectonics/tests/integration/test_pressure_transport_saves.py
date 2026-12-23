@@ -499,7 +499,7 @@ class PressureAndTransportSaves(unittest.TestCase):
                     from atlas_tectonics._private.codecs import mesh_tables, partition_tables
                     from atlas_tectonics._private.integration.coupling import pressure_indexed_patch as PI
                     from atlas_tectonics._private.integration.geometry import partition_native_patch as PN
-                    (region_args, (_, ordinary_densities, _)), = seen
+                    (region_args, (ordinary, ordinary_densities, _)), = seen
                     body, blobs = region_args[4], {}
                     packed = mesh_tables.pack_mesh(body['thermal_mesh'], support_writer=blobs.__setitem__, budget=budget)
                     mesh_view = mesh_tables.CompactMesh(
@@ -511,9 +511,11 @@ class PressureAndTransportSaves(unittest.TestCase):
                     part_view = partition_tables.CompactPartition(
                         *packed, expected_partition_id=uninterrupted_part.partition_id, budget=budget)
                     with mock.patch.object(G, '_posed_support_data', wraps=G._posed_support_data) as posed:
-                        _, indexed_densities, _ = PI.current_regions(
+                        indexed, indexed_densities, _ = PI.current_regions(
                             *region_args[:3], dict(body, thermal_mesh=mesh_view), PN._Supports(part_view), *region_args[6:])
                     self.assertEqual(indexed_densities, ordinary_densities)
+                    fields = 'cone', 'world_planes', 'radial', 'density', 'plate_id'
+                    self.assertEqual(*([[row.get(name) for name in fields] for row in rows] for rows in (indexed, ordinary)))
                     self.assertLess(0, posed.call_count)
                     self.assertLess(posed.call_count, part_view.support_count)
                     del mesh_view, part_view, packed

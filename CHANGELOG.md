@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev591 - 2026-12-23
+
+- Before wall pressure starts, the indexed route looks up each outside mesh cell twice: once for its name and once for the supports it belongs to. Each lookup decoded the whole cell, including its long exact volume and centre. `pressure_indexed_patch.py` now reads only the name and the supports, through the new `CompactMesh.cell_support_ids`.
+- On two saved interval meshes opened from their stores, these reads took 1.0 s instead of 44.4 s (1,224 cells) and 0.9 s instead of 40.3 s (934 cells). They returned the same names, order and supports. Other work was running at the time. In an earlier profiled second interval, the same reads took about 19 s, so expect a saving nearer that. No whole interval has been timed.
+- The pressure save test now also compares the regions from the indexed and ordinary routes, not only their densities.
+- Remove `spatial_indexed_patch.exterior_ids`, which nothing called.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev590 - 2026-12-23
 
 - Correct meter ordering for large solves in `hho_k2_solver.py` (`_solve_schur`, flexible `l2-sa-fgmres` route): call `METER.tick(budget)` when due with an active meter scope before automatic `z_disk` selection (matching `v_disk`) whenever `_Z_THRESHOLD is None or _V_THRESHOLD is None`. Explicit overrides for both thresholds perform zero ticks; the existing 25% `effective_threshold` rule and `16 MiB` floor are unchanged.

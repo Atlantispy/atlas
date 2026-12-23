@@ -299,11 +299,8 @@ def _exterior_index(view, budget):
     lease = _Lease(budget, 4096+INDEX_ENTRY*view.cell_count, ENTRIES)
     thermal = {}
     for index in range(view.cell_count):
-        row = view.cell(index)
-        value = row.value
-        if value['kind'] == 'exterior':
-            thermal[value['logical_cell_id']] = index
-        del row, value
+        if view._tag(int(view._arrays['c.tag'][index]))['kind'] == 'exterior':
+            thermal[view.cell_logical_id(index)] = index
     return thermal, lease
 
 
@@ -445,9 +442,7 @@ def current_regions(sphere, collar, state, current, supports, endpoint,
     face_plates = {face.face_id: face.plate_id for face in sphere.network.faces}
     owner = PressureConstraintOwner(budget)
     for row in iter_state_cells(current['cells'], budget):
-        mesh_owner = view.cell(thermal[row['cell_id']])
-        mesh_row = mesh_owner.value
-        refs = mesh_row['physical_support']
+        refs = view.cell_support_ids(thermal[row['cell_id']])
         extra, cone, physical_planes, held = (), (), (), None
         if 'differential_support_id' in refs:
             support_id = _blob_identity(view, refs['differential_support_id'])
@@ -491,7 +486,7 @@ def current_regions(sphere, collar, state, current, supports, endpoint,
             cone=cone, world_planes=extra, _physical_planes=owner.planes(physical_planes),
             radial=(rb, rt), density=rho, plate_id=plate))
         densities.append(dict(cell_id=row['cell_id'], density_kg_m3=V._encoded(rho), temperature_k=V._encoded(temperature)))
-        del mesh_owner, mesh_row, refs, held, layer, voxel
+        del refs, held, layer, voxel
     owner.release_scratch()
     del posed, thermal, index_lease, owner
     return regions, densities, cells

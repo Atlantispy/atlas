@@ -102,18 +102,6 @@ def mesh_header(mesh, budget):
     return mesh.header()
 
 
-def exterior_ids(mesh, budget):
-    if type(mesh) is dict:
-        yield from (r['logical_cell_id'] for r in mesh['cells'] if r['kind'] == 'exterior')
-        return
-    view = mesh
-    for index in range(view.cell_count):
-        row = view.cell(index)
-        if row.value['kind'] == 'exterior':
-            yield row.value['logical_cell_id']
-        del row
-
-
 def _small_body(body):
     return {k: v for k, v in body.items() if k != 'thermal_mesh' and
             not (k == 'cells' and is_compact_cells(v))}

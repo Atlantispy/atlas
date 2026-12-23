@@ -1172,6 +1172,11 @@ class CompactMesh:
         value = int(a['c.support'][index, slot])
         return None if value == NULL else self.ident(value)
 
+    def cell_support_ids(self, index):
+        """The physical_support of a cell that has one, without decoding its row."""
+        return {name: self.ident(int(v)) for name, v in
+                zip(SUPPORT_KEYS, self._arrays['c.support'][index]) if int(v) != NULL}
+
     def face_id(self, index):
         return self.ident(int(self._arrays['f.id'][index]))
 
@@ -1194,8 +1199,7 @@ class CompactMesh:
                 values = [self._pair(v) for v in a['c.q'][index, start:start+count]]
                 value[name] = values[0] if count == 1 else values
         if mask & 32:
-            value['physical_support'] = {name: self.ident(int(v)) for name, v in
-                zip(SUPPORT_KEYS, a['c.support'][index]) if int(v) != NULL}
+            value['physical_support'] = self.cell_support_ids(index)
         return OwnedRow(value, owner)
 
     def face(self, index):
