@@ -1418,28 +1418,27 @@ def _wp23_cross_fixed(fixed, box):
 
 
 def _wp23_basis(degree, a, b):
-    """_wp23_bernstein's weights for one degree and interval (mpq)."""
-    mpq = type(a)
+    """_wp23_bernstein's shared values for one degree and interval, a <= b (mpq).
+
+    Off a single point t = step*x, so [a,b] becomes the whole numbers start..start+span.
+    """
     if a == b:
         return tuple(a**k for k in range(degree+1))
     width = b-a
-    widths = tuple(width**j for j in range(degree+1))
-    if a == 0:
-        # a**(k-j) is zero for k > j, so each row keeps only its k == j weight.
-        power = tuple((w,) for w in widths)
-    else:
-        powers = tuple(a**i for i in range(degree+1))
-        power = tuple(tuple(mpq(math.comb(k, j))*powers[k-j]*widths[j] for k in range(j, degree+1))
-                      for j in range(degree+1))
-    # Rows 0..degree-1, weights k = 1..j: the k == 0 weight and all of row `degree` are 1.
-    choose = (None, *(math.comb(degree, k) for k in range(1, degree)))   # only k = 1..degree-1 is read
-    bernstein = tuple(tuple(mpq(math.comb(j, k), choose[k]) for k in range(1, j+1))
-                      for j in range(degree))
-    return power, bernstein
+    ratio = a/width
+    start, span = ratio.numerator, ratio.denominator
+    step = width/span
+    choose = tuple(math.comb(degree, k) for k in range(degree+1))
+    common = math.lcm(*choose)
+    return (tuple(step**k for k in range(degree+1)), start,
+            tuple(span**k*(common//choose[k]) for k in range(degree+1)), common)
 
 
 def _wp23_bernstein(coefficients, a, b, basis=None):
-    """_bernstein_range_fraction's exact arithmetic on mpq values (mpq in, mpq out)."""
+    """_bernstein_range_fraction's exact arithmetic on mpq values (mpq in, mpq out).
+
+    Whole numbers over one denominator, reduced once at the end: reducing every sum cost most of the time.
+    """
     degree = len(coefficients)-1
     if basis is None:
         basis = _wp23_basis(degree, a, b)
@@ -1449,29 +1448,26 @@ def _wp23_bernstein(coefficients, a, b, basis=None):
             p = _wp23_scale(coefficients[k], basis[k])
             low += p[0]; high += p[1]
         return low, high
-    weights, bernstein = basis
-    power = []
-    for j in range(degree+1):
-        row = weights[j]            # weights for k = j..degree (only k == j when a == 0)
-        low, high = _wp23_scale(coefficients[j], row[0])
-        for i in range(1, len(row)):
-            p = _wp23_scale(coefficients[j+i], row[i])
-            low += p[0]; high += p[1]
-        power.append((low, high))
-    lows, highs = [], []
-    for j in range(degree+1):
-        # Every weight is positive (no reordering); unit weights are not stored (see _wp23_basis).
-        low, high = power[0]
-        if j == degree:
-            for k in range(1, j+1):
-                low += power[k][0]; high += power[k][1]
-        else:
-            row = bernstein[j]
-            for k in range(1, j+1):
-                factor = row[k-1]
-                low += power[k][0]*factor; high += power[k][1]*factor
-        lows.append(low); highs.append(high)
-    return min(lows), max(highs)
+    powers, start, scales, common = basis
+    pairs = [(lo*power, hi*power) for (lo, hi), power in zip(coefficients, powers)]     # every step is positive
+    whole = _exact_backend.library().lcm(*(q.denominator for pair in pairs for q in pair))
+    lows = [lo.numerator*(whole//lo.denominator) for lo, _ in pairs]
+    highs = [hi.numerator*(whole//hi.denominator) for _, hi in pairs]
+    if start:       # the powers of x-start; a negative start swaps the ends at each step
+        below, above = (lows, highs) if start > 0 else (highs, lows)
+        for j in range(degree):
+            for k in range(degree-1, j-1, -1):
+                lows[k], highs[k] = lows[k]+start*below[k+1], highs[k]+start*above[k+1]
+    ends, common = [], whole*common
+    for values, pick in ((lows, min), (highs, max)):
+        values = [value*scale for value, scale in zip(values, scales)]
+        best = values[0]
+        for j in range(degree, 0, -1):      # each pass of sums leaves the next Bernstein coefficient first
+            for k in range(j):
+                values[k] += values[k+1]
+            best = pick(best, values[0])
+        ends.append(type(a)(best, common))
+    return tuple(ends)
 
 
 def _bernstein_range(coefficients, a, b):

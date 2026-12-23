@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev598 - 2026-12-23
+
+- Bound a rotating direction over a time span with whole numbers over one denominator, reduced once at the end. `_wp23_bernstein` used to reduce a fraction after every product and sum. The exact answers are the same, and calls for a single instant are unchanged.
+- On 123 saved second-interval fixed walls, timed on one core in the order old, new, new, old, the average fell from 27.06 to 19.91 s, or 26%. The closest old and new runs were 26.32 and 19.95 s. Every record matched, including work counts, and peak memory was about the same. The sample leans towards slow walls. This was measured on dev595, and no interval run has been timed.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev597 - 2026-12-23
 
 - Partition workers can reuse angular proof results from other workers through bounded batch messages when memory permits. Local calculation remains available when sharing is unavailable.

@@ -207,7 +207,7 @@ class BernsteinWeights(unittest.TestCase):
     COEFFICIENTS = ((Q(1), Q(2)), (Q(-3, 2), Q(-1, 3)), (Q(-1, 5), Q(1, 7)), (Q(0), Q(0)), (Q(-1, 9), Q(1, 9)))
 
     def test_ranges_equal(self):
-        for a, b in ((Q(0), Q(1, 2)), (Q(-1, 3), Q(2, 3)), (Q(1, 4), Q(1, 4))):
+        for a, b in ((Q(0), Q(1, 2)), (Q(1, 4), Q(2, 3)), (Q(-1, 3), Q(2, 3)), (Q(1, 4), Q(1, 4))):
             with self.subTest(a=a, b=b):
                 expected = (_old_bernstein_range_fraction(self.COEFFICIENTS, a, b) if a != b else
                             DG._sum(DG._product(c, (a**k, a**k)) for k, c in enumerate(self.COEFFICIENTS)))
