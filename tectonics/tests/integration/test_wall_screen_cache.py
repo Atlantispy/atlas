@@ -890,5 +890,195 @@ class WallFrontierPinTests(unittest.TestCase):
         self.assertEqual(budget.reserved_bytes, 0)
 
 
+class WallWorkerBoxOwnerTests(unittest.TestCase):
+    """Moving-wall batch workers reuse a per-batch _WallBoxOwner and drop it with the ledger."""
+    setUp = WallScreenCacheTests.setUp
+    tearDown = WallScreenCacheTests.tearDown
+
+    def _run_batch(self, requests, *, batch_seconds=None, use_owner=True, on_after_call=None, clock=None):
+        from contextlib import nullcontext
+        from pathlib import Path
+        import tempfile
+        child_limits = dict(max_bytes=32 << 20, max_predicate_work_units=1 << 30)
+        record = dict(child_budget=child_limits)
+        if batch_seconds is not None:
+            record['batch_seconds'] = batch_seconds
+        inputs = {self.natives[i].support_id: self.natives[i]._json for i in (1, 2)}
+        observed = dict(body=0.0, peak=0)
+        ledgers, owners, events, raws, works = [], [], [], [], []
+        orig_complete = D._bound_batch_complete
+        orig_owner_cls = G._WallBoxOwner
+        orig_call = D._call
+        orig_arena = G.B._Arena
+
+        def tracked_complete(rec, *, requests, run, _echo_binding):
+            def tracked_run(new_ledger):
+                def tracked_ledger():
+                    ledger = new_ledger()
+                    events.append(('open_ledger', len(ledgers)))
+                    ledgers.append(ledger)
+                    return ledger
+                return run(tracked_ledger)
+            return orig_complete(rec, requests=requests, run=tracked_run, _echo_binding=_echo_binding)
+
+        def tracked_owner(*args, **kwargs):
+            owner = orig_owner_cls(*args, **kwargs)
+            events.append(('open_owner', len(owners)))
+            owners.append(owner)
+            return owner
+
+        class _TrackedArena(orig_arena):
+            def __exit__(self, *exc):
+                works.append(self.work_units)
+                return super().__exit__(*exc)
+
+        def tracked_call(support, other, request, budget, *, screen_only=False, _box_owner=None):
+            idx = len(raws)
+            result = orig_call(
+                support, other, request, budget, screen_only=screen_only,
+                _box_owner=_box_owner if use_owner else None,
+            )
+            raws.append(result._json)
+            if on_after_call is not None:
+                on_after_call(idx, request, budget, _box_owner)
+            return result
+
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.object(D, '_bound_batch_complete', tracked_complete), \
+                mock.patch.object(G, '_WallBoxOwner', tracked_owner), \
+                mock.patch.object(G.B, '_Arena', _TrackedArena), \
+                mock.patch.object(D, '_call', tracked_call), \
+                mock.patch.object(D.W, 'load_pose_memo', lambda path: None), \
+                mock.patch.object(D.W, 'save_pose_memo', lambda path, held: None), \
+                mock.patch.object(D.gc, 'collect', wraps=gc.collect) as gc_calls, \
+                (mock.patch.object(D.time, 'perf_counter', clock) if clock is not None else nullcontext()):
+            D._complete(Path(folder), b'{}', requests, inputs, record, observed, batch_seconds=batch_seconds)
+            receipt = (Path(folder)/'result.json').read_bytes()
+        return dict(
+            receipt=receipt, raws=raws, works=works, observed=observed,
+            ledgers=ledgers, owners=owners, events=events, gc_calls=gc_calls.call_count,
+        )
+
+    def _wall_req(self, idx, axis=0, end=0):
+        key = self.supports[idx]['components'][0]['logical_cell_id']
+        return D._wall_request(self.natives[idx], key, axis, dict(end=end), Q(1, 1000), 8)
+
+    def test_same_support_reuse_without_spurious_gc_and_exact_parity(self):
+        requests = [self._wall_req(2) for _ in range(4)]
+        with mock.patch.object(G, '_constraint_boxes', wraps=G._constraint_boxes) as box_eval, \
+                mock.patch.object(G, '_build_wall_cone_graph', wraps=G._build_wall_cone_graph) as cone_eval:
+            base = self._run_batch(requests, use_owner=False)
+            base_boxes, base_cones = box_eval.call_count, cone_eval.call_count
+            box_eval.reset_mock()
+            cone_eval.reset_mock()
+            seen_retained = []
+            cached = self._run_batch(
+                requests, use_owner=True,
+                on_after_call=lambda idx, req, budget, owner: seen_retained.append(owner._retained_bytes),
+            )
+            cached_boxes, cached_cones = box_eval.call_count, cone_eval.call_count
+        self.assertGreater(base_boxes, 0)
+        self.assertEqual(base_cones, 4)
+        self.assertEqual(base_boxes, 4 * cached_boxes)
+        self.assertEqual(cached_cones, 1)
+        self.assertEqual(cached['gc_calls'], 0)
+        self.assertTrue(all(size > 0 for size in seen_retained))
+        self.assertEqual(cached['receipt'], base['receipt'])
+        self.assertEqual(cached['raws'], base['raws'])
+        self.assertEqual(cached['works'], base['works'])
+        self.assertEqual(len(cached['owners']), 1)
+        self.assertEqual(len(cached['ledgers']), 1)
+
+    def test_real_non_cache_leak_still_triggers_gc_and_replaces_owner(self):
+        requests = [self._wall_req(2), self._wall_req(2)]
+        leaks = []
+
+        def inject_leak(idx, req, budget, owner):
+            if idx == 0:
+                self.assertGreater(owner._retained_bytes, 0)
+                lease = budget.reserve(1, category='test-non-cache-leak')
+                lease.__enter__()
+                leaks.append(lease)
+
+        try:
+            out = self._run_batch(requests, on_after_call=inject_leak)
+            self.assertGreaterEqual(out['gc_calls'], 1)
+            self.assertEqual(len(out['owners']), 2)
+            self.assertEqual(len(out['ledgers']), 2)
+            self.assertIsNot(out['owners'][0], out['owners'][1])
+            self.assertIsNot(out['ledgers'][0], out['ledgers'][1])
+            # Only the injected 1 B lease plus the spy-held owner bytes remain on ledger 0.
+            self.assertEqual(out['ledgers'][0].reserved_bytes, 1 + out['owners'][0]._retained_bytes)
+            self.assertEqual(out['ledgers'][1].reserved_bytes, out['owners'][1]._retained_bytes)
+        finally:
+            for lease in leaks:
+                lease.__exit__(None, None, None)
+        self.assertEqual(out['ledgers'][0].reserved_bytes, out['owners'][0]._retained_bytes)
+
+    def test_exception_and_batch_seconds_exit_cleanly(self):
+        class _Cancel(BaseException):
+            pass
+
+        requests = [self._wall_req(2), self._wall_req(2)]
+        for label, make_error, is_value_error in (
+            ('MemoryLimitError', lambda: R.MemoryLimitError('synthetic memory'), True),
+            ('PredicateWorkLimitError', lambda: R.PredicateWorkLimitError(10, 'synthetic-work'), True),
+            ('_Cancel', lambda: _Cancel('synthetic cancel'), False),
+        ):
+            with self.subTest(error=label):
+                def fail_after_admit(idx, req, budget, owner, factory=make_error):
+                    self.assertGreater(owner._retained_bytes, 0)
+                    raise factory()
+
+                if is_value_error:
+                    out = self._run_batch(requests, on_after_call=fail_after_admit)
+                    self.assertIn(b'"outcome":"declined"', out['receipt'])
+                    self.assertEqual(len(out['owners']), 2)
+                    self.assertIsNot(out['owners'][0], out['owners'][1])
+                    self.assertIsNot(out['ledgers'][0], out['ledgers'][1])
+                else:
+                    captured = []
+
+                    def capture_owner(idx, req, budget, owner, factory=make_error):
+                        captured.append(weakref.ref(owner))
+                        self.assertGreater(owner._retained_bytes, 0)
+                        raise factory()
+
+                    with self.assertRaises(_Cancel):
+                        self._run_batch(requests, on_after_call=capture_owner)
+                    gc.collect()
+                    self.assertIsNone(captured[0]())
+
+        with self.subTest(cutoff='batch_seconds'):
+            ticks = [0.0]
+
+            def advance():
+                ticks[0] += 0.2
+                return ticks[0]
+
+            out = self._run_batch(requests, batch_seconds=0.1, clock=advance)
+            self.assertEqual(len(out['raws']), 1)
+            self.assertIn(b'"outcome":"returned"', out['receipt'])
+            self.assertGreater(out['observed']['peak'], 0)
+            self.assertEqual(len(out['owners']), 1)
+            self.assertEqual(len(out['ledgers']), 1)
+
+    def test_support_switch_replaces_owner_for_next_ledger(self):
+        requests = [self._wall_req(1), self._wall_req(1), self._wall_req(2), self._wall_req(2)]
+        with mock.patch.object(G, '_constraint_boxes', wraps=G._constraint_boxes) as box_eval, \
+                mock.patch.object(G, '_build_wall_cone_graph', wraps=G._build_wall_cone_graph) as cone_eval:
+            out = self._run_batch(requests)
+            self.assertGreater(box_eval.call_count, 0)
+            self.assertEqual(cone_eval.call_count, 1)
+        self.assertEqual(out['gc_calls'], 0)
+        self.assertEqual(len(out['owners']), 2)
+        self.assertEqual(len(out['ledgers']), 2)
+        self.assertIsNot(out['owners'][0], out['owners'][1])
+        self.assertEqual(
+            out['events'],
+            [('open_ledger', 0), ('open_owner', 0), ('open_ledger', 1), ('open_owner', 1)],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

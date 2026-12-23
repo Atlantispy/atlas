@@ -99,7 +99,7 @@ def _request(support, key, name, pair, width, leaves):
         pair.get('other_logical_cell_id'), G._qtext(G.W._q(width)), leaves)
 
 
-def _call(support, other, request, budget, *, screen_only=False):
+def _call(support, other, request, budget, *, screen_only=False, _box_owner=None):
     if request.get('schema') == VOLUME_SCHEMA:
         if other is not None or screen_only:
             raise ValueError('an endpoint worker takes one support and no screening mode')
@@ -112,7 +112,7 @@ def _call(support, other, request, budget, *, screen_only=False):
         return G.enclose_component_wall(support, request['logical_cell_id'],
             request['axis'], request['end'],
             max_width_m3=G.W._decode(request['max_width_m3']), max_leaves=request['max_leaves'],
-            budget=budget, _screen_only=screen_only)
+            budget=budget, _screen_only=screen_only, _box_owner=_box_owner)
     return G.enclose_component_interface(support, request['logical_cell_id'],
         request['constraint_name'], other_support=other,
         other_logical_cell_id=request['other_logical_cell_id'],
@@ -430,9 +430,11 @@ def _complete(directory, binding_bytes, requests, inputs, record, observed, *, b
             pair = request['support_id'], request.get('other_support_id')
             try:
                 reuse = held is not None and held[0] == pair
-                if reuse and held[1].reserved_bytes != held[4]:
-                    gc.collect()
-                    reuse = held[1].reserved_bytes == held[4]
+                if reuse:
+                    expected = held[4]+(0 if held[5] is None else held[5]._retained_bytes)
+                    if held[1].reserved_bytes != expected:
+                        gc.collect()
+                        reuse = held[1].reserved_bytes == expected
                 if not reuse:
                     if held is not None:
                         observed['peak'] = max(observed['peak'], held[1].statistics()['peak_reserved_bytes'])
@@ -443,13 +445,13 @@ def _complete(directory, binding_bytes, requests, inputs, record, observed, *, b
                         # Reissued support retention is inside E too, as for a one-job worker.
                         support = _support(inputs[pair[0]], pair[0], ledger)
                         other = None if pair[1] is None else _support(inputs[pair[1]], pair[1], ledger)
-                        held = pair, ledger, support, other, ledger.reserved_bytes
+                        held = pair, ledger, support, other, ledger.reserved_bytes, G._WallBoxOwner(ledger) if wall else None
                     finally:
                         observed['support'] = observed.get('support', 0.0)+time.perf_counter()-begun
                 begun = time.perf_counter()
                 try:
                     with G._defer_worker_measure_id():
-                        raw = _call(held[2], held[3], request, held[1])._json
+                        raw = _call(held[2], held[3], request, held[1], _box_owner=held[5])._json
                 except ValueError:
                     spent = time.perf_counter()-begun
                     if batch_seconds is not None:

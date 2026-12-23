@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev588 - 2026-12-23
+
+- Moving-wall batch workers in `integration/parallel/dispatch.py` (`_complete`) now reuse the `0.1.0.dev583` level-0 wall-box owner (`_WallBoxOwner`) across wall queries on the same held support and ledger sharing one constraint set, bounded by the existing 2 MiB worker cache and free-memory limits. Reuse checks include the owner's retained bytes so cached boxes do not trigger spurious `gc.collect()` passes. The owner drops with the held support tuple; deterministic close is not claimed when external references or tracebacks keep it alive.
+- In synthetic single-batch `_complete` slices with rotating multi-component zero-wall supports (12 and 8 distinct zero walls sharing one constraint set), median body time fell from 37.747 to 28.012 ms (-25.8%, 1.348×) and from 17.778 to 13.293 ms (-25.2%, 1.337×). Constraint-box evaluations dropped from 84 to 7 and from 40 to 7; ledger peaks rose by +59,720 B and +24,012 B. Raw outputs, receipts, and arena work units were identical. Whole-stage wall-time and RSS savings were not measured (expected IV2 stage impact is small).
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev587 - 2026-12-23
 
 - For each inside face and fixed-temperature face, the low-order heat solve kept the conductance three times: once by itself and twice as signed weights. These are very long exact fractions. One weight always equals the conductance, so the two now share it. The solve also no longer keeps each face's distances, which nothing read after the conductance was made.

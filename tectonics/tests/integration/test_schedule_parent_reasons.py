@@ -1472,7 +1472,7 @@ class WallTimeBoxTests(unittest.TestCase):
         clock, calls, answers = [0.0], [], []
         zero, plain = b'{"exact_zero_wall_measure":{}}', b'{"met":true}'
 
-        def call(support, other, request, ledger):
+        def call(support, other, request, ledger, *, _box_owner=None):
             calls.append(request['logical_cell_id'])
             clock[0] += 0.4 if len(calls) == 1 else 0.7
             if len(calls) == 2:
