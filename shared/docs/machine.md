@@ -10,7 +10,7 @@ Execution only: nothing here enters a scientific result.
 
 - `reading()`: one reading of cores, logical CPUs, load sample, busy cores and free and total memory.
 - `machine_cores`, `reported_cores`: physical cores (half the logical CPUs where they cannot be told apart) and psutil's own count.
-- `free_memory`, `machine_memory`: free and total physical memory in bytes.
+- `free_memory`, `machine_memory`, `process_rss`: free and total physical memory and live `(parent_rss_bytes, tree_rss_bytes)` in bytes (`None` if the tree reading is incomplete).
 - `launch_load`, `load_series`: the one CPU sample a launch decides from, and a record of the load after it.
 - `tree_mark`, `others_load`: the share of logical CPUs other processes kept busy between two marks.
 - `Timings`, `use_store`, `save_store`: one pass's measured samples and the per-machine store they are kept in.
@@ -21,7 +21,7 @@ Execution only: nothing here enters a scientific result.
 - `run_cores`, `pool_ceiling`, `free_cores`, `available_cores`: the cores a run may use, the widest pool allowed and the machine's free cores capped by a booking or core ceiling.
 - `launch_width`, `step_down`: a pool's width at launch, stepped down to what fits. The load read at launch is
   other work on the machine: it is taken off the machine's cores, and a booking or core ceiling caps what is left.
-- `start_need`, `under_guard`: the free memory a start waits for and whether a width stays under the memory cap.
+- `start_need`, `under_guard`, `resource_room`: the free memory a start waits for, whether a width stays under the memory cap, and the single physical memory-room helper separating `admit_open`, `fits_now`, and ordered `shrink_fits` across OS free RAM and a launch-fixed `rss_cap_bytes`.
 - `memory_limits`, `limits`, `check_limits`, `cap_bound`: a run's memory cap and ledger, and their checks.
 - `widths_record`: the launch's record of the setting, mode, cores and widths.
 - `ResourcesRefused`: a setting or request the gate refuses.

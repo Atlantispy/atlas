@@ -271,12 +271,13 @@ class Schedule:
                  minimum_seconds, benefit_ratio,
                  timeout_seconds, family=None, gate=None, shippable=None, weigh=None, capacity=None, adoption=1.0,
                  share=None, cutoff_seconds=None, fill=None, replan=REPLAN, clock=perf_counter,
-                 reversible_pause=False, kept_session=None, window_stride=0):
+                 reversible_pause=False, kept_session=None, window_stride=0, adapt=None):
         self._open, self._estimate, self._beyond, self._gate = session, estimate, beyond, gate
         self._shippable = (lambda job: True) if shippable is None else shippable
         self._weigh = (lambda job: ()) if weigh is None else weigh
         self._share = (lambda label: None) if share is None else share
         self._fill = fill
+        self._adapt = adapt
         self._kept_session = kept_session
         self._full_window = max(1, horizon-window_stride)
         self.capacity, self.cutoff = capacity, cutoff_seconds
@@ -317,6 +318,11 @@ class Schedule:
         self.parent_reasons, self._standing, self._why = {}, None, None
         self.at = None     # the offered position the parent is on, None for a request that was never offered
         self.log = None    # write(kind, *values) of an optional diagnostic record, or None
+        self.pressure_events = 0
+        self.min_admitted_workers = workers
+        self.last_limiting_resource = None
+        self.throttled_seconds = 0.0
+        self._throttled_since = None
 
     def offer(self, job, prefix, label, exact=None, *, screened=False):
         """One upcoming request, in router order.
@@ -648,10 +654,35 @@ class Schedule:
             return
         if self._paused:
             return      # that check may itself have paused the schedule
+        # Pre-submit adapt runs outside _guard so an unconfirmed worker stop propagates.
+        room = room_workers = None
+        if session is not None and self._adapt is not None:
+            if running < self.workers and self.ahead:
+                room, room_workers = self._has_room(session, handback), self.workers
+                can_launch = bool(room)
+            else:
+                can_launch = False
+            if self._adapt(before_launch=can_launch) is False:
+                if self.stopped is not None or self._paused:
+                    if handback:
+                        self._release_pending(session, permanent=self.stopped is not None)
+                    return
+                if can_launch:
+                    self._later(session, False, running)
+                    return
+            elif self.stopped is not None or self._paused:
+                if handback:
+                    self._release_pending(session, permanent=self.stopped is not None)
+                return
+        if self.workers == 0 and running == 0 and session is not None and self.pending:
+            self._release_pending(session, permanent='lead-time frontier')
+            self._again = None
+        adapted = True
         while running < self.workers:
             if handback and settled:
                 settled = False     # the first turn only: every figure above is still the session's
             elif handback:
+                room = room_workers = None
                 # A previous launch may already be done but still own its kept worker.
                 if not session.check():
                     return self._stop(*session.ended())
@@ -670,7 +701,31 @@ class Schedule:
                 running = session.running()
                 if running >= self.workers:
                     break
-            job_limit = self._has_room(session, handback)
+            elif not adapted:
+                room = room_workers = None
+            if not adapted and session is not None and self._adapt is not None:
+                room, room_workers = self._has_room(session, handback), self.workers
+                can_launch = bool(room)
+                if self._adapt(before_launch=can_launch) is False:
+                    if self.stopped is not None or self._paused:
+                        if handback:
+                            self._release_pending(session, permanent=self.stopped is not None)
+                        return
+                    if can_launch:
+                        self._later(session, False, running)
+                        return
+                elif self.stopped is not None or self._paused:
+                    if handback:
+                        self._release_pending(session, permanent=self.stopped is not None)
+                    return
+                if self.workers == 0 and running == 0 and session is not None and self.pending:
+                    self._release_pending(session, permanent='lead-time frontier')
+                    self._again = None
+                if running >= self.workers:
+                    break
+            adapted = False
+            job_limit = room if room is not None and room_workers == self.workers else self._has_room(session, handback)
+            room = room_workers = None
             if not job_limit:
                 break
             self.totals['plans'] += 1
@@ -689,9 +744,7 @@ class Schedule:
                 if refusal is not None:
                     return self._stop(*refusal)
             if session is None:
-                session = self._guard(self._open)
-                if session is _FAILED:
-                    return
+                session = self._open()    # outside _guard so unconfirmed worker stops propagate
                 if session is LATER:
                     return self._defer()
                 self.session = session
@@ -860,10 +913,36 @@ class Schedule:
             return 0    # a sliver beside held answers: wait for a batch's worth to drain
         return min(self.limit, available)
 
+    def note_pressure(self, *, limiting_resource=None, admitted=None):
+        """Record pressure without altering retry capacity (used on refused first opens)."""
+        if admitted is not None and admitted < self.min_admitted_workers:
+            self.min_admitted_workers = admitted
+        self.pressure_events += 1
+        if limiting_resource is not None:
+            self.last_limiting_resource = limiting_resource
+        if self._throttled_since is None:
+            self._throttled_since = self.clock()
+
+    def set_workers(self, workers, *, limiting_resource=None, pressure=False, throttled=None):
+        """Apply a live worker limit (>= 0). Raising clears stale deferral; shrinking takes effect immediately."""
+        workers = max(0, int(workers))
+        previous = self.workers
+        self.workers = workers
+        if workers < self.min_admitted_workers:
+            self.min_admitted_workers = workers
+        if workers > previous:
+            self._again = None
+        if pressure:
+            self.note_pressure(limiting_resource=limiting_resource)
+        elif throttled is False or (throttled is None and workers > previous):
+            if self._throttled_since is not None:
+                self.throttled_seconds += max(0.0, self.clock()-self._throttled_since)
+                self._throttled_since = None
+
     def widen(self, workers):
         """A higher worker limit mid-pass: a plan that found every worker busy is worth making again."""
         if workers > self.workers:
-            self.workers, self._again = workers, None
+            self.set_workers(workers)
 
     def wake(self):
         """New timing evidence mid-pass: plan again on the next advance instead of sleeping out a backoff."""
@@ -944,9 +1023,36 @@ class Schedule:
             if not self.pending:
                 break
             running = session.running()
+            if self.workers == 0 and running == 0:
+                self._release_pending(session, permanent='lead-time frontier')
+                self._again = None
+                self._standing = 'every worker busy'
+                self._later(session, False, running)
+                return False
             if self._sleeping(session, running):
                 return False
             job_limit = self._has_room(session, True) if running < self.workers else 0
+            if self._adapt is not None:
+                can_launch = job_limit > 0
+                prev_workers = self.workers
+                if self._adapt(before_launch=can_launch) is False:
+                    if self.stopped is not None or self._paused:
+                        self._release_pending(session, permanent=self.stopped is not None)
+                        return False
+                    if can_launch:
+                        self._later(session, False, running)
+                        return False
+                elif self.stopped is not None or self._paused:
+                    self._release_pending(session, permanent=self.stopped is not None)
+                    return False
+                if self.workers == 0 and running == 0:
+                    self._release_pending(session, permanent='lead-time frontier')
+                    self._again = None
+                    self._standing = 'every worker busy'
+                    self._later(session, False, running)
+                    return False
+                if self.workers != prev_workers:
+                    job_limit = self._has_room(session, True) if running < self.workers else 0
             if not job_limit:
                 self._standing = 'every worker busy' if running >= self.workers else 'as much held as may be'
                 self._later(session, False, running)
@@ -1394,6 +1500,11 @@ class Schedule:
                     longest_lookahead=self.totals['longest_lookahead'], reasons=dict(self.reasons),
                     parent_reasons={reason: list(pair) for reason, pair in self.parent_reasons.items()},
                     recent=list(self.recent),
+                    pressure_events=self.pressure_events,
+                    min_admitted_workers=self.min_admitted_workers,
+                    last_limiting_resource=self.last_limiting_resource,
+                    throttled_seconds=self.throttled_seconds+(
+                        0.0 if self._throttled_since is None else max(0.0, self.clock()-self._throttled_since)),
                     **(dict(paused=self._paused, pauses=self._pauses, logical_offered=self.offered, returned=session.stats['returned'],
                             extra_batches=self.totals.get('extra_batches', 0))
                        if session is not None and getattr(session, 'batch_seconds', None) is not None

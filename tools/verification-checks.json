@@ -3543,6 +3543,23 @@
       "on_failure": "Fails if the peak is saved under any other name, or if RUNQ_DIR or RUNQ_LOCK reaches the process.",
       "evidence": ["tests/test_runq.py"],
       "cost_note": "One mocked run, under 0.1 s."
+    },
+    {
+      "id": "atlas.parallel.dynamic-resource-adaptation",
+      "module": "tectonics/tests/integration/test_dynamic_resource_adaptation.py",
+      "entry_point": "ResourceRoomArithmeticTest, ScheduleSessionSeamTest, ManualInjectedMonitorPairTest",
+      "purpose": "Verify pure resource_room admission/keep/reverse-kept shrink arithmetic, explicit rss_cap_bytes memory refusal in adaptive mode, incomplete process_rss deferral, launch-fixed cap threading without adaptive double-subtraction, Schedule first-open OSError/memory refusal retry and unconfirmed-stop escape, _has_room reuse, non-kept skipping, same-launch shrink, and matched manual ample-vs-tight synthetic payload parity, scheduling state, adoption/decline, JSON-serialisable counters (persisted in differential-parallel-NN.json on live runs; round-tripped via a test run.json here), and #134 workers rows via real BatchParallelSession._receive/claim/_adopt. Actual scientific output parity, actual restored checkpoint state, and live worker peak memory remain open in #139.",
+      "process": "Dynamic resource adaptation",
+      "owner": "Atlas tectonics",
+      "consumers": ["resource_room", "process_rss", "Schedule", "_Automatic", "_Rolling", "interface_worker_selection", "_leaf_prewarm_fits"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Deterministic synthetic fixtures with injected monitor readings and fake worker handles; starts no worker processes and performs no timing.",
+      "classification_refs": ["https://github.com/Atlantispy/atlas/issues/139"],
+      "execution": {"stages": ["unit tests"], "trigger": "Changes to resource_room, process_rss, Schedule adaptation hooks, _Automatic._resources, _Rolling.{_open,_adapt}, interface_worker_selection, or _leaf_prewarm_fits.", "release_state": "NOT_APPLICABLE", "debug_state": "NOT_APPLICABLE", "control": "unittest"},
+      "on_failure": "Fail on double-subtracted caps, stranded first-open refusals, swallowed unconfirmed stops, wrong reverse-kept shrink accounting, incomplete-RSS admission, per-piece polling, or divergent synthetic payloads, scheduler-state dicts, or summary counters.",
+      "affected_by": ["resources_gate.resource_room", "resources_monitor.process_rss", "schedule.Schedule", "selection._Automatic._resources", "selection._Rolling", "interface_worker_selection", "run_fresh_interval._leaf_prewarm_fits"],
+      "evidence": ["tectonics/tests/integration/test_dynamic_resource_adaptation.py"],
+      "cost_note": "Three deterministic in-process fixtures, untimed."
     }
   ]
 }

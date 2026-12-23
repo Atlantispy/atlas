@@ -1070,8 +1070,10 @@ class ColdPlannerTests(unittest.TestCase):
         mem_gate_wall = next(g for g in probe_wall.decision['gates'] if g['gate'] == 'memory')
         self.assertEqual(mem_gate_wall['value']['per_worker_bytes'], 460 << 20)
 
-        # Already-resident shared.kept RSS (per-worker clamped at peak) unlocks
-        # 2 warm workers at 3450 MiB (3450 + 600 = 4050 >= 3972), while 3 workers step down (4150 < 4422).
+        # Already-resident shared.kept RSS in exact reverse-kept order (admit_workers ends the trailing
+        # 300 MiB worker first, keeping [300, 100] MiB): at unit = 450 MiB and 3450 MiB free
+        # (os_admit_room = 378 MiB), 2 workers need 150 + 350 = 500 MiB > 378, so 1 worker is admitted
+        # (need 150 MiB <= 378).
         shared = SimpleNamespace(
             active=lambda: True, budget=budget, held_bytes=lambda: 0, held_units=lambda: 0,
             kept=[SimpleNamespace(rss=300 << 20), SimpleNamespace(rss=100 << 20), SimpleNamespace(rss=300 << 20)],
@@ -1082,7 +1084,7 @@ class ColdPlannerTests(unittest.TestCase):
         probe_kept.shared_session = shared
         with patch.object(MON, 'reading', return_value=self._machine(3450 << 20)):
             self.assertTrue(probe_kept._resources())
-        self.assertEqual(probe_kept.workers, 2)
+        self.assertEqual(probe_kept.workers, 1)
 
         # Live _owned processes take live RSS and ignore dead entries (never trusting stale .rss).
         live_worker = SimpleNamespace(
@@ -1099,9 +1101,10 @@ class ColdPlannerTests(unittest.TestCase):
         self.assertEqual(SEL._kept_rss(live_worker), 300 << 20)
         self.assertEqual(SEL._kept_rss(dead_worker), 0)
 
-        # OOM guards: credit is capped at n*peak (a 900 MiB worker cannot subsidize RESERVE/FLOOR/LAUNCHER),
-        # and parent_peaks further growth still constrains avail before clamping at zero.
-        fake_proc = SimpleNamespace(memory_info=lambda: SimpleNamespace(rss=1000 << 20))
+        # OOM guards: credit is capped at unit (a 900 MiB worker cannot subsidize RESERVE/FLOOR/LAUNCHER
+        # or another worker), and parent_peaks further growth still constrains avail before clamping at zero.
+        fake_proc = SimpleNamespace(memory_info=lambda: SimpleNamespace(rss=1000 << 20),
+                                    children=lambda recursive=True: [])
         oom_policy = SEL.InterfaceParallelPolicy(
             mode='auto', workers=2, child_bytes=320 << 20, ram_reserve_bytes=2 << 30,
             parent_peaks=(2000 << 20, 0),
@@ -1115,8 +1118,18 @@ class ColdPlannerTests(unittest.TestCase):
         probe_oom.shared_session = oom_shared
         with patch.object(psutil, 'Process', return_value=fake_proc), \
              patch.object(MON, 'reading', return_value=self._machine(3700 << 20)):
-            # raw=3700 + min(384, 900)=4084 - parent_growth(1000)=3084 -> under_guard(1, 384, 3084): 386 > 12 -> False!
+            # os_base=3700-1000=2700, os_admit_room=-372 < open_need(1)=0 -> False.
             self.assertFalse(probe_oom._resources())
+        # Even without parent growth, 900 MiB resident cannot pay for a second 450 MiB worker (450 > 428 MiB).
+        probe_oom2 = SEL._Automatic()
+        probe_oom2.policy = SEL.InterfaceParallelPolicy(
+            mode='auto', workers=2, child_bytes=320 << 20, ram_reserve_bytes=2 << 30,
+        )
+        probe_oom2.budget, probe_oom2.workers, probe_oom2.shared_session = budget, 2, oom_shared
+        with patch.object(psutil, 'Process', return_value=fake_proc), \
+             patch.object(MON, 'reading', return_value=self._machine(3500 << 20)):
+            self.assertTrue(probe_oom2._resources())
+            self.assertEqual(probe_oom2.workers, 1)
 
         # _Rolling._open keeps warm workers across 'cpu' deferrals and only admits 0 on 'memory'.
         store = PF.open_store(None)[0]

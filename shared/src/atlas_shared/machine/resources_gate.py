@@ -119,6 +119,138 @@ def under_guard(workers, worker_bytes, free_bytes):
     return workers*(worker_bytes+LAUNCHER_BYTES) <= free_bytes-RESERVE_BYTES-FLOOR_BYTES
 
 
+def _partition_kept(kept, target):
+    """Split ``kept`` [(rss, is_idle), ...] in exact BatchParallelSession.kept order for ``target``."""
+    count = len(kept)
+    ended = set()
+    for idx in range(count-1, -1, -1):
+        if count-len(ended) <= target:
+            break
+        if kept[idx][1]:
+            ended.add(idx)
+    remaining = [idx for idx in range(count) if idx not in ended]
+    surplus = max(0, len(remaining)-target)
+    retiring = set()
+    for idx in reversed(remaining):
+        if not surplus:
+            break
+        if not kept[idx][1]:
+            retiring.add(idx)
+            surplus -= 1
+    retained = [idx for idx in remaining if idx not in retiring]
+    return retained, retiring, ended
+
+
+def resource_room(*, available_bytes, worker_bytes, tree_rss_bytes=0, rss_cap_bytes=None,
+                  kept=(), os_parent_growth_bytes=0, cap_parent_growth_bytes=0,
+                  concurrent_bytes=0, ram_reserve_bytes=RESERVE_BYTES, exits_pending=False):
+    """Single physical memory-room calculation across OS free RAM and a launch-fixed RSS cap.
+
+    ``kept`` holds ``(rss_bytes, is_idle)`` entries in exact ``BatchParallelSession.kept`` order.
+    Separates ``admit_open(t)`` (new starts/replacements/widening), ``fits_now(n)`` (keeping live
+    ``n``), and ``shrink_fits(t)`` (ordered reverse-``kept`` shrink matching ``admit_workers``).
+    """
+    unit = worker_bytes+LAUNCHER_BYTES
+    kept_items = tuple((max(0, int(rss)), bool(is_idle)) for rss, is_idle in kept)
+    os_growth = max(0, os_parent_growth_bytes)
+    cap_growth = max(0, cap_parent_growth_bytes)
+    concurrent = max(0, concurrent_bytes)
+    os_base = available_bytes-os_growth-concurrent
+    os_room = os_base-RESERVE_BYTES
+    os_admit_room = os_base-RESERVE_BYTES-FLOOR_BYTES
+    os_reserve_room = os_base-ram_reserve_bytes
+    cap_room = None if rss_cap_bytes is None else rss_cap_bytes-tree_rss_bytes-cap_growth-concurrent
+    keep_need = sum(max(0, unit-rss) for rss, _ in kept_items)
+
+    def _ok(need, os_limit, cap_limit):
+        return need <= os_limit and (cap_limit is None or need <= cap_limit)
+
+    def limiting(need=None):
+        need = keep_need if need is None else need
+        os_margin = os_room-need
+        cap_margin = None if cap_room is None else cap_room-need
+        if os_margin < 0 and (cap_margin is None or os_margin <= cap_margin):
+            return 'available_ram'
+        if cap_margin is not None and cap_margin < 0:
+            return 'rss_cap'
+        return None
+
+    def fits_now(live_n):
+        if live_n != len(kept_items):
+            raise ValueError('fits_now requires the live worker count len(kept)')
+        return _ok(keep_need, os_room, cap_room)
+
+    def shrink_need(target):
+        if target < 0:
+            raise ValueError('nonnegative target required')
+        if target >= len(kept_items):
+            return keep_need
+        retained, retiring, ended = _partition_kept(kept_items, target)
+        return (sum(max(0, unit-kept_items[i][0]) for i in retained)
+                + sum(max(0, unit-kept_items[i][0]) for i in retiring)
+                - sum(kept_items[i][0] for i in ended))
+
+    def shrink_fits(target):
+        return _ok(shrink_need(target), os_room, cap_room)
+
+    def open_need(target, *, with_launcher=True):
+        if target < 0:
+            raise ValueError('nonnegative target required')
+        size = unit if with_launcher else worker_bytes
+        if target >= len(kept_items):
+            return sum(max(0, size-rss) for rss, _ in kept_items)+(target-len(kept_items))*size
+        retained, retiring, _ = _partition_kept(kept_items, target)
+        return (sum(max(0, size-kept_items[i][0]) for i in retained)
+                + sum(max(0, size-kept_items[i][0]) for i in retiring))
+
+    def admit_open(target):
+        if target < 0 or exits_pending:
+            return False
+        need = open_need(target, with_launcher=True)
+        need_no_launcher = open_need(target, with_launcher=False)
+        return (need_no_launcher <= os_reserve_room
+                and need <= os_admit_room
+                and (cap_room is None or need <= cap_room))
+
+    def admit_limiting(target):
+        need = open_need(target, with_launcher=True)
+        need_no_launcher = open_need(target, with_launcher=False)
+        if need_no_launcher > os_reserve_room or need > os_admit_room:
+            return 'available_ram'
+        if cap_room is not None and need > cap_room:
+            return 'rss_cap'
+        return None
+
+    def shrink_target(live_n):
+        if live_n != len(kept_items):
+            raise ValueError('shrink_target requires the live worker count len(kept)')
+        if fits_now(live_n):
+            return live_n, 'fit' if admit_open(live_n+1) else 'saturated', None
+        target = max(0, step_down(live_n, shrink_fits, floor=1))
+        limit = limiting(keep_need)
+        if target == 0:
+            return 0, 'zero_optional' if shrink_fits(0) else 'parent_pressure', limit
+        return target, 'shrink', limit
+
+    return {
+        'unit_bytes': unit,
+        'os_base_bytes': os_base,
+        'os_room_bytes': os_room,
+        'os_admit_room_bytes': os_admit_room,
+        'cap_room_bytes': cap_room,
+        'cap_admit_room_bytes': cap_room,
+        'keep_need_bytes': keep_need,
+        'fits_now': fits_now,
+        'shrink_need': shrink_need,
+        'shrink_fits': shrink_fits,
+        'open_need': open_need,
+        'admit_open': admit_open,
+        'admit_limiting': admit_limiting,
+        'shrink_target': shrink_target,
+        'limiting_resource': limiting,
+    }
+
+
 def launch_width(machine, chosen, booking_bytes, reserve_bytes=0, stage=None):
     """A pool's width where it is launched. Manual: the stage's set width, else the set cores less one, not stepped
     down. Adaptive: the run's cores less one, stepped down until the machine's free cores (no more than the run's

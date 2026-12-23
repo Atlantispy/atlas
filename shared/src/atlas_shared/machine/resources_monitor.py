@@ -55,6 +55,23 @@ def free_memory():
     return psutil.virtual_memory().available
 
 
+def process_rss():
+    """(parent_rss_bytes, tree_rss_bytes) live for this process tree, or None if incomplete."""
+    import psutil
+    try:
+        me = psutil.Process()
+        parent_rss = me.memory_info().rss
+        total = parent_rss
+        for child in me.children(recursive=True):
+            try:
+                total += child.memory_info().rss
+            except psutil.NoSuchProcess:    # ended while the tree was read
+                continue
+    except (psutil.Error, OSError):    # incomplete reading cannot establish launch room
+        return None
+    return parent_rss, total
+
+
 def machine_memory():
     """The machine's physical memory, in bytes."""
     import psutil

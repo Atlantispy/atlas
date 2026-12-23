@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev640 - 2026-12-23
+
+- Optional rolling worker pools now adapt width dynamically to both OS free memory and the run's launch-fixed RSS cap ([#139](https://github.com/Atlantispy/atlas/issues/139), Slice 1). Under pressure, idle workers are stopped and busy surplus workers are retired or handed back; as headroom returns, width recovers by `+1` per recheck. Transitions reuse the existing `workers` scheduling-log row from `#134`, carrying source, state and limiting resource.
+- Interval 1's pressure-wall stage now carries the same launch-fixed RSS cap as ALE in adaptive mode.
+- A failed memory reading at first session open delays optional worker starts instead of stopping the interval, while unconfirmed worker stops still surface.
+- Synthetic and injected-monitor tests verify scheduling, adoption/decline, synthetic payload parity and JSON-serialisable summary counters (persisted in `differential-parallel-NN.json` on live runs); actual scientific output parity under live pressure, restored checkpoint state, live worker peak memory and whole-interval timing are not yet measured (Slice 2 and live pressure evidence remain open in `#139`). `atlas-shared` moves to `0.1.51`, and the tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev639 - 2026-12-23
 
 - Runs are no longer limited to 256 steps ([#138](https://github.com/Atlantispy/atlas/issues/138)). The limit was copied into the column, regional, spreading, extension, shortening, transform, underthrust, surface, water and joined-history routes, and into saved histories. No scientific reason for the number was found. Each physical guard on step size is unchanged.

@@ -64,6 +64,7 @@ class LaunchWidth(unittest.TestCase):
             self.assertAlmostEqual(RG.available_cores(machine, 4), min(4, RG.free_cores(machine, 8)))
             with mock.patch.dict(os.environ, env, clear=False), \
                  mock.patch.object(MON, 'reading', return_value=machine), \
+                 mock.patch.object(MON, 'process_rss', return_value=(0, 0)), \
                  mock.patch.object(MON, 'load_series', return_value=series):
                 os.environ.pop(RG.BOOKED if RG.BOOKED not in env else RG.SETTING, None)
                 decision = IWS.select_composed(parent=parent, logical_budget_bytes=32*GIB)
@@ -86,6 +87,7 @@ class SetMode(unittest.TestCase):
     def setUp(self):
         self.series = mock.Mock(return_value={'median_percent': 0.0})
         for patch in (mock.patch.dict(os.environ), mock.patch.object(MON, 'load_series', self.series),
+                      mock.patch.object(MON, 'process_rss', return_value=(0, 0)),
                       mock.patch.object(MON, '_run', {}), mock.patch.object(MON, '_stored', {})):
             patch.start()
             self.addCleanup(patch.stop)
@@ -163,7 +165,7 @@ class SetMode(unittest.TestCase):
         selection = {'decision': self.select()}
         self.assertEqual(IWS.policy_from_selection(selection)['workers'], 2)
         self.assertEqual(PID.selected_pressure_policy(worker_selection=selection)['workers'], 4)
-        self.machine(self.SET, free=6*GIB)           # its own booking: 816 MiB a worker
+        self.machine(self.SET, free=5*GIB)           # physical cold fallback 448 MiB (+2 MiB launcher): 5*450 > 2048 MiB room
         decision = self.select()
         self.assertLess(decision['chosen'], 6)
         self.assertIn('6 requested, refused by: memory', decision['reason'])

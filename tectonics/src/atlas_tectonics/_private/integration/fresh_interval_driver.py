@@ -400,11 +400,15 @@ def advance_first_interval(m, *, store, expected_root, budget, artifacts, phase,
         from atlas_tectonics.integration.coupling import pressure_walls as integration_pressure_walls
         # Plan11 separates the selected ALE policy from Plan07 pressure.
         costs = m.prepared_interval_driver.profile_folder()    # W-1 (c): outside the home, which PF refuses
+        rss_cap = record.get('guard_limits', {}).get('rss_bytes')
+        cap_extra = {} if rss_cap is None else {'rss_cap_bytes': rss_cap}
         parallel_policy = m.InterfaceParallelPolicy(**dict(PARALLEL, workers=first_workers(m.InterfaceParallelPolicy,
-                                                                                      PARALLEL, load, 'pressure')),
+                                                                                      PARALLEL, load, 'pressure'),
+                                                           **cap_extra),
             profile_path=str(costs/'parallel-profile.json'))
         ale_policy = m.InterfaceParallelPolicy(**dict(ALE_PARALLEL, workers=first_workers(m.InterfaceParallelPolicy,
-                                                                                          ALE_PARALLEL, load, 'ale')),
+                                                                                          ALE_PARALLEL, load, 'ale'),
+                                                      **cap_extra),
             profile_path=str(costs/'ale-parallel-profile.json'))
         record['pressure_parallel_policy'] = asdict(parallel_policy)
         record['ale_parallel_policy'] = asdict(ale_policy)

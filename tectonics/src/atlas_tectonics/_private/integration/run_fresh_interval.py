@@ -603,7 +603,8 @@ def sealed_lineage(store_directory, interval, parent_adopted_sha256, *, interval
             'parent_adopted_sha256': parent_adopted_sha256, 'parent_producer': parent_producer}
 
 
-def measured_successor_workers(profile, lineage, number, selector, recorded=None, *, logical_budget_bytes):
+def measured_successor_workers(profile, lineage, number, selector, recorded=None, *,
+                               logical_budget_bytes, rss_cap_bytes=None):
     """Bind N>=2 worker selection to the adopted parent's exact producer receipt."""
     parent_producer = lineage.get('parent_producer')
     if parent_producer is None:
@@ -630,11 +631,15 @@ def measured_successor_workers(profile, lineage, number, selector, recorded=None
     else:
         parent_binding, receipt = parent_producer
         path, pin = parent_binding['path'], parent_binding['sha256']
-    parent = {'real_peak_bytes': receipt.get('resources', {}).get('sampled_peak_bytes', {}).get('parent_rss'),
-              'logical_peak_bytes': receipt.get('logical_budget_final', {}).get('peak_reserved_bytes')}
+    resources = receipt.get('resources', {})
+    worker_phase = (resources.get('sampled_peak_by_phase') or {}).get('advance-exactly-one-fresh-interval') or {}
+    parent = {'real_peak_bytes': resources.get('sampled_peak_bytes', {}).get('parent_rss'),
+              'logical_peak_bytes': receipt.get('logical_budget_final', {}).get('peak_reserved_bytes'),
+              'phase_parent_peak_bytes': worker_phase.get('parent_rss')}
     result = {'schema': selector.PARENT_SELECTION_SCHEMA,
               'parent_receipt': {'path': str(path), 'sha256': pin}, 'parent': parent,
-              'decision': selector.select_composed(parent=parent, logical_budget_bytes=logical_budget_bytes)}
+              'decision': selector.select_composed(parent=parent, logical_budget_bytes=logical_budget_bytes,
+                                                   rss_cap_bytes=rss_cap_bytes)}
     return result
 
 
@@ -1016,7 +1021,8 @@ def run_fresh_interval(profile, *, sources, guard, record, save, mode, stop_befo
                     record['parent_producer'] = lineage['parent_producer'][0]
                 lineage['worker_selection'] = measured_successor_workers(
                     profile, lineage, number, bound['interface_worker_selection'], recorded=recorded,
-                    logical_budget_bytes=selected_limits['logical_budget_bytes'])
+                    logical_budget_bytes=selected_limits['logical_budget_bytes'],
+                    rss_cap_bytes=selected_limits['rss_bytes'])
                 lineage.pop('parent_producer')
                 record['interface_worker_selection'] = lineage['worker_selection']
                 save()
@@ -1183,7 +1189,9 @@ def _advance(*, record, save, guard, store, m, FRESH, PRESEAL, sources, root_run
     from atlas_tectonics.integration.geometry import wall_measures    # function-local, as width_gate below
     memo_path = store_directory.with_name(wall_measures.pose_memo_name(store_directory.name))
     held = frozenset() if lineage is None else wall_measures.load_pose_memo(memo_path)
-    record.update(_install_compiled_routes(identities['producer_identity']))
+    record.update(_install_compiled_routes(
+        identities['producer_identity'],
+        rss_cap_bytes=record.get('guard_limits', {}).get('rss_bytes')))
     from atlas_tectonics._private.integration.geometry import mi_native_loader as native
     leaf_route = record['compiled_leaf_jets']['route'] == 'compiled:numba-leaf-limbs'
     native.require_factory(leaf_route)
@@ -1210,24 +1218,37 @@ def _advance(*, record, save, guard, store, m, FRESH, PRESEAL, sources, root_run
         return sealed
 
 
-def _leaf_prewarm_fits():
+def _leaf_prewarm_fits(*, rss_cap_bytes=None, tree_rss_bytes=None):
     from atlas_shared.machine import resources_gate as RG
     child = 384 << 20  # above the sampled cold compiler peak of 356 MiB
     machine = MONITOR.reading()
     chosen = RG.setting(machine)
     if RG.launch_width(machine, chosen, child) < 2:
         return False
-    if chosen['mode'] == 'manual':  # launch_width only applies memory admission in adaptive mode
-        return RG.under_guard(2, child, min(machine['available_bytes'], chosen['memory_bytes'] + RG.RESERVE_BYTES))
-    return True
+    if rss_cap_bytes is not None:
+        cap = rss_cap_bytes
+    elif chosen['mode'] == 'manual' and chosen['memory_bytes'] is not None:
+        cap = chosen['memory_bytes']
+    else:
+        cap = None
+    if tree_rss_bytes is None:
+        rss = MONITOR.process_rss()
+        if rss is None:
+            return False
+        tree_rss = rss[1]
+    else:
+        tree_rss = tree_rss_bytes
+    room = RG.resource_room(available_bytes=machine['available_bytes'], worker_bytes=child,
+                            tree_rss_bytes=tree_rss, rss_cap_bytes=cap)
+    return room['admit_open'](2)
 
 
-def _install_compiled_routes(source_identity):
+def _install_compiled_routes(source_identity, *, rss_cap_bytes=None, tree_rss_bytes=None):
     clip = _compiled_clip_route()
     pending = None
     with ExitStack() as stack:
         if (not os.environ.get('ATLAS_J3_COMPILED_CACHE') and os.environ.get('NUMBA_DISABLE_JIT') != '1'
-                and _leaf_prewarm_fits()):
+                and _leaf_prewarm_fits(rss_cap_bytes=rss_cap_bytes, tree_rss_bytes=tree_rss_bytes)):
             try:
                 from atlas_tectonics._private.integration.geometry import compiled_leaf_jets as J3
                 pool = stack.enter_context(ThreadPoolExecutor(max_workers=1))

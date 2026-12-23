@@ -180,6 +180,8 @@ class InterfaceParallelPolicy:
     keep_workers: bool = False
     stage: str | None = None
     parent_peaks: tuple[int, int] | None = None
+    rss_cap_bytes: int | None = None
+    phase_parent_peak_bytes: int | None = None
 
     def __post_init__(self):
         if (not _real(self.minimum_seconds, 0) or not _real(self.benefit_ratio, 0)
@@ -210,6 +212,10 @@ class InterfaceParallelPolicy:
                 raise ValueError('parent_peaks must be a pair of nonnegative integers')
             if type(self.parent_peaks) is list:
                 object.__setattr__(self, 'parent_peaks', tuple(self.parent_peaks))
+        for field_name in ('rss_cap_bytes', 'phase_parent_peak_bytes'):
+            value = getattr(self, field_name)
+            if value is not None and not _whole(value, 0):
+                raise ValueError(field_name+' must be a nonnegative integer or None')
 
 
 DEFAULT_POLICY = InterfaceParallelPolicy()
@@ -245,13 +251,6 @@ def unstarted(policy, admitted):
     """In set (manual) mode, the tail of a report that a pass started no workers; empty in adaptive mode."""
     requested, by_hand = requested_workers(policy)
     return '; %d of %d requested workers admitted, none started' % (admitted, requested) if by_hand else ''
-
-
-def effective_available_memory(machine, chosen):
-    """Effective physical memory available under manual or automatic machine limits."""
-    return (min(machine['available_bytes'], chosen['memory_bytes']+RG.RESERVE_BYTES)
-            if chosen['mode'] != 'manual' and chosen['memory_bytes'] is not None
-            else machine['available_bytes'])
 
 
 def _structural_ceiling(policy, budget, machine, chosen):
@@ -842,7 +841,8 @@ class _Automatic:
                          % (len(mine), self.policy.minimum_samples))
         return '; '.join(parts) or 'nothing is recorded under the current binding'
 
-    def _resources(self, *, first_sample=False, retry_sample=False, load=None):
+    def _resources(self, *, first_sample=False, retry_sample=False, load=None,
+                   rss_cap_bytes=None, live_adapt=False):
         """Machine and ledger hints for the policy's workers, cut down until all fit; nothing is reserved.
 
         In set (manual) mode the processor load is recorded and never cuts the count; memory and the ledger do.
@@ -868,13 +868,34 @@ class _Automatic:
                 series = MON.load_series(machine['load_percent'], count=3)
                 machine = MON.reading(load=series['median_percent'])
             self.machine = machine
+            self._last_manual = manual
             # Conservative on both counts. The sample is of logical CPUs, and
             # each busy one is taken to occupy a physical core of its own:
             # eight busy threads on eight cores read as half idle. And the
             # parent slept through the sample, so the core it will go on
             # using looked idle: workers need that many free cores beside it.
             logical, busy, load = machine['logical_cpus'], machine['busy_cores'], machine['load_percent']
-            free, raw_memory = RG.available_cores(machine, cores), effective_available_memory(machine, chosen)
+            free = RG.available_cores(machine, cores)
+            self._last_incomplete_rss = False
+            self._limiting_resource = None
+            rss_cap = rss_cap_bytes if rss_cap_bytes is not None else getattr(self, 'rss_cap_bytes', None)
+            if rss_cap is None:
+                rss_cap = policy.rss_cap_bytes
+            if rss_cap is None and manual and chosen['memory_bytes'] is not None:
+                rss_cap = chosen['memory_bytes']
+            self._last_rss_cap = rss_cap
+            rss = MON.process_rss()
+            if rss is None:
+                self._last_incomplete_rss = True
+                self._last_room = None
+                if live_adapt:
+                    return False
+                self._gate('memory', dict(available_bytes=machine['available_bytes'], per_worker_bytes=None,
+                                          reserve_bytes=policy.ram_reserve_bytes, rss_cap_bytes=rss_cap,
+                                          tree_rss_bytes=None, cap_room_bytes=None, workers=0), False)
+                self._serial('memory', 'process tree memory could not be read completely')
+                return False
+            current_rss, tree_rss = rss
             one = policy.child_bytes+D.CHILD_BASELINE
             # Cold fallback bounds worker RSS above measured IV1/IV2 child peaks (175/378 MiB) without full CHILD_BASELINE.
             peak = self._times.peak((self.family, 'worker', 'peak')) or max(
@@ -882,34 +903,52 @@ class _Automatic:
             fixed = D.PARENT_STORAGE+PARENT_FIXED_EXTRA+256*len(nodes_for((budget,)))
             free_bytes, free_units = budget.available_bytes, budget._predicate_work.available_bytes
             shared = self.shared_session
-            kept_rss = ()
+            raw_kept = ()
             if shared is not None and shared.active():
                 if getattr(shared, 'budget', None) is budget:
                     free_bytes += shared.held_bytes()
                     if free_units is not None:
                         free_units += shared.held_units()
-                kept_rss = sorted((rss for rss in (_kept_rss(w) for w in (getattr(shared, 'kept', None) or ()))
-                                   if rss > 0), reverse=True)
-            parent_growth = 0
+                raw_kept = tuple(getattr(shared, 'kept', None) or ())
+            kept = tuple((_kept_rss(w), getattr(w, 'batch', None) is None) for w in raw_kept)
+            retiring_pending = any(getattr(w, '_retire', False) for w in raw_kept)
+            dead_pending = any(getattr(w, 'exited', False) or getattr(w, 'cancelled', False) for w in raw_kept)
+            exits_pending = retiring_pending or dead_pending
+            os_parent_growth = 0
             if policy.parent_peaks is not None:
                 real_peak, logical_peak = policy.parent_peaks
-                current_rss = psutil.Process().memory_info().rss
-                parent_growth = max(0, real_peak-current_rss)
+                os_parent_growth = max(0, real_peak-current_rss)
                 # logical_peak (logical_budget_final.peak_reserved_bytes) is the parent interval's whole-budget peak
                 # including prior pool reservations, retained conservatively as an upper bound against root max_bytes.
                 free_bytes = min(free_bytes, max(0, _root_budget_max(budget)-logical_peak))
-            memory = max(0, raw_memory-parent_growth)
-            memory_cap = (chosen['memory_bytes']+RG.RESERVE_BYTES
-                          if chosen['mode'] != 'manual' and chosen['memory_bytes'] is not None else None)
-
-            def _memory_fits(n):
-                avail = memory
-                if kept_rss:
-                    credit = sum(min(rss, peak) for rss in kept_rss[:n])
-                    base = raw_memory+credit if memory_cap is None else min(raw_memory+credit, memory_cap)
-                    avail = max(0, base-parent_growth)
-                return avail >= n*peak+policy.ram_reserve_bytes and RG.under_guard(n, peak, avail)
-
+            phase_peak = getattr(self, 'phase_parent_peak_bytes', None)
+            if phase_peak is None:
+                phase_peak = policy.phase_parent_peak_bytes
+            cap_parent_growth = 0 if (live_adapt or phase_peak is None) else max(0, phase_peak-current_rss)
+            room = RG.resource_room(
+                available_bytes=machine['available_bytes'],
+                worker_bytes=peak,
+                tree_rss_bytes=tree_rss,
+                rss_cap_bytes=rss_cap,
+                kept=kept,
+                os_parent_growth_bytes=os_parent_growth,
+                cap_parent_growth_bytes=cap_parent_growth,
+                ram_reserve_bytes=policy.ram_reserve_bytes,
+                exits_pending=exits_pending,
+            )
+            self._last_room = room
+            self._last_kept_count = len(kept)
+            self._last_dead_pending = dead_pending
+            self._last_exits_pending = exits_pending
+            self._last_free_cores = free
+            self._last_cpu_ok = ((lambda n: cores > 1 and n <= RG.pool_ceiling(machine, chosen)) if manual
+                                 else (lambda n: free >= n+1))
+            self._last_budget_ok = lambda n: fixed+n*(one+raw_capacity(0)) <= policy.budget_fraction*free_bytes
+            self._last_units_ok = lambda n: n*policy.predicate_units <= policy.budget_fraction*free_units
+            self._limiting_resource = None
+            if live_adapt:
+                return True
+            memory = max(0, room['os_base_bytes'])
             cpu = dict(physical_cores=cores, logical_cpus=logical, busy_cpus=round(busy, 2),
                        free_cores=round(free, 2), idle_cores=round(cores*(1-load/100), 2))
             none = ''
@@ -917,27 +956,33 @@ class _Automatic:
                 cpu.update(requested_workers=requested, cpu_load_applied=False)
                 none = '; 0 of %d requested workers admitted' % requested
             limits = (
-                ('cpu', cpu, (lambda n: cores > 1 and n <= RG.pool_ceiling(machine, chosen)) if manual
-                 else (lambda n: free >= n+1), 'the parent needs the one set core' if manual
+                ('cpu', cpu, self._last_cpu_ok, 'the parent needs the one set core' if manual
                  else 'fewer free cores than the parent and its workers need'),
-                ('memory', dict(available_bytes=memory, per_worker_bytes=peak, reserve_bytes=policy.ram_reserve_bytes),
-                 _memory_fits, 'not enough free physical memory beside the reserve'),
+                ('memory', dict(available_bytes=memory, per_worker_bytes=peak,
+                                reserve_bytes=policy.ram_reserve_bytes, rss_cap_bytes=rss_cap,
+                                tree_rss_bytes=tree_rss, cap_room_bytes=room['cap_room_bytes']),
+                 room['admit_open'], 'not enough free physical memory beside the reserve'),
                 ('budget', dict(available_bytes=free_bytes, fixed_bytes=fixed, per_worker_bytes=one+raw_capacity(0)),
-                 lambda n: fixed+n*(one+raw_capacity(0)) <= policy.budget_fraction*free_bytes,
+                 self._last_budget_ok,
                  'the optional envelope exceeds the allowed fraction of the available budget'),
                 ('predicate units', dict(available_units=free_units, per_worker_units=policy.predicate_units),
-                 lambda n: n*policy.predicate_units <= policy.budget_fraction*free_units,
+                 self._last_units_ok,
                  'the worker unit envelope exceeds the allowed fraction of the available predicate units'))
             for name, value, fits, refusal in limits:
-                before, workers = workers, RG.step_down(workers, fits)
+                before, workers = workers, RG.step_down(workers, fits, floor=1)
+                if name == 'memory' and workers < before:
+                    self._limiting_resource = room['admit_limiting'](before)
                 if manual and 0 < workers < before:
                     note = '%s: %d of %d requested workers admitted' % (name, workers, requested)
                     if note not in self.decision['notes']:
                         self.decision['notes'].append(note)
                 if not self._gate(name, dict(value, workers=workers), workers > 0):
-                    if name == 'cpu' and not _memory_fits(1):
+                    if name == 'cpu' and not room['admit_open'](1):
+                        self._limiting_resource = room['admit_limiting'](1)
                         self._gate('memory', dict(available_bytes=memory, per_worker_bytes=peak,
-                                                  reserve_bytes=policy.ram_reserve_bytes, workers=0), False)
+                                                  reserve_bytes=policy.ram_reserve_bytes,
+                                                  rss_cap_bytes=rss_cap, tree_rss_bytes=tree_rss,
+                                                  cap_room_bytes=room['cap_room_bytes'], workers=0), False)
                         self._serial('memory', 'not enough free physical memory beside the reserve'+none)
                         return False
                     self._serial(name, refusal+none)
@@ -1495,6 +1540,18 @@ class _Rolling:
         self.cached = 2*schedule_horizon+64
         self.workers, self.gates, self.notes = policy.workers, [], []
         self.first_machine_check, self.machine_checks, self._width_mark = None, 0, None
+        self._rss_cap_bytes = getattr(parent, 'rss_cap_bytes', None)
+        if self._rss_cap_bytes is None:
+            self._rss_cap_bytes = policy.rss_cap_bytes
+        self._phase_parent_peak_bytes = getattr(parent, 'phase_parent_peak_bytes', None)
+        if self._phase_parent_peak_bytes is None:
+            self._phase_parent_peak_bytes = policy.phase_parent_peak_bytes
+        self._open_rss_cap = self._rss_cap_bytes
+        self._open_manual = False
+        self._limiting_resource = None
+        self._incomplete_rss = False
+        self._adapt_probe = None
+        self._last_state = 'fit'
         self.cuts = []    # set mode: what cut the last look's admitted count, for the pass that opens on it
         self._ceiling = self.workers
         self.exact = policy.use_exact and bool(PF.exact_rows(parent.store, self.digest))
@@ -1526,6 +1583,7 @@ class _Rolling:
                 fill=getattr(self, '_fill', None),
                 kept_session=kept_callback,
                 window_stride=getattr(self, 'limit', 0) if self.family == 'wall' else 0,
+                adapt=self._adapt,
                 workers=self.workers, batch_seconds=self.batch_target, batch_jobs=self.batch_jobs,
                 horizon=schedule_horizon, minimum_seconds=self.batch_minimum,
                 family=self.family, benefit_ratio=policy.benefit_ratio,
@@ -1670,16 +1728,26 @@ class _Rolling:
             return 'timing binding changed', 'runtime or instrumentation changed during the pass'
         return None
 
+    def _add_note(self, text):
+        self.notes.append(text)
+        if len(self.notes) > PF.MAX_DECISIONS:
+            del self.notes[:-PF.MAX_DECISIONS]
+
     def _machine(self, load=None):
         """The unfunded machine and ledger gates of the single-contact planner, for this pass."""
         probe = _Automatic()
         probe.family = self.family    # its memory gate reads this pass's measured peaks
         probe.policy, probe.budget = self.policy, self.parent.budget
         probe.shared_session = getattr(self.parent, 'shared_session', None)
+        probe.phase_parent_peak_bytes = self._phase_parent_peak_bytes
         probe.workers = self.policy.workers
         first = self.first_machine_check is None
         admitted = probe._resources(first_sample=first and load is None, retry_sample=not first and load is None,
-                                    load=load)
+                                    load=load, rss_cap_bytes=self._rss_cap_bytes)
+        self._open_rss_cap = getattr(probe, '_last_rss_cap', self._rss_cap_bytes)
+        self._open_manual = getattr(probe, '_last_manual', False)
+        self._limiting_resource = getattr(probe, '_limiting_resource', None)
+        self._incomplete_rss = getattr(probe, '_last_incomplete_rss', False)
         self.gates = probe.decision['gates']
         # Keep the first admission and its sample together; retries report their current gates separately.
         self.machine_checks += 1
@@ -1703,8 +1771,12 @@ class _Rolling:
         if self.notes and self.notes[-1].startswith(refusal[0]+': '):
             self.notes[-1] = note
         else:
-            self.notes.append(note)
+            self._add_note(note)
         return None if refusal[0] in PERMANENT_GATES else RB.LATER
+
+    def _log_workers(self, workers, source, state, limiting_resource=None):
+        if self._log is not None:
+            self._log('workers', workers, source, state, limiting_resource)
 
     def _open(self):
         """The schedule's first batch is worth starting: live machine gates, then the shared session.
@@ -1716,10 +1788,23 @@ class _Rolling:
         """
         parent, policy = self.parent, self.policy
         shared = getattr(parent, 'shared_session', None)
-        refusal = self._machine()
+        try:
+            refusal = self._machine()
+        except Exception as error:    # unavailable readings defer the optional open, never stop the interval
+            note = 'open: '+_text(error)
+            if not self.notes or self.notes[-1] != note:
+                self._add_note(note)
+            return RB.LATER
         if refusal is not None:
-            if refusal[0] == 'memory' and shared is not None and shared.active():
-                shared.admit_workers(0)
+            if refusal[0] == 'memory' and not self._incomplete_rss:
+                if shared is not None and shared.active():
+                    shared.admit_workers(0)
+                if self.schedule is not None and self._last_state != 'zero_optional':
+                    limit = self._limiting_resource or 'available_ram'
+                    self._last_state = 'zero_optional'
+                    # Keep retry capacity on self.schedule.workers while recording zero observed admission.
+                    self.schedule.note_pressure(limiting_resource=limit, admitted=0)
+                    self._log_workers(0, 'pressure_shrink', 'zero_optional', limit)
             return self._refused(refusal)
         self.notes.extend(self.cuts)
         kind, width_text, batch_seconds = self._batch_spec()
@@ -1749,14 +1834,18 @@ class _Rolling:
         else:
             shared.admit_workers(self.workers)
         session = shared.pass_view(self.pass_key, kind=kind, width_text=width_text, batch_seconds=batch_seconds)
-        self.schedule.workers = self.workers
-        if self._log is not None:
-            self._log('workers', self.workers)
+        if self._rss_cap_bytes is None:
+            self._rss_cap_bytes = self._open_rss_cap
+        cut_by_memory = self.workers < self._ceiling and self._limiting_resource is not None
+        self._last_state = 'shrink' if cut_by_memory else 'fit'
+        self.schedule.set_workers(self.workers, limiting_resource=self._limiting_resource if cut_by_memory else None,
+                                  pressure=cut_by_memory, throttled=cut_by_memory)
+        self._log_workers(self.workers, 'set_mode_admission' if self._open_manual else 'adaptive_admission',
+                          self._last_state, self._limiting_resource if cut_by_memory else None)
         # Known to this pass before it launches anything: its close retires unreached batches.
         self.session = session
         self._attached(shared)
-        if self.workers < self._ceiling:    # a pass opened at its ceiling never surveys
-            self._width_mark = MON.tree_mark()
+        self._width_mark = MON.tree_mark()    # keep armed even at ceiling so mid-pass shrinks fire
         return session
 
     def _attached(self, session):
@@ -1767,39 +1856,122 @@ class _Rolling:
         return shared if shared is not None and shared.active() else None
 
     def _widen(self):
-        """Mid-pass: raise the worker limit when the load that cut it at the open has gone; never lower it.
+        """Periodic entry point for symmetric mid-pass width adaptation (keeps _widen seam for existing callers)."""
+        self._adapt(before_launch=False)
 
-        The open reads one short sample. This reads what other processes used over the whole stretch since the
-        last look, with this pass's own workers taken out, through the same gates. Called beside advance(), so
-        its seconds are the schedule's and not a contact's."""
+    def _adapt(self, *, before_launch=False):
+        """Symmetric mid-pass adaptation: shrink immediately before launch, raise +1 only after WIDTH_RECHECK_SECONDS.
+
+        Returns False only when an incomplete/failed reading defers a new launch without altering live workers.
+        """
         mark, schedule = self._width_mark, self.schedule
-        if (mark is None or self.session is None or self.closed or schedule is None or schedule.stopped is not None
-                or perf_counter()-mark[0] < WIDTH_RECHECK_SECONDS):
-            return
-        held, gates = self.workers, self.gates
+        if (self.session is None or self.closed or schedule is None or schedule.stopped is not None
+                or not getattr(self.session, 'keep', False)):
+            return None
+        now_clock = perf_counter()
+        elapsed = 0.0 if mark is None else now_clock-mark[0]
+        recheck = mark is not None and elapsed >= WIDTH_RECHECK_SECONDS
+        if not before_launch and not recheck:
+            return None
+        held = self.workers
+        action = None
         try:
-            if not self.session.active():    # ended: nothing to raise, and no more looks
+            if not self.session.active():    # ended: nothing to adapt, and no more looks
                 self._width_mark = None
-                return
-            now = self._width_mark = MON.tree_mark()
-            load = MON.others_load(mark, now)
-            if load is None:    # not read whole: keep the limit and start from this mark
-                return
-            # shortcut: free memory is read with the running workers already taken out and every worker is still
-            # counted at its peak, so a raise can be refused early; credit their resident pages if that is seen.
-            if self._machine(load) is None and self.workers > held:
-                self.session.admit_workers(self.workers)
-                schedule.widen(self.workers)
-                if self._log is not None:
-                    self._log('workers', self.workers)
-                self.notes.append('width: raised from %d to %d workers' % (held, self.workers))
-                if self.workers >= self._ceiling:
-                    self._width_mark = None
-                return
-        except Exception as error:    # a look that cannot be made is given up for the pass, never the pass itself
-            self._width_mark = None
-            self.notes.append('width: '+_text(error))
-        self.workers, self.gates = held, gates
+                return None
+            load = None
+            if recheck:
+                now = self._width_mark = MON.tree_mark()
+                load = MON.others_load(mark, now)
+                if load is None and not before_launch:    # not read whole: keep limit and start from this mark
+                    return None
+            # Avoid the 50 ms cpu_percent sleep on pre-launch shrink checks; widening requires recheck + load.
+            can_widen = recheck and load is not None
+            probe = self._adapt_probe
+            if probe is None:
+                probe = self._adapt_probe = _Automatic()
+            probe.family = self.family
+            probe.policy, probe.budget = self.policy, self.parent.budget
+            probe.shared_session = getattr(self.parent, 'shared_session', None)
+            probe.phase_parent_peak_bytes = self._phase_parent_peak_bytes
+            probe.workers = held
+            if not probe._resources(first_sample=False, retry_sample=False,
+                                    load=0.0 if load is None else load,
+                                    rss_cap_bytes=self._rss_cap_bytes, live_adapt=True):
+                note = 'width: process tree memory could not be read completely'
+                if not self.notes or self.notes[-1] != note:
+                    self._add_note(note)
+                return False
+            room = probe._last_room
+            live_n = probe._last_kept_count
+            dead_pending = probe._last_dead_pending
+            exits_pending = probe._last_exits_pending
+            budget_ok = probe._last_budget_ok
+            units_ok = probe._last_units_ok
+            manual = probe._last_manual
+            free = probe._last_free_cores
+            self.machine_checks += 1
+            # Avoid raising past manual pool_ceiling (oscillating raise -> shrink) or adaptive free-core margin.
+            cpu_widen_ok = probe._last_cpu_ok(held+1) if manual else free >= held+2
+            target, state, limit = room['shrink_target'](live_n)
+            if state in ('shrink', 'zero_optional', 'parent_pressure'):
+                action = ('shrink', min(held, target), state, limit)
+            elif state == 'saturated':
+                if held > live_n:
+                    limit = room['admit_limiting'](min(held, live_n+1))
+                    action = ('shrink', live_n, 'zero_optional' if live_n == 0 else 'saturated', limit)
+                elif (can_widen and held < live_n and not dead_pending and held < self._ceiling
+                      and cpu_widen_ok and budget_ok(held+1) and units_ok(held+1)):
+                    # Raising held <= live_n cancels _retire without spawning a new worker.
+                    action = ('recover', held+1, 'recover', None)
+                else:
+                    self._last_state = 'saturated'
+                    return None
+            elif held > live_n:
+                cap_open = RG.step_down(
+                    held,
+                    lambda n: probe._last_cpu_ok(n) and room['admit_open'](n) and budget_ok(n) and units_ok(n),
+                    floor=1,
+                )
+                if cap_open < held:
+                    new_workers = max(live_n, cap_open)
+                    limit = room['admit_limiting'](cap_open+1) if not room['admit_open'](cap_open+1) else None
+                    action = ('shrink', new_workers, 'zero_optional' if new_workers == 0 else 'shrink', limit)
+            elif (can_widen and held < self._ceiling and not dead_pending
+                  and (not exits_pending or held < live_n)
+                  and cpu_widen_ok and budget_ok(held+1) and units_ok(held+1)
+                  and (held < live_n or room['admit_open'](held+1))):
+                action = ('recover', held+1, 'recover', None)
+            if action is None:
+                self._last_state = state
+                return None
+        except Exception as error:    # incomplete look defers new starts while keeping _width_mark armed
+            note = 'width: '+_text(error)
+            if not self.notes or self.notes[-1] != note:
+                self._add_note(note)
+            return False
+        # Apply session transitions outside except so an unconfirmed worker stop propagates.
+        kind, new_workers, state, limit = action
+        if kind == 'shrink':
+            is_pressure = limit is not None
+            if new_workers < held or (is_pressure and state in ('zero_optional', 'parent_pressure') and state != self._last_state):
+                self.workers = new_workers
+                if is_pressure:
+                    self._limiting_resource = limit
+                self._last_state = state
+                schedule.set_workers(new_workers, limiting_resource=limit, pressure=is_pressure)
+                self.session.admit_workers(new_workers)
+                self._add_note('width: lowered from %d to %d workers (%s%s)' % (
+                    held, new_workers, state, ', '+limit if is_pressure else ''))
+                self._log_workers(new_workers, 'pressure_shrink' if is_pressure else 'width_shrink', state, limit)
+        elif kind == 'recover':
+            self.workers = new_workers
+            self._last_state = 'fit' if new_workers >= self._ceiling else 'recover'
+            self.session.admit_workers(new_workers)
+            schedule.set_workers(new_workers, pressure=False, throttled=new_workers < self._ceiling)
+            self._add_note('width: raised from %d to %d workers' % (held, new_workers))
+            self._log_workers(new_workers, 'pressure_recover', 'recover', None)
+        return None
 
     def _begin(self):
         session = self.session

@@ -24,6 +24,8 @@ class PrewarmTest(unittest.TestCase):
                                      ATLAS_RESOURCES='adaptive', RUNQ_TICKET_CORES='4'))
         machine = dict(physical_cores=4, busy_cores=0, available_bytes=4 << 30, total_bytes=8 << 30)
         self.enterContext(patch.object(run.MONITOR, 'reading', return_value=machine))
+        # Deterministic 300 MiB tree RSS: adaptive 4 GiB free admits 2 x 386 MiB, while manual memory_gib=1 refuses (724 < 772 MiB).
+        self.enterContext(patch.object(run.MONITOR, 'process_rss', return_value=(300 << 20, 300 << 20)))
         for key in ('clip', 'record_codec', 'record_emitter', 'width_scan', 'heat_support'):
             self.enterContext(patch.object(run, '_compiled_'+key+'_route',
                                            lambda key=key, **kw: self.events.append(key) or key))

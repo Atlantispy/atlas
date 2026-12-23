@@ -202,7 +202,7 @@ Count carried STARTs in end-carry statistics alongside ordinary query frames. A 
 | Granularity | Reusable information | Boundary |
 | --- | --- | --- |
 | Pure computation | A result for compatible typed inputs, resolved settings and execution identity | [Kernel cache](../tectonics/src/atlas_tectonics/integration/reuse.py) |
-| Root measurements | Selected physical measurements with eligible source, receipt and store relationships | [Initial seeding](../tectonics/src/atlas_tectonics/_private/integration/run_fresh_interval.py#L747). An earlier profile can be recorded. Individual lookup keys still govern hits. |
+| Root measurements | Selected physical measurements with eligible source, receipt and store relationships | [Initial seeding](../tectonics/src/atlas_tectonics/_private/integration/run_fresh_interval.py#L752). An earlier profile can be recorded. Individual lookup keys still govern hits. |
 | Unfinished producer | Committed queries, stage data or compatible thermal results | [Recovery matrix](DIAGNOSTIC_RESTART.md#what-survives-a-stop). A save written, a save accepted and a calculation actually skipped are three different observations. |
 | Adopted interval | A state and the history needed to read its dependencies | [Restart and extension](DIAGNOSTIC_RESTART.md), [chain restart](../tools/runs/chain_restart.py) |
 | Portable report | A selected summary of an adopted endpoint | [Result interpretation](INTERVAL_RESULTS.md). Earlier stores and the launch environment cannot be reconstructed from this summary. |
