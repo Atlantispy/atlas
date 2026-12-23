@@ -1,8 +1,10 @@
 # Atlas: current development state
 
-**Source baseline** — `remake` on 23 December 2026, tectonics `0.1.0.dev617` and `atlas-shared` `0.1.49`.
+**Source baseline** — `remake` on 23 December 2026, tectonics `0.1.0.dev618` and `atlas-shared` `0.1.49`.
 
 GMP workers now compute piece volumes, first moments and projected faces for aggregate thermal meshes. With six workers, replaying saved IV2 supports through aggregation took 22.4% less wall time than in dev612. Total processor time stayed roughly flat. Peak logical bookings and sampled reply file sizes grew. The [comparison](../CHANGELOG.md#010dev614---2026-12-23) excludes cold setup, collars, face classification and packaging.
+
+GMP workers now reuse each piece's exact volume. In a separate [single-core replay](../CHANGELOG.md#010dev618---2026-12-23) against dev616, the sum of per-support median times fell by 4.83%. This measures only the worker body.
 
 The compiled last step of high-precision heat cells computes half of the symmetric stiffness matrix and copies it across. Building 40 saved IV2 cells took 29.1% less time than in dev613 on one core and 11.3% less with six threads. The [comparison](../CHANGELOG.md#010dev615---2026-12-23) gives no interval time.
 

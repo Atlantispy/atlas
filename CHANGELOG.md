@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev618 - 2026-12-23
+
+- When GMP workers prepare aggregate thermal meshes, they now use the exact volume calculated with each clipped piece's first moment. This removes a second volume calculation and retains the predicate work charge.
+- In a single-core replay against dev616, we sampled every fourth non-empty saved IV2 support row. Each pass processed 228 booked supports and 4,409 pieces. Summing the median time for each support over six passes per version gave 10.984 seconds, down from 11.542 (4.83% less). The median pass took 11.034 seconds, down from 11.611 (4.97% less). The reduction narrowed across three old/new/new/old blocks from 6.11% to 4.73% to 3.75%.
+- All twelve passes matched on reply headers, encoded pieces and metrics, work units and peak worker bookings. Timing covers only the worker's `_answer` call with precomputation enabled. It excludes process setup, dispatch and parent assembly. It gives no whole-mesh, interval or physical memory saving.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev617 - 2026-12-23
 
 - After a moving interval, the test for empty carried charts no longer visits boxes that the parent partition already proved empty. It tests the chart's own parent boxes, the collar box and the excluded cells. It skips a parent box saved with exactly zero end volume by one proof of the whole box under the same cuts. Charts whose cuts were merged since the measure never skip one. After an initial state it still tests every candidate box.

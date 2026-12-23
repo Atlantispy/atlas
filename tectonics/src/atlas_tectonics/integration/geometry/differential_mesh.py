@@ -534,14 +534,15 @@ def _support_cells(support, *, endpoint, integration_width, max_leaves, budget, 
                                 radial = E._radial_facets(tile, layer.bottom_radius_m, layer.top_radius_m)
                                 for plane in radial:
                                     poly = K._clip(poly, K._plane(plane), scratch)
-                                amount = K._volume_exact(poly, scratch)
                                 if _precomputed is not None:
-                                    poly = E._worker_metrics(poly, scratch, K, _precomputed) if amount and retain_polys else ()
-                                elif K is not B:
-                                    # The kept piece leaves as the reference's Fractions before its native charge ends.
-                                    exact = {p: tuple(map(K._exact, p)) for p in K._points(poly)} if amount and retain_polys else {}
-                                    poly = tuple(tuple(exact[p] for p in ring) for ring in poly) if exact else ()
-                                    del exact  # its keys are native points charged to this scratch
+                                    amount, poly = E._worker_metrics(poly, scratch, K, _precomputed) if poly else (Q(0), ())
+                                else:
+                                    amount = K._volume_exact(poly, scratch)
+                                    if K is not B:
+                                        # The kept piece leaves as Fractions before its native charge ends.
+                                        exact = {p: tuple(map(K._exact, p)) for p in K._points(poly)} if amount and retain_polys else {}
+                                        poly = tuple(tuple(exact[p] for p in ring) for ring in poly) if exact else ()
+                                        del exact  # its keys are native points charged to this scratch
                                 del angular_piece
                                 work = scratch.work_units
                             except BaseException:

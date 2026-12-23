@@ -172,14 +172,17 @@ def _face_metrics(ring, plane=None):
     return normal, (mx/denominator, my/denominator, mz/denominator)
 
 
-def _cell_metrics(poly, arena, kernel=None, *, normals=None, normal_owner=None, moment=None, want_centre=True):
+def _cell_metrics(poly, arena, kernel=None, *, normals=None, normal_owner=None, moment=None,
+                  want_centre=True, charge_volume=False):
     # A freshly clipped native polyhedron already owns the sorted vertices.
     points = poly.points if hasattr(poly, 'points') else B._points(poly)
     if not points:
         if normals is not None:
             normals.extend(None for _ in poly)
         return (_MPQ_ZERO if (_MPQ is not None and kernel is not None and kernel is not B) else _Q_ZERO), None
-    with (kernel or B)._arithmetic([q for p in points for q in p], arena.resource):
+    # The native worker also supplies the volume predicate normally charged by _volume_exact.
+    with (kernel._volume_lease(poly, arena) if charge_volume else
+          (kernel or B)._arithmetic([q for p in points for q in p], arena.resource)):
         ox, oy, oz = points[0]
         zero = _MPQ_ZERO if (_MPQ is not None and (type(ox) is _MPQ or (kernel is not None and kernel is not B))) else _Q_ZERO
         # Six times each tetrahedron's volume: the /6 and /4 cancel into one exact division at the end.
@@ -581,14 +584,16 @@ def _worker_metrics(poly, scratch, kernel, sink):
         normals, moment = [], []
         try:
             volume, _ = _cell_metrics(poly, scratch, kernel, normals=normals, normal_owner=owned,
-                                      moment=moment, want_centre=False)
+                                      moment=moment, want_centre=False, charge_volume=True)
+            if not volume:
+                return _Q_ZERO, ()
             items = tuple(_face_items(poly, normals, kernel._library))
             # The worker ledger is private. Reuse the actual charge, including the
             # native limb surcharge, to price this piece's decode in the parent.
             before = scratch.resource.reserved_bytes
             result = _retain_metrics(volume, tuple(moment), items, sink)
             sink.decoded_bytes += scratch.resource.reserved_bytes - before
-            return result
+            return kernel._exact(volume), result
         finally:
             normals.clear()
             poly = volume = moment = items = None
