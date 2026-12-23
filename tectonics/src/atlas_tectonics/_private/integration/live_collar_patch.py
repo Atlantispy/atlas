@@ -156,11 +156,14 @@ def graph_content_identity(value, ordinary):
 
 
 class _Cell:
-    def __init__(self, owned):
-        self.owned = owned
+    """One mesh cell. Heat adoption reads only its name, kind and index, so its exact values are not decoded."""
+    def __init__(self, view, index):
+        self.view, self.index = view, index
 
     def __getitem__(self, key):
-        return self.owned.value[key]
+        if key == 'logical_cell_id':
+            return self.view.cell_logical_id(self.index)
+        return self.view._tag(int(self.view._arrays['c.tag'][self.index]))[key]
 
 
 class _Cells:
@@ -172,7 +175,7 @@ class _Cells:
 
     def __iter__(self):
         for index in range(len(self)):
-            yield _Cell(self.view.cell(index))
+            yield _Cell(self.view, index)
 
 
 class _Mesh:

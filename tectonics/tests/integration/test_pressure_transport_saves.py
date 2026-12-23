@@ -497,6 +497,7 @@ class PressureAndTransportSaves(unittest.TestCase):
 
                     # The indexed route on the same inputs, packed: it poses only the supports the cells name.
                     from atlas_tectonics._private.codecs import mesh_tables, partition_tables
+                    from atlas_tectonics._private.integration import live_collar_patch as LC
                     from atlas_tectonics._private.integration.coupling import pressure_indexed_patch as PI
                     from atlas_tectonics._private.integration.geometry import partition_native_patch as PN
                     (region_args, (ordinary, ordinary_densities, _)), = seen
@@ -505,6 +506,9 @@ class PressureAndTransportSaves(unittest.TestCase):
                     mesh_view = mesh_tables.CompactMesh(
                         *packed, support_reader=lambda h, size: blobs[h],
                         expected_geometry_id=body['thermal_mesh']['current_geometry_id'], budget=budget)
+                    # Heat adoption's view of the packed cells: the same names, kinds and collar indices as the rows.
+                    self.assertEqual(*([(row['logical_cell_id'], row['kind'], row['kind'] == 'collar' and row['index'])
+                                        for row in rows] for rows in (LC._Cells(mesh_view), body['thermal_mesh']['cells'])))
                     packed = partition_tables.pack_partition(
                         uninterrupted_part.record(), [s.record() for s in uninterrupted_part.supports],
                         expected_partition_id=uninterrupted_part.partition_id, budget=budget)

@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev593 - 2026-12-23
+
+- When the regional collar takes over the heat result, it reads each mesh cell's name, kind and grid index. It now reads only those, through `CompactMesh.cell_logical_id` and the cell's tag, instead of decoding the whole cell twice with its exact volume and centre.
+- Expect a small saving. In an earlier profiled run these reads took about 0.26 s in the second interval and 0.19 s in the first. On two saved meshes opened from their stores, the same reads fell from 40.6 to 0.5 s and from 45.1 to 0.6 s, with equal answers, but a normal run doesn't spend that long on them. No run has been timed, and results don't change.
+- The pressure save test now also checks these three values against the mesh's own rows.
+- Correct a line link in `docs/SHARED_ENGINEERING.md`.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev592 - 2026-12-23
 
 - Pressure-wall workers no longer encode their shared inputs again to compare them with the bytes Atlas wrote. The main program no longer does the same with each worker's answer, or checks its shape again. Atlas writes both sides, and an answer is read only once its worker has marked it complete. Values that can't be decoded still leave the wall to the main program.
