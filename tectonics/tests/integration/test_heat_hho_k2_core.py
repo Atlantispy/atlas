@@ -2616,6 +2616,57 @@ class DirectHeat(unittest.TestCase):
                 self.assertEqual([mpfr_key(x, include_rc=True) for x in left],
                                  [mpfr_key(x, include_rc=True) for x in right])
 
+    def test_compiled_solve_is_the_python_solve(self):
+        H = core.closure
+        if H.F.K._h3_module() is None:
+            self.skipTest('the reviewed MPFR library is not here')
+        from atlas_shared.exact.exact_arithmetic import mpfr_key
+        from atlas_tectonics._private.integration.heat import compiled_stiffness, mpfr_lu
+
+        def numbers(rows):
+            rows = np.asarray(rows, object)
+            made = np.empty(rows.shape, object)
+            made.flat = [gmpy2.mpfr(v) for v in rows.flat]
+            return made
+
+        def keys(X):
+            return [mpfr_key(v, include_rc=True) for v in np.ravel(X)]
+
+        rng = np.random.default_rng(12)
+        with gmpy2.context(precision=H.BITS):
+            third = gmpy2.mpfr(1)/3
+            # Column 2 of the second row cancels at the first pivot and is filled in again, after column 3, at the second.
+            cases = [numbers([[4, 0, 4, 1, 2], [1, 1, 1, 3, 1], [2, 3, 1, 1, third], [0, 2, 0, 5, 1], [0, 0, 2, 1, 7]])]
+            cases[0][4, 4] = third
+            for n in (6, 10, 19):
+                drawn = rng.integers(-3, 4, (n, n)).astype(float)     # ties, zeros and cancellation
+                cases += [numbers(drawn), numbers(np.where(drawn == 0, 0, drawn+rng.uniform(-1, 1, (n, n))))*third]
+            for A in cases:
+                B = numbers(rng.uniform(-1, 1, (len(A), 5)))*third
+                B[:, 1], B[0, 2] = gmpy2.mpfr('-0.0'), gmpy2.mpfr(0)
+                before = keys(A)+keys(B)
+                expected = np.array(mpfr_lu.solve_many(mpfr_lu.factor([list(enumerate(row)) for row in A], precision=H.BITS), B.T), object).T
+                got = compiled_stiffness.solve(A, B, H.BITS, lambda: None)
+                self.assertEqual(keys(got), keys(expected))
+                self.assertTrue(all(v.precision == H.BITS for v in got.flat))
+                self.assertEqual(keys(A)+keys(B), before)
+            singular = numbers([[1, 2], [2, 4]])
+            self.assertIsNone(compiled_stiffness.solve(singular, singular, H.BITS, lambda: None))
+            with self.assertRaisesRegex(ValueError, 'zero represented MPFR pivot'):
+                H._Basis(True, None, None).solve(singular, singular)
+            huge = numbers([[gmpy2.exp2(gmpy2.get_context().emin), 1], [0, 1]])
+            self.assertIsNone(compiled_stiffness.solve(huge, numbers([[1], [0]]), H.BITS, lambda: None))     # overflows
+        for stop in (1, 2):
+            polls = []
+
+            def cancel():
+                polls.append(1)
+                return len(polls) == stop
+
+            with self.assertRaises(CancelledError):
+                H._Basis(True, cancel, None).solve(cases[0], cases[0])
+            self.assertEqual(len(polls), stop)
+
     def test_mpfr_columns_restore_context(self):
         import gmpy2 as G
         from atlas_shared.exact.exact_arithmetic import mpfr_key

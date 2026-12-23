@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev613 - 2026-12-23
+
+- High-precision heat cells now solve their small dense systems in compiled code instead of Python. The compiled solve does the same 160-bit operations in the same order. The Python solver takes over for a zero pivot or an arithmetic flag.
+- In a sample of 40 high-precision cells from the saved mesh of the second interval, on one core, building them took 9.5% less time than in dev611: 4.108 seconds instead of 4.539, adding up each cell's median over eight alternating passes. All 40 cells were faster. The time excludes ordinary cells and about 0.45 seconds to compile the solver once in each process.
+- All 20,288 solves for the 720 high-precision cells in the saved first and second interval meshes match the Python solver exactly, including rounding direction. The sample's stiffness and cell moments keep the same bytes.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev612 - 2026-12-23
 
 - When no component of a support has booked volume, the thermal mesh now records the unbooked cells in order without reading pose constraints it will never use. Supports with booked volume still follow the existing constraint checks.

@@ -422,6 +422,11 @@ class _Basis:
     def solve(self,A,B):
         if self.dtype is float:
             return np.linalg.solve(A,B)
+        if F.K._h3_module() is not None:
+            from .compiled_stiffness import solve
+            X = solve(A,B,BITS,lambda: _check(self.cancel))
+            if X is not None:
+                return X
         lu = mpfr_lu.factor([list(enumerate(row)) for row in A],precision=BITS,cancel=self.cancel)
         return np.array(mpfr_lu.solve_many(lu, B.T, cancel=self.cancel), object).T
 

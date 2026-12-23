@@ -1,8 +1,8 @@
-"""Compiled last step of the 160-bit local stiffness in hho_k2_closure._Basis.build.
+"""Compiled dense solve and last step of the 160-bit local stiffness in hho_k2_closure._Basis.
 
-Each entry gets the operations of the Python expressions there, in the same order, on the same MPFR values, so its
-binary64 result is the same bit for bit. No MPFR number leaves the kernel. Import only once
-certification_kernel._h3_module() has returned the module that checked and bound the MPFR library.
+Each entry gets the operations of the Python expressions there, or of mpfr_lu, in the same order on the same MPFR
+values. The results are the same bit for bit. Import only once certification_kernel._h3_module() has returned the
+module that checked and bound the MPFR library.
 """
 from concurrent.futures import ThreadPoolExecutor, wait
 import ctypes
@@ -21,7 +21,11 @@ FLAGS_ALL, FLAGS_BAD = _H3.FLAGS_ALL, _H3.FLAGS_BAD
 RECHECK_SECONDS = 10.0
 mpfr_mul, mpfr_add = _H3.mpfr_mul, _H3.mpfr_add
 mpfr_flags_save, mpfr_flags_clear, mpfr_flags_restore = _H3.mpfr_flags_save, _H3.mpfr_flags_clear, _H3.mpfr_flags_restore
+mpfr_set, mpfr_set_zero, mpfr_zero_p, _store_i32 = _H3.mpfr_set, _H3.mpfr_set_zero, _H3.mpfr_zero_p, _H3._store_i32
+RC_FROM_MPFR = _H3.RC_FROM_MPFR
 mpfr_sub = _H3._bind('mpfr_sub', _I, [_P, _P, _P, _I])
+mpfr_div = _H3._bind('mpfr_div', _I, [_P, _P, _P, _I])
+mpfr_cmpabs = _H3._bind('mpfr_cmpabs', _I, [_P, _P])
 mpfr_get_d = _H3._bind('mpfr_get_d', ctypes.c_double, [_P, _I])
 TLS_SAFE = (bool(_H3._bind('mpfr_buildopt_tls_p', _I, [])())
             and not bool(_H3._bind('mpfr_buildopt_sharedcache_p', _I, [])()))
@@ -62,8 +66,111 @@ def _rows(first, last, R, GR, H, WD, W, scale, scratch, out):
     return bad
 
 
+@njit(nogil=True, fastmath=False, cache=False)
+def _factor(A, a, rows, order, count, product):
+    """mpfr_lu.factor in the slots a. An absent entry is a zero slot.
+
+    Row i's columns are order[i, :count[i]], in the order that mpfr_lu's dict yields them: an entry that cancels
+    leaves it and one filled in later joins its end. rows[k] is the slot row of pivot row k. Returns nonzero for a zero
+    pivot or an MPFR flag that no result may have.
+    """
+    n = len(rows)
+    saved = mpfr_flags_save()
+    mpfr_flags_clear(FLAGS_ALL)
+    bad = 0
+    for i in range(n):
+        rows[i], count[i] = i, 0
+        for j in range(n):
+            mpfr_set(a[i, j], A[i, j], RNDN)
+            if mpfr_zero_p(A[i, j]) == 0:
+                order[i, count[i]] = j
+                count[i] += 1
+    for k in range(n):
+        best = k
+        for i in range(k+1, n):
+            if mpfr_cmpabs(a[rows[i], k], a[rows[best], k]) > 0:
+                best = i
+        rows[k], rows[best] = rows[best], rows[k]
+        p = rows[k]
+        if mpfr_zero_p(a[p, k]) != 0:
+            bad = 1
+            break
+        for i in range(k+1, n):
+            r = rows[i]
+            if mpfr_zero_p(a[r, k]) != 0:
+                continue
+            mpfr_div(a[r, k], a[r, k], a[p, k], RNDN)
+            for t in range(count[p]):
+                j = order[p, t]
+                if j <= k:
+                    continue
+                absent = mpfr_zero_p(a[r, j]) != 0
+                mpfr_mul(product, a[r, k], a[p, j], RNDN)
+                mpfr_sub(a[r, j], a[r, j], product, RNDN)
+                if (mpfr_zero_p(a[r, j]) != 0) == absent:
+                    continue
+                if absent:
+                    order[r, count[r]] = j
+                    count[r] += 1
+                else:
+                    at = 0
+                    while order[r, at] != j:
+                        at += 1
+                    count[r] -= 1
+                    for s in range(at, count[r]):
+                        order[r, s] = order[r, s+1]
+    bad |= mpfr_flags_save() & FLAGS_BAD
+    mpfr_flags_restore(saved, FLAGS_ALL)
+    return bad
+
+
+@njit(nogil=True, fastmath=False, cache=False)
+def _substitute(a, rows, order, count, B, X, total, product):
+    """mpfr_lu.solve_many into X. Returns the MPFR flags no result may have."""
+    n = len(rows)
+    saved = mpfr_flags_save()
+    mpfr_flags_clear(FLAGS_ALL)
+    for c in range(B.shape[1]):
+        for i in range(n):
+            mpfr_set(X[i, c], B[rows[i], c], RNDN)
+        for step in range(2*n):
+            i = step if step < n else 2*n-1-step
+            r = rows[i]
+            mpfr_set_zero(total, 1)
+            for t in range(count[r]):
+                j = order[r, t]
+                if (j < i) if step < n else (j > i):
+                    mpfr_mul(product, a[r, j], X[j, c], RNDN)
+                    mpfr_add(total, total, product, RNDN)
+            mpfr_sub(X[i, c], X[i, c], total, RNDN)
+            if step >= n:
+                _store_i32(X[i, c]+RC_FROM_MPFR, mpfr_div(X[i, c], X[i, c], a[r, i], RNDN))
+    bad = mpfr_flags_save() & FLAGS_BAD
+    mpfr_flags_restore(saved, FLAGS_ALL)
+    return bad
+
+
 def _addresses(values):
-    return np.fromiter(map(id, values.flat), np.int64, values.size).reshape(values.shape)+_H3.MPFR_OFFSET
+    held = np.ascontiguousarray(values)     # an object array holds its elements' addresses
+    return np.frombuffer((ctypes.c_char*held.nbytes).from_address(held.ctypes.data), np.int64).reshape(held.shape)+_H3.MPFR_OFFSET
+
+
+def solve(A, B, precision, check):
+    """A X = B as mpfr_lu solves it, or None for a zero pivot or an MPFR flag: mpfr_lu then decides.
+
+    Every element of A and B must be a gmpy2.mpfr of this precision, as for stiffness, and so must the context's.
+    """
+    n = len(A)
+    slots, X = -A, -B       # new numbers for the kernels to write to: their values are not used
+    a, (total, product, _) = _addresses(slots), _scratch_for(precision)
+    rows, count, order = np.empty(n, np.int64), np.empty(n, np.int64), np.empty((n, n), np.int64)
+    check()
+    if _factor(_addresses(A), a, rows, order, count, product):
+        return None
+    check()
+    if _substitute(a, rows, order, count, _addresses(B), _addresses(X), total, product):
+        return None
+    return X
 
 
 def _scratch_for(precision):
