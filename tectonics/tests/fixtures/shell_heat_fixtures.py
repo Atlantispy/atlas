@@ -86,7 +86,8 @@ def initial(lines, supports, keys, width, budget, *, relative=None, leaves=256):
                   grid_lines=[D._store_vec(lines)]*3, grid_origin_m=D._store_vec((0, 0, 0)),
                   grid_basis=[D._store_vec(axis) for axis in V._IDENTITY],
                   support_ids=[s.support_id for s in supports], component_keys=list(keys),
-                  component_registry={}, excluded_static_cells=[])
+                  component_registry={}, excluded_static_cells=[],
+                  source_regions=[dict(radial_layer=s.record()['radial_layer']) for s in supports])
     partition = SimpleNamespace(supports=supports, record=lambda: header, partition_id=W._hash(header))
     bounds = D.enclose_initial_partition(partition, max_volume_error_m3=width, max_leaves=leaves,
                                          relative_error=relative, budget=budget)

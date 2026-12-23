@@ -675,6 +675,18 @@ class KnownAnswers(unittest.TestCase):
         self.assertTrue(_passed(row), row)
         self.assertTrue(_passed(_facets(_mesh(inputs, Q(2), None, budget))))
 
+    def test_initial_width_is_shared_only_when_the_relative_bound_cannot_cover_the_total(self):
+        budget = WorkBudget(256 << 20)
+        lines = (0, Q(1, 2), 1)
+        supports, keys = _shell(lines, (2, Q(11, 10), Q(19, 10)), [(1, -1, 0)], budget)
+        # The whole shell holds 3.05 m3, so a relative bound of 1/16 allows 0.19 m3 in all.
+        for total, requested in ((Q(1, 5), Q(1, 5)), (Q(1, 16), Q(1, 16)/len(keys))):
+            with self.subTest(total=total):
+                cells = _initial(lines, supports, keys, total, budget, relative=Q(1, 16))[1].record()['cells']
+                self.assertEqual({W._decode(c['initial_accuracy']['absolute_width_m3']) for c in cells}, {requested})
+                self.assertLessEqual(sum(W._decode(hi)-W._decode(lo)
+                                         for lo, hi in (c['volume_bounds_m3'] for c in cells)), total)
+
 
 if __name__ == '__main__':
     resource = WorkBudget(256 << 20)

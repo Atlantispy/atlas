@@ -6,7 +6,7 @@ from atlas_tectonics._private.integration.heat import original_coverage as physi
 
 TARGET = '4.9171027966256209779674411407088268288935981282609672659484679021446505633744583E-40'
 
-POLICY = dict(initial_relative_error=Q(1, 1000), max_initial_width_m3=Q(32000),
+POLICY = dict(initial_relative_error=Q(1, 10000), max_initial_width_m3=Q(32000),
     max_relative_material_error=Q(1, 100), max_l1_material_error_m3=Q(32),
     max_relative_rebase=Q(1, 1000), max_l1_rebase_m3=Q(1))
 

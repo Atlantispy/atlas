@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev647 - 2026-12-23
+
+- The volume of each region in a new world is now measured to within 0.01%, not 0.1% ([#140](https://github.com/Atlantispy/atlas/issues/140)). This sets how the starting mass and heat are shared out, so new worlds store slightly different starting values from earlier releases. A saved world keeps its own setting.
+- The error allowed for one region no longer shrinks as the number of regions grows, whenever the 0.01% limit alone keeps the total within its allowance. Otherwise the total is divided equally, as before.
+- **Cost:** two regions measured at the new limit, with the `0.1.0.dev620` code, needed 1.75 and 5.76 times as much work. The first interval may take longer. That has not been timed. Later intervals reuse the saved measurements.
+- This applies to every new world. There is no lower-accuracy option yet ([#137](https://github.com/Atlantispy/atlas/issues/137)).
+- `atlas-shared` remains at `0.1.51`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev646 - 2026-12-23
 
 - A New World job can now save more than 256 outputs ([#142](https://github.com/Atlantispy/atlas/issues/142)). The fixed count and the 64 MiB limit on a job's total results are gone.

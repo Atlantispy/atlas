@@ -4489,23 +4489,33 @@ def enclose_initial_partition(partition, *, max_volume_error_m3, max_leaves, bud
                               relative_error=None, measurement_store=None, measurement_context=None):
     """Certify actual initial CV measures, without inventing a future interval.
 
-    The sum of requested per-component widths is no larger than the caller's
+    The achieved per-component widths sum to no more than the caller's
     predeclared total. Positive inner-subset witnesses and all zero/uncertain
     rows are retained; no thermal surrogate volume enters these intervals.
     An explicit relative_error additionally bounds each exterior component's
-    initial quadrature dilution, using one retained query per component.
+    initial quadrature dilution, using one retained query per component. Where
+    that bound alone keeps the sum within the total, no equal share is imposed.
     Omission preserves the legacy absolute-only query and record.
     Explicit store/context reuse only complete source-bound local measurements;
     the complete partition and initial allocation are still checked normally.
     """
     p = partition.record()
     width = W._q(max_volume_error_m3)
-    issued_counts = getattr(partition, '_stream_query_counts', None)
-    if issued_counts is None:
-        count = sum(len(s.record()['components']) for s in partition.supports)
+    shell = None
+    if relative_error is not None:
+        # The components are disjoint parts of the shell that encloses every source layer, so widths of at most
+        # relative_error times each volume sum to at most relative_error times its volume. 355/113 > pi.
+        layers = [row['radial_layer'] for row in p['source_regions']]
+        outer = max(W._decode(g['radius_m'])-W._decode(g['top_depth_m']) for g in layers)
+        inner = min(W._decode(g['radius_m'])-W._decode(g['bottom_depth_m']) for g in layers)
+        shell = Q(4, 3)*Q(355, 113)*(outer**3-inner**3)
+    if shell is not None and Q(relative_error)*shell <= width:
+        local_width = width
     else:
-        count = issued_counts[0]
-    local_width = width/max(1, count)
+        issued_counts = getattr(partition, '_stream_query_counts', None)
+        count = (sum(len(s.record()['components']) for s in partition.supports) if issued_counts is None
+                 else issued_counts[0])
+        local_width = width/max(1, count)
     # initpar r1 (T/ck/transforms/initpar_r1.py): None unless a caller opened a pass.
     prefetch = None
     if relative_error is not None:
