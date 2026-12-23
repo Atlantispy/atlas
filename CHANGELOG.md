@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev631 - 2026-12-23
+
+- Clarify in `tectonics/docs/how-it-works/06-physical-integration.md` that minimum-L1 geometry closure can have positive-dimensional ties broken by physical rank (including `chart` and geometry ordering), that `dual_measures.transport_audit` verifies discrepancy and L1 contraction rather than routing uniqueness or physical destination, and that equal-key fallback refusal occurs only when the residual test finds a flow-changing optimal cycle.
+- Record conservative summed absolute face-flow tie bounds for the two saved fixed regional interval problems inspected (`< 7e-17 m³` over 946 face edges carrying about 328.5 m³ in IV1, and `< 4e-16 m³` over 1,193 face edges carrying about 326.4 m³ in IV2), noting that the 17 start-volume entries in the IV2 tied group are expanded arcs and that these bounds make no physical-destination, relative-accuracy, or global tie-policy claim.
+- Documentation only; no solver or production code changes. `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev630 - 2026-12-23
 
 - A heat step on a single cell with a fixed-temperature wall no longer refuses solely because rounding moves the stored temperature outside the unprojected wall bound ([#130](https://github.com/Atlantispy/atlas/issues/130)). `hho_k2_finish.py` (`_row`, `admissible`, and `arm`) now aligns with the live `r2` `public_float.enclosed` publication contract: the direct unprojected `floor`/`ceiling` rejection was removed from `admissible` and `_row`, the unused `cap`, `floor` and `ceiling` parameters were removed from `_row`, and an unchanged active set in `arm` can issue at the inner iteration limit when `admissible` passes even if `converged` is false. `self.floor` and `self.ceiling` still clamp `self.lo` and `self.hi` and remain inside `converged`; a changed active set still exits the inner loop without that test.

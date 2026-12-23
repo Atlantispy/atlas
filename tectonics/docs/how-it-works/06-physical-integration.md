@@ -3043,6 +3043,36 @@ Where minimum-cost flows tie, the chain result can therefore depend on
 physical cell rank, an open limitation until uniqueness is assessed for
 each interval.
 
+Exact checks show that minimum-L1 geometry closure can have
+positive-dimensional ties across equally optimal positive
+geometric-conservation (GCL) closures (demonstrated synthetically on the
+ordered fork and related fixtures), broken deterministically by physical rank
+(including `chart` and geometry ordering). Swapping physical rank or
+`chart` order on constructed sister cells shifts the selected recipient,
+which demonstrates ordering sensitivity only rather than a physical misroute
+on a saved interval. Equal physical keys can trigger the fallback route,
+which refuses only when the residual test finds a flow-changing optimal
+cycle; ordinary out-and-back pairs on a single edge do not suffice.
+`dual_measures.transport_audit` checks local and total discrepancy and L1
+contraction of B − G (which holds for every exact positive GCL closure), so
+passing contraction establishes neither routing uniqueness nor physical
+destination.
+
+On the two saved fixed regional interval problems inspected (IV1 and IV2),
+each contains one tied group of residual cycles. Because the face flows are
+nonnegative, summing the exact solver interval widths across the face edges
+in the tied group (not all of which can move independently) gives
+conservative upper bounds on the summed absolute face-flow change between
+equally optimal solutions of `< 7e-17 m³` in IV1 (946 face edges carrying
+about 328.5 m³) and `< 4e-16 m³` in IV2 (1,193 face edges carrying about
+326.4 m³). The 17 start-volume entries in the IV2 tied group are expanded
+arcs rather than full start stocks. Under the solver's physical base key,
+neither interval has active or free sister cells sharing a `shape_key` (all
+552 duplicated keys in IV2 are inactive pairs with distinct `chart` values).
+These bounds apply strictly to those two fixed problems—wider face bounds
+would allow larger redistribution—and imply no physical-destination,
+relative-accuracy, or global tie-policy claim.
+
 ### Order moving-face and interface proofs by their geometry
 
 After certifying a finite chart, the interface query reuses both whole-interval
