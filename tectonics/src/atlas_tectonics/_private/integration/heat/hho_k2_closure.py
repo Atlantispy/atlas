@@ -469,7 +469,7 @@ class _Basis:
             normal = (B@p.n)*s
             sl = slice(10+6*pos,16+6*pos)
             if hp:
-                A = mon[:,:10].T@p.W.T
+                A = (p.M@T[:,:10]).T    # W mon, as T solves M T = W mon
                 pA = p.A
                 for j,col_nz in enumerate(_GRAD_BY_J):
                     (r0,d0),*tail = [(r,normal[k] if c==1 else normal[k]*c) for r,k,c in col_nz]

@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev611 - 2026-12-23
+
+- High-precision heat cells no longer sum each face's cell moments over its quadrature points a second time. They now come from the face projection, which has just been solved from the same moments. Ordinary cells don't change.
+- In a sample of 40 high-precision cells from the saved mesh of the second interval, on one core, the median time to build all 40 was 4.501 seconds instead of 4.573 (1.6% less), and the median processor time 4.398 seconds instead of 4.516 (2.6% less). There were six runs per version in three ABBA blocks against dev610. This is weak evidence of a small gain. The ranges overlap, and dev610 was faster in one of the six neighbouring pairs. The means differ by 6.5%, but two slow dev610 runs account for most of that.
+- For all 720 high-precision cells in the saved first and second interval meshes, built at a conductivity of 3.1, the stiffness and cell moments keep the same bytes. Results can still differ by rounding. On four small regular grids forced to high precision, about 44% of the stiffness entries changed. The largest absolute difference was 8.9e-16. The summed error against a 400-bit reference rose on three grids, at most from 9.6e-14 to 1.7e-13 over 57,132 entries.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev610 - 2026-12-23
 
 - When the thermal mesh joins pieces into cells, it now uses the exact volumes, moments, face centroids and area vectors that assembly has just calculated. It used to read most of them back from their text records and multiply each centroid by its volume again.
