@@ -263,7 +263,7 @@ def _prepared_copy(prepared, payload, order, inverse, cancel):
 def _inventory(n, nf, weights):
     # Per cell: key tuple/nested index tuples, 2 permutation tables, sorting
     # workspace/set, three input lists/scalars, conductivity and payload pointers.
-    # Per face: copied row, owner/order/distance containers and original incidence.
+    # Per face: copied row, owner/order containers and original incidence.
     # Per weight: pair and (possibly rewritten) observation key. Exact numerical
     # leaves remain borrowed from the still-live startup producer.
     return 65536 + UNIT * (32*n + 32*nf + 8*weights + 32)

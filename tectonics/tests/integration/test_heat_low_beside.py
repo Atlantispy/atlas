@@ -475,9 +475,9 @@ class LowAdmission(unittest.TestCase):
               mock.patch('atlas_shared.machine.resources_monitor.free_memory', return_value=16 << 30),
               mock.patch('atlas_shared.machine.resources_gate.under_guard', side_effect=record_guard)):
             self.assertEqual(start(WorkBudget(16 << 30)), 'no free memory')
-            expected = FP.LOW_CHILD_BYTES + 49_152 * (1224 + 28130) + FP.METER.CHILD_MARGIN
+            expected = FP.LOW_CHILD_BYTES + 40_960 * (1224 + 28130) + FP.METER.CHILD_MARGIN
             self.assertEqual(seen, [(1, expected, (16 << 30) - FP.LOW_CALLER_BYTES)])
-            self.assertGreaterEqual(expected, 1_565_454_336)   # aiv529 IV2: 1,431,236,608 held + 134,217,728 margin
+            self.assertGreaterEqual(expected, 1_035_542_528)   # dev587 worker, saved IV2 mesh: 901,324,800 held + 134,217,728 margin
             tight = WorkBudget(FP.LOW_CALLER_BYTES + expected + FP.LEDGER_HEADROOM - 1)
             self.assertEqual(start(tight), 'no room on the ledger')
             self.assertEqual(len(seen), 1)

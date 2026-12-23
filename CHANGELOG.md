@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev589 - 2026-12-23
+
+- Lower the LOW heat worker's memory estimate from 48 to 40 KiB per cell or face, because dev587 cut what the worker holds. The estimate decides whether the worker may start. On a saved second-interval mesh, with made-up temperatures and heat capacities and no boundary values, it falls from 1,664 to 1,435 MiB including the 128 MiB margin. The worker's committed memory peaked at 860 MiB. Results don't change.
+- Peak memory grew by about 37 KiB per cell or face between the saved first- and second-interval meshes. It also depends on the length of the exact numbers, so larger meshes may grow faster. Revisit the estimate if `workers_peak_bytes + CHILD_MARGIN` approaches the booked child memory in IV3 or later.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev588 - 2026-12-23
 
 - Moving-wall batch workers in `integration/parallel/dispatch.py` (`_complete`) now reuse the `0.1.0.dev583` level-0 wall-box owner (`_WallBoxOwner`) across wall queries on the same held support and ledger sharing one constraint set, bounded by the existing 2 MiB worker cache and free-memory limits. Reuse checks include the owner's retained bytes so cached boxes do not trigger spurious `gc.collect()` passes. The owner drops with the held support tuple; deterministic close is not claimed when external references or tracebacks keep it alive.
