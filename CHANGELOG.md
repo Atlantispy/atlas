@@ -3,6 +3,15 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev605 - 2026-12-23
+
+- When a component is cut into the thermal mesh's grid tiles, each split now makes one cut that gives both halves. It used to cut the same polyhedron twice, once for each side. Pieces and their order don't change.
+- Compared with dev604, mean time for the mesh's loop over supports fell from 11.809 to 10.284 s (12.9% less, 1.15× as fast). Every new run was faster than every old one, and mean CPU time fell by 12.7%.
+- The replay ran `_support_cells` on every fourth non-empty support of a saved second interval (1,112 of 4,446), with the saved end mesh's own grid, booked cells and volumes. It used one core, one thread and the GMP kernel, in three rounds of old, new, new, old. All 12 outputs and work counts matched, and each cell's volume error equalled the saved mesh's. Measuring the volumes, the rest of the mesh build, workers, a full stage and a whole interval were not timed.
+- One half stays booked while the other is walked, so peak booking can rise. In the replay it rose by 203,776 bytes (0.06%). Peak process memory stayed within the spread between runs.
+- Work counts are the same for a completed walk. A walk that is closed early or refused can count more work than before, because both halves are paid for before the first tile.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev604 - 2026-12-23
 
 - Differential geometry and interface exclusion now use the cone predicates' exact interval arithmetic. When at least one interval stays on one side of zero, two endpoint products give the bounds instead of four.

@@ -5,15 +5,20 @@ In both kernels, over the clip test's generated solids (boxes cut by random plan
 an edge, a face, or missing on either side) used as holes, the new partition must equal the two-clip partition
 rebuilt here: the same parts (faces, vertex order, admission rows), volumes, arena work units, retained bytes and a
 peak reservation no larger. Either half must stay intact when the other is dropped first (shared crossing points).
+
+`clipped_tiles` cut each block of tiles twice as well. Its polyhedra and work units must equal those of two clips, and its
+tiles, their order and their volumes those of the solid cut to each tile of the grid by itself.
 """
 from fractions import Fraction as Q
 import gc
+from itertools import islice, pairwise, product
 import random
 import unittest
+from unittest import mock
 
 from atlas_tectonics._exact_runtime import BACKEND
 from atlas_shared.execution import budgets as R
-from atlas_tectonics.integration.geometry import volume as V, volume_bounds as B
+from atlas_tectonics.integration.geometry import poly_tiles as T, volume as V, volume_bounds as B
 
 
 def described(result):
@@ -108,6 +113,62 @@ class SplitTests(unittest.TestCase):
                     gc.collect()
                     self.assertEqual(described(halves[0]), expected)
                     self.assertGreater(K._volume(halves[0], arena), 0)
+
+    def test_tiles_equal_two_clips(self):
+        turned = V.CartesianCell((-2, -1, 0), (3, 2, 4), (Q(1, 3), 0, -1),
+                                 ((Q(3, 5), Q(-4, 5), 0), (Q(4, 5), Q(3, 5), 0), (0, 0, 1)))
+        # Knots on, inside and outside the cell, unevenly spaced.
+        lines = ((-9, -2, -1, Q(1, 7), 2, 3), (-1, Q(1, 2), 2, 5), (0, 1, Q(3, 2), 2, 3, 4))
+
+        solid = (Q(1), Q(2), Q(3), Q(4)), (Q(-1), Q(1), Q(-1), Q(1, 2))
+
+        def one_by_one(K):
+            """(lower, upper, volume) of each tile that holds part of the solid."""
+            found = []
+            inside = [[q for q in axis if a <= q <= b]
+                      for axis, a, b in zip(lines, turned.lower_m, turned.upper_m, strict=True)]
+            for ends in product(*map(pairwise, inside)):
+                lower, upper = zip(*ends, strict=True)
+                with B._Arena(R.WorkBudget(1 << 36)) as arena:
+                    poly = K._owned_box(V.CartesianCell(lower, upper, turned.origin_m, turned.basis), arena)
+                    for plane in solid:
+                        poly = K._clip(poly, K._plane(plane), arena)
+                    if volume := K._volume_exact(poly, arena):
+                        found.append((lower, upper, volume))
+                    poly = None
+            return found
+
+        def walk(K, size=1 << 36, count=None):
+            """The first tiles (all by default), the work and the peak booking. The walk must leave nothing booked."""
+            budget = R.WorkBudget(size, max_predicate_work_units=1 << 40)      # work is counted apart from memory
+            with B._Arena(budget) as arena:
+                poly = K._owned_box(turned, arena)
+                for plane in solid:
+                    poly = K._clip(poly, K._plane(plane), arena)
+                held = budget.reserved_bytes
+                tiles = T.clipped_tiles(turned, poly, shared_lines=lines, arena=arena, kernel=K)
+                try:
+                    seen = []
+                    for tile, part in islice(tiles, count):
+                        with B._Arena(R.WorkBudget(1 << 36)) as apart:
+                            seen.append((tile.lower_m, tile.upper_m, K._volume_exact(part, apart),
+                                         described(part), getattr(part, 'clean', None)))
+                finally:
+                    tiles.close()
+                    self.assertEqual(budget.reserved_bytes, held)
+                return seen, arena.work_units, budget.peak_reserved_bytes
+
+        for name, K in kernels():
+            with self.subTest(kernel=name):
+                tiles, work, peak = walk(K)
+                self.assertGreater(len(tiles), 10)
+                self.assertEqual([tile[:3] for tile in tiles], one_by_one(K))
+                self.assertEqual(walk(K, count=1)[0], tiles[:1])        # closed after one tile
+                with self.assertRaises(R.MemoryLimitError):
+                    walk(K, peak-1)
+                with mock.patch.object(K, '_split', lambda poly, plane, arena: (
+                        K._clip(poly, negated(K, plane), arena), K._clip(poly, plane, arena))):
+                    self.assertEqual(walk(K)[:2], (tiles, work))
 
 
 if __name__ == '__main__':

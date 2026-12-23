@@ -97,13 +97,15 @@ def clipped_tiles(voxel, angular_poly, *, subdivisions=1, shared_lines=None,
             middle = (first+stop)//2
             with V._work(normals[axis]+(lines[axis][middle], offsets[axis]), arena.resource, convert_values=False):
                 plane = normals[axis]+(lines[axis][middle]+offsets[axis],)
-                opposite = tuple(-q for q in plane)
-            # Compute the right child only after the left child's geometry has
-            # been released. Parent prefixes, rather than whole input clips,
-            # are reused; no unbounded tile cache is retained.
+            # One pass gives both children, so the right one stays charged while the left is walked: at most one
+            # polyhedron per level. Parent prefixes are reused; no unbounded tile cache is retained.
             with _scratch(arena) as branch:
-                yield from visit(kernel._clip(poly, kernel._plane(plane), branch), axis, first, middle)
-            with _scratch(arena) as branch:
-                yield from visit(kernel._clip(poly, kernel._plane(opposite), branch), axis, middle, stop)
+                try:
+                    right, left = kernel._split(poly, kernel._plane(plane), branch)
+                    yield from visit(left, axis, first, middle)
+                    left = None
+                    yield from visit(right, axis, middle, stop)
+                finally:
+                    left = right = None     # native values go before their charge, also on close or failure
 
         yield from visit(angular_poly, 0, 0, len(lines[0])-1)

@@ -2982,6 +2982,22 @@
       "evidence": ["tectonics/tests/integration/geometry/test_geometry_speed_equality.py"]
     },
     {
+      "id": "atlas.geometry.mesh-tile-splits",
+      "module": "tectonics/tests/integration/test_exact_split.py",
+      "entry_point": "SplitTests.test_tiles_equal_two_clips",
+      "purpose": "Compare a component's grid tiles, their order and volumes with cutting each tile by itself, and its polyhedra and work with two clips per split. Nothing may stay booked after a full walk, an early close or a refusal.",
+      "process": "Geometry unit tests",
+      "owner": "Atlas tectonics geometry",
+      "consumers": ["differential_mesh._support_cells"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Exact regression for the thermal mesh's tile cuts, on both kernels.",
+      "classification_refs": ["https://github.com/Atlantispy/atlas/issues/123"],
+      "execution": {"stages":["unit tests"],"trigger":"Integration test discovery","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"unittest"},
+      "on_failure": "Fail on a different tile, order, volume, polyhedron, work count or leftover booking.",
+      "affected_by": ["poly_tiles.clipped_tiles", "exact_gmp._split", "volume_bounds._split"],
+      "evidence": ["tectonics/tests/integration/test_exact_split.py"]
+    },
+    {
       "id": "atlas.geometry.angular-proof-texts",
       "module": "tectonics/tests/integration/geometry/test_geometry_speed_equality.py",
       "entry_point": "AngularProofTexts",
