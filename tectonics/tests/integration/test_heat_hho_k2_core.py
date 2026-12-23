@@ -56,6 +56,11 @@ def _rms(v,w):
     return math.sqrt(np.average(np.square(v),weights=w))
 
 
+def _upper_twice(K):
+    """What compiled_stiffness returns for the full Python result: its upper half, bit for bit, on both sides."""
+    return np.where(np.tri(len(K), k=-1, dtype=bool), K.T, K)
+
+
 def _direct_fixture():
     grid, _, cap, walls, budget = heat_fixture(2, Q(1, 4))
     geo = MH.MimeticGeometry(grid, budget=budget)
@@ -1863,7 +1868,7 @@ class DirectHeat(unittest.TestCase):
             for face in range(faces):
                 at = slice(10+6*face, 16+6*face)
                 K[at, at] += W[face]
-            expected = (K*scale).astype(float)
+            expected = _upper_twice((K*scale).astype(float))
             self.assertEqual(expected[3, 20], 0.)
             self.assertTrue(np.signbit(expected[3, 20]))
             self.assertEqual(stiffness(*operands, scale=scale).tobytes(), expected.tobytes())
@@ -1896,6 +1901,7 @@ class DirectHeat(unittest.TestCase):
                       patch.object(compiled_stiffness, 'stiffness', side_effect=finishing) as step,
                       core.assemble(geometry, 1.7, budget=budget) as assembly):
                     made.append([(cell.hp, cell.K.tobytes(), cell.m.tobytes()) for cell in assembly.cells])
+                    self.assertTrue(all(cell.K.tobytes() == cell.K.T.tobytes() for cell in assembly.cells))
                 self.assertEqual(step.call_count, len(made[0]) if module else 0)
         self.assertTrue(all(hp for hp, *_ in made[0]))
         self.assertEqual(*made)
@@ -1947,7 +1953,7 @@ class DirectHeat(unittest.TestCase):
             for face in range(faces):
                 at = slice(10+6*face, 16+6*face)
                 K[at, at] += W[face]
-            return (K*scale).astype(float)
+            return _upper_twice((K*scale).astype(float))
 
         def snapshot(operands, scale):
             return tuple(tuple(mpfr_key(x, include_rc=True) for x in arr.flat) for arr in operands) + (
@@ -2125,8 +2131,8 @@ class DirectHeat(unittest.TestCase):
         # 8. Per-thread TLS MPFR flag fallback drains running strips and preserves parent flags and operands.
         with gmpy2.context(precision=H.BITS):
             nl, operands, scale = make_operands(26)
-            operands[0][0, 20] = gmpy2.inf()    # row 20 is in strip 1 [16, 32); strip 0 stays finite
-            operands[1][0, 5] = gmpy2.mpfr(0)   # 0 * inf triggers FLAGS_BAD only on strip 1's worker thread
+            # Row 20 is in strip 1 [16, 32) and GR[0, 20] is -0: 0*inf triggers FLAGS_BAD only on that strip's thread.
+            operands[0][0, 20] = gmpy2.inf()
             before = snapshot(operands, scale)
             parent_tid = threading.get_ident()
             lock = threading.Lock()

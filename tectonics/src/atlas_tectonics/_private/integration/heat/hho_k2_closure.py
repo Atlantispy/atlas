@@ -592,6 +592,8 @@ class _Basis:
             _check(self.cancel)
             out[s:s+_BLOCK] = K[s:s+_BLOCK]*scale
             K[s:s+_BLOCK] = None
+        for i in range(nl-1):       # K is symmetric; the two halves round apart, and compiled_stiffness keeps the upper
+            out[i+1:,i] = out[i,i+1:]
         return out, np.asarray(m0,float)
 
 

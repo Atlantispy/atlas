@@ -55,7 +55,7 @@
     {
       "id": "atlas.mesh.support-cells-parallel",
       "module": "tectonics/tests/integration/test_support_cells_parallel.py",
-      "entry_point": "SupportWorkers.test_mesh",
+      "entry_point": "SupportWorkers",
       "purpose": "Compare worker mesh bytes, work and failure order with serial assembly, including unbooked rows, declined answers, interrupted adoption, truncated replies and native metric settlement and cleanup.",
       "process": "Thermal mesh unit tests",
       "owner": "Atlas tectonics",

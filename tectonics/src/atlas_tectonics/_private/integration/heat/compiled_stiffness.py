@@ -1,7 +1,7 @@
 """Compiled dense solve and last step of the 160-bit local stiffness in hho_k2_closure._Basis.
 
-Each entry gets the operations of the Python expressions there, or of mpfr_lu, in the same order on the same MPFR
-values. The results are the same bit for bit. Import only once certification_kernel._h3_module() has returned the
+Each computed entry gets the operations of the Python expressions there, or of mpfr_lu, in the same order on the same
+MPFR values. The results are the same bit for bit. Import only once certification_kernel._h3_module() has returned the
 module that checked and bound the MPFR library.
 """
 from concurrent.futures import ThreadPoolExecutor, wait
@@ -34,12 +34,14 @@ _THREAD_SCRATCH = threading.local()
 
 @njit(nogil=True, fastmath=False, cache=False)
 def _rows(first, last, R, GR, H, WD, W, scale, scratch, out):
-    """Rows first to last of (R.T @ GR + [H; 0] - [0; WD P] + diag W)*scale. Returns the MPFR flags no result may have."""
+    """Rows first to last, from the diagonal on, of (R.T @ GR + [H; 0] - [0; WD P] + diag W)*scale.
+
+    Returns the MPFR flags no result may have."""
     total, part, product = scratch
     saved = mpfr_flags_save()
     mpfr_flags_clear(FLAGS_ALL)
     for i in range(first, last):
-        for j in range(R.shape[1]):
+        for j in range(i, R.shape[1]):
             mpfr_mul(total, R[0, i], GR[0, j], RNDN)    # a sum starts at its first product: from +0 it would lose a -0
             for t in range(1, 19):
                 mpfr_mul(product, R[t, i], GR[t, j], RNDN)
@@ -52,12 +54,10 @@ def _rows(first, last, R, GR, H, WD, W, scale, scratch, out):
                 for t in range(1, 10):
                     mpfr_mul(product, WD[row, 10+t], R[9+t, j], RNDN)
                     mpfr_add(part, part, product, RNDN)
-                if j < 10:
-                    mpfr_add(part, part, WD[row, j], RNDN)
                 mpfr_sub(total, total, part, RNDN)
                 face, at = divmod(row, 6)
                 column = j-10-6*face
-                if 0 <= column < 6:
+                if column < 6:
                     mpfr_add(total, total, W[face, at, column], RNDN)
             mpfr_mul(total, total, scale, RNDN)
             out[i, j] = mpfr_get_d(total, RNDN)
@@ -239,8 +239,17 @@ def thread_plan():
     return resources_gate.launch_width(machine, chosen, 1 << 20, stage='heat'), chosen['mode'], total_cores
 
 
+def _mirrored(out):
+    """The whole symmetric matrix, made in place from its upper half. The copy keeps the sign of a zero."""
+    for i in range(len(out)-1):
+        out[i+1:, i] = out[i, i+1:]
+    return out
+
+
 def stiffness(R, GR, H, WD, W, scale, precision, block, check, *, pool=None):
     """The local stiffness as binary64, or None if MPFR raised a flag: the Python expressions then decide.
+
+    It is symmetric, so only the upper half is computed, and only that half can raise a flag here.
 
     scale and every element of the five arrays must be a gmpy2.mpfr. The kernel reads their memory directly and does not
     check: any other type, even a plain 0, can end the process.
@@ -264,7 +273,7 @@ def stiffness(R, GR, H, WD, W, scale, precision, block, check, *, pool=None):
             check()
             if strip(first, last):
                 return None
-        return out
+        return _mirrored(out)
     check()
     futures = []
     try:
@@ -279,7 +288,7 @@ def stiffness(R, GR, H, WD, W, scale, precision, block, check, *, pool=None):
                 check()
             if future.result():
                 return None
-        return out
+        return _mirrored(out)
     finally:
         for future in futures:
             future.cancel()

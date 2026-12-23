@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev615 - 2026-12-23
+
+- The compiled last step of high-precision heat cells now computes only the upper half of the symmetric stiffness matrix and copies it across. The Python route still computes both halves, then keeps the upper one the same way. An arithmetic flag raised only in the lower half no longer sends the compiled route back to Python.
+- On 40 high-precision cells from a saved IV2 mesh, building the cells took 2.852 seconds on one core, down from 4.025 in dev613 (29.1% less). With six threads it took 2.087 seconds, down from 2.354 (11.3% less). These are sums of each cell's median over eight passes. Every cell had a faster median except one with six threads (0.03 ms slower). The last step alone took about half the time in both. The comparison covers warm builds of these cells only, on a computer in light use. It records the chosen thread width but not the threads that ran, and gives no interval time.
+- All 720 high-precision cells of two saved meshes keep exactly the same stiffness. On small regular grids forced to 160 bits, entries below the diagonal change by up to 8.9e-16. Solved temperatures there are identical and one of 288 solved fluxes changes by 6.9e-18.
+- The check inventory now lists both mesh worker tests, including the one added in dev614.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev614 - 2026-12-23
 
 - For aggregate thermal meshes, GMP workers now compute each piece’s exact volume, first moments and projected faces while they still hold the clipped geometry. The parent matches faces and combines pieces in the same order.
