@@ -16,8 +16,8 @@ stepping past physics this route does not represent, and the ledger refuses any 
 declares the interval of whole steps it was produced for, and the clock commits exactly that interval with it, so the
 interval's steps and its exchange are accepted together or not at all. A cancellation, retained refusal, expired
 budget or exception commits the whole steps already accepted, except those of a transfer interval not yet complete,
-and reports (or keeps) the last accepted time; a competing writer's commit makes this clock stale. A schedule whose
-step boundaries are not all distinct at its epoch is refused. Storage never chooses a physical step.
+and reports (or keeps) the last accepted time; a competing writer's commit makes this clock stale. The ledger refuses
+a schedule whose step boundaries are not all distinct at its epoch. Storage never chooses a physical step.
 SPDX-License-Identifier: AGPL-3.0-only
 """
 from __future__ import annotations
@@ -126,11 +126,6 @@ class Clock:
         accepted = ledger.head()
         head = accepted if head is None else ledger._own(head)
         state = ledger.state(head)
-        settings = state.settings
-        times = [advance_time(state.start_time_s, k*settings.step_s) for k in range(settings.steps+1)]
-        if any(b <= a for a, b in zip(times, times[1:])):
-            raise ClockError("the fixed schedule's step boundaries are not all distinct at this epoch time; choose a "
-                             'nearer epoch or a longer step')
         self._ledger, self._head, self._state = ledger, head, state
         self._run = _state.Continuation(state, budget=budget)
         self._stale, self._unsettled = False, None

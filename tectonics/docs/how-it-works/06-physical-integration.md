@@ -1725,12 +1725,11 @@ Generated breakup, complete melt-derived supply and crust birth, resolved initia
 
 ## 8. Accept, save and continue one evolving state
 
-I02 also records the owner's [1% plate-velocity handoff limit](../I02_WORKFLOW.md#relative-plate-velocity-handoff-contract-eps_v).
-Before a later stage replaces a detailed coupled calculation with a simpler one,
+I02 also records [how a replaced plate motion is judged](../I02_WORKFLOW.md#replacing-a-coupled-plate-motion). Before a later stage replaces a detailed coupled calculation with a simpler one,
 it must bound the largest velocity difference over the same region and time
-window relative to an established reference speed. I06/I07 consume this policy
-and I09 enforces it; I03 does not need it. The limit is not a claim that every
-solver is accurate to 1%, and recording it does not implement the later handoff.
+window relative to an established reference speed. There is no separate allowance:
+the difference counts as error in each affected result. I06/I07 use this comparison
+and I09 applies it; I03 does not need it. The later replacement is not implemented.
 
 **The I02.3–I02.8 route is integrated locally; current verification and platform
 coverage are recorded in [current status](../../../docs/CURRENT_STATE.md).** Sections 1–7 describe what is calculated

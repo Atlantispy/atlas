@@ -377,49 +377,37 @@ entry ahead of the committed head re-solves that endpoint cold, not from a
 stored predictor. It retains the `1e-8` parity contract and matching booked-stage
 counts; bitwise identity can depend on process boundaries on that legacy route.
 
-### Relative plate-velocity handoff contract (`eps_v`)
+### Replacing a coupled plate motion
 
-**Owner-approved numerical policy: `eps_v = 0.01` (dimensionless, 1%).**
-Approved on 1 October 2026 and recorded here on 2 October 2026. I02 owns this
-declaration; I06.2 and I07.2 consume it, and I09 enforces it when accepting a
-coupled-to-replacement handoff. I03 does not require it. The current I02 column
-workflow does not perform that regional/global handoff; recording the policy is
-not a claim that its future certificate or enforcement is implemented.
+A later stage may replace a coupled plate motion with a simpler one, for example once a
+rift belt no longer controls the plates. **No separate error allowance applies to that
+replacement.** Any difference it causes counts as error, and is tested against the
+accuracy margin of each affected result in
+[#123](https://github.com/Atlantispy/atlas/issues/123).
+
+I06 and I07 use the comparison and I09 applies it. The current I02 column workflow makes
+no such replacement, and the comparison is not implemented.
 
 Use the comparison defined in [I01's separation decision, section 4](I01_SEPARATION_DECISION.md):
 the coupled branch C and replacement R share their parent, forcing, source
 accounts, exterior conditions, physical support A, material correspondence and
 declared window `[t0,t0+H]`. Apply the same permitted rigid-frame gauge to both,
-preserving normal and tangential motion. Admit replacement only when a supported
-whole-window bound establishes
+preserving normal and tangential motion. The relative velocity error is
 
 ```text
-E_v = sup_(A, time) ||v_C - v_R||_2 / V_ref <= eps_v = 0.01
+E_v = sup_(A, time) ||v_C - v_R||_2 / V_ref
 V_ref = sup_(A, time) ||v_R||_2 > 0
 ```
 
 The reference speed must be established on that same support, window and gauge.
 Sample maxima or endpoint agreement alone are not a certificate. If the reference
-speed is zero or unavailable, this relative criterion is unavailable: refuse it
+speed is zero or unavailable, this relative measure is unavailable: refuse it
 rather than insert a hidden speed floor. The declared validity window must not be
 shortened to hide an error, and the certificate must be revalidated on expiry.
-For the [linear zero-intercept rift control only](I01_TRANSITIONS.md), this gives
-`Pi_c = eps_v / (1 - eps_v) = 1/99`, approximately `0.01010101`. Nonlinear,
-history-dependent or plastic belts still need the actual error certificate.
+Record the comparison support and window in the consuming run and handoff identities.
 
-The value is the owner's fixed model-replacement accuracy budget, not a geological
-constant. Existing regional L2 benchmark gates supplied scale context, not proof
-of this maximum-norm bound or a universal 1% solver accuracy claim. This does not
-replace force, energy, conservation, iteration, mesh or timestep checks, or grant
-a 1% error allowance independently to every coupling operation. I09 must account
-for the combined error of the accepted replacement. Record the policy and
-comparison support/window in the consuming run and handoff identities.
-Do not relax the value to obtain a pass or to fit a run's step ceiling.
-
-Receipt-bound I01 case files that contain `"eps_v": null` remain unchanged as
-records of their earlier specification. This declaration resolves the missing
-production value; it does not retroactively certify those cases. No new paper or
-external benchmark was used to record the owner's decision.
+The frozen I01 separation records and case files still name `eps_v`. They describe their
+earlier specification and select no value.
 
 ## 5. Saving, reopening and continuing
 

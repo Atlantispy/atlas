@@ -50,8 +50,8 @@ mirror is [i01_closure_matrix_v1.json](../cases/i01_closure_matrix_v1.json).
   unselected irreversible-history and pending-wording statements describe those
   earlier specifications, not today's method-selection state. The selected
   [bond-history method](I01_SEPARATION_FEASIBILITY.md) owns the irreversible latch
-  and bonded/point-set distinction; [I02](I02_WORKFLOW.md#relative-plate-velocity-handoff-contract-eps_v)
-  owns the later `eps_v = 0.01` policy. The old null stays in the frozen case.
+  and bonded/point-set distinction; [I02](I02_WORKFLOW.md#replacing-a-coupled-plate-motion)
+  owns the comparison, and no separate `eps_v` allowance applies. The old null stays in the frozen case.
   Full lithosphere-event and whole-window certification remain outstanding.
   The frozen `I01_SEPARATION_LAW.md` command lines, and the frozen
   `cases/i01_closure_matrix_v1.json`, still reference the coding-safety checker
@@ -207,8 +207,8 @@ Feedback ownership and exchange rules not repeated here are in
   control. The homogeneous strip is admitted at 10%; the layered strip is honestly
   uncertified at 1%.
 - *Refused:* a derivative ratio as a nonlinear or plastic release.
-- *Numerical policy:* I02 records the owner-approved [`eps_v = 0.01`](I02_WORKFLOW.md#relative-plate-velocity-handoff-contract-eps_v)
-  (1%). The earlier receipt-bound controls remain unchanged and do not acquire new certification.
+- *Numerical policy:* I02 records that a replaced plate motion has
+  [no separate error allowance](I02_WORKFLOW.md#replacing-a-coupled-plate-motion). The earlier receipt-bound controls remain unchanged and do not acquire new certification.
 - *Remaining:* I09 compares coupled and replacement solutions
   with a declared norm, reference scale and history window (transitions §3); I05
   carries the belt state; I07 resolves belts.
@@ -442,7 +442,7 @@ Do not build these as further I01 prototypes. A new I01 control needs an MC item
 
 | ID | Owner | Work already assigned | Plan case |
 | --- | --- | --- | --- |
-| LS-I02 | I02 | Accepted-state contract, event calendar, candidate-validate-commit, owner-approved [`eps_v = 0.01` numerical contract](I02_WORKFLOW.md#relative-plate-velocity-handoff-contract-eps_v) (recorded 2 October 2026; I06.2/I07.2 consume, I09 enforces), persisted identity of issued states, once-only delivery transactions | plumbing |
+| LS-I02 | I02 | Accepted-state contract, event calendar, candidate-validate-commit, [comparison for a replaced plate motion](I02_WORKFLOW.md#replacing-a-coupled-plate-motion) with no separate allowance (I06/I07 use it, I09 applies it), persisted identity of issued states, once-only delivery transactions | plumbing |
 | LS-I03 | I03 | Implemented prescribed-history network: shared moving boundaries, compatible supplied junction paths, conservative spherical and transient transfers, regional bridges and joint supplied events. [Method and support limits](I03_SPHERICAL_NETWORK.md); [current review outcome](../../docs/CURRENT_STATE.md). Physical motion/event producers remain with later owners. | A, G |
 | LS-I04 | I04 | Starting family that consumes structure and inheritance; D1/D2 on the evolving sphere; force-parameter challenges; orientation-independent localisation on the production mesh | B, H |
 | LS-I05 | I05 | Heterogeneous deforming thermal/material bridge; conservative raw-history and irreversible bond-cohort transport; necking-chain belt state and per-column clocks; W06 occupied-material means and age distributions | A, F |
@@ -648,7 +648,7 @@ exponential-tail counterexample remains a mandatory refusal.
    through-thickness integrated strength requested by
    [transitions §11](I01_TRANSITIONS.md#11-mechanical-inputs-a-rupture-or-initiation-law-needs-from-d2)
    item 5, which MC-02 shares. The record also fixes the handoff norm, reference scale
-   and history window; `eps_v` stays with I02.
+   and history window. No separate `eps_v` allowance applies.
 2. The rules of section 6.1 (2) and (3), as refusal conditions. The negative example
    becomes a mandatory refusal case for any later separation tool.
 3. Reuse MC-04's already selected basal prescription, thermal/compositional source
@@ -664,8 +664,8 @@ The definitions also check the union of crust and mantle: an alternating-materia
 bridge may remain even if each subset has no complete side-to-side path. They
 keep geometric neck width separate from plastic-zone width and fix a whole-window
 maximum velocity norm, replacement reference speed and expiry rule. I02 records
-the approved [`eps_v = 0.01`](I02_WORKFLOW.md#relative-plate-velocity-handoff-contract-eps_v);
-that policy is not a wider nonlinear certificate.
+the [comparison](I02_WORKFLOW.md#replacing-a-coupled-plate-motion), which has no separate
+error allowance and is not a wider nonlinear certificate.
 
 **Decision boundary.** The shared diagnostic/evidence specification is selected.
 NA-01 alone closes no additional MC item. The selected MC-01 method still needs
@@ -674,7 +674,7 @@ I07's full resolved comparison before physical events can be admitted.
 **Next owner obligations.** I05 supplies supported material inputs and conservative
 cohort/bond transport; I07 implements the original full-neck comparison, including
 the negative example, fixed-ell refinement, thermal/material evolution and basal
-sensitivity; I03/I07 cover exterior and along-strike paths. I02's declared `eps_v`
+sensitivity; I03/I07 cover exterior and along-strike paths. I02's motion comparison
 and bounded persistence/commit machinery must be consumed by the later world event.
 This record starts none of those increments. I01's seven selections have bounded
 support; the integrating baseline records that scoped outcome as complete.

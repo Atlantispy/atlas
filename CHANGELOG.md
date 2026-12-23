@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev644 - 2026-12-23
+
+- Opening an I02 clock no longer builds and compares the full list of step times ([#138](https://github.com/Atlantispy/atlas/issues/138)). Creating or opening the ledger already makes that check, and still refuses a schedule whose steps can't be told apart. No timing was taken.
+- The documents no longer allow a separate 1% velocity error when a coupled plate motion is replaced by a simpler one. The owner withdrew it. Any difference now counts as error in each affected result, under the margins in [#123](https://github.com/Atlantispy/atlas/issues/123). [Replacing a coupled plate motion](tectonics/docs/I02_WORKFLOW.md#replacing-a-coupled-plate-motion) keeps the comparison method, which is not implemented. No code used the allowance.
+- `atlas-shared` remains at `0.1.51`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev643 - 2026-12-23
 
 - Removed fixed component-count and measurement-store limits on starting worlds ([#141](https://github.com/Atlantispy/atlas/issues/141)): `fresh_interval_driver.INITIAL_PARTITION` sets `max_components` to `None`, `prepared_interval_driver.MAX_PARTITION_COMPONENTS` and `runtime_joined_control._advance_current_interval` default to `None` (dropping the redundant internal type check), and `differential_geometry.py` skips the three upper-bound checks when `max_components is None` while keeping empty-region refusal intact.

@@ -137,10 +137,10 @@ handoff when Pi <= Pi_c,   Pi_c = eps_v / (1 - eps_v)
 nonlinear/history/plastic belt: actual coupled-versus-uncoupled error certificate required
 ```
 
-`eps_v` is the relative plate-velocity tolerance already accepted by the coupled
-controller (declared in I02's numerical contract, enforced by I09), not a geological
-constant. It is measured here against the uncoupled speed `v_inf`, not the old
-coupled speed; no production tolerance value is selected by this control.
+`eps_v` is a symbolic error tolerance for relative plate velocity in this control, not a
+geological constant. Atlas gives it no value: I02 records
+[how a replaced motion is judged](I02_WORKFLOW.md#replacing-a-coupled-plate-motion).
+The error is measured here against the uncoupled speed `v_inf`, not the old coupled speed.
 For the linear control, with active
 width `w`, far-field drag `R_far = D W v` and a Newtonian plane-strain belt
 `F_belt = 4 eta h (2v/w)`:
