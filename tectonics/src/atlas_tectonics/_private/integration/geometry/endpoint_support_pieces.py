@@ -65,12 +65,7 @@ def build_support_pieces(support, *, endpoint, integration_width, max_leaves, bu
     voxel = V.CartesianCell.from_record(row['voxel'], budget=budget)
     layer = V.RadialLayer(*(W._decode(row['radial_layer'][key]) for key in
                             ('radius_m', 'top_depth_m', 'bottom_depth_m')), budget=budget)
-    active = [part for part in row['components'] if not H._unbooked(booked, part['logical_cell_id'])]
-    if not active:
-        D._validate_unposed_support(support, row, endpoint=endpoint, budget=budget)
-        if unbooked is not None:
-            unbooked.extend(part['logical_cell_id'] for part in row['components'])
-        return []
+    # The endpoint provider sends wholly unbooked supports to the mesh directly.
     posed = D._mesh_posed_support(support, row, endpoint=endpoint, booked=booked, budget=budget).record()
     results = []
     for component in row['components']:

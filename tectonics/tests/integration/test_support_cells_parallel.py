@@ -160,7 +160,14 @@ class SupportWorkers(unittest.TestCase):
         first, second = list(booked)[:2]
         booked.pop(second)
         measures[supports[0].support_id, first, 'start']['lower_m3'] = qenc(0)
-        with patch.object(G, '_validate_unposed_support', side_effect=M.V.VolumeError('second')):
+        queries = M.ComponentVolumeQueries
+
+        def fail_second(support, **kwargs):
+            if support.support_id == supports[1].support_id:
+                raise M.V.VolumeError('second')
+            return queries(support, **kwargs)
+
+        with patch.object(M, 'ComponentVolumeQueries', fail_second):
             with self.assertRaisesRegex(M.V.VolumeError, 'no certified positive'):
                 run(policy)
             booked.pop(first)

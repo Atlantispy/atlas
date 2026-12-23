@@ -454,12 +454,9 @@ def _unbooked(booked, logical):
 def _unposed(booked, row):
     """True when the exact closure books no material in any component of a support.
 
-    Both passes over the supports leave every unbooked component before they
-    read a pose, so the poses of such a support are never used and are not
-    computed after their retained input fields have been validated. The support
-    is still read, its voxel and radial layer are still rebuilt, and each of
-    its components is still counted as unbooked. Unproven constraint shapes use
-    the original pose path. Without a closure every support is posed.
+    Neither mesh pass needs pose inputs for a wholly unbooked support.
+    Both still rebuild its voxel and radial layer, and the piece pass counts
+    each unbooked component. Without a closure every support is posed.
     """
     return booked is not None and all(_unbooked(booked, c['logical_cell_id']) for c in row['components'])
 
@@ -480,7 +477,6 @@ def _support_cells(support, *, endpoint, integration_width, max_leaves, budget, 
         posed = D._posed_support_data(row, support.support_id, endpoint=endpoint, budget=budget)
     elif _unposed(booked, row):
         posed = None
-        D._validate_unposed_support(support, row, endpoint=endpoint, budget=budget)
     else:
         posed = D._mesh_posed_support_data(support, row, endpoint=endpoint, booked=booked,
                                            budget=budget, pose_memo=pose_memo, arena=arena, _raw=True)

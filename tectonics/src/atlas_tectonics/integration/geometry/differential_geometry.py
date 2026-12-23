@@ -4571,17 +4571,6 @@ def _posed_support_data(record, support_id, *, endpoint, budget):
         return _posed_support_record_for_id(support_id, record, endpoint, posed)
 
 
-def _validate_unposed_support(support, record, *, endpoint, budget):
-    """Read all pose inputs when no numerical representative will be consumed."""
-    record, time = _support_pose_input(support, endpoint, budget, record)
-    with B._Arena(budget) as arena:
-        for _, value in record['constraints'].items():
-            if not _constraint_pose(value, time, time, 24, arena, _validate_only=True):
-                _constraint_pose(value, time, time, 24, arena)
-        # Keep the exact required metadata reads of the retained pose route.
-        _posed_support_record(support, record, endpoint, {})
-
-
 def posed_support(support, *, endpoint, budget):
     """Shared rational plane representatives plus rigorously bounded true errors.
 
@@ -4725,9 +4714,9 @@ def _make_mesh_constraint_pose(arena, pose_memo=None):
 def _mesh_posed_support_data(support, record, *, endpoint, booked, budget, pose_memo=None, arena=None, _raw=False):
     """Private partial pose data for the mesh's booked components without issuing JSON.
 
-    Every constraint is still visited in its original order. Unused constraints
-    retain the shared decoder/shape validation and numerical fallback used by
-    the all-unbooked mesh route.
+    Visit constraints in their original order. For constraints outside the
+    booked components, keep the shared decoder and shape checks and fall back
+    to the full pose calculation when needed.
     """
     record, time = _support_pose_input(support, endpoint, budget, record)
     filtered = _mesh_pose_filter(record, booked)
@@ -4753,12 +4742,12 @@ def _mesh_posed_support_data(support, record, *, endpoint, booked, budget, pose_
 def _mesh_posed_support(support, record, *, endpoint, booked, budget):
     """Private partial pose for the mesh's booked components, never public coverage.
 
-    Every constraint is still visited in its original order. Unused constraints
-    retain the shared decoder/shape validation and numerical fallback used by
-    the all-unbooked mesh route. Only needed representatives are encoded. The
-    original issue lease owns the resulting bytes, including the complete
-    physical constraint record and metadata; no additional retained collection
-    or optional reservation is introduced. The public posed_support is intact.
+    _mesh_posed_support_data visits constraints in their original order and
+    handles validation and numerical fallback for unused constraints.
+    Only needed representatives are encoded. The original issue lease owns
+    the resulting bytes, including the complete physical constraint record
+    and metadata. No extra collection or optional reservation is needed.
+    The public posed_support is intact.
     """
     result = _mesh_posed_support_data(support, record, endpoint=endpoint, booked=booked, budget=budget)
     return _issue(DifferentialMeasure, result, budget)

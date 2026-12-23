@@ -3,6 +3,11 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev612 - 2026-12-23
+
+- When no component of a support has booked volume, the thermal mesh now records the unbooked cells in order without reading pose constraints it will never use. Supports with booked volume still follow the existing constraint checks.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev611 - 2026-12-23
 
 - High-precision heat cells no longer sum each face's cell moments over its quadrature points a second time. They now come from the face projection, which has just been solved from the same moments. Ordinary cells don't change.
