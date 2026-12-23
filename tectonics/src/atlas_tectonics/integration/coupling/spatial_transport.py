@@ -485,12 +485,38 @@ class PreparedSpatialTransport:
                 diagonal = tuple(b+f for b, f in zip(end, out))
                 surface_cache = dict(physical_surfaces or {})
                 physical, _ = _physical_cell_keys(geometry, stock_keys=stock_keys,
-                    physical_surfaces=surface_cache)
+                    physical_surfaces=surface_cache, include_chart=False)
                 physical_values = [physical[row['cell_id']] for row in rows]
-                self._equivariant = (any(v is None for v in physical_values) or
-                                     len(set(physical_values)) != nc)
-                order = (tuple(range(nc)) if self._equivariant else
-                         tuple(sorted(range(nc), key=physical_values.__getitem__)))
+                if any(v is None for v in physical_values):
+                    self._equivariant = True
+                    order = tuple(range(nc))
+                else:
+                    counts = {}
+                    for v in physical_values:
+                        counts[v] = counts.get(v, 0) + 1
+                    if len(counts) == nc:
+                        # All chart-free physical keys are distinct: skip secondary wrapper allocation.
+                        self._equivariant = False
+                        order = tuple(sorted(range(nc), key=physical_values.__getitem__))
+                    else:
+                        inflows = {i: [] for i, v in enumerate(physical_values) if counts[v] > 1}
+                        outflows = {i: [] for i in inflows}
+                        for i, j, volume in transfers:
+                            if i in outflows:
+                                outflows[i].append(volume)
+                            if j in inflows:
+                                inflows[j].append(volume)
+                        # Uniform (physical_key, secondary) shape; singletons use () so types never clash.
+                        sort_keys = [
+                            (v, (start[i], end[i], tuple(sorted(inflows[i])), tuple(sorted(outflows[i]))))
+                            if i in inflows else (v, ())
+                            for i, v in enumerate(physical_values)
+                        ]
+                        self._equivariant = len(set(sort_keys)) != nc
+                        order = (tuple(range(nc)) if self._equivariant else
+                                 tuple(sorted(range(nc), key=sort_keys.__getitem__)))
+                        del inflows, outflows, sort_keys
+                    del counts
                 inverse = [None] * nc
                 for ordered, original in enumerate(order):
                     inverse[original] = ordered

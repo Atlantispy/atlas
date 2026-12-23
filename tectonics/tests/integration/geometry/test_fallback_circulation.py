@@ -77,10 +77,16 @@ class FallbackCirculation(unittest.TestCase):
                             self.assertEqual({r['face_id']: r['volume_m3'] for r in graph[field]}, {'x': one, 'y': one})
                         if mode == 'minimum':
                             self.assertEqual(graph['geometric_rebase_minimum']['objective_m3'], one)
+                            self.assertNotIn('minimax', graph['geometric_rebase_minimum']['method'])
+                        if mode in ('feasible', 'minimum'):
+                            self.assertNotIn('minimax', graph['selection'])
+                            self.assertNotIn('undecided', graph['selection'])
                 if total == 1:
                     surfaces = {'x': (0,), 'y': (1,)}
+                    half = D._enc(Q(1, 2))
                     graph = D.select_geometry(record, budget=self.budget, physical_surfaces=surfaces)
-                    self.assertEqual([(r['face_id'], r['volume_m3']) for r in graph['transfers']], [('x', one)])
+                    self.assertEqual({r['face_id']: r['volume_m3'] for r in graph['transfers']},
+                                     {'x': half, 'y': half})
 
     def test_only_optimal_cycles_count(self):
         edges = [('b', 'a', Q(1), Q(1), 0), ('a', 'b', Q(0), Q(2), -1), ('a', 'b', Q(0), Q(2), 1)]

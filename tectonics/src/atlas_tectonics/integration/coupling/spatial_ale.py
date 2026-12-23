@@ -656,8 +656,609 @@ def _read_surface_key(record, face):
     return None
 
 
+def _tarjan_scc(node_count, adj):
+    """Iterative Tarjan SCC returning component IDs for 0..node_count-1."""
+    index = 0
+    indices = [-1] * node_count
+    lowlink = [0] * node_count
+    on_stack = [False] * node_count
+    stack = []
+    scc_id = [-1] * node_count
+    scc_count = 0
+    call_stack = []
+    for start in range(node_count):
+        if indices[start] != -1:
+            continue
+        indices[start] = lowlink[start] = index
+        index += 1
+        stack.append(start)
+        on_stack[start] = True
+        call_stack.append((start, 0))
+        while call_stack:
+            v, ni = call_stack[-1]
+            nbrs = adj[v]
+            if ni < len(nbrs):
+                call_stack[-1] = (v, ni + 1)
+                w = nbrs[ni]
+                if indices[w] == -1:
+                    indices[w] = lowlink[w] = index
+                    index += 1
+                    stack.append(w)
+                    on_stack[w] = True
+                    call_stack.append((w, 0))
+                elif on_stack[w] and indices[w] < lowlink[v]:
+                    lowlink[v] = indices[w]
+            else:
+                call_stack.pop()
+                if call_stack:
+                    parent = call_stack[-1][0]
+                    if lowlink[v] < lowlink[parent]:
+                        lowlink[parent] = lowlink[v]
+                if lowlink[v] == indices[v]:
+                    while True:
+                        w = stack.pop()
+                        on_stack[w] = False
+                        scc_id[w] = scc_count
+                        if w == v:
+                            break
+                    scc_count += 1
+    return scc_id
+
+
+def _uncertain_end_edges(rows, faces, edges, *, arena):
+    """Original edge indices of non-port cells with lo_end == 0 < hi_end locally reachable."""
+    offset = 2 * len(rows)
+    ops = [
+        edges[2 * at][2]
+        for at, row in enumerate(rows)
+        if row.get('kind') != 'algebraic-port'
+        and edges[2 * at + 1][2] == 0
+        and edges[2 * at + 1][3] > 0
+    ]
+    for fi in range(len(faces)):
+        ops.append(edges[offset + fi][2])
+        ops.append(edges[offset + fi][3])
+    with V._work(ops, arena.resource, convert_values=False):
+        in_lo, out_hi = {}, {}
+        for fi, face in enumerate(faces):
+            lo_f, hi_f = edges[offset + fi][2:]
+            r_id, d_id = face['receiver'], face['donor']
+            in_lo[r_id] = in_lo.get(r_id, Q(0)) + lo_f
+            out_hi[d_id] = out_hi.get(d_id, Q(0)) + hi_f
+        return tuple(
+            2 * at + 1
+            for at, row in enumerate(rows)
+            if row.get('kind') != 'algebraic-port'
+            and edges[2 * at + 1][2] == 0
+            and edges[2 * at + 1][3] > 0
+            and edges[2 * at][2] + in_lo.get(row['cell_id'], Q(0)) - out_hi.get(row['cell_id'], Q(0)) <= 0
+        )
+
+
+def _resolve_tied_circulation(nodes, edges, values, *, potentials=None, expanded_segments=None,
+                              uncertain_end_edges=(), port_nodes=(), total_edges=(),
+                              start_edges=(), arena):
+    """Exact lexicographic Chebyshev minimax tie resolution on Stage 1's optimal face.
+
+    All edge index arguments and ``expanded_segments`` are in uncollapsed original
+    edge order ``0..len(edges)-1``. ``potentials`` is keyed by node ID (None means
+    all zero). Stage-1 optimal-face SCC narrowing is sufficient-only; Tier 0 zeroes
+    strictly isolated zero-volume groups; Tier 1 resolves physical non-total face
+    streams; Tier 2 resolves remaining free start edges; node balances fix the rest.
+    """
+    node_list = list(nodes)
+    n_nodes = len(node_list)
+    n_edges = len(edges)
+    if n_edges == 0:
+        return (), dict(
+            rule='exact-rational-lexicographic-minimax-chebyshev',
+            tied_stream_count=0,
+            tied_start_count=0,
+            uncertain_end_count=0,
+            max_stream_half_width_m3=E._enc(0),
+        )
+
+    labels = {key: i for i, key in enumerate(node_list)}
+    reservoir = node_list[0]
+    uncertain_set = set(uncertain_end_edges)
+    port_set = set(port_nodes)
+    total_set = set(total_edges)
+    start_set = set(start_edges)
+    end_set = {e for e, (_, b, _, _) in enumerate(edges) if e not in start_set and b == reservoir}
+    stream_set = {e for e in range(n_edges) if e not in start_set and e not in end_set and e not in total_set}
+    start_edge_of = {edges[e][1]: e for e in start_set}
+    end_edge_of = {edges[e][0]: e for e in end_set}
+    pot = potentials if potentials is not None else {}
+
+    out_node = '__atlas_out__'
+    while out_node in labels:
+        out_node += '_'
+
+    segments = (
+        tuple(
+            ((a, b, lo, hi, 1 if e in uncertain_set else 0, values[e]),)
+            for e, (a, b, lo, hi) in enumerate(edges)
+        )
+        if expanded_segments is None
+        else expanded_segments
+    )
+
+    # Stage-1 optimal-face narrowing (sufficient-only cross-SCC freeze).
+    adj_t = [[] for _ in range(n_nodes)]
+    tight_arcs = 0
+    for segs in segments:
+        for a, b, lo_s, hi_s, cost_s, x_s in segs:
+            if lo_s == hi_s:
+                continue
+            u, v = labels[a], labels[b]
+            if cost_s + pot.get(a, 0) != pot.get(b, 0):
+                continue
+            if x_s < hi_s:
+                adj_t[u].append(v)
+                tight_arcs += 1
+            if x_s > lo_s:
+                adj_t[v].append(u)
+                tight_arcs += 1
+    arena.work(8 * (n_nodes + tight_arcs))
+    scc = _tarjan_scc(n_nodes, adj_t)
+
+    cur_lo = [Q(0)] * n_edges
+    cur_hi = [Q(0)] * n_edges
+    cur_x = [Q(0)] * n_edges
+    witness_ok = [True] * n_edges
+    seg_ops = [v for segs in segments for _, _, lo_s, hi_s, _, x_s in segs for v in (lo_s, hi_s, x_s)]
+    with V._work(seg_ops, arena.resource, convert_values=False):
+        for e, segs in enumerate(segments):
+            lo_acc, hi_acc, x_acc = Q(0), Q(0), Q(0)
+            for a, b, lo_s, hi_s, cost_s, x_s in segs:
+                u, v = labels[a], labels[b]
+                if lo_s == hi_s or cost_s + pot.get(a, 0) != pot.get(b, 0) or scc[u] != scc[v]:
+                    lo_acc += x_s
+                    hi_acc += x_s
+                else:
+                    lo_acc += lo_s
+                    hi_acc += hi_s
+                x_acc += x_s
+            cur_lo[e], cur_hi[e], cur_x[e] = lo_acc, hi_acc, x_acc
+    del seg_ops
+    arena.keep((*cur_lo, *cur_hi, *cur_x, *(p for p in pot.values() if p)), 16 * (n_nodes + n_edges))
+
+    incident_all = [[] for _ in range(n_nodes)]
+    for e, (a, b, _, _) in enumerate(edges):
+        u, v = labels[a], labels[b]
+        incident_all[u].append(e)
+        if v != u:
+            incident_all[v].append(e)
+
+    def propagate_forced_balances():
+        arena.work(8 * (n_nodes + n_edges))
+        queue = deque(i for i in range(n_nodes) if node_list[i] != reservoir)
+        queued = [node_list[i] != reservoir for i in range(n_nodes)]
+        while queue:
+            u = queue.popleft()
+            queued[u] = False
+            free_e = None
+            free_count = 0
+            for e in incident_all[u]:
+                if cur_lo[e] < cur_hi[e]:
+                    a, b = edges[e][0], edges[e][1]
+                    if a == b:
+                        continue
+                    free_e = e
+                    free_count += 1
+                    if free_count > 1:
+                        break
+            if free_count != 1:
+                continue
+            node = node_list[u]
+            fixed_net = Q(0)
+            ops = []
+            for e in incident_all[u]:
+                if e == free_e:
+                    continue
+                a, b = edges[e][0], edges[e][1]
+                if a == b:
+                    continue
+                ops.append(cur_lo[e])
+            with V._work(ops, arena.resource, convert_values=False):
+                for e in incident_all[u]:
+                    if e == free_e:
+                        continue
+                    a, b = edges[e][0], edges[e][1]
+                    if a == b:
+                        continue
+                    if b == node:
+                        fixed_net += cur_lo[e]
+                    else:
+                        fixed_net -= cur_lo[e]
+                val = -fixed_net if edges[free_e][1] == node else fixed_net
+            cur_lo[free_e] = cur_hi[free_e] = cur_x[free_e] = val
+            arena.keep((val,), 3)
+            a_i, b_i = labels[edges[free_e][0]], labels[edges[free_e][1]]
+            for w in (a_i, b_i):
+                if node_list[w] != reservoir and not queued[w]:
+                    queued[w] = True
+                    queue.append(w)
+
+    # Tier 0: strictly isolated zero-volume groups (checked on full graph in O(V + E)).
+    adj_pos = [[] for _ in range(n_nodes)]
+    pos_edges = 0
+    for e, (a, b, _, _) in enumerate(edges):
+        if cur_hi[e] > 0:
+            u, v = labels[a], labels[b]
+            if u != v:
+                adj_pos[u].append(v)
+                adj_pos[v].append(u)
+                pos_edges += 1
+    arena.work(8 * (n_nodes + pos_edges))
+    comp_of = [-1] * n_nodes
+    comp_ok = []
+    for root in range(n_nodes):
+        if comp_of[root] != -1:
+            continue
+        cid = len(comp_ok)
+        ok = True
+        queue = deque([root])
+        comp_of[root] = cid
+        while queue:
+            u = queue.popleft()
+            n = node_list[u]
+            if (n == reservoir or n in port_set
+                    or (n in start_edge_of and cur_hi[start_edge_of[n]] > 0)
+                    or (n in end_edge_of and cur_hi[end_edge_of[n]] > 0)):
+                ok = False
+            for w in adj_pos[u]:
+                if comp_of[w] == -1:
+                    comp_of[w] = cid
+                    queue.append(w)
+        comp_ok.append(ok)
+    # Any internal edge with lo > 0 disqualifies its component from zeroing.
+    for e, (a, b, _, _) in enumerate(edges):
+        if cur_lo[e] > 0:
+            ca, cb = comp_of[labels[a]], comp_of[labels[b]]
+            if ca == cb:
+                comp_ok[ca] = False
+    for e, (a, b, _, _) in enumerate(edges):
+        if cur_hi[e] > 0:
+            ca, cb = comp_of[labels[a]], comp_of[labels[b]]
+            if ca == cb and comp_ok[ca]:
+                cur_lo[e] = cur_hi[e] = cur_x[e] = Q(0)
+
+    def split_components(tier_set, sc_arena):
+        """Slack-cell split into one OUT node; return (self_loops, islands, ma_map, mb_map, net)."""
+        ma_map, mb_map = {}, {}
+        net = {}
+        self_loops = []
+        free_by_node = {}
+        with V._work((*cur_lo, *cur_hi), sc_arena.resource, convert_values=False):
+            face_in_lo, face_in_hi, face_out_lo, face_out_hi = {}, {}, {}, {}
+            for e, (a, b, _, _) in enumerate(edges):
+                if e in start_set or e in end_set or a == b:
+                    continue
+                lo_e, hi_e = cur_lo[e], cur_hi[e]
+                face_in_lo[b] = face_in_lo.get(b, Q(0)) + lo_e
+                face_in_hi[b] = face_in_hi.get(b, Q(0)) + hi_e
+                face_out_lo[a] = face_out_lo.get(a, Q(0)) + lo_e
+                face_out_hi[a] = face_out_hi.get(a, Q(0)) + hi_e
+            slack_cells = set()
+            for node, se in start_edge_of.items():
+                if node == reservoir or node in port_set or cur_lo[se] != cur_hi[se]:
+                    continue
+                ee = end_edge_of.get(node)
+                if ee is None:
+                    continue
+                s_val = cur_lo[se]
+                min_end = s_val + face_in_lo.get(node, Q(0)) - face_out_hi.get(node, Q(0))
+                max_end = s_val + face_in_hi.get(node, Q(0)) - face_out_lo.get(node, Q(0))
+                if cur_lo[ee] <= min_end and max_end <= cur_hi[ee]:
+                    slack_cells.add(node)
+            dropped_ends = {end_edge_of[node] for node in slack_cells}
+            def mapped(n):
+                return out_node if (n == reservoir or n in slack_cells) else n
+            for e, (a, b, _, _) in enumerate(edges):
+                if e in dropped_ends:
+                    continue
+                ma, mb = mapped(a), mapped(b)
+                ma_map[e], mb_map[e] = ma, mb
+                if cur_lo[e] == cur_hi[e]:
+                    if ma != mb:
+                        val = cur_lo[e]
+                        if ma != out_node:
+                            net[ma] = net.get(ma, Q(0)) - val
+                        if mb != out_node:
+                            net[mb] = net.get(mb, Q(0)) + val
+                    continue
+                if ma == mb:
+                    if e in tier_set:
+                        self_loops.append(e)
+                    continue
+                if ma != out_node:
+                    free_by_node.setdefault(ma, []).append(e)
+                if mb != out_node:
+                    free_by_node.setdefault(mb, []).append(e)
+        if net:
+            sc_arena.keep(tuple(net.values()), len(net))
+        sc_arena.work(8 * (len(free_by_node) + n_edges))
+        visited = set()
+        islands = []
+        for root in free_by_node:
+            if root in visited:
+                continue
+            comp = []
+            comp_free_set = set()
+            queue = deque([root])
+            visited.add(root)
+            while queue:
+                node = queue.popleft()
+                comp.append(node)
+                for e in free_by_node[node]:
+                    comp_free_set.add(e)
+                    for other in (ma_map[e], mb_map[e]):
+                        if other != out_node and other not in visited:
+                            visited.add(other)
+                            queue.append(other)
+            comp_free = sorted(comp_free_set)
+            comp_active = [e for e in comp_free if e in tier_set]
+            if comp_active:
+                islands.append((comp, comp_free, comp_active))
+        return self_loops, islands, ma_map, mb_map, net
+
+    def build_fixed_edges(comp, net):
+        fixed = []
+        for node in comp:
+            val = net.get(node, Q(0))
+            if val > 0:
+                fixed.append((out_node, node, val, val))
+            elif val < 0:
+                fixed.append((node, out_node, -val, -val))
+        return fixed
+
+    def solve_tier(tier_set):
+        propagate_forced_balances()
+        tied_count = 0
+        max_half = Q(0)
+        mid, half = {}, {}
+        e_act = set()
+        with B._ChildArena(arena) as entry_arena:
+            self_loops, islands, ma_map, mb_map, net = split_components(tier_set, entry_arena)
+            # Fast path 1: single unconstrained objective edge (both endpoints in OUT or self-loop).
+            for e in self_loops:
+                lo_e, hi_e = cur_lo[e], cur_hi[e]
+                with V._work((lo_e, hi_e), arena.resource, convert_values=False):
+                    mid_e = (lo_e + hi_e) / 2
+                    half_e = (hi_e - lo_e) / 2
+                arena.keep((mid_e, half_e), 16)
+                cur_lo[e] = cur_hi[e] = cur_x[e] = mid_e
+                tied_count += 1
+                if half_e > max_half:
+                    max_half = half_e
+
+            for comp, comp_free, comp_active in islands:
+                # Fast path 2 (Round 1 only): all-objective single balance with fixed other terms.
+                if len(comp) == 1 and len(comp_active) == len(comp_free):
+                    from atlas_tectonics.integration.geometry.collar_geometry import _partition
+                    node = comp[0]
+                    incoming = [e for e in comp_free if mb_map[e] == node]
+                    outgoing = [e for e in comp_free if ma_map[e] == node]
+                    target = -net.get(node, Q(0))
+                    arena.work(16 * len(comp_free))
+                    with V._work((target, *(cur_lo[e] for e in comp_free), *(cur_hi[e] for e in comp_free)),
+                                 arena.resource, convert_values=False):
+                        sum_in_lo = sum((cur_lo[e] for e in incoming), Q(0))
+                        sum_in_hi = sum((cur_hi[e] for e in incoming), Q(0))
+                        sum_out_lo = sum((cur_lo[e] for e in outgoing), Q(0))
+                        sum_out_hi = sum((cur_hi[e] for e in outgoing), Q(0))
+                        in_bounds, out_bounds = [], []
+                        for e in incoming:
+                            lo_i = max(cur_lo[e], target + sum_out_lo - (sum_in_hi - cur_hi[e]))
+                            hi_i = min(cur_hi[e], target + sum_out_hi - (sum_in_lo - cur_lo[e]))
+                            in_bounds.append((e, lo_i, hi_i))
+                        for e in outgoing:
+                            lo_j = max(cur_lo[e], sum_in_lo - target - (sum_out_hi - cur_hi[e]))
+                            hi_j = min(cur_hi[e], sum_in_hi - target - (sum_out_lo - cur_lo[e]))
+                            out_bounds.append((e, lo_j, hi_j))
+                        part_bounds = ([(lo_i, hi_i) for _, lo_i, hi_i in in_bounds] +
+                                       [(Q(0), hi_j - lo_j) for _, lo_j, hi_j in out_bounds])
+                        part_total = target + sum((hi_j for _, _, hi_j in out_bounds), Q(0))
+                        solved = _partition(part_bounds, part_total)
+                        in_vals = list(solved[:len(in_bounds)])
+                        out_vals = [hi_j - solved[len(in_bounds) + k]
+                                    for k, (_, _, hi_j) in enumerate(out_bounds)]
+                        for (e, lo_e, hi_e), val in zip(in_bounds + out_bounds, in_vals + out_vals, strict=True):
+                            if lo_e < hi_e:
+                                tied_count += 1
+                                half_e = (hi_e - lo_e) / 2
+                                if half_e > max_half:
+                                    max_half = half_e
+                            cur_lo[e] = cur_hi[e] = cur_x[e] = val
+                    arena.keep(tuple(cur_x[e] for e in comp_free), 16 * len(comp_free))
+                    continue
+
+                # General exact implied bounds [L_e, U_e] computed once at tier entry.
+                island_nodes = [out_node] + comp
+                fixed_edges = build_fixed_edges(comp, net)
+                for e in comp_active:
+                    lo_e, hi_e = cur_lo[e], cur_hi[e]
+                    if witness_ok[e] and cur_x[e] == hi_e:
+                        u_e = hi_e
+                    else:
+                        test_edges = fixed_edges + [
+                            (ma_map[ei], mb_map[ei], hi_e, hi_e) if ei == e
+                            else (ma_map[ei], mb_map[ei], cur_lo[ei], cur_hi[ei])
+                            for ei in comp_free
+                        ]
+                        try:
+                            with B._ChildArena(entry_arena) as sub:
+                                _circulation(island_nodes, test_edges, sub, require_unique=False)
+                            u_e = hi_e
+                        except GCLInfeasible as exc:
+                            with V._work((hi_e, exc.unsatisfied_m3), arena.resource, convert_values=False):
+                                u_e = hi_e - exc.unsatisfied_m3
+                    if witness_ok[e] and cur_x[e] == lo_e:
+                        l_e = lo_e
+                    else:
+                        test_edges = fixed_edges + [
+                            (ma_map[ei], mb_map[ei], lo_e, lo_e) if ei == e
+                            else (ma_map[ei], mb_map[ei], cur_lo[ei], cur_hi[ei])
+                            for ei in comp_free
+                        ]
+                        try:
+                            with B._ChildArena(entry_arena) as sub:
+                                _circulation(island_nodes, test_edges, sub, require_unique=False)
+                            l_e = lo_e
+                        except GCLInfeasible as exc:
+                            with V._work((lo_e, exc.unsatisfied_m3), arena.resource, convert_values=False):
+                                l_e = lo_e + exc.unsatisfied_m3
+                    cur_lo[e], cur_hi[e] = l_e, u_e
+                    if l_e == u_e:
+                        cur_x[e] = l_e
+                        arena.keep((l_e,), 3)
+                    else:
+                        with V._work((l_e, u_e), arena.resource, convert_values=False):
+                            mid[e] = (l_e + u_e) / 2
+                            half[e] = (u_e - l_e) / 2
+                        arena.keep((l_e, u_e, mid[e], half[e]), 16)
+                        e_act.add(e)
+                        tied_count += 1
+                        if half[e] > max_half:
+                            max_half = half[e]
+
+        # Round 2+: Newton/Dinkelbach cut-peeling with preserved original (mid, half).
+        while e_act:
+            with B._ChildArena(arena) as round_arena:
+                sub_loops, sub_islands, ma_map, mb_map, net = split_components(e_act, round_arena)
+                for e in sub_loops:
+                    cur_lo[e] = cur_hi[e] = cur_x[e] = mid[e]
+                    e_act.discard(e)
+                for sub_comp, sub_free, sub_active in sub_islands:
+                    sub_active_set = set(sub_active)
+                    sub_nodes = [out_node] + sub_comp
+                    sub_labels = {key: i for i, key in enumerate(sub_nodes)}
+                    sub_fixed = build_fixed_edges(sub_comp, net)
+                    n_fixed = len(sub_fixed)
+                    alpha = Q(0)
+                    alpha_lease = None
+                    trial_lease = None
+                    trial_edges = None
+                    sol_lease = None
+                    sol_vals = None
+                    try:
+                        while True:
+                            with V._work((alpha, *(mid[ei] for ei in sub_active), *(half[ei] for ei in sub_active)),
+                                         round_arena.resource, convert_values=False):
+                                next_trial = list(sub_fixed)
+                                for ei in sub_free:
+                                    if ei in sub_active_set:
+                                        delta = alpha * half[ei]
+                                        next_trial.append((ma_map[ei], mb_map[ei], mid[ei] - delta, mid[ei] + delta))
+                                    else:
+                                        next_trial.append((ma_map[ei], mb_map[ei], cur_lo[ei], cur_hi[ei]))
+                            next_trial_vals = tuple(v for _, _, lo_t, hi_t in next_trial for v in (lo_t, hi_t))
+                            next_trial_lease = round_arena.resource.reserve(
+                                B._keep_bytes(next_trial_vals, len(next_trial)),
+                                category='curved-volume-scratch',
+                            )
+                            del next_trial_vals
+                            next_trial_lease.__enter__()
+                            if trial_lease is not None:
+                                trial_lease.__exit__(None, None, None)
+                            trial_edges, trial_lease = next_trial, next_trial_lease
+                            del next_trial
+                            try:
+                                with B._ChildArena(round_arena) as sub:
+                                    x_sol = _circulation(sub_nodes, trial_edges, sub, require_unique=False)
+                                    # Fund escaping solution slice on parent before _ChildArena exits.
+                                    sol_vals = tuple(x_sol[n_fixed:])
+                                    del x_sol
+                                    pending_sol_lease = round_arena.resource.reserve(
+                                        B._keep_bytes(sol_vals, len(sol_vals)),
+                                        category='curved-volume-scratch',
+                                    )
+                                    pending_sol_lease.__enter__()
+                                    sol_lease = pending_sol_lease
+                                break
+                            except GCLInfeasible as exc:
+                                cut = set(exc.cut_cell_ids)
+                                with V._work((alpha, exc.unsatisfied_m3, *(half[ei] for ei in sub_active)),
+                                             round_arena.resource, convert_values=False):
+                                    h_cut = sum(
+                                        (half[ei] for ei in sub_active if (ma_map[ei] in cut) != (mb_map[ei] in cut)),
+                                        Q(0),
+                                    )
+                                    if h_cut <= 0:
+                                        raise V.VolumeError('minimax cut contains no active edge')
+                                    next_alpha = alpha + exc.unsatisfied_m3 / h_cut
+                                next_alpha_lease = round_arena.resource.reserve(
+                                    B._keep_bytes((next_alpha,), 1),
+                                    category='curved-volume-scratch',
+                                )
+                                next_alpha_lease.__enter__()
+                                if alpha_lease is not None:
+                                    alpha_lease.__exit__(None, None, None)
+                                alpha, alpha_lease = next_alpha, next_alpha_lease
+                        frozen = []
+                        if alpha == 0:
+                            for ei in sub_free:
+                                if ei in sub_active_set:
+                                    cur_lo[ei] = cur_hi[ei] = cur_x[ei] = mid[ei]
+                                    e_act.discard(ei)
+                                else:
+                                    # Original Stage-1 witness may no longer satisfy frozen midpoints.
+                                    witness_ok[ei] = False
+                        else:
+                            adj_a = [[] for _ in range(len(sub_nodes))]
+                            arcs_a = 0
+                            for k, ei in enumerate(sub_free):
+                                _, _, lo_a, hi_a = trial_edges[n_fixed + k]
+                                if lo_a == hi_a:
+                                    continue
+                                u, v = sub_labels[ma_map[ei]], sub_labels[mb_map[ei]]
+                                x_e = sol_vals[k]
+                                if x_e < hi_a:
+                                    adj_a[u].append(v)
+                                    arcs_a += 1
+                                if x_e > lo_a:
+                                    adj_a[v].append(u)
+                                    arcs_a += 1
+                            round_arena.work(8 * (len(sub_nodes) + arcs_a))
+                            scc_a = _tarjan_scc(len(sub_nodes), adj_a)
+                            for k, ei in enumerate(sub_free):
+                                if scc_a[sub_labels[ma_map[ei]]] != scc_a[sub_labels[mb_map[ei]]]:
+                                    val = sol_vals[k]
+                                    cur_lo[ei] = cur_hi[ei] = cur_x[ei] = val
+                                    frozen.append(val)
+                                    e_act.discard(ei)
+                                else:
+                                    witness_ok[ei] = False
+                        if frozen:
+                            arena.keep(tuple(frozen), len(frozen))
+                    finally:
+                        sol_vals = None
+                        if sol_lease is not None:
+                            sol_lease.__exit__(None, None, None)
+                        if trial_lease is not None:
+                            trial_lease.__exit__(None, None, None)
+                        if alpha_lease is not None:
+                            alpha_lease.__exit__(None, None, None)
+                        trial_edges = None
+        propagate_forced_balances()
+        if max_half:
+            arena.keep((max_half,), 1)
+        return tied_count, max_half
+
+    tied_stream_count, max_stream_half_width = solve_tier(stream_set)
+    tied_start_count, _ = solve_tier(start_set)
+    return tuple(cur_x), dict(
+        rule='exact-rational-lexicographic-minimax-chebyshev',
+        tied_stream_count=tied_stream_count,
+        tied_start_count=tied_start_count,
+        uncertain_end_count=len(uncertain_end_edges),
+        max_stream_half_width_m3=E._enc(max_stream_half_width),
+    )
+
+
 def _physical_cell_keys(record, *, stock_keys=None, physical_surfaces=None, arena=None,
-                        _validated_transfers=False):
+                        _validated_transfers=False, include_chart=True):
     """Call-local physical keys; None means no established unique order.
 
     IDs retrieve geometry or authenticate the finite port constructor. They
@@ -694,11 +1295,13 @@ def _physical_cell_keys(record, *, stock_keys=None, physical_surfaces=None, aren
                 if region is not None:
                     detail = region
                 elif differential and type(row.get('shape_key')) is str:
-                    optional_chart = (0, chart) if type(chart) is int else (1,)
+                    optional_chart = ((0, chart) if type(chart) is int else (1,)) if include_chart else (1,)
                     detail = (1, optional_chart, row['shape_key'])
-                elif differential and type(chart) is int:
+                elif differential and include_chart and type(chart) is int:
                     detail = (1, (0, chart), '')
-                # A sister chart is a retrieval token, never a physical order.
+                # A sister chart is a retrieval token, never a physical order:
+                # Stage 1 retains it for free-sister traversal, Stage 2 removes
+                # it, and transport passes include_chart=False.
                 exterior_details[key] = detail
                 value = base_key
         elif kind in ('inventory', 'finite-inventory'):
@@ -951,12 +1554,40 @@ def _close_record(record, start_volumes_m3, budget, *,
             ordered = _physical_order(record, physical, surface_cache, order_arena, edges)
             if ordered is not None:
                 node_order, edge_order = ordered
+                port_nodes = tuple(row['cell_id'] for row in rows if row.get('kind') == 'algebraic-port')
+                start_edges = tuple(2 * at for at in range(len(rows)))
+                total_edges = tuple(
+                    2 * len(rows) + fi for fi, face in enumerate(transfers) if face.get('partition_total', False)
+                )
                 with B._Arena(budget) as arena:
-                    values = _circulation([reservoir] + node_order, [edges[i] for i in edge_order], arena)
-                restored = [None] * len(edges)
-                for original, value in zip(edge_order, values, strict=True):
-                    restored[original] = value
-                return tuple(restored)
+                    uncertain_end_edges = _uncertain_end_edges(rows, transfers, edges, arena=arena)
+                    if uncertain_end_edges:
+                        from atlas_tectonics.integration.geometry.dual_geometry import _minimum_cost
+                        uncert_set = set(uncertain_end_edges)
+                        mc_edges = [(*edges[i], 1 if i in uncert_set else 0) for i in edge_order]
+                        values, _, raw_potentials = _minimum_cost(
+                            [reservoir] + node_order, mc_edges, arena,
+                            require_unique=False, return_potentials=True,
+                        )
+                        p_orig = dict(zip([reservoir] + node_order, raw_potentials, strict=True))
+                    else:
+                        values = _circulation([reservoir] + node_order, [edges[i] for i in edge_order], arena)
+                        p_orig = None
+                    restored = [None] * len(edges)
+                    for original, value in zip(edge_order, values, strict=True):
+                        restored[original] = value
+                    chosen, _ = _resolve_tied_circulation(
+                        [reservoir] + [row['cell_id'] for row in rows],
+                        edges,
+                        tuple(restored),
+                        potentials=p_orig,
+                        uncertain_end_edges=uncertain_end_edges,
+                        port_nodes=port_nodes,
+                        total_edges=total_edges,
+                        start_edges=start_edges,
+                        arena=arena,
+                    )
+                return chosen
             # Keep the legacy input contracts, but never issue a choice
             # that could depend on the fallback traversal order.
             coordinate_limbs = 1

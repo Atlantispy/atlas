@@ -3105,6 +3105,53 @@ These bounds apply strictly to those two fixed problems—wider face bounds
 would allow larger redistribution—and imply no physical-destination,
 relative-accuracy, or global tie-policy claim.
 
+#### Order-independent tie resolution on the optimal face
+
+When physical ordering succeeds (`problem is not None` in `select_geometry` or
+`ordered is not None` in `_close_record`), the solver now applies a secondary
+preference and an exact symmetric tie-breaker instead of relying on traversal
+or `chart` order:
+
+1. **Undecided zero-lower-bound ends.** Non-port cells whose end enclosure has
+   `lo_end == 0 < hi_end` and is locally reachable receive a `+1` Stage-1 cost
+   on the end edge. When preferred starts are supplied, start deviation arcs
+   receive `±3` so that the starts-only minimum-L1 objective strictly dominates
+   on any simple cycle (`objective_m3` remains starts-only). Minimising these
+   ends is a numerical preference, not proof that the true volume is zero;
+   cells that still end positive with `lo_end == 0` are counted in
+   `tie_resolution['positive_subset_uncertain_count']` and their widest end
+   interval in `max_positive_subset_uncertain_width_m3` (attached with
+   preferred starts).
+2. **Exact lexicographic Chebyshev minimax sharing.** Stage 1 returns final
+   dual potentials keyed by node ID and lifts merged twins back to original
+   uncollapsed edge order before Stage 2. `_resolve_tied_circulation` freezes
+   cross-SCC edges on the optimal face (sufficient-only), zeroes strictly
+   isolated zero-volume components (Tier 0), splits slack cells into one `OUT`
+   node, and resolves physical face streams (Tier 1) followed by remaining free
+   start edges (Tier 2). A single unconstrained edge uses its midpoint; an
+   all-objective single balance reuses `collar_geometry._partition`; coupled
+   islands compute exact implied bounds `[L_e, U_e]` once per tier and run
+   Newton/Dinkelbach cut-peeling with preserved `(mid, half)` until every free
+   edge is fixed by balances. Sharing equally in proportion to each edge's
+   admissible range is a neutral choice where geometry cannot decide, not
+   evidence of the true physical flow.
+3. **Unordered fallback unchanged.** When physical ordering fails
+   (`problem is None`), neither undecided-end preference nor minimax sharing
+   runs; the unique unordered fallback keeps refusing ambiguous circulations,
+   and its graph metadata omits minimax and undecided-end wording.
+4. **Transport ordering.** `PreparedSpatialTransport` calls
+   `_physical_cell_keys(..., include_chart=False)` so retrieval `chart` tokens
+   never order the solve. When chart-free keys collide, only colliding cells
+   are refined uniformly with exact `(start, end, sorted inflows, sorted
+   outflows)` (singletons use `()`); residual ties and `None` keys still fall
+   back to `_equivariant_gmres`. Material fields and neighbour identities are
+   absent from that secondary key.
+
+The existing `dual_measures.transport_audit` bounds and implicit-transport
+properties are unchanged; exact swept-face remap versus implicit diffusion
+remains separate (methodological context: Vaccaro & Lipnikov, *Swept-face
+remap*, <https://doi.org/10.1137/22M1518359>, not Atlas validation).
+
 ### Order moving-face and interface proofs by their geometry
 
 After certifying a finite chart, the interface query reuses both whole-interval

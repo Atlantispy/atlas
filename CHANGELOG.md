@@ -3,6 +3,16 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev637 - 2026-12-23
+
+- Physically ordered geometry closure now applies a secondary preference that keeps undecided `[0, tiny]` end volumes at zero when feasible (using `±3` start costs against `+1` end costs when preferred starts are supplied so the starts-only L1 objective stays unchanged), then resolves remaining optimal-face ties by exact lexicographic Chebyshev minimax sharing (`#131`). Equal relative share of an edge's admissible range is a neutral tie-breaker where geometry cannot decide, not evidence of the true physical flow.
+- Stage-2 scratch accounting now covers segment sums, lifted twin segment products, `split_components` bounds and `net` sums, `_uncertain_end_edges` sums, and live solution slices before `_ChildArena` exits, unwinding obsolete `trial_edges`, `x_sol`, and `alpha` reservations per iteration instead of retaining them across rounds.
+- Transport ordering (`PreparedSpatialTransport`) strips retrieval `chart` tokens via `_physical_cell_keys(..., include_chart=False)` and, only when chart-free keys collide, breaks ties uniformly by exact `(start, end, sorted inflows, sorted outflows)`, still falling back to `_equivariant_gmres` on residual ties or `None` keys. Material fields and neighbour identities are not part of that secondary key.
+- The unique unordered fallback (`#88`, `problem is None`) is unchanged and its metadata omits minimax and undecided-end wording.
+- On the two saved regional intervals (same augmented positive non-total face scope, combining physical transfers and finite exchanges), total positive non-total faces moved from `978` (`862` physical + `116` finite) to `984` on IV1 and remained `1,248` (`1,076` physical + `172` finite) on IV2. The longest exact face fraction grew from `4,371` to `4,704` bits on IV1 and from `79,327` to `158,258` bits on IV2; total canonical JSON size fell slightly (`95.5` to `93.6` MB on IV1, `460.4` to `458.7` MB on IV2). Time cost of the new step was not measured and should be recorded from the next ordinary run through existing timing.
+- Added permanent regression tests for the coupled-island minimax path, undecided-end handling, mixed chart-free transport tie-breaking, and Stage-2 scratch accounting and budget refusal, plus updated `tools/verification-checks.json`, `docs/SHARED_ENGINEERING.md`, and `tectonics/docs/how-it-works/06-physical-integration.md`.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev636 - 2026-12-23
 
 - Heat geometry read from a compact mesh now computes each cell-to-face distance in whole numbers and reduces it once. The offsets are computed as before, and every stored value is identical.

@@ -122,7 +122,7 @@ def physical_record(record, booked, errors, finite, *, geometric_starts=None,
     return result, material
 
 
-def _minimum_cost(nodes, edges, arena, *, require_unique=False):
+def _minimum_cost(nodes, edges, arena, *, require_unique=False, return_potentials=False):
     """Exact bounded min-cost circulation; integral costs, rational capacities.
 
     Saturate negative-cost arcs initially. Every initial residual cost is
@@ -244,6 +244,8 @@ def _minimum_cost(nodes, edges, arena, *, require_unique=False):
     values = tuple(edge[3]-arc[2] for edge, arc in zip(edges, saved))
     if require_unique:
         A._require_unique_circulation(labels, edges, values, arena, potentials)
+    if return_potentials:
+        return values, augmentations, tuple(potentials[:n])
     return values, augmentations
 
 
@@ -563,9 +565,15 @@ def select_geometry(record, *, budget, preferred_starts=None, physical_surfaces=
             edges.append((reservoir, row['cell_id'], *map(_pair, row['start_volume_bounds_m3'])))
             edges.append((row['cell_id'], reservoir, *map(_pair, row['end_volume_bounds_m3'])))
         edges.extend((f['donor'], f['receiver'], *map(_pair, f['volume_bounds_m3'])) for f in faces)
+        port_nodes = tuple(row['cell_id'] for row in rows if row.get('kind') == 'algebraic-port')
+        start_edges = tuple(2 * at for at in range(len(rows)))
+        total_edges = tuple(
+            2 * len(rows) + fi for fi, face in enumerate(faces) if face.get('partition_total', False)
+        )
         optimum = None
         with B._Arena(budget) as arena:
             arena.work(64 * len(rows) + 32 * len(faces))
+            uncertain_end_edges = A._uncertain_end_edges(rows, faces, edges, arena=arena)
             problem = _physical_problem(record, edges, preferred_starts, surface_cache, arena)
             if problem is None:
                 # The identity lift makes solver uniqueness sufficient here.
@@ -574,52 +582,168 @@ def select_geometry(record, *, budget, preferred_starts=None, physical_surfaces=
                 lift = [(i, Q(1)) for i in range(len(edges))]
             else:
                 (node_order, edge_order), solver_edges, targets, lift, solver_rows = problem
+            use_uncert = problem is not None and bool(uncertain_end_edges)
+            solver_uncert = ({lift[e][0] for e in uncertain_end_edges if lift[e][0] is not None}
+                             if use_uncert else set())
+            raw_potentials = None
             if preferred_starts is None:
-                ordered = A._circulation([reservoir] + node_order,
-                                        [solver_edges[i] for i in edge_order], arena,
-                                        require_unique=problem is None)
+                if use_uncert:
+                    mc_edges = [(*solver_edges[i], 1 if i in solver_uncert else 0) for i in edge_order]
+                    ordered, _, raw_potentials = _minimum_cost(
+                        [reservoir] + node_order, mc_edges, arena,
+                        require_unique=False, return_potentials=True,
+                    )
+                else:
+                    ordered = A._circulation([reservoir] + node_order,
+                                            [solver_edges[i] for i in edge_order], arena,
+                                            require_unique=problem is None)
                 reduced = [None] * len(solver_edges)
                 for index, value in zip(edge_order, ordered, strict=True):
                     reduced[index] = value
             else:
+                # +-3 start costs strictly dominate +1 undecided-end preference on any simple cycle.
+                start_weight = 3 if use_uncert else 1
                 expanded, indices = [], []
                 for index, (a, b, lo, hi) in enumerate(solver_edges):
                     begin = len(expanded)
                     if index < 2 * solver_rows and index % 2 == 0:
                         preferred = Q(targets.get(b, 0))
                         middle = min(hi, max(lo, preferred))
-                        expanded.extend(((a, b, lo, lo, 0), (a, b, Q(0), middle-lo, -1),
-                                         (a, b, Q(0), hi-middle, 1)))
+                        expanded.extend(((a, b, lo, lo, 0), (a, b, Q(0), middle-lo, -start_weight),
+                                         (a, b, Q(0), hi-middle, start_weight)))
                     else:
-                        expanded.append((a, b, lo, hi, 0))
+                        expanded.append((a, b, lo, hi, 1 if index in solver_uncert else 0))
                     indices.append((begin, len(expanded)))
                 expanded_order = [i for edge in edge_order for i in range(*indices[edge])]
-                ordered, augmentations = _minimum_cost([reservoir] + node_order,
-                    [expanded[i] for i in expanded_order], arena, require_unique=problem is None)
+                if problem is None:
+                    ordered, augmentations = _minimum_cost([reservoir] + node_order,
+                        [expanded[i] for i in expanded_order], arena, require_unique=True)
+                else:
+                    ordered, augmentations, raw_potentials = _minimum_cost([reservoir] + node_order,
+                        [expanded[i] for i in expanded_order], arena,
+                        require_unique=False, return_potentials=True)
                 values = [None] * len(expanded)
                 for index, value in zip(expanded_order, ordered, strict=True):
                     values[index] = value
                 reduced = [sum(values[a:b], Q(0)) for a, b in indices]
-            # Lift/inverse-map BEFORE original bounds, objective, fixed graph
+            # Lift/inverse-map BEFORE Stage 2, original bounds, objective, fixed graph
             # assembly or port elimination. Fixed isolated stocks keep theirs.
-            chosen = tuple(value if index is None else reduced[index] * value for index, value in lift)
+            lift_ops = [v for index, value in lift if index is not None and value != 1
+                        for v in (reduced[index], value)]
+            if lift_ops:
+                from . import volume as V
+                with V._work(lift_ops, arena.resource, convert_values=False):
+                    chosen = tuple(value if index is None else reduced[index] * value for index, value in lift)
+                del lift_ops
+            else:
+                chosen = tuple(value if index is None else reduced[index] * value for index, value in lift)
+            tie_resolution = None
+            if problem is not None:
+                from . import volume as V
+                if raw_potentials is None:
+                    p_orig = None
+                else:
+                    pot_by_node = dict(zip([reservoir] + node_order, raw_potentials, strict=True))
+                    p_orig = {reservoir: pot_by_node[reservoir]}
+                    for at, key in enumerate(keys):
+                        index, _ = lift[2 * at]
+                        p_orig[key] = Q(0) if index is None else pot_by_node[solver_edges[index][1]]
+                orig_segments = None
+                seg_lease = None
+                try:
+                    if preferred_starts is not None:
+                        seg_ops = [
+                            v
+                            for e_orig in range(len(edges))
+                            for index, scale in (lift[e_orig],)
+                            if index is not None
+                            for k in range(*indices[index])
+                            for (_, _, lo_s, hi_s, _) in (expanded[k],)
+                            for v in (lo_s, hi_s, values[k], scale)
+                        ]
+                        with V._work(seg_ops, arena.resource, convert_values=False):
+                            orig_segments = []
+                            for e_orig, (a_orig, b_orig, _, _) in enumerate(edges):
+                                index, scale = lift[e_orig]
+                                if index is None:
+                                    orig_segments.append(((a_orig, b_orig, scale, scale, 0, scale),))
+                                else:
+                                    begin, end = indices[index]
+                                    orig_segments.append(tuple(
+                                        (a_orig, b_orig, lo_s * scale, hi_s * scale, cost_s, values[k] * scale)
+                                        for k in range(begin, end)
+                                        for (_, _, lo_s, hi_s, cost_s) in (expanded[k],)
+                                    ))
+                        del seg_ops
+                        seg_vals = tuple(
+                            v
+                            for segs in orig_segments
+                            for (_, _, lo_s, hi_s, _, x_s) in segs
+                            for v in (lo_s, hi_s, x_s)
+                        )
+                        pending_seg_lease = arena.resource.reserve(
+                            B._keep_bytes(seg_vals, sum(len(segs) for segs in orig_segments)),
+                            category='private-geometric-circulation',
+                        )
+                        del seg_vals
+                        pending_seg_lease.__enter__()
+                        seg_lease = pending_seg_lease
+                    chosen, tie_resolution = A._resolve_tied_circulation(
+                        [reservoir] + keys,
+                        edges,
+                        chosen,
+                        potentials=p_orig,
+                        expanded_segments=orig_segments,
+                        uncertain_end_edges=uncertain_end_edges,
+                        port_nodes=port_nodes,
+                        total_edges=total_edges,
+                        start_edges=start_edges,
+                        arena=arena,
+                    )
+                finally:
+                    if seg_lease is not None:
+                        seg_lease.__exit__(None, None, None)
+                    orig_segments = None
             if preferred_starts is not None:
                 storage.enter_context(budget.reserve(
                     _selection_objective_workspace(edges, chosen, values, preferred_starts),
                     category='private-geometric-objective'))
                 objective = sum((abs(chosen[2*i]-Q(preferred_starts.get(key, 0)))
                                  for i, key in enumerate(keys)), Q(0))
-                optimum = dict(method='exact-rational minimum-L1 geometric rebase',
+                method_text = (
+                    'exact-rational minimum-L1 geometric rebase'
+                    if problem is None
+                    else 'exact-rational minimum-L1 geometric rebase with lexicographic minimax tie resolution'
+                )
+                optimum = dict(method=method_text,
                     optimality='all primal balances/bounds and all residual reduced costs verified exactly',
                     augmentations=augmentations,
                     objective_m3=_enc(objective))
+                if tie_resolution is not None:
+                    positive_uncertain = [
+                        edges[2 * at + 1][3] - edges[2 * at + 1][2]
+                        for at, row in enumerate(rows)
+                        if row.get('kind') != 'algebraic-port'
+                        and chosen[2 * at + 1] > 0
+                        and edges[2 * at + 1][2] == 0
+                    ]
+                    tie_resolution['positive_subset_uncertain_count'] = len(positive_uncertain)
+                    tie_resolution['max_positive_subset_uncertain_width_m3'] = (
+                        _enc(max(positive_uncertain)) if positive_uncertain else None
+                    )
+                    optimum['tie_resolution'] = tie_resolution
         storage.enter_context(budget.reserve(_selection_output_workspace(record, chosen),
             category='private-geometric-output'))
         starts = {r['cell_id']: chosen[2*i] for i, r in enumerate(rows)}
         graph = A._assemble_graph(record, starts, edges, chosen, copy_bounds=True)
+        selection_text = (
+            'joint GEOMETRIC start/end/face representatives in unchanged enclosures; unique unordered fallback; NOT booked material'
+            if problem is None
+            else 'joint GEOMETRIC start/end/face representatives in unchanged enclosures; secondary numerical preference minimises undecided [0, tiny] ends (not proved absence) and resolves ties by symmetric minimax; NOT booked material'
+        )
         graph.update(schema='atlas.private-geometric-only-circulation.v1',
                      scientific_acceptance=False,
-                     selection='joint GEOMETRIC start/end/face representatives in unchanged enclosures; NOT booked material')
+                     selection=selection_text)
         if optimum is not None:
             graph['geometric_rebase_minimum'] = optimum
         return graph
