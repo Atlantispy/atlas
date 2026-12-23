@@ -402,8 +402,9 @@ worker durably removes that marker. A stop after this conservative boundary
 requires the saved initial map and prefix; it never silently resamples them.
 Jobs are published complete: the frozen input, request and first status are staged
 and renamed into place together, and a failed submission leaves no half-created
-job. Before creating anything, submission refuses a schedule whose complete output
-index could outgrow its own 64 KiB control file and, on Windows, a jobs folder whose
+job. The saved output files are themselves the record of progress, so their number is
+not fixed; the 64 KiB request, which lists the times, is the present bound. Before
+creating anything, submission on Windows refuses a jobs folder whose
 longest job path would reach the 260-character limit (roots of up to 175 characters
 are admitted; [persistence and resources](../NEW_WORLD_EVOLUTION.md#persistence-resources-and-consumers)).
 

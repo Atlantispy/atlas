@@ -103,13 +103,13 @@ class NewWorldBundleTests(unittest.TestCase):
         with mock.patch.object(self.backend, 'PreparedEvolution', Owner):
             return job.resume(jobs_root, self.ident)['job']
 
-    def make_job(self, ident, *, count, state, error=None):
+    def make_job(self, ident, *, count, state, error=None, schedule=(0., 1.), legacy=True):
         directory = self.jobs_root / ident
         directory.mkdir()
         (directory / 'input.atlas').write_bytes(self.world_bytes)
         request = dict(schema=job.REQUEST_SCHEMA, producer_id=job.PRODUCER, job_id=ident,
             input=dict(sha256=hashlib.sha256(self.world_bytes).hexdigest(), size_bytes=len(self.world_bytes)),
-            options={'synthetic': True}, schedule_s=[0., 1.], max_wall_seconds=30.,
+            options={'synthetic': True}, schedule_s=list(schedule), max_wall_seconds=30.,
             sources=copy.deepcopy(self.sources))
         request_body = job._encoded(request)
         (directory / 'request.json').write_bytes(request_body)
@@ -123,27 +123,29 @@ class NewWorldBundleTests(unittest.TestCase):
         initial['initial_id'] = digest(initial)
         initial_body = job._encoded(initial)
         (directory / 'initial.json').write_bytes(initial_body)
-        prefix = dict(schema=job.PREFIX_SCHEMA, job_id=ident,
+        prefix = dict(schema=job.LEGACY_PREFIX_SCHEMA if legacy else job.PREFIX_SCHEMA, job_id=ident,
             request_sha256=hashlib.sha256(request_body).hexdigest(),
             initial_sha256=hashlib.sha256(initial_body).hexdigest(), outputs=[])
         for index in range(count):
             result = dict(schema=self.backend.OUTPUT_SCHEMA, method=self.backend.METHOD,
                 initial_id=initial['initial_id'], project_id=initial['project_id'],
-                elapsed_s=float(index), time_s=10. + index, values=[index, index + 1],
+                elapsed_s=schedule[index], time_s=10. + schedule[index], values=[index, index + 1],
                 **{k: initial['native_input'][k] for k in ('frame_id', 'epoch_id', 'datum_id')})
             result['output_id'] = digest(result)
             result['accounted_workspace_peak_bytes'] = 0
             output = dict(schema=job.OUTPUT_SCHEMA, request_sha256=prefix['request_sha256'],
                 initial_sha256=prefix['initial_sha256'], index=index,
-                elapsed_s=float(index), result=result)
+                elapsed_s=schedule[index], result=result)
             body = job._encoded(output)
             name = f'output-{index:04d}.json'
             (directory / name).write_bytes(body)
-            prefix['outputs'].append(dict(index=index, elapsed_s=float(index), file=name,
+            prefix['outputs'].append(dict(index=index, elapsed_s=schedule[index], file=name,
                 size_bytes=len(body), sha256=hashlib.sha256(body).hexdigest(), output_id=result['output_id']))
+        if not legacy:
+            del prefix['outputs']
         job._control(directory / 'prefix.json', prefix)
         job._control(directory / 'status.json', dict(schema=job.SCHEMA, producer_id=job.PRODUCER,
-            job_id=ident, state=state, attempt=7, completed_outputs=count, total_outputs=2,
+            job_id=ident, state=state, attempt=7, completed_outputs=count, total_outputs=len(schedule),
             computed_outputs=count, restored_outputs=0, error=error,
             timings=dict(prepare_s=.1, physics_s=.2, store_s=.3, restore_s=.4, elapsed_s=1.)))
         return directory
@@ -368,12 +370,39 @@ class NewWorldBundleTests(unittest.TestCase):
         with zipfile.ZipFile(passed_on) as resaved, zipfile.ZipFile(self.archive) as first:
             self.assertEqual(resaved.namelist(), first.namelist())
             self.assertEqual([resaved.read(n) for n in resaved.namelist()], [first.read(n) for n in first.namelist()])
-        request = (self.directory / 'request.json').read_bytes()
+        request, prefix = ((self.directory / name).read_bytes() for name in ('request.json', 'prefix.json'))
         continued = self.continue_job(self.jobs_root)
         self.assertEqual((continued['state'], continued['continued_sources']), ('completed', self.sources))
         self.assertEqual((self.directory / 'request.json').read_bytes(), request)
-        # Saved again, the bundle reports the build that wrote its latest output.
-        self.assertEqual(self.save(self.root / 'continued.atlas')['jobs'][0]['continued_sources'], self.sources)
+        # Saved again, the bundle reports the build that wrote its latest output. The old prefix is not rewritten,
+        # so it lists one of the two outputs.
+        again = self.save(self.root / 'continued.atlas')['jobs'][0]
+        self.assertEqual((again['continued_sources'], again['completed_outputs'], len(again['output_ids'])),
+                         (self.sources, 2, 2))
+        self.assertEqual((self.directory / 'prefix.json').read_bytes(), prefix)
+        self.assertEqual(bundle.load_bundle(self.root / 'continued.atlas', self.root / 'continued')['jobs'][0], again)
+
+    def test_a_job_with_more_than_256_outputs_round_trips(self):
+        schedule = [index / 128 for index in range(257)]
+        self.make_job('b' * 32, count=257, state='completed', schedule=schedule, legacy=False)
+        with mock.patch.object(bundle, 'MAX_MEMBERS', 262):        # one fewer than it needs
+            self.assert_refused('BUNDLE_LIMIT', self.save, job_ids=['b' * 32])
+        with mock.patch.object(bundle, 'MAX_MEMBERS', 263):
+            saved = self.save(job_ids=['b' * 32])
+        self.assertEqual(bundle.inspect_bundle(self.archive)['jobs'], saved['jobs'])
+        self.assertEqual((saved['jobs'][0]['completed_outputs'], len(set(saved['jobs'][0]['output_ids']))), (257, 257))
+        for index in (0, 128, -1):
+            self.assertEqual(bundle.read_bundle_output(self.archive, 'b' * 32, index)['result']['elapsed_s'],
+                             schedule[index])
+        self.assertEqual(bundle.load_bundle(self.archive, self.root / 'restored')['jobs'], saved['jobs'])
+
+    def test_a_bundle_too_large_to_load_is_not_saved(self):
+        # The loaded world's index repeats every requested time; the manifest does not.
+        self.make_job('b' * 32, count=1, state='partial', schedule=[index / 2500 for index in range(5000)],
+                      legacy=False)
+        with mock.patch.object(bundle, 'MAX_MANIFEST', 8000):
+            self.assert_refused('OUTPUT_LIMIT', self.save, job_ids=['b' * 32])
+        self.assertFalse(self.archive.exists())
 
     def test_historical_jobs_are_viewable_loadable_and_continuable_without_repinning(self):
         self.save()
@@ -437,6 +466,12 @@ class NewWorldBundleTests(unittest.TestCase):
                 ('an empty status label', status_name, lambda r: r.__setitem__('continued_sources', None)),
                 ('a status label that is not a native record', status_name,
                  lambda r: r.__setitem__('continued_sources', dict(self.sources, evolution={'test': 'other'}))),
+                ('an old list longer than the saved outputs', prefix_name,
+                 lambda r: r['outputs'].append(dict(r['outputs'][0], index=1))),
+                ('an old list with a false index', prefix_name, lambda r: r['outputs'][0].update(index=False)),
+                ('an old list with a fractional size', prefix_name,
+                 lambda r: r['outputs'][0].update(size_bytes=float(r['outputs'][0]['size_bytes']))),
+                ('an old list with another digest', prefix_name, lambda r: r['outputs'][0].update(sha256='0' * 64)),
                 ('a preparation label the initial state does not carry', prefix_name,
                  lambda r: r.__setitem__('prepared_sources', dict(self.sources, evolution=dict(
                      self.sources['evolution'], native_execution_id='e' * 64))))):

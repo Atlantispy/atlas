@@ -3,6 +3,15 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev646 - 2026-12-23
+
+- A New World job can now save more than 256 outputs ([#142](https://github.com/Atlantispy/atlas/issues/142)). The fixed count and the 64 MiB limit on a job's total results are gone.
+- **Still limited:** the request that lists the times stays at 64 KiB, about 3,000 long decimal times or, from the command line, 9,990 short ones. So 4,500 outputs at 1 Myr spacing may not fit yet. A bundle still holds at most 8,322 files and 256 MiB, including the world. Saving now refuses a bundle that would be too large to load.
+- The saved output files are now the record of progress. `prefix.json` is written once instead of after every output, as `atlas.new-world-evolution-prefix.v2`. An output saved just before a crash is counted and kept. A resumed job that is cancelled straight away no longer reports 0 saved outputs.
+- Older saved jobs and bundles still open, and older jobs resume to the end of their own schedule. Older Atlas versions can't continue a new job.
+- A v2 job no longer records a digest of each output file before it is bundled. [Integrity and recovery rules](tectonics/docs/NEW_WORLD_EVOLUTION.md#integrity-and-recovery-rules) explains what is still checked.
+- `atlas-shared` remains at `0.1.51`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev645 - 2026-12-23
 
 - A joined stock history (W08) no longer stops when an output's record passes 512 KiB ([#138](https://github.com/Atlantispy/atlas/issues/138)). Each output now stores only its own event and transfer. Before, it repeated every earlier one, and each restart added them all up again.

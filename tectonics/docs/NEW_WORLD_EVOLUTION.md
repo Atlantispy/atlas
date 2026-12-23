@@ -134,9 +134,11 @@ Source thermal data, calculated displacement, assumed support and unknown
 absolute heights remain separate. Unchanged world-view.v3 still describes the
 starting world; regional results have their own schema and producer.
 
-Current finite limits: at most 64 across-boundary parcels, 256 requested times,
-2 MiB per initial/output record, 64 MiB total outputs, and the saved world's
-accounted work-memory budget. No parallel pool is added for these tiny coupled
+Current finite limits: at most 64 across-boundary parcels, 2 MiB per
+initial/output record, a 64 KiB request, and the saved world's accounted
+work-memory budget. There is no fixed number of requested times and no limit on
+the total size of a job's outputs. The request holds the times, though, so it
+takes about 3,000 long decimal times or, from the command line, 9,990 short ones. No parallel pool is added for these tiny coupled
 outputs. Prepared native operators, stored sampling and direct evaluation avoid
 repeated work without changing the selected equations or precision.
 
@@ -145,31 +147,34 @@ integrated repair status is recorded in [current state](../../docs/CURRENT_STATE
 the dated failures and checks below retain their original scope. Every
 control file (`status.json`, `prefix.json`, a cancellation request) is written
 in its canonical compact form plus one newline and is read with a 65,536-byte
-limit, so a record's canonical bytes may use at most 65,535. The 256-time limit
-is unchanged, but `submit` now also refuses with `OUTPUT_LIMIT`, before anything
-is created, a schedule whose complete `prefix.json` could not fit. It builds the
-prefix that the job would write with every entry at its largest: the index and
-file name for its position, 64-hex digests and `size_bytes` of 2 MiB. No
-otherwise-valid schedule of at most 256 binary64 floats is refused by this
-prefix-size check: 256 times at 1/7 Myr spacing need at most
-63,211 bytes on disk, and 256 floats with the longest (23-character)
-representations need 64,609. Integer times of about 27 digits or more
-throughout the schedule are refused; real schedules are also bounded by the
-prepared horizon, so this check is a defensive bound rather than a new
-scientific limit. Integer times beyond the finite floating-point range refuse
-with `INVALID_REQUEST` before conversion or publication, rather than leaking
+limit, so a record's canonical bytes may use at most 65,535. Integer times
+beyond the finite floating-point range refuse with `INVALID_REQUEST` before conversion or publication, rather than leaking
 `OverflowError`; extreme wall-time integers are refused by the same request gate.
-The earlier writer spaced its JSON, so a job near 256 outputs
-could publish a 65,779-byte prefix that its own reader, resume, `read_output`
-and the bundle copy then refused. Such jobs are not migrated: a prefix over the
-limit is still refused as damaged state.
+
+**Saved outputs.** The output files are the record of what a job has saved. Each
+is published complete, in order, and never overwritten, so a job counts the files
+that follow the number in its last status. `prefix.json`
+(`atlas.new-world-evolution-prefix.v2`) is written once, after preparation, and
+holds only the job ID and the digests of the request and initial state. It no
+longer grows with the number of outputs or needs rewriting after each one.
+
+- After a crash or a full disk, every output already published is kept. `status`
+  counts it, `resume` continues after it, and each output names the build that
+  wrote it. If the disk is full, the final status may not be recorded; free some
+  space and resume.
+- Jobs saved before `0.1.0.dev646` have a v1 prefix that also lists each output
+  with its digest. They stay readable and resume to the end of their own
+  schedule. The old prefix isn't rewritten, so it lists only the earlier outputs.
+  The few whose prefix passed 64 KiB were already refused, and still are.
+- Older Atlas versions can't continue a v2 job, and some of their commands report
+  a general worker failure instead of a clear refusal.
 
 On Windows, `submit` also refuses with `INVALID_PATH`, before creating anything,
 a jobs root for which any path the job can create reaches 260 UTF-16 units, as
 `tectonics_job.py` already counts for W12. The longest is the attempt-1000
 cancellation temporary, `<root>/<job ID>/.cancel-1000.json-<32 hex>`, at 84
 characters beyond the root; roots of up to 175 characters are therefore
-admitted. The publication temporary `.new-world-<32 hex>.tmp`, `output-0255.json`
+admitted. The publication temporary `.new-world-<32 hex>.tmp`, every output name
 and every staged path are shorter. Before this, a 195-character root failed after
 the job directory existed, leaving an unusable job ID, and a 176-178-character
 root admitted the job but made cancellation fail with `MISSING_INPUT`. The CLI
@@ -218,8 +223,8 @@ the same retry behaviour. Source and frozen-input checks still apply on resume.
 
 Focused lifecycle tests cover:
 
-- a full 256-output long-float schedule followed by resume and `read_output`;
-- a refused worst-case schedule;
+- a 257-output long-float schedule, stopped, resumed and read by index;
+- an output saved but not yet counted when the worker stopped;
 - a staging failure;
 - a poll at publication;
 - status and cancel before the claim, with and without a poll holding the lock;
@@ -303,7 +308,7 @@ The [original qualification](https://github.com/Atlantispy/atlas/blob/1f1d78a6dd
 retains the historical results. The later r2 evidence above is also historical.
 
 Supported initial-world limits remain 1,024 patches, 256 MiB accounted work and
-120 s; regional jobs remain 256 outputs, 2 MiB per record, 64 MiB outputs and
+120 s; regional jobs remain 2 MiB per record, a 64 KiB request and
 300 s per attempt, subject to native footprint/horizon admission. The matrix's
 100,000-year regional horizon is no global-duration promise. The existing
 `tectonics/tools/check/check_new_world_acceptance.py` runner and its guards retain the
@@ -326,7 +331,7 @@ second committed time; omission selects the latest. `submit`/`resume` optionally
 take `--max-new-outputs 1` to finish a bounded committed prefix with state
 `partial`, not falsely report completion or cancellation. The requested schedule
 is immutable; execution resumes the same definition, not modified settings.
-It contains 1–256 finite nonnegative elapsed times, starts at zero and strictly
+It contains one or more finite nonnegative elapsed times, starts at zero and strictly
 increases; its last time must fit the prepared horizon.
 
 The response schema is `atlas.new-world-evolution-job.v1`. Job states distinguish
@@ -393,7 +398,7 @@ explicit action using the existing native job manager.
 
 The versioned outer ZIP contains `bundle.json`, the exact original `world.atlas`,
 and, for each selected job, its original `request.json`, `initial.json`,
-`prefix.json`, `status.json` and the prefix's committed `output-NNNN.json` files.
+`prefix.json`, `status.json` and its saved `output-NNNN.json` files.
 The original world is stored **once**, even when several jobs use it. Every job
 must name those exact original bytes, not a regenerated equivalent planet.
 
@@ -402,8 +407,8 @@ job IDs, exact member names, sizes, SHA-256 digests and a digest of the canonica
 manifest. These establish integrity and consistency, not a digital signature or
 independent scientific approval. Scientific definitions, original job IDs,
 request/source/runtime bindings, attempts, errors and timing records are not
-rewritten. Only committed output prefixes are saved. Lock files, cancellation
-requests, temporary files, orphan outputs and machine-specific UI records are
+rewritten. Outputs are saved up to the first missing number. Lock files, cancellation
+requests, temporary files, later stray outputs and machine-specific UI records are
 not portable state and are excluded.
 
 The outer ZIP uses stored members: the native initial-world array store already
@@ -432,6 +437,11 @@ storage contract.
   exist. The original attempt ceiling is preserved.
 - The native request, every prefix record, original input identity, initial
   identity, scientific output digest, context/time and world pairing are checked.
+  A v2 prefix holds no digest of each output file. A change made on disk before
+  saving is therefore found only if it alters the scientific result, the request or
+  initial-state digest, the output's number or time, or the form of its build label.
+  A changed diagnostic such as the workspace peak, or another well-formed build
+  label, isn't found. The bundle manifest records every file's digest from then on.
   Saving, import and inspection all
   admit integrity-verified jobs from a different code/runtime, retaining every
   original binding. Since `0.1.0.dev423` such a job is also continued by the
@@ -454,10 +464,7 @@ storage contract.
   running (`SOURCE_MISMATCH`), a changed input, a damaged or altered record,
   an unsupported schema, and a plan whose request the loaded contract resolves
   differently (`INVALID_PLAN`). A job that an earlier version stopped with
-  `SOURCE_MISMATCH` keeps that recorded error until it is resumed. For a job
-  not yet prepared whose schedule is close to the prefix limit, the extra
-  record can exceed the limit; that refuses with `OUTPUT_LIMIT` before
-  preparation.
+  `SOURCE_MISMATCH` keeps that recorded error until it is resumed.
 - Saved worlds with initial structure and motion keep the bindings they were
   made with: starting an evolution job from them no longer requires those to
   be the loaded build's. Since `0.1.0.dev426` the same holds for fitting
@@ -542,9 +549,14 @@ python -B tectonics/tools/run/new_world_bundle.py load --file SAVED.atlas --dire
 
 `save` reads exactly `{"job_ids":["lowercase-32-hex-job-id"]}` from standard input.
 An empty list saves the initial world alone; `--root` may then be omitted.
-At most 32 distinct IDs, 256 times per job, 64 MiB output data per job and 256 MiB
-total payload are admitted. Individual native bounds remain unchanged. The
-manifest is at most 2 MiB and the complete archive at most 260 MiB.
+At most 32 distinct IDs, 8,322 files and 256 MiB total payload are admitted,
+including the world. Individual native bounds remain unchanged. The
+manifest and the `ready.json` written on loading are each at most 2 MiB and
+150,000 values, and the complete archive at most 260 MiB. `ready.json` repeats
+every requested time, so many jobs with long schedules can reach that limit first.
+`save` refuses a bundle that `load` couldn't open. A job whose
+outputs exceed these limits still runs, resumes and reads normally, but can't be
+bundled.
 
 All commands return a path-free envelope:
 

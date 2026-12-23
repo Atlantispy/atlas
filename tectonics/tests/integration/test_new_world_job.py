@@ -105,12 +105,9 @@ class NewWorldJobTests(unittest.TestCase):
         self.assertEqual((self.directory / 'input.atlas').read_bytes(), self.source.read_bytes())
         self.assertEqual(set(answer['timings']), {'prepare_s','physics_s','store_s','restore_s','elapsed_s'})
         self.assertTrue(all(value >= 0 for value in answer['timings'].values()))
-        prefix = self.control('prefix.json')
-        self.assertEqual(len(prefix['outputs']), 3)
-        for entry in prefix['outputs']:
-            body = (self.directory / entry['file']).read_bytes()
-            self.assertEqual(hashlib.sha256(body).hexdigest(), entry['sha256'])
-            self.assertEqual(len(body), entry['size_bytes'])
+        self.assertEqual(self.control('prefix.json'), dict(schema=job.PREFIX_SCHEMA, job_id=self.ident, **{
+            name + '_sha256': hashlib.sha256((self.directory / (name + '.json')).read_bytes()).hexdigest()
+            for name in ('request', 'initial')}))
         with mock.patch.object(self.backend, 'prepare', side_effect=AssertionError('no sampling')), \
              mock.patch.object(self.backend, 'PreparedEvolution', side_effect=AssertionError('no geometry rebuild')), \
              mock.patch.object(self.backend.PreparedEvolution, 'evaluate', side_effect=AssertionError('no physics')):
@@ -142,6 +139,10 @@ class NewWorldJobTests(unittest.TestCase):
         initial = (self.directory / 'initial.json').read_bytes()
         self.backend.on_evaluate = None
         self.backend.evaluated.clear()
+        with mock.patch.object(job._Cancel, 'is_set', return_value=True):       # cancelled before restoring anything
+            again = job.resume(self.jobs_root, self.ident)['job']
+        self.assertEqual((again['state'], again['completed_outputs'], again['restored_outputs'], again['computed_outputs']),
+                         ('cancelled', 1, 1, 0))
         with mock.patch.object(self.backend, 'prepare', side_effect=AssertionError('no resampling')):
             second = job.resume(self.jobs_root, self.ident)['job']
         self.assertEqual(second['state'], 'completed')
@@ -291,37 +292,23 @@ class NewWorldJobTests(unittest.TestCase):
             self.assertEqual([self.control(f'output-000{index}.json').get('continued_sources') for index in range(3)],
                              [sources('changed'), None, None])
 
-        with self.subTest('an output one build published and did not commit is adopted by another, never overwritten'):
-            use('7' * 32)
-            self.submit(max_new_outputs=1)
-            before = saved('prefix.json', 'status.json')
-            resume('changed', max_new_outputs=1)
-            orphan = saved('output-0001.json')['output-0001.json']
-            restore(before)                     # as killed after publishing the output and before the prefix
-            adopted = resume('third', max_new_outputs=1)
-            self.assertEqual((adopted['state'], adopted['completed_outputs'], adopted['continued_sources']),
-                             ('partial', 2, sources('changed')))        # credited to the build that wrote the bytes
-            self.assertEqual((self.directory / 'output-0001.json').read_bytes(), orphan)
-            self.assertEqual(self.control('prefix.json')['outputs'][1]['sha256'], hashlib.sha256(orphan).hexdigest())
-            for label, change in (
-                    ('altered values under the same identity', lambda r: r['result']['values'].__setitem__(0, 99.)),
-                    ('an empty label', lambda r: r.__setitem__('continued_sources', None)),
-                    ('the request build as a label', lambda r: r.__setitem__('continued_sources', sources('original'))),
-                    ('a boolean for a number', lambda r: r.__setitem__('index', True)),
-                    ('a workspace peak that is not a count',
-                     lambda r: r['result'].__setitem__('accounted_workspace_peak_bytes', -1)),
-                    ('a workspace peak where this build reports none',
-                     lambda r: r['result'].__setitem__('accounted_workspace_peak_bytes', 5))):
-                with self.subTest(orphan=label):
-                    restore(before)
-                    forged = json.loads(orphan)
-                    change(forged)
-                    body = job._encoded(forged)
-                    (self.directory / 'output-0001.json').write_bytes(body)
-                    answer = resume('third', max_new_outputs=1)
-                    self.assertEqual((answer['state'], answer['error']['code'], answer['completed_outputs']),
-                                     ('failed', 'INVALID_STATE', 1))
-                    self.assertEqual((self.directory / 'output-0001.json').read_bytes(), body)
+        for stopped in ('running', 'interrupted'):      # killed, or interrupted between saving an output and counting it
+            with self.subTest('an output saved but not counted is kept and credited to its writer', state=stopped):
+                use(('7' if stopped == 'running' else '8') * 32)
+                self.submit(max_new_outputs=1)
+                stale = dict(self.control('status.json'), state=stopped)
+                resume('changed', max_new_outputs=1)
+                kept = saved('prefix.json', 'output-0001.json')
+                job._control(self.directory / 'status.json', stale)
+                seen = job.status(self.jobs_root, self.ident)['job']
+                self.assertEqual((seen['state'], seen['completed_outputs'], seen['computed_outputs'],
+                                  seen['continued_sources']), ('interrupted', 2, 2, sources('changed')))
+                evaluated = len(self.backend.evaluated)
+                done = resume('third')
+                self.assertEqual((done['state'], done['restored_outputs'], done['computed_outputs'],
+                                  done['continued_sources']), ('completed', 2, 1, sources('third')))
+                self.assertEqual(self.backend.evaluated[evaluated:], [2.])
+                self.assertEqual(saved(*kept), kept)
 
     def test_failed_or_oversized_output_never_commits_partial_record(self):
         def fail(elapsed):
@@ -338,7 +325,7 @@ class NewWorldJobTests(unittest.TestCase):
                 return_value={'output_id':'a'*64,'payload':'x' * job.MAX_RECORD}):
             result = job.resume(self.jobs_root, self.ident)['job']
         self.assertEqual(result['error']['code'], 'OUTPUT_LIMIT')
-        self.assertEqual(len(self.control('prefix.json')['outputs']), 1)
+        self.assertEqual(result['completed_outputs'], 1)
         self.assertFalse((self.directory / 'output-0001.json').exists())
 
     def test_process_locks_and_per_attempt_cancellation_are_reused(self):
@@ -377,7 +364,7 @@ class NewWorldJobTests(unittest.TestCase):
         self.assertEqual(result['computed_outputs'], 0)
 
     def test_invalid_schedule_request_paths_and_cli_errors_are_bounded(self):
-        for schedule in ([1.,2.], [0.,0.], [0.,float('nan')], [0.,True], [], [0.] * 257):
+        for schedule in ([1.,2.], [0.,0.], [0.,float('nan')], [0.,True], []):
             with self.subTest(schedule=schedule), self.assertRaises(job.jobs.JobError):
                 self.submit(schedule_s=schedule)
         self.assertFalse(self.directory.exists())
@@ -466,32 +453,29 @@ class SubmissionLimitTests(unittest.TestCase):
         root.mkdir()
         return root
 
-    def test_every_output_of_a_full_long_float_schedule_stays_readable_and_resumable(self):
+    def test_more_than_256_long_float_outputs_stay_readable_and_resumable(self):
         def prepare(saved, options, *, cancel=None):
-            # Myr-scale horizon and outputs of tens of kilobytes, so each size_bytes has five digits.
             initial = dict(schema='fake-initial', max_elapsed_s=1e16, source_binding=self.backend.source_binding(),
-                           sampled=[1.] * 600, input_sha256=hashlib.sha256(saved).hexdigest(), options=options)
+                           sampled=[1.], input_sha256=hashlib.sha256(saved).hexdigest(), options=options)
             return dict(initial, initial_id=identity(initial))
-        schedule = [0.] + [index * self.MYR / 7 for index in range(1, job.MAX_OUTPUTS)]
+        schedule = [0.] + [index * self.MYR / 7 for index in range(1, 257)]
         with mock.patch.object(self.backend, 'prepare', side_effect=prepare):
-            answer = self.submit(schedule_s=schedule)['job']
-        self.assertEqual((answer['state'], answer['completed_outputs']), ('completed', 256))
-        body = (self.directory / 'prefix.json').read_bytes()
-        self.assertLessEqual(len(body), 65536)
-        self.assertEqual(body, job._encoded(json.loads(body), 65535) + b'\n')
+            answer = self.submit(schedule_s=schedule, max_new_outputs=200)['job']
+        self.assertEqual((answer['state'], answer['completed_outputs']), ('partial', 200))
+        prefix = (self.directory / 'prefix.json').read_bytes()
         resumed = job.resume(self.jobs_root, self.ident)['job']
         self.assertEqual((resumed['state'], resumed['restored_outputs'], resumed['computed_outputs']),
-                         ('completed', 256, 0))
-        self.assertEqual(job.read_output(self.jobs_root, self.ident, 0)['elapsed_s'], 0.)
-        self.assertEqual(job.read_output(self.jobs_root, self.ident)['elapsed_s'], schedule[-1])
+                         ('completed', 200, 57))
+        self.assertEqual((self.directory / 'prefix.json').read_bytes(), prefix)
+        for index in (0, 128, 256, -1):
+            self.assertEqual(job.read_output(self.jobs_root, self.ident, index)['elapsed_s'], schedule[index])
+        with self.assertRaises(job.jobs.JobError):
+            job.read_output(self.jobs_root, self.ident, 257)
 
-    def test_a_schedule_whose_complete_prefix_cannot_fit_is_refused_at_submit(self):
-        schedule = [0] + [10 ** 70 + index for index in range(1, job.MAX_OUTPUTS)]
-        with self.assertRaises(job.jobs.JobError) as raised:
-            self.submit(schedule_s=schedule)
-        self.assertEqual(raised.exception.code, 'OUTPUT_LIMIT')
-        self.assertEqual(list(self.jobs_root.iterdir()), [])
-        self.assertEqual(self.backend.preparations, 0)
+    def test_outputs_are_counted_past_four_digits(self):
+        for index in (9999, 10000):
+            (self.root / f'output-{index:04d}.json').touch()
+        self.assertEqual(job._output_count(self.root, 9999), 10001)
 
     def test_a_poll_at_publication_cannot_wedge_a_new_world_job(self):
         # A result/status poll takes worker.lock the moment the job directory appears, however it appears.
