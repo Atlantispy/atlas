@@ -9,6 +9,7 @@ import numpy as np
 
 from atlas_shared.execution import temp_arrays
 from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget, _drop_preserved_workspaces
+from atlas_shared.machine import resources_monitor
 from atlas_tectonics._private.integration.heat import hho_k2_solver as core
 from atlas_tectonics.regional import multigrid3d
 if __package__ == 'integration':
@@ -114,6 +115,34 @@ class HeatKrylovSpillTests(unittest.TestCase):
         self.assertNotIn('tick', events)
         self.assertEqual((z_disk, v_disk), (True, False))
         self.assertEqual(basis, {'v': 'ram', 'z': 'disk'})
+
+    def test_every_store_goes_to_disk_when_real_memory_is_short(self):
+        _, geo, cap, _, budget = heat_fixture(2, Q(1, 4))
+        budget.rss_cap_bytes = 8 << 30
+        entry = budget.reserved_bytes
+        old = np.arange(len(cap), dtype=float)
+        files, answers = [], {}
+
+        def opened(*args, **kwargs):
+            files.append(temporary(*args, **kwargs))
+            return files[-1]
+
+        temporary = temp_arrays.TemporaryFile
+        for place, used in (('ram', 0), ('disk', 8 << 30)):
+            with (self.subTest(place=place), patch.object(resources_monitor, 'free_memory', return_value=64 << 30),
+                  patch.object(resources_monitor, 'process_rss', return_value=(used, used)),
+                  patch.object(temp_arrays, 'TemporaryFile', opened), patch.object(core, 'TemporaryFile', opened)):
+                with (core.assemble(geo, 1., budget=budget) as a,
+                      core.prepare(a, cap, DT, {}, coarse_policy=dict(force_l2=True)) as p,
+                      core.solve(p, old, np.zeros_like(old), {}) as solved):
+                    self.assertEqual(solved.heat_stores, dict.fromkeys(('k', 'idx', 'values'), place))
+                    self.assertEqual(solved.krylov_basis, dict.fromkeys(('v', 'z'), place))
+                    answers[place] = solved.F.copy(), solved.linear_T.copy()
+                self.assertEqual(bool(files), place == 'disk')
+                self.assertTrue(all(f.closed for f in files))
+                self.assertEqual(budget.reserved_bytes, entry)
+        for ram, disk in zip(answers['ram'], answers['disk'], strict=True):
+            np.testing.assert_allclose(disk, ram, rtol=1e-12, atol=1e-14)
 
     def test_v_disk_parity_and_unwind(self):
         _, geo, cap, _, budget = heat_fixture(2, Q(1, 4))

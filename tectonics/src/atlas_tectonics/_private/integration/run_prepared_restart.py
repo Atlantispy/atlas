@@ -868,7 +868,8 @@ def run_prepared_restart(profile, *, sources, guard, record, save, stop_before_a
     query_directory.mkdir(exist_ok=True)
     ordinary(query_directory, directory=True)
     query_limits = row['completed_query_limits']
-    guard.budget = budget = WorkBudget(selected_limits['logical_budget_bytes'], max_predicate_work_units=1 << 44)
+    guard.budget = budget = WorkBudget(selected_limits['logical_budget_bytes'], max_predicate_work_units=1 << 44,
+                                       rss_cap_bytes=selected_limits['rss_bytes'])
     _guard_boundary(sources, guard, budget, limits=selected_limits)
     record.update(guard_limits=selected_limits, start_gate=admitted,
         memory_at_start=dict(available_bytes=admitted['available_bytes']),

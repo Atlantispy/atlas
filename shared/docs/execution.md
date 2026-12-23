@@ -17,6 +17,17 @@ storage. `from_stream` takes a complete temporary file or promotes a BytesIO
 buffer, spilling when the additional RAM reservation cannot fit. The caller
 keeps the source funded until transfer completes.
 
+A budget with `rss_cap_bytes` also limits the threshold to a quarter of the real
+memory left. `real_room_bytes(budget)` reads that: the smaller of what is left
+before the run's cap and before the machine's reserve. It returns `None` without a
+cap, and 0 when memory can't be read, so arrays then go to disk. A budget with a cap
+needs `psutil`, from the `acceptance` extra.
+`effective_threshold(budget, room_bytes=...)` takes a reading the caller already
+has, so that related choices agree. Pass `room_bytes=None` to ignore real memory,
+for example when estimating how much a caller could use. A reading counts memory
+in use now, so fill each array before choosing the next. The guard still does the
+stopping.
+
 Use `with a.open_window(start, stop) as win` and consume `win.array` within
 the scope. Request `write=True` for writes. A surviving file view prevents
 remapping. Release all aliases and retry close before reusing the budget.
@@ -35,7 +46,7 @@ must be released before either transfer. Closing provides no durability guarante
 
 [`budgets.py`](../src/atlas_shared/execution/budgets.py): the byte and work ledger
 
-- `WorkBudget(max_bytes, ...)`: a parent-aware ledger of admitted bytes and work units; `reserve` charges every distinct ancestor once.
+- `WorkBudget(max_bytes, ...)`: a parent-aware ledger of admitted bytes and work units; `reserve` charges every distinct ancestor once. `rss_cap_bytes` holds a guarded run's limit on real memory, and child budgets inherit it. It guides the choice between memory and disk; `reserve` doesn't use it.
 - `reserve_budgets`: one admission charged against several budgets together.
 - `MemoryLimitError`, `PredicateWorkLimitError`: a reservation the ledger refuses.
 - `SCOPE_ADMISSION`: the admission scope a measured-memory caller looks up beside `WorkBudget`.
@@ -106,7 +117,7 @@ must be released before either transfer. Closing provides no durability guarante
 
 ## Callers
 
-- The heat solver uses `temp_array` for sparse indices and factor data. Assembly passes its growing stiffness stream to `BoundedMappedArray` and reuses a window across adjacent blocks.
+- The heat solver uses `BoundedMappedArray` for its sparse indices and values, and chooses memory or disk by the real memory left in a guarded run. Assembly passes its growing stiffness stream to `BoundedMappedArray` and reuses a window across adjacent blocks.
 - Tectonics admits all estimated work through `budgets`; `DEFAULT_BUDGET`, `select_budget` and the record
   helpers stay in [`resources.py`](../../tectonics/src/atlas_tectonics/integration/resources.py).
   [`dispatch.py`](../../tectonics/src/atlas_tectonics/integration/parallel/dispatch.py) owns optional work through `RevocableOwner`.

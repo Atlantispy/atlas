@@ -1137,7 +1137,8 @@ def reopen_prepared_restart(profile, *, sources, guard, record, save, producer, 
     output = guard.output.parent
     reader_output(profile, sources, str(output), exists=True)
     selected_limits = SG.guard_limits(admitted)
-    guard.budget = budget = WorkBudget(selected_limits['logical_budget_bytes'], max_predicate_work_units=1 << 44)
+    guard.budget = budget = WorkBudget(selected_limits['logical_budget_bytes'], max_predicate_work_units=1 << 44,
+                                       rss_cap_bytes=selected_limits['rss_bytes'])
     RUN._guard_boundary(sources, guard, budget, limits=selected_limits)
     check = lambda: guard.check(force=True)
     record.update(guard_limits=selected_limits, start_gate=admitted,

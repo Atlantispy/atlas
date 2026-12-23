@@ -13,6 +13,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shared/src"))
 from atlas_shared.execution import temp_arrays as tmp
 from atlas_shared.execution.budgets import WorkBudget, _workspace, _drop_preserved_workspaces
+from atlas_shared.machine import resources_gate, resources_monitor
 
 
 class TempArrays(unittest.TestCase):
@@ -174,6 +175,27 @@ class TempArrays(unittest.TestCase):
                 a.read_slice(0, 7)
             with patch.object(raw, 'write', return_value=0), self.assertRaises(OSError):
                 a.write_slice(0, np.ones(1, dtype=np.uint8))
+
+    def test_real_room_lowers_the_threshold(self):
+        gib, mib = 1 << 30, 1 << 20
+        root = WorkBudget(33*gib, rss_cap_bytes=8*gib)
+        child = WorkBudget(32*gib, parent=root)
+        small = WorkBudget(128*mib, rss_cap_bytes=8*gib)
+        reserve = resources_gate.RESERVE_BYTES
+        for label, budget, free, tree, room, threshold in (
+                ('the cap, inherited', child, 40*gib, (gib, 6*gib), 2*gib, gib//2),
+                ('the machine, below 16 MiB', root, reserve+4*mib, (gib, gib), 4*mib, mib),
+                ('past the cap', root, 40*gib, (gib, 9*gib), -gib, 1),
+                ('the ledger is smaller', small, 40*gib, (gib, 6*gib), 2*gib, 32*mib),
+                ('unreadable tree', root, 40*gib, None, 0, 1),
+                ('unreadable machine', root, OSError(), (gib, gib), 0, 1)):
+            with (self.subTest(label), patch.object(resources_monitor, 'free_memory', side_effect=[free]*2),
+                  patch.object(resources_monitor, 'process_rss', return_value=tree)):
+                self.assertEqual((tmp.real_room_bytes(budget), tmp.effective_threshold(budget)), (room, threshold))
+        with patch.object(resources_monitor, 'free_memory', side_effect=AssertionError):
+            self.assertEqual(tmp.effective_threshold(WorkBudget(128*mib)), 32*mib)
+            self.assertEqual(tmp.effective_threshold(small, room_bytes=None), 32*mib)
+            self.assertEqual(tmp.effective_threshold(small, threshold_bytes=5), 5)
 
     def test_promotion(self):
         data = np.arange(8, dtype=float)

@@ -3,6 +3,17 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev648 - 2026-12-23
+
+- In a guarded run, the heat solver now chooses between memory and disk by the real memory left ([#139](https://github.com/Atlantispy/atlas/issues/139)). It used the bookkeeping budget, which can be several times larger than the memory the run may use. A large world could then be stopped before the solver moved anything to disk.
+- The three matrix arrays and one of the two sets of solver vectors (Z) go to disk when they are larger than a quarter of the memory left, even if they would just fit. The other set (V) goes to disk when it and the rest of the step would not fit. Disk can be slower. No time or memory was measured on a real run.
+- Only the `l2-sa-fgmres` solver, used on large worlds, can move its vectors to disk. Other solvers keep them in memory, so there only the matrix arrays can move.
+- If the free memory can't be read, arrays go to disk. The guard still stops a run that passes its limits.
+- When V moves to disk, the last digits of the heat result can change, so with `l2-sa-fgmres` they can now depend on how much memory was free. In a small test, memory and disk agreed to within the test's 1e-12 tolerance.
+- Heat steps on the direct route (`direct_hho_k2`) now record where the three matrix arrays were kept (`heat_stores`), beside `krylov_basis`.
+- Deciding whether a helper process fits beside the heat step works as before.
+- `atlas-shared` is now `0.1.52`, with `WorkBudget(rss_cap_bytes=...)` and `real_room_bytes`. The package versions change W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev647 - 2026-12-23
 
 - The volume of each region in a new world is now measured to within 0.01%, not 0.1% ([#140](https://github.com/Atlantispy/atlas/issues/140)). This sets how the starting mass and heat are shared out, so new worlds store slightly different starting values from earlier releases. A saved world keeps its own setting.

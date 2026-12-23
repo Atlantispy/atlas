@@ -130,7 +130,7 @@ class WorkBudget:
     _scope = None
 
     def __init__(self, max_bytes: int, *, parent: WorkBudget | None = None,
-                 max_predicate_work_units: int | None = None):
+                 max_predicate_work_units: int | None = None, rss_cap_bytes: int | None = None):
         if parent is not None and not isinstance(parent, WorkBudget):
             raise TypeError("parent must be a WorkBudget")
         if max_predicate_work_units is None and parent is not None:
@@ -146,6 +146,8 @@ class WorkBudget:
         self._predicate_work = (None if max_predicate_work_units is None else
             WorkBudget(max_predicate_work_units,
                        parent=None if parent is None else parent._predicate_work))
+        # A guarded run's limit on real memory, for choosing memory or disk. Nothing is admitted against it.
+        self.rss_cap_bytes = parent.rss_cap_bytes if rss_cap_bytes is None and parent is not None else rss_cap_bytes
         self._max_bytes = max_bytes
         self._parent = parent
         # The parent is fixed here, so the id-ordered ancestry is made once (no cycle can form).

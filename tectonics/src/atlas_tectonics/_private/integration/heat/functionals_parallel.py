@@ -2662,8 +2662,9 @@ class _LowBeside:
             side = 10+6*len(cell[2])                # the caller's block of this cell, as its assembly sizes it
             width, linked, blocks = max(width, side), linked+len(cell[2]), blocks+side*side
         # The caller's assembly: its block store while in memory, one cell's workspace and its tables.
-        problem = room(min(8*blocks, effective_threshold(budget))+384*width**2+256*len(cells)+12320*len(face_ids)
-                       +8*linked+LOW_CALLER_BYTES)
+        # Not the real room: a low reading would shrink this estimate and admit a child that was refused before.
+        problem = room(min(8*blocks, effective_threshold(budget, room_bytes=None))+384*width**2+256*len(cells)
+                       +12320*len(face_ids)+8*linked+LOW_CALLER_BYTES)
         if problem is not None:
             return problem
         self.settings = _settings()

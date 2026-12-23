@@ -284,6 +284,7 @@ def _direct(geometry, old, capacity, dt, source, boundary, k, target, budget, ch
                     solver = dict(solved.direct_coarse_solver)
                     fill = solved.actual_lu_nnz
                     krylov_basis = dict(solved.krylov_basis)
+                    heat_stores = dict(solved.heat_stores)
 
         # Beside, these two stages are the reading of the child's result.
         stage('prepare-issued-metric-low')
@@ -310,7 +311,8 @@ def _direct(geometry, old, capacity, dt, source, boundary, k, target, budget, ch
                                 cancel=check, _sealed_output=sealed_output)
     result = keep(issue).value
     info.update(facts := dict(route='direct_hho_k2', workers=1, k_used=iterations, direct_coarse_solver=solver,
-                              actual_lu_nnz=fill, krylov_basis=krylov_basis, low_beside=beside.record))
+                              actual_lu_nnz=fill, krylov_basis=krylov_basis, heat_stores=heat_stores,
+                              low_beside=beside.record))
     if counts is not None:
         counts.update(facts)
     return SPARSE.P.OwnedSolve((result, info), work)

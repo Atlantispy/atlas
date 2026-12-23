@@ -17,7 +17,7 @@ from scipy.sparse.linalg import LinearOperator, gmres, splu
 
 from atlas_shared.execution import process_meter as METER
 from atlas_shared.execution.budgets import _ResizableLease, _workspace
-from atlas_shared.execution.temp_arrays import BoundedMappedArray, effective_threshold
+from atlas_shared.execution.temp_arrays import BoundedMappedArray, effective_threshold, real_room_bytes
 from . import geometry_inventory, hho_k2_closure as closure
 from .hho_k2_closure import Refused, _Table, _ro
 from . import hho_k2_coarse as L2
@@ -110,14 +110,15 @@ def assemble(geometry,conductivity,*,budget,cancel=None):
         decode = (geometry_inventory.json_decode_inventory(geometry._encoded,cancel=cancel)[0]
                   if geometry._encoded is not None else 0)
         work = decode + 384*width**2 + 65536 + (512<<10)
-        limit = effective_threshold(budget, threshold_bytes=_K_THRESHOLD)
+        room = real_room_bytes(budget)
+        limit = effective_threshold(budget, threshold_bytes=_K_THRESHOLD, room_bytes=room)
         options = dict(budget=budget, category='heat-hho-mapped-window', threshold_bytes=limit,
                        window_bytes=_K_WINDOW)
         pending = stack.enter_context(ExitStack())
         # One allocation of the upper bound, or a file. A buffer that grows holds its old
         # and new copies at once, which no reading sees coming.
         store = stream = None
-        if 8*bound <= limit and 8*bound+work <= budget.available_bytes:
+        if 8*bound <= limit and 8*bound+work <= _available(budget, room):
             with METER.burst(budget, 8*bound):
                 store = BoundedMappedArray(pending, bound, **options)
         else:
@@ -143,7 +144,8 @@ def assemble(geometry,conductivity,*,budget,cancel=None):
         if stream is not None:
             store = BoundedMappedArray.from_stream(stack, stream, used, readonly=True, **options)
             pending.pop_all()
-        elif 8*used <= _K_TRIM and 8*(bound-used) > _K_TAIL and 8*used <= budget.available_bytes:
+        elif 8*used <= _K_TRIM and 8*(bound-used) > _K_TAIL and (
+                8*used <= _available(budget, real_room_bytes(budget))):      # read again: the store is now in memory
             # Reused templates left most of the bound unwritten: keep an exact copy instead.
             with METER.burst(budget, 8*used):
                 exact = BoundedMappedArray(stack, used, **options)
@@ -163,6 +165,11 @@ def assemble(geometry,conductivity,*,budget,cancel=None):
             yield owner
         finally:
             vars(owner).clear()
+
+
+def _available(budget, room):
+    """Bytes free on the budget and, under a real-memory cap, in ``room``."""
+    return budget.available_bytes if room is None else min(budget.available_bytes, room)
 
 
 def modes(ids):
@@ -1719,17 +1726,19 @@ def _solve_schur(p,rhs,cancel,basis_info=None):
         from atlas_tectonics.regional import multigrid3d
         budget = p.assembly.budget
         n, r = len(rhs), _KRYLOV_RESTART
+        room = None
         if _Z_THRESHOLD is None or _V_THRESHOLD is None:
             METER.tick(budget)
-        z_disk = 8*r*n > effective_threshold(budget, threshold_bytes=_Z_THRESHOLD)
+            room = real_room_bytes(budget)      # one reading for both choices: ram_need counts a Z kept in memory
+        z_disk = 8*r*n > effective_threshold(budget, threshold_bytes=_Z_THRESHOLD, room_bytes=room)
         z_width = min(multigrid3d._Z_CHUNK, n) if z_disk else 0
         dense_z = 0 if z_disk else 8*r*n
         ram_v = 8*(r+1)*n
         if _V_THRESHOLD is None:
             ram_need = ram_v + dense_z + 8*r*z_width + work + mode_bytes
-            v_disk = ram_need > budget.available_bytes
+            v_disk = ram_need > _available(budget, room)
         else:
-            v_disk = ram_v > effective_threshold(budget, threshold_bytes=_V_THRESHOLD)
+            v_disk = ram_v > effective_threshold(budget, threshold_bytes=_V_THRESHOLD, room_bytes=room)
         v_width = 0
         if v_disk:
             try:
@@ -2112,7 +2121,12 @@ def solve(prepared,old_energy,source_power,wall_values,*,cancel=None):
         F = _transfer(p,state.actions)
         record = (p.factors.record if p.top.n else
                   dict(route='empty',nc=0,nz=0,pred_nnz=0,policy=p.policy))
-        result = NS(F=F,linear_T=state.linear_T,krylov_basis=basis_info,k_used=k,routes=job.routes,
+        def place(store):
+            return 'ram' if store.is_ram else 'disk'
+
+        stores = dict(k=place(p.assembly.K_store) if hasattr(p.assembly, 'K_store') else 'none',
+                      idx=place(p.top.idx), values=place(p.S.values) if isinstance(p.S,_WindowedCSC) else 'ram')
+        result = NS(F=F,linear_T=state.linear_T,krylov_basis=basis_info,heat_stores=stores,k_used=k,routes=job.routes,
                     direct_coarse_solver=record,actual_lu_nnz=p.factors.actual_lu_nnz if p.top.n else None,
                     _action_route=_ACTION_ROUTE,schur_route=_SCHUR_ROUTE,_action_counts=job._action_counts,
                     local_dd_bw=state.local_dd_bw,max_pair_J=state.max_pair_J,

@@ -43,11 +43,41 @@ def temp_array(stack, shape, dtype=float, *, threshold_bytes=1 << 24):
     return mapped
 
 
-def effective_threshold(budget, *, threshold_bytes=None, floor_bytes=16 << 20, headroom_fraction=.25):
+_UNSET = object()
+
+
+def real_room_bytes(budget):
+    """Memory left now before the budget's ``rss_cap_bytes`` or the machine's reserve, negative once past either.
+
+    None without a cap. Zero when memory can't be read, so that arrays go to disk.
+    """
+    cap = getattr(budget, 'rss_cap_bytes', None)
+    if cap is None:
+        return None
+    import psutil
+    from atlas_shared.machine import resources_gate, resources_monitor
+    try:
+        available = resources_monitor.free_memory()
+    except (OSError, psutil.Error):
+        return 0
+    rss = resources_monitor.process_rss()
+    if rss is None:
+        return 0
+    room = resources_gate.resource_room(available_bytes=available, worker_bytes=0, tree_rss_bytes=rss[1],
+                                        rss_cap_bytes=cap)
+    return min(room['os_room_bytes'], room['cap_room_bytes'])
+
+
+def effective_threshold(budget, *, threshold_bytes=None, floor_bytes=16 << 20, headroom_fraction=.25,
+                        room_bytes=_UNSET):
+    """The largest array to keep in memory. ``room_bytes`` is a reading the caller already has; None ignores
+    real memory."""
     if threshold_bytes is not None:
         return _integer(threshold_bytes)
-    return (floor_bytes if budget is None else
+    book = (floor_bytes if budget is None else
             max(floor_bytes, int(headroom_fraction * max(0, budget.available_bytes))))
+    room = real_room_bytes(budget) if room_bytes is _UNSET else room_bytes
+    return book if room is None else min(book, max(1, int(headroom_fraction * room)))
 
 
 class _WindowOwner:

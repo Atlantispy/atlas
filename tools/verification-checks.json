@@ -497,7 +497,7 @@
       "id": "atlas.shared.temp-arrays",
       "module": "tests/test_shared_temp_arrays.py",
       "entry_point": "TempArrays",
-      "purpose": "Verify scratch spill boundaries, object refusal, exact byte arithmetic stream promotion under a live budget, bounded aligned windows, retained exports, owned and adopted file coherence, short transfers, strided fallbacks, owned cross-window copies and unmap before file close on success or failure.",
+      "purpose": "Verify scratch spill boundaries, including the real memory left in a guarded run, object refusal, exact byte arithmetic stream promotion under a live budget, bounded aligned windows, retained exports, owned and adopted file coherence, short transfers, strided fallbacks, owned cross-window copies and unmap before file close on success or failure.",
       "process": "Shared helper qualification",
       "owner": "Atlas shared",
       "consumers": ["Tectonics heat solver"],
