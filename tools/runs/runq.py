@@ -1499,8 +1499,8 @@ def cmd_run(tid, command, *, strict_admission=False, strict_cpu_wait=False, boun
     print('%s %s started (%s GiB TOTAL declared)' % (time.strftime('%H:%M:%S'), tid, t['gib']), flush=True)
     env = dict(os.environ)
     if bound is not None:
-        for key in ('RUNQ_DIR', 'RUNQ_LOCK'):
-            env.pop(key, None)
+        for name in ('RUNQ_DIR', 'RUNQ_LOCK'):
+            env.pop(name, None)
     for k, v in (('PYTHONHASHSEED', '0'), ('PYTHONDONTWRITEBYTECODE', '1'), ('OMP_NUM_THREADS', '1'),
                  ('OPENBLAS_NUM_THREADS', '1'), ('MKL_NUM_THREADS', '1')):
         env.setdefault(k, v)

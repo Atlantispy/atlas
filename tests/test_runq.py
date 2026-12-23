@@ -143,6 +143,15 @@ class StrictAdmissionTests(unittest.TestCase):
         self.assertEqual(fixture.clock.sleeps, [])
         fixture.mutex.assert_any_call(wait=False)
 
+    def test_a_bound_run_records_its_peak_under_its_own_command(self):
+        fixture = RunFixture((7.0, 7.0))
+        fixture.ticket['launch'] = {}
+        fixture.ns['os'].environ.update(RUNQ_DIR='queue', RUNQ_LOCK='lock')
+        with redirect_stdout(fixture.output):
+            fixture.ns['cmd_run']('stub', ['stub-command'], bound=('digest', {'cwd': '.', 'environment': {}}))
+        fixture.ns['record_peak'].assert_called_once_with('stub-command', 0.25, 'stub', 'job')
+        self.assertTrue({'RUNQ_DIR', 'RUNQ_LOCK'}.isdisjoint(fixture.popen.call_args.kwargs['env']))
+
     def test_strict_below_booking_does_not_round_into_admission(self):
         self.assert_refused(RunFixture((6.999999,)), 'observed 6.999999')
 

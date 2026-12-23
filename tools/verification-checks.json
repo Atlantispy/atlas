@@ -3446,6 +3446,23 @@
         "tectonics/tests/integration/test_pose_rounding_width.py#PoseRoundingWidthTests.test_build_differential_mesh_deviation_enclosure"
       ],
       "cost_note": "Single synthetic octant-shell mesh build and 2 too-tight VolumeError checks (< 0.1 s)."
+    },
+    {
+      "id": "atlas.runq.bound-peak-key",
+      "module": "tests/test_runq.py",
+      "entry_point": "StrictAdmissionTests.test_a_bound_run_records_its_peak_under_its_own_command",
+      "purpose": "Run a bound ticket through cmd_run with a mocked process. Its memory peak must reach record_peak under its own command key, and the queue's own two variables must not reach the process.",
+      "process": "Run queue tool",
+      "owner": "Atlas developer tools",
+      "consumers": ["tools/runs/runq.py"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Mocked queue run outside production simulation.",
+      "classification_refs": ["docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"],
+      "execution": {"stages": ["development"], "trigger": "Changes to cmd_run, cmd_key or record_peak in the run queue.", "release_state": "NOT_APPLICABLE", "debug_state": "NOT_APPLICABLE", "actual_enabled": "ON_WHEN_INVOKED", "control": "Explicit unittest invocation of tests.test_runq."},
+      "affected_by": ["cmd_run", "cmd_key", "record_peak"],
+      "on_failure": "Fails if the peak is saved under any other name, or if RUNQ_DIR or RUNQ_LOCK reaches the process.",
+      "evidence": ["tests/test_runq.py"],
+      "cost_note": "One mocked run, under 0.1 s."
     }
   ]
 }
