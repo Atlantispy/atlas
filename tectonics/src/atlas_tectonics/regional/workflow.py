@@ -30,7 +30,6 @@ from atlas_tectonics.integration.resources import canonical_json as _json
 
 _SCHEMA = 'atlas.regional-workflow.v1'
 _THERMAL = 'initial-epoch only; not evolved heat or temperature'
-_MAX_STEPS = 256
 _MAX_COHORTS = 4096
 
 
@@ -129,7 +128,7 @@ class RegionalWorkflowState:
 
 Parent links retain every W02 receipt/external account without copying earlier
 arrays into each new state. Returned snapshots are caller-owned retained memory,
-as are MaterialState results; keep a finite max_steps and explicit run budget.
+as are MaterialState results; keep an explicit run budget.
 """
     initial_samples: object
     forcing: object
@@ -138,7 +137,7 @@ as are MaterialState results; keep a finite max_steps and explicit run budget.
     material: MaterialState
     parent: object = field(repr=False)
     steps: int
-    max_steps: int
+    max_steps: int | None               # the caller's own limit on accepted steps, or None
     scheme: str
     backend: str
     execution_id: str
@@ -189,8 +188,8 @@ def _state(samples, forcing, support, fluids, material, parent, max_steps, schem
 def _policy(scheme, backend, max_steps):
     if scheme not in ('muscl', 'upwind') or backend not in ('numba', 'reference'):
         raise TectonicsError('explicit supported scheme/backend required; no fallback')
-    if type(max_steps) is not int or not 1 <= max_steps <= _MAX_STEPS:
-        raise TectonicsError('workflow max_steps must be an integer in [1,256]')
+    if max_steps is not None and (type(max_steps) is not int or max_steps < 1):
+        raise TectonicsError('workflow max_steps must be a positive integer, or None for no limit')
 
 
 def _forcing_bytes(forcing, shared_topology=None):
@@ -211,7 +210,7 @@ new linked candidate states during the call, then transfers ownership to caller.
 """
     def __init__(self, initial, definition, section, reduction, grid, support, *,
                  fluid_cohorts=(), include_temperature=True, scheme='muscl',
-                 backend='numba', max_steps=256, budget=None, cancel=None):
+                 backend='numba', max_steps=None, budget=None, cancel=None):
         _check_cancel(cancel)
         _policy(scheme, backend, max_steps)
         _cohorts(initial, fluid_cohorts)
@@ -287,16 +286,14 @@ new linked candidate states during the call, then transfers ownership to caller.
         adviser = material_timestep_limit(state.material, self._velocity.array,
             left=left, right=right, scheme=state.scheme, backend=state.backend, budget=self._budget)
         cap = adviser.maximum_duration_s
-        if cap is not None and dt/cap > state.max_steps-state.steps:
-            raise TectonicsError('workflow step budget cannot cover the requested interval')
-        required = 1 if cap is None else math.ceil(dt/cap)
-        if required > state.max_steps-state.steps:
+        allowed = math.inf if state.max_steps is None else state.max_steps-state.steps
+        if (1 if cap is None else dt/cap) > allowed:
             raise TectonicsError('workflow step budget cannot cover the requested interval')
         current = state
         with ExitStack() as candidates:
             while current.material.time_s < target:
                 self._live(cancel)
-                if current.steps >= state.max_steps:
+                if current.steps-state.steps >= allowed:
                     raise TectonicsError('workflow step budget exhausted; no partial result published')
                 interval = target-current.material.time_s
                 if cap is not None:
@@ -369,8 +366,6 @@ def load_regional_workflow(store, workflow_id, *, budget=None, cancel=None):
             key = workflow_id
             while key is not None:
                 _check_cancel(cancel)
-                if len(records) > metadata['max_steps']:
-                    raise TectonicsError('workflow history exceeds declared bound')
                 record = store.metadata(key)
                 payload = store.get(key, budget=resource)
                 if (record is None or record.get('schema') != _SCHEMA or _digest(record) != key

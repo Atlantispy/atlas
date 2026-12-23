@@ -55,8 +55,8 @@ Alternatives considered: new `heads`/`transfers` tables would need a schema
 successor with explicit v1 compatibility and more migration surface; a separate head
 file or database is not covered by the same commit. The cost of the chosen design is
 that finding the head, and confirming a commit before any public read, needs the
-chain's manifest metadata (one indexed read per commit, at most 257 records for this
-route), and a bounded label index travels with each commit. The checked chain is
+chain's manifest metadata (one indexed read per commit
+so far), and a bounded label index travels with each commit. The checked chain is
 reused while the store's change token (SQLite's `data_version`, which changes when
 another connection commits, and this connection's count of changed rows) shows that
 nothing was written since it was read. A commit takes the token inside its own
@@ -278,7 +278,7 @@ declared sink books exactly 10 t in the sink's account, while the stock's stored
 falls by 16,384 kg; the 6,384 kg difference is in the rounding account, and moving 5 t
 there would round to no change and is refused (both checked with the candidate). The
 rounding account's bound is kept exactly as well: each commit adds at most half a unit
-in the last place per changed stock value, a history has at most 256 commits, and the
+in the last place per changed stock value, and the
 allowance grows only for the values a commit changes (and so rounds); nothing is
 published if the rounding account ever exceeded it. This replaced the first candidate's
 gate of 128 unit roundoffs of the participating magnitudes, which independent
@@ -299,7 +299,7 @@ refusals. A request names a positive number of whole steps or an end time that i
 whole step of the original schedule (`dt = duration/steps`, never recomputed).
 Savepoints are global step indices divisible by `savepoint_steps`, prescribed
 savepoint events and both ends of every declared transfer interval; the end of a
-request is always committed. The cumulative step index, its ceiling (at most 256), the
+request is always committed. The cumulative step index, its ceiling, the
 1e14 s horizon, the windows and the 5 K guard belong to the settings and cannot be
 changed or reset by a request, a failure, a new clock or a new ledger (a ledger
 refuses a non-initial root; a clock refuses to start anywhere but the head).
@@ -414,7 +414,7 @@ replace force, energy, conservation, iteration, mesh or timestep checks, or gran
 a 1% error allowance independently to every coupling operation. I09 must account
 for the combined error of the accepted replacement. Record the policy and
 comparison support/window in the consuming run and handoff identities.
-Do not relax the value to obtain a pass or to fit the unchanged 256-step ceiling.
+Do not relax the value to obtain a pass or to fit a run's step ceiling.
 
 Receipt-bound I01 case files that contain `"eps_v": null` remain unchanged as
 records of their earlier specification. This declaration resolves the missing
@@ -659,7 +659,7 @@ from the earlier I02 checkpoint.
 | Shared job seams under Windows concurrent polls | `test_tectonics_job.py` | 16 pass |
 | Budget returns from garbage-collection finalizers | `test_combined_resources.py` | 28 pass |
 | Store paths absent exactly where `pathlib` says so; zero-link sidecars | `test_memory_storage.py` | 44, of which 1 skipped (no symbolic-link privilege) |
-| Cold restart, failed-save recovery and the existing 256-step limit | `test_i02_restart_regressions.py` | 4 pass |
+| Cold restart, failed-save recovery and a 256-step schedule | `test_i02_restart_regressions.py` | 4 pass |
 | I02.8 method text, reader chapter, coverage and acceptance commands | this document, reader chapter section 8 | updated for the reviewed, integrated route |
 
 The failure checks inject errors after every row is written but before `COMMIT`,

@@ -94,7 +94,6 @@ class CaseTests(unittest.TestCase):
             self.assertIn(control['substep'], ('I03.1', 'I03.2'), name)
             self.assertTrue(set(control['tolerances']) <= known, name)
         self.assertEqual(F.CASE['mode'], T.MODE)
-        self.assertLessEqual(F.control('clock_commit')['column_steps'], I.MAX_STEPS)
 
 
 class CoverageTests(unittest.TestCase):

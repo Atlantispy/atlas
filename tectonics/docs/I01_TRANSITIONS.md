@@ -98,7 +98,7 @@ geometry/event certificate and must not be discarded because this helper refuses
   triggers once from the parent trajectory is prohibited; the control shows it
   fires an event that the first event suppresses.
 - Each split interval counts against the existing ceilings, including the 256
-  accepted-interval limits of the W workflows and native terrain R5. Exceeding a
+  accepted-interval limit of native terrain R5. Exceeding a
   ceiling refuses the request; ceilings are not raised to fit events.
 
 An event is instantaneous. It moves amounts between named accounts and changes the

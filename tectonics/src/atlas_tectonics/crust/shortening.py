@@ -22,7 +22,6 @@ from atlas_tectonics.integration.reuse import ExecutionContext, content_record
 from atlas_tectonics.plates.transform import PlanarMaterialSnapshot
 
 
-MAX_SHORTENING_INTERVALS = 256
 _GEOMETRY = 1e-12
 
 
@@ -158,9 +157,9 @@ class PreparedShortening:
                  context=None, budget=None, cancel=None):
         check_event(cancel, 'regional transport cancelled; no candidate published')
         c, n = len(initial.cohorts), initial.grid.cells
-        if (type(histories) is not tuple or not 1 <= len(histories) <= MAX_SHORTENING_INTERVALS
+        if (type(histories) is not tuple or not histories
                 or any(type(e) is not ShorteningInterval for e in histories)):
-            raise TectonicsError('one to 256 explicit shortening history intervals required')
+            raise TectonicsError('at least one explicit shortening history interval required')
         start = initial.time_s
         for e in histories:
             scalar(e.end_time_s-start, 'history duration', positive=True)

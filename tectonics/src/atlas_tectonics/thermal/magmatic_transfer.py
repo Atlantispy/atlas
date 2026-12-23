@@ -267,8 +267,6 @@ class PreparedMagmaticTransfer:
         sol = DOP853(rhs, 0., y0.ravel(), duration, rtol=2e-12, atol=2e-14)
         steps = 0
         while sol.status == 'running':
-            if steps >= 256:
-                raise TectonicsError('magmatic integration failed its256-interval bound')
             sol.step(); steps += 1
         if sol.status != 'finished': raise TectonicsError('magmatic integration failed')
         return sol.y.reshape(size, n+2), steps

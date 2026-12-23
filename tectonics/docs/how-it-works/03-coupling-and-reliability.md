@@ -66,7 +66,7 @@ contacts, nested splitting, finite losses and exact checkpoint continuation.
 The recorded four controls contain 41 numerical/account observations. Matching
 totals alone was insufficient: the simultaneous-contact regression also checks
 where the remaining water sits. The [implementation record](../W09_WATER.md)
-states the 256-node, 2,048-connector and 256-cumulative-subinterval limits.
+states the 256-node and 2,048-connector limits.
 
 ### Incise finite rock beneath protective sediment
 

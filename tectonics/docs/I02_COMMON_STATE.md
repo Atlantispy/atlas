@@ -39,7 +39,7 @@ status and whether this instance carries it.
 | Group | Recorded content | Owner |
 | --- | --- | --- |
 | Identity | World and scenario labels, named epoch, caller-declared source and runtime SHA-256, SI unit declaration | `StateIdentity` |
-| Time and schedule | History start (SI seconds in the epoch), elapsed time since the reference, accepted steps; fixed global schedule `step_s = duration_s/steps`; cumulative step ceiling of at most 256 | Global schedule |
+| Time and schedule | History start (SI seconds in the epoch), elapsed time since the reference, accepted steps; fixed global schedule `step_s = duration_s/steps`; cumulative step ceiling set by the caller's policy | Global schedule |
 | Lineage | `parent_state_id` and `initial_state_id` (both empty for an initial state), `state_id` | Envelope |
 | Frame and support | Frame label, strip geometry convention, vertical reference, Gauss control volumes (layer, depth, width) and their `support_id` | Mechanical reference |
 | Mechanical reference | Pinned preparation inputs and fingerprint, layer thicknesses, `h0`, overburden `P0`, mechanical density where the closure defines it, pore pressure exactly zero; `w0` is the drive width | Column preparation |
@@ -105,7 +105,7 @@ Checked exactly before acceptance:
   the column total (the kernel's sequential sum) agree. Lithostatic overburden
   cannot decrease with depth. Supplied pore pressure is exactly zero.
 - Only the retained representation, production solver configuration, frozen
-  stretch/temperature ceilings, 5 K guard and a step ceiling of at most 256 are
+  stretch/temperature ceilings, 5 K guard and a positive whole step ceiling are
   admitted; steps must fit that ceiling and duration must not exceed the retained
   `1e14 s` finite-strain horizon. Weakening, drive and heat-fraction values
   keep their retained domains. Initial temperatures `T_steady + theta0` lie inside
@@ -279,7 +279,7 @@ connects it to this envelope. In execution order:
    integer from 1 to `state.remaining_steps`. The declared schedule's
    `dt = duration_s/steps` is used unchanged: a piece never chooses a new duration or
    budget. Booleans, non-integers, zero, negative and overrunning requests refuse, and
-   a completed history cannot be extended by a new continuation. The 256-step
+   a completed history cannot be extended by a new continuation. The step
    ceiling, the `1e14 s` horizon, the declared windows and the 5 K guard remain those
    of the settings. `integration_evolution.advance` is the one step loop, moved
    unchanged from `evolve`. Each trial works on local candidate values, and only
@@ -421,8 +421,7 @@ re-exports the same representation. The dependency runs from carrier to core onl
 so `evolve` and the tools execute exactly the package modules they did before.
 Remaining duplicates need files outside this assignment: the thermal-support
 fingerprint is inline in `_integration_heat.prepare_thermal` (there is no owner
-function to call), the 256-step ceiling is a literal in
-`_integration_heat.policy_limits`, and `tools/check/check_i01_finite_admission.py` keeps
+function to call), and `tools/check/check_i01_finite_admission.py` keeps
 its own `1e14 s` horizon.
 
 ```python

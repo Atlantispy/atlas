@@ -123,8 +123,8 @@ class PreparedW08Workflow:
     """
     def __init__(self, initial, region, intervals, *, source_id, thermodynamics=None,
                  store=None, budget=None, cancel=None):
-        if type(intervals) is not tuple or not 1 <= len(intervals) <= 256 or any(type(i) is not RegimeInterval for i in intervals):
-            raise TectonicsError('one to256 complete event intervals required')
+        if type(intervals) is not tuple or not intervals or any(type(i) is not RegimeInterval for i in intervals):
+            raise TectonicsError('at least one complete event interval required')
         _name(source_id,'workflow source')
         self._history_enabled = (isinstance(budget, WorkBudget)
                                  and getattr(budget, '_w08_history_qualification', False) is True)
@@ -178,7 +178,7 @@ class PreparedW08Workflow:
                 source_id=source_id,initial_id=initial.inventory_id,region_id=region.region_id,
                 intervals=schedule,execution=self.execution_id,
                 thermodynamics=None if thermodynamics is None else thermodynamics.thermodynamics_id,
-                owners=OWNERS,limits=dict(work_bytes=CAP,intervals=256,native_threads=1))
+                owners=OWNERS,limits=dict(work_bytes=CAP,native_threads=1))
             self.plan_id = json_sha256(content_record(self._binding), _json)
             self._check(cancel)
         except BaseException:
@@ -354,7 +354,7 @@ class PreparedW08Workflow:
                         if check_payload:
                             iter(heat)  # The existing heat iteration precedes the magma step check.
                         steps = r['kernel']['accepted_intervals']
-                        if not prior_row and (type(steps) is not int or not 1 <= steps <= 256):
+                        if not prior_row and (type(steps) is not int or steps < 1):
                             raise TectonicsError('invalid accepted magma steps')
                         if not issued_here: total_steps += steps
                         rates = edges = heat = None
@@ -501,7 +501,6 @@ class PreparedW08Workflow:
                 retirement_heat_present = True
         steps = 1 if m is None else receipt['kernel']['accepted_intervals']
         accepted = (0 if prior is None else prior['accepted_intervals'])+steps
-        if accepted > 256: raise TectonicsError('joined history exceeds256 accepted intervals')
         record = dict(schema='atlas.w08-output.v1',source_status='WORKING NON-CANON',
             plan_id=self.plan_id,execution=self.execution_id,owners=OWNERS,
             interval_index=index,phase='complete',regime=s.regime,
@@ -514,7 +513,7 @@ class PreparedW08Workflow:
             cumulative_absolute_heat_j=math.fsum(map(abs,heat_entries)),
             accepted_intervals=accepted,transfer_history=history)
         raw, receipt_funds = self._output_receipt(record)
-        if len(raw) > 512*1024: raise TectonicsError('bounded tagged event history exceeds512KiB')
+        if len(raw) > 512*1024: raise TectonicsError('this output\'s record exceeds 512 KiB: it repeats every event and transfer of the history so far')
         out = W08Output(inv,motion.polygons,self.region.polygons,frozen(motion.deformation_gradient),view,
                          index,self.checkpoint_id(index),raw)
         if receipt_funds is not None:

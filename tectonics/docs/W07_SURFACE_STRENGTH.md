@@ -123,8 +123,8 @@ Exact element Jacobian minima, linear/independent mechanical gates, cell fluxes,
 volume and mass are checked under the existing tolerances. Finite-element
 continuity is weak/element-integrated; pointwise divergence is separately
 reported rather than relabelled as exact incompressibility. Public inputs,
-source identity, cancellation, one native thread, 128 MiB shared accounted
-admission and cumulative 256 accepted intervals remain bounded. The accounted
+source identity, cancellation, one native thread and 128 MiB shared accounted
+admission remain bounded. The accounted
 memory limit is not an operating-system RSS cap.
 
 The supported graph has bottom z=0, no-slip bottom, free-slip sides and explicit

@@ -1,6 +1,6 @@
 # Atlas: current development state
 
-**Source baseline** — `remake` on 23 December 2026, tectonics `0.1.0.dev638` and `atlas-shared` `0.1.50`.
+**Source baseline** — `remake` on 23 December 2026, tectonics `0.1.0.dev639` and `atlas-shared` `0.1.50`.
 
 GMP workers now compute piece volumes, first moments and projected faces for aggregate thermal meshes. With six workers, replaying saved IV2 supports through aggregation took 22.4% less wall time than in dev612. Total processor time stayed roughly flat. Peak logical bookings and sampled reply file sizes grew. The [comparison](../CHANGELOG.md#010dev614---2026-12-23) excludes cold setup, collars, face classification and packaging.
 
@@ -198,8 +198,7 @@ Historical source selections from the pre-`#111` optimisation programme, archive
 - Source integration, qualified fold, installed delivery, default enablement,
   scientific acceptance are distinct. Public sources omit private
   inputs/codecs/runtime; byte recovery is not native continuation.
-- Preserve source/runtime guards, physical tolerances, resource admission and the
-  retained 256-step ceiling. Unrelated speed-up ratios cannot establish a
+- Preserve source/runtime guards, physical tolerances and resource admission. Unrelated speed-up ratios cannot establish a
   whole-generator gain. The [roadmap](ATLAS_ROADMAP.md) sets direction; execution
   requires the relevant owner's authority and existing run controls.
 

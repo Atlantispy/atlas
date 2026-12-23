@@ -469,7 +469,7 @@ design. These remain proposals to evaluate against required accuracy,
 conservation, two-way coupling, identity and restart behaviour, not permission to
 simplify the physical model. I11 still requires an evolving full sphere with
 interacting regions. This adds no broad comparison matrix, matched Ecliptic
-benchmark or approval gate, and changes no hold or retained 256-step ceiling.
+benchmark or approval gate, and changes no hold.
 
 ### Coupled-model precedents and fidelity choices
 

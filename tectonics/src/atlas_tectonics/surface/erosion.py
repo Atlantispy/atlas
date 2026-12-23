@@ -30,7 +30,6 @@ from atlas_tectonics.integration.resources import check_event_or_callable
 from atlas_tectonics.integration.reuse import ExecutionContext, content_record
 
 CAP = 128 * 1024**2
-LIMIT = 256
 EPS = np.finfo(float).eps
 
 
@@ -345,8 +344,6 @@ class PreparedErosion:
             for layer in range(self._layers):
                 mass=math.fsum(rock[cell,layer])
                 if mass == 0: continue
-                if state.accepted_intervals+count >= LIMIT:
-                    raise TectonicsError('cumulative erosion interval limit')
                 remaining=duration-elapsed
                 dt=min(remaining,mass/rate)
                 amount=mass if dt == mass/rate else rate*dt
@@ -384,8 +381,6 @@ class PreparedErosion:
                 target = duration*(partition+1)/partitions
                 while elapsed < target:
                     check_event_or_callable(cancel, 'constitutive work cancelled')
-                    if state.accepted_intervals+count >= LIMIT:
-                        raise TectonicsError('cumulative erosion interval limit')
                     dt = target-elapsed
                     trial = self._trial(rock,soil,dt,qroot,wet,cancel)
                     dr,ds,active,avail = trial

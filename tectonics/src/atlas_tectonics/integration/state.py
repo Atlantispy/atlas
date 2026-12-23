@@ -55,7 +55,6 @@ REPRESENTATION = _evolution.REPRESENTATION
 STRETCH_CEILING = _evolution.STRETCH_CEILING
 TEMPERATURE_CEILING_K = _evolution.TEMPERATURE_CEILING_K
 MAX_TEMPERATURE_STEP_K = _evolution.MAX_TEMPERATURE_STEP_K
-MAX_STEPS = 256                          # _integration_heat.policy_limits's literal ceiling; no importable name
 HORIZON_CEILING_S = 1e14
 MAX_LAYERS, MAX_ORDER = _kernel.POLICY['max_layers'], _kernel.POLICY['max_order']
 STAGE_ACCOUNTS = tuple(name for name, _ in _evolution.STAGE_ACCOUNTS)
@@ -601,8 +600,8 @@ class ColumnSettings(_Immutable):
     """Closure, constitutive parameters and numerical policy fixed for one history of the route.
 
     Only the retained finite-strain representation and production solver configuration are admitted, inside the
-    frozen stretch/temperature ceilings and the 5 K step guard. The policy is carried verbatim; its step ceiling (at
-    most 256) is cumulative, and the global schedule fixes step_s = duration_s/steps once, never per restart.
+    frozen stretch/temperature ceilings and the 5 K step guard. The policy is carried verbatim; its own step
+    ceiling is cumulative, and the global schedule fixes step_s = duration_s/steps once, never per restart.
     """
     window: tuple
     temperature_step_k: float
@@ -646,8 +645,8 @@ class ColumnSettings(_Immutable):
             raise TectonicsError('heat fractions must lie in [0, 1]; dissipation is not amplified')
         pol = _document(policy, 'numerical policy')
         max_steps = pol.get('max_steps')
-        if type(max_steps) is not int or not 1 <= max_steps <= MAX_STEPS:
-            raise TectonicsError('cumulative step ceiling must be an integer in 1..256')
+        if type(max_steps) is not int or max_steps < 1:
+            raise TectonicsError('cumulative step ceiling must be a positive integer')
         allowance = _number(pol.get('maximum_seconds'), 'cooperative time budget', positive=True)
         plan = _document(schedule, 'global schedule')
         duration = _number(plan['duration_s'], 'scheduled duration', positive=True)

@@ -71,8 +71,8 @@ tables replace repeated height searches with binary searches. Temporary geometry
 work joins the same parent budget. Cached state is bounded and released on close.
 Caller-owned retained results are not an unlimited managed archive.
 
-Bounds remain 256 nodes, 2048 connectors, 128 MiB shared accounted work and 256
-cumulative accepted subintervals. No ceiling was increased. Source membership is
+Bounds remain 256 nodes, 2048 connectors and 128 MiB shared accounted
+work. No ceiling was increased. Source membership is
 now 117 Python files, below the unchanged 128-file cap; both W09 modules join the
 existing loaded-code/source identity. Old checkpoint identities are not repinned.
 The later [A3 capacity repair](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md#historical-repair-qualification)
@@ -250,8 +250,8 @@ The river path uses ordered scalar solves rather than a general global nonlinear
 matrix. The hillslope path uses sparse shared-face Jacobians and one multi-cohort
 mixing solve. Native numerical work is limited to one thread. Independent tiny
 controls are not routed through process-pool startup. Retained plus candidate
-accounting stays within the existing shared 128 MiB budget; 256 cumulative accepted
-intervals, 256 cells and 2048 connectors are unchanged. Newton/event trial
+accounting stays within the existing shared 128 MiB budget;
+256 cells and 2048 connectors are unchanged. Newton/event trial
 evaluations are bounded work, not accepted physical intervals.
 
 River `checkpoint`/`restore` uses the existing explicit ArrayStore and verifies

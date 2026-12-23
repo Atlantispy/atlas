@@ -25,7 +25,6 @@ if TYPE_CHECKING:
     from atlas_shared.execution.budgets import WorkBudget
 
 
-MAX_SPREADING_INTERVALS = 256
 MAX_SPREADING_CELLS = 65536
 MAX_SPREADING_PHASES = 16
 _BUDGET_ANCESTRY = 'call budget must descend from the prepared run budget'
@@ -276,8 +275,7 @@ class PreparedRidgeSpreading:
             descriptor = dict(method='atlas.w06-constant-ridge.v1', grid=grid.grid_id,
                               motion=asdict(motion), phases=[asdict(p) for p in phases],
                               time_s=origin, epoch_id=epoch_id, width_m=width,
-                              source_id=source_id, execution=execution_id,
-                              max_intervals=MAX_SPREADING_INTERVALS)
+                              source_id=source_id, execution=execution_id)
             values = dict(grid=grid, motion=motion, phases=phases, time_s=origin,
                           epoch_id=epoch_id, width_m=width, source_id=source_id,
                           execution_id=execution_id, plan_id=hashlib.sha256(_json(content_record(descriptor))).hexdigest(),
@@ -350,8 +348,6 @@ class PreparedRidgeSpreading:
         within_budget(resource, self._budget, _BUDGET_ANCESTRY)
         if end == state.time_s:
             return state
-        if state.intervals >= MAX_SPREADING_INTERVALS:
-            raise TectonicsError('spreading exceeds 256 cumulative requested intervals')
         elapsed = scalar(end-self.time_s, 'elapsed from ridge onset', positive=True)
         duration = scalar(end-state.time_s, 'advance duration', positive=True)
         if self.time_s+elapsed != end or state.time_s+duration != end:

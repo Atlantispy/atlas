@@ -37,11 +37,11 @@ SURFACE_COURANT_LIMIT = 0.1
 _MAX_SURFACE_COURANT_LIMIT = 0.1
 
 
-def _needed(steps,excess,remaining):
-    """Refusal hint within the remaining accepted-step budget; never a non-finite conversion."""
+def _needed(steps,excess):
+    """Refusal hint; never a non-finite conversion."""
     need=steps*excess
-    if not math.isfinite(need) or need>remaining:
-        return f'more than the {remaining} remaining accepted steps would be needed'
+    if not math.isfinite(need):
+        return 'no finite number of steps meets it'
     return f'at least {max(steps+1,math.ceil(need))} steps are needed'
 
 
@@ -234,19 +234,17 @@ class PreparedFreeSurface2D:
                 *float(np.max(mesh[-1,:,1]))/d['viscosity_pa_s'])*dt
 
     def advance(self,state,duration_s,*,steps,end_time_s=None,cancel=None):
-        """Explicit fixed partition, at most 256 accepted intervals including parent.
+        """Explicit fixed partition into ``steps`` accepted intervals.
 
         The last substep ends exactly at the declared end: ``end_time_s`` when the
         caller supplies its output time (``duration_s`` must equal end-start), else
         start+duration. Each step must satisfy the declared relaxation limit.
         """
         duration=scalar(duration_s,'duration',positive=True)
-        if type(steps) is not int or not 1<=steps<=256:
-            raise TectonicsError('surface accepted-step history may not exceed 256')
+        if type(steps) is not int or steps<1:
+            raise TectonicsError('surface steps must be a positive whole number')
         with self._operation(cancel):
             d=self._validate(state,cancel)
-            if d['accepted_steps']+steps>256:
-                raise TectonicsError('surface accepted-step history may not exceed 256')
             end=interval_end(d['time_s'],duration,end_time_s)
             bounds=interval_partition(d['time_s'],end,steps)
             limit=self._d['relaxation_step_limit'];courant_limit=self._d['surface_courant_limit']
@@ -256,7 +254,7 @@ class PreparedFreeSurface2D:
             zeta=self._relaxation_step(state.array('mesh_nodes_m'),longest)
             if zeta>limit*(1+8*np.finfo(float).eps):
                 raise TectonicsError(f'surface steps exceed the declared relaxation limit {limit:g} '
-                                     f'(zeta={zeta:.6g}); {_needed(steps,zeta/limit,256-d["accepted_steps"])}')
+                                     f'(zeta={zeta:.6g}); {_needed(steps,zeta/limit)}')
             original=state;current=state;diagnostics=[]
             for i in range(steps):
                 start,stop=bounds[i],bounds[i+1];dt=stop-start
@@ -269,7 +267,7 @@ class PreparedFreeSurface2D:
                 zeta=max(self._relaxation_step(m,dt),self._relaxation_step(trial,dt))
                 if zeta>limit*(1+8*np.finfo(float).eps):
                     raise TectonicsError(f'surface step exceeds the declared relaxation limit {limit:g} '
-                                         f'(zeta={zeta:.6g}); {_needed(steps,zeta/limit,256-d["accepted_steps"])}')
+                                         f'(zeta={zeta:.6g}); {_needed(steps,zeta/limit)}')
                 height=np.diff(m[...,1],axis=0)
                 if float(np.max(np.abs(dt*wm0[...,1])))>.2*float(np.min(height)):
                     raise TectonicsError('surface step exceeds geometric displacement envelope')
@@ -278,7 +276,7 @@ class PreparedFreeSurface2D:
                 courant=max(a0['maximum_surface_speed_m_s'],a1['maximum_surface_speed_m_s'])*dt/spacing
                 if not courant<=courant_limit*(1+8*np.finfo(float).eps):
                     raise TectonicsError(f'surface step exceeds the declared surface Courant limit {courant_limit:g} '
-                                         f'(C={courant:.6g}); {_needed(steps,courant/courant_limit,256-d["accepted_steps"])}')
+                                         f'(C={courant:.6g}); {_needed(steps,courant/courant_limit)}')
                 final=.5*m+.5*(trial+dt*wm1)
                 finalmass=.5*mass+.5*(trialmass+dt*dm1)
                 if float(np.max(np.abs(final[...,1]-m[...,1])))>.2*float(np.min(height)):

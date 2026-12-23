@@ -1199,6 +1199,22 @@
       "evidence": ["tectonics/tests/integration/test_retained_balance.py"]
     },
     {
+      "id": "atlas.retained.collar-refresh",
+      "module": "tectonics/tests/integration/test_collar_refresh.py",
+      "entry_point": "CollarRefresh",
+      "purpose": "Require the retained collar workflow to continue from the interval it holds: one restore on opening, none for an unrelated write, and only the newest interval after another writer.",
+      "process": "Unit tests on a stand-in record store",
+      "owner": "Atlas tectonics",
+      "consumers": ["CollarWorkflow"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Counts record reads and array restores. It does not restore real saved arrays.",
+      "classification_refs": ["https://github.com/Atlantispy/atlas/issues/138"],
+      "execution": {"stages":["unit tests"],"trigger":"Integration test discovery","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"unittest"},
+      "on_failure": "Fail when a read or restore is repeated, or the newest interval is missed.",
+      "affected_by": ["CollarWorkflow._refresh", "CollarWorkflow._publish", "restore_migrated_root"],
+      "evidence": ["tectonics/tests/integration/test_collar_refresh.py"]
+    },
+    {
       "id": "atlas.retained.fixture",
       "module": "tectonics/tests/integration/test_retained_balance.py",
       "entry_point": "RetainedBalanceTests and FreshReaderTests",
@@ -1578,7 +1594,7 @@
     },
     {
       "id": "atlas.restart.release-kill-resume-parity",
-      "purpose": "Compare all stored records and arrays from a fresh killed and resumed Root to IV1 to IV2 chain with an uninterrupted reference on the same release, workload and configuration. Retain width and continuation gates, the 256-step ceiling and the actual stop or failure cause.",
+      "purpose": "Compare all stored records and arrays from a fresh killed and resumed Root to IV1 to IV2 chain with an uninterrupted reference on the same release, workload and configuration. Retain width and continuation gates and the actual stop or failure cause.",
       "module": "tools/runs/iv1_chain.py",
       "process": "Per-release restart qualification",
       "entry_point": "Run tools/runs/iv1_chain.py with the pinned configuration for each arm. Resume the interrupted arm via tools/runs/chain_restart.py --source-journal and the staged chain command. Compare the two stores separately.",

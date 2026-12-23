@@ -274,8 +274,8 @@ class RegionalHeatTransportTests(unittest.TestCase):
             plan.step(T,u*np.linspace(1,2,g.nx+1),w,.001,boundaries=uniform_boundaries())
         with self.assertRaisesRegex(TectonicsError,'timestep'):
             plan.step(T,u,w,1.,boundaries=uniform_boundaries())
-        with self.assertRaisesRegex(TectonicsError,'256'):
-            plan.evolve(T,u,w,.1,steps=257,boundaries=uniform_boundaries())
+        with self.assertRaisesRegex(TectonicsError,'positive whole number'):
+            plan.evolve(T,u,w,.1,steps=0,boundaries=uniform_boundaries())
         with self.assertRaises(MemoryLimitError):
             PreparedHeatTransport(g,.01,1.,budget=WorkBudget(4096))
         with self.assertRaisesRegex(TectonicsError,'2 to 64'):

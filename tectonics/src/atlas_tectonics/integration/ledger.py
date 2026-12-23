@@ -80,7 +80,6 @@ EXCHANGE_SCHEMA = 'atlas.i02-exchange.v1'
 UNITS = {'enthalpy': 'J', 'mass': 'kg'}          # whole W08 stocks; per-metre strip quantities cannot enter
 ROLES = ('source', 'sink')
 MAX_TRANSFERS = 64                               # per commit
-MAX_PATH = _state.MAX_STEPS                      # accepted pieces in one commit
 # Finite accounting range of any single quantity or account: sums of up to 2**63 such terms stay finite in binary64.
 EXACT_LIMIT = 2.**960
 # Transfer labels and exterior names: ASCII tokens compared exactly, so no Unicode form can alias another.
@@ -556,24 +555,26 @@ def _digests(array):
     return tuple(row.tobytes() for row in raw)
 
 
-def _step_times(start_s, step_s, steps):
-    """Epoch times of the global step boundaries 0..steps of the fixed schedule; they must all be distinct."""
-    times = [advance_time(start_s, k*step_s) for k in range(steps+1)]
-    if any(b <= a for a, b in zip(times, times[1:])):
-        raise LedgerError("the fixed schedule's step boundaries are not all distinct at this epoch time; choose a "
-                          'nearer epoch or a longer step')
-    return times
+def _check_step_times(start_s, step_s, steps):
+    """The epoch times of the global step boundaries 0..steps of the fixed schedule must all be distinct."""
+    before = advance_time(start_s, 0*step_s)
+    for k in range(1, steps+1):
+        after = advance_time(start_s, k*step_s)
+        if after <= before:
+            raise LedgerError("the fixed schedule's step boundaries are not all distinct at this epoch time; choose a "
+                              'nearer epoch or a longer step')
+        before = after
 
 
-def _calendar(events, times):
-    """Declared calendar entries as a sorted list of [time_s, kind, label] inside the fixed schedule ``times``.
+def _calendar(events):
+    """Declared calendar entries as a sorted list of [time_s, kind, label] inside the fixed schedule.
 
     Every event lies between the history start and the schedule end, and a savepoint falls exactly on a whole step
     boundary, so no declared entry can leave a clock unable to plan.
     """
     if type(events) not in (tuple, list) or len(events) > MAX_EVENTS:
         raise LedgerError('a calendar is a sequence of at most %d events' % MAX_EVENTS)
-    _, out = set(times), set()
+    out = set()
     for event in events:
         values = tuple(event) if type(event) in (tuple, list) else tuple(getattr(event, name, None)
                                                                          for name in ('time_s', 'kind', 'label'))
@@ -751,10 +752,10 @@ class Ledger:
         root = _state._verified(root)
         outside = _exteriors(exteriors, root)
         exchange = None if root.reservoirs is None else _root_exchange(root, outside)
-        times = _step_times(root.start_time_s, root.settings.step_s, root.settings.steps)
+        _check_step_times(root.start_time_s, root.settings.step_s, root.settings.steps)
         declaration = dict(schema=SCHEMA, route=_state.ROUTE, root_state_id=root.state_id,
                            exchange=None if exchange is None else exchange.descriptor(),
-                           calendar=_calendar(calendar, times))
+                           calendar=_calendar(calendar))
         arrays = _state_arrays(root)
         if sphere is not None:
             sphere, declaration['sphere'] = _bound_sphere(root, sphere, exchange)
@@ -802,8 +803,8 @@ class Ledger:
                 raise LedgerError('the stored exterior declaration is invalid') from exc
             exchange = _root_exchange(root, outside)
         try:
-            calendar = _calendar(declaration['calendar'], _step_times(root.start_time_s, root.settings.step_s,
-                                                                       root.settings.steps))
+            _check_step_times(root.start_time_s, root.settings.step_s, root.settings.steps)
+            calendar = _calendar(declaration['calendar'])
         except (KeyError, TypeError) as exc:
             raise LedgerError('the stored calendar is invalid') from exc
         rebuilt = dict(schema=SCHEMA, route=_state.ROUTE, root_state_id=root.state_id,
@@ -933,7 +934,7 @@ class Ledger:
                   and type(column) is dict and set(column) == _state._COLUMN_KEYS
                   and column['semantics'] == _state.SUCCESSOR_SEMANTICS and column['accepted_steps'] == accepted
                   and column['elapsed_s'] == state['elapsed_s']
-                  and type(path) is list and 1 <= len(path) <= MAX_PATH
+                  and type(path) is list and path
                   and all(type(p) is list and len(p) == 2 and _is_sha(p[0]) and type(p[1]) is int for p in path)
                   and all(a[1] < b[1] for a, b in zip(path, path[1:])) and path[0][1] > parent.accepted_steps
                   and path[-1] == [state['state_id'], accepted]

@@ -344,7 +344,7 @@ B07 finest relative temperature perturbation error <=1% with decreasing spatial/
 temporal errors and scale-normalised storage/flux residual <=1e-9; B08 material-
 point law error <=1e-10. B09 finest amplitude error <=1%, surface-volume residual
 <=1e-9 and decreasing error under both mesh/time refinement. Use 16/32/64 accepted
-steps for its one-relaxation-time comparison, no change to the global 256 ceiling.
+steps for its one-relaxation-time comparison.
 Long-run continuum convergence is not needed to test steady boundary mechanics.
 
 The small method comparison uses MAC 4/8/16 versus Q2/P1-disc 2/4/8 elements,
@@ -355,8 +355,8 @@ direct solves must pass existing fill/memory admission (64*N^2+linear allowance)
 not just an unknown-count threshold. Larger 32/64-cell MAC refinement uses a
 suitable explicitly selected iterative solver; no silent direct fallback.
 
-Initial executable-case admission is 128 MiB shared accounted memory, one numerical
-thread and <=256 accepted intervals; it is not an OS-RSS cap or global resolution
+Initial executable-case admission is 128 MiB shared accounted memory, and one numerical
+thread; it is not an OS-RSS cap or global resolution
 limit. Cases are steady snapshots or short defined transients, not millions of
 unnecessary steps. Report predicted cost before scaling; stop on a resource/
 convergence failure without coarsening, changing physics or raising the budget.

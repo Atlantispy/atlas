@@ -248,7 +248,7 @@ alive during a solve than before). These were run in the repair's scratch
 candidate on Windows/CPython 3.12.14 only.
 
 One driving thread and one native thread, shared 128 MiB accounted admission,
-256 cumulative accepted steps, cancellation and publication checks remain in
+cancellation and publication checks remain in
 force. These are resource-accounting limits, not measured OS RSS. Redundant
 docstrings were shortened and API detail retained in existing documentation,
 rather than increasing the 2 MiB source-inventory limit. Final inventory is

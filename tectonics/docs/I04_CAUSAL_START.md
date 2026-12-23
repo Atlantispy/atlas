@@ -1278,7 +1278,7 @@ not a claim that the long test executed the final package's exact bytes.
   each record is verified once and cached by commit key, so a chain of n intervals costs n coupled solves (13–23 s
   each on the fixtures) with one shared cache, and n(n+1)/2 if each commit is verified with a fresh cache. Nothing
   is persisted, so the first `step` after a reopen replays the whole coupled history from a cold cache: one solve per
-  coupled interval (about 1.6 to 2.3 h at the 256-step ceiling). The heat-omission label is carried by the history
+  coupled interval (about 1.6 to 2.3 h for 256 intervals). The heat-omission label is carried by the history
   (`omission_labels`), not inside I05's arrays.
 
 ## 7. Evidence effects

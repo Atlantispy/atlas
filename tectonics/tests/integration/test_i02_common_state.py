@@ -346,7 +346,9 @@ class RefusalTests(Limited):
             "prescribed_motion": lambda: settings(representation=dict(
                 rep, control="prescribed smooth affine stretch history")),
             "temperature_guard": lambda: settings(representation=dict(rep, max_temperature_step_k=6.)),
-            "raised_step_ceiling": lambda: settings(policy=dict(pol, max_steps=512)),
+            "zero_step_ceiling": lambda: settings(policy=dict(pol, max_steps=0)),
+            "boolean_step_ceiling": lambda: settings(policy=dict(pol, max_steps=True)),
+            "fractional_step_ceiling": lambda: settings(policy=dict(pol, max_steps=512.)),
             "missing_step_ceiling": lambda: settings(policy={k: v for k, v in pol.items() if k != "max_steps"}),
             "nonfinite_policy": lambda: settings(policy=dict(pol, energy_relative=float("nan"))),
             "steps_beyond_ceiling": lambda: settings(schedule=dict(duration_s=1e14, steps=257)),
@@ -358,6 +360,8 @@ class RefusalTests(Limited):
             "drive_without_drag": lambda: settings(drive=dict(dataclasses.asdict(DRIVE), drag_pa_s=0.)),
             "amplified_heat": lambda: settings(heat_fractions=(1.5, 1.)),
         })
+        self.assertEqual(settings(policy=dict(pol, max_steps=512),
+                                  schedule=dict(duration_s=1e14, steps=257)).steps, 257)
 
     def test_required_inputs_refuse_rather_than_default(self):
         base = FIX["base"]

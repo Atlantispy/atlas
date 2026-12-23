@@ -296,7 +296,7 @@ open `PreparedUnderthrust`, `PreparedEvolvingW04Support`, or
 - `W04HistoryInput(state, surface, rigidity, exterior=None)`;
 - `RegionalMechanicalRequest` objects.
 
-There are 1-256 finite, strictly increasing dates. Negative dates are valid for
+There is at least one date. Dates are finite and strictly increasing. Negative dates are valid for
 named epochs; dates are not assumed to be ages. W04 must follow direct W03 parent
 links, not independently computed material branches. Regional support, spatial
 origin, epoch and boundary types stay fixed. A history cannot change the producer's
@@ -336,8 +336,8 @@ there is no lossy compression or pickle execution. The existing store supplies
 lossless compression and exact chunk deduplication. Histories do not copy the
 entire accumulated output sequence into every new checkpoint: each record has one
 parent link, with only the latest output kept live. Existing factor/preparation
-reuse remains active for missing outputs. Native thread, 128 MiB accounted work
-and 256-output limits are unchanged. The
+reuse remains active for missing outputs. Native thread and 128 MiB accounted-work
+limits are unchanged. The
 [A3 capacity repair](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md#historical-repair-qualification)
 raised the original 128 source-file limit to the current 512. Accounted bytes are
 not RSS.

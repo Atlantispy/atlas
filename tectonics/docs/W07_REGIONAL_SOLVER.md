@@ -398,7 +398,7 @@ The [Step 1 specification](W07_REGIONAL_MECHANICS.md) and
 All new public interfaces are exported and their loaded functions/constants join
 the existing source/runtime identity boundary. Inputs are shape-admitted before
 copies. Budgets include caller reservations under 128 MiB; one native thread,
-2–64 cells per axis, at most 256 heat substeps and 256 material rectangles.
+2–64 cells per axis, at most 256 material rectangles.
 Cancellation and failed-source checks preserve refusal/reuse behaviour.
 
 #### Explicit coupling support

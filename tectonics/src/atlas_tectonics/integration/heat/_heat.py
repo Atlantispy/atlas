@@ -428,8 +428,8 @@ def heat_fractions(fractions):
 
 
 def policy_limits(policy):
-    if type(policy) is not dict or type(policy.get("max_steps")) is not int or not 1 <= policy["max_steps"] <= 256:
-        raise ValueError("step ceiling outside the fixed execution limit")
+    if type(policy) is not dict or type(policy.get("max_steps")) is not int or policy["max_steps"] < 1:
+        raise ValueError("step ceiling must be a positive integer")
 
 
 # ----------------------------------------------------------------------------- coupled support pairing

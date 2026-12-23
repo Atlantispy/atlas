@@ -119,8 +119,7 @@ No persistent result cache or restart interface is claimed in this step.
   primitives; mature evolution uses decaying sine coefficients with explicit tails.
   There is no internal time-step history or cell-by-age-by-depth storage tensor.
 - The existing source/context, cancellation, finite-stock and hierarchical byte
-  budget protections remain active. Ocean execution retains the 256 request-interval
-  ceiling. Margin limits include 4096 profile knots, 65536 cells, 256 modes, 16 images
+  budget protections remain active. Margin limits include 4096 profile knots, 65536 cells, 256 modes, 16 images
   and 1,000,000 young image interactions. Failure to resolve within a cap refuses
   the request instead of weakening accuracy. Admission is not measured process RSS.
 - Process parallelism and persistent caching are not added to these subsecond

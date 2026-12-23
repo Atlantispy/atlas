@@ -149,7 +149,7 @@ class W05ExtensionTests(unittest.TestCase):
                 plan.advance(plan.initial, time_s=.1)
         with self.fixture() as plan:
             for options in (dict(time_s=-1.), dict(time_s=1., steps=0),
-                            dict(time_s=1., steps=2), dict(time_s=1., steps=257),
+                            dict(time_s=1., steps=2),
                             dict(time_s=1., store=object())):
                 with self.subTest(options=options), self.assertRaises(TectonicsError):
                     plan.advance(plan.initial, **options)

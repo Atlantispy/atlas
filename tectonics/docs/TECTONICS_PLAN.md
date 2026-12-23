@@ -603,7 +603,7 @@ The following is conceptual execution order, not runnable code or a production i
 
 Use physical forward time internally with explicit conversion from geological age and declared year length. Transport may require a Courant constraint; an implicit thermal/incision solver may be stable at a larger interval while still inaccurate. Localisation, slab motion, free surfaces and topology events can impose different limits. Choose the smallest applicable constraint and perform temporal-refinement checks for the coupled quantities of interest. [[R04](#research-basis); [S27][url-022]; [S28][url-023]]
 
-Do not fix one timestep for tectonics, rainfall, sediment, thermochronology and rendering. Nor does an existing 256-interval limit imply a physical duration. Any future successor that changes a computational bound needs its own scoped numerical/resource evidence; this plan does not change the retained native boundary.
+Do not fix one timestep for tectonics, rainfall, sediment, thermochronology and rendering. Step counts do not imply a physical duration. Any future successor that changes a computational bound needs its own scoped numerical/resource evidence.
 
 ### 6.3 Ownership of vertical and thermal effects
 

@@ -76,7 +76,7 @@ Applies to Atlas implementation, review, integration and generator-engineering c
 - Do not delete predecessors because a higher revision exists. Follow the active
   route map, not numerical folder ordering.
 - Never bypass hash/source checks, silently repin checkpoints, relax acceptance
-  tolerances or raise the 256 accepted-step ceiling to obtain a pass.
+  tolerances or raise a run's declared step limit to obtain a pass.
 - Sanitised public bytes do not authenticate historical runs. The original codec,
   pinned libraries, private inputs and checkpoints are not supplied here.
 - Shared history stores are dependencies, not disposable caches. No cleanup,

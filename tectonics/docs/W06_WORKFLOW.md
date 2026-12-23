@@ -44,7 +44,7 @@ and `state`. State is the original typed ocean thermal state or
 `MarginSupportResult`, with all its normal field/account/provenance interfaces.
 Without a store, only the latest output remains recoverable in RAM.
 
-The explicit schedule has one to 256 strictly increasing, representable endpoints,
+The explicit schedule has one or more strictly increasing, representable endpoints,
 possibly including the initial time. Requested outputs do not create geological
 events or reset the cumulative accepted-interval count. The workflow retains only
 its current output; callers retaining older returned results supply their own
@@ -281,7 +281,7 @@ Immutable buffers are reused without an extra conversion copy. A prepared plan
 can share an existing source-verifying `ExecutionContext`. Repeated endpoint
 reuse is in memory, not a persistent cache claim.
 
-Current caps are 65,536 cells, 16 distinct phases and 256 requested intervals.
+Current caps are 65,536 cells and 16 distinct phases.
 WorkBudget leases, cancellation, foreign/closed-state checks and source checks
 are retained. As with W02, callers must account for retained output states;
 the prepared lease owns its initial state, not arbitrarily many caller snapshots.
@@ -472,8 +472,7 @@ three-repetition median comparisons, with no approximate physical shortcuts;
 the [raw evidence](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w06-history-timing.json) retains raw timings,
 numerical errors, source bindings and admission accounting.
 
-The accepted-request ceiling remains 256; semantic events also have a finite 256
-cap. Memory admission includes temporary escaped metadata used in identities, not
+Requested intervals and semantic events have no fixed count limit. Memory admission includes temporary escaped metadata used in identities, not
 just numerical arrays. Complex histories may exhaust the supplied budget and are
 refused without partial debits. Outputs are immutable candidate branches; durable
 publication/recovery is Step 5. No disk cache, new dependency, worker pool or

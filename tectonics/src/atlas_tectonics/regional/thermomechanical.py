@@ -112,8 +112,8 @@ def advance_regional_thermomechanics(plan, heat, profile, scales, temperature_k,
     snapshots remain available separately: this interval does not advect damage.
     """
     _, g = plan.descriptor(), heat.grid
-    if type(heat_steps) is not int or not 1 <= heat_steps <= 256:
-        raise TectonicsError('one to 256 heat substeps required')
+    if type(heat_steps) is not int or heat_steps < 1:
+        raise TectonicsError('a positive whole number of heat substeps required')
     duration_s = scalar(duration_s,'coupling duration',positive=True)
     time_s = scalar(time_s,'time')
     end = time_s+duration_s

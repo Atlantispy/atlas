@@ -3,6 +3,17 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev639 - 2026-12-23
+
+- Runs are no longer limited to 256 steps ([#138](https://github.com/Atlantispy/atlas/issues/138)). The limit was copied into the column, regional, spreading, extension, shortening, transform, underthrust, surface, water and joined-history routes, and into saved histories. No scientific reason for the number was found. Each physical guard on step size is unchanged.
+- A caller can still set `max_steps`, and a run that reaches it is refused. The regional workflow now has no such limit unless one is given. An I02 column policy must still give one, and it can be any positive whole number.
+- The retained collar workflow no longer re-reads its whole saved chain after every step. It continues from the interval it already holds, and restores saved arrays only when there is a newer one.
+- The check that every step of a fixed schedule has its own time no longer keeps a list of all the times.
+- Saves from the smaller W05, W06, W08 and W09 routes, and dated or joined histories, made before this version are not reused, because the limit was part of their identity. They are computed again.
+- Some limits remain: 256 outputs in a New World job, 1,024 ordered loads in W03, 1,024 calendar events, the 1e14 s (about 3.2 million year) range of the column model, and a 512 KiB record for each output of a joined stock history. That record repeats the earlier events, so it can end a long joined history before memory does.
+- Tests now cross 256 steps where they used to require a refusal. New tests cover a history of more than 256 steps that is saved, reopened and continued, and the collar workflow's reads.
+- `atlas-shared` remains at `0.1.50`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev638 - 2026-12-23
 
 - A run started with `--run-profile stages` now also records how each interface, wall and endpoint pass shared its work ([#134](https://github.com/Atlantispy/atlas/issues/134)): its settings and stored timings, every piece with who worked it out and how long it took, every batch with its pieces, and each change in the number of workers. Kept workers report the time of each piece.

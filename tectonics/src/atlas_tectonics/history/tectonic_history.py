@@ -31,7 +31,6 @@ from atlas_tectonics.integration.workflows.prescribed_support_workflow import W0
 
 
 CAP = 128 << 20
-MAX_OUTPUTS = 256
 MAX_METADATA = 512 << 10
 
 
@@ -143,7 +142,7 @@ class PreparedTectonicHistory:
             self.execution_id = self._context.identity
             binding = dict(schema='atlas.tectonic-history.v1', source_status='WORKING NON-CANON',
                 route=self.route, source_id=source_id, execution=self.execution_id,
-                definition=definition, inputs=records, limits=dict(outputs=MAX_OUTPUTS,work_bytes=CAP),
+                definition=definition, inputs=records, limits=dict(work_bytes=CAP),
                 semantics='route-owned physics; complete dated states; no inferred cross-route conversion')
             self._binding = _json(binding)
             self.plan_id = json_sha256(content_record(binding))

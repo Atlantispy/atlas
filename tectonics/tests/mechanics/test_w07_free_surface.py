@@ -186,7 +186,7 @@ class FreeSurfaceTests(unittest.TestCase):
                 p.initial_state(np.array([1.,.01,.01,1.,1.]),epoch_id='folded')
             self.assertEqual(p.statistics()['mechanical_solves'],0)
             good=p.initial_state(np.ones(5),epoch_id='good')
-            for steps in (0,257,True,1.5):
+            for steps in (0,-1,True,1.5):
                 with self.assertRaises(TectonicsError):p.advance(good,1.,steps=steps)
             for duration in (0.,-1.,np.inf):
                 with self.assertRaises(TectonicsError):p.advance(good,duration,steps=1)
@@ -225,9 +225,9 @@ class FreeSurfaceTests(unittest.TestCase):
         MEASUREMENTS.append(dict(case='public admission',allowance=allowance,
             mechanical_bytes=mechanical.nbytes,state_bytes=state.nbytes))
 
-    def test_cumulative_256_step_history_is_not_reset_by_continuation(self):
+    def test_cumulative_history_continues_past_256_steps(self):
         with plan(2,2,gravity_m_s2=0.) as p:
-            initial=p.initial_state(np.ones(5),epoch_id='ceiling')
+            initial=p.initial_state(np.ones(5),epoch_id='long')
             started=perf_counter();first=p.advance(initial,.254,steps=254)
             second=p.advance(first.state,.001,steps=1)
             third=p.advance(second.state,.001,steps=1)
@@ -235,9 +235,10 @@ class FreeSurfaceTests(unittest.TestCase):
             self.assertEqual(p.statistics()['accepted_steps'],256)
             self.assertEqual(third.state.descriptor()['parent_state_id'],second.state.result_id)
             np.testing.assert_array_equal(third.state.array('mesh_nodes_m'),initial.array('mesh_nodes_m'))
-            with self.assertRaisesRegex(TectonicsError,'256'):p.advance(third.state,.001,steps=1)
-            self.assertEqual(p.statistics()['accepted_steps'],256)
-            MEASUREMENTS.append(dict(case='256 ceiling',seconds=perf_counter()-started,
+            fourth=p.advance(third.state,.001,steps=1)
+            self.assertEqual(fourth.state.descriptor()['accepted_steps'],257)
+            self.assertEqual(p.statistics()['accepted_steps'],257)
+            MEASUREMENTS.append(dict(case='257 steps',seconds=perf_counter()-started,
                                      mechanical_solves=p.statistics()['mechanical_solves']))
 
 

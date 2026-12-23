@@ -125,7 +125,7 @@ class ClockTests(Limited):
         with self.assertRaisesRegex(K.ClockError, 'never reset'):
             K.Clock(ledger).advance(steps=1)
         with self.assertRaises(TectonicsError):
-            F.settings(257, F.DURATION)                               # the 256-step ceiling stays cumulative
+            F.settings(257, F.DURATION)                               # the policy's own step ceiling
         with self.assertRaises(TectonicsError):
             F.settings(STEPS, 2*F.DURATION)                           # the 1e14 s horizon stays the retained one
 
@@ -295,6 +295,10 @@ class ClockTests(Limited):
         dense = F.root(STEPS, duration=1.6, start=2.**50-.125, prepared=FIX['prepared'])
         with self.assertRaisesRegex(L.LedgerError, 'not all distinct'):
             self.ledger(dense)                                         # refused before any history exists
+        # The spacing of floats doubles at 2**53, so whole-second steps meet only after 600 distinct ones.
+        L._check_step_times(2.**53-600, 1., 600)
+        with self.assertRaisesRegex(L.LedgerError, 'not all distinct'):
+            L._check_step_times(2.**53-600, 1., 601)
         ledger, _ = self.ledger()
         clock = K.Clock(ledger)
         for request in (dict(deadline='soon'),

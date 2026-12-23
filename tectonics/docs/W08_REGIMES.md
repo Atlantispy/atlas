@@ -336,8 +336,8 @@ new recorded identity before a candidate is run, never a retrospective repin.
 - Parallelise independent cases/regions only when cost justifies worker setup;
   ordered shared-material histories remain ordered. Charge parent and worker
   storage to the same budget; no parallelism to evade resource admission.
-- Keep one native numerical thread, the 128 MiB accounted-work budget and the
-  256 accepted-interval ceiling. Existing mesh/primitive bounds still apply;
+- Keep one native numerical thread and the 128 MiB accounted-work budget.
+  Existing mesh/primitive bounds still apply;
   extending a solver's supported representation needs an explicit tested successor,
   not an enlarged constant. Accounted memory is not a measured RSS ceiling.
 - The last source inventory has 2,097,129 bytes against the existing 2 MiB source

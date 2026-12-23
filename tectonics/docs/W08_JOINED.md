@@ -118,8 +118,7 @@ their signed and absolute contributions before writing any successor.
 Candidates are immutable and separately admitted before publication. They become
 the active state only after commit. Both pre-commit rollback and interruption
 after commit/before adoption are tested. All producer and store work shares the
-128 MiB accounting envelope, one native numerical thread and 256 cumulative
-accepted intervals, including internal variable-mass integration steps. The
+128 MiB accounting envelope, and one native numerical thread. The
 tagged-history metadata is bounded to 512 KiB. Accounted work is not process RSS.
 Only the latest live output is retained; caller-retained older outputs require
 their own allowance. Source membership remains bounded to 128 files (115 now).
@@ -334,8 +333,8 @@ control distinguishes four old values, while the same six wider failures remain.
 Whole-operator qualification, coefficient overflow and the original-rate solver
 law are outside this bounded reduction coverage.
 
-Per segment: at most64 nodes,64 components,256 simultaneous edges,256 accepted
-integration intervals and4096 derivative evaluations; one native thread and
+Per segment: at most64 nodes,64 components,256 simultaneous edges
+and4096 derivative evaluations; one native thread and
 128MiB admitted work. These are explicit prototype admission limits, not an RSS
 measurement or planetary performance claim. Thermal/placement detached snapshots
 are caller-owned, as in the existing column kernels; retained transfer arrays

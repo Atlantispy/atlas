@@ -175,16 +175,19 @@ class W07WorkflowTests(unittest.TestCase):
                 self.assertEqual(workflow.statistics()['computed_outputs'], 0)
         self.assertEqual(owner.reserved_bytes, 0)
 
-    def test_schedule_and_cumulative_256_step_ceiling_refuse(self):
+    def test_invalid_schedules_refuse_and_long_ones_are_accepted(self):
         with make_workflow_fixture('steady') as source:
             geology = source.geology
             settings = dict(route='thermal', scales=SCALES, boundary_motion=W07BoundaryMotion('closed', SOURCE),
                 physical_mean_pressure_pa=10., heat_boundaries={s: HeatBoundary(None, 'outward_flux', 0.)
                     for s in ('left', 'right', 'bottom', 'top')}, heat_boundary_source=SOURCE)
-            cases = [((0., .01, .02), (0, 128, 129)), ((0., .01), (0, 257)),
-                ((0., .01), (1, 1)), ((0., .01), (0, 0)), ((0., .01), (0, True)),
-                ((), ()),
-                (tuple(float(i) for i in range(257)), (0,)+(1,)*256)]
+            for times, steps in (((0., .01, .02), (0, 128, 129)),
+                                 (tuple(float(i) for i in range(257)), (0,)+(1,)*256)):
+                with self.subTest(times=times[:3], steps=steps[:3]):
+                    with PreparedW07Workflow(geology, times, interval_steps=steps, **settings):
+                        pass
+            cases = [((0., .01), (1, 1)), ((0., .01), (0, 0)), ((0., .01), (0, True)), ((0., .01), (0, -1)),
+                ((), ())]
             for times, steps in cases:
                 with self.subTest(times=times[:3], steps=steps[:3]), self.assertRaises(TectonicsError):
                     with PreparedW07Workflow(geology, times, interval_steps=steps, **settings):

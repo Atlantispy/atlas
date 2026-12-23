@@ -39,7 +39,6 @@ from atlas_tectonics.integration.reuse import ExecutionContext
 from atlas_tectonics.mechanics.stokes_execution import _native_operation
 from atlas_tectonics.planet.timebase import interval_end, interval_partition
 from atlas_tectonics.surface.erosion import PreparedErosion, _hash
-from atlas_tectonics.surface.erosion import LIMIT
 
 
 CAP = 128 * 1024**2
@@ -202,7 +201,7 @@ class PreparedHillslope:
                 datum=datum_id, source=source_id, execution=self.execution_id,
                 method='nonlinear-BE-shared-face-implicit-tag-mixing',
                 geometry='supplied-one-dimensional-strip-metric',
-                boundary='export-only-Dirichlet', max_intervals=LIMIT),
+                boundary='export-only-Dirichlet'),
                 self.areas_m2, self.distances_m, self.widths_m, self.boundary_elevations_m)
         except BaseException:
             self.close()
@@ -406,8 +405,6 @@ class PreparedHillslope:
                 end = interval_end(state.time_s,duration,end_time_s)
             else:
                 end = scalar(state.time_s+duration,'end time')
-            if duration and state.accepted_intervals+partitions > LIMIT:
-                raise TectonicsError('cumulative accepted hillslope interval limit')
             key = (state.state_id,duration,partitions,end)
             if self._latest is not None and self._latest[0] == key:
                 self._stats['latest_hits'] += 1

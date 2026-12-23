@@ -25,7 +25,6 @@ from atlas_tectonics.integration.resources import record_id
 from atlas_tectonics.integration.reuse import ExecutionContext, content_record
 
 
-MAX_INTERVALS = 256
 MAX_PARCELS = 4096
 WORK_BYTES = 128*1024**2
 
@@ -140,8 +139,8 @@ enclosing PreparedPlanarMaterials. Caller-owned polygons/results need allowance.
     def __init__(self, polygons, histories, *, parcel_ids, time_s, source_id, budget=None, cancel=None):
         check_event(cancel, 'regional transport cancelled; no candidate published'); polygons = _polygons(polygons)
         _names(parcel_ids, len(polygons), 'parcel IDs'); _name(source_id, 'motion source')
-        if not 1 <= len(histories) <= MAX_INTERVALS:
-            raise TectonicsError('one to 256 explicit affine history intervals required')
+        if not histories:
+            raise TectonicsError('at least one explicit affine history interval required')
         time_s = scalar(time_s, 'initial epoch')
         resource = _budget(budget)
         lease = resource.reserve(1024*sum(g.vertex_count for g in polygons)+4096*len(histories)+65536,

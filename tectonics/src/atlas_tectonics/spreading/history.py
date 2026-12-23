@@ -21,13 +21,12 @@ from atlas_tectonics.integration.resources import select_budget
 from atlas_tectonics.regional.regional import _cancelled
 from atlas_tectonics.integration.resources import check_event
 from atlas_tectonics.integration.reuse import ExecutionContext, content_record
-from atlas_tectonics.spreading.spreading import (MAX_SPREADING_CELLS, MAX_SPREADING_INTERVALS,
+from atlas_tectonics.spreading.spreading import (MAX_SPREADING_CELLS,
                         MAX_SPREADING_PHASES, SpreadingPhase, _BUDGET_ANCESTRY, _product)
 from atlas_tectonics.spreading.spreading import SpreadingState
 from atlas_tectonics.spreading.spreading import PreparedRidgeSpreading
 
 
-MAX_HISTORY_EVENTS = 256
 
 
 @dataclass(frozen=True, slots=True)
@@ -190,9 +189,9 @@ def _state_identity(state):
 def _event_catalogue(grid, events, origin):
     if type(grid) is not ColumnGrid1D or grid.cells > MAX_SPREADING_CELLS:
         raise TectonicsError('typed bounded ColumnGrid1D required')
-    if (type(events) is not tuple or not 1 <= len(events) <= MAX_HISTORY_EVENTS
+    if (type(events) is not tuple or not events
             or any(type(e) is not RidgeHistoryEvent for e in events)):
-        raise TectonicsError('one to 256 typed semantic events required')
+        raise TectonicsError('at least one typed semantic event required')
     for i, event in enumerate(events):
         scalar(origin+event.offset_s, 'absolute semantic event time')
         if i == 0:
@@ -335,8 +334,7 @@ class PreparedSpreadingHistory:
             descriptor = dict(method='atlas.w06-piecewise-ridge.v1', grid=grid.grid_id,
                 events=[asdict(e) for e in events], phases=[asdict(p) for p in phases],
                 time_s=origin, epoch_id=epoch_id, width_m=width, source_id=source_id,
-                execution=execution_id, max_intervals=MAX_SPREADING_INTERVALS,
-                max_events=MAX_HISTORY_EVENTS)
+                execution=execution_id)
             for key, value in dict(grid=grid, events=events, phases=phases, time_s=origin,
                     epoch_id=epoch_id, width_m=width, source_id=source_id, execution_id=execution_id,
                     plan_id=hashlib.sha256(_json(content_record(descriptor))).hexdigest(), _context=ctx,
@@ -463,8 +461,6 @@ class PreparedSpreadingHistory:
         within_budget(resource, self._budget, _BUDGET_ANCESTRY)
         if end == state.time_s:
             return state
-        if state.intervals >= MAX_SPREADING_INTERVALS:
-            raise TectonicsError('spreading exceeds 256 cumulative requested intervals')
         elapsed = scalar(end-self.time_s, 'elapsed from history onset', positive=True)
         duration = scalar(end-state.time_s, 'history advance duration', positive=True)
         if self.time_s+elapsed != end or state.time_s+duration != end:

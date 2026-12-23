@@ -329,15 +329,13 @@ class W06SpreadingTests(unittest.TestCase):
         with self.assertRaises(TectonicsError):
             plan.phase_thickness(plan.initial)
 
-    def test_accepted_interval_ceiling_is_256(self):
+    def test_accepted_intervals_continue_past_256(self):
         with self.fixture(edges=[-1., 0., 1.]) as plan:
             state = plan.initial
-            for time in range(1, CASE['maximum_intervals']+1):
+            for time in range(1, 258):
                 state = plan.advance(state, time_s=float(time))
-            self.assertEqual(state.intervals, 256)
-            self.assertIs(plan.advance(state, time_s=256.), state)
-            with self.assertRaises(TectonicsError):
-                plan.advance(state, time_s=257.)
+            self.assertEqual(state.intervals, 257)
+            self.assertIs(plan.advance(state, time_s=257.), state)
 
 
 if __name__ == '__main__':

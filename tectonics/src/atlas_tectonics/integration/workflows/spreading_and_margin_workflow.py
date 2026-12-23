@@ -18,7 +18,6 @@ from atlas_tectonics.thermal.thermal_support import ThermalSupportParameters
 from atlas_tectonics.integration.resources import select_budget
 from atlas_tectonics.integration.resources import check_event
 from atlas_tectonics.integration.reuse import content_record
-from atlas_tectonics.spreading.spreading import MAX_SPREADING_INTERVALS
 from atlas_tectonics.codecs.spreading_checkpoint import pack_ocean, restore_ocean
 from atlas_tectonics.spreading.margin_cooling import PreparedMarginCooling, MarginThermalResult, MarginSupportResult
 
@@ -104,8 +103,8 @@ class PreparedW06Workflow:
     def __init__(self, prepared, output_times_s, *, margin_policy=None, store=None, budget=None, cancel=None):
         check_event(cancel, 'regional transport cancelled; no candidate published')
         self.is_margin = type(prepared) is PreparedMarginCooling
-        if type(output_times_s) not in (tuple, list) or not 1 <= len(output_times_s) <= MAX_SPREADING_INTERVALS:
-            raise TectonicsError('one to 256 explicit requested W06 outputs required')
+        if type(output_times_s) not in (tuple, list) or not output_times_s:
+            raise TectonicsError('at least one explicit requested W06 output required')
         times = tuple(scalar(t, 'output time') for t in output_times_s)
         origin = prepared.initial_state.case.time_s if self.is_margin else prepared.initial.time_s
         resource = prepared._budget if budget is None else select_budget(budget)

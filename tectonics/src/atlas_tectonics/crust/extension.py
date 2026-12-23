@@ -26,7 +26,6 @@ from atlas_tectonics.integration.reuse import ExecutionContext, cached_ale_trans
 from atlas_tectonics.spreading.spreading import PreparedRidgeSpreading
 
 
-MAX_EXTENSION_INTERVALS = 256
 
 
 def _fractionate(fractions, thickness):
@@ -215,7 +214,7 @@ class PreparedListricExtension:
                                 grid=grid.grid_id, initial_material=material.state_id,
                                 velocity_m_s=u, density_kg_m3=rho, width_m=width,
                                 datum_id=datum_id, source_id=source_id, execution=execution_id,
-                                backend=backend, scheme=transport, max_intervals=MAX_EXTENSION_INTERVALS)
+                                backend=backend, scheme=transport)
                 plan_id = hashlib.sha256(_json(content_record(identity))).hexdigest()
                 object.__setattr__(self, 'plan_id', plan_id)
                 object.__setattr__(self, 'initial', _state(plan_id, material, 0, 0., np.zeros((len(cohorts), 2))))

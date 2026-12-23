@@ -75,7 +75,6 @@ ATTACHMENT_BAND_RAD = 64*float(np.finfo(float).eps)
 COPY_ROUNDING = 4*float(np.finfo(float).eps)
 AREA_CLOSURE_SR = _AREA_TOLERANCE_SR    # the atlas's own absolute area closure (2e-11 sr)
 CHART_MIN_COSINE = 1e-3                 # SphericalChart's own default conditioning limit
-MAX_STEPS = _state.MAX_STEPS            # the cumulative accepted-step ceiling of the I02 clock
 MAX_RECORD = _state.MAX_METADATA
 AREA, MASS, VOLUME, ENTHALPY = 'area_m2', 'mass_kg', 'volume_m3', 'enthalpy_j'
 # Catalogue names of the quantities this module owns (declared once in integration_state.CATALOGUE).

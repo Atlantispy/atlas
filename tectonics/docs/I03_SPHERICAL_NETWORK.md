@@ -1526,8 +1526,8 @@ mesh change.
   included. There is no first-come allocation and no clipping.
 - **Later events cascade.** Each interval's proposal is evaluated on the committed
   state of the one before.
-- **Limits.** An event interval is an accepted interval and counts against the
-  256-step ceiling. Replaying an event already in the lineage is refused.
+- **Limits.** An event interval is an accepted interval and counts as a step.
+  Replaying an event already in the lineage is refused.
 
 **A mesh change and events in one interval.** The stored step keeps the faces after
 the events. On restore, the mesh that preceded them is rebuilt from those faces: a mesh

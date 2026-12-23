@@ -122,7 +122,9 @@ class W05WorkflowTests(unittest.TestCase):
     def test_schedule_resource_cancel_and_lifetime_guards(self):
         budget = WorkBudget(64*1024*1024)
         with self.motion(budget) as motion:
-            for times in ((), (float('nan'),), tuple(range(257))):
+            with PreparedExtensionWorkflow(motion, POLICY, tuple(range(257))) as workflow:
+                self.assertEqual(len(workflow.output_times_s), 257)
+            for times in ((), (float('nan'),)):
                 with self.subTest(times=times[:3]), self.assertRaises(TectonicsError):
                     PreparedExtensionWorkflow(motion, POLICY, times)
             child = WorkBudget(1, parent=budget)

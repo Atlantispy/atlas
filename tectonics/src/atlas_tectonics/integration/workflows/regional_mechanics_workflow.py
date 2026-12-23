@@ -80,15 +80,15 @@ class PreparedW07Workflow:
                  interval_steps=None, heat_boundaries=None, heat_boundary_source=None,
                  surface_perturbation_m=None, perturbation_source=None,
                  store=None, budget=None, cancel=None):
-        if type(output_times_s) not in (tuple,list) or not 1<=len(output_times_s)<=256:
-            raise TectonicsError('one to 256 explicit requested outputs required')
+        if type(output_times_s) not in (tuple,list) or not output_times_s:
+            raise TectonicsError('at least one explicit requested output required')
         times=tuple(scalar(t,'output time') for t in output_times_s)
         if interval_steps is None:interval_steps=tuple(0 if t==geology.time_s else 1 for t in times)
         if type(interval_steps) not in (tuple,list) or len(interval_steps)!=len(times):
             raise TectonicsError('each output needs its explicit interval partition')
         steps=tuple(interval_steps)
-        if any(type(n) is not int or not 0<=n<=256 or (n==0)!=(t==geology.time_s) for n,t in zip(steps,times)) or sum(steps)>256:
-            raise TectonicsError('cumulative accepted partition exceeds 256 or contains invalid zero interval')
+        if any(type(n) is not int or n<0 or (n==0)!=(t==geology.time_s) for n,t in zip(steps,times)):
+            raise TectonicsError('accepted partition contains an invalid count or zero interval')
         self._owner=threading.get_ident();self._active=False;self._closed=False
         self._resource=WorkBudget(128*1024**2,parent=select_budget(budget))
         if store is not None:within_budget(self._resource,store._budget, 'call budget must descend from the prepared run budget')

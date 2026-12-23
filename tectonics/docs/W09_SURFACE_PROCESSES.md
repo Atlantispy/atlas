@@ -154,8 +154,7 @@ no unconditional O(N) claim for the entire nonlinear coupled solve.
 
 Keep accepted active state plus one candidate, immutable archived records and
 existing ArrayStore checkpoint machinery. Reuse valid reference/control results.
-Retain 128 MiB shared accounted work, one native thread and at most 256 cumulative
-accepted subintervals. Reference meshes: 1D 8/16/32 cells, planar 4x4/8x8/16x16;
+Retain 128 MiB shared accounted work and one native thread. Reference meshes: 1D 8/16/32 cells, planar 4x4/8x8/16x16;
 do not enlarge legacy native bounds. Start serial: these controls are tiny.
 Later parallelism is for independent cases/regions with explicit boundaries.
 No speed percentage is justified until matched-output/error measurements exist.

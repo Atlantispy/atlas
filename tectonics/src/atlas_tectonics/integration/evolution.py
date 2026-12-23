@@ -420,8 +420,7 @@ def prepare_run(base, thermal, law, drive, *, duration_s, steps, window, tempera
                 modes=None, conduction=True, geometry_feedback=True, warm_start=True, rebuild=None, inputs=None):
     """Validate and prepare one scheduled history once, with evolve's configuration refusals in evolve's order.
 
-    ``steps`` whole steps of dt = duration_s/steps form the fixed schedule, capped by ``policy["max_steps"]`` (at most
-    256). The eigensystem is prepared here unless supplied. Once checked, the preparation, support and eigensystem are
+    ``steps`` whole steps of dt = duration_s/steps form the fixed schedule, capped by ``policy["max_steps"]``. The eigensystem is prepared here unless supplied. Once checked, the preparation, support and eigensystem are
     captured as private copies over the same immutable bytes and ``rebuild`` as a private nested copy, so objects the
     caller still holds never reach a piece. The initial departure and history are checked by begin().
     """
@@ -431,7 +430,7 @@ def prepare_run(base, thermal, law, drive, *, duration_s, steps, window, tempera
     base, thermal, modes, rebuild = _owned(base), _owned(thermal), _owned(modes), detached(rebuild)
     heat.policy_limits(policy)
     if type(steps) is not int or not 1 <= steps <= policy["max_steps"]:
-        raise ValueError("accepted steps must be an integer in 1..256")
+        raise ValueError("accepted steps must be an integer from 1 to the policy's max_steps")
     limit = positive(temperature_step_k, "temperature step guard")
     if limit > MAX_TEMPERATURE_STEP_K:
         raise ValueError("temperature step guard above the declared 5 K ceiling")

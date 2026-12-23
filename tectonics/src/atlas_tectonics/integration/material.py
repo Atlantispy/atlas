@@ -792,8 +792,8 @@ class Conduction:
     patch_nodes: tuple = ()
 
     def __post_init__(self):
-        if type(self.substeps) is not int or not 1 <= self.substeps <= _state.MAX_STEPS:
-            raise TransportRefused('1 to %d declared lateral substeps' % _state.MAX_STEPS, MISSING, 'substeps')
+        if type(self.substeps) is not int or self.substeps < 1:
+            raise TransportRefused('a positive whole number of declared lateral substeps', MISSING, 'substeps')
         try:
             nodes = tuple(sorted((_text(face, 'node face'), tuple(_number(x, 'node direction') for x in direction))
                                  for face, direction in self.nodes)) if type(self.nodes) in (tuple, list) else None

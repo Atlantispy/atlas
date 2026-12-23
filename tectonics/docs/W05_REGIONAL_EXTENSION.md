@@ -448,8 +448,8 @@ workflow supplies durable result reuse and restoration without changing this mod
 `PreparedExtensionWorkflow(motion, policy, output_times_s, store=store)` binds the
 exact preparation, initial reference, source/runtime and whole requested schedule.
 It owns one prepared support operator, borrows the motion/store, and retains only
-the current output in RAM. Output times are strictly increasing, may include the
-initial time, and are capped at 256. Motion remains characteristic-only; support
+the current output in RAM. Output times are strictly increasing, and may include the
+initial time. Motion remains characteristic-only; support
 is evaluated once per newly requested output. No finer hidden time loop is added.
 
 `run()` completes the schedule; `run(through=i)` stops at an inclusive zero-based
@@ -467,7 +467,7 @@ stored again. Restore reconstructs those columns during its necessary reference/
 geometry/load checks and verifies the original full result hash, bit for bit.
 No flexure convolution or characteristic evolution is repeated on a warm hit.
 
-Restart scans at most 256 manifests for a contiguous completed prefix, decoding
+Restart scans the requested outputs' manifests for a contiguous completed prefix, decoding
 only the last required payload. Earlier payloads are verified when individually
 loaded; this is not an archive-wide corruption scan. Missing intermediate outputs,
 invalid fields/accounts and corrupt data fail visibly. Publication failure leaves

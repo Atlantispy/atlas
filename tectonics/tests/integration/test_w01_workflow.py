@@ -125,6 +125,21 @@ class RegionalWorkflowTests(unittest.TestCase):
             self.assertEqual(first.material.thickness_m.tobytes(), before)
             self.assertEqual(first.steps, 1)
 
+    def test_unlimited_history_saves_and_continues_past_256_steps(self):
+        with PreparedRegionalWorkflow(*workflow_fixture(uniform=True, duration=258.), scheme='upwind') as plan:
+            saved = plan.advance(plan.initialise(), 257., left=STEADY_LEFT, right=RIGHT)
+            expected = plan.advance(saved, left=STEADY_LEFT, right=RIGHT)
+        self.assertIsNone(saved.max_steps)
+        self.assertGreater(saved.steps, 256)
+        with tempfile.TemporaryDirectory() as directory:
+            with ArrayStore(Path(directory)/'long.db', store_limits()) as store:
+                save_regional_workflow(saved, store)
+                restored = load_regional_workflow(store, saved.workflow_id)
+        self.assertEqual(restored.steps, saved.steps)
+        with PreparedRegionalWorkflow.from_state(restored) as plan:
+            result = plan.advance(restored, left=STEADY_LEFT, right=RIGHT)
+        self.assertEqual(result.workflow_id, expected.workflow_id)
+
     def test_thermal_profile_is_initial_epoch_provenance_after_material_moves(self):
         args = workflow_fixture()
         with PreparedRegionalWorkflow(*args, scheme='upwind') as plan:

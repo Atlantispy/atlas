@@ -112,8 +112,8 @@ proof against a hostile Python runtime or a substitute for scientific validation
 The new modules join the live-callable execution identity inventory. Changed
 source requires a new run; historical runs are never automatically rebound.
 
-The wrapper accepts at most 4,096 cells, 4,096 cohorts and 256 cumulative steps,
-subject also to existing geometry/sampling, byte-budget and numerical limits.
+The wrapper accepts at most 4,096 cells and 4,096 cohorts. `max_steps` limits the cumulative
+steps only if the caller sets it. Both are subject to existing geometry/sampling, byte-budget and numerical limits.
 These are finite engineering bounds, not a tested capacity claim. Plans admit
 retained descriptions, topology, samples, velocities and execution state;
 advances admit their candidate history. Returned snapshots transfer ownership to
@@ -174,8 +174,8 @@ failure/cancellation. Handover briefly admits both scopes conservatively without
 lifetime double charging. Restore enforces the existing 4,096-cell bound before
 geometry allocation. `WorkBudget` remains admission accounting, not an RSS cap.
 
-No physical kernel, material policy, tolerance, transport default or 256-step
-ceiling changed. Source changes received new identities; old runs were not
+No physical kernel, material policy, tolerance, or transport default
+changed. Source changes received new identities; old runs were not
 rebound. All 5,819 PB2002 rows already had source/Euler consistency checks;
 bounded scale-matched shape measurements describe differences rather than prove
 generated dynamics. Generated plate realism remains **REOPENED**; R4.4 is held/

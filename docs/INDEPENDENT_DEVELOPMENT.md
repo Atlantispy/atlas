@@ -92,7 +92,7 @@ The launcher source-captures the development package and verifies executed bytes
 not only current disk contents. A new interpreter, source change or checkout
 location requires a new identity.
 This does **not** grant scientific acceptance, compatibility with another runtime,
-or authority to alter original seals, hash checks, tolerances or the 256-step limit.
+or authority to alter original seals, hash checks, tolerances or a run's declared step limit.
 
 These are local change-detection records, not cryptographic signatures against a
 hostile user who can rewrite both sources and records. They are not a full lock of

@@ -466,7 +466,7 @@ heat/motion/geometry calculation, not a new unverified one-pass split.
 
 For this first route, preserve the original global timestep schedule: continuation
 chunks contain whole original steps, not a newly calculated `duration / steps`
-at each restart. Keep the 256 accepted-step ceiling cumulative and retain existing
+at each restart. Keep a run's declared step limit cumulative and retain existing
 temperature, physical-horizon and admission limits. Requested save points must
 respect that schedule. The event calendar records prescribed interval boundaries
 and supported events; it must stop at unsupported physics, not manufacture an
@@ -1067,8 +1067,8 @@ split is justified by an error bound before implementing the controller.
 
 **Efficiency/exclusions:** forecast active supports, nonzeros, iteration counts,
 cohorts and checkpoint growth; use measured cost estimates before deciding on
-parallel execution. Reuse valid preparations, not stale physics. Keep the 256
-accepted-step ceiling and all support/error guards; no whole-planet runtime
+parallel execution. Reuse valid preparations, not stale physics. Keep all
+support/error guards; no whole-planet runtime
 promise based on a tiny regional solve or silent scientific downgrade on timeout.
 
 **Depends on:** I04–I08. Run compatible process branches from the same parent time,

@@ -25,7 +25,6 @@ from atlas_tectonics.integration.resources import check_event_or_callable
 from atlas_tectonics.integration.resources import json_sha256
 from atlas_tectonics.integration.reuse import ExecutionContext, content_record
 from atlas_tectonics.surface.drainage import prepare_drainage
-from atlas_tectonics.surface.erosion import LIMIT
 
 if TYPE_CHECKING:
     from atlas_tectonics.codecs.storage import ArrayStore
@@ -125,7 +124,7 @@ class PreparedWater:
             self.execution_id = self._context.identity
             self.plan_id = json_sha256(content_record(dict(schema='atlas.w09-water.v1', geometry=self.geometry.signature,
                 execution=self.execution_id, shoreline='one-sided-wet-contact',
-                spill_ties='lowest-level-then-stable-basin', intervals=LIMIT)), _json)
+                spill_ties='lowest-level-then-stable-basin')), _json)
             self._n = len(self.geometry.bed_m)
             self._cells = tuple(np.asarray(c, dtype=int) for c in self.geometry.basin_cells)
         except BaseException:
@@ -462,8 +461,6 @@ class PreparedWater:
             elapsed=0.; terms=[[],[],[],[]]; intervals=0
             while elapsed < duration:
                 check_event_or_callable(cancel, 'constitutive work cancelled')
-                if state.accepted_intervals+intervals >= LIMIT:
-                    raise TectonicsError('cumulative accepted water interval limit')
                 water,escaped,pools=self._equilibrate(water,cancel)
                 terms[3].append(escaped)
                 groups,rates=self._rates(pools,forcing)

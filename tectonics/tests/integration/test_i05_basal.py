@@ -22,6 +22,7 @@ import tests.fixtures.i02_workflow_fixtures as F                            # no
 
 from atlas_tectonics.integration.coupling import basal as B          # noqa: E402
 from atlas_tectonics.integration import ledger as L, state as I   # noqa: E402
+from atlas_tectonics.planet.timebase import advance_time             # noqa: E402
 
 SPEC = tool.load_case()
 RET = tool.retained_inputs()
@@ -218,8 +219,8 @@ class StripTransfers(unittest.TestCase):
     def times(self, ledger=None, start=0, end=1):
         ledger = self.ledger if ledger is None else ledger
         steps, step_s, origin = ledger._schedule()
-        times = L._step_times(origin, step_s, steps)
-        return [times[start], times[end]]
+        at = range(steps+1)
+        return [advance_time(origin, at[k]*step_s) for k in (start, end)]
 
     def timed(self, account, start=0, end=1, ledger=None):
         """The account over the I02 interval (start, end] of the ledger's own clock."""

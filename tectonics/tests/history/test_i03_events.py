@@ -724,15 +724,6 @@ class RecordTests(unittest.TestCase):
                 tie_continuation_plate_id=jump.merge.plates[0]))
 
 
-class CeilingTests(unittest.TestCase):
-    def test_an_event_interval_counts_against_the_256_step_ceiling(self):
-        self.assertEqual(I.MAX_STEPS, 256)
-        state = F.crust(F.three_plates())
-        step = T.advance(state, still(state.network, 0, (meridian_split(state.network),), I.MAX_STEPS),
-                         end_time_s=MYR)
-        self.assertEqual(step.state.network.step, I.MAX_STEPS)
-
-
 class ClosedSphereTests(unittest.TestCase):
     def test_source_and_sink_accounts_hold_through_a_ridge_jump(self):
         rule, jumped = control('event_closed_sphere'), control('event_ridge_jump')

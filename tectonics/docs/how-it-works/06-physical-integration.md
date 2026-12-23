@@ -1775,8 +1775,8 @@ there too; the ledger carries their current amounts from then on.
 current geometry from the original shape, rock strength from temperature and history,
 motion from the force balance, heat from that motion, then conduction. The step length
 comes from the original timetable. Asking for "five more steps" or "continue until this
-time" never recalculates it, and the step count keeps running towards the same 256-step
-ceiling, whatever is asked.
+time" never recalculates it, and the step count keeps running towards the same
+declared limit, whatever is asked.
 
 **Check, then commit everything at once.** A step counts only if the existing checks
 pass: stretch and temperatures stay inside their windows, no temperature changes by more

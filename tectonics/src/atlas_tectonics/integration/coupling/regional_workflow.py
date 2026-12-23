@@ -27,7 +27,6 @@ from typing import Any, cast
 
 
 SCHEMA = 'atlas.regional-owner-workflow.v1'
-MAX_INTERVALS = 256                 # retained owner/native bounded-run envelope
 
 
 def _key(kind, identity):
@@ -210,15 +209,8 @@ class RegionalWorkflow:
         token = self._store.change_token()
         if token == self._token:
             return
-        root = json.loads(self._root)
-        previous = root
-        for sequence in range(1, MAX_INTERVALS+2):
-            key = _key('successor', previous['key'])
-            current = self._store.metadata(key)
-            if current is None:
-                break
-            if sequence > MAX_INTERVALS:
-                raise RegionalOwnerRefused('regional workflow exceeds its interval envelope')
+        previous = json.loads(self._root)
+        while (current := self._store.metadata(_key('successor', previous['key']))) is not None:
             previous = current
         # Only the current arrays are needed. Older records are linked by digest;
         # their payloads remain content-addressed in the existing store.
@@ -723,21 +715,13 @@ class CollarWorkflow:
         token = self._store.change_token()
         if token == self._token:
             return
-        root = json.loads(self._root)
-        # Nonzero roots require their own typed transfer restore. This exact
-        # boundary does not treat an evidence-only descriptor as admission.
-        base_sequence = root.get('sequence')
-        if type(base_sequence) is not int or not 0 <= base_sequence <= MAX_INTERVALS:
-            raise RegionalOwnerRefused('invalid absolute workflow base sequence')
-        previous = root
-        for sequence in range(base_sequence+1, MAX_INTERVALS+2):
-            key = self._key('successor', previous['key'])
-            current = self._store.metadata(key)
-            if current is None:
-                break
-            if sequence > MAX_INTERVALS:
-                raise RegionalOwnerRefused('funded collar interval envelope exceeded')
+        # Records are linked by digest and never rewritten: walk on from the head already held, if any.
+        previous = json.loads(self._root) if self._head is None else self._head
+        while (current := self._store.metadata(self._key('successor', previous['key']))) is not None:
             previous = current
+        if previous is self._head:
+            self._token = token
+            return
         if previous['kind'] == 'migrated-root':
             from atlas_tectonics._private.integration.workflow_transfer import restore_migrated_root
             restore_migrated_root(self, previous, token)
@@ -873,8 +857,6 @@ class CollarWorkflow:
     def advance(self, duration_s, *, wall_measures=None, **driving):
         self._refresh()
         parent, state = self._head, self._state
-        if parent['sequence'] >= MAX_INTERVALS:
-            raise RegionalOwnerRefused('funded collar interval envelope exceeded')
         if 'boundary_stocks' in driving:
             raise RegionalOwnerRefused('outer material stock requires an issued exterior transfer owner')
         fields = state.fields
@@ -895,8 +877,6 @@ class CollarWorkflow:
     def _spatial_wall(self, wall_measures, duration_s):
         from atlas_tectonics._validation import scalar
         dt = scalar(duration_s, 'spatial duration', positive=True)
-        if self._head['sequence'] >= MAX_INTERVALS:
-            raise RegionalOwnerRefused('funded collar interval envelope exceeded')
         return dt
 
     def _spatial_current(self, current_geometry, duration_s):
@@ -911,15 +891,11 @@ class CollarWorkflow:
             raise RegionalOwnerRefused('current force geometry differs from the accepted network or clock')
         if self._differential_interval is None and current_geometry.geometry_id != self._initial_current_geometry.geometry_id:
             raise RegionalOwnerRefused('current force geometry differs from the saved static source partition')
-        if self._head['sequence'] >= MAX_INTERVALS:
-            raise RegionalOwnerRefused('funded collar interval envelope exceeded')
         return dt
 
     def _spatial_differential(self, interval, duration_s):
         from atlas_tectonics._validation import scalar
         dt = scalar(duration_s, 'spatial duration', positive=True)
-        if self._head['sequence'] >= MAX_INTERVALS:
-            raise RegionalOwnerRefused('funded collar interval envelope exceeded')
         return dt
 
     def source_flow_stage(self, duration_s, *, wall_measures=None, current_geometry=None, **driving):
@@ -1129,8 +1105,8 @@ class CollarWorkflow:
             self._head, self._state, self._token = row, result.state, None
         else:
             self._head, self._state, self._token = _r2_head, result.state, _r2_tokens[0]
-            # Mirror the full _refresh post-state for a successor head.
-            self._initial_current_geometry = None
+        # Mirror the full _refresh post-state for a successor head: _refresh keeps a head it already holds.
+        self._initial_current_geometry = None
         self._exterior_state = exterior_state
         self._source_audit = result.source_stage.source_audit
         self._differential_interval = differential_interval

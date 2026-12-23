@@ -189,18 +189,16 @@ class HistoryGeometryTests(unittest.TestCase):
             with self.assertRaisesRegex(TectonicsError, 'identity'):
                 plan.advance(plan.initial, time_s=MYR)
 
-    def test_semantic_and_requested_interval_caps(self):
+    def test_histories_continue_past_256_events_and_intervals(self):
         first = events()[0]
-        too_many = tuple(replace(first, offset_s=float(i), event_id='event-'+str(i)) for i in range(257))
-        with self.assertRaisesRegex(TectonicsError, '256'):
-            self.fixture(history=too_many)
+        many = tuple(replace(first, offset_s=float(i), event_id='event-'+str(i)) for i in range(257))
+        with self.fixture(history=many) as plan:
+            self.assertEqual(plan.initial.intervals, 0)
         with self.fixture(history=(first,), edges=[-1., 0., 1.]) as plan:
             state = plan.initial
-            for i in range(1, 257):
+            for i in range(1, 258):
                 state = plan.advance(state, time_s=float(i))
-            self.assertEqual(state.intervals, 256)
-            with self.assertRaisesRegex(TectonicsError, '256'):
-                plan.advance(state, time_s=257.)
+            self.assertEqual(state.intervals, 257)
 
     def test_many_events_without_exports_avoid_quadratic_admission(self):
         first = events()[0]

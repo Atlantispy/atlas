@@ -12,8 +12,7 @@ import numpy as np
 
 from atlas_tectonics._validation import TectonicsError, scalar
 from atlas_tectonics._validation import within_budget
-from atlas_tectonics.crust.extension import (ExtensionState, _state,
-                        MAX_EXTENSION_INTERVALS)
+from atlas_tectonics.crust.extension import ExtensionState, _state
 from atlas_tectonics.crust.extension_support import PreparedExtensionSupport, ExtensionSupportResult
 from atlas_tectonics.materials.materials import _json, restore_material_state
 from atlas_tectonics.planet.remapping import _inventories
@@ -42,8 +41,8 @@ class PreparedExtensionWorkflow:
     """
     def __init__(self, motion, policy, output_times_s, *, store=None, budget=None, cancel=None):
         check_event(cancel, 'regional transport cancelled; no candidate published')
-        if type(output_times_s) not in (tuple, list) or not 1 <= len(output_times_s) <= MAX_EXTENSION_INTERVALS:
-            raise TectonicsError('one to 256 explicit requested outputs required')
+        if type(output_times_s) not in (tuple, list) or not output_times_s:
+            raise TectonicsError('at least one explicit requested output required')
         times = tuple(scalar(t, 'output time') for t in output_times_s)
         owner = motion._budget if store is None else store._budget
         resource = owner if budget is None else select_budget(budget)

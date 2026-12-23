@@ -44,7 +44,7 @@ enthalpy does not silently create a thermal-buoyancy closure.
 
 Prepared operators/reference loads and the latest immutable exact projection are
 reused. Live source checks remain on cache hits. Existing shared 128 MiB accounted
-budgets and the 256-history-interval cap are retained; accounted allocation is not
+budgets are retained; accounted allocation is not
 process RSS. Caller-retained older outputs need the caller's own allowance.
 Persistent joined W08 restart belongs to increment 6. A supplied fault/underthrust
 scenario still needs its separate structural and host-space closure; none was
@@ -221,8 +221,8 @@ compatible. Nested projection shares its public operation's source checks instea
 of repeatedly hashing identical source inside that same call. Independent
 physics are not run in parallel for these short workloads.
 
-Default owner budgets remain 128 MiB accounted work, with at most 256 history
-intervals, 4096 parcels and existing geometry limits. This is allocation admission,
+Default owner budgets remain 128 MiB accounted work, with at most
+4096 parcels and existing geometry limits. This is allocation admission,
 not a measured RSS ceiling. Nodal output geometry owns a lease until released;
 other caller-retained outputs require their documented caller allowance. No full
 world run, plotting, installation, commit or push is part of this increment.
@@ -378,7 +378,7 @@ the prepared/latest reservations. Persistence is supplied by the
 [joined-history owner](EVOLVING_MECHANICS.md#tectonics-continuation-step-4-supported-dated-histories), not by a second checkpoint codec in
 this section producer.
 
-Bounds: shared-accounted 128 MiB, 4,096 parcels, 256 intervals, 64 interface knots,
+Bounds: shared-accounted 128 MiB, 4,096 parcels, 64 interface knots,
 64 receivers and the existing geometry complexity limits. Nonfinite, unresolvable
 and underflowing nonzero accounts refuse rather than disappear. The unchanged
 128-file source limit now covers 120 production files. Live identity includes

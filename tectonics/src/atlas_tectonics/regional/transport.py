@@ -339,13 +339,13 @@ class PreparedHeatTransport:
 
     def evolve(self, temperature_k, u_m_s, w_m_s, duration_s, *, steps, boundaries,
                time_s=0., end_time_s=None, mesh_velocity_m_s=(0., 0.), source_w_m3=0., cancel=None):
-        """Explicit prescribed partition; never silently substep or exceed 256.
+        """Explicit prescribed partition; never silently substep.
 
         The last substep ends exactly at the declared end (``end_time_s`` when
         given, with duration exactly end-start; otherwise time_s+duration).
         """
-        if type(steps) is not int or not 1 <= steps <= 256:
-            raise TectonicsError('W07 requires 1 to 256 accepted intervals')
+        if type(steps) is not int or steps < 1:
+            raise TectonicsError('W07 requires a positive whole number of accepted intervals')
         duration = scalar(duration_s, 'duration', positive=True)
         time_s = scalar(time_s, 'time')
         bounds = interval_partition(time_s, interval_end(time_s, duration, end_time_s), steps)
