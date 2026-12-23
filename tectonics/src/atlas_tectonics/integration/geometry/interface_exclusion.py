@@ -73,6 +73,20 @@ def _generator_form(normal_path, ray_path, sign, duration):
     return d, (d-O._dot(n, k)*O._dot(ray, k)/kk, O._dot(n, O._cross(k, ray)), kk, angle_squared), None
 
 
+def _record_text(value):
+    """A record of encoded text as nested tuples, one per distinct record, or None if it holds anything else."""
+    kind = type(value)
+    if kind is str:
+        return value
+    if kind is dict:
+        items = (dict, *value, *map(_record_text, value.values()))
+    elif kind is list:
+        items = tuple(map(_record_text, value))
+    else:
+        return None
+    return None if None in items else items
+
+
 def _clone_cert(value):
     """Deep-clone nested certificate dicts and lists without sharing mutable buffers."""
     if type(value) is dict:
@@ -112,8 +126,10 @@ def _replay_radcap(wall_traces, arena, *, keep_values=None):
                     arena.keep(keep_values, 64)
 
 
-def _nonpositive(normal_path, ray_path, sign, duration, arena, *, trace=None):
-    """Return (strict, exact coefficients, rule), or no sign certificate.
+def _nonpositive(normal_path, ray_path, sign, duration, arena, table, *, trace=None):
+    """Return ((strict, exact coefficients, rule) or None without a sign certificate, the _generator_form).
+
+    ``table`` holds forms between calls. A stored form sits in a one-item tuple, because the form may be None.
 
     With k=omega_ray-omega_normal, x=|k|t and equal prior phases, Rodrigues
     gives f(t)=d+A(cos(x)-1)+(N/|k|)sin(x), where
@@ -133,30 +149,35 @@ def _nonpositive(normal_path, ray_path, sign, duration, arena, *, trace=None):
     try:
         with V._work(operands, arena.resource, convert_values=False):
             arena.work(work_count)
-            form = _generator_form(normal_path, ray_path, sign, duration)
+            key = normal_path, ray_path, sign, duration
+            held = table.get('ie_form', key)
+            if held is None:
+                held = _generator_form(normal_path, ray_path, sign, duration),
+                table.put('ie_form', key, held)
+            form, = held
             if form is None:
-                return None
+                return None, form
             d, moving, rule = form
             if moving is None:
-                return (d < 0, (d,), rule) if d <= 0 else None
+                return (d < 0, (d,), rule) if d <= 0 else None, form
             if d > 0:
-                return None
+                return None, form
             A, N, kk, angle_squared = moving
             coefficients = (d, A, N, kk, duration, angle_squared)
             coeff_values = coefficients
             with V._work(coefficients, arena.resource, convert_values=False):
                 if A >= 0 and N <= 0:
                     return (d < 0 or A > 0 or N < 0, coefficients,
-                            'exact-Rodrigues-same-sign-departure')
+                            'exact-Rodrigues-same-sign-departure'), form
                 if N <= 0:
                     derivative_upper = max(-A, Q(0))*kk*duration+N*(1-angle_squared/2)
                     if derivative_upper < 0:
                         return (True, (*coefficients, derivative_upper),
-                                'strict-negative-Rodrigues-derivative')
+                                'strict-negative-Rodrigues-derivative'), form
                 upper = d+max(-A, Q(0))*angle_squared/2+max(N, Q(0))*duration
                 if upper < 0:
-                    return True, (*coefficients, upper), 'strict-negative-Rodrigues-envelope'
-        return None
+                    return (True, (*coefficients, upper), 'strict-negative-Rodrigues-envelope'), form
+        return None, form
     finally:
         if trace is not None:
             trace.append((operands, work_count, coeff_values))
@@ -207,7 +228,7 @@ def _pair_exclusion(first, second, shared, duration, arena):
         return (u1[1], f2[1], lower) if lower > 0 else None
 
 
-def _opposite_exclusion(halfspaces, paths, duration, arena):
+def _opposite_exclusion(halfspaces, founds, paths, duration, arena):
     """Prove lower-dimensional contact from actual opposing physical cuts.
 
     Canonical normals identify only exactly proportional cuts with identical
@@ -219,7 +240,7 @@ def _opposite_exclusion(halfspaces, paths, duration, arena):
     with arena.resource.reserve(8192+64*_width(halfspaces),
                                 category='interface-opposite-paths'):
         seen = {}
-        for row in halfspaces:
+        for row, found in zip(halfspaces, founds, strict=True):
             name, sign, plane, wall = row
             normal, theta, omega = plane
             operands = tuple(q for vector in plane for q in vector)
@@ -230,9 +251,9 @@ def _opposite_exclusion(halfspaces, paths, duration, arena):
                 signed_pivot = sign*pivot
                 previous = seen.get(key)
                 if previous is None:
-                    seen[key] = (row, signed_pivot)
+                    seen[key] = (row, found, signed_pivot)
                     continue
-                first, first_pivot = previous
+                first, first_found, first_pivot = previous
                 if (signed_pivot > 0) == (first_pivot > 0):
                     continue
                 scale = signed_pivot/first_pivot
@@ -243,7 +264,7 @@ def _opposite_exclusion(halfspaces, paths, duration, arena):
                           *(q for vector in prior for q in vector), duration, scale)
                 with V._work(values, arena.resource, pairs=8, convert_values=False):
                     arena.work(128+16*len(prior))
-                    form = _generator_form(first[2], path, first[1], duration)
+                    form = first_found[generator]
                     if form is None or form[1] is not None or not form[0]:
                         continue
                     constant, _, rule = form
@@ -481,20 +502,29 @@ def zero_area(constraint, constraints, literals, duration, arena, *, fixed=()):
         return None
     # Input widths are inspected without serialising/copying the records.
     # This scoped lease covers decoded paths and rational products before
-    # actual-operand _work checks; no persistent decoded-path cache is added.
+    # actual-operand _work checks. Planes and forms are kept between calls, and every call books in full.
     with arena.resource.reserve(8192+32*_width(rays), category='interface-exclusion-paths'):
         paths = tuple(_ray_path(ray, G) for ray in rays)
-        halfspaces = []
+        table = G._ROTATION_TABLE
+        halfspaces, founds = [], []    # each retained cut, and its forms along both generators
         zero = (Q(0),)*3
         for name, sign in literals:
             cut = constraints[name]
-            with arena.resource.reserve(8192+32*_width(cut), category='interface-exclusion-paths'):
-                plane = G._rigid_plane_path(cut)
+            key = _record_text(cut)
+            held = None if key is None else table.get('ie_plane', key)
+            width, plane = (_width(cut), None) if held is None else held
+            with arena.resource.reserve(8192+32*width, category='interface-exclusion-paths'):
+                if held is None:
+                    plane = G._rigid_plane_path(cut)
+                    if key is not None:
+                        table.put('ie_plane', key, (width, plane))
                 if plane is None or not any(plane[0]):
                     continue
-                proofs = tuple(_nonpositive(plane, ray, sign, duration, arena) for ray in paths)
+                proofs, forms = zip(*(_nonpositive(plane, ray, sign, duration, arena, table)
+                                      for ray in paths), strict=True)
                 if any(p is None for p in proofs) or not any(p[0] for p in proofs):
                     halfspaces.append((name, sign, plane, False))
+                    founds.append(forms)
                     continue
                 values = (*(q for row in plane for q in row),
                           *(q for p in proofs for q in p[1]))
@@ -521,14 +551,15 @@ def zero_area(constraint, constraints, literals, duration, arena, *, fixed=()):
                         _, wall_traces, keep_values, cert = hit
                         _replay_fixed_walls(wall_traces, arena, keep_values=keep_values)
                         return _clone_cert(cert)
-                    _, wall_traces, fixed_halfspaces = hit
+                    _, wall_traces, fixed_halfspaces, fixed_founds = hit
                     _replay_fixed_walls(wall_traces, arena)
                     halfspaces.extend(fixed_halfspaces)
+                    founds.extend(fixed_founds)
                     fixed = ()
             fixed = tuple(fixed)
         if fixed:
                 wall_traces = []
-                fixed_halfspaces = []
+                fixed_halfspaces, fixed_founds = [], []
                 for label, normal in fixed:
                     plane = (tuple(normal), zero, zero)
                     reserve_size = 8192+32*_width(plane)
@@ -537,11 +568,12 @@ def zero_area(constraint, constraints, literals, duration, arena, *, fixed=()):
                         if not any(plane[0]):
                             wall_traces.append((reserve_size, ()))
                             continue
-                        proofs = tuple(_nonpositive(plane, ray, 1, duration, arena, trace=ray_traces)
-                                       for ray in paths)
+                        proofs, forms = zip(*(_nonpositive(plane, ray, 1, duration, arena, table, trace=ray_traces)
+                                              for ray in paths), strict=True)
                         wall_traces.append((reserve_size, tuple(ray_traces)))
                         if any(p is None for p in proofs) or not any(p[0] for p in proofs):
                             fixed_halfspaces.append((label, 1, plane, True))
+                            fixed_founds.append(forms)
                             continue
                         values = (*(q for row in plane for q in row),
                                   *(q for p in proofs for q in p[1]))
@@ -561,19 +593,19 @@ def zero_area(constraint, constraints, literals, duration, arena, *, fixed=()):
                         return result
                 if ie_key is not None:
                     G._ROTATION_TABLE.put('ie_fixed', ie_key,
-                                          ('miss', tuple(wall_traces), tuple(fixed_halfspaces)))
+                                          ('miss', tuple(wall_traces), tuple(fixed_halfspaces), tuple(fixed_founds)))
                 halfspaces.extend(fixed_halfspaces)
-        opposite = _opposite_exclusion(halfspaces, paths, duration, arena)
+                founds.extend(fixed_founds)
+        opposite = _opposite_exclusion(halfspaces, founds, paths, duration, arena)
         if opposite is not None:
             return opposite
         # No single halfspace excludes both generators. Two may do so jointly
         # where one generator starts exactly in both of their planes.
         forms = []
-        for name, sign, plane, wall in halfspaces:
+        for (name, sign, plane, wall), found in zip(halfspaces, founds, strict=True):
             operands = tuple(q for row in plane for q in row)
             with V._work((*operands, duration), arena.resource, pairs=8, convert_values=False):
                 arena.work(64)
-                found = tuple(_generator_form(plane, ray, sign, duration) for ray in paths)
             if all(form is not None for form in found):
                 forms.append((name, sign, plane, wall, found))
         for shared in (0, 1):

@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev599 - 2026-12-23
+
+- Keep each cut's plane and each exact ray form between zero-area checks on moving interfaces, in the existing 256 MiB geometry table. Within one check, later steps now reuse the forms from the first step. Answers, work counts and memory bookings are the same.
+- On 2,618 checks from a saved second interval, timed on one core in the order old, new, new, old, the average time inside the check fell from 5.11 to 2.23 s, or 56%. Every answer and work count matched dev598. The geometry table grew from 17.1 to 36.2 MB, within its limit, and process peak memory did not rise. The sample was 1 in 12 of the saved interfaces, one side of each. The gain depends on repeated cuts: a trial with 149 checks saved about 8%. No interval run has been timed.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev598 - 2026-12-23
 
 - Bound a rotating direction over a time span with whole numbers over one denominator, reduced once at the end. `_wp23_bernstein` used to reduce a fraction after every product and sum. The exact answers are the same, and calls for a single instant are unchanged.

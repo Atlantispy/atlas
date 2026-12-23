@@ -466,6 +466,46 @@ class OffsetWall(unittest.TestCase):
         self.assertEqual(budget.reserved_bytes, 0)
 
 
+class ExclusionReuse(unittest.TestCase):
+    """Planes and generator forms kept between zero-area checks change no answer, work count or booking."""
+    def test_a_repeat_decodes_nothing_and_charges_the_same(self):
+        from unittest.mock import patch
+        from atlas_tectonics.integration.geometry import interface_exclusion as IE
+        from atlas_tectonics.integration.geometry import volume_bounds as B
+
+        spin = (0, 0, Q(1, 40))
+        def turning(normal):
+            return dict(kind='rotated-normal', normal=D._store_vec(normal), angular_velocity_rad_s=D._store_vec(spin))
+        edge = dict(kind='moving-ray-edge', rays=[dict(direction=D._store_vec(ray), angular_velocity_rad_s=D._store_vec(spin))
+                                                  for ray in ((1, 0, 0), (0, 1, 1))])
+        cuts = dict(both=turning((-1, -1, 0)), across=turning((1, -1, 0)), near=_plane((0, -1, 2)), far=_plane((0, 1, -4)),
+                    skew=dict(turning((1, 0, 0)), angular_velocity_rad_s=D._store_vec((Q(1, 40), 0, 0))), off=_plane((0, 1, 0), 1))
+        wall = ('wall', (Q(0), Q(0), Q(1))),
+        def check(literals, fixed):
+            budget = WorkBudget(64 << 20)
+            with B._Arena(budget) as arena:
+                answer = IE.zero_area(edge, cuts, literals, Q(1, 2), arena, fixed=fixed)
+                spent = answer, arena.work_units, budget.peak_reserved_bytes, budget.reserved_bytes
+            self.assertEqual(budget.reserved_bytes, 0)
+            return spent
+
+        self.addCleanup(D._ROTATION_TABLE.clear)
+        for literals, method in (((('both', 1),), 'exact-coaxial-halfspace-generator-exclusion'),
+                                 ((('across', 1), ('across', -1)), 'exact-opposite-halfspaces-transverse-generator'),
+                                 ((('near', 1), ('far', 1)), 'exact-coaxial-halfspace-pair-generator-exclusion'),
+                                 ((('near', 1), ('skew', 1), ('off', 1)), None)):
+            for fixed in ((), wall):
+                D._ROTATION_TABLE.clear()
+                with patch.object(D, 'ROTATION_TABLE_CAP_BYTES', None):
+                    alone = check(literals, fixed)
+                self.assertEqual(alone[0] and alone[0]['method'], method)
+                self.assertEqual(check(literals, fixed), alone)
+                # None is a kept answer too: 'off' has no plane here and 'skew' has no form.
+                with patch.object(D, '_rigid_plane_path', side_effect=AssertionError), \
+                        patch.object(IE, '_generator_form', side_effect=AssertionError):
+                    self.assertEqual(check(literals, fixed), alone)
+
+
 class BoxTrim(unittest.TestCase):
     """#50. A split cell is cut back to its outer polyhedron before it is queued."""
     def test_ends_are_outward_and_the_same_on_both_kernels(self):
