@@ -3186,6 +3186,16 @@ same Taylor model's range, so constant residuals settle in one leaf. A residual
 identically zero along a symmetry axis, or touching zero at an interior extremum,
 still bisects.
 
+Three limits were found when both directions of flow through a moving face are
+enclosed in one step. A contact that opens and closes inside the step can get a
+lower bound of zero if the split limit is reached first. In the tested cases
+with a known volume, the bounds still contained it, but the requested width was
+not met. Separately, a check before any splitting refuses a face on inability to
+certify one radial chart over the step, with an error asking for a shorter time
+step. On the tested contacts whose flow reverses on the symmetric line $u = v$,
+the split at the event did not run, and the step was halved at its midpoint
+instead.
+
 The driver resolves any required compiled backend before the first physical
 evaluation. When both directed bounds are points, it returns them without
 allocating Taylor scratch or a native leaf arena. Otherwise the first Taylor

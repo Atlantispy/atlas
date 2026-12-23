@@ -3,6 +3,11 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev632 - 2026-12-23
+
+- Documented three limits in `tectonics/docs/how-it-works/06-physical-integration.md` for enclosing both directions of flow through a moving face in one step: a contact that opens and closes inside the step can get a lower bound of zero if the split limit is reached first (in the tested cases with a known volume, the bounds still contained it, but the requested width was not met); separately, a check before any splitting refuses a face on inability to certify one radial chart over the step, asking for a shorter time step; and on the tested contacts whose flow reverses on the symmetric line `u = v`, the split at the event did not run and the step was halved at its midpoint instead.
+- Documentation only; no solver or production code changes. `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev631 - 2026-12-23
 
 - Clarify in `tectonics/docs/how-it-works/06-physical-integration.md` that minimum-L1 geometry closure can have positive-dimensional ties broken by physical rank (including `chart` and geometry ordering), that `dual_measures.transport_audit` verifies discrepancy and L1 contraction rather than routing uniqueness or physical destination, and that equal-key fallback refusal occurs only when the residual test finds a flow-changing optimal cycle.
