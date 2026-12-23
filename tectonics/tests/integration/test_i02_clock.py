@@ -159,6 +159,15 @@ class ClockTests(Limited):
         declared, _ = L.Ledger.create(self.store, FIX['root'], calendar=((at(3), K.SAVEPOINT, 'declared'),))
         self.assertEqual([c.accepted_steps for c in K.Clock(declared).advance(steps=5).commits], [3, 5])
 
+    def test_a_calendar_of_more_than_1024_events_is_stored_and_reopened(self):
+        settings = FIX['root'].settings
+        event_time = advance_time(FIX['root'].start_time_s, 3*settings.step_s)
+        calendar = tuple((event_time, K.SAVEPOINT, 'mark-%04d' % i) for i in range(1025))
+        ledger, _ = self.ledger(calendar=calendar)
+        reopened = L.Ledger.open(self.store, ledger.ledger_id, source_id=F.SOURCE_ID, runtime_id=F.RUNTIME_ID)
+        self.assertEqual(reopened.calendar, calendar)
+        self.assertEqual([c.accepted_steps for c in K.Clock(reopened).advance(steps=4).commits], [3, 4])
+
     def test_an_exception_mid_request_keeps_the_accepted_steps_and_the_warm_path(self):
         ledger, root = self.ledger()
         clock = K.Clock(ledger)

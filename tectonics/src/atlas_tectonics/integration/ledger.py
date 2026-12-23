@@ -525,7 +525,6 @@ _MISSING = object()
 # Calendar events this route supports: prescribed savepoints. Any other declared event stops every clock of the
 # history at the last whole step not after it; a commit can never step past one.
 SUPPORTED_EVENTS = frozenset(('savepoint',))
-MAX_EVENTS = 1024
 
 
 def _state_arrays(state):
@@ -572,8 +571,8 @@ def _calendar(events):
     Every event lies between the history start and the schedule end, and a savepoint falls exactly on a whole step
     boundary, so no declared entry can leave a clock unable to plan.
     """
-    if type(events) not in (tuple, list) or len(events) > MAX_EVENTS:
-        raise LedgerError('a calendar is a sequence of at most %d events' % MAX_EVENTS)
+    if type(events) not in (tuple, list):
+        raise LedgerError('a calendar is a tuple or list of events')
     out = set()
     for event in events:
         values = tuple(event) if type(event) in (tuple, list) else tuple(getattr(event, name, None)

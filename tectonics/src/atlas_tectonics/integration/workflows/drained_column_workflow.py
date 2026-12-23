@@ -352,8 +352,8 @@ def evolve_w03_columns(state, schedule, *, store=None, budget=None, cache_policy
     cannot be skipped without losing hysteresis. Failed runs leave the supplied
     immutable state intact; save any deliberately chosen checkpoint explicitly.
     """
-    if type(state) is not W03ColumnState or type(schedule) is not tuple or not 1 <= len(schedule) <= 1024:
-        raise TectonicsError('typed W03 state and bounded nonempty tuple schedule required')
+    if type(state) is not W03ColumnState or type(schedule) is not tuple or not schedule:
+        raise TectonicsError('typed W03 state and nonempty tuple schedule required')
     for item in schedule:
         scalar(item[0], 'scheduled time')
     controller = ReuseController()

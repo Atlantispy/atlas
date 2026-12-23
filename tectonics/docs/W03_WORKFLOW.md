@@ -102,7 +102,7 @@ No claim of empirically validated whole-world realism follows from this incremen
 
 ## Efficiency, caching and restart
 
-Use `evolve_w03_columns(state, ((time_1, traction_1), ...))` for up to 1,024 ordered
+Use `evolve_w03_columns(state, ((time_1, traction_1), ...))` for one or more ordered
 steps. It automatically prepares the reference and SciPy execution identities
 once and reuses them, retaining all existing live source/runtime checks. Every
 intermediate load is evaluated: skipping one could lose irreversible compaction.

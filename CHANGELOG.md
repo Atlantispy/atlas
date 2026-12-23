@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev641 - 2026-12-23
+
+- A saved I02 history can now declare more than 1,024 calendar events, and a W03 water column can take more than 1,024 loads ([#138](https://github.com/Atlantispy/atlas/issues/138)). Neither limit came from physics. A saved calendar must still fit in the store's record limit, which is 1 MiB by default.
+- An empty W03 schedule is still refused, and an unsupported calendar event still stops the history before it.
+- A new test saves, reopens and continues a history with 1,025 calendar events.
+- `atlas-shared` remains at `0.1.51`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev640 - 2026-12-23
 
 - Optional rolling worker pools now adapt width dynamically to both OS free memory and the run's launch-fixed RSS cap ([#139](https://github.com/Atlantispy/atlas/issues/139), Slice 1). Under pressure, idle workers are stopped and busy surplus workers are retired or handed back; as headroom returns, width recovers by `+1` per recheck. Transitions reuse the existing `workers` scheduling-log row from `#134`, carrying source, state and limiting resource.
