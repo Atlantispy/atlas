@@ -269,9 +269,7 @@ class SupportLookAhead:
                 if entry.lease is None:
                     self.paused = True
                     return
-                missed = []
-                M._support_cells(support, **dict(opts, unbooked=missed))
-                entry.missed, entry.support = missed, None
+                entry.missed, entry.support = [c['logical_cell_id'] for c in row['components']], None
                 return
             entry.identity = support.support_id
             keys = [c['logical_cell_id'] for c in row['components'] if not M._unbooked(booked, c['logical_cell_id'])]

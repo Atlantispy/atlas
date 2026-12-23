@@ -454,9 +454,8 @@ def _unbooked(booked, logical):
 def _unposed(booked, row):
     """True when the exact closure books no material in any component of a support.
 
-    Neither mesh pass needs pose inputs for a wholly unbooked support.
-    Both still rebuild its voxel and radial layer, and the piece pass counts
-    each unbooked component. Without a closure every support is posed.
+    Neither mesh pass builds geometry for a wholly unbooked support. The piece
+    pass lists its components as unbooked. Without a closure every support is posed.
     """
     return booked is not None and all(_unbooked(booked, c['logical_cell_id']) for c in row['components'])
 
@@ -473,17 +472,19 @@ def _support_cells(support, *, endpoint, integration_width, max_leaves, budget, 
     row = D._support_kept(support)[0] if hasattr(support, '_json') else support.record()
     if endpoints is not None:
         AE.bind_support(endpoints, support, row)
+    if _unposed(booked, row):
+        if unbooked is not None:
+            unbooked.extend(c['logical_cell_id'] for c in row['components'])
+        return []
     if booked is None:
         posed = D._posed_support_data(row, support.support_id, endpoint=endpoint, budget=budget)
-    elif _unposed(booked, row):
-        posed = None
     else:
         posed = D._mesh_posed_support_data(support, row, endpoint=endpoint, booked=booked,
                                            budget=budget, pose_memo=pose_memo, arena=arena, _raw=True)
     voxel = V.CartesianCell.from_record(row['voxel'], budget=budget)
     layer = V.RadialLayer(*(W._decode(row['radial_layer'][k]) for k in
                             ('radius_m', 'top_depth_m', 'bottom_depth_m')), budget=budget)
-    planes = {} if posed is None else {
+    planes = {
         k: (r[0], r[2]) if type(r) is tuple else (tuple(map(W._decode, r['normal'])), W._decode(r['offset']))
         for k, r in posed['constraints'].items()}
     result = []
@@ -661,7 +662,9 @@ def _witness_grid(supports, lines, *, endpoint, integration_width, max_leaves,
         row = D._support_kept(support)[0] if hasattr(support, '_json') else support.record()
         if endpoints is not None:
             AE.bind_support(endpoints, support, row)
-        posed = None if _unposed(booked, row) else (
+        if _unposed(booked, row):
+            continue
+        posed = (
             D._posed_support_data(row, support.support_id, endpoint=endpoint, budget=budget) if booked is None else
             D._mesh_posed_support_data(support, row, endpoint=endpoint, booked=booked,
                                        budget=budget, pose_memo=pose_memo, arena=arena, _raw=True))
@@ -907,8 +910,8 @@ def _build_differential_mesh(funding, bounds, supports, *, endpoint,
     as the heat solve requires: a component with no booked end volume gets no
     cell and is not measured, and the declared geometry error is shared among
     the booked components only, since the others have no surrogate at all.
-    A support none of whose components is booked is read and its voxel and
-    radial layer rebuilt, but its constraints are not posed (``_unposed``).
+    A support none of whose components is booked is read, and its components
+    listed as unbooked, but no geometry is built for it (``_unposed``).
     Every booked component still needs its certified volume within that share
     and a certified positive subset. The closure must name these bounds by
     identity and hold every component of the supports as an active or

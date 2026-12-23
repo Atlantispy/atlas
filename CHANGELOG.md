@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev623 - 2026-12-23
+
+- When no component of a support has booked volume, both thermal mesh passes now skip it without building its voxel, radial layer or volume query. Its components are still listed as unbooked, in the same order.
+- 3,520 of the 4,446 supports in the saved IV2 end mesh are skipped this way. Time spent on them over both passes fell from about 0.45 to 0.02 seconds in a rough check, not a controlled timing.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev622 - 2026-12-23
 
 - The run queue now saves a tracked run's measured memory peak under that run's own command. Before, these runs were saved under the name `RUNQ_LOCK`, so later runs of the same command couldn't use the figure. Run limits and memory checks are unchanged.
