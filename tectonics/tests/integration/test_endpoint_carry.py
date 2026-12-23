@@ -168,7 +168,7 @@ class EndpointCarry(unittest.TestCase):
             carry = EC.EndCarry(reader, self.budget, _ident('parent'), _qenc(1))
             self.assertTrue(carry.chart(region, Q(1)))
             grid = [[_qenc(-2), _qenc(2)]]*3
-            collar = NS(cell_geometries=lambda: [D.V.CartesianCell((-2,)*3, (2,)*3, budget=self.budget)])
+            collar = NS(box_geometry=lambda: D.V.CartesianCell((-2,)*3, (2,)*3, budget=self.budget))
             args = ({'chart': region}, dict(radius_m=_qenc(2)), Q(1), grid, collar, self.budget)
             expected, prefixes = D._growth_drop_empty_charts(*args)
             with patch.object(D, '_growth_chart_empty', side_effect=AssertionError('redundant proof')):
@@ -230,7 +230,7 @@ class EndpointCarry(unittest.TestCase):
                       start_time_s=_qenc(1), boundary_paths=[], radius_m=_qenc(2),
                       plate_angular_velocity_rad_s={'plate:A': self.new['constraints']['x']['angular_velocity_rad_s']}))
         funding = NS(funding_id='f', descriptor=lambda: dict(source={}))
-        collar = NS(plan_id='plan', cell_geometries=lambda: [D.V.CartesianCell((-2,)*3, (2,)*3, budget=budget)])
+        collar = NS(plan_id='plan', box_geometry=lambda: D.V.CartesianCell((-2,)*3, (2,)*3, budget=budget))
         finite = NS(state_id='s', _owner=NS(owner_id='o'), record=lambda: dict(stocks=[], registry_id='r'))
 
         def prepare(store):
@@ -245,6 +245,85 @@ class EndpointCarry(unittest.TestCase):
         with self.store() as reader, patch.object(D, '_growth_chart_empty', side_effect=AssertionError):
             self.assertEqual(prepare(reader), expected)
             self.assertEqual(reader.family_stats('end-carry')['reason_stats']['chart_carry']['hits'], 1)
+
+    def test_empty_chart_is_decided_alike_with_any_saved_measures(self):
+        """Two boxes empty of a chart, a collar box and an excluded box; every measure saved, one, or none."""
+        budget, rate, proof = self.budget, D._store_vec((0, 0, Q(1, 64))), D._component_volume_certificate
+        lines = (-2, 0, Q(1, 2), 2)
+        excluded = D.V.CartesianCell((Q(1, 2),)*3, (2,)*3, budget=budget).record()
+        funding = NS(funding_id='f', descriptor=lambda: dict(source={}, excluded_static_cells=[excluded]))
+        collar = NS(plan_id='plan', box_geometry=lambda: D.V.CartesianCell((-2,)*3, (0,)*3, budget=budget))
+        finite = NS(state_id='s', _owner=NS(owner_id='o'), record=lambda: dict(stocks=[], registry_id='r'))
+
+        def cut(normal, merges):
+            plane = dict(kind='rotated-normal', normal=D._store_vec(normal), angular_velocity_rad_s=rate)
+            for _ in range(2*merges):
+                plane = dict(kind='snapshot-rotated', snapshot_offset_s=_qenc(Q(1, 2)), angular_velocity_rad_s=rate,
+                             constraint=plane)
+            return plane
+
+        def outcome(normals, *, merges=False, change=None, static=False):
+            old = dict(scope='initial-current' if static else 'interval', network_id='net', endpoint_network_id='net',
+                       trajectory_id='path', funding_id='f', source={}, collar_plan_id='plan',
+                       start_time_s=_qenc(0), end_time_s=_qenc(1), grid_lines=[list(map(_qenc, lines))]*3)
+            interval = NS(record=lambda: dict(parent_network_id='net', start_time_s=_qenc(1), boundary_paths=[],
+                prior_trajectory_id=D.W._hash([]) if static else 'path', radius_m=_qenc(2),
+                plate_angular_velocity_rad_s={'plate:A': rate}))
+            supports, saved = [], []
+            # The last chart is always positive, so the inventory is never empty.
+            for at, chart, cuts in (((1, 1, 1), 'a', normals), ((1, 1, 2), 'a', normals), ((1, 1, 1), 'b', [(1, 0, 0)])):
+                row = deepcopy(self.old)
+                row.update(source_chart_id=chart, voxel_index=list(at), voxel=D.V.CartesianCell(
+                               tuple(lines[i] for i in at), tuple(lines[i+1] for i in at), budget=budget).record(),
+                           constraints={'c%d' % i: cut(v, merges) for i, v in enumerate(cuts)})
+                part = row['components'][0]
+                part.update(logical_cell_id=_ident(chart+str(at)), constraints=[['c%d' % i, 1] for i in range(len(cuts))])
+                supports.append(D._issue(D.DifferentialSupport, row, budget))
+                if chart == 'a':
+                    with ALE.ComponentVolumeQueries(supports[-1], budget=budget) as query:
+                        measure = query.measure(part['logical_cell_id'], endpoint='end', max_width_m3=Q(2),
+                                                max_leaves=128, positive_witness=True).record()
+                    self.assertEqual((measure['upper_m3'], measure['leaves']), (_qenc(0), 1))
+                    saved.append((row, part, dict(measure, **(change or {}))))
+            results, boxes = [], []
+            for keep in (saved, saved[1:], []):
+                parent = NS(partition_id=_ident('p%d%d' % (id(saved), len(keep))), supports=tuple(supports),
+                            record=lambda: old, _resource=budget, _json=EC.canonical_json(old))
+                tested = []
+
+                def certificate(layer, cell, literals, *args, **kwargs):
+                    if len(literals) == len(normals):
+                        tested.append(tuple(map(lines.index, cell.lower_m)))
+                    return proof(layer, cell, literals, *args, **kwargs)
+                with self.store() as store:
+                    carry = EC.EndCarry(store, budget, parent.partition_id, _qenc(1), Q(2), 128)
+                    for row in keep:
+                        carry.save(parent.partition_id, *row)
+                with self.store() as store, patch.object(D, '_assemble_partition') as assemble, \
+                        patch.object(D, '_component_volume_certificate', certificate):
+                    D.prepare_interval_partition(parent, interval, funding, None, collar, finite_stock_state=finite,
+                        max_components=8, budget=budget, endpoint_checkpoints=store)
+                    args, kwargs = assemble.call_args
+                    results.append(([{k: v for k, v in region.items() if k != 'parent_chart'} for region in args[5]],
+                                    [p.value for p in kwargs['_carried_prefixes']]))
+                boxes.append(tested)
+            self.assertEqual(results, results[:1]*3)
+            return len(results[0][0]) == 2, boxes
+
+        one, two, held, out = (1, 1, 1), (1, 1, 2), (0, 0, 0), (2, 2, 2)
+        # The collar box holds some of this chart, and only that box and the unsaved parents are tested.
+        self.assertEqual(outcome([(-1, 0, 0), (0, -1, 0), (0, 0, -1)]), (True, [[held], [one, held], [one, two, held]]))
+        # No other box is tested: the parent partition proved it empty.
+        empty = [(-1, 0, 0), (0, 1, 0), (0, 0, 1)]
+        self.assertEqual(outcome(empty), (False, [[held, out], [one, held, out], [one, two, held, out]]))
+        # A zero found only by splitting, or before a cut was merged, is not the proof this test makes.
+        every = [[one, two, held, out]]*3
+        self.assertEqual(outcome(empty, change=dict(leaves=2)), (False, every))
+        self.assertEqual(outcome(empty, merges=True), (False, every))
+        # An initial-state parent proves nothing about its other boxes, so all of them are still tested.
+        kept, boxes = outcome(empty, static=True)
+        self.assertTrue(kept)
+        self.assertNotIn(boxes[0][-1], every[0])
 
     def test_zero_and_optional_save(self):
         from atlas_tectonics._private.integration import run_prepared_restart as run

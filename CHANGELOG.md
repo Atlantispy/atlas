@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev617 - 2026-12-23
+
+- After a moving interval, the test for empty carried charts no longer visits boxes that the parent partition already proved empty. It tests the chart's own parent boxes, the collar box and the excluded cells. It skips a parent box saved with exactly zero end volume by one proof of the whole box under the same cuts. Charts whose cuts were merged since the measure never skip one. After an initial state it still tests every candidate box.
+- Missing or partial end-carry saves cost extra proofs but do not change which charts remain. The rule can drop an empty chart that dev616 kept because its test of an already proved box was undecided. Partition identity could then differ from dev616.
+- On end measures rebuilt from a saved IV1 run, filtering 489 charts with every measure present took a median of 2.78 seconds on one core, down from 7.31 in dev616 (62.0% less), with two runs each. Proofs fell from 13,344 to 1,668. Both versions kept the same 314 charts and cut prefixes in the same order. Peak logical bookings in the replay fell from 296 to 136 MB, which is not a measure of physical memory. The comparison excludes opening the store, collecting the parent and finding merged cuts. It does not compare issued partition IDs and gives no interval time.
+- The `chart_carry` statistics list the new `exact_zero` reason under `misses_by_reason`. It marks a chart with no saved positive box whose last box read was a saved zero, so it does not mean that a save was missing.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev616 - 2026-12-23
 
 - High-precision heat cells now form their larger 160-bit matrix products in compiled code. The kernel rounds each multiplication and addition separately, in NumPy's order. An exceptional arithmetic flag such as overflow hands the product back to Python. Ordinary cells use the same operations as before.

@@ -244,8 +244,14 @@ error found ahead is raised there. Too few missing rows, too little free
 memory, a policy with one worker or, in adaptive mode, too little free
 processor time keeps the walk serial.
 
-The proof that a carried chart is empty visits possible parent boxes first,
-then the remaining candidates in grid order. It builds boxes on demand.
+The proof that a carried chart is empty visits its parent boxes first. After a
+moving interval it then needs only the collar box and the excluded cells,
+because the parent partition already proved every other box empty for that
+whole interval. It also skips a parent box whose saved end measure is exactly
+zero, if one proof of the whole box found it and no cut has been merged since.
+That proof is the one it would repeat, so a missing save costs time but never
+changes which charts remain. After an initial state it visits every remaining
+candidate in grid order. It builds boxes on demand.
 The cone proof can reuse the same voxel's axes and vertices across charts
 within this grid. Its memory still depends on the number of entries admitted.
 

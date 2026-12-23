@@ -4226,8 +4226,23 @@ class _ChartDeclines:
         self.impossible_pair_families = 0
 
 
-def _growth_voxels(grid, first, lower2, upper2):
-    """Test parents first, then every other possible voxel in numeric order."""
+def _growth_voxels(grid, first, lower2, upper2, fixed=None, zeros=()):
+    """Test parents first, then every other possible voxel in numeric order.
+
+    With ``fixed``, the collar and excluded cells of a moving parent's partition, the others are the
+    boxes inside those. That partition has already proved every remaining box empty of the chart for
+    its whole interval. ``zeros`` are parents whose saved measure is this same proof.
+    """
+    if fixed is not None:
+        parents = sorted(tuple(map(int, key.split(','))) for key in first if key not in zeros)
+        for at in chain(parents, (at for cell in fixed
+                                  for spans in _cell_axis_spans(cell, grid.lines, grid.shape, grid.ordered)
+                                  for at in product(*spans))):
+            box = None if grid.ordered else grid.box(at)
+            low, high = grid.bounds(at) if box is None else box._radial_bounds()
+            if low < upper2 and high > lower2:
+                yield at, box or grid.box(at), (low, high)
+        return
     if not grid.ordered:
         for priority in (True, False):
             for at in product(*(range(n) for n in grid.shape)):
@@ -4256,7 +4271,7 @@ def _growth_voxels(grid, first, lower2, upper2):
                 yield at, grid.box(at), (low+z[k], high+z_max[k])
 
 
-def _growth_chart_empty(region, old_time, grid, arena, budget, *, _bounds_memo):
+def _growth_chart_empty(region, old_time, grid, arena, budget, *, _bounds_memo, _fixed=None, _zeros=()):
     """Exact proof that a carried chart's cone has zero volume at the parent end instant.
 
     Returns the certificate name or None. See the growth_successor transform docstring.
@@ -4286,7 +4301,7 @@ def _growth_chart_empty(region, old_time, grid, arena, budget, *, _bounds_memo):
     # Voxels holding parent pieces first: a positive chart fails fast there.
     first = region.get('parent_cells', {})
     with _workspace(budget, 4096+256*len(first), 'growth-parent-order'):
-        for _, box, radial in _growth_voxels(grid, first, lower2, upper2):
+        for _, box, radial in _growth_voxels(grid, first, lower2, upper2, _fixed, _zeros):
             zero = False
             for level in (0, 16, 32):
                 detail = {}
@@ -4305,11 +4320,17 @@ def _growth_chart_empty(region, old_time, grid, arena, budget, *, _bounds_memo):
 
 
 @inclusive_timing('_growth_drop_empty_charts')
-def _growth_drop_empty_charts(regions, step, old_time, grid_lines, collar, budget, *, carry=None):
-    """Growth successor (b): the carried regions minus charts proved empty (exact)."""
+def _growth_drop_empty_charts(regions, step, old_time, grid_lines, collar, budget, *, carry=None, excluded=None,
+                              collapsed=()):
+    """Growth successor (b): the carried regions minus charts proved empty (exact).
+
+    ``excluded``: the static cells a moving parent's partition left out, or None to test every box.
+    The result never depends on which optional measures ``carry`` holds. ``collapsed`` names the charts
+    whose cuts were merged since they were measured, so their saved zeros are not this test's proof.
+    """
     if not regions:
         return regions, []
-    base = collar.cell_geometries()[0]
+    base = collar.box_geometry()
     origin, basis = base.origin_m, base.basis
     lines = tuple(tuple(map(W._decode, axis)) for axis in grid_lines)
     radius = W._decode(step['radius_m'])
@@ -4334,18 +4355,28 @@ def _growth_drop_empty_charts(regions, step, old_time, grid_lines, collar, budge
                     self.cells[key] = key, axes, vertices
 
         grid = _RadialGrid(lines, origin, basis, arena, translation)
+        fixed = None
+        if excluded is not None:
+            # The cells, and the axis runs and products of one walk through them.
+            arena._retain(4096*(2+len(excluded))+256*sum(grid.shape), 'growth-fixed-cells')
+            fixed = base, *(V.CartesianCell.from_record(row, budget=budget) for row in excluded)
         bounds_memo = GrowthMemo(arena)
         ordered = [(_owned_order_key(region, lambda row: _region_order_key(
             row, step, None, (lines, origin, basis)), budget), key, region) for key, region in regions.items()]
         ordered.sort(key=lambda item: item[0].value, reverse=True)
         while ordered:
             _key_owner, key, region = ordered.pop()
-            if ((carry is not None and carry.chart(region, old_time)) or
-                    _growth_chart_empty(region, old_time, grid, arena, budget, _bounds_memo=bounds_memo) is None):
-                kept[key] = region
-                # Retain only the paid layer/class prefix; release the full key.
-                prefixes.append(_owned_order_key(region['radial_layer'],
-                    lambda _layer, prefix=_key_owner.value[:2]: prefix, budget))
+            with _workspace(budget, 4096+128*len(region.get('parent_cells', ())), 'growth-saved-zeros'):
+                zeros = set()
+                if ((carry is not None and carry.chart(
+                        region, old_time, None if fixed is None or key in collapsed else zeros)) or
+                        _growth_chart_empty(region, old_time, grid, arena, budget, _bounds_memo=bounds_memo,
+                                            _fixed=fixed, _zeros=zeros) is None):
+                    kept[key] = region
+                    # Retain only the paid layer/class prefix; release the full key.
+                    prefixes.append(_owned_order_key(region['radial_layer'],
+                        lambda _layer, prefix=_key_owner.value[:2]: prefix, budget))
+                zeros = None
             _key_owner = region = None
     return kept, prefixes
 
@@ -4380,8 +4411,9 @@ def prepare_interval_partition(parent_partition, interval, funding, sphere, coll
             previous_trajectory != step['prior_trajectory_id'] or old['end_time_s'] != step['start_time_s']):
         raise V.VolumeError('differential material partition does not continue its actual accepted geometry')
     old_time = Q(0) if static else W._decode(old['end_time_s'])-W._decode(old['start_time_s'])
+    collapsed = set()
     regions = _carried_partition_regions(parent_partition, step, old_time,
-                                          retained_rows, compact_scope)
+                                          retained_rows, compact_scope, collapsed)
     # Growth successor (b), new intervals only: a carried chart proved empty
     # at the parent end instant is empty for this whole interval; never seed it.
     carry = None
@@ -4389,7 +4421,9 @@ def prepare_interval_partition(parent_partition, interval, funding, sphere, coll
         from atlas_tectonics.integration.endpoint_checkpoints import EndCarry
         carry = EndCarry(endpoint_checkpoints, budget, parent_partition.partition_id, old['end_time_s'])
     regions, carried_prefixes = _growth_drop_empty_charts(
-        regions, step, old_time, old['grid_lines'], collar, budget, carry=carry)
+        regions, step, old_time, old['grid_lines'], collar, budget, carry=carry,
+        excluded=None if static else original.get('excluded_static_cells', ()), collapsed=collapsed)
+    del collapsed
     # Actual finite birth declarations, not a fake old patch/source key. The
     # owner registry gives these their own component slots and physical fields.
     finite_record = finite_stock_state.record()
@@ -7867,7 +7901,8 @@ def _collapse_snapshot_rotated(constraint):
     return collapsed
 
 
-def _carried_partition_regions(parent_partition, step, old_time, retained_rows, compact_scope):
+def _carried_partition_regions(parent_partition, step, old_time, retained_rows, compact_scope, collapsed=None):
+    """``collapsed`` gains the key of each chart with a merged cut. Its slot fits in the region's own booking."""
     from atlas_tectonics._private.integration.geometry.live_partition_patch import carried_parent_supports
     regions = {}
     plate_rates = step['plate_angular_velocity_rad_s']
@@ -7902,8 +7937,11 @@ def _carried_partition_regions(parent_partition, step, old_time, retained_rows, 
                         value, constraint_owner = get_constraint(name)
                         if constraint_owner is not None:
                             retained_rows.keep(constraint_owner)
+                        merged = _collapse_snapshot_rotated(value)
+                        if collapsed is not None and merged is not value:
+                            collapsed.add(key)
                         constraints[name] = dict(kind='snapshot-rotated',
-                            constraint=_collapse_snapshot_rotated(value),
+                            constraint=merged,
                             snapshot_offset_s=old_time_text, angular_velocity_rad_s=omega_vec)
                         literals.append((name, sign))
                     regions[key] = dict(source_chart_id=key, kind='inherited', source_key=source_key,

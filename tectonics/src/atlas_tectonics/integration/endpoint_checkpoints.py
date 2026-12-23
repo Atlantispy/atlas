@@ -407,36 +407,46 @@ class EndCarry:
                 return consume(data, measured)
         return self.log.get((self.parent, cell, self.instant), self.budget, restore=restore) or (None, 'missing_frame')
 
-    def chart(self, region, old_time):
+    def chart(self, region, old_time, zeros=None):
+        """Whether a saved cell proves the chart positive.
+
+        If none does, ``zeros`` gains each parent box saved as exactly [0, 0] by one proof of the whole box
+        under the chart's own cuts. The empty-chart test would repeat that proof.
+        """
         chart = region.get('source_constraint_chart')
         if region.get('kind') != 'inherited' or chart is None:
             return False
         with G._workspace(self.budget, G._restore_scratch(chart, region['parent_cells']), 'chart-carry'):
-            tokens = set()
+            tokens = []
             for name, sign in chart['literals']:
                 wrapped = chart['constraints'][name]
                 if (wrapped['kind'] != 'snapshot-rotated' or
                         G.W._decode(wrapped['snapshot_offset_s']) != old_time):
                     self._note('chart_carry', 'instant_mismatch')
                     return False
-                tokens.add(_canonical_key_text((G._constraint_key(wrapped['constraint']), sign)))
+                tokens.append(_canonical_key_text((G._constraint_key(wrapped['constraint']), sign)))
+            signed = set(tokens)
             layer = _canonical_key_text(G._layer_order_key(region['radial_layer']))
 
             def contains(data, measure):
-                if G.W._decode(measure['lower_m3']) <= 0:
+                positive = G.W._decode(measure['lower_m3']) > 0
+                if not positive and (zeros is None or measure['leaves'] != 1 or G.W._decode(measure['upper_m3'])):
                     return False, 'stale_or_unmet'
                 if G.W._decode(data['duration_s']) != old_time:
                     return False, 'instant_mismatch'
                 if (data['source_key'] != region['source_key'] or layer != data['radial_layer_token']
-                        or not tokens.issubset(data['cell_literal_tokens'])):
+                        or not (signed.issubset(data['cell_literal_tokens']) if positive
+                                else tokens == data['cell_literal_tokens'])):
                     return False, 'chart_containment_mismatch'
-                return True, None
+                return positive, None if positive else 'exact_zero'
 
             reason = 'missing_frame'
-            for cell in sorted(region['parent_cells'].values()):
+            for cell, at in sorted((cell, at) for at, cell in region['parent_cells'].items()):
                 found, reason = self._read(cell, contains)
                 if found:
                     break
+                if reason == 'exact_zero':
+                    zeros.add(at)
             self._note('chart_carry', reason)
             return reason is None
 
