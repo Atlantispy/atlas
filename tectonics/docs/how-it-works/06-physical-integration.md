@@ -2717,6 +2717,12 @@ the target already supplied by its caller.
 
 ### Measure wall pressure and time integration
 
+Each corner of a box selects the lower or upper end of three local axes.
+Changing one choice gives a neighbour even when the box is rotated or
+reflected. The wall cut keeps corners on the plane and intersects only
+edges whose ends lie strictly on opposite sides. It takes the convex hull
+in wall coordinates and clips it to the sector between the two rays.
+
 When a carved box ends on a plate wall, it removes half the pressure from
 its own side. A box that crosses the wall removes half from each side.
 Two boxes meeting on the wall therefore give the same result as one box

@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev607 - 2026-12-23
+
+- Pressure wall cuts now visit the twelve edges of a box directly. They no longer project eight corners back into local coordinates and search all 28 pairs for neighbours. The public vertex order and the rule for pressure on a coincident face are unchanged.
+- In a single-core synthetic `wall_polygon` benchmark against dev606, mean wall time fell from 1.5973 to 1.2272 seconds (23.17%) and mean CPU time from 1.5911 to 1.2135 seconds (23.73%). Three ABBA blocks gave six runs per version, each with six passes over 1,152 cases (194 non-empty cuts per pass). The recorded vertices and cuts matched byte for byte across all twelve runs. Peak budget use was 253,952 bytes for both versions, with no outstanding reservations. Process memory ranges overlapped. This benchmark measures the function alone and establishes no memory saving or whole-stage or interval speed-up.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev606 - 2026-12-23
 
 - The thermal mesh now skips blocks of grid tiles that miss a component's radial layer, below its inner radius or beyond its outer one, before cutting them. It used to cut out and measure every tile, then drop the ones that missed the layer. The kept pieces and their order don't change.

@@ -393,6 +393,13 @@ def _tight_box(points, cell, origin, basis):
     return (tuple(lower), tuple(upper)) if worth else None
 
 
+def _box_corners(cell):
+    """World points in local 4*x+2*y+z order, under the caller's arithmetic lease."""
+    return (tuple(o+sum(b*q for b, q in zip(row, point, strict=True))
+                  for o, row in zip(cell.origin_m, cell.basis, strict=True))
+            for point in product(*zip(cell.lower_m, cell.upper_m, strict=True)))
+
+
 @dataclass(frozen=True, slots=True)
 class CartesianCell:
     """A physical box under an exact rational affine isometry.
@@ -432,9 +439,7 @@ class CartesianCell:
                 tuple(max(p[j] for p in vertices) for j in range(3)))
 
     def _vertices(self):
-        return tuple(sorted(tuple(o+sum(b*q for b, q in zip(row, point))
-                                  for o, row in zip(self.origin_m, self.basis))
-                            for point in product(*zip(self.lower_m, self.upper_m))))
+        return tuple(sorted(_box_corners(self)))
 
     def _radial_bounds(self):
         # Orthogonality makes |o+Bq|^2=|B^T o+q|^2. The nearest

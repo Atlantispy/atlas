@@ -5,6 +5,22 @@
   "coverage_evidence": [],
   "checks": [
     {
+      "id": "atlas.geometry.box-cut-parity",
+      "module": "tectonics/tests/integration/test_wave3b_budgets_gmp.py",
+      "entry_point": "ExactGmpWave3BTests.test_cut_volume_and_side_parity_across_straddle_nonstraddle_and_degenerate",
+      "purpose": "Compare reference and GMP box cuts on unit and reflected translated cells, including contacts and wide planes.",
+      "process": "Geometry kernel qualification",
+      "owner": "Atlas tectonics",
+      "consumers": ["Cartesian volume and pressure geometry"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline comparison of the two arithmetic routes.",
+      "classification_refs": ["docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"],
+      "execution": {"stages":["unit tests"],"trigger":"Explicit unittest or test discovery","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"tests.integration.test_wave3b_budgets_gmp"},
+      "on_failure": "Fail the test on disagreement between the two kernels.",
+      "affected_by": ["Corner order, face winding, plane classification and clipping"],
+      "evidence": ["tectonics/tests/integration/test_wave3b_budgets_gmp.py"]
+    },
+    {
       "id": "atlas.geometry.endpoint-handback",
       "module": "tectonics/tests/integration/test_schedule_parent_reasons.py",
       "entry_point": "WallTimeBoxTests and ComponentVolumeOwnerReuseTests.test_worker_baseline_pressure_and_leak",

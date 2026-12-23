@@ -12,7 +12,6 @@ from __future__ import annotations
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 from fractions import Fraction as Q
-from itertools import product
 import heapq
 import math
 import sys
@@ -101,9 +100,7 @@ def _box(cell, *, _det=False):
     A reflected orthogonal basis reverses winding. Rotating each outward ring
     to its smallest world vertex reproduces _face's canonical ordered tuple.
     """
-    points = tuple(tuple(o+sum(b*q for b, q in zip(row, point))
-                         for o, row in zip(cell.origin_m, cell.basis))
-                   for point in product(*zip(cell.lower_m, cell.upper_m)))
+    points = tuple(V._box_corners(cell))
     det = O._dot(cell.basis[0], O._cross(cell.basis[1], cell.basis[2]))
     reflected = det < 0
     faces = []

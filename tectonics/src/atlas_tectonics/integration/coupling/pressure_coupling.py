@@ -89,6 +89,10 @@ def _clip2(poly, normal, limit):
     return O._hull2(result)
 
 
+# In local corner order each edge changes one bit, even for a reflected box.
+_BOX_EDGES = tuple((k, k ^ bit) for k in range(8) for bit in (1, 2, 4) if k & bit)
+
+
 def wall_polygon(cell, first, second):
     """Exact box intersection with the minor radial wall x=u*a+v*b, u,v>=0.
 
@@ -104,22 +108,19 @@ def wall_polygon(cell, first, second):
     def uv(p):
         return ((p[i]*b[j]-p[j]*b[i])/determinant,
                 (a[i]*p[j]-a[j]*p[i])/determinant)
-    vertices = cell.vertices_m
+    with V._work(cell._geometry(), cell._resource, convert_values=False):
+        vertices = tuple(V._box_corners(cell))
     signed = [O._dot(normal, p) for p in vertices]
-    if min(signed) > 0 or max(signed) < 0:
+    low, high = min(signed), max(signed)
+    if low > 0 or high < 0:
         return (), None
-    # Every exact box edge joins vertices differing along exactly one local axis.
-    local = [tuple(O._dot(tuple(cell.basis[k][axis] for k in range(3)),
-                          _minus(p, cell.origin_m)) for axis in range(3)) for p in vertices]
-    points = [p for p, d in zip(vertices, signed) if d == 0]
-    for k, p in enumerate(vertices):
-        for l in range(k):
-            if sum(x != y for x, y in zip(local[k], local[l])) != 1 or signed[k]*signed[l] >= 0:
-                continue
+    points = [p for p, d in zip(vertices, signed, strict=True) if d == 0]
+    for k, l in _BOX_EDGES:
+        if signed[k] < 0 < signed[l] or signed[l] < 0 < signed[k]:
             t = signed[k]/(signed[k]-signed[l])
-            points.append(tuple(x+t*(y-x) for x, y in zip(p, vertices[l])))
+            points.append(tuple(x+t*(y-x) for x, y in zip(vertices[k], vertices[l], strict=True)))
     poly = _clip2(_clip2(O._hull2(uv(p) for p in points), (-1, 0), 0), (0, -1), 0)
-    side = 0 if min(signed) == 0 else (1 if max(signed) == 0 else None)
+    side = 0 if low == 0 else (1 if high == 0 else None)
     return poly, side
 
 
