@@ -22,6 +22,16 @@ def _vec(*v):
     return DG._store_vec(tuple(Q(x) for x in v))
 
 
+class ExactIntervalProducts(unittest.TestCase):
+    def test_signed_and_zero_endpoints(self):
+        intervals = ((Q(-5, 3), Q(-1, 2)), (Q(-2), Q(3)), (Q(1, 4), Q(2)),
+                     (-2, 0), (0, 3), (0, 0), (Q(-1), Q(-1)), (Q(2), Q(2)))
+        for a in intervals:
+            for b in intervals:
+                corners = [x*y for x in a for y in b]
+                self.assertEqual(DG._product(a, b), (min(corners), max(corners)), (a, b))
+
+
 class ComponentPoseMemory(unittest.TestCase):
     """G-A route 2: compare point-pose reuse with the existing ray cache attached."""
 

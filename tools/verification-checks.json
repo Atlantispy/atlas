@@ -2966,6 +2966,22 @@
       "cost_note": "One physical cell, one transport solve and one adoption; no call during ordinary simulation."
     },
     {
+      "id": "atlas.geometry.exact-interval-products",
+      "module": "tectonics/tests/integration/geometry/test_geometry_speed_equality.py",
+      "entry_point": "ExactIntervalProducts.test_signed_and_zero_endpoints",
+      "purpose": "Compare sign-selected bounds with all four corners for every sign pairing, point intervals and zero ties.",
+      "process": "Geometry unit tests",
+      "owner": "Atlas tectonics geometry",
+      "consumers": ["differential_geometry", "interface_exclusion"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Exact arithmetic regression for geometry predicates.",
+      "classification_refs": ["https://github.com/Atlantispy/atlas/issues/123"],
+      "execution": {"stages":["unit tests"],"trigger":"Integration test discovery","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"unittest"},
+      "on_failure": "Fail on a different lower or upper endpoint.",
+      "affected_by": ["cone_intervals._cone_product", "differential_geometry._product"],
+      "evidence": ["tectonics/tests/integration/geometry/test_geometry_speed_equality.py"]
+    },
+    {
       "id": "atlas.geometry.angular-proof-texts",
       "module": "tectonics/tests/integration/geometry/test_geometry_speed_equality.py",
       "entry_point": "AngularProofTexts",

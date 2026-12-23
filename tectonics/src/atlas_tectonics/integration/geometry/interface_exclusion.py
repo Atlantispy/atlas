@@ -30,7 +30,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 from fractions import Fraction as Q
 
 from . import volume as V, volume_overlap as O
-
+from .cone_intervals import _cone_minus as _minus, _cone_product as _product
 
 
 def _ray_path(ray, G):
@@ -183,11 +183,6 @@ def _nonpositive(normal_path, ray_path, sign, duration, arena, table, *, trace=N
             trace.append((operands, work_count, coeff_values))
 
 
-def _product(a, b):
-    values = tuple(x*y for x in a for y in b)
-    return min(values), max(values)
-
-
 def _departure_bounds(d, moving, duration):
     """Closed bounds on 0<=t<=T of f and u, where f(t)=d+t*u(t) exactly.
 
@@ -294,7 +289,6 @@ def annular_sector_plane_bounds(h, ha, hb, la, lb, c, Ri, Ro):
     and c bounds the cosine between the generators over the full interval.
     """
     from atlas_tectonics.mechanics.pressure_midpoint_values import _sqrt
-    from . import differential_geometry as G
 
     if c[0] <= -1 or min(la[0], lb[0]) <= 0 or not 0 <= Ri <= Ro or Ro <= 0:
         return None
@@ -304,8 +298,8 @@ def annular_sector_plane_bounds(h, ha, hb, la, lb, c, Ri, Ro):
         low = min(a[0], b[0])
         # An interior negative minimum requires both coefficients of
         # the projected normal in the generator basis to be negative.
-        if (low >= 0 or G._minus(a, G._product(c, b))[0] >= 0
-                or G._minus(b, G._product(c, a))[0] >= 0):
+        if (low >= 0 or _minus(a, _product(c, b))[0] >= 0
+                or _minus(b, _product(c, a))[0] >= 0):
             return low
         # Normalising the chord divides by at least sqrt((1+cos)/2).
         chord = _sqrt((1 + c[0]) / 2)[0]

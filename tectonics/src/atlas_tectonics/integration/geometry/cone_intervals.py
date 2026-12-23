@@ -1,7 +1,7 @@
-"""Isolated exact endpoint helpers for _common_ray_cone_zero_volume only.
+"""Exact endpoint helpers for differential geometry and interface exclusion.
 
 Input contract: ordered pairs of Python int/Fraction values; vector boxes
-have exactly three axes. These are the existing cone predicate's inputs.
+have exactly three axes.
 No float conversion, changed bound, retained cache or new backend is involved.
 SPDX-License-Identifier: AGPL-3.0-only
 """

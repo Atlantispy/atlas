@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev604 - 2026-12-23
+
+- Differential geometry and interface exclusion now use the cone predicates' exact interval arithmetic. When at least one interval stays on one side of zero, two endpoint products give the bounds instead of four.
+- Compared with dev603, mean time for 843 calls to `_variable_cone_inside_inner_ball` fell from 4.703 to 2.957 s (37.13% less, 1.59× as fast). The calls yielded 134 proofs. Mean time for 1,016 distinct level-zero `_constraint_boxes` misses fell from 0.271 to 0.224 s (17.46% less, 1.21× as fast).
+- The replay sampled every 40th non-empty support from a saved second interval (112 supports) on one core with one thread, in old, new, new, old order. All four output streams matched byte for byte, including decisions, box bounds and 148,975,200 work units. Peak booked memory stayed at 70,454,216 bytes and all bookings were released. Mean peak working set and commit rose by 0.24 and 0.26 MiB respectively, within the spread of the two baseline runs.
+- These timings cover only the function calls. The replay cycled through faces, calling the cone test once per component, and evaluated each distinct constraint and duration once. How often a full run reaches either operation is unknown. Interface exclusion, workers, complete stages and whole intervals were not timed.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev603 - 2026-12-23
 
 - Keep each constraint's whole-interval box between supports in the existing 256 MiB geometry table, matched by the constraint's content and the duration. Screening the walls of neighbouring supports used to work out the same boxes again for each support. Results and work counts don't change.

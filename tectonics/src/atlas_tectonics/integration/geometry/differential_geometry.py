@@ -48,7 +48,11 @@ from . import volume as V
 from . import volume_overlap as O
 from . import volume_bounds as B
 from . import sphere_quadrature as SQ
-from atlas_tectonics.integration.geometry.cone_intervals import _cone_cross_bounds, _cone_dot_bounds
+from atlas_tectonics.integration.geometry.cone_intervals import (
+    _cone_cross_bounds as _cross_bounds,
+    _cone_dot_bounds as _dot_bounds,
+    _cone_product as _product,
+)
 from . import wall_measures as W
 from atlas_tectonics.planet.geometry import _limits
 from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
@@ -540,27 +544,9 @@ def current_geometry_from_interval(interval, *, budget):
     return _issue(CurrentGeometry, result, budget)
 
 
-def _product(first, second):
-    values = tuple(a*b for a in first for b in second)
-    return min(values), max(values)
-
-
 def _sum(values):
     values = tuple(values)
     return sum(v[0] for v in values), sum(v[1] for v in values)
-
-
-def _minus(first, second):
-    return first[0]-second[1], first[1]-second[0]
-
-
-def _cross_bounds(a, b):
-    return tuple(_minus(_product(a[(j+1) % 3], b[(j+2) % 3]),
-                        _product(a[(j+2) % 3], b[(j+1) % 3])) for j in range(3))
-
-
-def _dot_bounds(a, b):
-    return _sum(_product(x, y) for x, y in zip(a, b))
 
 
 # Histories decoded in the current query: id(rows) -> (rows, tuple). Emptied by _unpack, or reset to an assembly's
@@ -6569,7 +6555,7 @@ def _common_ray_cone_zero_volume(literals, constraints, a, b, level, arena, *, c
                     value = O._dot(keys[t[0]][0], O._cross(keys[t[1]][0], keys[t[2]][0]))
                     determinants[t] = (value, value)
                 else:
-                    determinants[t] = _cone_dot_bounds(first, _cone_cross_bounds(second, third))
+                    determinants[t] = _dot_bounds(first, _cross_bounds(second, third))
                 arena.work(256)
             return determinants[t]
         # An edge is an ACTUAL active positive halfspace, already oriented
@@ -6592,8 +6578,8 @@ def _common_ray_cone_zero_volume(literals, constraints, a, b, level, arena, *, c
                         (edge[0] == triangle[1] and edge[1] == triangle[2]) or
                         (edge[0] == triangle[2] and edge[1] == triangle[0])):
                     continue
-                normal = _cone_cross_bounds(box(edge[0]), box(edge[1]))
-                dots = tuple((Q(0), Q(0)) if i in shared else _cone_dot_bounds(normal, box(i))
+                normal = _cross_bounds(box(edge[0]), box(edge[1]))
+                dots = tuple((Q(0), Q(0)) if i in shared else _dot_bounds(normal, box(i))
                              for i in triangle)
                 arena.work(128*(3-len(shared)))
                 if all(dots[j][1] < 0 for j, i in enumerate(triangle) if i not in shared):
@@ -6621,8 +6607,8 @@ def _common_ray_cone_zero_volume(literals, constraints, a, b, level, arena, *, c
                 orientation = tuple(determinant(t) for t in (first, second))
                 if any(bounds[0] <= 0 for bounds in orientation):
                     continue
-                normal = _cone_cross_bounds(axis_box, box(common))
-                dots = tuple(tuple(_cone_dot_bounds(normal, box(i)) for i in t if i != common)
+                normal = _cross_bounds(axis_box, box(common))
+                dots = tuple(tuple(_dot_bounds(normal, box(i)) for i in t if i != common)
                              for t in (first, second))
                 sides = tuple(-1 if all(v[1] < 0 for v in row) else
                               1 if all(v[0] > 0 for v in row) else 0 for row in dots)
@@ -6682,7 +6668,7 @@ def _common_ray_cone_zero_volume(literals, constraints, a, b, level, arena, *, c
                     normal_box = None if axial else tuple((q, q) for q in normal)
                     for triangle in triangles:
                         dots = (tuple((q, q) for q in (O._dot(normal, keys[i][0]) for i in triangle)) if axial
-                                else tuple(_cone_dot_bounds(normal_box, box(i)) for i in triangle))
+                                else tuple(_dot_bounds(normal_box, box(i)) for i in triangle))
                         arena.work(128)
                         if not all(v[1] <= 0 for v in dots):
                             continue
