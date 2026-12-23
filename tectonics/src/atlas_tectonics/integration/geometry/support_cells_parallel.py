@@ -27,7 +27,7 @@ MAX_AHEAD_SUPPORTS = 2048
 SUPPORT_CELLS_CHILD_BYTES = 128 << 20
 
 
-def _answer(request, inputs, meta, options, ledger, stream):
+def _answer(request, inputs, meta, options, ledger, stream, *, precompute=False):
     identity = request['support_id']
     support = D._support(inputs[identity], identity, ledger)
     booked, measures = meta[str(request['at'])]
@@ -36,9 +36,34 @@ def _answer(request, inputs, meta, options, ledger, stream):
     measures = {(identity, key, options['endpoint']): value for key, value in measures.items()}
     missed = []
     with B._Arena(ledger) as arena:
+        sink = None
+        if precompute:
+            sink = arena.stack.enter_context(B._resident()._NativeRetained(arena))
+            sink.decoded_bytes = 0
         cells = M._support_cells(support, budget=ledger, arena=arena, booked=booked,
-                                 measures=measures, unbooked=missed, **options)
+                                 measures=measures, unbooked=missed, _precomputed=sink, **options)
         # Each member has its own arena. Leave the budget-bound voxel in the parent.
+        if sink is not None and cells:
+            pieces, metrics = [], []
+            prior = None
+            width = _width(missed)+256
+            for key, entry, info, _, radial, error in cells:
+                # Consecutive tiles of one component share the entire metadata dict.
+                if info is not prior:
+                    width += _width(info)
+                    prior = info
+                width += 128 + _width(radial) + _width(error)
+                pieces.append((key, info, radial, error))
+                metrics.append(entry)
+            decoded = keep_bytes_from_payload(0, width)
+            with ledger.reserve(65536 + decoded + sink.decoded_bytes, category='support-cell-reply'):
+                head = pickle.dumps((pieces, missed, arena.work_units), protocol=5)
+                raw = pickle.dumps(metrics, protocol=5)
+                offset = stream.tell()
+                stream.write(head)
+                stream.write(raw)
+                return canonical(dict(offset=offset, length=len(head), decoded_bytes=decoded,
+                                      metrics_length=len(raw), metrics_decoded=sink.decoded_bytes))
         pieces = [(key, poly, info, radial, error) for key, poly, info, _, radial, error in cells]
         payload = pieces, missed, arena.work_units
         # Count rational payloads at the shared retained rate. _width also
@@ -69,7 +94,7 @@ def worker_batch(directory, requests, inputs, record, observed):
         with (directory/'answers.bin').open('xb') as stream:
             for request in requests:
                 try:
-                    answers.append(_answer(request, inputs, meta, _kept, ledger, stream))
+                    answers.append(_answer(request, inputs, meta, ledger=ledger, stream=stream, **_kept))
                 except CancelledError:
                     raise
                 except V.VolumeError:
@@ -118,17 +143,21 @@ class SupportCellsSession(D.BatchParallelSession):
     def _adopt(self, batch, index, request, budget, answer):
         meta = json.loads(answer)
         length = meta['length']
+        extra = meta.get('metrics_length', 0)
         # The caller owns this even if _finish is interrupted before claim returns.
-        self.pending = SlotLease.attempt(R, budget, length + meta['decoded_bytes'] + 65536)
+        self.pending = SlotLease.attempt(R, budget, length + extra + meta['decoded_bytes'] + 65536)
         if self.pending is None:
             return None
         try:
             with (Path(batch['path'])/'answers.bin').open('rb') as stream:
                 stream.seek(meta['offset'])
                 raw = stream.read(length)
-            if len(raw) != length:
+                metrics = stream.read(extra) if extra else b''
+            if len(raw) != length or len(metrics) != extra:
                 raise OSError('short support-cell reply')
             result = pickle.loads(raw)
+            if extra:
+                result += (metrics, meta['metrics_decoded'], meta['decoded_bytes'])
         except (OSError, pickle.UnpicklingError, EOFError, MemoryError) as exc:
             self.last_error = str(exc)
             return None
@@ -163,7 +192,8 @@ class _Row:
 
 
 class SupportLookAhead:
-    def __init__(self, passing, policy, options):
+    def __init__(self, passing, policy, options, precompute=False):
+        self.precompute = precompute
         self.source = enumerate(passing)
         self.policy = replace(policy, child_bytes=min(policy.child_bytes, SUPPORT_CELLS_CHILD_BYTES))
         self.options = options
@@ -201,6 +231,7 @@ class SupportLookAhead:
             return False
         common = {k: self.options[k] for k in ('endpoint', 'integration_width', 'max_leaves',
                                                 'subdivisions', 'shared_lines', 'pose_memo')}
+        common = dict(options=common, precompute=self.precompute and B._resident() is not B)
         kept = 65536 + 4*_width(common)
         if kept >= self.policy.child_bytes:
             return self._unopened('startup data would exhaust worker memory', probe.workers)
@@ -327,10 +358,18 @@ class SupportLookAhead:
                 row.release()
                 support = D._support(row.raw, row.identity, self.budget)
             return M._support_cells(support, **opts)
-        pieces, missed, work = adopted
+        pieces, missed, work, *prepared = adopted
         box = V.CartesianCell.from_record(row.voxel, budget=self.budget)
         arena = opts['arena']
         arena.work(work)
+        if prepared:
+            raw, decoded, head = prepared
+            arena._retain(head + len(raw) + keep_bytes_from_payload(0, 0, len(pieces)))
+            arena._metrics_decode_bytes = max(getattr(arena, '_metrics_decode_bytes', 0), decoded)
+            reply = M.E._MetricsReply(raw)
+            arena.stack.callback(reply.clear)
+            opts['unbooked'].extend(missed)
+            return [(key, reply, info, box, radial, error) for key, info, radial, error in pieces]
         result = []
         for key, poly, info, radial, error in pieces:
             arena.keep(tuple(q for p in B._points(poly) for q in p), sum(map(len, poly)))
@@ -369,7 +408,7 @@ class SupportLookAhead:
                 yield M._support_cells(support, **self.options)
 
 
-def support_rows(passing, policy, options):
+def support_rows(passing, policy, options, *, _precompute=False):
     budget = options['budget']
     if (type(policy) is S.InterfaceParallelPolicy and policy.mode == 'auto'
             and type(budget) is R.WorkBudget and budget._predicate_work is not None
@@ -379,7 +418,7 @@ def support_rows(passing, policy, options):
         except RuntimeError:
             pass
         else:
-            walk = SupportLookAhead(passing, policy, options)
+            walk = SupportLookAhead(passing, policy, options, _precompute)
             try:
                 yield from walk
             finally:

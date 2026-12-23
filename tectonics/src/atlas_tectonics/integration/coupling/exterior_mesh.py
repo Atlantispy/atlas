@@ -7,12 +7,13 @@ geometry error is certified against the curved/rotating physical support.
 SPDX-License-Identifier: AGPL-3.0-only
 """
 from dataclasses import dataclass, field
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from contextvars import ContextVar
 from fractions import Fraction as Q
 import hashlib
 import json
 import math
+import pickle
 import weakref
 
 from atlas_tectonics.integration.geometry import volume as V
@@ -171,8 +172,9 @@ def _face_metrics(ring, plane=None):
     return normal, (mx/denominator, my/denominator, mz/denominator)
 
 
-def _cell_metrics(poly, arena, kernel=None, *, normals=None, normal_owner=None, moment=None):
-    points = B._points(poly)
+def _cell_metrics(poly, arena, kernel=None, *, normals=None, normal_owner=None, moment=None, want_centre=True):
+    # A freshly clipped native polyhedron already owns the sorted vertices.
+    points = poly.points if hasattr(poly, 'points') else B._points(poly)
     if not points:
         if normals is not None:
             normals.extend(None for _ in poly)
@@ -222,6 +224,8 @@ def _cell_metrics(poly, arena, kernel=None, *, normals=None, normal_owner=None, 
             return volume6/6, None
         if moment is not None:
             moment.extend((mx/24, my/24, mz/24))    # volume times centroid
+        if not want_centre:
+            return volume6/6, None
         denominator = 4*volume6
         return volume6/6, (mx/denominator, my/denominator, mz/denominator)
 
@@ -539,6 +543,74 @@ def _native_poly(poly, native):
 _FACE_PLANE_ENTRY_BYTES = V._accounting.keep_bytes_from_payload(0, 0, objects=1, base=0)
 
 
+def _face_items(poly, normals, gmp):
+    for ring, normal in zip(poly, normals, strict=True):
+        if normal is not None:
+            item = _normalised_face(ring, gmp, normal=normal)
+            if item is not None:
+                yield item
+
+
+def _retain_metrics(volume, moment, items, owner):
+    """Settle each native scalar once, including coordinates shared across projections."""
+    # Pickle memoises native rationals but repeats plane integers.
+    scalars = {id(q): q for q in (volume, *moment)}
+    points = payload = 0
+    for plane, _, flat in items:
+        payload += sum((v.bit_length()+7)//8 for v in plane)
+        points += len(flat)
+        for u, v in flat:
+            scalars[id(u)] = u
+            scalars[id(v)] = v
+    # Piece, moment, items, face triples, planes, flats, projected pairs and four ints per plane.
+    slots = 7 + 8*len(items) + 3*points
+    owner.arena._retain(V._accounting.keep_bytes_from_payload(0, payload+8*slots, base=0))
+    original = tuple(scalars.values())
+    settled = owner.retain_values(original, 3 + 7*len(items) + points)
+    if settled is not original:
+        scalars.update(zip(scalars, settled, strict=True))
+        volume = scalars[id(volume)]
+        moment = tuple(scalars[id(q)] for q in moment)
+        items = tuple((plane, sign, tuple((scalars[id(u)], scalars[id(v)]) for u, v in flat))
+                      for plane, sign, flat in items)
+    return volume, moment, items
+
+
+def _worker_metrics(poly, scratch, kernel, sink):
+    with kernel._NativeRetained(scratch) as owned:
+        normals, moment = [], []
+        try:
+            volume, _ = _cell_metrics(poly, scratch, kernel, normals=normals, normal_owner=owned,
+                                      moment=moment, want_centre=False)
+            items = tuple(_face_items(poly, normals, kernel._library))
+            # The worker ledger is private. Reuse the actual charge, including the
+            # native limb surcharge, to price this piece's decode in the parent.
+            before = scratch.resource.reserved_bytes
+            result = _retain_metrics(volume, tuple(moment), items, sink)
+            sink.decoded_bytes += scratch.resource.reserved_bytes - before
+            return result
+        finally:
+            normals.clear()
+            poly = volume = moment = items = None
+
+
+@dataclass(slots=True)
+class _MetricsReply:
+    """One ordered support. Its candidates consume consecutive pieces in assembly order."""
+    raw: bytes
+    pieces: list | None = None
+
+    def clear(self):
+        self.raw = self.pieces = None
+
+    def take(self, native):
+        if self.raw is not None:
+            self.pieces = pickle.loads(self.raw)
+            self.raw = None
+            self.pieces.reverse()
+        return _retain_metrics(*self.pieces.pop(), native)
+
+
 def _assemble(candidates, arena, *, _face_planes=None, _plane_arena=None, _owner_groups=None, _exact=None,
               _exact_owner=None):
     """Exact face overlay, including one full collar face vs many subfaces.
@@ -567,16 +639,27 @@ def _assembled(candidates, arena, kernel, native, _face_planes, _plane_arena, _o
     capture = _OVERLAP_OWNER.get() is not None
     gmp = None if kernel is None else kernel._library
     enc, point = _encoders(kernel)
+    decode = getattr(arena, '_metrics_decode_bytes', 0)
+    if decode:
+        # The native stack already preserves its workspace on escaping errors.
+        window = native.stack.enter_context(ExitStack())
+        window.enter_context(arena.resource.reserve(decode+65536, category='support-cell-metrics-decode'))
     for key, poly, metadata in candidates:
-        if native is not None:
+        prepared = type(poly) is _MetricsReply
+        if native is not None and not prepared:
             poly = _native_poly(poly, native)
         with B._ChildArena(arena) as scratch, (
             kernel._NativeRetained(scratch) if native is not None else nullcontext()
         ) as owned:
             normals, moment = [], None if _exact is None else []
             try:
-                volume, centre = _cell_metrics(poly, arena, kernel, normals=normals, moment=moment,
-                                               normal_owner=scratch if owned is None else owned)
+                if prepared:
+                    volume, moment, items = poly.take(native)
+                    centre = tuple(m/volume for m in moment) if volume else None
+                else:
+                    volume, centre = _cell_metrics(poly, arena, kernel, normals=normals, moment=moment,
+                                                   normal_owner=scratch if owned is None else owned)
+                    items = _face_items(poly, normals, gmp)
                 if _exact is not None:
                     measured = volume, *moment
                     if _exact_owner is None:
@@ -590,16 +673,13 @@ def _assembled(candidates, arena, kernel, native, _face_planes, _plane_arena, _o
                     volume, centre = settled[0], None if centre is None else settled[1:]
                 shapes[key] = volume, centre
                 handle = cells[key] if capture else key
-                for ring, normal in zip(poly, normals, strict=True):
-                    if normal is None:
-                        continue
-                    item = _normalised_face(ring, gmp, normal=normal)
-                    if item is not None:
-                        plane, sign, flat = item
-                        groups.setdefault(plane, []).append((handle, sign, flat))
+                for plane, sign, flat in items:
+                    groups.setdefault(plane, []).append((handle, sign, flat))
             finally:
                 normals.clear()
-                normal = item = moment = measured = None
+                items = moment = measured = None
+    if decode:
+        window.close()
     faces, face_keys = [], {}
     def issue(plane, poly, owners, encoded_plane):
         ring = _ring3(plane, poly)

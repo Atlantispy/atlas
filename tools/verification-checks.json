@@ -56,7 +56,7 @@
       "id": "atlas.mesh.support-cells-parallel",
       "module": "tectonics/tests/integration/test_support_cells_parallel.py",
       "entry_point": "SupportWorkers.test_mesh",
-      "purpose": "Compare worker mesh bytes, work and failure order with serial assembly, including unbooked rows, declined answers, interrupted adoption and truncated replies.",
+      "purpose": "Compare worker mesh bytes, work and failure order with serial assembly, including unbooked rows, declined answers, interrupted adoption, truncated replies and native metric settlement and cleanup.",
       "process": "Thermal mesh unit tests",
       "owner": "Atlas tectonics",
       "consumers": ["Differential thermal mesh"],
@@ -65,7 +65,7 @@
       "classification_refs": ["https://github.com/Atlantispy/atlas/issues/123"],
       "execution": {"stages":["unit tests"],"trigger":"Integration test discovery","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"unittest and isolated worker bootstrap"},
       "on_failure": "Fail the affected parity, worker adoption or cleanup case.",
-      "affected_by": ["support_cells_parallel", "differential_mesh", "parallel.dispatch", "parallel.binding"],
+      "affected_by": ["support_cells_parallel", "differential_mesh", "exterior_mesh", "parallel.dispatch", "parallel.binding"],
       "evidence": ["tectonics/tests/integration/test_support_cells_parallel.py"]
     },
     {

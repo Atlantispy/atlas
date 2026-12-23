@@ -2101,6 +2101,10 @@ booked material to workers. Each worker uses the same grid, poses and
 certified volumes as the parent. The parent handles supports with no
 booked material and processes replies in support order. It computes any
 missing reply itself and closes the workers before matching faces.
+For aggregate meshes using GMP, workers send exact volumes, first moments
+and projected faces. The parent decodes one support at a time during
+assembly and computes centroids from the moments. It still matches faces
+across supports and combines the pieces into thermal cells.
 The separate endpoint geometry provider keeps its own route.
 
 The END thermal mesh uses flat facets. A smaller `max_thermal_span_m` can refine

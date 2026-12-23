@@ -464,7 +464,7 @@ def _unposed(booked, row):
 def _support_cells(support, *, endpoint, integration_width, max_leaves, budget, arena,
                    subdivisions=1, shared_lines=None, measures=None, missing=None,
                    retain_polys=True, booked=None, unbooked=None, pose_memo=None, endpoints=None,
-                   _checkpoint=None):
+                   _checkpoint=None, _precomputed=None):
     """One convex thermal cell per actual physical component, or exact zero.
 
     This private geometry seam does not establish complete source coverage. The
@@ -535,7 +535,9 @@ def _support_cells(support, *, endpoint, integration_width, max_leaves, budget, 
                                 for plane in radial:
                                     poly = K._clip(poly, K._plane(plane), scratch)
                                 amount = K._volume_exact(poly, scratch)
-                                if K is not B:
+                                if _precomputed is not None:
+                                    poly = E._worker_metrics(poly, scratch, K, _precomputed) if amount and retain_polys else ()
+                                elif K is not B:
                                     # The kept piece leaves as the reference's Fractions before its native charge ends.
                                     exact = {p: tuple(map(K._exact, p)) for p in K._points(poly)} if amount and retain_polys else {}
                                     poly = tuple(tuple(exact[p] for p in ring) for ring in poly) if exact else ()
@@ -549,7 +551,8 @@ def _support_cells(support, *, endpoint, integration_width, max_leaves, budget, 
                         arena.work(work)
                         volume += amount
                         if amount and retain_polys:
-                            arena.keep(tuple(q for p in B._points(poly) for q in p), sum(map(len, poly)))
+                            if _precomputed is None:
+                                arena.keep(tuple(q for p in B._points(poly) for q in p), sum(map(len, poly)))
                             pieces.append((poly, radial, amount))
                     del angular, poly
                 except BaseException:
@@ -1028,7 +1031,7 @@ def _build_differential_mesh(funding, bounds, supports, *, endpoint,
                 shared_lines=shared, measures=measures, booked=booked, unbooked=unbooked, **extra)
             if parallel is not None and measures is not None and end_geometry_provider is None:
                 from .support_cells_parallel import support_rows
-                rows = support_rows(passing, parallel, options)
+                rows = support_rows(passing, parallel, options, _precompute=aggregate)
             else:
                 rows = (support_cells(support, **options) for support in passing)
             try:

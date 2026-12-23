@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev614 - 2026-12-23
+
+- For aggregate thermal meshes, GMP workers now compute each piece’s exact volume, first moments and projected faces while they still hold the clipped geometry. The parent matches faces and combines pieces in the same order.
+- Replaying all 4,446 saved IV2 supports through assembly and aggregation took 54.28 seconds on average, down from 69.98 in dev612 (22.43% less wall time). All four passes used six workers and produced identical ordered records, errors and work counts. The comparison excludes cold setup, collars, face classification and packaging.
+- Moving work to the workers kept combined processor time roughly flat (101.7 to 102.3 seconds). Mean peak logical bookings rose from 5,142 to 5,181 MB on a 31 GiB ledger. The largest concurrent reply file sample rose from 5.7 to 21.9 MB. Mean sampled peak memory across processes fell from 1,551 to 1,476 MB resident and from 1,529 to 1,290 MB private.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev613 - 2026-12-23
 
 - High-precision heat cells now solve their small dense systems in compiled code instead of Python. The compiled solve does the same 160-bit operations in the same order. The Python solver takes over for a zero pivot or an arithmetic flag.
