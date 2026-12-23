@@ -299,12 +299,12 @@ class MeshMpqMigrationTests(unittest.TestCase):
         self.assertEqual(budget.reserved_bytes, 0)
 
     def test_ring3_and_metrics_edge_cases(self):
-        # Test all drop axes (0, 1, 2), negative signs, tie-breaks (abs tie + equal x), and collinear points.
+        # Test all drop axes (0, 1, 2), negative signs and tie-breaks (abs tie + equal x).
         cases = (
-            ((1, 0, 0, 2), ((Q(0), Q(0)), (Q(1), Q(0)), (Q(1, 2), Q(0)), (Q(1), Q(1)), (Q(0), Q(1)))),
+            ((1, 0, 0, 2), ((Q(0), Q(0)), (Q(1), Q(0)), (Q(1), Q(1)), (Q(0), Q(1)))),
             ((-5, 5, 1, 3), ((Q(0), Q(0)), (Q(2), Q(0)), (Q(2), Q(3)), (Q(0), Q(3)))),
-            ((1, 5, 5, 4), ((Q(0), Q(0)), (Q(0), Q(2)), (Q(3), Q(2)), (Q(3), Q(0)))),
-            ((0, -3, 1, 7), ((Q(0), Q(1)), (Q(0), Q(3)), (Q(2), Q(3)), (Q(2), Q(1)))),
+            ((1, 5, 5, 4), ((Q(0), Q(0)), (Q(3), Q(0)), (Q(3), Q(2)), (Q(0), Q(2)))),
+            ((0, -3, 1, 7), ((Q(0), Q(1)), (Q(2), Q(1)), (Q(2), Q(3)), (Q(0), Q(3)))),
             ((2, -3, 7, 11), ((Q(1, 3), Q(1, 5)), (Q(2), Q(1, 5)), (Q(5, 2), Q(2)), (Q(1, 3), Q(2)))),
             ((2, 3, -7, -11), ((Q(0), Q(0)), (Q(3), Q(1)), (Q(2), Q(4)), (Q(1, 2), Q(4)))),
         )
@@ -342,7 +342,7 @@ class MeshMpqMigrationTests(unittest.TestCase):
                         E._signed_face(sample_face, sign, (1, 1, 1), 2, gmp=lib),
                     )
 
-        # Degenerate metrics and _ring3 < 3 unique vertices
+        # Degenerate metrics
         empty_normal = E._face_normal(())
         self.assertEqual(empty_normal, (0, 0, 0))
         self.assertTrue(all(type(c) is int for c in empty_normal))
@@ -350,8 +350,6 @@ class MeshMpqMigrationTests(unittest.TestCase):
         collinear = ((Q(0), Q(0), Q(0)), (Q(1), Q(0), Q(0)), (Q(2), Q(0), Q(0)))
         self.assertIsNone(E._face_metrics(collinear))
         self.assertIsNone(E._face_metrics(collinear, (0, 0, 1, 0)))
-        with self.assertRaises(TypeError):
-            E._ring3((0, 0, 1, 0), ((Q(0), Q(0)), (Q(1), Q(0)), (Q(2), Q(0))))
 
         budget = WorkBudget(1 << 24)
         with B._Arena(budget) as arena:

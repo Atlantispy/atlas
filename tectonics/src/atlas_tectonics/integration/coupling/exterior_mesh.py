@@ -133,16 +133,35 @@ def _face_metrics(ring, plane=None):
             u, v = 0, 1
         zero = _MPQ_ZERO if (_MPQ is not None and (type(n0) is _MPQ or type(n1) is _MPQ or type(n2) is _MPQ)) else _Q_ZERO
     else:
-        p0, p1, p2, _ = plane
+        # The ring lies on plane, which gives the dropped coordinate of the centre.
+        p0, p1, p2, p3 = plane
         ap0, ap1, ap2 = abs(p0), abs(p1), abs(p2)
         if ap0 >= ap1 and ap0 >= ap2:
-            drop, u, v = 0, 1, 2
+            drop, u, v, pd, pu, pv = 0, 1, 2, p0, p1, p2
         elif ap1 >= ap2:
-            drop, u, v = 1, 0, 2
+            drop, u, v, pd, pu, pv = 1, 0, 2, p1, p0, p2
         else:
-            drop, u, v = 2, 0, 1
-        r00 = ring[0][0]
-        zero = _MPQ_ZERO if (_MPQ is not None and type(r00) is _MPQ) else _Q_ZERO
+            drop, u, v, pd, pu, pv = 2, 0, 1, p2, p0, p1
+        a, b = ring[0], ring[1]
+        au, av, bu, bv = a[u], a[v], b[u], b[v]
+        mu = mv = weight2 = _MPQ_ZERO if (_MPQ is not None and type(au) is _MPQ) else _Q_ZERO
+        for c in ring[2:]:
+            cu, cv = c[u], c[v]
+            signed2 = (bu-au)*(cv-av)-(bv-av)*(cu-au)
+            weight2 += signed2
+            mu += signed2*(au+bu+cu); mv += signed2*(av+bv+cv)
+            bu, bv = cu, cv
+        if not weight2:
+            return None
+        nd = -weight2/2 if drop == 1 else weight2/2
+        denominator = 3*weight2
+        cu, cv = mu/denominator, mv/denominator
+        cd = (p3-pu*cu-pv*cv)/pd
+        if drop == 0:
+            return (nd, nd*p1/p0, nd*p2/p0), (cd, cu, cv)
+        if drop == 1:
+            return (nd*p0/p1, nd, nd*p2/p1), (cu, cd, cv)
+        return (nd*p0/p2, nd*p1/p2, nd), (cu, cv, cd)
     # Twice each fan triangle's signed area: the /2 and /3 cancel into one exact division at the end.
     mx = my = mz = weight2 = zero
     a = ring[0]
@@ -160,16 +179,6 @@ def _face_metrics(ring, plane=None):
         b0, b1, b2, bu, bv = c0, c1, c2, cu, cv
     if not weight2:
         return None
-    if plane is not None:
-        if drop == 0:
-            nd = weight2/2
-            normal = (nd, nd*p1/p0, nd*p2/p0)
-        elif drop == 1:
-            nd = -weight2/2
-            normal = (nd*p0/p1, nd, nd*p2/p1)
-        else:
-            nd = weight2/2
-            normal = (nd*p0/p2, nd*p1/p2, nd)
     denominator = 3*weight2
     return normal, (mx/denominator, my/denominator, mz/denominator)
 
@@ -410,6 +419,10 @@ def _unmatched_parts(poly, holes, matched_areas, arena, kernel=None):
 
 
 def _ring3(plane, poly):
+    """Lift a counterclockwise convex polygon that turns at every corner onto its plane.
+
+    Mesh polygons are such: box faces are, and cutting one by a half-plane that leaves some area keeps it so.
+    """
     p0, p1, p2, p3 = plane
     ap0, ap1, ap2 = abs(p0), abs(p1), abs(p2)
     if ap0 >= ap1 and ap0 >= ap2:
@@ -419,17 +432,14 @@ def _ring3(plane, poly):
     else:
         drop, a0, a1 = 2, 0, 1
     ca0, ca1, cd = plane[a0], plane[a1], plane[drop]
-    hull = O._hull2(poly)
-    if len(hull) < 3:
-        raise TypeError('degenerate face polygon cannot form a 3D ring')
     if (cd > 0) if drop == 1 else (cd < 0):
-        hull = hull[::-1]
+        poly = poly[::-1]
     if drop == 0:
-        ring = tuple([((p3-ca0*u-ca1*v)/cd, u, v) for u, v in hull])
+        ring = tuple([((p3-ca0*u-ca1*v)/cd, u, v) for u, v in poly])
     elif drop == 1:
-        ring = tuple([(u, (p3-ca0*u-ca1*v)/cd, v) for u, v in hull])
+        ring = tuple([(u, (p3-ca0*u-ca1*v)/cd, v) for u, v in poly])
     else:
-        ring = tuple([(u, v, (p3-ca0*u-ca1*v)/cd) for u, v in hull])
+        ring = tuple([(u, v, (p3-ca0*u-ca1*v)/cd) for u, v in poly])
     start = ring.index(min(ring))
     return ring[start:]+ring[:start] if start else ring
 

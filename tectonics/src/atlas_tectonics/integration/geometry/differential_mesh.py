@@ -44,7 +44,7 @@ _RADIAL_ENTRY_BYTES = V._accounting.keep_bytes_from_payload(0, 0, objects=3, bas
 
 
 def _classify_faces(faces, face_planes, boxes, radials, by_cell, scratch):
-    # _ring3 removes collinear vertices, so the supporting plane is unique.
+    # Mesh polygons have no collinear vertices, so the supporting plane is unique.
     box_planes, radial_planes = {}, {}
     required_thermal = []
     for face in faces:
