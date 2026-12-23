@@ -1393,7 +1393,7 @@ _WP23_MEMO_LIMIT = 4096
 ROTATION_TABLE_CAP_BYTES = 256 << 20
 _ROTATION_TABLE = BoundedLRUMemo(
     lambda: ROTATION_TABLE_CAP_BYTES,
-    ('a', 'b', 'normal', 'chart', 'ie_fixed', 'ie_radcap', 'ie_plane', 'ie_form'),
+    ('a', 'b', 'normal', 'chart', 'ie_fixed', 'ie_radcap', 'ie_plane', 'ie_form', 'end_carry'),
 )
 
 

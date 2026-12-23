@@ -237,7 +237,7 @@
       "classification_refs": ["docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"],
       "execution": {
         "stages": ["development"],
-        "trigger": "Changes to checkpoint compatibility, chart containment or endpoint scheduling",
+        "trigger": "Changes to checkpoint compatibility, chart containment, endpoint scheduling or constraint reuse between supports",
         "release_state": "NOT_APPLICABLE",
         "debug_state": "NOT_APPLICABLE",
         "actual_enabled": "ON_WHEN_INVOKED",

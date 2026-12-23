@@ -229,17 +229,12 @@ def _evaluated_path(path, instant):
 
 def _carry_constraint(literal, duration, start):
     """One constraint's part of the comparison, or the reason it refuses; the same for every cell of its support."""
-    inner = literal
-    if start:
-        if (literal['kind'] != 'snapshot-rotated' or
-                G.W._decode(literal['snapshot_offset_s']) != duration):
-            return 'non_snapshot_or_offset_mismatch'
-        inner = literal['constraint']
-    canon = G._collapse_snapshot_rotated(inner)
+    canon = G._collapse_snapshot_rotated(literal['constraint'] if start else literal)
     key = G._constraint_key(canon)
     path = G._rigid_plane_path(canon, decoded_key=key)
     pose = _evaluated_path(path, duration)
     shape = G._wp20_rotations(canon)
+    shape = shape and (shape[0], *map(tuple, shape[1:]))
     if not start:
         return key, pose, shape, None, None, False
     if _evaluated_path(G._rigid_plane_path(literal), G.Q(0)) != pose:
@@ -248,6 +243,21 @@ def _carry_constraint(literal, duration, start):
     unproved = any(rate) and (shape is None or not any(map(any, shape[2])) or any(
         any(G.O._cross(rate, w)) for w in shape[2]))
     return key, pose, shape, rate, None if path is None else (pose[1], path[2]), unproved
+
+
+def _shared_constraint(literal, duration, start):
+    """_carry_constraint, its width and its token text for sign 1, kept between supports in the geometry table."""
+    if start and (literal['kind'] != 'snapshot-rotated' or
+                  G.W._decode(literal['snapshot_offset_s']) != duration):
+        return 'non_snapshot_or_offset_mismatch', None, None
+    at = start, canonical_json(literal), duration
+    held = G._ROTATION_TABLE.get('end_carry', at)
+    if held is None:
+        from atlas_tectonics.integration.coupling.regional_inventory import _width
+        entry = _carry_constraint(literal, duration, start)
+        held = entry, _width(entry), None if type(entry) is str else _canonical_key_text((entry[0], 1))
+        G._ROTATION_TABLE.put('end_carry', at, held)
+    return held
 
 
 def _start_carry_eligibility(row, part, duration, *, start, memo=None):
@@ -260,18 +270,18 @@ def _start_carry_eligibility(row, part, duration, *, start, memo=None):
     tokens, poses, axes = [], [], []
     rates, groups, unproved = [], {}, False
     for name, sign in part['constraints']:
-        entry = seen.get(name)
+        entry, plain = seen.get(name), None
         if entry is None:
-            entry = _carry_constraint(row['constraints'][name], duration, start)
+            entry, width, plain = _shared_constraint(row['constraints'][name], duration, start)
             if charge is not None:
-                charge(entry)
+                charge(entry, width)
             seen[name] = entry
         if type(entry) is str:
             return None, entry
         key, pose, shape, rate, group, bad = entry
         token = texts.get((name, sign, type(sign)))
         if token is None:
-            token = _canonical_key_text((key, sign))
+            token = plain if plain and type(sign) is int and sign == 1 else _canonical_key_text((key, sign))
             if charge is not None:
                 charge(token)
             texts[name, sign, type(sign)] = token
@@ -340,8 +350,8 @@ class EndCarry:
         key = start, str(duration_s)
         if key not in held:
             lease.add(1024, category='end-carry-memo')
-            held[key] = G.W._decode(duration_s), ({}, {}, {}, lambda entry: lease.add(
-                128+_width(entry), category='end-carry-memo'))
+            held[key] = G.W._decode(duration_s), ({}, {}, {}, lambda entry, width=None: lease.add(
+                128+(_width(entry) if width is None else width), category='end-carry-memo'))
         return *held[key], held[None]
 
     def _scratch(self, constraints, width, *records):

@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev600 - 2026-12-23
+
+- Keep each constraint an end volume is matched on, with its token text and width, between supports in the existing 256 MiB geometry table. Saving an end volume and looking one up both used to work these out again for every support, and look-ahead for every cell. Answers, refusals and memory bookings are the same.
+- On 741 supports (1 in 6) and 10,366 calls from a saved second interval, timed on one core in the order old, new, new, old, the average time for this work fell from 7.51 to 1.63 s: saving from 3.08 to 1.14 s and look-ahead from 4.42 to 0.50 s. Every answer, refusal and booking matched dev599. The kept constraints took 19.3 MB of the table. The replay asked about every cell, while a real run skips some, and used a stand-in grid id and a recorder in place of the memory budget. It does not show the effect on process memory. No interval run has been timed.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev599 - 2026-12-23
 
 - Keep each cut's plane and each exact ray form between zero-area checks on moving interfaces, in the existing 256 MiB geometry table. Within one check, later steps now reuse the forms from the first step. Answers, work counts and memory bookings are the same.

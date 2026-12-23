@@ -313,6 +313,7 @@ class EndpointCarry(unittest.TestCase):
         with self.store() as reader:
             carry = EC.EndCarry(reader, self.budget, _ident('parent'), _qenc(1), Q(2), 128)
             with (carry.capacity, patch.object(EC.EndCarry, 'support_fields', wraps=EC.EndCarry.support_fields) as fields,
+                  patch.object(D, 'ROTATION_TABLE_CAP_BYTES', None),     # the support's own sharing, alone
                   patch.object(EC, '_carry_constraint', wraps=EC._carry_constraint) as constraint):
                 summary = ALE.E._summary(parts, skip_start=carry.skip_start, support=support)
                 self.assertEqual([entry[1] for entry in summary], [False, False])
@@ -344,6 +345,7 @@ class EndpointCarry(unittest.TestCase):
             frames = []
             entry = self.budget.reserved_bytes
             with (patch.object(carry.log, 'put', side_effect=lambda key, payload, **_: frames.append(payload)),
+                  patch.object(D, 'ROTATION_TABLE_CAP_BYTES', None),     # the support's own sharing, alone
                   patch.object(EC, '_carry_constraint', wraps=EC._carry_constraint) as constraint):
                 with carry.support_scope():
                     for part in parts:
@@ -403,6 +405,49 @@ class EndpointCarry(unittest.TestCase):
                                  [(False, str(self.old['duration_s'])), (True, str(self.old['duration_s']))])
             self.assertEqual(D._restore_scratch(first, widest=_width(self.old['constraints'])),
                              D._restore_scratch(self.old['constraints'], first))
+
+    def test_later_supports_reuse_constraints_and_book_the_same(self):
+        from atlas_tectonics.integration.coupling.regional_inventory import _width
+        self.addCleanup(D._ROTATION_TABLE.clear)
+        first = self.old['components'][0]
+        parts = [first, dict(first, constraints=[['x', -1], ['y', 1]]), dict(first, constraints=[['y', -1]])]
+        # This one passes the first check and is refused for its rotation.
+        turned = deepcopy(self.new)
+        turned['constraints']['x']['angular_velocity_rad_s'] = D._store_vec((0, Q(1, 64), 0))
+
+        def support():
+            """Every answer, and every charge in order, for one support on both sides."""
+            answers, charges = [], []
+            lease = NS(add=lambda count, category: charges.append(count))
+            for row, start, seconds in ((self.old, False, 1), (self.old, False, 2), (self.new, True, 1),
+                                        (turned, True, 1), (self.old, True, 1)):
+                carry, before = NS(_scope=({}, lease)), len(charges)
+                for part in parts:
+                    duration, memo, _ = EC.EndCarry._support_memo(carry, start, row, _qenc(seconds))
+                    answers.append(EC._start_carry_eligibility(row, part, duration, start=start, memo=memo))
+                self.assertEqual(sorted(charges[before:]), sorted(
+                    [1024]+[128+_width(entry) for entries in memo[:3] for entry in entries.values()]))
+            return answers, charges
+
+        with patch.object(D, 'ROTATION_TABLE_CAP_BYTES', None):
+            plain = support()
+        self.assertEqual([reason for _, reason in plain[0]],
+                         [None]*9+['rotation_or_proof_mismatch']*2+[None]+['non_snapshot_or_offset_mismatch']*3)
+        D._ROTATION_TABLE.clear()
+        with patch.object(EC, '_carry_constraint', wraps=EC._carry_constraint) as constraint:
+            self.assertEqual(support(), plain)
+            # x and y at each duration and on the other side, and the turned x; the refusal ahead of the table keeps nothing.
+            self.assertEqual((constraint.call_count, len(D._ROTATION_TABLE.tables['end_carry'])), (7, 7))
+            self.assertEqual(support(), plain)
+            self.assertEqual(constraint.call_count, 7)
+            # A kept constraint is still charged to the support that asks, and refused when it does not fit.
+            tiny = WorkBudget(1100)
+            with self.store() as reader:
+                carry = EC.EndCarry(reader, tiny, _ident('parent'), _qenc(1))
+                with self.assertRaises(MemoryLimitError), carry.support_scope():
+                    duration, memo, _ = carry._support_memo(False, self.old, _qenc(1))
+                    EC._start_carry_eligibility(self.old, first, duration, start=False, memo=memo)
+            self.assertEqual((constraint.call_count, tiny.reserved_bytes), (7, 0))
 
     def test_misses(self):
         with self.store() as store:
