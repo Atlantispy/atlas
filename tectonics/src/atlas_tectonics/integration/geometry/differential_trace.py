@@ -175,6 +175,11 @@ def _mass_blocks(nodes, exact_scalar_mass, symmetric):
 def _project_blocks(indices, masses, rows, load_lo, load_hi, physical_rows, partitioned, budget):
     projected = np.empty_like(load_lo)
     largest, smallest = 0., math.inf
+    # Mass entries grow with face area and duration while normalised constraint rows stay near one. One power of two
+    # for all axes restates the mass equations, and so their multipliers, in units near one. The velocities keep theirs.
+    scale = 1.
+    if partitioned:
+        scale = math.ldexp(1., -math.frexp(max((float(mass.max()) for mass in masses if mass.size), default=0.))[1])
     for axis, (idx, mass, equations) in enumerate(zip(indices, masses, rows, strict=True)):
         n = len(idx)
         if not n:
@@ -182,9 +187,9 @@ def _project_blocks(indices, masses, rows, load_lo, load_hi, physical_rows, part
         size = n+len(equations)
         with _workspace(budget, 65536+64*size**2, 'differential-q2-trace-dense-kkt'):
             block = np.zeros((size, size))
-            block[:n, :n] = mass
+            np.multiply(mass, scale, out=block[:n, :n])
             rhs = np.empty((size, 6))
-            rhs[:n] = (load_lo[idx]+load_hi[idx])/2
+            rhs[:n] = (load_lo[idx]+load_hi[idx])/2*scale
             pos = {int(col): j for j, col in enumerate(idx)}
             for k, (row, targets) in enumerate(equations, n):
                 for col, value in row.items():
@@ -197,7 +202,7 @@ def _project_blocks(indices, masses, rows, load_lo, load_hi, physical_rows, part
                 solution, high, low = D.D._solve_conditioned_block(block, rhs)
             except TectonicsError as exc:
                 info = dict(axis=axis, boundary_dofs=n, physical_rows=physical_rows,
-                            exact_independent_rows=len(equations), block_condition=float(np.linalg.cond(block)))
+                            exact_independent_rows=len(equations))
                 if equations:
                     reduced = block[n:, :n]
                     magnitudes = np.max(np.abs(reduced), axis=1)
@@ -209,7 +214,11 @@ def _project_blocks(indices, masses, rows, load_lo, load_hi, physical_rows, part
             largest, smallest = max(largest, high), min(smallest, low)
             del block, rhs, solution
     # Independent well-conditioned directions can still disagree in scale.
-    D.D._check_condition(largest, smallest)
+    try:
+        D.D._check_condition(largest, smallest)
+    except TectonicsError as exc:
+        exc.add_note('physical trace KKT: all components together')
+        raise
     return projected
 
 

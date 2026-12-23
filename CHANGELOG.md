@@ -3,6 +3,15 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev629 - 2026-12-23
+
+- Fixed the boundary-velocity solve of a partitioned regional box refusing Earth-size worlds ([#125](https://github.com/Atlantispy/atlas/issues/125)). Its two kinds of equation were in units that drift apart with face area and duration, so an Earth-size face over one second reached a condition number near 4 × 10²¹ against the unchanged limit of 10¹².
+- One power of two now restates the mass equations of all three velocity components. The same worlds solve at condition numbers of 37 to 227, and their velocities agree with a 1,000-bit solution to about 1 part in 10¹⁴. A 100 m world still passes, and its velocities change by up to 2 parts in 10¹⁵.
+- This corrects the refusal; it does not make velocities more accurate. Boundaries without a partition are unchanged. Where rounding changes a partitioned trace, its record gets a new identity and saved solutions that depend on it are recomputed.
+- At about 2 cm a year, an Earth-size interval of one million years now gets past this solve but exceeds the separate fixed limit on trace error at a 2 × 2 × 2 grid. That limit is unchanged.
+- A refused condition check now reports the singular values it used instead of calculating them again. A regression test covers the solve at two world sizes.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev628 - 2026-12-23
 
 - Initialised `_pose_memo_version = None` on the `_FakeWorker` stand-in in `test_schedule_parent_reasons.py` to match real workers when `_sync_pose_memo` runs after another test populates `D.W._pose_memo`.

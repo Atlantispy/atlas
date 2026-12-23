@@ -150,6 +150,16 @@ class ErrorAndWorkTests(unittest.TestCase):
         with self.assertRaises(TRACE.D.D.DrivingRefused):
             TRACE._dual_solve(idx, None, masses, load[:, 0])
 
+    def test_partitioned_trace_solves_at_any_world_size(self):
+        # Face area times duration is about 2**36 m2s on an Earth-size face over one second.
+        idx = tuple(np.array([2*axis, 2*axis+1]) for axis in range(3))
+        mass = np.array([[2., 1.], [1., 3.]])
+        load = np.arange(1., 37.).reshape(6, 6)
+        rows = tuple([({2*axis: Q(1), 2*axis+1: Q(-1, 3)}, [(Q(k), Q(k)) for k in range(6)])] for axis in range(3))
+        small, large = (TRACE._project_blocks(idx, (mass*size,)*3, rows, load*size, load*size, 3, True, WorkBudget(1 << 20))
+                        for size in (1., 2.**36))
+        np.testing.assert_array_equal(small, large)
+
     def test_trace_reaction_in_last_direction(self):
         indices = tuple(np.arange(c, 6, 3) for c in range(3))
         mass = {(0, 0): Q(2), (1, 1): Q(2), (0, 1): Q(1), (1, 0): Q(1)}

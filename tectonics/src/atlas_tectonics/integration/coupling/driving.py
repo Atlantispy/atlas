@@ -1022,7 +1022,9 @@ def _general_solve(matrix, rhs):
 
 def _check_condition(largest, smallest):
     if smallest <= 0 or largest/smallest > MAX_CONDITION:
-        raise DrivingRefused('the belt tangent is singular or ill-conditioned', NULLSPACE)
+        error = DrivingRefused('the belt tangent is singular or ill-conditioned', NULLSPACE)
+        error.add_note('largest and smallest singular values: %r, %r' % (float(largest), float(smallest)))
+        raise error
 
 
 def _solve_conditioned_block(matrix, rhs):

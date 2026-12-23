@@ -2860,6 +2860,16 @@ The physical projector selects independent constraints in the original
 degree-of-freedom order. Each face normal concerns one velocity component,
 so each component needs only its own dense solve. The largest and smallest
 singular values across all blocks still set the overall condition number.
+The mass equations grow with face area and duration, while the constraint
+rows of a partitioned boundary are normalised to one. On an Earth-size face
+that difference in units alone put the condition number above 10²¹, and the
+10¹² limit refused a sound solve. A partitioned solve now multiplies the mass
+equations of all three components by one power of two that brings their
+largest entry between one half and one. This changes the units of the
+constraint multipliers, which are not kept. The velocities keep theirs, and
+a real mismatch between components is still refused. Unpartitioned
+boundaries keep face area and duration in their constraint rows, so they
+are not scaled.
 Equal boundary masks share a scalar mass matrix for the three reaction
 components. The exact work audit includes every active component. A change
 in rounding can change the trace digest and invalidate dependent solution

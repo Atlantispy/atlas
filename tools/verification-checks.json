@@ -305,7 +305,7 @@
     },
     {
       "id": "atlas.geometry.trace-direction-blocks",
-      "purpose": "Keep the cross-direction condition gate, exact reaction bound and recomputation of solutions after a driving identity change.",
+      "purpose": "Keep the cross-direction condition gate, the solve of a partitioned trace at any world size, the exact reaction bound and recomputation of solutions after a driving identity change.",
       "module": "tectonics/src/atlas_tectonics/integration/geometry/differential_trace.py",
       "process": "Physical Q2 trace qualification",
       "entry_point": "python -B -m unittest tests.integration.test_post_ale_tree_sum.ErrorAndWorkTests tests.integration.test_interval_solution_saves",
