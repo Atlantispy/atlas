@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev601 - 2026-12-23
+
+- Reuse the decoded layer, cell and motion for consecutive parent walls of one support within the same memory budget. Hash direct interval flux rows with the canonical JSON encoder when scratch space is available and stream them otherwise.
+- Compared with dev599, the candidate cut mean wall screening time from 2.295 to 1.778 s (22.5%). The replay sampled every 40th non-empty support from a saved second interval (112 supports, 5,058 wall queries). It ran on one core with one thread and the compiled clip (`compiled:numba-gmp`) in old, new, new, old order. Mean replay time fell from 2.476 to 1.893 s and mean process time from 5.174 to 4.592 s.
+- All four runs matched on 4,944 wall IDs, row hashes and work counts, with the same 114 unresolved positions. Screening stopped before integration (`_screen_only=True`). The replay asked for all six faces per cell, so it may reuse more geometry than a full run. Neither a full stage nor a whole interval was timed.
+- Peak booked memory rose by 6,476 bytes and all bookings were released. Mean peak resident memory rose by 1.746 MiB and mean peak commit by 1.436 MiB. These process peaks include loading and warm-up, so the cause of the increases is uncertain.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev600 - 2026-12-23
 
 - Keep each constraint an end volume is matched on, with its token text and width, between supports in the existing 256 MiB geometry table. Saving an end volume and looking one up both used to work these out again for every support, and look-ahead for every cell. Answers, refusals and memory bookings are the same.

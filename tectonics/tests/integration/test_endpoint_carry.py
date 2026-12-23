@@ -511,6 +511,38 @@ class EndpointCarry(unittest.TestCase):
             self.assertEqual(direct, issued.record())
             self.assertIsNot(direct['start_time_s'], D._support_kept(support)[0]['start_time_s'])
 
+    def test_parent_wall_reuse_respects_budget_and_streams_on_decline(self):
+        row = deepcopy(self.old)
+        del row['current_geometry_id']
+        support = D._issue(D.DifferentialSupport, row, self.budget)
+        other = D._issue(D.DifferentialSupport, dict(row, interval_id=_ident('another')), self.budget)
+        owner = D._WallBoxOwner(self.budget, keep_faces=True)
+        self.addCleanup(owner.close)
+
+        def wall(source, budget):
+            return D.enclose_component_wall(source, _ident('ext0'), 0, 0, max_width_m3=Q(2),
+                max_leaves=128, budget=budget, _box_owner=owner, _return_record=True)
+
+        first = wall(support, self.budget)
+        self.assertEqual(owner.row_width, ALE._width(first[1]))
+        reserve = self.budget.try_reserve
+
+        def tight(count, *, category):
+            return reserve(self.budget.max_bytes+1 if category == 'differential-effort-encoding' else count,
+                           category=category)
+
+        with patch.object(WorkBudget, 'try_reserve', side_effect=tight), \
+                patch.object(D, '_record_hash', wraps=D._record_hash) as streaming, \
+                patch.object(D.V.CartesianCell, 'from_record', side_effect=AssertionError('repeat decode')):
+            self.assertEqual(wall(support, self.budget), first)
+            streaming.assert_called_once()
+        with patch.object(D.V.CartesianCell, 'from_record', wraps=D.V.CartesianCell.from_record) as decode:
+            self.assertEqual(wall(support, WorkBudget(256 << 20)), first)
+            decode.assert_called_once()
+        self.assertEqual(wall(other, self.budget)[1]['interval_id'], _ident('another'))
+        owner.close()
+        self.assertIsNone(owner._prepared)
+
     def test_kept_walls_of_one_box_share_its_id_and_face_rows(self):
         row = deepcopy(self.old)
         del row['current_geometry_id']

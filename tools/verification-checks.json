@@ -226,7 +226,7 @@
     },
     {
       "id": "atlas.geometry.endpoint-carry",
-      "purpose": "Preserve signed chart containment, endpoint receipts and router order on restart.",
+      "purpose": "Preserve signed chart containment, endpoint receipts, router order on restart and direct wall identity across support, budget and encoding changes.",
       "module": "tectonics/src/atlas_tectonics/integration/endpoint_checkpoints.py",
       "process": "Differential partition and ALE endpoint queries",
       "entry_point": "python -B -m unittest tests.integration.test_endpoint_carry",
@@ -237,7 +237,7 @@
       "classification_refs": ["docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"],
       "execution": {
         "stages": ["development"],
-        "trigger": "Changes to checkpoint compatibility, chart containment, endpoint scheduling or constraint reuse between supports",
+        "trigger": "Changes to checkpoint compatibility, chart containment, endpoint scheduling, constraint reuse between supports or direct wall reuse and hashing",
         "release_state": "NOT_APPLICABLE",
         "debug_state": "NOT_APPLICABLE",
         "actual_enabled": "ON_WHEN_INVOKED",

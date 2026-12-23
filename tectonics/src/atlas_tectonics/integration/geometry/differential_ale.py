@@ -956,8 +956,8 @@ def _enclose(partition, interval, funding, collar, source_flow_stage, *, native_
     stock_record = finite_stock_state.record()
     stocks = {r['stock_id']: r for r in stock_record['stocks']}
     cells, receipts = {}, {}
-    def keep(row):
-        arena._retain(128+_width(row), category='differential-ale-output-views')
+    def keep(row, width=None):
+        arena._retain(128+(_width(row) if width is None else width), category='differential-ale-output-views')
     support_rows = SupportRoutingRows(partition.supports, budget, arena)
     components, component_keys = {}, {}
     native_boxes = collar.cell_geometries()
@@ -974,7 +974,7 @@ def _enclose(partition, interval, funding, collar, source_flow_stage, *, native_
     if _observer is not None and interface_saves is not None:
         _observer._endpoint_checkpoints = interface_saves     # it tells a restored contact from a measured one
 
-    def retain(measure, *, save_interface=False):
+    def retain(measure, *, save_interface=False, row_width=None):
         direct = type(measure) is tuple          # a wall this parent enclosed: its id and its own row, never issued
         if direct:
             ident, row = measure
@@ -983,7 +983,7 @@ def _enclose(partition, interval, funding, collar, source_flow_stage, *, native_
 
         def book():
             try:
-                keep(row)
+                keep(row, row_width)
             except BaseException:
                 if direct:
                     row.clear()                  # nothing funds this row once the wall's own arena has gone
@@ -1153,7 +1153,7 @@ def _enclose(partition, interval, funding, collar, source_flow_stage, *, native_
             _screened=getattr(getattr(_observer, 'wall_batches', None), 'screen_consumer', None),
             _box_owner=box_owner, _return_record=True)
         direct = type(measure) is tuple
-        ident, row = retain(measure)
+        ident, row = retain(measure, row_width=box_owner.row_width if direct else None)
         if direct:
             box_owner._remember_wall(axis, end, receipts[ident])    # the row that is held, if this id was met before
         return ident, row

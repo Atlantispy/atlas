@@ -52,7 +52,7 @@ from atlas_tectonics.integration.geometry.cone_intervals import _cone_cross_boun
 from . import wall_measures as W
 from atlas_tectonics.planet.geometry import _limits
 from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
-from atlas_tectonics.integration.resources import canonical_json
+from atlas_tectonics.integration.resources import canonical_json, json_sha256
 from atlas_tectonics._validation import effort_paths as _paths, without_effort as _without
 from atlas_tectonics.integration.reuse import content_record
 
@@ -4830,16 +4830,20 @@ def _support_kept(support):
     return kept
 
 
+def _find_component(cells, logical_cell_id):
+    try:
+        return cast(dict, cells.get(logical_cell_id))
+    except TypeError:                                   # an unhashable id matched no row before either
+        return None
+
+
 def _unpack_support_component(kept, logical_cell_id, budget):
     record, cells = kept
-    try:
-        component = cells.get(logical_cell_id)
-    except TypeError:                                   # an unhashable id matched no row before either
-        component = None
+    component = _find_component(cells, logical_cell_id)
     layer = V.RadialLayer(*(W._decode(record['radial_layer'][key])
                            for key in ('radius_m', 'top_depth_m', 'bottom_depth_m')), budget=budget)
     cell = V.CartesianCell.from_record(record['voxel'], budget=budget)
-    return record, cast(dict, component), layer, cell
+    return record, component, layer, cell
 
 
 def _support_component(support, logical_cell_id, budget):
@@ -4889,6 +4893,8 @@ class _WallBoxOwner:
         self._keep_faces, self._grid_box, self._slot_box, self._slot_cell_id, self._slot_faces = keep_faces, None, None, None, None
         self._stack = ExitStack()
         self._support_key = None
+        self._prepared = None
+        self.row_width = None
         self._boxes = {}
         self._cones = {}
         self._retained_bytes = 0
@@ -4896,6 +4902,7 @@ class _WallBoxOwner:
     def _reset(self):
         self._boxes.clear()
         self._cones.clear()
+        self._prepared = self.row_width = None
         self._support_key = None
         self._retained_bytes = 0
         self._stack.close()
@@ -5135,6 +5142,23 @@ def _replay_wall_prefix(arena, entry):
         arena.work(work)
     settle(True)
     return zero_flux, None if payload is None else json.loads(payload)
+
+
+def _wall_inputs(kept, logical_cell_id, budget, owner, support_id):
+    # Layer and cell properties spend the constructor's budget. Never put these in the process-wide support memo.
+    if owner is None or not owner._keep_faces or owner._budget is not budget:
+        return (*_unpack_support_component(kept, logical_cell_id, budget), None)
+    if owner._prepared is not None and owner._support_key[0] == support_id:
+        owner._activate(support_id, owner._support_key[1])  # shed the entry if headroom has fallen
+        if owner._prepared is not None:
+            return kept[0], _find_component(kept[1], logical_cell_id), *owner._prepared
+    record, component, layer, cell = _unpack_support_component(kept, logical_cell_id, budget)
+    omega, duration = _load_vec(record['material_angular_velocity_rad_s']), W._decode(record['duration_s'])
+    if owner._activate(support_id, duration):
+        values = (layer.radius_m, layer.top_depth_m, layer.bottom_depth_m, *cell._geometry(), *omega, duration)
+        if owner._admit(V._keep_bytes(values, 16)):
+            owner._prepared = layer, cell, (omega, duration)
+    return record, component, layer, cell, (omega, duration)
 
 
 def _enclose_component_wall_resolved(support_id, record, component, layer, cell, logical_cell_id, axis, end, *,
@@ -5459,7 +5483,18 @@ def _enclose_component_wall_resolved(support_id, record, component, layer, cell,
         for key in ('start_time_s', 'end_time_s', 'evaluation_time_s'):
             if key in result:
                 result[key] = list(result[key])
-        return _record_hash(content_record(_without(result, DifferentialMeasure._EFFORT[1]))), result
+        body = _without(result, DifferentialMeasure._EFFORT[1])
+        if eligible:
+            # Fixed interval flux rows contain no code fields. Reuse the full row width for ALE retention.
+            from atlas_tectonics.integration.coupling.regional_inventory import _width
+            width = _width(result)
+            if _box_owner is not None:
+                _box_owner.row_width = width
+            with budget.try_reserve(_restore_scratch(widest=width), category='differential-effort-encoding') as funded:
+                if funded:
+                    return json_sha256(body), result
+            return _record_hash(body), result
+        return _record_hash(content_record(body)), result
     return _issue(DifferentialMeasure, result, budget)
 
 
@@ -5478,10 +5513,11 @@ def enclose_component_wall(support, logical_cell_id, axis, end, *, max_width_m3,
     requested: the leaf still evaluates the rates, so the work and every
     other field are those of the full query, and the record carries no rate.
     """
-    record, component, layer, cell = _support_component(support, logical_cell_id, budget)
+    record, component, layer, cell, motion = _wall_inputs(
+        _support_kept(support), logical_cell_id, budget, _box_owner, support.support_id)
     return _enclose_component_wall_resolved(
         support.support_id, record, component, layer, cell, logical_cell_id, axis, end,
-        max_width_m3=max_width_m3, max_leaves=max_leaves, budget=budget,
+        max_width_m3=max_width_m3, max_leaves=max_leaves, budget=budget, _motion=motion,
         moment_polynomials=moment_polynomials, max_moment_widths=max_moment_widths,
         endpoint=endpoint, normal_polynomial=normal_polynomial,
         moments_only=moments_only, _funded=_funded, _screen_only=_screen_only, _box_owner=_box_owner, _screened=_screened,
@@ -5497,10 +5533,10 @@ def _enclose_v2_kept_wall(support, v2_key, admit, logical_cell_id, axis, end, *,
     if kept is None:
         return None
     with admit():
-        record, component, layer, cell = _unpack_support_component(kept, logical_cell_id, budget)
+        record, component, layer, cell, motion = _wall_inputs(kept, logical_cell_id, budget, _box_owner, support.support_id)
         return _enclose_component_wall_resolved(
             support.support_id, record, component, layer, cell, logical_cell_id, axis, end,
-            max_width_m3=max_width_m3, max_leaves=max_leaves, budget=budget,
+            max_width_m3=max_width_m3, max_leaves=max_leaves, budget=budget, _motion=motion,
             moment_polynomials=moment_polynomials, max_moment_widths=max_moment_widths,
             endpoint=endpoint, normal_polynomial=normal_polynomial,
             moments_only=moments_only, _funded=_funded, _screen_only=_screen_only, _box_owner=_box_owner, _screened=_screened,
