@@ -5,10 +5,12 @@ import json
 import math
 from time import perf_counter
 import unittest
+from unittest import mock
 
 from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics._private.integration.heat import forward_kernel, heat_interval_spec
 from atlas_tectonics.integration.coupling.regional_inventory import _q
+from atlas_tectonics.integration.geometry import differential_mesh as M
 from atlas_tectonics.integration.geometry.differential_mesh import _radial_interpolation_errors
 from atlas_tectonics.integration.geometry.wall_measures import _decode
 from atlas_tectonics.mechanics.pressure_midpoint_values import _add
@@ -20,7 +22,7 @@ if __package__ == 'integration':
     from fixtures.shell_heat_fixtures import (
         B, ZERO, affine as _affine, mid as _mid, point as _point,
         polynomials as _polynomials, quadratic as _quadratic,
-        radial_cells as _radial_cells, radial_reference as _radial_reference,
+        radial_cells as _radial_cells, radial_reference as _radial_reference, shell as _shell,
         shell_fixture as _fixture, shell_geometry as _geometry,
     )
 else:
@@ -31,7 +33,7 @@ else:
     from ..fixtures.shell_heat_fixtures import (
         B, ZERO, affine as _affine, mid as _mid, point as _point,
         polynomials as _polynomials, quadratic as _quadratic,
-        radial_cells as _radial_cells, radial_reference as _radial_reference,
+        radial_cells as _radial_cells, radial_reference as _radial_reference, shell as _shell,
         shell_fixture as _fixture, shell_geometry as _geometry,
     )
 
@@ -189,6 +191,34 @@ class CurvedHeat(unittest.TestCase):
                     power = _add(power, actual[key])
             self.assertLessEqual(power[0], reference[role][0])
             self.assertGreaterEqual(power[1], reference[role][1])
+
+    def test_pieces_without_a_cell_leave_no_hole(self):
+        # #129. On this grid the split cuts off pieces that end inside the inner sphere, where they get no cell.
+        budget = WorkBudget(1 << 30)
+        cells, faces, _, _ = _geometry(_fixture(6, True, budget), Q(50, 3), budget)
+        _polynomials(cells, faces)
+        _radial_cells(cells, faces)   # raises unless the solid angle closes at both spheres
+
+    def test_pieces_without_a_cell_are_placed_at_the_end(self):
+        # The split turns by 1/10 rad over the interval. Turning its normal by hand must give the same lines.
+        lines, angle = [Q(50*i, 3) for i in range(7)], 0.1
+        c, s = Q(math.cos(angle)), Q(math.sin(angle))
+        cases = (((3, -4, 0), Q(1, 10), 'end'), ((3*c+4*s, 3*s-4*c, 0), 0, 'start'))
+        found = []
+        for normal, spin, endpoint in cases:
+            budget = WorkBudget(1 << 30)
+            supports, _ = _shell(lines, (100, 0, 30), [normal], budget, spin=spin)
+            # An empty closure books nothing, so no volume may be measured.
+            with M.B._Arena(budget) as arena, mock.patch.object(M, 'ComponentVolumeQueries', side_effect=AssertionError):
+                found.append(M._witness_grid(supports, [lines]*3, endpoint=endpoint, integration_width=Q(1),
+                                             max_leaves=256, max_refinements=1, budget=budget, arena=arena,
+                                             booked={}, pose_memo={})[0])
+        turned, fixed = found
+        self.assertEqual(list(map(len, turned)), list(map(len, fixed)))
+        self.assertGreater(sum(map(len, turned)), 21)
+        for a, b in zip(turned, fixed, strict=True):
+            for x, y in zip(a, b, strict=True):
+                self.assertAlmostEqual(float(x), float(y), places=12)
 
 
 def _main():

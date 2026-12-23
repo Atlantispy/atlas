@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev634 - 2026-12-23
+
+- Fixed a gap that could open in the thermal mesh at the inner sphere. A piece of rock too small to get its own cell can still lie between the sphere and the flat facets, so its neighbours left a hole. The mesh now adds grid lines there until the facets meet the sphere ([#129](https://github.com/Atlantispy/atlas/issues/129)).
+- Both shells that showed the gap now close, with one extra grid line each. Two of the three saved regional meshes were checked with only their own grid lines, and need no extra line. The third was not checked.
+- The new pass adds about 13.4 s on one core to the largest saved regional mesh (4,446 supports, 35,194 pieces without a cell) and reserves 22.4 MiB at its peak. The pass was timed on its own, not in a whole mesh build.
+- Added regression tests for the closed shell and for the end of an interval in which the split turns.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev633 - 2026-12-23
 
 - Added a reference plate for Earth's ocean floor, model HWR-2 of Holdt, White and Richards (2025), with the depths it was fitted to ([#128](https://github.com/Atlantispy/atlas/issues/128)). The frozen W06 plate is synthetic and made ocean floor older than 120 Ma about 1.3 km too shallow.

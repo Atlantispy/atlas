@@ -2672,6 +2672,15 @@ Witness preparation collects candidates and orders them by physical point,
 layer radii and chart point before the existing greedy insertion. The END
 provider route bypasses this witness construction when it supplies the mesh.
 
+A component without a cell can still fill the space between the inner sphere and
+the facet surface, which lies outside the sphere except where three grid lines
+cross. After the witnesses, the same pass finds such components whose corners
+all lie on or inside the inner sphere and adds grid lines at those corners until
+the facet surface no longer passes outside them. The interpolated squared radius
+is convex, so closing the corners closes the whole piece. A component with any
+corner outside the sphere is left alone. With `max_witness_refinements` at zero
+neither step runs. The builder does not look for remaining gaps.
+
 The indexed heat solve authenticates the support rows and orders its scratch
 cells by exact interior point. It maps the result back to the issued order
 before the existing finish. Both the initial support shell and the full

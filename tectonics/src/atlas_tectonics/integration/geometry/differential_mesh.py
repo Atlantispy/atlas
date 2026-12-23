@@ -454,10 +454,72 @@ def _unbooked(booked, logical):
 def _unposed(booked, row):
     """True when the exact closure books no material in any component of a support.
 
-    Neither mesh pass builds geometry for a wholly unbooked support. The piece
-    pass lists its components as unbooked. Without a closure every support is posed.
+    Neither mesh pass measures such a support or gives it a cell. The piece pass
+    lists its components as unbooked. The witness pass still cuts the ones that
+    straddle the inner sphere (``_empty_corners``). Without a closure every support is posed.
     """
     return booked is not None and all(_unbooked(booked, c['logical_cell_id']) for c in row['components'])
+
+
+def _angular(voxel, component, planes, K, owner):
+    """One voxel cut by one component's own planes, before any radial cut. Empty when nothing is left."""
+    try:
+        poly = B._box(voxel) if K is B else K._owned_box(voxel, owner)
+        for name, sign in component['constraints']:
+            normal, offset = planes[name]
+            poly = K._clip(poly, K._plane((*(-sign*q for q in normal), -sign*offset)), owner)
+            if not poly:
+                break
+        return poly
+    except BaseException:
+        # Native values go before the owner unwinds, not with the traceback.
+        poly = None
+        raise
+
+
+def _empty_corners(row, components, box, layer, plane, budget, arena):
+    """Corners, as (point, squared radius), of components that get no cell and end inside the inner sphere.
+
+    Thermal cells stop at the facet surface, which lies outside the sphere except at knots. Where a
+    component without a cell reaches past that surface, its neighbours leave a gap. The squared radius
+    of the facet surface is convex, so with every corner on or inside the sphere, knots at the corners
+    close the whole gap. One corner outside the sphere rules the component out: it has real volume, and
+    knots at the others would move its neighbours without closing anything.
+    """
+    inner = layer.bottom_radius_m**2
+    low, high = box._radial_bounds()
+    if not low < inner < high:
+        return
+    K = B._resident()
+    axes = tuple(zip(*box.basis, strict=True))
+    planes, sides = {}, {}
+
+    def reaches(name, sign):
+        # Whether the box has a corner strictly on the kept side. Otherwise the cut leaves nothing.
+        if name not in planes:
+            normal, offset = planes[name] = plane(row['constraints'][name])
+            with V._work((*normal, offset, *box._geometry()), budget, convert_values=False):
+                arena.work(32)
+                start = O._dot(normal, box.origin_m)-offset
+                slopes = [O._dot(normal, axis) for axis in axes]
+                ends = [(q*a, q*b) for q, a, b in zip(slopes, box.lower_m, box.upper_m, strict=True)]
+                sides[name] = start+sum(map(min, ends)) < 0, start+sum(map(max, ends)) > 0
+        return sides[name][sign > 0]
+
+    for component in components:
+        if not component['constraints'] or not all(reaches(name, sign) for name, sign in component['constraints']):
+            continue
+        with (nullcontext(arena) if K is B else B._ChildArena(arena)) as owner:
+            try:
+                poly = _angular(box, component, planes, K, owner)
+                points = [tuple(map(K._exact, p)) for p in K._points(poly)] if poly else []
+            finally:
+                poly = None  # noqa: F841 -- as in _support_cells, before the owner unwinds
+        with V._work([v for p in points for v in p], budget, convert_values=False):
+            arena.work(32*len(points))
+            squares = [O._dot(p, p) for p in points]
+        if all(square <= inner for square in squares):
+            yield from zip(points, squares, strict=True)
 
 
 def _support_cells(support, *, endpoint, integration_width, max_leaves, budget, arena,
@@ -519,13 +581,7 @@ def _support_cells(support, *, endpoint, integration_width, max_leaves, budget, 
             K = B._resident()
             with (nullcontext(arena) if K is B else B._ChildArena(arena)) as owner:
                 try:
-                    poly = B._box(voxel) if K is B else K._owned_box(voxel, owner)
-                    for name, sign in component['constraints']:
-                        normal, offset = planes[name]
-                        poly = K._clip(poly, K._plane((*(-sign*q for q in normal), -sign*offset)), owner)
-                        if not poly:
-                            break
-                    angular = poly
+                    poly = angular = _angular(voxel, component, planes, K, owner)
                     pieces, volume = [], Q(0)
                     for tile, angular_piece in clipped_tiles(voxel, angular, subdivisions=subdivisions,
                             shared_lines=shared_lines, arena=arena, kernel=K, layer=layer):
@@ -653,17 +709,74 @@ def _witness_grid(supports, lines, *, endpoint, integration_width, max_leaves,
     bounds after later insertions. One pointwise pass suffices; repeatedly
     constructing every Cartesian product tile here serves no mathematical
     purpose and needlessly consumes the finite predicate-work allowance.
+
+    A component that gets no cell can still have thermal volume at the inner
+    sphere, which its neighbours would leave as a gap. After the witnesses, its
+    corners get knots until the facet surface no longer passes outside them.
     """
     knots = [set(axis) for axis in lines]
     measures = {} if measures is None else measures
-    items = []
+    items, empty, poses = [], {}, {}
     refined = False
+    # The same representative planes as the neighbouring cells (_support_cells), or the corners would not meet.
+    pose = (D._make_mesh_constraint_pose(arena, pose_memo=pose_memo) if booked is not None else
+            lambda value, time: D._constraint_pose(value, time, time, 24, arena))
+
+    def insert(local, square, enough):
+        nonlocal refined
+        # The interpolation error is separable even for a translated,
+        # rationally rotated orthogonal chart: all cross/linear terms
+        # interpolate exactly. Insert the largest remaining error
+        # term first, and no gratuitous extra knots.
+        errors = _radial_interpolation_errors(ordered, local)
+        arena.work(32+sum(map(len, ordered)))
+        for axis in sorted(range(3), key=lambda j: errors[j], reverse=True):
+            if enough(square+sum(errors)):
+                break
+            if local[axis] not in knots[axis]:
+                knots[axis].add(local[axis])
+                insort(ordered[axis], local[axis])
+            arena.keep((local[axis],), 1)
+            errors[axis] = Q(0)
+            refined = True
+        return square+sum(errors)
+
+    def note_empty(support, row, components, box=None, layer=None):
+        if not any(c['constraints'] for c in components):
+            return
+        if box is None:
+            box = V.CartesianCell.from_record(row['voxel'], budget=budget)
+            layer = V.RadialLayer(*(W._decode(row['radial_layer'][k]) for k in
+                ('radius_m', 'top_depth_m', 'bottom_depth_m')), budget=budget)
+        time = D._support_pose_input(support, endpoint, budget, row)[1]
+
+        def plane(value):
+            # Many supports share a moving plane, so each distinct one is posed once.
+            key = time, canonical_json(value)
+            if key not in poses:
+                normal, _, offset = pose(value, time)
+                poses[key] = normal, offset = tuple(map(Q, normal)), Q(offset)
+                arena.keep((*normal, offset), 4)
+                arena._retain(len(key[1]))
+            return poses[key]
+
+        inner = layer.bottom_radius_m**2
+        for point, square in _empty_corners(row, components, box, layer, plane, budget, arena):
+            if (*point, inner) in empty:
+                continue
+            with V._work((*point, *box._geometry()), budget, convert_values=False):
+                local = tuple(sum(box.basis[i][j]*(point[i]-box.origin_m[i]) for i in range(3)) for j in range(3))
+            arena.keep((*point, inner, square, *local), 4)
+            empty[(*point, inner)] = local, square
+
     for support in supports:
         row = D._support_kept(support)[0] if hasattr(support, '_json') else support.record()
         if endpoints is not None:
             AE.bind_support(endpoints, support, row)
         if _unposed(booked, row):
+            note_empty(support, row, row['components'])
             continue
+        dropped = []
         posed = (
             D._posed_support_data(row, support.support_id, endpoint=endpoint, budget=budget) if booked is None else
             D._mesh_posed_support_data(support, row, endpoint=endpoint, booked=booked,
@@ -676,6 +789,7 @@ def _witness_grid(supports, lines, *, endpoint, integration_width, max_leaves,
             for component in row['components']:
                 logical = component['logical_cell_id']
                 if _unbooked(booked, logical):
+                    dropped.append(component)
                     continue
                 key = (support.support_id, logical, endpoint)
                 measure = measures.get(key)
@@ -688,6 +802,7 @@ def _witness_grid(supports, lines, *, endpoint, integration_width, max_leaves,
                     measures[key] = measure
                 low, high = map(W._decode, (measure['lower_m3'], measure['upper_m3']))
                 if high == 0:
+                    dropped.append(component)
                     continue
                 values = tuple(map(W._decode, measure['positive_witness_point_m']))
                 with V._work((*values, *box._geometry(), *layer._geometry()), budget, convert_values=False):
@@ -699,30 +814,21 @@ def _witness_grid(supports, lines, *, endpoint, integration_width, max_leaves,
                               category='thermal-certified-volume-cache')
                 items.append(((*physical, layer.top_radius_m, layer.bottom_radius_m, *local), values, box, layer,
                               local, square))
+        note_empty(support, row, dropped, box, layer)
     # Geometric order: the greedy insertion below depends on the order of the points, so they are taken in a geometric
     # order (the full key: physical point, the layer's radii, the chart point), never the given order, which
     # follows a hash of names upstream.
     items.sort(key=lambda item: item[0])
     ordered = [sorted(axis) for axis in knots]    # kept sorted: a witness adds at most three knots
     for _, values, box, layer, local, square in items:
-            with V._work((*values, *box._geometry(), *layer._geometry()), budget, convert_values=False):
-                # The interpolation error is separable even for a translated,
-                # rationally rotated orthogonal chart: all cross/linear terms
-                # interpolate exactly. Insert the largest remaining error
-                # term first, and no gratuitous extra knots.
-                errors = _radial_interpolation_errors(ordered, local)
-                arena.work(32+sum(map(len, ordered)))
-                for axis in sorted(range(3), key=lambda j: errors[j], reverse=True):
-                    if square+sum(errors) < layer.top_radius_m**2:
-                        break
-                    if local[axis] not in knots[axis]:
-                        knots[axis].add(local[axis])
-                        insort(ordered[axis], local[axis])
-                    arena.keep((local[axis],), 1)
-                    errors[axis] = Q(0)
-                    refined = True
-                if not layer.bottom_radius_m**2 < square+sum(errors) < layer.top_radius_m**2:
-                    raise V.VolumeError('certified interior knot failed to produce a positive thermal cell')
+        with V._work((*values, *box._geometry(), *layer._geometry()), budget, convert_values=False):
+            surrogate = insert(local, square, lambda r: r < layer.top_radius_m**2)
+            if not layer.bottom_radius_m**2 < surrogate < layer.top_radius_m**2:
+                raise V.VolumeError('certified interior knot failed to produce a positive thermal cell')
+    # Later knots only lower the facet surface, so neither group undoes the other. Geometric order, as above.
+    for (*_, inner), (local, square) in sorted(empty.items()):
+        with V._work((*local, square, inner), budget, convert_values=False):
+            insert(local, square, lambda r: r <= inner)
     return tuple(map(tuple, ordered)), measures, int(refined)
 
 
@@ -731,7 +837,7 @@ def _radial_interpolation_errors(lines, point):
     result = []
     for axis, x in zip(lines, point):
         at = bisect_right(axis, x)-1
-        result.append((x-axis[at])*(axis[at+1]-x))
+        result.append((x-axis[at])*(axis[min(at+1, len(axis)-1)]-x))    # zero on the last knot
     return result
 
 
@@ -903,7 +1009,9 @@ def _build_differential_mesh(funding, bounds, supports, *, endpoint,
     declared open basal faces may have no neighbouring spatial thermal cell;
     both these faces and all exposed reservoir cuts require an explicit thermal
     condition from the heat caller.
-    All other uncovered active-grid boundaries refuse, as on the older route.
+    Any other face with one owner is kept without a condition, and the heat
+    solve treats it as insulated. A caller that expects a closed domain checks
+    that itself: this builder does not look for gaps.
 
     ``closed_graph`` is the exact carried-volume closure of these interval
     bounds. With it the cells are the components that carry booked material,
@@ -911,7 +1019,8 @@ def _build_differential_mesh(funding, bounds, supports, *, endpoint,
     cell and is not measured, and the declared geometry error is shared among
     the booked components only, since the others have no surrogate at all.
     A support none of whose components is booked is read, and its components
-    listed as unbooked, but no geometry is built for it (``_unposed``).
+    listed as unbooked (``_unposed``). The witness pass still cuts the ones that
+    straddle the inner sphere, to place grid lines that leave no gap there.
     Every booked component still needs its certified volume within that share
     and a certified positive subset. The closure must name these bounds by
     identity and hold every component of the supports as an active or
