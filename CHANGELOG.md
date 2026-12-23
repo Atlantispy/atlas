@@ -3,6 +3,15 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev638 - 2026-12-23
+
+- A run started with `--run-profile stages` now also records how each interface, wall and endpoint pass shared its work ([#134](https://github.com/Atlantispy/atlas/issues/134)): its settings and stored timings, every piece with who worked it out and how long it took, every batch with its pieces, and each change in the number of workers. Kept workers report the time of each piece.
+- Full garbage collections in the main process are recorded with their length. A pause is placed between two pieces, not matched to the piece it slowed.
+- The rows use the existing `dev-stage-timing.jsonl` file. They wait in memory and are written with the next checkpoint, or sooner if they fill their space. If the file nears its size limit, rows are dropped and counted, and checkpoints continue. The file's `mode` is now `completed_subsection_checkpoints_and_rows`.
+- Nothing is recorded, and workers send no extra times, when stage timing is off. The scheduling rules are unchanged, but they use measured times, so a recorded run can make different choices from an unrecorded one. The cost of recording has not been measured on a full interval.
+- Not recorded: pieces of an interface pass that has no schedule, restored pieces that were never offered to a worker, and single pieces inside endpoint-volume or one-shot workers.
+- `atlas-shared` moves to `0.1.50`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev637 - 2026-12-23
 
 - Physically ordered geometry closure now applies a secondary preference that keeps undecided `[0, tiny]` end volumes at zero when feasible (using `±3` start costs against `+1` end costs when preferred starts are supplied so the starts-only L1 objective stays unchanged), then resolves remaining optimal-face ties by exact lexicographic Chebyshev minimax sharing (`#131`). Equal relative share of an edge's admissible range is a neutral tie-breaker where geometry cannot decide, not evidence of the true physical flow.

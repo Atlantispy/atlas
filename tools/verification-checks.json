@@ -975,6 +975,22 @@
       "evidence": ["tectonics/tests/integration/test_dispatch_survey_signal.py"]
     },
     {
+      "id": "atlas.parallel.scheduling-log",
+      "module": "tectonics/tests/integration/test_scheduling_log.py",
+      "entry_point": "ScheduleRows, WorkerPieceTimes and RecorderLimits",
+      "purpose": "Require the recorded pieces, batches and widths to add up to the schedule's own totals without changing its decisions, a worker's piece times to add up to its batch and be sent only when asked for, and rows to stop, counted, before they take the checkpoints' space.",
+      "process": "Parallel session unit tests",
+      "owner": "Atlas tectonics",
+      "consumers": ["_Rolling", "Schedule", "BatchParallelSession", "profiling.Recorder"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Exercises diagnostic recording with stand-in sessions and no worker processes.",
+      "classification_refs": ["https://github.com/Atlantispy/atlas/issues/134"],
+      "execution": {"stages":["unit tests"],"trigger":"Integration test discovery","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"unittest"},
+      "on_failure": "Fail when a recorded total differs from the schedule's, recording changes a decision, piece times are sent unasked, or dropped rows go uncounted.",
+      "affected_by": ["Recorder.row", "Recorder.flush", "_Rolling._log_piece", "Schedule._launched", "dispatch._complete", "dispatch._resource_report", "worker_bootstrap.clean_child_env"],
+      "evidence": ["tectonics/tests/integration/test_scheduling_log.py"]
+    },
+    {
       "id": "atlas.parallel.adaptive-admission",
       "module": "tectonics/tests/integration/test_schedule_parent_reasons.py",
       "entry_point": "HandbackScheduleTests.test_adaptive_interface_admission_and_policy_wiring and HandbackScheduleTests.test_adaptive_fallback_siblings_no_mutation_and_dispatch_lead",

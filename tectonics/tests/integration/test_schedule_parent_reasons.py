@@ -1521,7 +1521,7 @@ class WallTimeBoxTests(unittest.TestCase):
     _make_batch_session = EndpointVolumeScheduleTests._make_batch_session
     _attach_batch = EndpointVolumeScheduleTests._attach_batch
 
-    def _worker(self, batch_seconds):
+    def _worker(self, batch_seconds, *, complete_batch=D._complete):
         import tempfile
         from pathlib import Path
         requests = [dict(kind=D.WALL_KIND, support_id='s', logical_cell_id=str(i)) for i in range(5)]
@@ -1547,7 +1547,7 @@ class WallTimeBoxTests(unittest.TestCase):
                 patch.object(D.W, 'load_pose_memo', lambda path: None), \
                 patch.object(D.W, 'save_pose_memo', lambda path, held: None), \
                 patch.object(D.time, 'perf_counter', lambda: clock[0]):
-            D._complete(Path(folder), b'{}', requests, {'s': None}, {}, observed, batch_seconds=batch_seconds)
+            complete_batch(Path(folder), b'{}', requests, {'s': None}, {}, observed, batch_seconds=batch_seconds)
         return answers, calls, observed
 
     def test_worker_stops_a_wall_batch_at_its_time_box(self):

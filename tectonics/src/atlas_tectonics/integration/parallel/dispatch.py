@@ -40,11 +40,11 @@ import threading
 import time
 import weakref
 
-from atlas_shared.execution import save_points
+from atlas_shared.execution import profiling, save_points
 from atlas_tectonics.integration.geometry import differential_geometry as G
 from atlas_tectonics.integration.geometry import wall_measures as W
 from atlas_shared.execution import budgets as R
-from atlas_tectonics.integration.parallel.worker_bootstrap import launch as _worker_launch
+from atlas_tectonics.integration.parallel.worker_bootstrap import PIECE_TIMES, launch as _worker_launch
 from atlas_tectonics.integration.parallel.binding import (BATCH_LIMIT, WALL_KIND, BatchBinding, JobBinding,
     OwnedBatchDispatch, OwnedDispatch, canonical, capture_runtime,
     PARTITION_SCHEMA, SUPPORT_CELLS_SCHEMA, VOLUME_SCHEMA)
@@ -232,8 +232,13 @@ _PHASES = frozenset(('binding', 'inputs', 'support', 'body', 'completion', 'writ
 _SORTED_PHASES = tuple(sorted(_PHASES))
 
 
+# One worker report: its fixed fields, then up to 11 digits and a comma for each request of the largest batch.
+RESOURCE_RECORD_BYTES = 4096+12*BATCH_LIMIT
+
+
 def _resource_report(directory, process, body_seconds=None, ledger_peak=None, *, batch=None, leaf_route=None,
-                     exact_counts=None, worker_cpu_seconds=None, phase_seconds=None, memory=None):
+                     exact_counts=None, worker_cpu_seconds=None, phase_seconds=None, memory=None,
+                     piece_us=None):
     memory = process.memory_info() if memory is None else memory    # a caller's own sample is the one reported
     report = dict(pid=process.pid, create_time=process.create_time(),
         rss=memory.rss, peak_rss=getattr(memory, 'peak_wset', memory.rss))
@@ -255,6 +260,8 @@ def _resource_report(directory, process, body_seconds=None, ledger_peak=None, *,
     if exact_counts is not None:
         # exact_gmp's counters over this batch, for the report only; [] says that module never loaded.
         report['exact_counts'] = exact_counts
+    if piece_us is not None:
+        report['piece_us'] = piece_us
     save_points.atomic_write(
         directory/'resource.json', canonical(report),
         attempts=50, delay=0.02, fsync=False,
@@ -410,13 +417,19 @@ def _read_inputs(directory, requests):
 
 
 def _complete(directory, binding_bytes, requests, inputs, record, observed, *, batch_seconds=None):
-    """Every member through the unchanged issuer call into one receipt; result.json written."""
+    """Every member through the unchanged issuer call into one receipt; result.json written.
+
+    A list at ``observed['pieces']`` takes the whole microseconds of each member
+    tried, in order: zero for one refused before its call began. They are
+    differences of the rounded running time, so they add up to its total.
+    """
     held = W.load_pose_memo(directory/W.pose_memo_file)
     wall = requests[0].get('kind') == WALL_KIND
 
     def run(new_ledger):
         # Keep the existing conservative wire allowance on both receipt routes.
         answers, held, room = [], None, MAX_RECEIPT-2*len(binding_bytes)-65536
+        pieces, told = observed.get('pieces'), 0
         if requests[0].get('schema') == VOLUME_SCHEMA:
             from atlas_tectonics.integration.geometry.component_volume_parallel import component_answers
             return component_answers(requests, inputs, new_ledger, room, observed, batch_seconds=batch_seconds)
@@ -471,6 +484,10 @@ def _complete(directory, binding_bytes, requests, inputs, record, observed, *, b
             except ValueError:
                 answers.append('declined')
                 held = None
+            if pieces is not None:
+                now = round(1e6*(observed['body']+observed.get('refused', 0.0)))
+                pieces.append(now-told)
+                told = now
         if held is not None:
             observed['peak'] = max(observed['peak'], held[1].statistics()['peak_reserved_bytes'])
         return answers
@@ -506,6 +523,8 @@ def _kept_worker(home, process):
         inputs = None if partition else _read_inputs(directory, requests)
         marks.append(time.perf_counter())
         observed, counted = dict(body=0.0, peak=0), _exact_counts()
+        if PIECE_TIMES in os.environ:
+            observed['pieces'] = []
         if partition:
             from atlas_tectonics._private.integration.geometry.partition_parallel import worker_batch
             worker_batch(directory, binding_bytes, requests, record, observed)
@@ -540,7 +559,7 @@ def _kept_worker(home, process):
             _resource_report(home, process, observed['body'], observed['peak'], batch=directory.name,
                              leaf_route=_j3_route_result, exact_counts=_exact_counts_since(counted),
                              worker_cpu_seconds=time.process_time()-cpu_start, phase_seconds=phases,
-                             memory=memory)
+                             memory=memory, piece_us=observed.get('pieces') or None)
         except Exception:
             pass    # the completion is already verified
         with (directory/'done').open('xb'):
@@ -558,7 +577,8 @@ class _Child:
         self.kept, self.batch, self.baseline, self.rss, self.bad_end = kept, None, None, None, None
         self._served_batch = None
         self._leaf_cache = leaf_cache
-        self.leaf_route = self.exact_counts = self.worker_cpu_seconds = self.phase_seconds = None
+        self.leaf_route = self.exact_counts = self.worker_cpu_seconds = self.phase_seconds = self.piece_us = None
+        self.piece_times = kept and profiling.current() is not None    # read here: serve() runs in another thread
         self._retire = False
         self.stop_seconds = 0.0
         # None surveys the whole system in every round, as the one-job routes always did.
@@ -613,12 +633,12 @@ class _Child:
         import psutil
         try:
             with (self.directory/'resource.json').open('rb') as stream:
-                raw = stream.read(4097)
+                raw = stream.read(RESOURCE_RECORD_BYTES+1)
         except OSError:
             # Missing, or the worker is replacing it at this moment (a Windows
             # sharing violation). Like a missing file, that proves nothing.
             return
-        if not raw or len(raw) > 4096:
+        if not raw or len(raw) > RESOURCE_RECORD_BYTES:
             return
         if raw != self._resource_raw:
             try:
@@ -685,6 +705,8 @@ class _Child:
         if (current_batch and type(phases) is dict and phases.keys() == _PHASES
                 and all(type(spent) in (int, float) and 0 <= spent <= 1e9 for spent in phases.values())):
             self.phase_seconds = {name: float(phases[name]) for name in _SORTED_PHASES}
+        if current_batch:
+            self.piece_us = record.get('piece_us')
         counted = record.get('exact_counts')
         # Two shapes only: [] (that module never loaded there) or every named counter. A partial
         # vector is no report, so it cannot pass as coverage.
@@ -868,12 +890,12 @@ class _Child:
         started, launched = time.monotonic(), time.perf_counter()
         self.peak_rss, self.rss = 0, None
         self.body_seconds = self.ledger_peak = self.leaf_route = self.exact_counts = self.worker_cpu_seconds = None
-        self.phase_seconds = None
+        self.phase_seconds = self.piece_us = None
         try:
             if self.process is None:
                 numba_cache_dir, j3_cache_key = self._leaf_cache
-                command, env = _worker_launch(
-                    self.directory, numba_cache_dir=numba_cache_dir, j3_cache_key=j3_cache_key)
+                command, env = _worker_launch(self.directory, numba_cache_dir=numba_cache_dir,
+                                              j3_cache_key=j3_cache_key, piece_times=self.piece_times)
                 self._popen(command, env, subprocess.PIPE, subprocess.PIPE)
                 threading.Thread(target=self._read_signals, args=(self.process.stdout,), daemon=True,
                                  name='atlas-kept-signal').start()
@@ -1638,7 +1660,7 @@ class _Served:
         self.worker, self.path = worker, path
         self.done = threading.Event()
         self.elapsed = self.body_seconds = self.ledger_peak = self.leaf_route = self.exact_counts = self.worker_cpu_seconds = None
-        self.phase_seconds = None
+        self.phase_seconds = self.piece_us = None
         self.peak_rss, self.stop_seconds = 0, 0.0
 
     def run(self, binding_bytes):
@@ -1652,6 +1674,7 @@ class _Served:
             self.ledger_peak = worker.ledger_peak
             self.worker_cpu_seconds, self.phase_seconds = worker.worker_cpu_seconds, worker.phase_seconds
             self.leaf_route, self.exact_counts = worker.leaf_route, worker.exact_counts
+            self.piece_us = worker.piece_us
 
     def stop(self):
         begun = time.perf_counter()
@@ -2981,6 +3004,9 @@ class BatchParallelSession(InterfaceParallelSession):
         self.rows.append(row)
         if bucket is not None:
             bucket['rows'].append(row)
+        log, piece_us = batch.pop('log', None), getattr(child, 'piece_us', None)
+        if log is not None and piece_us is not None:
+            log('batch times', batch['index'], piece_us)
         # A queued cut already owns its one-way suffix snapshot. An unreceived batch
         # instead discards its still-owned snapshot only after confirmed termination.
         batch.pop('schedule', None)

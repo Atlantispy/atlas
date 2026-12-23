@@ -1,4 +1,4 @@
-"""Opt-in WP19 timing at existing stage/sub-stage checkpoints only.
+"""Opt-in WP19 timing at existing stage/sub-stage checkpoints, with optional small rows between them.
 
 The measured scope is run_prepared_restart, excluding guardian startup and the
 outer finalisation. Wall/process-CPU clocks describe this workload process;
@@ -6,10 +6,18 @@ worker CPU and whole-tree memory remain the guardian's sampled evidence.
 Events stream to a bounded exclusive file. Diagnostic errors disable recording
 without replacing a scientific result, cancellation or exception. No polling
 thread, query hook, guard.check wrapper or workload payload capture is used.
+
+A caller with many small records takes a row writer from ``Recorder.channel``.
+Its rows wait in memory and go out together as 'rows' lines at the next
+checkpoint, at the close or when the caller calls ``flush``, so a caller does
+that outside whatever it times. Rows leave the last sixteenth of the file to
+the checkpoints; from the first one that does not fit, all are dropped and
+counted.
 """
 from contextlib import contextmanager
 from contextvars import ContextVar
-from functools import wraps
+from functools import partial, wraps
+import gc
 from hashlib import sha256
 import json
 import os
@@ -26,6 +34,12 @@ MAX_LINE_BYTES = 16 << 10
 MAX_FILE_BYTES = 256 << 20
 MAX_NAMES = 256
 WORKSPACE_BYTES = 256 << 10
+ROW_BYTES = MAX_LINE_BYTES-256    # rows of one line, beside the line's own fields
+# The workspace holds a quarter of waiting rows, an eighth above it for pauses and one long row, a quarter
+# of texts, and the copies of the one line being written. Each row or text is charged with its Python object.
+ROW_SPACE = TEXT_SPACE = WORKSPACE_BYTES//4
+ROW_OBJECT, TEXT_OBJECT = 64, 256
+MODE = 'completed_subsection_checkpoints_and_rows'
 _CURRENT = ContextVar('atlas_dev_stage_timing', default=None)
 
 
@@ -44,12 +58,15 @@ class Recorder:
         self.seq = self.bytes = 0
         self.names = set()
         self.reservation = None
+        # Rows wait here encoded, in the order they were made; after the first dropped row none is kept.
+        self.rows, self.row_bytes, self.dropped, self.channels = [], 0, 0, 0
+        self.texts, self.text_bytes, self.text_count, self.collecting = {}, 0, 0, None
         self.active, self.max_bytes = True, max_bytes
         self.path = Path(directory)/FILENAME
         self.stream = self.path.open('xb', buffering=0)
         self.record['dev_stage_timing'] = dict(enabled=True, status='RECORDING',
             path=str(self.path), schema=SCHEMA, measured_scope='run_prepared_restart',
-            mode='completed_subsection_checkpoints_only', cpu_scope='parent_process', file_cap_bytes=max_bytes,
+            mode=MODE, cpu_scope='parent_process', file_cap_bytes=max_bytes,
             memory_scope='checkpoint observations; guardian owns sampled whole-tree evidence')
         try:
             metadata = {} if metadata is None else metadata
@@ -59,13 +76,20 @@ class Recorder:
                         (isinstance(v, str) and len(v) > 256) for k, v in metadata.items())):
                 raise ValueError('bounded scalar timing metadata required')
             self._emit('session_start', stamp=(0, 0), schema=SCHEMA, pid=os.getpid(),
-                       phase='startup', metadata=metadata)
+                       phase='startup', metadata=metadata, rows_present=True)
         except Exception:
             self.stream.close()
             raise
+        if self.active:
+            gc.callbacks.append(self._collection)
+
+    def _stop_rows(self):
+        if self._collection in gc.callbacks:
+            gc.callbacks.remove(self._collection)
 
     def _disable(self, error):
         self.active = False
+        self._stop_rows()
         self.record['dev_stage_timing'].update(status='INCOMPLETE',
             error=type(error).__name__+': '+str(error)[:256], events=self.seq, bytes=self.bytes)
         try:
@@ -115,6 +139,99 @@ class Recorder:
             parent_os_peak_pagefile_bytes=getattr(info, 'peak_pagefile', None),
             logical_reserved_bytes=None if budget is None else budget.reserved_bytes)
 
+    def channel(self):
+        """``write(kind, *values)``, whose rows all carry one number of their own."""
+        self.channels += 1
+        return partial(self.row, self.channels)
+
+    def row(self, channel, kind, *values):
+        """Keep one row for the next flush; it writes nothing itself unless the waiting rows fill their memory."""
+        if not self.active:
+            return
+        if self.dropped:
+            self.dropped += 1
+            return
+        try:
+            raw = json.dumps((channel, kind, *values), ensure_ascii=True, allow_nan=False, separators=(',', ':'))
+        except Exception as error:
+            self._disable(error)
+            return
+        if self._held(raw) > ROW_SPACE:
+            self.flush()
+        self._keep(raw)
+
+    def _held(self, raw):
+        """The memory of the waiting rows with this one."""
+        return self.row_bytes+len(raw)+ROW_OBJECT*(len(self.rows)+1)
+
+    def _keep(self, raw):
+        if self.dropped or self._held(raw) > ROW_SPACE+WORKSPACE_BYTES//8:
+            self.dropped += 1
+            return
+        self.rows.append(raw)
+        self.row_bytes += len(raw)+1
+
+    def text(self, value):
+        """The number that stands for this text in rows; a 'text' row gives it first.
+
+        Numbers are never used again. Once the texts fill their space they are forgotten, so a later use
+        of one gets a new number and a new row."""
+        if self.dropped or not self.active:
+            return None
+        number = self.texts.get(value)
+        if number is None:
+            size = len(value)+TEXT_OBJECT
+            if self.text_bytes+size > TEXT_SPACE:
+                self.texts, self.text_bytes = {}, 0
+            number = self.texts[value] = self.text_count
+            self.text_bytes += size
+            self.text_count += 1
+            self.row(0, 'text', number, value)
+        return number
+
+    def _collection(self, phase, info):
+        # Runs inside the collector, so also in the middle of a flush: it only keeps a row.
+        if info['generation'] < 2:
+            return
+        if phase == 'start':
+            self.collecting = self.clock(), self.cpu()
+        elif self.collecting is not None:
+            wall, cpu = self.collecting
+            self.collecting = None
+            self._keep('[0,"pause",%d,%d]' % ((self.clock()-wall)//1000, (self.cpu()-cpu)//1000))
+
+    def flush(self, minimum=1):
+        """Write the waiting rows once they hold ``minimum`` bytes."""
+        if not self.active or self.row_bytes < minimum:
+            return
+        try:
+            self._charge()
+            rows, self.rows, self.row_bytes = self.rows, [], 0    # a collection from here on adds to the new list
+            at = 0
+            while at < len(rows):
+                size, end = 0, at
+                while end < len(rows) and size+len(rows[end])+1 <= ROW_BYTES:
+                    size += len(rows[end])+1
+                    end += 1
+                wall, cpu = self._stamp()
+                raw = ('{"event":"rows","seq":%d,"wall_ns":%d,"cpu_ns":%d,"rows":[%s]}\n'
+                       % (self.seq, wall, cpu, ','.join(rows[at:end]))).encode()
+                if end == at or self.bytes+len(raw) > self.max_bytes-self.max_bytes//16:
+                    self.dropped += len(rows)-at+len(self.rows)
+                    self.rows, self.row_bytes = [], 0
+                    return
+                self._write(raw)
+                self.previous_wall, self.previous_cpu = wall, cpu
+                at = end
+        except Exception as error:
+            self._disable(error)
+
+    def _write(self, raw):
+        if self.stream.write(raw) != len(raw):
+            raise OSError('partial timing event write')
+        self.bytes += len(raw)
+        self.seq += 1
+
     def _emit(self, event, *, stamp=None, **fields):
         if not self.active:
             return None
@@ -134,10 +251,7 @@ class Recorder:
             raw = (json.dumps(row, ensure_ascii=True, allow_nan=False, separators=(',', ':'))+'\n').encode()
             if len(raw) > MAX_LINE_BYTES or self.bytes+len(raw) > self.max_bytes:
                 raise ValueError('bounded timing event/file limit reached')
-            if self.stream.write(raw) != len(raw):
-                raise OSError('partial timing event write')
-            self.bytes += len(raw)
-            self.seq += 1
+            self._write(raw)
             self.previous_wall, self.previous_cpu = wall, cpu
             return wall, cpu
         except Exception as error:
@@ -159,17 +273,20 @@ class Recorder:
             return
         try:
             name = self._name(name)
+            self.flush()
             self._emit('checkpoint', name=name)
         except Exception as error:
             self._disable(error)
 
     def close(self, workload_status):
+        self._stop_rows()
+        self.flush()
         if self.active:
             self._emit('session_end', phase='timing-finalisation' if workload_status == 'ok' else 'incomplete-subsection',
-                       workload_status=workload_status, closed=True)
+                       workload_status=workload_status, closed=True, dropped_rows=self.dropped)
             if self.active:
                 self.record['dev_stage_timing'].update(status='CLOSED',
-                    events=self.seq, bytes=self.bytes, workload_status=workload_status)
+                    events=self.seq, bytes=self.bytes, workload_status=workload_status, dropped_rows=self.dropped)
         self.active = False
         try:
             self.stream.close()
@@ -199,6 +316,12 @@ def inclusive_timing(name):
     return decorate
 
 
+def current():
+    """The recorder this context records into, or None."""
+    recorder = _CURRENT.get()
+    return None if recorder is None or not recorder.active else recorder
+
+
 def checkpoint(name):
     """Record one completed subsection; never called inside a calculation loop."""
     recorder = _CURRENT.get()
@@ -220,7 +343,7 @@ def collect(guard, directory, *, enabled, record, metadata=None, source_sha256=N
         if source_sha256 is None:
             source_sha256 = sha256(Path(__file__).read_bytes()).hexdigest()
         metadata = dict(metadata or {}, measured_scope='run_prepared_restart',
-                        mode='completed_subsection_checkpoints_only', source_sha256=source_sha256)
+                        mode=MODE, source_sha256=source_sha256)
         recorder = Recorder(directory, record, metadata=metadata, budget=lambda: guard.budget)
     except Exception as error:
         record['dev_stage_timing'] = dict(enabled=True, status='INCOMPLETE',

@@ -315,6 +315,8 @@ class Schedule:
         self.reasons, self.recent = {}, deque(maxlen=RECENT)
         # Requests the parent ran itself, with their seconds, by the reason that stood when it took each one.
         self.parent_reasons, self._standing, self._why = {}, None, None
+        self.at = None     # the offered position the parent is on, None for a request that was never offered
+        self.log = None    # write(kind, *values) of an optional diagnostic record, or None
 
     def offer(self, job, prefix, label, exact=None, *, screened=False):
         """One upcoming request, in router order.
@@ -403,7 +405,8 @@ class Schedule:
                 if not ((self.live and self.live[-1]['last'] > self.position)
                         or (self.pending and self.pending[-1][1] > self.position)):
                     self._tail_sight = max(0.0, self._sight)
-        position, self.position = self.position, self.position+1
+        position = self.at = self.position
+        self.position += 1
         while self.live and self.live[0]['last'] < position:
             passed = self.live.popleft()
             if self.session is not None:
@@ -427,6 +430,8 @@ class Schedule:
         held = None if entry is None else entry[2]
         pos = self.position
         self.totals['checkpoint_consumed'] += 1
+        if self.log is not None:
+            self.log('restored', pos)
         if held is not None and held['last'] >= pos:
             self.totals['checkpoint_speculated'] += 1
             if not held.get('checkpoint_excluded', False):
@@ -451,7 +456,7 @@ class Schedule:
 
     def unlisted(self):
         """The parent is about to run a request that was never offered: nothing is learned of it."""
-        self._head, self._why = None, 'never offered'
+        self._head, self._why, self.at = None, 'never offered', None
 
     def ran(self, seconds, *, integrator=None):
         """The parent itself ran the request it last reached, which no batch held.
@@ -750,11 +755,22 @@ class Schedule:
             batch['avoided_estimates'] = tuple(row[5] for row in contributions)
             self._plans[batch['index']] = (sum(row[0] for row in contributions),
                 sum(row[1] for row in contributions), prefix, cost)
-        if getattr(self.session, 'batch_seconds', None) is not None:
-            if positions is None:
-                # A chosen batch can leave holes: positions are those of the actual rows.
-                offsets = {id(entry): self.position+index for index, entry in enumerate(self.ahead)}
-                positions = [offsets[id(entry)] for entry in members]
+        timed = getattr(self.session, 'batch_seconds', None) is not None
+        if positions is None and (timed or self.log is not None):
+            # A chosen batch can leave holes: positions are those of the actual rows.
+            offsets = {id(entry): self.position+index for index, entry in enumerate(self.ahead)}
+            positions = [offsets[id(entry)] for entry in members]
+        if self.log is not None:
+            runs, end = [], 0    # skipped, taken, skipped, taken... from position 0: short for any batch
+            for at in positions:
+                if runs and at == end:
+                    runs[-1] += 1
+                else:
+                    runs += [at-end, 1]
+                end = at+1
+            self.log('batch', batch['index'], returned, runs)
+            batch['log'] = self.log    # the session adds the worker's times when it finishes the batch
+        if timed:
             if contributions is None:
                 contributions = [
                     (0.0, 0.0, entry[1], 0.0, 0.0, 0.0) if item is None else item[:6]

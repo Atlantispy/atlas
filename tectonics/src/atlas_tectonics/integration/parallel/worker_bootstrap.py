@@ -103,16 +103,21 @@ def bytecode_options(*, protect_sources=False):
     return options
 
 
-def clean_child_env(*, numba_cache_dir=None, j3_cache_key=None):
-    """Return a clean child environment, stripping ambient PYTHON*/NUMBA_*/ATLAS_J3_*/ATLAS_WIDTH_SCAN_* by default."""
+PIECE_TIMES = "ATLAS_PIECE_TIMES"    # tells a kept worker to report the time of each request of a batch
+
+
+def clean_child_env(*, numba_cache_dir=None, j3_cache_key=None, piece_times=False):
+    """Return a clean child environment, stripping ambient PYTHON*/NUMBA_*/ATLAS_J3_*/ATLAS_WIDTH_SCAN_*/ATLAS_PIECE_TIMES."""
     if j3_cache_key is not None and numba_cache_dir is None:
         raise ValueError("j3_cache_key requires an explicit numba_cache_dir")
     env = {
         key: value for key, value in os.environ.items()
-        if not key.upper().startswith(("PYTHON", "NUMBA_", "ATLAS_J3_", "ATLAS_WIDTH_SCAN_"))
+        if not key.upper().startswith(("PYTHON", "NUMBA_", "ATLAS_J3_", "ATLAS_WIDTH_SCAN_", PIECE_TIMES))
     }
     env.update(PYTHON_ENV)
     env.update(THREAD_ENV)
+    if piece_times:
+        env[PIECE_TIMES] = "1"
     if numba_cache_dir is not None:
         cache_path = os.fspath(numba_cache_dir)
         if not cache_path or not os.path.isabs(cache_path) or not os.path.isdir(cache_path):
@@ -127,7 +132,7 @@ def clean_child_env(*, numba_cache_dir=None, j3_cache_key=None):
     return env
 
 
-def launch(directory, *, numba_cache_dir=None, j3_cache_key=None):
+def launch(directory, *, numba_cache_dir=None, j3_cache_key=None, piece_times=False):
     """Create a bounded startup record and return command/env; never spawn."""
     _validate_interpreter()
     job = _path(str(directory))
@@ -140,7 +145,7 @@ def launch(directory, *, numba_cache_dir=None, j3_cache_key=None):
     # _Child._worker_record recognises exactly this last-three-argument marker, including the owned directory.
     return [sys.executable, *bytecode_options(), "-s", "-P", "-c", ENTRY,
             str(startup), "-m", WORKER, str(job)], clean_child_env(
-                numba_cache_dir=numba_cache_dir, j3_cache_key=j3_cache_key)
+                numba_cache_dir=numba_cache_dir, j3_cache_key=j3_cache_key, piece_times=piece_times)
 
 
 def run_worker(startup_path, marker_directory):

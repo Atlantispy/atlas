@@ -111,7 +111,8 @@ manifests and `ExecutionContext.provenance`. Older manifests may carry an
 `execution_mode` field; readers accept and ignore it.
 
 A **Debug** run is an ordinary run started with `--run-profile` set to anything but
-`off`. `stages` writes per-stage timing (`dev-stage-timing.jsonl`), `stacks` starts
+`off`. `stages` writes per-stage timing and the worker schedule's piece, batch and pause
+rows (`dev-stage-timing.jsonl`), `stacks` starts
 the stack sampler, and `tree`, given together with `--profile-tool <sampler>`,
 records a whole-process-tree profile that `tools/atlas.py profile` reads offline.
 The run's receipt records `run_mode: debug`. Debug changes no physical equation,

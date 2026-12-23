@@ -41,6 +41,7 @@ from . import dispatch as D
 from . import profile as PF
 from atlas_shared.execution import schedule as RB
 from atlas_shared.execution import budgets as R
+from atlas_shared.execution import profiling
 from atlas_tectonics.integration.parallel.binding import BATCH_LIMIT
 from atlas_shared.execution.owner import nodes_for
 from atlas_tectonics.integration.parallel.results import MOMENTS, raw_capacity
@@ -1529,6 +1530,27 @@ class _Rolling:
                 horizon=schedule_horizon, minimum_seconds=self.batch_minimum,
                 family=self.family, benefit_ratio=policy.benefit_ratio,
                 timeout_seconds=policy.timeout_seconds)
+        self._recorder, self._log = profiling.current(), None
+        if self._recorder is not None:
+            self._log = self._recorder.channel()
+            self._log_start(schedule_horizon)
+
+    def _log_start(self, horizon):
+        """What this pass's decisions start from: its settings, its overheads and each class as seeded."""
+        log, schedule, times = self._log, self.schedule, None
+        if schedule is not None:
+            schedule.log = log
+            times = {' '.join(key): schedule._times.figure(key) for family in _FALLBACK_FAMILIES
+                     for key in ((family, 'new', 'start'), (family, 'new', 'hand'), (family, 'kept', 'start'),
+                                 (family, 'kept', 'hand'), (family, 'worker', 'slowdown'))}
+        log('pass', dict(family=self.family, binding=self.digest, reason=self.reason and self.reason[0],
+            workers=self.workers, batch_seconds=self.batch_target, batch_jobs=self.batch_jobs, horizon=horizon,
+            minimum_seconds=self.batch_minimum, minimum_samples=self.policy.minimum_samples,
+            lookahead=self.policy.lookahead, benefit_ratio=self.policy.benefit_ratio, adoption=self.adoption,
+            exact=self.exact, prefix=self.prefix, stored=self.stored, times=times))
+        for borrowed, rows in ((False, self.rows), (True, getattr(self, 'borrowed', {}))):
+            for label, (shortcut, integrator, samples) in rows.items():
+                log('class', self._recorder.text(label), shortcut, integrator, [round(1e6*s) for s in samples], borrowed)
 
     def _admission(self):
         """Why this pass may not schedule at all, or None. The profile-free gates of the enclosure."""
@@ -1728,6 +1750,8 @@ class _Rolling:
             shared.admit_workers(self.workers)
         session = shared.pass_view(self.pass_key, kind=kind, width_text=width_text, batch_seconds=batch_seconds)
         self.schedule.workers = self.workers
+        if self._log is not None:
+            self._log('workers', self.workers)
         # Known to this pass before it launches anything: its close retires unreached batches.
         self.session = session
         self._attached(shared)
@@ -1766,6 +1790,8 @@ class _Rolling:
             if self._machine(load) is None and self.workers > held:
                 self.session.admit_workers(self.workers)
                 schedule.widen(self.workers)
+                if self._log is not None:
+                    self._log('workers', self.workers)
                 self.notes.append('width: raised from %d to %d workers' % (held, self.workers))
                 if self.workers >= self._ceiling:
                     self._width_mark = None
@@ -1782,6 +1808,8 @@ class _Rolling:
 
     def _paid(self, label, integrator, seconds):
         """The request the parent just finished: what the pass's estimates and its schedule learn of it."""
+        if self._log is not None:
+            self._log_piece(label, integrator, seconds)
         if self._own():
             # The parent ran it itself: its stretch is rated against the estimate it had, then learned.
             if self.schedule is not None:
@@ -1789,6 +1817,21 @@ class _Rolling:
             self._learn(label, integrator, seconds)
         elif self._adopted():
             self._learn(label, integrator, None)
+
+    def _log_piece(self, label, integrator, seconds):
+        """One consumed request, before the schedule books it. Its microseconds are always the parent's.
+
+        'not rated' is one whose claim waited or was declined first: its time is no clean measurement."""
+        schedule, text, head, at, reason = self.schedule, self._recorder.text, None, None, None
+        who = 'parent' if self._own() else 'worker' if self._adopted() else 'not rated'
+        if schedule is not None:
+            head, at = schedule._head, schedule.at
+            if who != 'worker':
+                reason = text(schedule._why or 'not planned')
+        exact = None if head is None or head[4] is None else round(1e6*head[4][0])
+        self._log('piece', at, text(label), integrator, who, round(1e6*seconds), reason, exact,
+                  head is not None and head[7])
+        self._recorder.flush(profiling.ROW_BYTES)
 
     def _own(self):
         """Whether the parent itself computed the request it just finished."""
