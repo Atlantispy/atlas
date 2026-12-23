@@ -3006,7 +3006,7 @@ def partition_physical_support(interval, plate_id, layer, voxel, *, source_key,
                                 if positive(outside, scratch):
                                     after.append(((*local_path, 'outside', group_index, index),
                                                   (*local_literals, *prefix, (name, -1)), outside))
-                                    if len(parts)+len(after) > max_components:
+                                    if max_components is not None and len(parts)+len(after) > max_components:
                                         raise V.VolumeError('physical Boolean partition exceeds the declared component work limit; nothing culled')
                                 # Inner/outer strip uncertainty remains intact.
                                 inside = K._clip(inside, K._plane(outer_planes[name, 1]), scratch)
@@ -4123,7 +4123,7 @@ def _partition_body(funding, sphere, geometry, collar, original, regions, grid_l
                             'exact zero: distinct original ownership fans at the shared start' if region.get('kind') != 'birth' else
                             'exact zero: owner minus the identical start-owner union')
                 component_count += len(row['components'])
-                if component_count > max_components:
+                if max_components is not None and component_count > max_components:
                     raise V.VolumeError('complete source partition exceeds explicit component count; nothing omitted')
                 pending_supports.append((row_owner, restored))
                 support = row = part = row_owner = None
@@ -4470,7 +4470,7 @@ def prepare_interval_partition(parent_partition, interval, funding, sphere, coll
                     radial_band=next(iter(matching)), chart=key, radial_layer=layer_record,
                     finite_stock_id=row['stock_id'], stock_lineage=lineage,
                     birth_boundary_id=boundary['boundary_id'], birth_side=side)
-    if not regions or len(regions) > max_components:
+    if not regions or (max_components is not None and len(regions) > max_components):
         raise V.VolumeError('carried material chart inventory exceeds the declared finite component limit')
     grid_lines = tuple(tuple(map(W._decode, axis)) for axis in old['grid_lines'])
     final_fields = dict(finite_state_id=finite_stock_state.state_id, finite_owner_id=finite_stock_state._owner.owner_id,

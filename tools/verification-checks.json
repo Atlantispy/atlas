@@ -3560,6 +3560,23 @@
       "affected_by": ["resources_gate.resource_room", "resources_monitor.process_rss", "schedule.Schedule", "selection._Automatic._resources", "selection._Rolling", "interface_worker_selection", "run_fresh_interval._leaf_prewarm_fits"],
       "evidence": ["tectonics/tests/integration/test_dynamic_resource_adaptation.py"],
       "cost_note": "Three deterministic in-process fixtures, untimed."
+    },
+    {
+      "id": "atlas.integration.partition-component-limits",
+      "module": "tectonics/tests/integration/test_partition_component_limits.py",
+      "entry_point": "PartitionComponentLimitsTest",
+      "purpose": "Verify Issue #141 removal of fixed component-count and measurement-store limits: real initial_partition accepts None and refuses count - 1 at differential_geometry.py:4126, partition_physical_support reaches :3009 and refuses explicit 0, prepare_interval_partition accepts None at :4473, 4096 vs None maintains physical parity on the two-plate fixture with explicit derived-reference mapping (no full joined or prepared interval run), both DifferentialPartition.restore and from_compact restore old and new records, a 257-row ComponentRegistry round-trips, and a tiny real ArrayStore opens/writes/reads under MEASUREMENT_CACHE policy (StoreLimits). An accepted real starting world above 4,096 components remains open on #141.",
+      "process": "Partition component and store limits",
+      "owner": "Atlas tectonics",
+      "consumers": ["fresh_interval_driver", "differential_geometry", "regional_inventory", "ArrayStore"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Two small deterministic unit checks using existing 2-plate fixture and temporary SQLite store; no interval campaign or disk fill.",
+      "classification_refs": ["https://github.com/Atlantispy/atlas/issues/141"],
+      "execution": {"stages": ["unit tests"], "trigger": "Changes to MEASUREMENT_CACHE, differential_geometry component guards, or ComponentRegistry capacity checks.", "release_state": "NOT_APPLICABLE", "debug_state": "NOT_APPLICABLE", "control": "unittest"},
+      "on_failure": "Fail if None triggers a limit refusal, explicit positive limits stop refusing, 4096 vs None physical fields diverge on the two-plate fixture, restore/from_compact breaks on either record, 257-row registry round trip fails, or ArrayStore rejects MEASUREMENT_CACHE.",
+      "affected_by": ["fresh_interval_driver.MEASUREMENT_CACHE", "differential_geometry.partition_physical_support", "differential_geometry._partition_body", "differential_geometry.prepare_interval_partition", "regional_inventory.ComponentRegistry"],
+      "evidence": ["tectonics/tests/integration/test_partition_component_limits.py"],
+      "cost_note": "Two deterministic unit checks on the 2-plate fixture, untimed."
     }
   ]
 }

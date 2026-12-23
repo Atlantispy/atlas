@@ -39,9 +39,11 @@ from types import CodeType, SimpleNamespace
 
 # r9's admission and work ceilings, verbatim (probe_heat_original_connected_r9.py run()).
 FIXTURE = {'pressure_space': 'q1-p0', 'material_quadrature': True}
-MEASUREMENT_CACHE = {'chunk_bytes': 65536, 'max_array_bytes': 1 << 20, 'max_store_bytes': 128 << 20}
+MEASUREMENT_CACHE = {'chunk_bytes': 65536, 'max_array_bytes': 1 << 20,
+                     # SQLite 4096-byte page format ceiling (~16 TiB); not a disk reservation.
+                     'max_store_bytes': (2**32 - 2) * 4096}
 MEASUREMENT_CODEC = 'raw'
-INITIAL_PARTITION = {'max_components': 4096}
+INITIAL_PARTITION = {'max_components': None}
 INITIAL_METRICS = {'physical_volume_error_m3': Q(32000), 'thermal_volume_error_m3': Q(32000),
                    'max_leaves': 2**30, 'max_witness_refinements': 32}
 CREATED_TRACERS = ('tracer:accumulated_strain_ii',)

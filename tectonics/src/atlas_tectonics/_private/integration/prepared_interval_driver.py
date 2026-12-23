@@ -35,7 +35,7 @@ from atlas_tectonics.integration.resources import canonical_json, json_sha256
 
 
 PRESSURE_MAX_LEAVES = CURRENT_TRACE_MAX_LEAVES = 2**19
-MAX_PARTITION_COMPONENTS = 65536
+MAX_PARTITION_COMPONENTS = None
 OWN_MONITORING_TOOL = (3, 'private-original-heat-control')
 # The fresh runner's lineage record (run_fresh_interval writes it after its sealed-lineage gate).
 LINEAGE_SCHEMA = 'atlas.fresh-interval-lineage.v1'

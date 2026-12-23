@@ -217,7 +217,7 @@ def _advance_current_interval(_fresh_mode, /, test, case, workflow, *, current, 
                               ale_max_leaves=None, final_trace_max_leaves=64,
                               thermal_max_leaves=64, thermal_witness_refinements=8, ale_parallel=None,
                               heat_execution=None, absolute_heat_residual_target=None, cancel=None,
-                              before_advance=None, completed_observer=None, max_partition_components=8192,
+                              before_advance=None, completed_observer=None, max_partition_components=None,
                               endpoint_checkpoints=None, end_geometry_provider_factory=None,
                               end_mesh_scope=nullcontext, partition_context=None):
     """One proposal/publication from the actual head; no initial-state fallback.
@@ -230,8 +230,6 @@ def _advance_current_interval(_fresh_mode, /, test, case, workflow, *, current, 
     from the launch environment. It schedules exact interface queries, and with the
     caller's open ``partition_context`` (an ExecutionContext) the partition's missing rows.
     """
-    if type(max_partition_components) is not int or max_partition_components < 1:
-        raise ValueError('max_partition_components must be an explicit positive integer work ceiling')
     for callback in (cancel, before_advance, completed_observer):
         if callback is not None and not callable(callback):
             raise TypeError('Optional driver callbacks must be callable')
@@ -630,4 +628,4 @@ def joined_derivation(fresh):
                 end_mesh='scoped' if fresh else 'plain',
                 existing_reread=fresh, scoped_transport=fresh,
                 cancellation_scope='Actual advance callback; synthetic early-cancellation probe unchanged',
-                failure_transport_repeated=False, max_partition_components_default=8192)
+                failure_transport_repeated=False, max_partition_components_default=None)

@@ -152,7 +152,7 @@ class PreparedRegionalEvolution3D:
             # binary64 values/cell, with four-copy construction allowance.
             self._advance_work_bytes = (8192+4096)*self._n+65536
             # The reusable donor stage also freezes material/history and driving
-            # arrays. Charge four construction copies of at most 64 histories,
+            # arrays. Charge four construction copies of each component, 64 history slots,
             # 81 body-force values/cell and 12 three-vector Q2 boundary modes.
             # This is an allocation admission, not a larger resource limit.
             nv = int(np.prod(2*np.asarray(cells)+1))

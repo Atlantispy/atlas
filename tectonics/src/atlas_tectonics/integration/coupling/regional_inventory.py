@@ -93,7 +93,7 @@ class ComponentRegistry:
     _budget: object = field(repr=False, compare=False)
 
     def __init__(self, rows, *, budget, max_components=16, initial_source_plate_ids=()):
-        if (type(max_components) is not int or not 1 <= max_components <= 256 or
+        if (type(max_components) is not int or max_components < 1 or
                 type(budget) is not WorkBudget or type(rows) not in (tuple, list) or
                 not 1 <= len(rows) <= max_components):
             raise InventoryRefused('explicit component capacity within transport admission and shared budget required')
