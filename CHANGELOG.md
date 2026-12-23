@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev619 - 2026-12-23
+
+### Documentation
+
+- Explain how Atlas builds the thermal mesh and when it can reuse geometry calculations.
+- Describe how processor allocation and memory limits affect worker scheduling.
+- Explain when bounds establish a rounded result and how arithmetic order can affect heat calculations.
+
 ## 0.1.0.dev618 - 2026-12-23
 
 - When GMP workers prepare aggregate thermal meshes, they now use the exact volume calculated with each clipped piece's first moment. This removes a second volume calculation and retains the predicate work charge.

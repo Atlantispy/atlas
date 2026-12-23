@@ -145,11 +145,27 @@ A memory reservation is space the program sets aside in its budget. The operatin
 
 [Execution and resources](SYSTEMS_REFERENCE.md#execution-and-resources) · [Machine limits](../shared/docs/machine.md)
 
+### How does moving rock become a heat map?
+
+Imagine a layer of rock cutting across a stack of square tiles. A tile may hold part of the layer, or several pieces that belong to different bodies of rock. Atlas needs the volume of each piece and the area it shares with its neighbours. Heat can pass through a shared face. A cut drawn purely to divide the work should disappear when its two sides belong to the same heat cell.
+
+Atlas first finds points inside the rock to guide the grid. Once the grid is settled, workers can cut different parts of the layer at the same time. They can skip a block of tiles entirely above or below it. When a cut is needed, one slice gives both halves. The workers can measure the pieces while they still have the shapes in hand. The main process takes the pieces in order and matches the faces.
+
+In [one replay of the second interval](SYSTEMS_REFERENCE.md#building-the-thermal-mesh), six workers helped bring assembly and joining down from about 70 seconds to 54. The processors together did about as much work as before. The workers sent larger replies because they included measurements the main process used to calculate.
+
 ### Why might a worker be idle when work is waiting?
 
 Suppose the first measurement is slow and the next ten finish quickly. Atlas must use the answers in order. It can keep the ten answers without reserving space for ten extra copies of the programs that produced them. During initial measurements it hands a worker's memory booking on to its next batch. The waiting answers still need space, but that worker can get on with the next measurement.
 
 On a first run, Atlas may also have to translate parts of the calculation into machine code. It can prepare two parts at once if there is room. This can shorten startup at the cost of extra memory. A later run can already have both parts ready.
+
+A manual processor allocation lets Atlas keep the requested share even if other programs are busy. The machine can still run more slowly, and memory can still limit the number of workers. In adaptive mode Atlas can also reduce the team when other programs are using the processors.
+
+### When can a shorter calculation give the same answer?
+
+Suppose you want the nearest whole degree. If the temperature lies between 12.31 and 12.34 degrees, the answer must be 12. If the range runs from 12.49 to 12.51, you need more information. Atlas uses this idea when adding fractions for its first heat estimate, at 80 significant digits. When the two ends disagree after rounding, it adds the fractions exactly.
+
+The detailed heat calculation has a different trade-off. Two ways of arranging the same equation can give slightly different last digits. [Small test grids](SYSTEMS_REFERENCE.md#heat-solver-memory-and-time) exposed differences that the saved interval examples missed. That is why the heat balance and the final temperatures matter alongside speed.
 
 ### Why solve a smaller heat problem?
 
