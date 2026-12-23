@@ -165,6 +165,76 @@ def _flux(faces, exact, count, cancel):
     return [A.tree_sum(len(cell), term(cell), zero, lambda: _cancel(cancel)) for cell in incident]
 
 
+def _sum_conductances(gs, G, cancel):
+    count = len(gs)
+    if count == 1:
+        return gs[0]
+    if count == 2:
+        if cancel is not None:
+            _cancel(cancel)
+        return gs[0]+gs[1]
+    denom = G.lcm(*(q.denominator for q in gs))
+    total = G.mpz(0)
+    divexact = G.divexact
+    for q in gs:
+        if cancel is not None:
+            _cancel(cancel)
+        total += q.numerator*divexact(denom, q.denominator)
+    return G.mpq(total, denom)
+
+
+def _flux_grouped(prepared, temperature, delta, cancel):
+    """Each cell's exact net transfer on the GMP route, grouped by pair and (cell, T_wall)."""
+    G = A.exact_library()
+    mpq = G.mpq
+    zero = mpq(0)
+    step = mpq(delta)
+    temps = [mpq(v) for v in temperature]
+    boundary = prepared['boundary']
+    pairs = {}
+    walls = {}
+    parts = [[] for _ in range(prepared['cells'])]
+    for row in prepared['rows']:
+        if cancel is not None:
+            _cancel(cancel)
+        kind = row['kind']
+        if kind == 'interior':
+            i, _ = row['owners'][0]
+            j = row['owners'][1][0]
+            g = row['conductance']
+            if g:
+                pairs.setdefault((i, j) if i < j else (j, i), []).append(g)
+        elif kind == 'temperature':
+            i, _ = row['owners'][0]
+            g = row['conductance']
+            if g:
+                walls.setdefault((i, mpq(boundary[row['face_id']][1])), []).append(g)
+        else:
+            p = mpq(boundary[row['face_id']][1])
+            if p:
+                parts[row['owners'][0][0]].append(p)
+    while pairs:
+        if cancel is not None:
+            _cancel(cancel)
+        (a, b), gs = pairs.popitem()
+        diff = temps[a]-temps[b]
+        if not diff:
+            continue
+        q = _sum_conductances(gs, G, cancel)*diff
+        parts[a].append(q)
+        parts[b].append(-q)
+    while walls:
+        if cancel is not None:
+            _cancel(cancel)
+        (i, tw), gs = walls.popitem()
+        diff = temps[i]-tw
+        if not diff:
+            continue
+        parts[i].append(_sum_conductances(gs, G, cancel)*diff)
+    check = None if cancel is None else (lambda: _cancel(cancel))
+    return [step*A.tree_sum(len(p), p.__getitem__, zero, check) if p else zero for p in parts]
+
+
 def _residual(energy, load, flux):
     # mpq is in lowest terms with a positive denominator, so no second reduction.
     q = A.rational
@@ -352,9 +422,10 @@ def _solve(prepared, old, capacity, dt, source, *, target, budget, workspace,
     _cancel(cancel)
     temperature = [e/c for e, c in zip(energy, cap, strict=True)]
     _observe(observe, 'low-before-physical-ledger')
-    exact = []
+    # Keep exact=None on the GMP route so L.ledger does not retain the per-face mpq list.
+    exact = [] if A.exact_library() is None else None
     raw, faces = L.ledger(prepared, temperature, delta, cancel=cancel, exact=exact)
-    flux = _flux(faces, exact, nc, cancel)
+    flux = _flux(faces, exact, nc, cancel) if exact is not None else _flux_grouped(prepared, temperature, delta, cancel)
     del exact
     balance = _residual(energy, load, flux)
     if any(abs(value) > absolute_target for value in balance):    # the max test, without comparing residuals to each other

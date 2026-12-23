@@ -22,9 +22,13 @@ import json
 import sys
 
 from atlas_shared.errors import AtlasError
-from atlas_tectonics._private.integration.heat.finish_arithmetic import tree_sum
+from atlas_tectonics._private.integration.heat.finish_arithmetic import Arithmetic, tree_sum
 from atlas_tectonics._private.integration.heat.rational_decimal_kernel import dec
 from atlas_tectonics._private.integration.heat.decimal_sparse_core import CallerInventory, OwnedSolve, RoundedFace, RoundedSystem
+
+
+# Directed sums of at most a few hundred terms: 54 bits past the 266 that 80 digits hold.
+SUM_BITS = 320
 
 
 class UnresolvedRounding(ValueError, AtlasError):
@@ -231,6 +235,24 @@ def _fold(terms, zero, cancel):
     return lower, lower if terms[1] is None else _fold_terms(terms[1], zero, check)
 
 
+def _rounded_sum(terms, arithmetic, gmp, cancel):
+    """The Decimal ``_rounded(_fold(terms))`` gives, from an outward enclosure of the sum, or None: the enclosure
+    does not settle it. A sum the enclosure cannot tell from zero, from a tie or from its own Decimal stays exact."""
+    lower, upper = terms[0], terms[0] if terms[1] is None else terms[1]
+    if len(lower) < 2:
+        return None
+    total = arithmetic.zero, arithmetic.zero
+    for term in zip(lower, upper, strict=True):
+        total = arithmetic.add(total, term)
+    bounds = lo, hi = gmp.mpq(total[0]), gmp.mpq(total[1])
+    try:
+        word = _rounded(bounds, '', gmp, cancel)
+    except UnresolvedRounding:
+        return None
+    # A sum that is a Decimal, zero too, keeps the exact route's shorter coefficient.
+    return None if lo <= _q(word, gmp) <= hi else word
+
+
 def assemble(rows, cell_count, boundary, *, witness, budget,
              inventory, cancel=None):
     """Return OwnedAssembly, not an unowned production-issued certificate.
@@ -304,31 +326,37 @@ def _assemble(rows, cell_count, boundary, *, witness, cancel, gmp):
                             factor = bval if sign == 1 else (-bval if sign == -1 else sign*bval)
                             _defer(wall[owner], _scale(bounds, factor))
             certified_rows.append(CertifiedFace(fid, owners, tuple(weights)))
+        arithmetic = Arithmetic(SUM_BITS, cancel)
         rounded_op = []
         for i, row in enumerate(op):
             entries = []
             for j in sorted(row):
                 _check(cancel)
-                bounds = _fold(row.pop(j), zero[0], cancel)
-                if bounds == zero:
-                    continue
-                try:
-                    word = _rounded(bounds, '', gmp, cancel)
-                except UnresolvedRounding as error:
-                    error.args = ('operator '+str((i, j))+error.args[0],)
-                    raise
+                terms = row.pop(j)
+                word = _rounded_sum(terms, arithmetic, gmp, cancel)
+                if word is None:
+                    bounds = _fold(terms, zero[0], cancel)
+                    if bounds == zero:
+                        continue
+                    try:
+                        word = _rounded(bounds, '', gmp, cancel)
+                    except UnresolvedRounding as error:
+                        error.args = ('operator '+str((i, j))+error.args[0],)
+                        raise
                 entries.append((j, word))
             rounded_op.append(tuple(entries))
         rounded_wall = []
         for i, terms in enumerate(wall):
             _check(cancel)
-            bounds = _fold(terms, zero[0], cancel)
+            word = _rounded_sum(terms, arithmetic, gmp, cancel)
+            if word is None:
+                bounds = _fold(terms, zero[0], cancel)
+                try:
+                    word = _rounded(bounds, '', gmp, cancel)
+                except UnresolvedRounding as error:
+                    error.args = ('wall '+str(i)+error.args[0],)
+                    raise
             terms.clear()
-            try:
-                word = _rounded(bounds, '', gmp, cancel)
-            except UnresolvedRounding as error:
-                error.args = ('wall '+str(i)+error.args[0],)
-                raise
             rounded_wall.append(word)
         return CertifiedAssembly(cell_count, tuple(rounded_op), tuple(rounded_wall), tuple(certified_rows),
             sum(map(len, rounded_op)), context_signature(context), boundary_identity,

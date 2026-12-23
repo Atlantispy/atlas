@@ -9,7 +9,7 @@ Single-core, <200 MB RAM checks covering:
 6. certification_resources (screen_plan)
 """
 from concurrent.futures import CancelledError
-from decimal import Decimal as D
+from decimal import Context, Decimal as D, localcontext, ROUND_HALF_EVEN
 from fractions import Fraction as Q
 from itertools import chain
 import random
@@ -187,6 +187,28 @@ class EndpointAssemblyTests(unittest.TestCase):
         polls.clear()
         EA._fold([[G.mpq(1), G.mpq(2), G.mpq(3), G.mpq(4)], None], zero, poll)
         self.assertEqual(len(polls), 3)
+
+    def test_rounded_sum_is_the_exact_sum_rounded_or_left_to_it(self):
+        q, rng, narrow = G.mpq, random.Random(5), G.mpq(1, 10**200)
+        wide = [q(rng.getrandbits(3000)+1, rng.getrandbits(3000)+1) for _ in range(40)]
+        ulp = q(1, 10**79)                      # of a Decimal-80 between 1 and 10
+        settled = [wide, [-x for x in wide], [x*(-1)**k for k, x in enumerate(wide)], [q(1, 3), q(1, 7)],
+                   [q(2, 3)*10**400, q(1, 7)], [q(1), ulp/2+q(1, 3*10**90)]]
+        exact = [[], [q(1, 3)], [q(1, 3), q(-1, 3)], [*wide, *(-x for x in wide)],    # no sum, one term, and zero
+                 [q(1, 3), q(2, 3)], [q(1, 10), q(2, 10)],                            # a sum that is a Decimal
+                 [q(1), ulp/2], [q(1)+ulp, ulp/2],                                    # a tie
+                 [q(1, 3), q(-1, 3)+q(1, 3*10**120)]]                                 # below what 320 bits keep
+        with localcontext(Context(prec=80, rounding=ROUND_HALF_EVEN)):
+            arithmetic = EA.Arithmetic(EA.SUM_BITS)
+            self.assertIsNone(EA._rounded_sum([wide, [x+q(1, 10**70) for x in wide]], arithmetic, G, None))  # ends round apart
+            for sums, known in ((settled, True), (exact, False)):
+                for terms in sums:
+                    for upper in (None, [x+narrow for x in terms]):
+                        word = EA._rounded_sum([terms, upper], arithmetic, G, None)
+                        self.assertEqual(word is not None, known)
+                        if known:
+                            self.assertEqual(word.as_tuple(),
+                                             EA._rounded(EA._fold([terms, upper], q(0), None), '', G).as_tuple())
 
     def test_assemble_parity_zero_boundary_dec_signature_and_labels(self):
         shared_val = Q(3, 4)

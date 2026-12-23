@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev586 - 2026-12-22
+
+- The low-order heat solve needs each matrix entry only to 80 digits, but it added long exact fractions first and then rounded the result. It now adds them with 320-bit lower and upper bounds. When both bounds round to the same 80 digits, the exact sum must round to them too. Any sum the bounds can't settle is still added exactly.
+- The same solve then checks each cell's heat balance exactly. It used to work out every face's transfer separately and add them all. It now adds up the conductances of faces that join the same two cells, or that sit on one cell at the same wall temperature, and applies the temperature difference once. The exact totals are the same. This needs GMP; the Python route is unchanged.
+- One complete low-order solve on a saved second-interval mesh took 16.8 s instead of 98.6 s, with every output identical and about the same peak memory. The two versions started side by side, with made-up temperatures and heat capacities. The bounds settled all 5,676 entries that have more than one term. The effect on a whole interval hasn't been measured.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev585 - 2026-12-22
 
 - A moving partition now also starts its workers when its read-ahead queue is full and holds at least 320 missing rows. Before this they started only at 768. Unchanged cells take places in the same 2,048-entry queue, so on a mesh with many of them 768 missing rows might never fit, and the parent worked out every row itself. The results are the same either way.
