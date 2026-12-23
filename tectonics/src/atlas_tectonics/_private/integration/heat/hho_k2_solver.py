@@ -30,7 +30,7 @@ _K_MAX = 12
 SPLIT = 134217729.
 _MAP_BYTES = None
 _S_WINDOW = 64 << 20
-_FILL_STAGE_BYTES = _COARSE_STAGE_BYTES = 16 << 20
+_FILL_STAGE_BYTES = 16 << 20
 _K_THRESHOLD = None
 _K_WINDOW = 64 << 20
 _K_TRIM, _K_TAIL = 64 << 20, 16 << 20     # copy a block store this small when its unwritten tail is this large
@@ -226,7 +226,7 @@ class _IndexSlices:
         self.store = store
 
     def __getitem__(self, key):
-        return self.store.read_slice(key.start,key.stop,max_copy_bytes=max(_COARSE_STAGE_BYTES,self.store.window_bytes))
+        return self.store.read_slice(key.start,key.stop)
 
 
 class _WindowedCSC:
@@ -1327,6 +1327,7 @@ def _pair_modes(acc, d, cancel, candidate=None):
     piv_data = np.empty(int(dof_ptr[-1]), np.int32)
     k_offsets = np.zeros(m+1, np.int64)
     p_ptr = np.zeros(m+1, np.int64)
+    ptr, gather = acc.top.ptr, 0
     start = 0
     for j in range(m):
         _check(cancel)
@@ -1368,7 +1369,10 @@ def _pair_modes(acc, d, cancel, candidate=None):
         acc.neumann_data[sq0:sq0+span] = P.ravel()
         p_ptr[j+1] = p_ptr[j] + span
         k_offsets[j+1] = k_offsets[j] + k
-    return k_offsets, piv_data, p_ptr
+        # _coarse_matrix's rows, panel, scaled basis and product for this pair.
+        n = int(ptr[eg[0]+1]-ptr[eg[0]])
+        gather = max(gather, n*(ptr.itemsize+8*(g_dim+k)) + 8*g_dim*k)
+    return k_offsets, piv_data, p_ptr, gather
 
 
 def _coarse_matrix(S,d,packed,inc_ptr,inc_pairs,offset,heights,widths,nz,cancel):
@@ -1391,15 +1395,13 @@ def _coarse_matrix(S,d,packed,inc_ptr,inc_pairs,offset,heights,widths,nz,cancel)
             indices = _SparseCursor(reading,S.idx)
             values = _SparseCursor(reading,S.values)
         for j in order:
+            W = rows = None             # free the last pair's before making this one's
             eg, P = ov.eg_view(j), packed.basis(j)
             _check(cancel)
             col = int(eg[0])
             start,end = map(int,S.indptr[col:col+2])
             if windowed:
                 n = end-start
-                amount = n*(S.indptr.itemsize+8*len(eg))
-                if amount > _COARSE_STAGE_BYTES:
-                    raise Refused(('coarse gather exceeds staging',j,amount))
                 rows = np.empty(n,S.indptr.dtype)
                 indices.transfer(start,rows)
                 # Gather the complete C-order advanced-indexing operand.
@@ -1500,7 +1502,7 @@ def _factors(top, cap, dt, stack, cancel, budget, policy, op_lease):
             S, d = _fill(top, cap, dt, data, cancel, acc)
             del acc.inverse, ov.corr_seen
             op_lease.resize(op_lease.count - m)
-            offsets, piv_data, p_ptr = _pair_modes(acc, d, cancel, candidate)
+            offsets, piv_data, p_ptr, gather = _pair_modes(acc, d, cancel, candidate)
             del acc
             nc = int(offsets[-1])
         p_total = int(p_ptr[-1])
@@ -1543,7 +1545,10 @@ def _factors(top, cap, dt, stack, cancel, budget, policy, op_lease):
     amount = 96*nz+1024*nc if direct else L2._bytes(nc,nz,8 if max(nc,nz)>_INDEX32_MAX else 4)
     matrix_lease = stack.enter_context(_ResizableLease(budget,category='heat-hho-twolevel-coarse'))
     matrix_lease.resize(amount)
-    with _workspace(budget,32*nz,'heat-hho-coarse-work'), METER.burst(budget,amount+32*nz):
+    # The caller's 64*width**2 scratch covers the gather on the ledger. The meter doesn't count that.
+    if not isinstance(S,_WindowedCSC):
+        gather = 0
+    with _workspace(budget,32*nz,'heat-hho-coarse-work'), METER.burst(budget,amount+32*nz+gather):
         C = _coarse_matrix(S,d,packed,inc_ptr,inc_pairs,offsets,heights,widths,nz,cancel)
         del inc_ptr, inc_pairs, heights, widths
         incidence.resize(0)
@@ -1611,7 +1616,7 @@ def prepare(assembled,capacity,dt,boundary_kinds,*,cancel=None,coarse_policy=Non
         local_stage = 0 if not hasattr(a, 'K_store') or a.K_store.is_ram else 8*width**2
         # Row unions are streamed, resident arrays and live mappings pay
         # their own leases. Scatter and projection staging do not overlap.
-        stage = max(_FILL_STAGE_BYTES,_COARSE_STAGE_BYTES,_S_WINDOW//8)
+        stage = max(_FILL_STAGE_BYTES,_S_WINDOW//8)
         scratch = slab+local_stage+stage+64*width**2
         with _workspace(a.budget,scratch,'heat-hho-condense') as work:
             if top.cursor is not None:

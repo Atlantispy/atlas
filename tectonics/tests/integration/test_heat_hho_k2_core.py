@@ -1642,8 +1642,16 @@ class DirectHeat(unittest.TestCase):
                 cells = [cell.K.tobytes() for cell in a.cells]
                 gather = stack.enter_context(patch.object(a.K_store,'copy_into',wraps=a.K_store.copy_into))
                 factor = stack.enter_context(patch.object(core,'splu',wraps=core.splu))
+                burst = stack.enter_context(patch.object(core.METER,'burst',wraps=core.METER.burst))
                 p = stack.enter_context(core.prepare(a,cap,DT,{}))
                 self.assertIsNone(a.K_store._active)
+                C,blocks,ptr,sizes = factor.call_args.args[0],p.factors.blocks,p.S.indptr,[0]
+                for j in range(len(blocks) if limit == 1 else 0):
+                    (g,k),mode = blocks.basis(j).shape,blocks.overlap.eg_view(j)[0]
+                    n = int(ptr[mode+1]-ptr[mode])
+                    sizes.append(n*ptr.itemsize+8*(n*g+n*k+g*k))
+                # Only a matrix on disk is copied into owned arrays, and the meter is told their size.
+                self.assertEqual(burst.call_args_list.count(((budget,128*C.nnz+1024*C.shape[0]+max(sizes)),)),1)
                 if window == 4096:
                     self.assertEqual(gather.call_count,len(cap))
                 gather.reset_mock()
@@ -1652,7 +1660,6 @@ class DirectHeat(unittest.TestCase):
                     data = p.S.values.read_slice(0,p.S.nnz,max_copy_bytes=8*p.S.nnz)
                 else:
                     data = p.S.data
-                C = factor.call_args.args[0]
                 old = np.arange(len(cap),dtype=float)
                 with core.solve(p,old,np.zeros_like(old),{}) as result:
                     self.assertIsNone(a.K_store._active)
@@ -1667,15 +1674,13 @@ class DirectHeat(unittest.TestCase):
         baseline = solve(1<<25,1<<20)
         for window in (4096, 1<<16):
             self.assertEqual(solve(1,window),baseline)
-        for key in ('_FILL_STAGE_BYTES','_COARSE_STAGE_BYTES'):
-            with patch.object(core,key,1):
-                try:
-                    solve(1,4096,1 if key == '_FILL_STAGE_BYTES' else 512)
-                except core.Refused as error:
-                    self.assertIn('staging',str(error))
-                    _drop_preserved_workspaces(error)
-                else:
-                    self.fail('oversize stage accepted')
+        try:
+            solve(1,4096,1)
+        except core.Refused as error:
+            self.assertIn('staging',str(error))
+            _drop_preserved_workspaces(error)
+        else:
+            self.fail('oversize stage accepted')
         self.assertEqual(budget.reserved_bytes,entry)
 
     def test_leases_masks_and_refusals(self):

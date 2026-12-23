@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev649 - 2026-12-23
+
+- The heat solver no longer stops when its matrix is on disk and one block needs more than 16 MiB ([#139](https://github.com/Atlantispy/atlas/issues/139)). The in-memory route had no such limit. By calculation, two neighbouring cells sharing 100 faces reached the limit at about 580 different faces. No saved world has been checked for cells that large.
+- The memory meter is now told how much the largest block needs. If that doesn't fit, the run still stops with a memory error. On the direct route, that amount stays reserved until the coarse matrix has been factorised.
+- The calculation is unchanged. In a small test, results from memory and disk are identical.
+- The solver releases each pair's product and row references before starting the next pair.
+- `atlas-shared` remains at `0.1.52`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev648 - 2026-12-23
 
 - In a guarded run, the heat solver now chooses between memory and disk by the real memory left ([#139](https://github.com/Atlantispy/atlas/issues/139)). It used the bookkeeping budget, which can be several times larger than the memory the run may use. A large world could then be stopped before the solver moved anything to disk.

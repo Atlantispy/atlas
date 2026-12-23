@@ -1,6 +1,6 @@
 # Atlas: current development state
 
-**Source baseline** — `remake` on 23 December 2026, tectonics `0.1.0.dev648` and `atlas-shared` `0.1.52`.
+**Source baseline** — `remake` on 23 December 2026, tectonics `0.1.0.dev649` and `atlas-shared` `0.1.52`.
 
 GMP workers now compute piece volumes, first moments and projected faces for aggregate thermal meshes. With six workers, replaying saved IV2 supports through aggregation took 22.4% less wall time than in dev612. Total processor time stayed roughly flat. Peak logical bookings and sampled reply file sizes grew. The [comparison](../CHANGELOG.md#010dev614---2026-12-23) excludes cold setup, collars, face classification and packaging.
 
