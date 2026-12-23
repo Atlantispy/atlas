@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev625 - 2026-12-23
+
+- Measuring how much memory to book for a saved row now takes about half as long. Text is measured where it stands, without a function call and a generator step for each string. The answers are identical, so bookings don't change.
+- On 6,000 saved interface records the measurement took 10.8 microseconds each, down from 21.3, in a rough one-core check. The effect on a full run has not been measured.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev624 - 2026-12-23
 
 - When the scheduler decides whether moving-interface contacts are worth sending to a worker, it now counts the time the parent saves on contacts with a known exact answer. Before, it counted those as saving nothing and kept too much work on the parent. This changes which process does the work, not the results.

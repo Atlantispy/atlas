@@ -50,14 +50,22 @@ _MPQ = None if _lib is None else _lib.mpq
 def _width(value):
     """Input widths without serialising/parsing caller-owned values first."""
     kind = type(value)
-    if kind is Q or (_MPQ is not None and kind is _MPQ):
-        return 64+(abs(value.numerator).bit_length()+value.denominator.bit_length()+7)//8
     if kind is str:
         return 64+len(value)*4
+    # Saved rows are mostly text: measure it in place instead of calling once per string.
     if kind is dict:
-        return 128+sum(_width(k)+_width(v) for k, v in value.items())
-    if kind in (tuple, list):
-        return 64+sum(_width(v) for v in value)
+        total = 128
+        for k, v in value.items():
+            total += 64+len(k)*4 if type(k) is str else _width(k)
+            total += 64+len(v)*4 if type(v) is str else _width(v)
+        return total
+    if kind is list or kind is tuple:
+        total = 64
+        for v in value:
+            total += 64+len(v)*4 if type(v) is str else _width(v)
+        return total
+    if kind is Q or (_MPQ is not None and kind is _MPQ):
+        return 64+(abs(value.numerator).bit_length()+value.denominator.bit_length()+7)//8
     return 64
 
 

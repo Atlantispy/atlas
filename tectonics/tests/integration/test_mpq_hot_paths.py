@@ -295,6 +295,7 @@ class MpqHelperAndTrapTests(unittest.TestCase):
         nested = dict(a=[mpq(3, 5), (mpq(-7, 11), 'ok')], b=mpq(1 << 300, 3))
         nested_q = dict(a=[Q(3, 5), (Q(-7, 11), 'ok')], b=Q(1 << 300, 3))
         self.assertEqual(RI._width(nested), RI._width(nested_q))
+        self.assertEqual(RI._width({1: (None, True), 'a': [Q(-7, 3), {}, 'xy']}), 781)
         self.assertEqual(MH._enc(42), ['0x2a', '0x1'])
         self.assertEqual(MH._enc(True), ['0x1', '0x1'])
         self.assertEqual(MH._enc(0.5), ['0x1', '0x2'])
