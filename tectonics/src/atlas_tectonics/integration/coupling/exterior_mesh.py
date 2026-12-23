@@ -171,7 +171,7 @@ def _face_metrics(ring, plane=None):
     return normal, (mx/denominator, my/denominator, mz/denominator)
 
 
-def _cell_metrics(poly, arena, kernel=None, *, normals=None, normal_owner=None):
+def _cell_metrics(poly, arena, kernel=None, *, normals=None, normal_owner=None, moment=None):
     points = B._points(poly)
     if not points:
         if normals is not None:
@@ -220,6 +220,8 @@ def _cell_metrics(poly, arena, kernel=None, *, normals=None, normal_owner=None):
                 normals.append(normal)
         if not volume6:
             return volume6/6, None
+        if moment is not None:
+            moment.extend((mx/24, my/24, mz/24))    # volume times centroid
         denominator = 4*volume6
         return volume6/6, (mx/denominator, my/denominator, mz/denominator)
 
@@ -433,8 +435,8 @@ def _signed_face(face, sign, centre, centre_scale, *, exact=None, gmp=None):
     by centroid (x) area row by row as numerators over one denominator. Every
     denominator is positive, so clearing them keeps the sense of the
     inequality; the centre is given already cleared, with its denominator.
-    Assembly can pass its retained exact (centroid, area vector). Aggregate
-    callers use the encoded face record; gmp decodes it to native rationals.
+    exact is the face's (centroid, area vector) where assembly kept them.
+    Otherwise the encoded record is decoded, to native rationals with gmp.
     """
     if gmp is None:
         normal = (map(W._decode, face['area_vector_m2']) if exact is None else exact[1])
@@ -537,23 +539,30 @@ def _native_poly(poly, native):
 _FACE_PLANE_ENTRY_BYTES = V._accounting.keep_bytes_from_payload(0, 0, objects=1, base=0)
 
 
-def _assemble(candidates, arena, *, _face_planes=None, _plane_arena=None, _owner_groups=None):
+def _assemble(candidates, arena, *, _face_planes=None, _plane_arena=None, _owner_groups=None, _exact=None,
+              _exact_owner=None):
     """Exact face overlay, including one full collar face vs many subfaces.
 
     _owner_groups maps pieces to their aggregate cell: a face between two
     pieces of one cell still covers both, but is not issued.
+
+    _exact receives what _aggregate_cells would decode from the records: each
+    piece's (volume, *volume times centroid) and each face's (centroid, area
+    vector), by id. _plane_arena books them. On the GMP route _exact_owner,
+    a _NativeRetained on that arena, also holds their surcharge.
 
     On the GMP route the overlay runs on native rationals held only by
     _assembled's frame; their surcharge is released once that frame is gone.
     """
     kernel = B._resident()
     if kernel is B:
-        return _assembled(candidates, arena, None, None, _face_planes, _plane_arena, _owner_groups)
+        return _assembled(candidates, arena, None, None, _face_planes, _plane_arena, _owner_groups, _exact, None)
     with kernel._NativeRetained(arena) as native:
-        return _assembled(candidates, arena, kernel, native, _face_planes, _plane_arena, _owner_groups)
+        return _assembled(candidates, arena, kernel, native, _face_planes, _plane_arena, _owner_groups, _exact,
+                          _exact_owner)
 
 
-def _assembled(candidates, arena, kernel, native, _face_planes, _plane_arena, _owner_groups):
+def _assembled(candidates, arena, kernel, native, _face_planes, _plane_arena, _owner_groups, _exact, _exact_owner):
     groups, cells, shapes = {}, {}, {}
     capture = _OVERLAP_OWNER.get() is not None
     gmp = None if kernel is None else kernel._library
@@ -564,10 +573,17 @@ def _assembled(candidates, arena, kernel, native, _face_planes, _plane_arena, _o
         with B._ChildArena(arena) as scratch, (
             kernel._NativeRetained(scratch) if native is not None else nullcontext()
         ) as owned:
-            normals = []
+            normals, moment = [], None if _exact is None else []
             try:
-                volume, centre = _cell_metrics(poly, arena, kernel, normals=normals,
+                volume, centre = _cell_metrics(poly, arena, kernel, normals=normals, moment=moment,
                                                normal_owner=scratch if owned is None else owned)
+                if _exact is not None:
+                    measured = volume, *moment
+                    if _exact_owner is None:
+                        _plane_arena.keep(measured, 1)
+                    else:
+                        measured = _exact_owner.retain_values(measured, 1)
+                    _exact[key] = measured
                 cells[key] = dict(metadata, cell_id=key, volume_m3=enc(volume), centroid_m=point(centre), faces=[])
                 if native is not None:
                     settled = native.settle_retained((volume,) if centre is None else (volume, *centre))
@@ -583,7 +599,7 @@ def _assembled(candidates, arena, kernel, native, _face_planes, _plane_arena, _o
                         groups.setdefault(plane, []).append((handle, sign, flat))
             finally:
                 normals.clear()
-                normal = item = None
+                normal = item = moment = measured = None
     faces, face_keys = [], {}
     def issue(plane, poly, owners, encoded_plane):
         ring = _ring3(plane, poly)
@@ -596,9 +612,9 @@ def _assembled(candidates, arena, kernel, native, _face_planes, _plane_arena, _o
         record = dict(face_id=key, centroid_m=point(centre), area_vector_m2=point(normal),
                       owners=[c for c, _ in owners], kind=kind, vertices_m=vertices)
         if native is None:
-            arena.keep(centre + normal, 1)
+            (arena if _exact is None else _plane_arena).keep(centre + normal, 1)
         else:
-            settled = native.retain_values(centre + normal, 1)
+            settled = (_exact_owner or native).retain_values(centre + normal, 1)
             centre, normal = settled[:3], settled[3:]
         face_keys[key] = centre, normal
         if _face_planes is not None:
@@ -687,6 +703,8 @@ def _assembled(candidates, arena, kernel, native, _face_planes, _plane_arena, _o
     for a, b in zip(faces, faces[1:]):
         if face_keys[a['face_id']] == face_keys[b['face_id']]:
             raise V.VolumeError('two thermal faces share a centroid and area vector')
+    if _exact is not None:
+        _exact.update(face_keys)
     order = sorted(cells, key=lambda k: shapes[k][1])
     rank = {f['face_id']: i for i, f in enumerate(faces)}
     for cell in cells.values():

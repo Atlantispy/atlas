@@ -221,22 +221,23 @@ def _thermal_boxes(voxel, subdivisions, budget, *, shared_lines=None, poly=None)
             tuple(lines[j][at[j]+1] for j in range(3)), voxel.origin_m, voxel.basis, budget=budget)
 
 
-def _aggregate_cells(cells, faces, groups, boxes, arena):
+def _aggregate_cells(cells, faces, groups, boxes, arena, exact=None):
     """Cancel only internal facets and sum exact moments, never physical stocks.
 
     The result is admitted only with a centre in its strict star-shaped kernel.
     HMM needs that kernel and the full first-moment identity, not convexity of
     each original radial approximation. No face, capacity or material is lost.
     On the GMP route the sums run on native rationals held only by _aggregated's frame.
+    exact is what _assemble kept of these pieces and faces. Without it their records are decoded.
     """
     route = B._resident()
     if route is B:
-        return _aggregated(cells, faces, groups, boxes, arena, None, None)
+        return _aggregated(cells, faces, groups, boxes, arena, None, None, exact)
     with route._NativeRetained(arena) as native:
-        return _aggregated(cells, faces, groups, boxes, arena, route, native)
+        return _aggregated(cells, faces, groups, boxes, arena, route, native, exact)
 
 
-def _aggregated(cells, faces, groups, boxes, arena, route, native):
+def _aggregated(cells, faces, groups, boxes, arena, route, native, exact=None):
     gmp = None if route is None else route._library
     mpq = None if gmp is None else gmp.mpq
     zero = Q(0) if mpq is None else mpq(0)
@@ -257,14 +258,17 @@ def _aggregated(cells, faces, groups, boxes, arena, route, native):
             centre = (decode(c0), decode(c1), decode(c2))
             merged[key] = dict(p0, cell_id=key, volume_m3=p0['volume_m3'], centroid_m=list(p0['centroid_m']), faces=[])
         else:
-            volumes = [decode(c['volume_m3']) for c in pieces]
-            volume = sum(volumes, zero)
-            mx = my = mz = zero
-            for v, c in zip(volumes, pieces, strict=True):
-                c0, c1, c2 = c['centroid_m']
-                mx += v*decode(c0)
-                my += v*decode(c1)
-                mz += v*decode(c2)
+            volume = mx = my = mz = zero
+            for c in pieces:
+                if exact is None:
+                    v = decode(c['volume_m3'])
+                    x, y, z = (v*decode(q) for q in c['centroid_m'])
+                else:
+                    v, x, y, z = exact[c['cell_id']]
+                volume += v
+                mx += x
+                my += y
+                mz += z
             centre = (mx/volume, my/volume, mz/volume)
             merged[key] = dict(pieces[0], cell_id=key, volume_m3=enc(volume), centroid_m=encode_point(centre), faces=[])
         if native is not None:
@@ -286,7 +290,8 @@ def _aggregated(cells, faces, groups, boxes, arena, route, native):
     for key, cell in merged.items():
         cell_volume, centre = metrics[key]
         about, scale = E._cleared(centre, gmp)
-        rows = [E._signed_face(by_face[fid], sign, about, scale, gmp=gmp) for fid, sign in cell['faces']]
+        rows = [E._signed_face(by_face[fid], sign, about, scale, exact=None if exact is None else exact[fid], gmp=gmp)
+                for fid, sign in cell['faces']]
         # normal.centre >= normal.centroid is area.(centroid-centre) <= 0. The
         # rational planes are built only for a cell that needs a kernel point,
         # with the same values in the same order for the same clips.
@@ -1055,12 +1060,15 @@ def _build_differential_mesh(funding, bounds, supports, *, endpoint,
         total_error = _round_stored_deviation(total_error, width)
         with B._ChildArena(arena) as match_scratch:
             face_planes = {}
-            cells, faces = E._assemble(_LIVE_MESH.drain(candidates) if _LIVE_MESH is not None else candidates,
-                                       arena, _face_planes=face_planes, _plane_arena=match_scratch,
-                                       _owner_groups=groups)
-            del candidates
-            if aggregate:
-                cells, faces = _aggregate_cells(cells, faces, groups, boxes, arena)
+            route, exact = B._resident(), {} if aggregate else None
+            with (nullcontext() if route is B or not aggregate else route._NativeRetained(match_scratch)) as held:
+                cells, faces = E._assemble(_LIVE_MESH.drain(candidates) if _LIVE_MESH is not None else candidates,
+                                           arena, _face_planes=face_planes, _plane_arena=match_scratch,
+                                           _owner_groups=groups, _exact=exact, _exact_owner=held)
+                del candidates
+                if aggregate:
+                    cells, faces = _aggregate_cells(cells, faces, groups, boxes, arena, exact)
+                    exact.clear()    # before their surcharge ends
             by_cell = {c['cell_id']: c for c in cells}
             required_thermal = _classify_faces(faces, face_planes, boxes, radials, by_cell, match_scratch)
             del face_planes

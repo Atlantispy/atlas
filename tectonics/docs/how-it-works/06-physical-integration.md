@@ -2086,7 +2086,12 @@ the overlapped chain is not an isolated speed benchmark.
 
 During thermal mesh assembly the same triangle cross products give the
 directed face area and the cell volume contributions. Each face keeps its
-exact plane through aggregation. The builder compares planes without regard
+exact plane through aggregation. A cell made of several pieces sums
+the exact volumes and moments kept from assembly. Every cell's closure check
+uses the kept face centroids and area vectors. A cell with one piece, or one
+that needs a separate metric point, still reads some values from its records.
+The kept values count against the memory budget while they are held.
+The builder compares planes without regard
 to sign when identifying boundaries, giving Cartesian faces priority over
 radial facets. Clipping still uses oriented planes. The matching tables
 count against the memory budget until classification finishes.

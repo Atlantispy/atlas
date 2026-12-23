@@ -1,4 +1,5 @@
 """Track A (#115 Tranche 2): exterior_mesh and differential_mesh gmpy2.mpq parity and guards."""
+from contextlib import nullcontext
 from fractions import Fraction as Q
 import hashlib
 import json
@@ -90,8 +91,13 @@ def _assemble_aggregate_case(budget):
             candidates.append((part, B._box(sub), dict(kind='exterior', logical_cell_id=l_key, piece=piece)))
             groups[part] = l_key
 
-        cells, faces = E._assemble(candidates, arena)
-        agg_cells, agg_faces = H._aggregate_cells(cells, faces, groups, boxes, arena)
+        kernel, exact = B._resident(), {}
+        with nullcontext() if kernel is B else kernel._NativeRetained(arena) as held:
+            cells, faces = E._assemble(candidates, arena, _plane_arena=arena, _exact=exact, _exact_owner=held)
+            agg_cells, agg_faces = H._aggregate_cells(cells, faces, groups, boxes, arena, exact)
+            exact.clear()
+        decoded = H._aggregate_cells(cells, faces, groups, boxes, arena)
+        assert (agg_cells, agg_faces) == decoded, 'kept values and records must agree'
     digest = hashlib.sha256(
         json.dumps(dict(cells=agg_cells, faces=agg_faces), sort_keys=True, separators=(',', ':')).encode()
     ).hexdigest()

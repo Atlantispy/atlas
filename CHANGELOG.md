@@ -3,6 +3,15 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev610 - 2026-12-23
+
+- When the thermal mesh joins pieces into cells, it now uses the exact volumes, moments, face centroids and area vectors that assembly has just calculated. It used to read most of them back from their text records and multiply each centroid by its volume again.
+- Assembling and joining the pieces of every eighth saved support from the end of the second interval (556 of 4,446) took 7.043 seconds on one core instead of 7.739, or 9.0% less, and 9.2% less processor time. These are means of six runs per version in three ABBA blocks against dev608. Joining alone took 1.630 seconds instead of 2.377. The slowest new run was faster than the fastest old one, and all twelve runs gave the same cells and faces.
+- A separate comparison on all 4,446 supports also gave the same cells and faces, and showed the memory cost. Private memory rose by 1,053 MB during the step instead of 956, and its peak memory reservation was 2,909 MB instead of 2,574. The kept values are released once the pieces are joined.
+- Both comparisons leave out the collar cells and measure this step alone. They give no whole-mesh or interval timing, and no interval memory peak.
+- Six line links in the shared engineering index pointed to the wrong line and are corrected.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev609 - 2026-12-23
 
 - After witness refinement the differential thermal mesh can send work to workers once 64 eligible supports are waiting. The parent keeps support order, handles supports without booked material and computes missing replies locally. Workers close before face matching.
