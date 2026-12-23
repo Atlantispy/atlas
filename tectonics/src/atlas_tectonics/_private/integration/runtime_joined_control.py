@@ -411,11 +411,11 @@ def _advance_current_interval(_fresh_mode, /, test, case, workflow, *, current, 
                         component_partition=partition, budget=budget,
                         endpoint_checkpoints=endpoint_checkpoints) as final_trace:
                     solution = iteration.certify(proposal, final_trace, bounds,
-                        max_l2_error_squared=10000, max_work_error=10000)
+                        **T.REPORT_ONLY_TRACE_LIMITS)
                 return solution
             solution = iteration.saved_certify(endpoint_checkpoints, proposal, bounds, [
                 str(final_trace_max_leaves), str(width), str(trace_moment_width(case['native'])),
-                list(case.get('radial_layer', (10, 0, 3))), 10000, 10000], certify)
+                list(case.get('radial_layer', (10, 0, 3))), *T.REPORT_ONLY_TRACE_LIMITS.values()], certify)
         except Exception as error:
             # Failure-only replay operands of the final-rate trace and of the
             # exact carried-volume closure: an unmet plate or component moment

@@ -1,5 +1,6 @@
 """Seeded worlds before mechanics (design seeded-world-iv-chain-r3): profile admission, placement and refusals,
 the seeded fixture's controls and bounds, and the fixture routes that must not move."""
+from contextlib import nullcontext
 import dataclasses
 from fractions import Fraction as Q
 import io
@@ -7,6 +8,7 @@ import itertools
 import json
 import os
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 
@@ -14,18 +16,22 @@ import numpy as np
 
 from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 from atlas_shared.execution.world_spec import validate_world_spec
+from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics._private.integration import run_fresh_interval as F
 from atlas_tectonics._private.integration import fresh_interval_driver as DRIVER
 from atlas_tectonics._private.integration import runtime_collar_funding as FUNDING
+from atlas_tectonics._private.integration import runtime_interval_predictor as PREDICTOR
 from atlas_tectonics._private.integration import runtime_joined_control as JOINED
 from atlas_tectonics._private.integration import world_preflight as PREFLIGHT
 from atlas_tectonics._private.integration.heat import initial_spatial_owner as SPATIAL
 from atlas_tectonics.integration.geometry import differential_coupling as COUPLING
 from atlas_tectonics.integration.geometry import differential_geometry as GEOMETRY
 from atlas_tectonics.integration.geometry import differential_mesh as MESH
+from atlas_tectonics.integration.geometry import differential_trace as TRACE
 from atlas_tectonics._private.integration.heat import runtime_radial_fixture as RF
 from atlas_tectonics._private.integration.world_preflight import world_preflight
 from atlas_tectonics._private.regional import runtime_regional_source as S
+from atlas_tectonics.regional.execution3d import PreparedRegionalStokes3D
 
 
 if __package__ == 'integration':
@@ -171,6 +177,59 @@ class SeededFixture(unittest.TestCase):
             self.assertGreater(JOINED.stream_allowance(partition, interval, 8, force_control=control)[0], 0)
             with self.assertRaisesRegex(ValueError, "control's declared world"):
                 JOINED.stream_allowance(partition, interval, 8)
+
+    def test_an_earth_sized_million_year_trace_is_recorded_not_refused(self):
+        # A fixed limit of 10,000 refused this step (#125): the squared error is about 367,000 m4/s.
+        duration, budget = 3.15576e13, WorkBudget(1 << 30)
+        with RF.differential_fixture_for_world(validate_world_spec(world(2, 6371000.0)), budget=budget) as case:
+            control, network, native = case['force_control'], case['source'][0].network, case['native']
+            boundary = control.boundary(network)
+            plates = boundary.left_plate_id, boundary.right_plate_id
+            rates = np.array([[0., 0., 1e-16 if plate == control.plates[0] else 0.] for plate in network.plate_ids])
+            motion = COUPLING._motion_from_rates(network, network.step+1, duration, rates, case['supplies'], case['sinks'])
+            interval = GEOMETRY.prepare_differential_interval(network, motion, end_time_s=network.time_s+duration,
+                angular_velocity_by_plate_rad_s=dict(zip(network.plate_ids, map(tuple, rates), strict=True)),
+                max_leaves=64, budget=budget)
+            current, start = SPATIAL.initial_partition(case, max_components=4096)
+            finite = SimpleNamespace(state_id='s', _owner=SimpleNamespace(owner_id='o'), record=lambda: dict(
+                stocks=case['finite_rows'], registry_id=case['registry'].registry_id))
+            partition = GEOMETRY.prepare_interval_partition(start, interval, case['funding'], case['source'][0],
+                case['collar'], finite_stock_state=finite, max_components=4096, budget=budget)
+            width, _ = JOINED.stream_allowance(partition, interval, 8, force_control=control)
+            basis, _ = control.basis(network, plates)
+            with PreparedRegionalStokes3D(native.cells, native.lengths_m, native._cs.viscosity_pa_s, native._pattern,
+                    scales=native._ms, reference_viscosity_pa_s=native._cs.viscosity_pa_s, frame_id=native._frame,
+                    vertical_datum=native._datum, material_source=native.plan_id, method='direct',
+                    physical_mean_pressure_pa=None, budget=budget, **native._pressure_reference_args) as prototype, \
+                    mock.patch.object(PREDICTOR.R, 'PreparedRegionalDriving', lambda *a, **k: nullcontext(a[4])):
+                build = PREDICTOR.interval_predictor(case, network=network, current=current, prototype=prototype,
+                    forcing=None, exterior=None, prepared=None, pressure=None, plates=plates, boundary=boundary,
+                    basis=basis, global_basis=None, force_control=control)
+                with build(interval, partition, width) as lift:
+                    trace, omega = lift._trace, rates[[network.plate_ids.index(p) for p in plates]]
+                    reaction, velocity = np.ones(trace.modes().shape[1:]), trace.velocity(omega)
+                    account = lift.trace_account(omega, reaction)
+                    # The same trace through the final audit, whose stage and force are stand-ins.
+                    record, described = trace._interval.record(), trace.descriptor()
+                    mechanics = SimpleNamespace(result_id='m', nbytes=0, array=lambda name: velocity if name == 'velocity_m_s' else reaction)
+                    faces = SimpleNamespace(_collar=None, measure_id='f', validate_source=lambda *a: None,
+                        _stage=SimpleNamespace(result_id='g', source_stage=SimpleNamespace(initial_mechanics=mechanics)),
+                        record=lambda: dict(mechanical_result_id='m', volume_map_id=described['volume_map_id'], parent_state_id='p',
+                                            start_time_s=record['start_time_s'], end_time_s=record['end_time_s']))
+                    force = SimpleNamespace(result_id='r', array=lambda name: omega, descriptor=lambda: dict(
+                        schema=TRACE.D.SCHEMA+'.result', native_result_id='m', time_s=0, algebra_relative_residual=0.,
+                        virtual_work_relative_residual=0., driving=dict(network_id=record['parent_network_id'], plate_ids=plates,
+                            material_source=described['material_source'], lift=dict(trace=described))))
+                    audit = TRACE.audit_interval_solution(trace, faces, force, budget=budget, **TRACE.REPORT_ONLY_TRACE_LIMITS).record()
+                    with self.assertRaisesRegex(TectonicsError, 'exceeds caller-declared bounds'):
+                        trace.error_and_work(omega, reaction, max_l2_error_squared=10000, max_work_error=None)
+        self.assertEqual(audit['trace_account']['l2_error_squared_bounds'], account['l2_error_squared_bounds'])
+        self.assertIsNone(audit['max_l2_error_squared'])
+        error, (low, high) = (TRACE.W._decode(account['l2_error_squared_bounds'][1]),
+                              map(TRACE.W._decode, account['rigid_l2_energy_bounds']))
+        self.assertGreater(error, 10000)
+        self.assertLess(high-low, low/1000)
+        self.assertLess(error, low/10)
 
     def test_funding_limits_scale_with_the_cell(self):
         for build, cell in ((lambda budget: RF.differential_fixture_for_world(validate_world_spec(world()), budget=budget),

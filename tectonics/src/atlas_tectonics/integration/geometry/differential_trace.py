@@ -29,6 +29,14 @@ from atlas_shared.exact.exact_arithmetic import CarrySum
 from atlas_shared.execution.budgets import _workspace
 
 
+# What every production trace passes: its error is recorded, never refused by size (#125).
+REPORT_ONLY_TRACE_LIMITS = dict(max_l2_error_squared=None, max_work_error=None)
+
+
+def _encoded_limit(value):
+    return None if value is None else V._encoded(W._q(value))
+
+
 def _add_pair(left, right):
     return left[0]+right[0], left[1]+right[1]
 
@@ -1022,6 +1030,10 @@ class PreparedDifferentialTrace:
         nodal reaction. It is not a bound on an uncomputed continuum traction.
         Squared error has units m4/s2 (endpoint) or m4/s (interval); work is W
         or J respectively. All physical moment intervals remain exact here.
+        ``rigid_l2_energy_bounds`` is the squared rigid plate velocity over the
+        same faces and in the same units, so it gives the error a scale. It
+        changes with the reference frame. A lower bound of zero gives no scale.
+        A limit of None is not applied.
         """
         self._live()
         # The exact residual/energy sums need new numerators and denominators;
@@ -1045,20 +1057,23 @@ class PreparedDifferentialTrace:
         # The mass terms share the fixed grid's denominator; the load and energy terms do not (#114).
         entries = _mass_entries(self._exact_scalar_mass, self._index)
         lo = hi = sum((value*d[i]*d[j] for i, j, value in entries), Q(0))
-        terms = CarrySum((Q(0), Q(0)), combine=_add_pair)
+        totals = []
         for values, coefficients in ((self._exact_load, lambda i, j: -2*d[i]*omega[j]),
                                      (self._exact_energy, lambda i, j: omega[i]*omega[j])):
+            terms = CarrySum((Q(0), Q(0)), combine=_add_pair)
             for (i, j), (a, b) in values.items():
                 coefficient = coefficients(i, j)
                 terms.add((coefficient*(a if coefficient >= 0 else b), coefficient*(b if coefficient >= 0 else a)))
-        extra_lo, extra_hi = terms.total()
-        lo, hi = lo+extra_lo, hi+extra_hi
+            totals.append(terms.total())
+        load, energy = totals
+        lo, hi = lo+load[0]+energy[0], hi+load[1]+energy[1]
         r = shaped_finite_array(reaction, self._full.shape[1:], 'actual native reaction', '', ' has an incompatible shape or nonfinite value').ravel()[self._fixed]
         dual = _dual_solve(self._indices, self._mass_s, self._masses, r)
         norm2 = _dual_bound(self._exact_scalar_mass, self._index, r, dual, self._lower_eigenvalue)*self._duration**2
         work2 = hi*norm2
-        limit, work_limit = W._q(max_l2_error_squared), W._q(max_work_error)
-        if min(limit, work_limit) < 0 or hi > limit or work2 > work_limit**2:
+        limit, work_limit = (None if v is None else W._q(v) for v in (max_l2_error_squared, max_work_error))
+        if ((limit is not None and (limit < 0 or hi > limit)) or
+                (work_limit is not None and (work_limit < 0 or work2 > work_limit**2))):
             raise TectonicsError('actual differential FE trace/work error exceeds caller-declared bounds')
         torque, contraction_error = D._fsum_contract(self._full, np.asarray(reaction))
         flux = []
@@ -1074,6 +1089,7 @@ class PreparedDifferentialTrace:
                 flux[-1]['represented_bounds'] = list(map(V._encoded, represented))
                 flux[-1]['outside_enclosure'] = V._encoded(max(Q(0), bounds[0]-represented[1], represented[0]-bounds[1]))
         result = dict(trace_id=self.trace_id, l2_error_squared_bounds=[V._encoded(max(Q(0), lo)), V._encoded(hi)],
+            rigid_l2_energy_bounds=[V._encoded(max(Q(0), energy[0])), V._encoded(energy[1])],
             discrete_traction_l2_squared_upper=V._encoded(norm2), work_error_squared_upper=V._encoded(work2),
             boundary_cell_normal_integrals=flux,
             projected_plate_torque_n_m=torque.reshape(2, 3).tolist(),
@@ -1110,7 +1126,6 @@ class DifferentialPlateBoundaryLift(D.PlateBoundaryLift):
                  max_l2_error_squared, max_work_error, budget):
         self._guard = None
         record = trace.descriptor(); plan = native.descriptor()
-        limits = W._q(max_l2_error_squared), W._q(max_work_error)
         basis = np.asarray(angular_rate_basis, dtype=float)
         D.D.solve_torque(basis.T@basis, np.zeros(basis.shape[1]))
         if basis.shape[1] < 6:
@@ -1131,7 +1146,7 @@ class DifferentialPlateBoundaryLift(D.PlateBoundaryLift):
             points = origin+native.coordinates('velocity')@orientation.T
             points_digest = _digest_array(points)
             self._budget, self._trace = budget, trace
-            self._trace_limits = limits
+            self._trace_limits = max_l2_error_squared, max_work_error
             self.plate_ids = trace._plate_ids
             self._full, self._basis = trace._full, frozen(basis)
             self._modes = frozen(np.einsum('ak,aij->kij', basis, self._full))
@@ -1147,7 +1162,7 @@ class DifferentialPlateBoundaryLift(D.PlateBoundaryLift):
                 physical_volume_binding=physical, trace=record, angular_rate_basis=basis.tolist(),
                 physical_points_sha256=points_digest, modes_sha256=_digest_array(self._modes),
                 map_source=map_source, constraint_source=constraint_source,
-                max_l2_error_squared=V._encoded(limits[0]), max_work_error=V._encoded(limits[1]),
+                max_l2_error_squared=_encoded_limit(max_l2_error_squared), max_work_error=_encoded_limit(max_work_error),
                 pressure_reference=self._pressure_reference,
                 rule='issued physical owned-face Q2 projection; force transfer is its algebraic adjoint',
                 scope='same-time open-base mechanics; actual basal inventory and interval transport remain separately owned')
@@ -1212,8 +1227,8 @@ def audit_interval_solution(trace, native_faces, force_exchange, *,
             parent_state_id=native['parent_state_id'], start_time_s=interval['start_time_s'],
             end_time_s=interval['end_time_s'], material_source=descriptor['material_source'],
             angular_velocity_rad_s=expected, trace_account=account,
-            max_l2_error_squared=V._encoded(W._q(max_l2_error_squared)),
-            max_work_error=V._encoded(W._q(max_work_error)),
+            max_l2_error_squared=_encoded_limit(max_l2_error_squared),
+            max_work_error=_encoded_limit(max_work_error),
             force_algebra_relative_residual=force['algebra_relative_residual'],
             force_virtual_work_relative_residual=force['virtual_work_relative_residual'],
             velocity_replaced=False, source_heat_reapplied=False,

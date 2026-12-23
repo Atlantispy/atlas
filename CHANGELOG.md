@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev635 - 2026-12-23
+
+- Removed four fixed limits of 10,000 on the boundary trace's squared error and reaction work ([#125](https://github.com/Atlantispy/atlas/issues/125)). No derivation of the number was found in the code that used it. It could admit errors far above plate speed on short steps, yet reject the boundary trace in a million-year Earth-sized test case.
+- Runs now record both quantities without refusing a trace for their size. A caller with a real physical budget can still pass one, and a trace that exceeds it is refused.
+- Each record also gives the squared rigid plate velocity over the same faces, so the error can be judged against the motion. On the Earth-sized test world the squared error is 3.8% of it for one second and for one million years. This scale depends on the reference frame.
+- The computed trace and its error bounds are unchanged. An interval solution saved by an earlier version is computed again. A regression test covers the million-year step.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev634 - 2026-12-23
 
 - Fixed a gap that could open in the thermal mesh at the inner sphere. A piece of rock too small to get its own cell can still lie between the sphere and the flat facets, so its neighbours left a hole. The mesh now adds grid lines there until the facets meet the sphere ([#129](https://github.com/Atlantispy/atlas/issues/129)).

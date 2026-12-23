@@ -57,7 +57,7 @@ def interval_predictor(case, *, network, current, prototype, forcing, exterior, 
                 boundary.boundary_id, angular_rate_basis=basis,
                 map_source='actual complete material component masks',
                 constraint_source=force_control.constraint_source,
-                max_l2_error_squared=10000, max_work_error=10000, budget=budget) as lift, \
+                **T.REPORT_ONLY_TRACE_LIMITS, budget=budget) as lift, \
              R.PreparedRegionalDriving(network, forcing, exterior, prepared, lift, budget=budget,
                 differential_pressure=pressure, pressure_native=prototype,
                 global_angular_rate_basis=global_basis,

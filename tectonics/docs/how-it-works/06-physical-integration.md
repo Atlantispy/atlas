@@ -2874,8 +2874,22 @@ squared trace error and a discrete reaction work bound of 1.182 W at
 the fixed rates. The synthetic sharp projection reproduced these figures.
 Its solved-rate estimates were 3.42e-11 m⁴/s² and 1.43e-10 W. These
 endpoint quantities differ from interval integrals in m⁴/s and J.
-The estimates do not certify continuum traction or justify changing the
-stored trace limits.
+The estimates do not certify continuum traction.
+
+A run records these two quantities and does not refuse a trace because of
+their size. Four fixed limits of 10,000 used to do that. No derivation of
+the number was found in the code that used it, and one number cannot serve
+every world: the squared error grows with face area, plate speed and
+duration. The same fixed bound could admit errors far above plate speed on
+short steps yet reject the boundary trace in a million-year Earth-sized test
+case. Each record now also gives the squared rigid plate velocity over the
+same faces, in the same units, so a reader can judge the error against the
+motion. That scale depends on the reference frame, because adding one
+rotation to both plates changes it and leaves the error alone. If its lower
+bound is zero, it gives no scale. Nothing now caps the discrete reaction
+work of a current-state or interval trace; the torque balance is a separate
+check. A caller that has a real physical budget can still pass it, and a
+trace that exceeds it is refused.
 
 The physical projector selects independent constraints in the original
 degree-of-freedom order. Each face normal concerns one velocity component,
