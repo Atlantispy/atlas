@@ -37,8 +37,8 @@ def _greatest(lo, hi, steps):
     return bits if lo <= value <= hi else None
 
 
-def _row(stock, moves, limits, cap, floor, ceiling):
-    """Intersect the exact dyadic offset lattice with the public projection."""
+def _row(stock, moves, limits):
+    """Intersect the exact dyadic offset lattice with the exact energy limits."""
     origin = stock + sum(min(d, 0) for _, d in moves)
     unit = min((abs(d) for _, d in moves), default=Q(1))
     steps = []
@@ -51,28 +51,6 @@ def _row(stock, moves, limits, cap, floor, ceiling):
     total = sum(w for w, _, _ in steps)
     lo = max(0, int(-((origin-limits[0])//unit)))
     hi = min(total, int((limits[1]-origin)//unit))
-
-    def projected(x):
-        return float(origin+x*unit)/cap
-
-    if lo <= hi and projected(lo) < floor:
-        a, b = lo, hi+1
-        while b-a > 1:
-            mid = (a+b)//2
-            if projected(mid) < floor:
-                a = mid
-            else:
-                b = mid
-        lo = b
-    if lo <= hi and projected(hi) > ceiling:
-        a, b = lo-1, hi
-        while b-a > 1:
-            mid = (a+b)//2
-            if projected(mid) > ceiling:
-                b = mid
-            else:
-                a = mid
-        hi = a
     if lo > hi:
         raise Refused('no admissible adjacent stock')
     return None if (lo, hi) == (0, total) else (lo, hi, steps)
@@ -386,7 +364,7 @@ class _Finish:
 
     def admissible(self, stock, active, ideal, rounding, *, raw=False):
         t = self.public(stock)
-        if not np.isfinite(t).all() or np.any(t < self.floor) or np.any(t > self.ceiling):
+        if not np.isfinite(t).all():
             return False
         for i, (e, (l, h), (a, b)) in enumerate(zip(stock, self.limits, self.projected, strict=True)):
             if not (l <= e <= h and a <= t[i] <= b):
@@ -446,7 +424,7 @@ class _Finish:
             moves[j].append((f, delta))
         rows = {}
         for i, steps in enumerate(moves):
-            row = _row(stock[i], steps, self.limits[i], self.capacity[i], self.floor, self.ceiling)
+            row = _row(stock[i], steps, self.limits[i])
             if row is not None:
                 rows[i] = row
         flips = _adjacent(rows, self.stats, self.check)
@@ -512,7 +490,7 @@ class _Finish:
                     if oracle:
                         state = self.rebuild(psi, alternatives=True)
                     flux, stock, ideal, rounding, _ = state
-                    if converged and self.admissible(stock, sides, ideal, rounding):
+                    if self.admissible(stock, sides, ideal, rounding):
                         return flux, stock
                     if oracle:
                         self.adjacent(state)

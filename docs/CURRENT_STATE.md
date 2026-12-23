@@ -1,6 +1,6 @@
 # Atlas: current development state
 
-**Source baseline** — `remake` on 23 December 2026, tectonics `0.1.0.dev629` and `atlas-shared` `0.1.49`.
+**Source baseline** — `remake` on 23 December 2026, tectonics `0.1.0.dev630` and `atlas-shared` `0.1.49`.
 
 GMP workers now compute piece volumes, first moments and projected faces for aggregate thermal meshes. With six workers, replaying saved IV2 supports through aggregation took 22.4% less wall time than in dev612. Total processor time stayed roughly flat. Peak logical bookings and sampled reply file sizes grew. The [comparison](../CHANGELOG.md#010dev614---2026-12-23) excludes cold setup, collars, face classification and packaging.
 
@@ -79,12 +79,13 @@ to zero at exit. The separate diagnostic ledger peaked at 28.49 GB under
 its own ceiling of 2^62 bytes. Neither ledger measures physical memory,
 and their peaks cannot be added to obtain a memory total.
 
-**Temperature limits in direct heat steps.** A single cell with one fixed
-temperature wall can still refuse a step when the stored energy divided by heat
-capacity rounds outside the allowed temperature range. This test exercised the
-final correction in isolation. At each temperature, the same 1,000 sampled heat
-capacities were used for a lower overshoot, an upper overshoot and a nominal
-zero-width interval. The directional rate covers only the 2,000 overshoots.
+**Temperature limits in direct heat steps.** Prior to `0.1.0.dev630`, a single cell
+with one fixed temperature wall could refuse a step when the stored energy divided
+by heat capacity rounded outside the unprojected allowed temperature range. The
+baseline sweep below (`dev336`, `18,000` rows) exercised the final correction in
+isolation. At each temperature, the same 1,000 sampled heat capacities were used
+for a lower overshoot, an upper overshoot and a nominal zero-width interval. The
+directional rate covers only the 2,000 overshoots.
 
 | Wall (K) | Lower refusals | Upper refusals | Nominal zero-width refusals | All refusals / 3,000 | Directional rate |
 | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -95,20 +96,45 @@ zero-width interval. The directional rate covers only the 2,000 overshoots.
 | 6,000 | 51 | 44 | 0 | 95 | 4.75% |
 | 100,000 | 66 | 60 | 0 | 126 | 6.3% |
 
-In `hho_k2_finish.py` at `75f4705f`, each refusal followed the public range
-check (line 388) and the lower or upper projection in `_row` (lines 59 or 68).
-With no interior face to adjust, line 77 rejected the step. Every refusal
-released the reservation without returning the uncorrected high-order result.
+In `hho_k2_finish.py` through `1c90d0cb`, each refusal followed the unprojected
+public range check in `admissible` and the lower or upper projection in `_row`.
+With no interior face to adjust, `_row` raised `Refused`, and the surrounding
+scope released the reservation without returning the uncorrected high-order
+result.
 
-An insulated eight-cell mesh had **0 refusals in 16 steps**. Each step started
-with one corner 100 K hotter than the nominal base of 1,000, 2,000, 4,000 or
-6,000 K. Four capacity vectors were used at each temperature. Every step had
-four active cells and nine edited faces. All 16 issued on the first corrective
-arm (`issued_F`) within the temperature range set by the loaded energies and
-capacities. None reached `adjacent()` at line 516. These steps leave that repair
-untested, and the cell observations are dependent. The frequency of refusals
-at realistic temperatures on the full seeded regional mesh remains unmeasured
-([#123](https://github.com/Atlantispy/atlas/issues/123)).
+In `0.1.0.dev630` ([#130](https://github.com/Atlantispy/atlas/issues/130)),
+`hho_k2_finish.py` (`_row`, `admissible` and `arm`) was aligned with the live
+`r2` `public_float.enclosed` publication contract: the direct unprojected
+`floor`/`ceiling` rejection was removed from `admissible` and `_row`, while
+`self.floor` and `self.ceiling` still clamp `self.lo` and `self.hi` and remain
+inside `converged`. The contract is the projected endpoint formula
+`_rounded(public, c*low)/public(c) <= t <= _rounded(public, c*high)/public(c)`.
+In `hho_k2_finish.py`, `admissible` compares `self.projected`, while the
+snapshot reader calls `public_float.enclosed`. `public_float.enclosed` specifies
+monotonicity rather than a universal one-ulp bound, though in supported
+fixed-wall cases a published temperature can lie up to `1 ulp(T_w)` outside the
+unprojected wall bound when the exact heat content stays inside the exact
+energy interval. Moving excess above `1e-9` still rejects only the `raw=True`
+`select` pass-through, not corrected arms. On the `dev336` `18,000`-row sweep,
+refusals fell from **778 to 0** (all `18,000` issued on `issued_F`, `0`
+`exact_Q_flux`), with `1,691` issued cases outside the stricter legacy `r1`
+bound (`913` already issued before, plus the `778` previously refused). On the
+separate `9,000`-row seed-7 `wall.py` sweep, refusals fell from `431` to `0`
+(`947` outside legacy `r1`, up from `516`). Every issued case passed exact
+energy bounds, projected public bounds, `public_float.enclosed` (`r2`) and
+released its reservation in the surrounding scope; a true `r2`
+consecutive-float lattice gap still refuses.
+
+An insulated eight-cell mesh had **0 refusals in 16 steps** and was bit-identical
+before and after `0.1.0.dev630`. Each step started with one corner 100 K hotter
+than the nominal base of 1,000, 2,000, 4,000 or 6,000 K, with four capacity
+vectors at each temperature. Every step had four active cells and nine edited
+faces, and all 16 converged on solve 1 with `issued_F`. None reached the
+unconverged exit or `adjacent()`, so these coupled cases confirm no regression
+on that path without exercising the new exit or repair. The frequency of
+fixed-wall events at realistic temperatures on the full seeded regional mesh
+remains unmeasured ([#123](https://github.com/Atlantispy/atlas/issues/123)), and
+both production and scientific acceptance remain false.
 
 | Area | Delivered scope and remaining work | Owner and evidence |
 | --- | --- | --- |

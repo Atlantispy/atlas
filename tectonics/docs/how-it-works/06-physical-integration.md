@@ -2010,12 +2010,24 @@ the solver's working vectors, if any, were held in memory or on disk.
    stops the step before issue.
 3. The [inward correction](../../src/atlas_tectonics/_private/integration/heat/hho_k2_finish.py)
    tries the high-order transfers first. If necessary it adjusts transfers
-   against the fixed low-order temperature box, accounting for rounding to
-   stored stock and public temperature. The correction uses one step (h = 1).
-   Closed source-free steps require non-increase of the quadratic measure
-   for exact, rounded-stock and exposed values. Failure to find an admissible
-   ledger stops the solve. The issuer seals the selected paired transfers,
-   stocks and retained residual for projection and checkpoint storage.
+   against the fixed low-order temperature box, checking exact energy limits
+   and the projected public bounds of the live `r2` `public_float.enclosed`
+   contract. `self.floor` and `self.ceiling` still clamp `self.lo` and
+   `self.hi`; only their direct final rejection was removed from `admissible`
+   and `_row`, while they remain in the iteration stopping test (`converged`).
+   In `hho_k2_finish.py`, `admissible` compares `self.projected`, while the
+   snapshot reader calls `public_float.enclosed`. With an unchanged active set,
+   an arm reaching its inner iteration limit can still issue when `admissible`
+   passes finite projection, exact energy limits, projected public bounds,
+   active-cell error envelopes, and closed decay (moving excess above `1e-9`
+   rejects only the `raw=True` `select` pass-through, not corrected arms); a
+   changed active set still exits the inner loop without that test. The
+   correction uses one step (h = 1). Closed source-free steps require
+   non-increase of the quadratic measure for exact, rounded-stock and exposed
+   values. Failure to find an admissible ledger (including an exact
+   consecutive-float lattice gap) stops the solve. The issuer seals the selected
+   paired transfers, stocks and retained residual for projection and checkpoint
+   storage.
 
 The first durable result of a fresh direct step is the heat checkpoint.
 An interruption before that save repeats the direct step. With proofs enabled
@@ -2024,7 +2036,7 @@ still needs independent temperature and flux references.
 
 ### Compile heat certificates and observe the conservative finish
 
-A snapshot carries both heat content and the temperature exposed to consumers. For capacity `c` and temperature bounds `low` and `high`, the reader first checks exact heat content against the inclusive interval `[c*low, c*high]`. An r2 snapshot stores a temperature obtained by rounding heat and capacity to binary64 before division. Its reader applies the same projection to each endpoint. This matters when an exactly admissible stock rounds to a temperature just outside an unprojected bound. An r1 snapshot retains the strict temperature comparison under which it was issued. An unknown schema is refused. See the [projection](../../src/atlas_tectonics/_private/integration/heat/public_float.py#L27) and [per-cell reader](../../src/atlas_tectonics/_private/integration/heat/checkpoint_consumer.py#L58).
+A snapshot carries both heat content and the temperature exposed to consumers. For capacity `c` and temperature bounds `low` and `high`, the reader first checks exact heat content against the inclusive interval `[c*low, c*high]`. An r2 snapshot stores a temperature obtained by rounding heat and capacity to binary64 before division. The contract is the projected endpoint formula in `public_float.enclosed`: `_rounded(public, c*low)/public(c) <= t <= _rounded(public, c*high)/public(c)`. The projection helper specifies monotonicity of round-to-nearest and division by a positive double, not a universal one-ulp bound; in supported fixed-wall cases this allows an exactly admissible stock to round to a temperature just outside an unprojected wall bound (such as up to `1 ulp(T_w)` beyond `T_w`). Since `0.1.0.dev630`, the inward correction (`hho_k2_finish.py`) removes the direct unprojected `floor`/`ceiling` rejection from `admissible` and `_row` (including on the `raw=True` `select` pass-through, where moving excess above `1e-9` still rejects only `raw=True` and not corrected arms), while `self.floor` and `self.ceiling` still clamp `self.lo` and `self.hi`; `admissible` compares `self.projected`, while the snapshot reader calls `public_float.enclosed`. An r1 snapshot retains the strict temperature comparison under which it was issued. An unknown schema is refused. See the [projection](../../src/atlas_tectonics/_private/integration/heat/public_float.py#L27) and [per-cell reader](../../src/atlas_tectonics/_private/integration/heat/checkpoint_consumer.py#L58).
 
 The legacy reconstruction route reuses certificate work and retains the original rounding,
 precision and heat accounts. The [Plan13/14 record](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plans13-14/README.md)
