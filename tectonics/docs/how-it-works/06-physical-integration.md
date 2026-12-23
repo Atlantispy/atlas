@@ -2722,6 +2722,15 @@ reads one owned row per face and cell in source order. It uses the face
 centres, area vectors and signed links to compute offsets and distances.
 Each face must have one incidence or two with opposite signs.
 
+A distance is the area vector's product with the offset from cell centre to
+face centre. The constructor writes each vector as whole numbers over one
+denominator, subtracts the two products and reduces the result once. The area
+vector's product with the face centre serves both cells of the face. Offsets
+stay ordinary exact fractions, because the short denominator of the face
+centre makes their subtraction cheap. The values are the same exact fractions
+as before. The whole numbers stay in memory until the last cell, and the
+capacity scan books them as scratch space.
+
 For an exact convex cell the outward area vectors sum to zero, and their
 first moments give the cell volume times the identity matrix. Splitting
 a face into disjoint pieces preserves both sums. When Atlas combines

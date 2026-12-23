@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev636 - 2026-12-23
+
+- Heat geometry read from a compact mesh now computes each cell-to-face distance in whole numbers and reduces it once. The offsets are computed as before, and every stored value is identical.
+- Building the geometry of three saved meshes took 14.1%, 22.3% and 23.4% less time than in dev633, with four builds per version on one core. The largest fell from 29.90 to 22.89 seconds. These are times for this step alone; the saving over a whole interval was not measured.
+- Memory rises, because each face keeps the whole numbers until the cells are done. The median peak per process grew by 4.6% to 5.1% (1,412 to 1,483 MB on the largest mesh). Peak booked memory grew by 5.7% to 6.7% (2,072 to 2,210 MB), so a build that only just fitted its budget before can now be refused.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev635 - 2026-12-23
 
 - Removed four fixed limits of 10,000 on the boundary trace's squared error and reaction work ([#125](https://github.com/Atlantispy/atlas/issues/125)). No derivation of the number was found in the code that used it. It could admit errors far above plate speed on short steps, yet reject the boundary trace in a million-year Earth-sized test case.
