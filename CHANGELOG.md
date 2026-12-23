@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev594 - 2026-12-23
+
+- When current pressure regions are built from an indexed state, use each cell's differential support ID directly. The code used to search the mesh's support table for that ID, twice per cell, to read back the content hash. A support's ID is that hash.
+- Expect about 2.6 s less in the second interval, from an earlier profiled run. The first interval showed no time here. On two saved meshes every cell gave the same answer, and one pass over the larger mesh fell from about 2.6 to 0.2 s. No run has been timed, and results don't change.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev593 - 2026-12-23
 
 - When the regional collar takes over the heat result, it reads each mesh cell's name, kind and grid index. It now reads only those, through `CompactMesh.cell_logical_id` and the cell's tag, instead of decoding the whole cell twice with its exact volume and centre.

@@ -304,12 +304,6 @@ def _exterior_index(view, budget):
     return thermal, lease
 
 
-def _blob_identity(view, ident):
-    # The authenticated content SHA-256 of the canonical support blob; equals
-    # the legacy hashlib.sha256(_json(raw)) without decoding the blob.
-    return view.ident(int(view._arrays['s.blob'][view._support_position('differential_supports', ident)]))
-
-
 def _cell_ids(cells):
     """Each state cell's id without exporting its row."""
     from atlas_tectonics._private.integration.geometry.spatial_indexed_patch import CELL_ROW_BYTES, is_compact_cells
@@ -381,7 +375,7 @@ def current_regions(sphere, collar, state, current, supports, endpoint,
                 mesh_index = thermal.get(cell_id)
                 ident = None if mesh_index is None else view.cell_support_id(
                     mesh_index, SUPPORT_KEYS.index('differential_support_id'))
-                index = None if ident is None else find(_blob_identity(view, ident))
+                index = None if ident is None else find(ident)
                 if index is not None and not flags[index]:
                     flags[index] = 1
                     marked += 1
@@ -445,8 +439,8 @@ def current_regions(sphere, collar, state, current, supports, endpoint,
         refs = view.cell_support_ids(thermal[row['cell_id']])
         extra, cone, physical_planes, held = (), (), (), None
         if 'differential_support_id' in refs:
-            support_id = _blob_identity(view, refs['differential_support_id'])
-            entry = posed.get(support_id)
+            # A support's ID is the SHA-256 of its canonical record, so it is the key legacy hashed the record for.
+            entry = posed.get(refs['differential_support_id'])
             if entry is None:
                 # Legacy resolves the mesh's own support (VolumeError first).
                 held = view.support('differential_supports', refs['differential_support_id'])
