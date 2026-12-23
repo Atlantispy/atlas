@@ -144,8 +144,8 @@ def _derive(geometry, conductivity, boundary, metadata_bytes, R, G, cancel):
             conductance = (ar.op('divide', ar.op('multiply', ks, area), ds[0])
                            if kind == 'temperature' else L.ZERO)
         shapes.append((conductance.numerator, conductance.denominator))
-        # Retain Python conductance, two GMP weights even for singleton power,
-        # negation/sign copies and already-owned distance aliases, all charged.
+        # The rows keep the conductance and its negative. The other slots and the
+        # distances are room to make them, all charged.
         rational_slots += 5*ar.slot(conductance)+sum(ar.slot(value) for value in ds)
     if INDEXED_PAYLOAD.is_indexed(geometry):
         decode_bytes, json_counts = INDEXED_PAYLOAD.indexed_inventory(geometry, cancel=cancel)

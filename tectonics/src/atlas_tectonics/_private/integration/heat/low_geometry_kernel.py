@@ -61,17 +61,19 @@ def prepare_geometry(geometry, conductivity, boundary, *, cancel=None):
         if len(linked) == 2:
             j, _ = linked[1]
             conductance = area_squared/(distances[0]/k[i]+distances[1]/k[j])
-            weights = [(('cell', i), sign*conductance), (('cell', j), -sign*conductance)]
-            kind = 'interior'
+            kind, far = 'interior', ('cell', j)
         elif normalised[fid][0] == 'temperature':
             conductance = k[i]*area_squared/distances[0]
-            weights = [(('cell', i), sign*conductance), (('wall', fid), -sign*conductance)]
-            kind = 'temperature'
+            kind, far = 'temperature', ('wall', fid)
         else:
-            conductance, weights, kind = zero, [(('power', fid), q_type(sign))], 'power'
-        rows.append(dict(face_id=fid, owners=list(linked), kind=kind,
-            weights=weights,
-            conductance=conductance, owner_normal_distances=distances))
+            conductance, kind = zero, 'power'
+        if kind == 'power':
+            weights = [(('power', fid), q_type(sign))]
+        else:
+            # The weights are the conductance itself and its negative: these rationals run to 20 KB, so no third copy.
+            near, other = (conductance, -conductance) if sign == 1 else (-conductance, conductance)
+            weights = [(('cell', i), near), (far, other)]
+        rows.append(dict(face_id=fid, owners=list(linked), kind=kind, weights=weights, conductance=conductance))
     _check(cancel)
     return dict(rows=rows, boundary=normalised, conductivity=k, cells=count,
                 face_ids=list(face_ids), geometry_id=geometry.geometry_id)

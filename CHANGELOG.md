@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev587 - 2026-12-23
+
+- For each inside face and fixed-temperature face, the low-order heat solve kept the conductance three times: once by itself and twice as signed weights. These are very long exact fractions. One weight always equals the conductance, so the two now share it. The solve also no longer keeps each face's distances, which nothing read after the conductance was made.
+- On a saved second-interval mesh with made-up temperatures and heat capacities, the worker that runs this solve peaked at 843.6 MiB of memory instead of 1,203.5 MiB. Its result file was byte for byte the same. The memory it books hasn't changed.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev586 - 2026-12-22
 
 - The low-order heat solve needs each matrix entry only to 80 digits, but it added long exact fractions first and then rounded the result. It now adds them with 320-bit lower and upper bounds. When both bounds round to the same 80 digits, the exact sum must round to them too. Any sum the bounds can't settle is still added exactly.

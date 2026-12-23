@@ -248,8 +248,7 @@ def _prepared_copy(prepared, payload, order, inverse, cancel):
                 key = (kind, inverse[at])
             weights.append((key, value))
         weights.sort(key=lambda item: item[0])
-        rows.append(dict(row, owners=mapped, weights=weights,
-                         owner_normal_distances=[row["owner_normal_distances"][j] for j in owner_order]))
+        rows.append(dict(row, owners=mapped, weights=weights))
         original_incidence.append(tuple(owners))
     result = dict(prepared, rows=rows,
                   conductivity=[prepared["conductivity"][i] for i in order])

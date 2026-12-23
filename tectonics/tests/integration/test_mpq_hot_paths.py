@@ -254,8 +254,7 @@ def _run_parity_bundle():
         raw, faces = LOW.ledger(prep, temps, 0.25, exact=exact_transfers)
         low_bundle = dict(
             rows=[[row['face_id'], row['kind'], MH._enc(row['conductance']),
-                   [[k[0], str(k[1]), MH._enc(w)] for k, w in row['weights']],
-                   [MH._enc(d) for d in row['owner_normal_distances']]] for row in prep['rows']],
+                   [[k[0], str(k[1]), MH._enc(w)] for k, w in row['weights']]] for row in prep['rows']],
             raw=[[[o, s, MH._enc(a)] for o, s, a in r] for r in raw],
             faces=[[i, -1 if j is None else j, MH._enc(a)] for i, j, a in faces],
             exact=[MH._enc(v) for v in exact_transfers],
@@ -397,6 +396,20 @@ class MpqHelperAndTrapTests(unittest.TestCase):
             raw, faces = LOW.ledger(prep, [Q(300)]*len(geom._cells), 0.25)
         self.assertEqual(len(prep['rows']), len(geom._face_ids))
         self.assertEqual(len(raw), len(faces))
+
+    def test_low_weights_are_the_conductance_and_its_negative(self):
+        geom = MH.MimeticGeometry(_sheared_grid(2, Q(1, 4)), budget=WorkBudget(16 << 20))
+        wall = next(fid for fid, linked in zip(geom._face_ids, geom._incidence, strict=True) if len(linked) == 1)
+        for turned in (1, -1):
+            view = SimpleNamespace(_cells=geom._cells, _face_ids=geom._face_ids, geometry_id=geom.geometry_id,
+                                   _incidence=[[(owner, turned*sign) for owner, sign in linked] for linked in geom._incidence])
+            rows = [row for row in LOW.prepare_geometry(view, 2.5, {wall: ('temperature', 300.)})['rows'] if row['kind'] != 'power']
+            self.assertEqual({row['kind'] for row in rows}, {'interior', 'temperature'})
+            for row in rows:
+                (i, sign), *other = row['owners']
+                value, far = row['conductance'], ('cell', other[0][0]) if other else ('wall', row['face_id'])
+                self.assertEqual(row['weights'], [(('cell', i), sign*value), (far, -sign*value)])
+                self.assertTrue(any(weight is value for _, weight in row['weights']))    # held once, not copied
 
     @unittest.skipUnless(BACKEND == 'gmpy2', 'cross-backend comparison drives python subprocess from gmpy2')
     def test_bit_for_bit_parity_between_gmpy2_and_python(self):
