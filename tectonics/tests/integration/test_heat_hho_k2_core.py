@@ -1874,10 +1874,26 @@ class DirectHeat(unittest.TestCase):
         budget = WorkBudget(1 << 28)
         geometry = MH.MimeticGeometry(_sheared_grid(2, indexed=True), budget=budget)
         frame, made = H._frame, []
-        with patch.object(H, '_frame', lambda S: (frame(S)[0], True)):
+        solve, finish, solved = H._Basis.solve, compiled_stiffness.stiffness, []
+
+        def solving(basis, A, B):
+            solved[:] = [A]
+            return solve(basis, A, B)
+
+        def finishing(R, GR, M, *rest, **options):
+            # The solve's right-hand side is used for G@R. A plain Python 0 in it could end the process.
+            self.assertTrue(all(type(v) is gmpy2.mpfr and v.precision == H.BITS for v in GR.flat))
+            product = solved[0]@R
+            product[9:] += M[10:]
+            done = finish(R, GR, M, *rest, **options)
+            product = finish(R, product, M, *rest, **options)
+            np.testing.assert_allclose(done, product, rtol=0, atol=2.**-150*abs(product).max())
+            return done
+
+        with patch.object(H, '_frame', lambda S: (frame(S)[0], True)), patch.object(H._Basis, 'solve', solving):
             for module in (H.F.K._h3_module(), None):
                 with (patch.object(H.F.K, '_h3_module', lambda module=module: module),
-                      patch.object(compiled_stiffness, 'stiffness', wraps=compiled_stiffness.stiffness) as step,
+                      patch.object(compiled_stiffness, 'stiffness', side_effect=finishing) as step,
                       core.assemble(geometry, 1.7, budget=budget) as assembly):
                     made.append([(cell.hp, cell.K.tobytes(), cell.m.tobytes()) for cell in assembly.cells])
                 self.assertEqual(step.call_count, len(made[0]) if module else 0)

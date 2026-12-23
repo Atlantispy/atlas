@@ -453,7 +453,7 @@ class _Basis:
         metric = B@B.T
         nf = len(links)
         nl = 10+6*nf
-        rhs = np.zeros((19,nl), self.dtype)
+        rhs = np.full((19,nl),self.cast(0),self.dtype)  # compiled_stiffness needs an MPFR number in every entry
         moments = np.zeros(len(powers),self.dtype)
         tabs = []
         for pos,(f,s,off,cone) in enumerate(links):
@@ -558,7 +558,7 @@ class _Basis:
 
         H = times_P(mul(D.T,WD))
         H[:,10:] -= WD.T
-        GR = mul(G,R)
+        GR = rhs if hp else mul(G,R)  # R solves G R = rhs
         GR[9:] += H[10:]
         scale = self.cast(kappa)
         if hp and F.K._h3_module() is not None:

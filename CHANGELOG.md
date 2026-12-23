@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev608 - 2026-12-23
+
+- High-precision heat assembly no longer multiplies each local solve's matrix by its answer. That product is the solve's own right-hand side, apart from 160-bit rounding, so the right-hand side is used instead.
+- An instrumented copy of the assembly gave the same stiffness bytes with and without the product for all 486 high-precision cells of the saved second-interval mesh and all 234 of the first interval's. The starting mesh has none.
+- Regular grids can differ by rounding. On four small test grids forced to 160 bits, the largest stiffness difference was below 1e-47 on three and 8.88e-16 on the fourth, where the largest entry is 59.8. The heat step was solved on two of the grids, and its temperatures and fluxes were unchanged.
+- Building 40 high-precision cells of the second-interval mesh on one core took 4.593 seconds instead of 4.763, or 3.6% less, and 3.4% less processor time. These are means of six runs per version in three ABBA blocks. Individual times overlapped slightly, and all twelve runs gave the same stiffness bytes. This times the cell builds alone and shows no memory, stage or interval saving.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev607 - 2026-12-23
 
 - Pressure wall cuts now visit the twelve edges of a box directly. They no longer project eight corners back into local coordinates and search all 28 pairs for neighbours. The public vertex order and the rule for pressure on a coincident face are unchanged.
