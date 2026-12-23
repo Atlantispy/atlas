@@ -779,7 +779,7 @@
       "execution": {"stages":["unit tests"],"trigger":"Integration test discovery","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"unittest"},
       "on_failure": "Fail the operator test.",
       "affected_by": ["mimetic_heat.MimeticGeometry.from_compact", "mesh_tables.CompactMesh._face_metrics", "mesh_tables.CompactMesh._cell_metrics", "hho_k2_closure", "compiled_stiffness", "mesh_tables.CompactMesh.face_geometry", "mesh_tables.CompactMesh._row_charge", "mesh_tables.CompactMesh._row_owner", "record_views._Segment.read_batch", "directed MPFR casts, rational polygon moments and panel ownership", "hho_k2_solver", "hho_k2_coarse", "regional.multigrid3d.fgmres_dr", "restored_binding_ram_context", "native_issuer", "checkpoint_consumer", "joined_consumer", "predictor_saves", "forward_kernel", "hho_k2_order", "mpfr_key", "mpfr_lu", "functionals_kernel", "temp_array", "BoundedMappedArray", "dissect_edge_order", "prepared binary64 borders and local recovery layout", "metric order and lifetime", "SciPy eigenvectors, GMRES and sparse factors", "NumPy error handling", "Numba and llvmlite code generation"],
-      "evidence": ["tectonics/tests/integration/test_heat_hho_k2_core.py","tectonics/tests/integration/test_mesh_saves.py","tectonics/tests/regional/test_regional_multigrid3d.py"]
+      "evidence": ["tectonics/tests/integration/test_heat_hho_k2_core.py","tectonics/tests/integration/test_mesh_saves.py","tectonics/tests/integration/test_mpq_hot_paths.py","tectonics/tests/regional/test_regional_multigrid3d.py"]
 
     },
     {

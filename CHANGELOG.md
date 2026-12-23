@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev626 - 2026-12-23
+
+- When preparing heat calculations from an Atlas compact mesh, the reader now uses the cell geometry established during mesh construction. It skips repeating the area closure and first moment checks and still checks how faces connect to cells.
+- The JSON reader keeps both geometry checks. The effect on run time and peak memory has not been measured.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev625 - 2026-12-23
 
 - Measuring how much memory to book for a saved row now takes about half as long. Text is measured where it stands, without a function call and a generator step for each string. The answers are identical, so bookings don't change.

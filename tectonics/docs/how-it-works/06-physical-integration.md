@@ -2695,22 +2695,20 @@ column-page registry. It ends before the scan workspace transfers failure
 custody. This placement supplies no measured constructor speed-up or
 captured-scale fit.
 
-The complete capacity scan checks every incident face index on the same
-compact view used for decoding. Once the retained geometry and validation
-work are funded, the constructor consumes one owned metric row per face
-and cell in source order. It reads the face centres and area vectors, then
-cell volumes, centres and signed links. The typed cell reader supplies
-integer links and signs. The constructor checks the signs and rejects
-duplicate incidences. The standalone face-profile reader retains its index
-and ID-pool checks, and ordinary reopen keeps its existing reader checks.
+The capacity scan and the heat constructor use the same compact view.
+Once the budget covers the geometry and scratch space, the constructor
+reads one owned row per face and cell in source order. It uses the face
+centres, area vectors and signed links to compute offsets and distances.
+Each face must have one incidence or two with opposite signs.
 
-The native proof checks positive signed distances and exact area-vector
-closure before the first-moment identity. The bounded final comparison
-reads one or two claimed owner indices to match the expected owners
-and probes for a surplus claim. It accepts either order for two distinct
-owners and refuses missing, extra, wrong or duplicate claims. The result
+For an exact convex cell the outward area vectors sum to zero, and their
+first moments give the cell volume times the identity matrix. Splitting
+a face into disjoint pieces preserves both sums. When Atlas combines
+cells, the mesh builder checks both identities after internal faces cancel.
+The compact reader uses these properties directly. The separate JSON
+constructor still checks closure before the first moments. The result
 keeps the compact mesh's logical identity and its scoped view ownership
-for heat preparation and restore. A failed read or proof keeps the charges
+for heat preparation and restore. A failed read keeps the charges
 for any row and workspace held by the original traceback.
 
 In diagnostic trees the heat reconstruction pool can save each accepted face

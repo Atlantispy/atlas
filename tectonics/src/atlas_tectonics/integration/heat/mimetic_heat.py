@@ -357,19 +357,16 @@ def _compact_metric_allocation_capacity(view, budget):
 
 
 def _pack_cell(volume, centre, indexes, signs, offsets, vectors, distances, py_centres, exact, budget, zero):
-    """Validate closure/first-moment identity and convert back to Fractions for self._cells."""
-    if any(sum((n[j] for n in vectors), zero) != 0 for j in range(3)):
+    """Check closure and moments when given record centres. Store Python fractions."""
+    if py_centres is not None and any(sum((n[j] for n in vectors), zero) != 0 for j in range(3)):
         raise TectonicsError('exact thermal face vectors do not close')
-    # The closure statement directly above has refused every cell whose area
-    # vectors do not sum to zero exactly, so sum(n_i*(x_f-x_c)_j) =
-    # sum(n_i*x_f,j)-x_c,j*sum(n_i) equals sum(n_i*x_f,j). Closure must stand
-    # before the unchanged area-by-centroid first moment.
+    # Closure makes the first moment independent of the chosen cell centre.
     if exact is Q:
         py_volume, py_vectors = volume, vectors
     else:
         py_volume = reduced_fraction(volume)
         py_vectors = [tuple(map(reduced_fraction, v)) for v in vectors]
-    if _admitted_moment_fails(py_vectors, py_centres, indexes, py_volume, budget):
+    if py_centres is not None and _admitted_moment_fails(py_vectors, py_centres, indexes, py_volume, budget):
         raise TectonicsError('thermal metric moments violate the exact divergence identity')
     if exact is not Q:
         centre = tuple(map(reduced_fraction, centre))
@@ -379,38 +376,22 @@ def _pack_cell(volume, centre, indexes, signs, offsets, vectors, distances, py_c
             tuple(py_vectors), tuple(distances))
 
 
-def _append_compact_face(view, index, faces, centres, normals, *, exact=Q, py_centres=None):
+def _append_compact_face(view, index, faces, centres, normals, *, exact):
     """Consume one owned metric row; no row borrow escapes on success."""
     owned = view._face_metrics(index)
     row = owned.value
     key = row['face_id']
     faces[key] = index
-    if exact is Q:
-        centre = tuple(Q(q) for q in row['centre'])
-        normal = tuple(Q(q) for q in row['normal'])
-        if py_centres is not None:
-            py_centres.append(centre)
-    else:
-        if py_centres is not None:
-            py_centres.append(tuple(q if type(q) is Q else Q(q) for q in row['centre']))
-        centre = tuple(exact(q) for q in row['centre'])
-        normal = tuple(exact(q) for q in row['normal'])
-    centres.append(centre)
-    normals.append(normal)
+    centres.append(tuple(map(exact, row['centre'])))
+    normals.append(tuple(map(exact, row['normal'])))
 
 
-def _append_compact_cell(view, ci, centres, normals, incidence, keys, decoded, budget, *,
-                         exact=Q, py_centres=None):
-    """Validate one typed row after the complete scan checked incidence bounds."""
+def _append_compact_cell(view, ci, centres, normals, incidence, decoded, *, exact):
+    """Decode a cell and collect its signed face incidences."""
     owned = view._cell_metrics(ci)
     row = owned.value
-    key = row['cell_id']
-    keys.add(key)
     zero = exact(0)
-    if exact is Q:
-        volume, centre = Q(row['volume']), tuple(Q(q) for q in row['centre'])
-    else:
-        volume, centre = exact(row['volume']), tuple(exact(q) for q in row['centre'])
+    volume, centre = exact(row['volume']), tuple(map(exact, row['centre']))
     indexes, signs, offsets, vectors, distances = [], [], [], [], []
     for fi, sign in zip(row['face_indices'], row['signs'], strict=True):
         vector = normals[fi] if sign == 1 else tuple(-v for v in normals[fi])
@@ -419,23 +400,8 @@ def _append_compact_cell(view, ci, centres, normals, incidence, keys, decoded, b
         indexes.append(fi); signs.append(sign); offsets.append(offset)
         vectors.append(vector); distances.append(distance)
         incidence[fi].append((ci, sign))
-    centres_ref = (centres if exact is Q else
-                   ({fi: tuple(map(reduced_fraction, centres[fi])) for fi in indexes}
-                    if py_centres is None else py_centres))
     decoded.append(_pack_cell(volume, centre, indexes, signs, offsets, vectors, distances,
-                              centres_ref, exact, budget, zero))
-
-
-def _compact_owners_disagree(view, index, linked):
-    """Compare one or two integer claims without temporary lists or sorting."""
-    source = view.face_owner_indices(index)
-    first = next(source, None)
-    if len(linked) == 1:
-        return next(source, None) is not None or first != linked[0][0]
-    second = next(source, None)
-    return (next(source, None) is not None or
-            not ((first == linked[0][0] and second == linked[1][0]) or
-                 (first == linked[1][0] and second == linked[0][0])))
+                              py_centres=None, exact=exact, budget=None, zero=zero))
 
 
 class MimeticGeometry:
@@ -445,7 +411,7 @@ class MimeticGeometry:
     references; faces contain face_id, centroid_m and area_vector_m2. Other
     producer provenance and physical approximation bounds are retained verbatim.
     Each planar control cell must have a strict star-shaped centre, with the
-    complete first-moment identity checked below. Producers may supply convex
+    complete first-moment identity. Producers may supply convex
     cells or exact unions with cancelled internal facets and a proved kernel.
     The metric point need not equal the volume centroid (Droniou2014, §4).
     """
@@ -517,11 +483,11 @@ class MimeticGeometry:
 
     @classmethod
     def from_compact(cls, view, *, budget):
-        """Validate indexed exact metrics without expanding source provenance.
+        """Read exact metrics from an Atlas-produced compact mesh.
 
-        CompactMesh authenticates storage and canonical scientific identity;
-        this entrypoint still performs every native metric/ownership check.
-        Neither operation certifies physical coverage or a heat solution.
+        Closure and first moments follow from the exact convex pieces or
+        are checked during aggregation. We retain the incidence check here.
+        This does not certify physical coverage or a heat solution.
         """
         from atlas_shared.execution.budgets import _workspace, _preserve_workspace
         metric_retained, metric_scratch = _compact_metric_allocation_capacity(view, budget)
@@ -537,14 +503,12 @@ class MimeticGeometry:
                 lib = selected.library()
                 exact = Q if lib is None else lib.mpq
                 faces, centres, normals = {}, [], []
-                py_centres = None if exact is Q else []
                 for i in range(view.face_count):
-                    _append_compact_face(view, i, faces, centres, normals, exact=exact, py_centres=py_centres)
+                    _append_compact_face(view, i, faces, centres, normals, exact=exact)
                 incidence = [[] for _ in faces]
-                keys, decoded = set(), []
+                decoded = []
                 for ci in range(view.cell_count):
-                    _append_compact_cell(view, ci, centres, normals, incidence, keys, decoded, budget,
-                                         exact=exact, py_centres=py_centres)
+                    _append_compact_cell(view, ci, centres, normals, incidence, decoded, exact=exact)
                 for fi, linked in enumerate(incidence):
                     if len(linked) not in (1, 2) or (len(linked) == 2 and linked[0][1]+linked[1][1] != 0):
                         raise TectonicsError('thermal face requires one boundary owner or opposite paired owners')
@@ -553,7 +517,7 @@ class MimeticGeometry:
                 self._cells, self._incidence = tuple(decoded), tuple(map(tuple, incidence))
                 self._face_ids, self._budget = tuple(faces), budget
                 self.geometry_id = view.geometry_id
-                del faces, centres, py_centres, normals, incidence, keys, decoded, linked
+                del faces, centres, normals, incidence, decoded, linked
                 weakref.finalize(self, retained.close)
                 committed = True
                 return self

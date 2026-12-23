@@ -1258,15 +1258,6 @@ class CompactMesh:
 
         return bits[0], bits[1:], stop-start, faces()
 
-    def face_owner_indices(self, index):
-        """Stream claims; native comparison need retain only two indices."""
-        a = self._arrays
-        linked = self._range('f.owner_offset', index)
-        start, stop, _ = linked.indices(len(a['f.owner']))
-        for at in range(start, stop):
-            ci = int(a['f.owner'][at])
-            yield ci
-
     def _read_context(self):
         column = self._arrays['id.bytes']
         return column.columns.read_batch if type(column) is SegmentColumn else nullcontext

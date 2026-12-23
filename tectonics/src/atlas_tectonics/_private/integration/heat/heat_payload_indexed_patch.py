@@ -1,6 +1,6 @@
 """Owned numerical metric projection, not a legacy geometry expansion.
 
-The actual indexed MimeticGeometry has already run native metric validation.
+Indexed MimeticGeometry uses Atlas mesh metrics and checks signed incidence.
 Its CompactMesh owns immutable shared IDs/exact numbers and authenticated
 support references. Only IDs/incidence, centres, normals and polygon vertices
 are projected here. No physical-support blob, row annotation, cartesian support
