@@ -1894,7 +1894,7 @@ class BatchParallelSession(InterfaceParallelSession):
     """
     _immediate_reuse = False  # cold root books a worker process with each batch, not with each kept worker
     _reuse_tokens = False     # a subclass whose _bind_jobs makes every request may ship its tokens as they are
-    _shared_inputs = None     # what a subclass's batches name once in their binding, not in every request
+    _binding_fields = None    # optional session fields for the selected worker
     _baseline_bytes = CHILD_BASELINE    # one worker process, with whatever a subclass keeps in it between batches
     _reply_bytes = 0          # received answers a subclass has booked until the parent reaches them
 
@@ -2537,7 +2537,7 @@ class BatchParallelSession(InterfaceParallelSession):
             binding = factory(requests=requests, _tokens=tokens if reuse_tokens else None,
                 context=self.context, child_bytes=self.child_bytes, predicate_units=self.units,
                 batch_seconds=batch_seconds if timed else None,
-                **({} if self._shared_inputs is None else {'shared_inputs': self._shared_inputs}))
+                **({} if self._binding_fields is None else self._binding_fields(worker)))
             path = Path(self.directory.name)/('batch-%d' % self.stats['started'])
             path.mkdir(parents=True)
             # One encoded copy per distinct input in this session; each child still verifies every digest.

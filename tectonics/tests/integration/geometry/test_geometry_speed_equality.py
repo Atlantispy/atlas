@@ -820,6 +820,25 @@ class AngularProofTexts(unittest.TestCase):
     def proofs(self):
         return [key for key in self.cache.entries if type(key) is tuple]
 
+    def test_exchange_separates_keys_and_reuses_a_false_proof(self):
+        from atlas_tectonics._private.integration.geometry.partition_parallel import _ProofExchange
+        digest = _ProofExchange.digest
+        key = digest(((b'a', 1), (b'b', 1)), b'c')
+        self.assertNotEqual(key, digest(((b'a', -1), (b'b', 1)), b'c'))
+        self.assertNotEqual(key, digest(((b'a\x02b', 1),), b'c'))
+        self.assertNotEqual(key, digest(((b'a', 1), (b'b', 1)), b'd'))
+
+        first = self.cache.exchange = _ProofExchange()
+        self.assertFalse(self.prove(('x', 1), ('x', -1)))
+        offered, = first.pending
+        work = self.arena.work_units
+        self.cache = DG._AngularCache(self.arena)
+        second = self.cache.exchange = _ProofExchange()
+        second.received[offered[:-1]] = offered[-1] == '1'
+        self.assertFalse(self.prove(('x', 1), ('x', -1)))
+        self.assertEqual(self.arena.work_units, work)
+        self.assertEqual(second.pending, [])
+
     def test_proofs_share_each_text(self):
         first = self.prove(('x', 1), ('y', 1))
         self.prove(('x', 1), ('z', 1))

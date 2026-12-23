@@ -2433,14 +2433,23 @@ def _interface_identity(constraint, *, _plane=None, _memo=None):
 
 class _AngularCache:
     """Proof cache for one partition assembly."""
-    __slots__ = ('entries', 'fans', 'owner', 'texts')
+    __slots__ = ('entries', 'fans', 'owner', 'texts', 'exchange')
 
     def __init__(self, owner):
         self.entries = {}
+        self.exchange = None
         self.texts = {}   # each text used in the proof keys, held and booked once
         self.owner = owner
         # (id(chart), plate, owner fan) -> [chart, consistent literals, angular outcome or None]
         self.fans = {}
+
+    def remember(self, angular_key, context_key, result):
+        texts = self.texts
+        fresh = {text for text in (context_key, *(text for text, _ in angular_key)) if text not in texts}
+        self.owner.stack.enter_context(self.owner.resource.reserve(
+            192+72*len(angular_key)+sum(128+2*len(text) for text in fresh), category='differential-angular-proof-cache'))
+        texts.update(zip(fresh, fresh, strict=True))
+        self.entries[tuple((texts[text], sign) for text, sign in angular_key), texts[context_key]] = result
 
 
 class _PoseCache:
@@ -2641,6 +2650,13 @@ def _angular_possible(literals, constraints, omega, duration, arena, cache, owne
     key = angular_key, context_key
     if key in entries:
         return entries[key]
+    exchange = None if cache is None else cache.exchange
+    if exchange is not None:
+        digest = exchange.digest(angular_key, context_key)
+        shared = exchange.received.get(digest)
+        if shared is not None:
+            cache.remember(angular_key, context_key, shared)
+            return shared
     if decoded_rays is None:
         if any(any(O._cross(_load_vec(ray['angular_velocity_rad_s']), omega)) for ray in owner_rays):
             return True
@@ -2693,12 +2709,9 @@ def _angular_possible(literals, constraints, omega, duration, arena, cache, owne
                 break
         result = bool(poly) and K._volume(poly, scratch) > 0
     if cache is not None:
-        texts = cache.texts
-        fresh = {text for text in (context_key, *(text for text, _ in angular_key)) if text not in texts}
-        owner.stack.enter_context(owner.resource.reserve(
-            192+72*len(angular_key)+sum(128+2*len(text) for text in fresh), category='differential-angular-proof-cache'))
-        texts.update(zip(fresh, fresh, strict=True))
-        entries[tuple((texts[text], sign) for text, sign in angular_key), texts[context_key]] = result
+        cache.remember(angular_key, context_key, result)
+        if exchange is not None:
+            exchange.offer(digest, result)
     return result
 
 

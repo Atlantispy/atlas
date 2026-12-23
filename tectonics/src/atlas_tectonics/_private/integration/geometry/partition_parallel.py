@@ -31,6 +31,32 @@ REGION_FIELDS = ('kind', 'original_cone', 'plate_id', 'radial_layer', 'source_ch
                  'source_key')      # what _SupportRows reads of a region
 
 
+# Optional, assembly-local. One wire entry is 64 hex digits and one result digit.
+PROOFS = 32768
+DELTA = 4096
+
+
+class _ProofExchange:
+    def __init__(self):
+        self.received = {}
+        self.pending = []
+
+    @staticmethod
+    def digest(angular, context):
+        h = hashlib.sha256()
+        for text, sign in angular:
+            h.update(len(text).to_bytes(8, 'big'))
+            h.update(text)
+            h.update(bytes([int(sign)+1]))
+        h.update(bytes(8))  # no canonical constraint text is empty
+        h.update(context)
+        return h.hexdigest()
+
+    def offer(self, digest, result):
+        if len(self.pending) < DELTA:
+            self.pending.append(digest + ('1' if result else '0'))
+
+
 def _request(voxel, ordinal, fans):
     return dict(schema=PARTITION_SCHEMA, at=voxel.at, ordinal=ordinal, fans=fans)
 
@@ -51,6 +77,24 @@ class PartitionSupportSession(D.BatchParallelSession):
         self._shared_inputs = [hashlib.sha256(chunk).hexdigest() for chunk in chunks]
         self._chunks = dict(zip(self._shared_inputs, chunks, strict=True))
         self._saving = None
+        self.proofs = None
+        self._seen_proofs = set()
+
+    def _binding_fields(self, worker):
+        fields = dict(shared_inputs=self._shared_inputs)
+        start = getattr(worker, 'proof_cursor', 0)
+        if self.proofs is not None and start is not None:
+            delta = fields['proofs'] = []
+            if worker is not None:
+                end = min(len(self.proofs), start+DELTA)
+                delta.extend(item for source, item in self.proofs[start:end] if source != worker.slot)
+                worker.proof_cursor = end
+        return fields
+
+    def close(self):
+        super().close()
+        self.proofs = None
+        self._seen_proofs.clear()
 
     @property
     def _reply_bytes(self):
@@ -67,6 +111,17 @@ class PartitionSupportSession(D.BatchParallelSession):
         if lease is None:
             raise RuntimeError('no room for the received partition rows')
         batch['reply_lease'] = lease
+        if self.proofs is not None:
+            if batch['dispatch'].proofs is None:
+                batch['child'].worker.proof_cursor = None
+                return
+            for item in batch['dispatch'].proofs:
+                if len(self.proofs) == PROOFS:
+                    break
+                if item not in self._seen_proofs:
+                    self._seen_proofs.add(item)
+                    self.proofs.append((batch['worker_id'], item))
+            batch['dispatch'].proofs = ()
 
     def claim_support(self, voxel, ordinal, fans, log, saved_request):
         """This row from its worker, saved and booked; None if the parent has to compute it."""
@@ -251,6 +306,10 @@ class LookAhead:
             for cut in probe.decision['notes']:
                 emit('WARNING', 'partition workers: '+cut)
             self.arena.stack.push(unused.pop_all())
+            # Bound the parent set, ordered entries and up to two live bindings per worker.
+            if probe.workers > 1 and G._optional_keep(self.arena, PROOFS*320 + (probe.workers << 20),
+                                                      'partition-proof-exchange'):
+                session.proofs = []
             return session
 
     def _refill(self):
@@ -323,9 +382,18 @@ _kept = None        # a worker belongs to one session, and so to one assembly
 
 def worker_batch(directory, binding_bytes, requests, record, observed):
     """Answer one batch in a kept worker (dispatch._kept_worker) and write its result.json."""
+    receipt_fields = {}
+    incoming = record.get('proofs')
+
     def run(new_ledger):
         global _kept
+        nonlocal incoming
         answers, room, ledger = [], D.MAX_RECEIPT-2*len(binding_bytes)-65536, new_ledger()
+        if incoming is not None and _kept is not None:
+            exchange = _kept.rows.angular_cache.exchange
+            if exchange is not None:
+                exchange.received.update((item[:64], item[64] == '1') for item in incoming)
+                del exchange   # a cache reset below must release the old map
         with B._Arena(ledger) as payer:
             for request in requests:
                 raw, begun = None, time.perf_counter()
@@ -333,6 +401,9 @@ def worker_batch(directory, binding_bytes, requests, record, observed):
                     try:
                         if _kept is None:
                             _kept = _Kept(Path(directory).parent/'inputs', record['shared_inputs'], ledger, payer)
+                            if incoming is not None and G._optional_keep(_kept.arena, PROOFS*192 + (1 << 20),
+                                                                         'partition-proof-exchange'):
+                                _kept.rows.angular_cache.exchange = _ProofExchange()
                         _kept.arena.payer = payer
                         refused = _kept.budget.statistics()['refusals']
                         raw = _kept.answer(request, ledger)
@@ -342,6 +413,7 @@ def worker_batch(directory, binding_bytes, requests, record, observed):
                             break       # the parent computes this row, and meets any real refusal itself
                         _kept.close()   # the caches are full: once more with empty ones
                         _kept = None
+                        incoming = None    # retry with all kept space available for local work
                 observed['body'] += time.perf_counter()-begun
                 quoted = 0 if raw is None else len(raw)+raw.count(b'"')+raw.count(b'\\')+256    # canonical JSON is ASCII
                 if raw is None or len(raw) > D.MAX_RESULT or quoted > room:
@@ -349,10 +421,18 @@ def worker_batch(directory, binding_bytes, requests, record, observed):
                 else:
                     answers.append(raw)
                     room -= quoted
+        if _kept is not None and (exchange := _kept.rows.angular_cache.exchange) is not None:
+            # Row answers take priority. A quoted proof and its comma occupy 68 bytes.
+            if exchange.pending:
+                receipt_fields['proofs'] = exchange.pending[:max(0, room-16)//68]
+                exchange.pending.clear()
+        elif 'proofs' in record:
+            receipt_fields['proofs'] = None   # stop sending to this worker
         observed['peak'] = ledger.statistics()['peak_reserved_bytes']
         return answers
 
-    receipt = _batch_worker_complete(record, requests=requests, run=run, _echo_binding=False)
+    receipt = _batch_worker_complete(record, requests=requests, run=run, _echo_binding=False,
+                                     receipt_fields=receipt_fields)
     begun = time.perf_counter()
     with (Path(directory)/'result.json').open('xb') as stream:
         stream.write(receipt)

@@ -265,11 +265,13 @@ class BatchBinding:
 
     @classmethod
     def _create_validated(cls, *, requests, context, child_bytes, predicate_units,
-                          dispatch_token=None, batch_seconds=None, _tokens=None, shared_inputs=None):
+                          dispatch_token=None, batch_seconds=None, _tokens=None, shared_inputs=None, proofs=None):
         record = _batch_record(requests=requests, context=context, child_bytes=child_bytes,
             predicate_units=predicate_units, dispatch_token=dispatch_token, batch_seconds=batch_seconds)
         if shared_inputs is not None:
             record['shared_inputs'] = shared_inputs
+            if proofs is not None:
+                record['proofs'] = proofs
         # Session tokens already freeze the ordinary request bytes. Pressure
         # inputs still need their independent list snapshot below.
         if _tokens is not None:
@@ -316,7 +318,7 @@ def _batch_record(*, requests, context, child_bytes, predicate_units,
     return record
 
 
-def _batch_worker_complete(record, *, requests, run, _echo_binding=True):
+def _batch_worker_complete(record, *, requests, run, _echo_binding=True, receipt_fields=None):
     """Run a decoded batch binding under its exact bound limits and wrap the answers."""
     limits, seconds = record['child_budget'], record.get('batch_seconds')
     def new_ledger():
@@ -333,6 +335,8 @@ def _batch_worker_complete(record, *, requests, run, _echo_binding=True):
         else:
             raise ValueError('a batch answer is measure bytes, decided or declined')
     receipt = {'schema': _BATCH_RECEIPT, 'results': results}
+    if receipt_fields:
+        receipt.update(receipt_fields)
     if _echo_binding:
         receipt['binding'] = record
     return canonical(receipt)
@@ -394,6 +398,7 @@ class OwnedBatchDispatch:
             record = self.binding.record()
             requests, returned = record['requests'], record.get('batch_seconds') is not None
         receipt = _decode(future.result(timeout=timeout))
+        self.proofs = receipt.get('proofs', ())
         answers = []
         for index, (row, request) in enumerate(zip(receipt['results'], requests, strict=True)):
             if (row['outcome'] in UNANSWERED or returned and row['outcome'] == 'returned') and row.keys() == {'outcome'}:

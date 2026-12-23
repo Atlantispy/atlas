@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev597 - 2026-12-23
+
+- Partition workers can reuse angular proof results from other workers through bounded batch messages when memory permits. Local calculation remains available when sharing is unavailable.
+- In one four-worker IV2 prepare comparison, prepare took 62.486 s before and 56.844 s after. Summed worker CPU fell from 112.031 s to 94.391 s. Sampled peak process-tree RSS rose by about 35.5 MiB. All 5,966 rows produced a byte-identical support log. This measured the change in isolation on dev587. Combined and full-interval performance remain unmeasured.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev596 - 2026-12-23
 
 - Partition assembly now adjusts the parent's opening share to leave one batch per admitted worker where possible. The queue thresholds and two-batch-per-worker cap are unchanged.
