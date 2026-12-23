@@ -144,7 +144,7 @@ class W12PublishingTests(unittest.TestCase):
 
     def test_w08_joined_stock_geometry_and_execution_alias(self):
         with w08_fixture(parcels=2) as plan:
-            self.roundtrip(plan.run(through=0),'w08-joined.v1')
+            self.roundtrip(plan.run(through=0),'w08-joined.v2')
 
     def test_final_histories_and_standalone_native_results(self):
         for route,kind in (('underthrust','underthrust'),('w04','evolving-w04'),('regional','evolving-regional')):

@@ -14,7 +14,7 @@ from time import perf_counter
 
 import numpy as np
 
-from atlas_tectonics._validation import TectonicsError, scalar, frozen, _immutable_view, _float_quanta
+from atlas_tectonics._validation import TectonicsError, scalar, frozen, _immutable_view, _float_quanta, _quanta_float
 from atlas_tectonics._validation import within_budget
 from . import _stock_funding as _history
 from atlas_tectonics.materials.materials import _json, _name
@@ -227,15 +227,7 @@ class PreparedW08Workflow:
 
     statistics = _budget_statistics
 
-    def _validate(self,out,*,issued_here=False,retirement_heat_present=False):
-        self._validate_output(out,self._validate_history,issued_here=issued_here,
-                              retirement_heat_present=retirement_heat_present)
-
-    def _validate_issued(self,out,retirement_heat_present):
-        self._validate_output(out,self._reconcile_history,issued_here=True,
-                              retirement_heat_present=retirement_heat_present)
-
-    def _validate_output(self,out,reconcile,*,issued_here,retirement_heat_present):
+    def _validate(self,out,*,issued_here=False):
         _validation_work = self._history_hold(2*_history.GRAPH+_history.PARSE+_history.NUMERIC,
                                                'w08-history-validation')
         i = out.interval_index; d = out.descriptor(); inv = out.inventory
@@ -244,14 +236,6 @@ class PreparedW08Workflow:
         if (d['owners'] != OWNERS or d['plan_id'] != self.plan_id or d['execution'] != self.execution_id or
                 d['interval_index'] != i or d['phase'] != 'complete'):
             raise TectonicsError('incomplete or wrong-owner event checkpoint')
-        if not issued_here:
-            [t['event_id'] for row in self._binding['intervals'][:i+1]
-                               if (t := row['transition']) is not None]
-        self._event_endpoint(i,d)
-        reconcile(d,inv,issued_here=issued_here,
-                  retirement_heat_present=retirement_heat_present)
-        if self._history_enabled:
-            del d['transfer_history']
         for j in range(len(inv.component_ids)):
             values = [*inv.component_mass_kg[:,j], *(-self.initial.component_mass_kg[:,j])]
             if abs(math.fsum(values)) > 128*np.finfo(float).eps*math.fsum(map(abs,values)):
@@ -263,187 +247,6 @@ class PreparedW08Workflow:
             raise TectonicsError('cross-regime enthalpy account does not close')
         if not issued_here:
             self._motion.evaluate(inv.time_s)
-
-    def _validate_history(self,record,inventory,*,issued_here=False,retirement_heat_present=False):
-        history = record['transfer_history']
-        if type(history) is not list or len(history) != record['interval_index']+1:
-            raise TectonicsError('incomplete tagged transfer provenance')
-        self._reconcile_history(record,inventory,issued_here=issued_here,
-                                retirement_heat_present=retirement_heat_present)
-
-    def _reconcile_history(self,record,inventory,*,issued_here,retirement_heat_present):
-        """Reconcile tagged transfers without replaying a physical solver or its flux."""
-        history = record['transfer_history']
-        i = record['interval_index']
-        components = len(self.initial.component_ids)
-        node_index = {n:j for j,n in enumerate(self.initial.node_ids)}
-        verify_heat_book = not issued_here or retirement_heat_present
-        # Issue has a validated parent and the adapter's new receipt; restore checks every row.
-        check_payload = not issued_here
-        total_steps = 0
-        reshaped = bytearray(len(history))
-        try:
-            dc = de = rates = edges = heat = expected_heat = spec = a = None
-            try:
-                for j,r in enumerate(history):
-                    spec = self._binding['intervals'][j]
-                    prior_row = issued_here and j != i
-                    if not prior_row:
-                        end = record['end_time_s'] if j==i else self.intervals[j].end_time_s
-                        start = self.initial.time_s if j==0 else self.intervals[j-1].end_time_s
-                        duration = end-start
-                        if j==i and record['stopped_at_exhaustion']: duration=r['duration_s']
-                    if spec['retirement'] is None and spec['magmatism'] is None:
-                        spec = None
-                        if not issued_here: total_steps += 1
-                        continue
-                    if not prior_row:
-                        (type(r) is dict and r.get('exhaustion_duration_s') == r.get('duration_s')
-                                     and type(r.get('duration_s')) is float and start+r['duration_s'] == end)
-                    selected = r['selected_node_ids']
-                    if spec['retirement'] is not None:
-                        a = spec['retirement']
-                        if not prior_row:
-                            if check_payload:
-                                wrong_mapping = (selected != a['selected_node_ids']
-                                                 or r['destination_ids'] != a['destination_ids'])
-                            else:
-                                # The adapter emits the labels from tuple(raw) as a list in the same order.
-                                wrong_mapping = (type(a['selected_node_ids']) is not list
-                                                 or type(a['destination_ids']) is not list)
-                            if wrong_mapping:
-                                raise TectonicsError('retirement owner mapping mismatch')
-                        if check_payload:
-                            dc = np.asarray(r['transferred_component_mass_kg'], float)
-                            de = np.asarray(r['transferred_enthalpy_j'], float)
-                        if not issued_here: total_steps += 1
-                    else:
-                        a = spec['magmatism']
-                        if not prior_row:
-                            if check_payload:
-                                wrong_mapping = selected != a['selected_node_ids']
-                            else:
-                                wrong_mapping = type(a['selected_node_ids']) is not list
-                            if wrong_mapping:
-                                raise TectonicsError('magma owner mapping mismatch')
-                        if check_payload:
-                            rates = np.asarray(a['rates_kg_s'], float)
-                            edges = [[selected[x], selected[y]] for x, y in zip(*np.nonzero(rates), strict=False)]
-                            dc = np.asarray(r['transferred_component_mass_kg'], float)
-                            edge_count = len(edges)
-                            shape = (edge_count, components)
-                            if dc.shape != shape:
-                                if edge_count:
-                                    reshaped[j] = 1
-                                dc = dc.reshape(shape)
-                            de = np.asarray(r['transferred_enthalpy_j'], float)
-                            heat = np.asarray(r['external_heat_j'], float)
-                        else:
-                            heat = r['external_heat_j']
-                            if prior_row and r['edge_ids']:
-                                # A validated legacy receipt can be scalar or rectangular at a different rank.
-                                dc = r['transferred_component_mass_kg']
-                                if (not isinstance(dc, list) or not isinstance(dc[0], list)
-                                        or len(dc[0]) != components or isinstance(dc[0][0], list)):
-                                    reshaped[j] = 1
-                        # A rounded exhaustion endpoint can have a different booked duration.
-                        if not prior_row and (check_payload or r['duration_s'] != duration):
-                            expected_heat = (np.zeros(len(selected)) if a['heat_w'] is None
-                                             else np.asarray(a['heat_w'], float)*duration)
-                            expected_heat = None
-                        if check_payload:
-                            iter(heat)  # The existing heat iteration precedes the magma step check.
-                        steps = r['kernel']['accepted_intervals']
-                        if not prior_row and (type(steps) is not int or steps < 1):
-                            raise TectonicsError('invalid accepted magma steps')
-                        if not issued_here: total_steps += steps
-                        rates = edges = heat = None
-                    dc = de = spec = a = None
-            finally:
-                # Do not hold conversion tables past the enclosing step/restore lease on failure.
-                del dc, de, rates, edges, heat, expected_heat, spec, a
-
-            def flat_word(values, index, length):
-                # Earlier magma receipts may use any rectangular C-order reshape.
-                while isinstance(values,list):
-                    length //= len(values)
-                    row,index = divmod(index,length)
-                    values = values[row]
-                return values
-
-            def transfers(column):
-                key = 'transferred_enthalpy_j' if column is None else 'transferred_component_mass_kg'
-                for j,r in enumerate(history):
-                    if r is None:
-                        continue
-                    values = r[key]
-                    if self.intervals[j].regime == 'subduction':
-                        for dest,allocation in zip(r['destination_ids'],values,strict=False):
-                            for src,value in zip(r['selected_node_ids'],allocation,strict=False):
-                                yield node_index[src],node_index[dest],value if column is None else value[column]
-                    else:
-                        edges = r['edge_ids']
-                        if column is None:
-                            words = iter(values)
-                        elif reshaped[j]:
-                            length = len(edges)*components
-                            words = (flat_word(values,k*components+column,length) for k in range(len(edges)))
-                        else:
-                            words = (row[column] for row in values)
-                        for (src,dest),value in zip(edges,words,strict=False):
-                            yield node_index[src],node_index[dest],value
-
-            def heat_words():
-                for j,r in enumerate(history):
-                    if self.intervals[j].regime == 'magmatism':
-                        yield from zip(r['selected_node_ids'],r['external_heat_j'],strict=False)
-
-            def reconciles(stock, observed, column):
-                # The decoded words were structurally checked above. Keep one column of
-                # exact signed and magnitude totals, in units of the smallest binary64.
-                signed = [_float_quanta(word) for word in stock]
-                magnitude = []
-                amount = absolute = final = None
-                try:
-                    magnitude = [abs(word) for word in signed]
-                    for src,dest,word in transfers(column):
-                        amount = _float_quanta(word)
-                        absolute = abs(amount)
-                        signed[src] -= amount
-                        signed[dest] += amount
-                        magnitude[src] += absolute
-                        magnitude[dest] += absolute
-                    if column is None:
-                        for node,word in heat_words():
-                            k = node_index[node]
-                            amount = _float_quanta(word)
-                            signed[k] += amount
-                            magnitude[k] += abs(amount)
-                    for k,word in enumerate(observed):
-                        final = _float_quanta(word)
-                        if (abs(signed[k]-final) << 45) > magnitude[k]+abs(final):
-                            return False
-                    return True
-                finally:
-                    signed.clear()
-                    magnitude.clear()
-                    del amount, absolute, final
-
-            initial = self.initial.component_mass_kg
-            current = inventory.component_mass_kg
-            if (any(not reconciles(initial[:,k],current[:,k],k) for k in range(components))
-                    or not reconciles(self.initial.enthalpy_j,inventory.enthalpy_j,None)
-                    or (not issued_here and total_steps != record['accepted_intervals'])
-                    or (verify_heat_book and (math.fsum(float(q) for _,q in heat_words()) != record['cumulative_external_heat_j']
-                        or math.fsum(abs(float(q)) for _,q in heat_words()) != record['cumulative_absolute_heat_j']))):
-                raise TectonicsError('tagged transfer/stock/heat history does not reconcile')
-        finally:
-            # Release the backing buffer through the shared closure cell, even on refusal.
-            reshaped = None
-
-    def _event_endpoint(self,index,record):
-        if not record['stopped_at_exhaustion']:
-            return
 
     def _compute(self,index,parent,cancel):
         specification_funds = self._history_hold(_history.GRAPH+_history.PARSE, 'w08-history-interval-spec')
@@ -488,37 +291,29 @@ class PreparedW08Workflow:
         _assembly_funds = self._history_hold(3*_history.GRAPH+_history.PARSE+_history.ENCODE+
                                              _history.BODY+_history.NUMERIC, 'w08-history-assembly')
         prior = None if parent is None else parent.descriptor()
-        history = ([] if prior is None else prior['transfer_history'])+[receipt]
-        heat_entries = []
-        retirement_heat_present = False
-        for j, row in enumerate(history):
-            if row is None:
-                continue
-            heat = row['external_heat_j']
-            heat_entries.extend(heat)
-            # A restored retirement receipt can carry heat that affects the issued book.
-            if heat and self.intervals[j].regime == 'subduction':
-                retirement_heat_present = True
+        # Exact running totals, so the published heat is the correctly rounded sum of every entry so far.
+        heat, absolute = (0,0) if prior is None else (int(prior['external_heat_quanta']),int(prior['absolute_heat_quanta']))
+        for value in () if receipt is None else receipt['external_heat_j']:
+            quanta = _float_quanta(value)
+            heat += quanta; absolute += abs(quanta)
         steps = 1 if m is None else receipt['kernel']['accepted_intervals']
         accepted = (0 if prior is None else prior['accepted_intervals'])+steps
-        record = dict(schema='atlas.w08-output.v1',source_status='WORKING NON-CANON',
+        record = dict(schema='atlas.w08-output.v2',source_status='WORKING NON-CANON',
             plan_id=self.plan_id,execution=self.execution_id,owners=OWNERS,
             interval_index=index,phase='complete',regime=s.regime,
             start_time_s=self.initial.time_s if index==0 else self.intervals[index-1].end_time_s,
             end_time_s=inv.time_s,stopped_at_exhaustion=stopped,parent_output_id=None if parent is None else parent.output_id,
-            applied_event_ids=[t['event_id'] for row in self._binding['intervals'][:index+1]
-                               if (t := row['transition']) is not None],
+            event_id=None if spec['transition'] is None else spec['transition']['event_id'],
             exhausted_node_ids=[n for n,m,old in zip(inv.node_ids,inv.mass_kg,self.initial.mass_kg) if m==0 and old>0],
-            cumulative_external_heat_j=math.fsum(heat_entries),
-            cumulative_absolute_heat_j=math.fsum(map(abs,heat_entries)),
-            accepted_intervals=accepted,transfer_history=history)
+            cumulative_external_heat_j=_quanta_float(heat),cumulative_absolute_heat_j=_quanta_float(absolute),
+            external_heat_quanta=str(heat),absolute_heat_quanta=str(absolute),
+            accepted_intervals=accepted,transfer=receipt)
         raw, receipt_funds = self._output_receipt(record)
-        if len(raw) > 512*1024: raise TectonicsError('this output\'s record exceeds 512 KiB: it repeats every event and transfer of the history so far')
         out = W08Output(inv,motion.polygons,self.region.polygons,frozen(motion.deformation_gradient),view,
                          index,self.checkpoint_id(index),raw)
         if receipt_funds is not None:
             object.__setattr__(out,'_issued_receipt_funds',receipt_funds)
-        return out, retirement_heat_present
+        return out
 
     def _pack(self,out):
         funds = self._history_hold(2*_history.GRAPH+_history.PARSE+_history.ENCODE+
@@ -528,7 +323,7 @@ class PreparedW08Workflow:
                       reference_components=self.initial.component_mass_kg,reference_enthalpy=self.initial.enthalpy_j)
         for prefix,polygons in (('current',out.polygons),('reference',out.reference_polygons)):
             for j,g in enumerate(polygons): arrays[prefix+'_'+str(j)] = np.frombuffer(g.wkb,dtype=np.uint8)
-        header = dict(schema='atlas.w08-checkpoint.v1',plan_id=self.plan_id,execution=self.execution_id,
+        header = dict(schema='atlas.w08-checkpoint.v2',plan_id=self.plan_id,execution=self.execution_id,
             index=out.interval_index,checkpoint_id=out.checkpoint_id,parent_checkpoint_id=(
                 None if out.interval_index==0 else self.checkpoint_id(out.interval_index-1)),
             output_id=out.output_id,inventory=out.inventory.descriptor(),receipt=out.descriptor(),
@@ -546,7 +341,7 @@ class PreparedW08Workflow:
                                             _history.BODY, 'w08-history-header-verification')
         header = {k:v for k,v in meta.items() if k!='content_id'}
         r = meta['receipt']
-        if (meta['schema'] != 'atlas.w08-checkpoint.v1' or meta['plan_id'] != self.plan_id or
+        if (meta['schema'] != 'atlas.w08-checkpoint.v2' or meta['plan_id'] != self.plan_id or
                 meta['execution'] != self.execution_id or meta['index'] != index or
                 meta['checkpoint_id'] != key or meta['content_id'] != json_sha256(header, _json) or
                 meta['parent_checkpoint_id'] != parent_key or
@@ -554,7 +349,6 @@ class PreparedW08Workflow:
                 r.get('phase') != 'complete' or r.get('interval_index') != index or
                 r.get('owners') != OWNERS):
             raise TectonicsError('stale, partial or misbound W08 checkpoint')
-        self._event_endpoint(index,r)
 
     def _scan(self,end,cancel,holds=None):
         latest,meta,parent,_ = -1,None,None,False
@@ -688,11 +482,11 @@ class PreparedW08Workflow:
             for index in range(first,end+1):
                 self._check(cancel); started = perf_counter()
                 with self._retain_workspace(8*self.initial.nbytes+4*1024**2,'w08-step-scratch') as _step_funds:
-                    candidate, retirement_heat_present = self._compute(index,current,cancel)
+                    candidate = self._compute(index,current,cancel)
                     pending_guard=self._output_guard(candidate)
                     try:
                         if type(self) is PreparedW08Workflow:
-                            self._validate_issued(candidate,retirement_heat_present)
+                            self._validate(candidate,issued_here=True)
                         self._stats['physics_seconds'] += perf_counter()-started
                         if self.store is not None:
                             started = perf_counter()

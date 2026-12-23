@@ -504,7 +504,9 @@ Because that changes a published export, the two ocean routes have new names:
 `w06-constant.v2` and `w06-history.v2`. Nothing publishes the `.v1` ocean names
 any more, so a consumer that selects products by route name must ask for `.v2`,
 and a `.v1` name always means the old bare-name list. `w06-margin.v1` has no
-column list and keeps its name, as do the other fourteen routes. The owner
+column list and keeps its name. The joined stock route later became `w08-joined.v2`,
+when each output stopped repeating earlier transfers. The other thirteen routes keep
+their names. The owner
 requirement above applies to the two renamed routes exactly as before. No tool
 in this repository reads an exported ocean product: the reader, the view adapter
 and the section geometry accept only `w04-support.v1`. The historical

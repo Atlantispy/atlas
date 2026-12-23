@@ -598,10 +598,10 @@ its supplied end time, even when start plus duration rounds one unit short. Cess
 emptying reservoirs. Exact supported exhaustion is committed before unspecified
 continuation stops. Saved transfers cannot be spent again on restart.
 
-A newly issued interval records the transitions it applied and the nodes it
-emptied. On restart the workflow compares those lists with the prepared
-schedule and the restored stocks. It checks the endpoint, transfer history
-and component and heat accounts before adopting the interval. The workflow
+Each interval's output records only the event it applied and the transfer it made,
+together with the nodes that are now empty. Earlier events and transfers stay in the
+earlier outputs, so the record does not grow with the length of the history. The
+exact heat totals are carried forward from one output to the next. The workflow
 reuses checkpoint keys, issued step totals, the final schedule binding and its
 motion descriptor. Material and thermal contacts reuse densities, unit
 conversions, conductivity bounds and shared edge geometry.
@@ -613,15 +613,11 @@ motion. The saved deformation digest can be reused when the verified and
 retained array representations are identical.
 
 Before committing a checkpoint and after verifying its identity on restore, the
-workflow reconciles each row's component masses and signed enthalpy against the
-initial stock, final stock and labelled receipts. Each retirement destination or
-magmatic edge contributes the same issued amount with opposite signs at its two
-endpoints. External heat contributes once to its selected row. The comparison
-sums signed amounts and their magnitudes exactly, one column at a time. The
-absolute residual may be at most 128 times binary64 machine epsilon times the
-sum of magnitudes. This keeps the comparison meaningful when finite amounts
-have a magnitude sum outside the binary64 range. The cumulative heat books and
-the cross-regime balances each have their own check.
+workflow checks the closing balances. Each component's total mass must match the
+starting stocks. Total signed enthalpy must match the starting stocks plus the
+booked external heat. The absolute residual may be at most 128 times binary64
+machine epsilon times the sum of the magnitudes. Each transfer's receipt records its
+own residuals. The workflow does not add up earlier receipts again.
 
 Its [regional view](../../src/atlas_tectonics/history/regional_stock_observations.py) allocates stocks to
 disjoint parcels and reports thickness, volume, advected enthalpy and pressure

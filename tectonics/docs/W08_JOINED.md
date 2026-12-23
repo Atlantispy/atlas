@@ -33,7 +33,7 @@ In particular, cessation changes the clock, not the reservoir contents.
 
 Node origin/formation labels describe the supplied stores, not the age of a
 newly mixed receiving rock. Tagged donor/component/enthalpy transfer receipts are
-preserved for the entire bounded history; mixing never silently assigns the
+preserved, one interval's receipt in each output; mixing never silently assigns the
 receiver's initial age to incoming material. No new birth or phase conversion is
 inferred merely from a regime label. A supplied thermal closure is forwarded to
 the existing magmatic phase checks.
@@ -89,37 +89,43 @@ itself (`end_time_s`, shared end-time rule), not `start+(end-start)`, which can
 fall one ulp short: an interval from 0.020301896609317943 s to 0.3 s was refused
 as a mid-event output before 30 September 2026. An exhaustion endpoint is still
 derived as start plus the exhaustion duration. When that derived end rounds onto
-the declared end, the clock can complete the interval. If the retry duration
-differs from the scheduled duration, the workflow still compares the issued
-heat with the prescribed heat reconstructed for validation. A mismatch refuses
-before any checkpoint. One `ArrayStore.put` transaction publishes current/reference geometry,
+the declared end, the clock can complete the interval. One `ArrayStore.put` transaction publishes current/reference geometry,
 reference stocks, component/enthalpy stocks, formation/origin bindings, finite
-deformation, completed event cursor, exhausted nodes, owners and transfer history.
+deformation, this interval's event and transfer receipt, exact running heat totals,
+exhausted nodes and owners.
 The output identity and parent checkpoint/output identities are checked together.
 The immutable chunk store reuses identical payloads; no new history-storage stack
 or copied grid for every intermediate evaluation was added.
 
 Restore verifies the contiguous metadata prefix and latest payload, recreates
-the typed state, reconciles every node against its tagged transfers, checks
-reference geometry/finite deformation, then continues at the next interval.
-Completed material solves are not replayed. Corrupt or incomplete payloads,
-partial events, missing prefix entries, changed owners or source/runtime bindings
-refuse. Explicit foreign checkpoint IDs refuse rather than becoming a cache miss.
+the typed state, checks that each component and the signed enthalpy still balance
+against the starting stocks and the booked heat, then continues at the next interval.
+Completed material solves are not replayed, and saved transfers are not added up again.
+Corrupt or incomplete payloads, partial events, missing prefix entries, changed owners
+or source/runtime bindings refuse. A checkpoint written by another Atlas release is
+found and refused, because the release is part of the execution identity.
 This is active-state recovery, not a full re-read of every historical payload.
 
-Fresh issue books the heat entries in their original order, including signed
-zeros. That pass records whether any retirement receipt carries heat. The
-freshly issued result reuses that heat booking when every retirement receipt
-has an empty heat list. Cold restore and standalone validation retain the full
-signed and absolute book comparison. A fitting, correctly bound retirement
-prefix can load with existing heat entries. Continuation still reconciles
-their signed and absolute contributions before writing any successor.
+Each output holds `transfer` (its own receipt, or null) and `event_id` (its own
+event, or null). `external_heat_quanta` and `absolute_heat_quanta` hold the exact
+heat totals so far as whole numbers of 2^-1074 J, written as decimal text because
+many JSON readers cannot hold numbers that long. Each interval adds its heat entries
+to its parent's totals. The published `cumulative_external_heat_j` and
+`cumulative_absolute_heat_j` are those totals rounded once, so they equal a correctly
+rounded sum over every entry, with no drift across restarts.
+
+The earlier receipts are in the earlier outputs. With a store, `load(i)` returns each
+one. Without a store only the latest output is kept. To keep every receipt, call
+`run(through=i)` for each interval in turn and save each output's `transfer`. The final
+output alone does not contain the history.
 
 Candidates are immutable and separately admitted before publication. They become
 the active state only after commit. Both pre-commit rollback and interruption
 after commit/before adoption are tested. All producer and store work shares the
-128 MiB accounting envelope, and one native numerical thread. The
-tagged-history metadata is bounded to 512 KiB. Accounted work is not process RSS.
+128 MiB accounting envelope, and one native numerical thread. An output's record
+does not grow with the number of earlier intervals. The store still limits one record
+to 1 MiB by default, reopening reads one header per earlier output, and the whole
+schedule is held in memory. Accounted work is not process RSS.
 Only the latest live output is retained; caller-retained older outputs require
 their own allowance. Source membership remains bounded to 128 files (115 now).
 The later [A3 capacity repair](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md#historical-repair-qualification)

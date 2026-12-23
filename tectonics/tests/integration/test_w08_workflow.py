@@ -2,6 +2,7 @@
 from concurrent.futures import CancelledError
 import hashlib
 import json
+import math
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -47,7 +48,7 @@ class W08WorkflowTests(unittest.TestCase):
             out=p.run();m=out.inventory.mass_kg
             np.testing.assert_allclose(m[[0,2,3]],[1.5,3,1.5],rtol=0,atol=1e-13)
             np.testing.assert_array_equal(m[[7,8,9]],[10,2,5])
-            self.assertEqual(out.descriptor()['applied_event_ids'],['event-cessation'])
+            self.assertEqual(out.descriptor()['event_id'],'event-cessation')
 
     def test_joined_five_regimes_and_physical_views(self):
         with make_workflow_fixture() as p:
@@ -57,7 +58,7 @@ class W08WorkflowTests(unittest.TestCase):
             self.assertAlmostEqual(sum(g.area_m2 for g in out.polygons),80)
             self.assertEqual(out.regional.descriptor()['heat_source_j'],0.)
             self.assertAlmostEqual(sum(out.regional.enthalpy_j.flat),275.)
-            self.assertEqual(len(out.descriptor()['transfer_history']),5)
+            self.assertEqual((out.descriptor()['transfer'],out.descriptor()['event_id']),(None,'event-cessation'))
             self.assertEqual(p.statistics()['computed_intervals'],5)
             self.assertIs(p.run(),out)
 
@@ -72,15 +73,34 @@ class W08WorkflowTests(unittest.TestCase):
 
     def test_exact_restart_no_replayed_transfers(self):
         with TemporaryDirectory() as path:
-            owner=WorkBudget(128*1024**2)
-            with make_workflow_fixture(budget=owner) as p:expected=signature(p.run())
+            inv,region,intervals,owner=fixture_inputs()
+            # Three heated intervals. The stop falls before the last, which cancels all but what rounding hid.
+            schedule=list(intervals[:3])
+            for end,heat in ((3.75,[0.,0.,0.,0.,1.,1e-17]),(4.,[0.,0.,0.,0.,.5,1e-17]),(4.5,[0.,0.,0.,0.,-.75,0.])):
+                spec=intervals[3].descriptor();spec['end_time_s']=end
+                if len(schedule)>3:spec['transition']=None
+                spec['magmatism']=dict(spec['magmatism'],heat_w=heat);schedule.append(RegimeInterval(**spec))
+            schedule=(*schedule,intervals[4])
+            workflow=lambda store=None:PreparedW08Workflow(inv,region,schedule,source_id='joined-fixture',store=store,budget=owner)
+            with workflow() as p:expected=signature(p.run())
             with open_store(path,owner) as store:
-                with make_workflow_fixture(store=store,budget=owner) as p:p.run(through=2)
-                with make_workflow_fixture(store=store,budget=owner) as p:
+                with workflow(store) as p:p.run(through=4)
+                with workflow(store) as p:
                     out=p.run();self.assertEqual(signature(out),expected)
                     self.assertEqual(p.statistics()['computed_intervals'],2)
                     self.assertEqual(p.statistics()['restored_outputs'],1)
-                    self.assertEqual(signature(p.load(4)),expected)
+                    self.assertEqual(signature(p.load(6)),expected)
+                    entries,running=[],0.
+                    for i,interval in enumerate(schedule):
+                        record=p.load(i).descriptor();spec=interval.descriptor();transition=spec['transition']
+                        self.assertEqual(record['event_id'],None if transition is None else transition['event_id'])
+                        self.assertEqual(record['transfer'] is None,spec['retirement'] is None and spec['magmatism'] is None)
+                        heat=[] if record['transfer'] is None else record['transfer']['external_heat_j']
+                        entries+=heat;running=math.fsum([running,*heat])
+                        self.assertEqual(record['cumulative_external_heat_j'],math.fsum(entries))
+                        self.assertEqual(record['cumulative_absolute_heat_j'],math.fsum(map(abs,entries)))
+                    # Carrying the rounded published total instead would have lost this remainder.
+                    self.assertEqual(running,0.);self.assertGreater(math.fsum(entries),0.)
 
     def test_atomic_interruption_before_and_after_commit(self):
         for after in (False,True):

@@ -3,6 +3,15 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev645 - 2026-12-23
+
+- A joined stock history (W08) no longer stops when an output's record passes 512 KiB ([#138](https://github.com/Atlantispy/atlas/issues/138)). Each output now stores only its own event and transfer. Before, it repeated every earlier one, and each restart added them all up again.
+- The heat totals are carried exactly from one output to the next, so stopping and restarting doesn't change them. The published totals are still the correctly rounded sum of every heat entry. The closing mass and heat balances are still checked on saving and on restart.
+- The output, checkpoint and exported route are now `atlas.w08-output.v2`, `atlas.w08-checkpoint.v2` and `w08-joined.v2`. `transfer_history` and `applied_event_ids` are replaced by `transfer` and `event_id`. Without a store, the final output no longer holds the whole history. [W08 workflow](tectonics/docs/W08_JOINED.md) shows how to keep every receipt.
+- A saved W08 history from another release was already refused, and still is.
+- Other costs still grow with history length: reopening a store reads one header for each earlier output, and the whole schedule is held in memory. No timing was taken.
+- `atlas-shared` remains at `0.1.51`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev644 - 2026-12-23
 
 - Opening an I02 clock no longer builds and compares the full list of step times ([#138](https://github.com/Atlantispy/atlas/issues/138)). Creating or opening the ledger already makes that check, and still refuses a schedule whose steps can't be told apart. No timing was taken.

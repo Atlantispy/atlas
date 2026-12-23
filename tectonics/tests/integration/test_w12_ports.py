@@ -175,7 +175,7 @@ class WorkflowPortTests(unittest.TestCase):
             'w06-constant.v2':ocean,'w06-history.v2':ocean,
             'tectonic-history-evolving-w04.v1':{'result.values'},'tectonic-evolving-w04.v1':{'result.values'}}
         without = ('w01-w02-regional.v1','w03-columns.v1','w06-margin.v1','w07-steady.v1','w07-thermal.v1',
-            'w07-surface.v1','w08-joined.v1','tectonic-history-underthrust.v1','tectonic-underthrust.v1',
+            'w07-surface.v1','w08-joined.v2','tectonic-history-underthrust.v1','tectonic-underthrust.v1',
             'tectonic-history-evolving-regional.v1','tectonic-evolving-regional.v1')
         self.assertEqual(listed,{**carrying,**{route:set() for route in without}})
 
@@ -222,7 +222,7 @@ class WorkflowPortTests(unittest.TestCase):
     def test_joined_regimes_keep_geometry_inventory_and_regional_view(self):
         with w08_fixture(parcels=2) as plan:
             out = plan.run(through=0)
-            port = self.check_port(out,'w08-joined.v1')
+            port = self.check_port(out,'w08-joined.v2')
             for i,polygon in enumerate(out.polygons):
                 self.assertEqual(port['fields']['polygons.'+str(i)].tobytes(),polygon.wkb)
             np.testing.assert_array_equal(port['fields']['inventory.component_mass_kg'],out.inventory.component_mass_kg)

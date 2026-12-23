@@ -367,7 +367,7 @@ def describe_workflow_output(output):
         descriptor = dict(native=receipt, checkpoint_id=output.checkpoint_id, output_index=output.output_index,
             state=port.snapshot(output.state,'state'), mechanics=port.snapshot(output.mechanics,'mechanics'))
     elif cls is W08Output:
-        route, identity, descriptor = 'w08-joined.v1', output.output_id, _w08(output,port)
+        route, identity, descriptor = 'w08-joined.v2', output.output_id, _w08(output,port)
     elif cls is TectonicHistoryOutput:
         kind, result_id, result = _history_result(output.result,port)
         route,identity = 'tectonic-history-'+kind+'.v1',output.output_id
