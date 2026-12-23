@@ -55,7 +55,6 @@ REPRESENTATION = _evolution.REPRESENTATION
 STRETCH_CEILING = _evolution.STRETCH_CEILING
 TEMPERATURE_CEILING_K = _evolution.TEMPERATURE_CEILING_K
 MAX_TEMPERATURE_STEP_K = _evolution.MAX_TEMPERATURE_STEP_K
-HORIZON_CEILING_S = 1e14
 MAX_LAYERS, MAX_ORDER = _kernel.POLICY['max_layers'], _kernel.POLICY['max_order']
 STAGE_ACCOUNTS = tuple(name for name, _ in _evolution.STAGE_ACCOUNTS)
 THERMAL_ACCOUNTS = _evolution.THERMAL_ACCOUNTS
@@ -650,8 +649,6 @@ class ColumnSettings(_Immutable):
         allowance = _number(pol.get('maximum_seconds'), 'cooperative time budget', positive=True)
         plan = _document(schedule, 'global schedule')
         duration = _number(plan['duration_s'], 'scheduled duration', positive=True)
-        if duration > HORIZON_CEILING_S:
-            raise TectonicsError('scheduled duration exceeds the retained finite-strain horizon')
         steps = plan['steps']
         if type(steps) is not int or not 1 <= steps <= max_steps:
             raise TectonicsError('scheduled steps must be an integer within the cumulative step ceiling')
@@ -1130,11 +1127,10 @@ class Continuation:
     Construction verifies the state, rebuilds the mechanical preparation and thermal support from the pinned inputs,
     reproduces every carried reference byte and prepares the one reference eigensystem; nothing is serialised, and no
     piece rebuilds an operator or reruns accepted steps. States of the same root history advance by whole steps of the
-    fixed global schedule; the cumulative step index, the 1e14 s horizon, the windows and the 5 K guard are never
-    reset. The warm endpoint stage of the latest accepted state is kept (one entry) and used only for that exact state
-    object; any other state's endpoint is solved again from its carried guess as unbooked operational work, to the
-    same bytes (A-4). Not a transaction, store,
-    accepted clock or thread-safe object.
+    fixed global schedule; the cumulative step index, the scheduled duration, the windows and the 5 K guard are
+    never reset. The warm endpoint stage of the latest accepted state is kept (one entry) and used only for that
+    exact state object; any other state's endpoint is solved again from its carried guess as unbooked operational
+    work, to the same bytes (A-4). Not a transaction, store, accepted clock or thread-safe object.
     """
     __slots__ = ('_runner', '_context', '_budget', '_head')
 

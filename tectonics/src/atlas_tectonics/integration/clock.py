@@ -8,7 +8,7 @@ same time. Nothing advances ahead of the accepted parent, and no participant pub
 
 Requests name a whole number of steps or a whole-step end time; the schedule dt = duration/steps is never recomputed
 from a request, and accepted prefixes are never replayed. Savepoints are global step indices of that schedule. The
-step index, its cumulative ceiling, the 1e14 s horizon, the windows and the 5 K guard belong to the
+step index, its cumulative ceiling, the scheduled duration, the windows and the 5 K guard belong to the
 settings and cannot be reset by a request, a savepoint, a failure or a new clock. The event calendar is declared
 with the ledger, so every clock of the history honours it, and requests may add savepoints only. This route supports
 prescribed savepoints: any other declared event stops the clock at the last whole step not after it, rather than

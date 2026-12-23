@@ -126,8 +126,6 @@ class ClockTests(Limited):
             K.Clock(ledger).advance(steps=1)
         with self.assertRaises(TectonicsError):
             F.settings(257, F.DURATION)                               # the policy's own step ceiling
-        with self.assertRaises(TectonicsError):
-            F.settings(STEPS, 2*F.DURATION)                           # the 1e14 s horizon stays the retained one
 
     def test_savepoint_events_commit_on_whole_steps(self):
         ledger, root = self.ledger()

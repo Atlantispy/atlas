@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev642 - 2026-12-23
+
+- An I02 column history can now last longer than 1e14 s, about 3.2 million years ([#138](https://github.com/Atlantispy/atlas/issues/138)). The limit came from one test case, and no physical or numerical reason for it was found. The stretch, temperature and temperature-step guards are unchanged.
+- Accepting a longer duration does not make it accurate. A trial lasting 1e16 s completed with closed accounts and met four of the five time-step gates. Its plastic history changed by 3.89e-4 between 128 and 256 steps, against a gate of 1e-4. [Long durations](tectonics/docs/I02_COMMON_STATE.md#long-durations) gives the figures and what was not tested. Compare two step counts for long runs.
+- The accepted I01 finite-admission check keeps its own 1e14 s limit.
+- A saved history that passes 1e14 s is now reopened and continued in the tests.
+- `atlas-shared` remains at `0.1.51`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev641 - 2026-12-23
 
 - A saved I02 history can now declare more than 1,024 calendar events, and a W03 water column can take more than 1,024 loads ([#138](https://github.com/Atlantispy/atlas/issues/138)). Neither limit came from physics. A saved calendar must still fit in the store's record limit, which is 1 MiB by default.

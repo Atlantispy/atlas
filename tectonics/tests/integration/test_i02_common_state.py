@@ -354,7 +354,6 @@ class RefusalTests(Limited):
             "steps_beyond_ceiling": lambda: settings(schedule=dict(duration_s=1e14, steps=257)),
             "fractional_steps": lambda: settings(schedule=dict(duration_s=1e14, steps=2.)),
             "zero_duration": lambda: settings(schedule=dict(duration_s=0., steps=16)),
-            "duration_beyond_horizon": lambda: settings(schedule=dict(duration_s=1.1e14, steps=16)),
             "empty_weakening_interval": lambda: settings(law=dict(law, start=3.)),
             "strengthening_law": lambda: settings(law=dict(law, cohesion_factor=1.5)),
             "drive_without_drag": lambda: settings(drive=dict(dataclasses.asdict(DRIVE), drag_pa_s=0.)),

@@ -300,7 +300,7 @@ whole step of the original schedule (`dt = duration/steps`, never recomputed).
 Savepoints are global step indices divisible by `savepoint_steps`, prescribed
 savepoint events and both ends of every declared transfer interval; the end of a
 request is always committed. The cumulative step index, its ceiling, the
-1e14 s horizon, the windows and the 5 K guard belong to the settings and cannot be
+scheduled duration, the windows and the 5 K guard belong to the settings and cannot be
 changed or reset by a request, a failure, a new clock or a new ledger (a ledger
 refuses a non-initial root; a clock refuses to start anywhere but the head).
 

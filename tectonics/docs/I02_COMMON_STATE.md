@@ -106,8 +106,9 @@ Checked exactly before acceptance:
   cannot decrease with depth. Supplied pore pressure is exactly zero.
 - Only the retained representation, production solver configuration, frozen
   stretch/temperature ceilings, 5 K guard and a positive whole step ceiling are
-  admitted; steps must fit that ceiling and duration must not exceed the retained
-  `1e14 s` finite-strain horizon. Weakening, drive and heat-fraction values
+  admitted; steps must fit that ceiling. Any positive finite duration is admitted
+  if its time step and step times can be represented (see
+  [Long durations](#long-durations)). Weakening, drive and heat-fraction values
   keep their retained domains. Initial temperatures `T_steady + theta0` lie inside
   the declared window.
 - Material cohorts share the frame, epoch and history-start time, fill one strip
@@ -121,6 +122,33 @@ the first two bitwise; the focused test demonstrates that through the retained
 preparation. Constitutive and thermal admission (law certification, the drag-only
 window guarantee and the evolve kernel's refusals) stays with the producer. Declared
 support is not empirical truth.
+
+### Long durations
+
+An admitted duration is not a claim that the result is accurate. The caller chooses the
+number of steps, and long runs need at least two step counts compared.
+
+The former limit of 1e14 s (about 3.2 million years) came from the authored case. No
+physical or numerical reason for applying it to every history was found. It also
+allowed 1e14 s to be taken in one step, so it did not control time-step error.
+
+The layered case was run once for 1e16 s with 100 times the drag, at 32 points in each
+of its four layers. Runs of 64, 128 and 256 steps all completed with closed accounts, and
+52 of the 128 points yielded. The table compares 128 with 256 steps, using the I01
+finite-strain time gates:
+
+| Quantity | Change | Gate | Result |
+| --- | --- | --- | --- |
+| Logarithmic stretch | 2.23e-5 | 1e-4 | met |
+| End velocity | 1.29e-7 | 1e-4 | met |
+| Temperature | 0.00045 K | 0.01 K | met |
+| Work and heat | 2.46e-5 | 1e-4 | met |
+| Plastic history, worst point | 3.89e-4 | 1e-4 | **missed by 3.9 times** |
+
+So 256 steps are not shown to be enough for the plastic history of that case. Every change
+was smaller than from 64 to 128 steps. The point with the largest history change and its
+cause were not identified. The run had no independent reference solution, no second
+depth resolution and no compression case.
 
 ## 5. Ownership, units and bases
 
@@ -280,7 +308,7 @@ connects it to this envelope. In execution order:
    `dt = duration_s/steps` is used unchanged: a piece never chooses a new duration or
    budget. Booleans, non-integers, zero, negative and overrunning requests refuse, and
    a completed history cannot be extended by a new continuation. The step
-   ceiling, the `1e14 s` horizon, the declared windows and the 5 K guard remain those
+   ceiling, the scheduled duration, the declared windows and the 5 K guard remain those
    of the settings. `integration_evolution.advance` is the one step loop, moved
    unchanged from `evolve`. Each trial works on local candidate values, and only
    accepted steps reach the returned prefix. A stretch-window, temperature-window,

@@ -506,8 +506,10 @@ class RestoreRelationTests(Limited):
 
     def test_genuine_short_step_ledgers_reopen_verify_describe_and_continue(self):
         rest = F.M.Drive(0., F.DRIVE.drag_pa_s, F.DRIVE.width_m)
+        slow = F.M.Drive(F.DRIVE.force_n_m, 2*F.DRIVE.drag_pa_s, F.DRIVE.width_m)
         for index, (name, root, request) in enumerate((
                 ('zero drive, 1e9 s over 16 steps', self.root(16, 1e9, rest), dict(steps=2)),
+                ('double drag, past 1e14 s', self.root(16, 2e14, slow), dict(steps=9)),
                 ('heat fractions (0, 0), 3e11 s over 256 steps', self.root(256, 3e11, F.DRIVE, (0., 0.)),
                  dict(steps=8, savepoint_steps=4)))):
             with self.subTest(name):
