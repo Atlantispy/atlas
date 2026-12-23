@@ -2091,6 +2091,13 @@ to sign when identifying boundaries, giving Cartesian faces priority over
 radial facets. Clipping still uses oriented planes. The matching tables
 count against the memory budget until classification finishes.
 
+After the witness grid is ready, the mesh builder can send supports with
+booked material to workers. Each worker uses the same grid, poses and
+certified volumes as the parent. The parent handles supports with no
+booked material and processes replies in support order. It computes any
+missing reply itself and closes the workers before matching faces.
+The separate endpoint geometry provider keeps its own route.
+
 The END thermal mesh uses flat facets. A smaller `max_thermal_span_m` can refine
 the witness grid without adding thermal cells. On a stored 934-cell
 Interval 1 mesh, skew between centre lines and face normals gave LOW median

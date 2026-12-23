@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev609 - 2026-12-23
+
+- After witness refinement the differential thermal mesh can send work to workers once 64 eligible supports are waiting. The parent keeps support order, handles supports without booked material and computes missing replies locally. Workers close before face matching.
+- Replaying the second pass over 4,446 saved supports from the end of the second interval took 15.74 seconds on average with six workers and a parent, down from 34.88 seconds in serial on dev608 (54.9% less). One ABBA comparison gave two runs per version. Workers handled all 926 eligible supports. All four runs produced the same 17,534 pieces in order and used 19,512,296 work units. The replay used preloaded supports and a warm pose cache. It included worker startup and shutdown and excluded face matching. It measures this step alone and gives no whole-mesh or interval timing.
+- The faster replay used more processor time and memory. Recorded parent and worker CPU time totalled about 48 seconds per run against 35 in serial. Sampled peak resident memory across the processes rose from 876–877 MB to 1,742–1,746 MB and private memory from 845–846 MB to 1,474–1,477 MB. Peak memory reservations rose from 367 MB to 5,142–5,154 MB. The replay used a 31 GiB work budget with the manual resource setting of seven cores and 8 GiB.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev608 - 2026-12-23
 
 - High-precision heat assembly no longer multiplies each local solve's matrix by its answer. That product is the solve's own right-hand side, apart from 160-bit rounding, so the right-hand side is used instead.

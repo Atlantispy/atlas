@@ -1022,21 +1022,31 @@ def _build_differential_mesh(funding, bounds, supports, *, endpoint,
                 (_passing(supports, endpoints) if end_geometry_provider is None else nullcontext(supports)) as passing:
             extra = (dict(pose_memo=pose_memo, endpoints=endpoints, _checkpoint=_endpoint_checkpoints)
                      if end_geometry_provider is None else {})
-            for support in passing:
-                for piece, (logical, poly, metadata, box, radial, error) in enumerate(support_cells(support,
-                        endpoint=endpoint, integration_width=local_width, max_leaves=max_leaves,
-                        budget=budget, arena=arena, subdivisions=thermal_subdivisions,
-                        shared_lines=shared, measures=measures, booked=booked, unbooked=unbooked, **extra)):
-                    bound = bounded.get(logical)
-                    if bound is None:
-                        raise V.VolumeError('positive physical thermal component is missing from ALE bounds')
-                    key = E._hash(dict(logical_cell_id=logical, support_id=support_id))
-                    part = key if not aggregate else E._hash(dict(cell_id=key, piece=piece))
-                    candidates.append((part, poly, metadata)); boxes[key] = box
-                    radials.setdefault(key, []).extend(radial)
-                    groups[part] = key
-                    if error:
-                        errors.add(error)
+            options = dict(endpoint=endpoint, integration_width=local_width, max_leaves=max_leaves,
+                budget=budget, arena=arena, subdivisions=thermal_subdivisions,
+                shared_lines=shared, measures=measures, booked=booked, unbooked=unbooked, **extra)
+            if parallel is not None and measures is not None and end_geometry_provider is None:
+                from .support_cells_parallel import support_rows
+                rows = support_rows(passing, parallel, options)
+            else:
+                rows = (support_cells(support, **options) for support in passing)
+            try:
+                for pieces in rows:
+                    for piece, (logical, poly, metadata, box, radial, error) in enumerate(pieces):
+                        bound = bounded.get(logical)
+                        if bound is None:
+                            raise V.VolumeError('positive physical thermal component is missing from ALE bounds')
+                        key = E._hash(dict(logical_cell_id=logical, support_id=support_id))
+                        part = key if not aggregate else E._hash(dict(cell_id=key, piece=piece))
+                        candidates.append((part, poly, metadata)); boxes[key] = box
+                        radials.setdefault(key, []).extend(radial)
+                        groups[part] = key
+                        if error:
+                            errors.add(error)
+                    del pieces
+            finally:
+                rows.close()
+                del options, extra
         # Cache, bounds rows, collar rows and component IDs end with the support loop.
         del measures, bounded, native, component_ids
         total_error = errors.total()

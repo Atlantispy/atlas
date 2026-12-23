@@ -47,7 +47,7 @@ from atlas_shared.execution import budgets as R
 from atlas_tectonics.integration.parallel.worker_bootstrap import launch as _worker_launch
 from atlas_tectonics.integration.parallel.binding import (BATCH_LIMIT, WALL_KIND, BatchBinding, JobBinding,
     OwnedBatchDispatch, OwnedDispatch, canonical, capture_runtime,
-    PARTITION_SCHEMA, VOLUME_SCHEMA)
+    PARTITION_SCHEMA, SUPPORT_CELLS_SCHEMA, VOLUME_SCHEMA)
 from atlas_tectonics.integration.parallel.binding import (_BATCH_SCHEMA as BATCH_SCHEMA,
     _batch_worker_complete as _bound_batch_complete, _worker_complete)
 from atlas_shared.execution.owner import RevocableOwner
@@ -509,6 +509,9 @@ def _kept_worker(home, process):
         if partition:
             from atlas_tectonics._private.integration.geometry.partition_parallel import worker_batch
             worker_batch(directory, binding_bytes, requests, record, observed)
+        elif requests[0].get('schema') == SUPPORT_CELLS_SCHEMA:
+            from atlas_tectonics.integration.geometry.support_cells_parallel import worker_batch
+            worker_batch(directory, requests, inputs, record, observed)
         else:
             _complete(directory, binding_bytes, requests, inputs, record, observed,
                       batch_seconds=record.get('batch_seconds'))
@@ -2460,7 +2463,7 @@ class BatchParallelSession(InterfaceParallelSession):
             (inputs_dir/(identity+'.json')).unlink(missing_ok=True)
 
     def _sync_pose_memo(self, batch_path, requests, worker=None):
-        if not W._pose_memo or requests[0].get('schema') in ('atlas.private.pressure-wall.r1', PARTITION_SCHEMA):
+        if not W._pose_memo or requests[0].get('schema') in ('atlas.private.pressure-wall.r1', PARTITION_SCHEMA, SUPPORT_CELLS_SCHEMA):
             return None
         with W._pose_lock:
             state = (W._pose_version, len(W._pose_memo))

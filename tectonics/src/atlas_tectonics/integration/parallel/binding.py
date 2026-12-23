@@ -46,6 +46,8 @@ VOLUME_REQUEST_FIELDS = frozenset((
 INITIAL_VOLUME_REQUEST_FIELDS = VOLUME_REQUEST_FIELDS | {'relative_error'}
 # One row of a moving partition (partition_parallel.py); the regions and the interval travel once per batch binding.
 PARTITION_SCHEMA = 'atlas.private.partition-support.r1'
+SUPPORT_CELLS_SCHEMA = 'atlas.private.support-cells.r1'
+SUPPORT_CELLS_REQUEST_FIELDS = frozenset(('schema', 'at', 'support_id', 'meta_id'))
 PARTITION_REQUEST_FIELDS = frozenset(('schema', 'at', 'ordinal', 'fans'))
 WALL_KIND = 'component-fixed-voxel-face'
 WALL_REQUEST_FIELDS = frozenset((
@@ -92,6 +94,8 @@ def _request_fields(request, *, session):
         return check_request(request)
     if schema == PARTITION_SCHEMA:
         return PARTITION_REQUEST_FIELDS
+    if schema == SUPPORT_CELLS_SCHEMA:
+        return SUPPORT_CELLS_REQUEST_FIELDS
     if schema == VOLUME_SCHEMA:
         return INITIAL_VOLUME_REQUEST_FIELDS if 'relative_error' in request else VOLUME_REQUEST_FIELDS
     if request.get('kind') == WALL_KIND:
