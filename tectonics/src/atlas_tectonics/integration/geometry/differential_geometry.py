@@ -4881,7 +4881,7 @@ def _cone_graph_bytes(logical_cell_id, keys, edges, adjacency):
 
 
 class _WallBoxOwner:
-    """Single-support byte-bounded cache for whole-interval wall constraint boxes and cone adjacency."""
+    """Single-support byte-bounded cache for whole-interval wall constraint boxes, face clips and cone adjacency."""
     MAX_BYTES = 2 << 20
     HEADROOM_BYTES = 8 << 20
 
@@ -4897,11 +4897,13 @@ class _WallBoxOwner:
         self.row_width = None
         self._boxes = {}
         self._cones = {}
+        self._faces = {}
         self._retained_bytes = 0
 
     def _reset(self):
         self._boxes.clear()
         self._cones.clear()
+        self._faces.clear()
         self._prepared = self.row_width = None
         self._support_key = None
         self._retained_bytes = 0
@@ -4953,8 +4955,9 @@ class _WallBoxOwner:
                 return True
         return False
 
-    def constraint_boxes(self, support_id, constraints, name, duration, scratch):
-        active = self._activate(support_id, duration)
+    def constraint_boxes(self, support_id, constraints, name, duration, scratch, *, active=None):
+        if active is None:
+            active = self._activate(support_id, duration)
         hit = self._boxes.get(name) if active else None
         if hit is not None:
             result, work = hit
@@ -5044,7 +5047,7 @@ def _wall_cone_zero_measure(record, component, face, duration, arena, *,
 
 
 def _wall_outer_zero_measure(record, component, layer, face, duration, arena, *,
-                             _box_owner=None, wall_cache=None, support_id=None, logical_cell_id=None):
+                             _box_owner=None, wall_cache=None, support_id=None):
     """Certify zero area on the actual fixed face for the WHOLE interval.
 
     Each boxed angular line is an upper bound on its signed constraint at
@@ -5058,52 +5061,72 @@ def _wall_outer_zero_measure(record, component, layer, face, duration, arena, *,
     values = (duration, layer.bottom_radius_m, layer.top_radius_m,
               *(q for vector in face[:4] for q in vector),
               *(q for pair in face[4] for q in pair))
-    with B._ChildArena(arena) as scratch, V._work(values, arena.resource, convert_values=False):
-        polygon = W._rectangle(face[4])
-        if W._radial_planes is _ORIGINAL_RADIAL_PLANES:
-            cached = None if wall_cache is None else wall_cache[0]
-            if cached is None:
-                dots = W._face_dots(face)
-                squares = (layer.bottom_radius_m**2, layer.top_radius_m**2)
-                cached = (dots, squares)
-                if wall_cache is not None and _optional_keep(
-                    arena, V._keep_bytes((*dots, *squares), 3), 'differential-wall-radial-cache'
-                ):
-                    wall_cache[0] = cached
-            dots, squares = cached
-            radial = W._radial_planes_pair(face, face[4], layer, dots, squares, _inner=False)
-        else:
-            radial = W._radial_planes(face, face[4], layer, False)
+    constraints = record['constraints']
+    plain = ((W._clip2, W._line, W._integral) == W._CHAIN_REFERENCE and W._radial_planes is _ORIGINAL_RADIAL_PLANES
+             and _boxed_constraint_line is _ORIGINAL_BOXED_CONSTRAINT_LINE)
+    # Checked once: shedding later in this proof would leave the kept polygons it is using unbooked.
+    active = _box_owner is not None and _box_owner._activate(support_id, duration)
+    with B._ChildArena(arena) as scratch:
+        held = _box_owner._faces.get(face) if active and plain else None
+        if held is None:
+            with V._work(values, arena.resource, convert_values=False):
+                polygon = W._rectangle(face[4])
+                if W._radial_planes is _ORIGINAL_RADIAL_PLANES:
+                    cached = None if wall_cache is None else wall_cache[0]
+                    if cached is None:
+                        dots = W._face_dots(face)
+                        squares = (layer.bottom_radius_m**2, layer.top_radius_m**2)
+                        cached = (dots, squares)
+                        if wall_cache is not None and _optional_keep(
+                            arena, V._keep_bytes((*dots, *squares), 3), 'differential-wall-radial-cache'
+                        ):
+                            wall_cache[0] = cached
+                    dots, squares = cached
+                    radial = W._radial_planes_pair(face, face[4], layer, dots, squares, _inner=False)
+                else:
+                    radial = W._radial_planes(face, face[4], layer, False)
+                for line in radial:
+                    polygon = W._clip2(polygon, line, scratch)
+                    scratch.keep(tuple(q for point in polygon for q in point), len(polygon))
+                extrema = _face_coordinate_extrema(face, face[4]) if polygon and plain else ()
+                scratch.keep(tuple(q for pair in extrema for q in pair), len(extrema))
+            held = polygon, len(radial), extrema, None
+            if active and plain and _box_owner._admit(V._keep_bytes(
+                    (*values, *(q for pair in (*polygon, *extrema) for q in pair)), 16+len(polygon))):
+                held = _box_owner._faces[face] = (*held[:3], {})
+        # Each kept clip is (polygon in, polygon out, box work). Holding the polygon it started from keeps its id unique.
+        polygon, radial, extrema, clips = held
         scratch.work(128)
-        for line in radial:
-            polygon = W._clip2(polygon, line, scratch)
-            scratch.keep(tuple(q for point in polygon for q in point), len(polygon))
         examined = 0
-        constraints = record['constraints']
-        fast_line = _boxed_constraint_line is _ORIGINAL_BOXED_CONSTRAINT_LINE
-        extrema = None
         for name, sign in component['constraints']:
             if not polygon:
                 break
-            box, offset = (_box_owner.constraint_boxes(support_id, constraints, name, duration, scratch)
-                           if _box_owner is not None else _constraint_boxes(constraints[name], Q(0), duration, 0, scratch))
-            with V._work((*values, offset, *(q for pair in box for q in pair)), arena.resource, convert_values=False):
-                if fast_line:
-                    if extrema is None:
-                        extrema = _face_coordinate_extrema(face, face[4])
-                    line = _boxed_constraint_lines(face, extrema, box, offset, sign, False)
-                else:
-                    line = _boxed_constraint_line(face, face[4], box, offset, sign, False)
-                polygon = W._clip2(polygon, line, scratch)
-                scratch.keep(tuple(q for point in polygon for q in point), len(polygon))
+            key = id(polygon), name, sign
+            hit = None if clips is None else clips.get(key)
+            if hit is not None:
+                _, polygon, work = hit
+                if work:
+                    scratch.work(work)
+            else:
+                before = scratch.work_units
+                box, offset = (_box_owner.constraint_boxes(support_id, constraints, name, duration, scratch, active=active)
+                               if _box_owner is not None else _constraint_boxes(constraints[name], Q(0), duration, 0, scratch))
+                work = scratch.work_units-before
+                with V._work((*values, offset, *(q for pair in box for q in pair)), arena.resource, convert_values=False):
+                    line = (_boxed_constraint_lines(face, extrema, box, offset, sign, False) if plain else
+                            _boxed_constraint_line(face, face[4], box, offset, sign, False))
+                clipped = W._clip2(polygon, line, scratch)
+                scratch.keep(tuple(q for point in clipped for q in point), len(clipped))
+                if clips is not None and _box_owner._admit(V._keep_bytes(
+                        tuple(q for point in (*polygon, *clipped) for q in point), 8+len(polygon)+len(clipped))+4*len(name)):
+                    clips[key] = polygon, clipped, work
+                polygon = clipped
             examined += 1
             scratch.work(64)
-        if W._integral(polygon, (Q(0), Q(0), Q(1)), scratch) != 0:
-            return _wall_cone_zero_measure(
-                record, component, face, duration, arena,
-                _box_owner=_box_owner, support_id=support_id, logical_cell_id=logical_cell_id)
+        if (polygon or not plain) and W._integral(polygon, (Q(0), Q(0), Q(1)), scratch) != 0:
+            return None
         return dict(method='whole-interval-outer-face-zero-area', pose_level=0,
-                    angular_literals_examined=examined, radial_outer_halfplanes=len(radial),
+                    angular_literals_examined=examined, radial_outer_halfplanes=radial,
                     scope='zero fixed-face area throughout the complete time interval')
 
 def _wall_verdict_key(support_id, record, logical_cell_id, axis, end, width, max_leaves, omega, duration):
@@ -5215,8 +5238,12 @@ def _enclose_component_wall_resolved(support_id, record, component, layer, cell,
                 # leaves the existing numerical integrators and limits unchanged.
                 zero_wall = _wall_outer_zero_measure(
                     record, component, layer, face, duration, arena,
-                    _box_owner=_box_owner, wall_cache=wall_cache,
-                    support_id=support_id, logical_cell_id=logical_cell_id)
+                    _box_owner=_box_owner, wall_cache=wall_cache, support_id=support_id)
+                if zero_wall is None:
+                    # Outside the first proof: this may shed the kept polygons that one was using.
+                    zero_wall = _wall_cone_zero_measure(
+                        record, component, face, duration, arena,
+                        _box_owner=_box_owner, support_id=support_id, logical_cell_id=logical_cell_id)
         if _screen_only and (not eligible or not zero_flux and zero_wall is None):
             # A scheduling screen never substitutes an approximate answer or
             # enters an expensive integrator. Other query types stay serial.

@@ -1,8 +1,10 @@
 """Focused unit tests for single-support wall screen decoding and cache isolation."""
 from collections import deque
+from contextlib import ExitStack
 from fractions import Fraction as Q
 import gc
 from itertools import count
+import sys
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -220,6 +222,28 @@ class WallScreenCacheTests(unittest.TestCase):
         label = rolling._label(key, axis, end)
         rolling.rows[label] = [0, 5, deque([mean_s] * 5, maxlen=PF.MAX_SAMPLES)]
         return label
+
+    def test_the_cone_proof_starts_after_the_outer_one_lets_go(self):
+        owner, ask = G._WallBoxOwner(self.budget), dict(max_width_m3=Q(1, 100), max_leaves=64, budget=self.budget)
+        self.addCleanup(owner.close)
+        wall = lambda **options: G.enclose_component_wall(self.natives[2], _ident("cell2"), 0, 0, **ask, **options)._json
+        expected = wall()
+        self.assertIn(b'"whole-interval-ray-cone-zero-area"', expected)
+        cone = G._wall_cone_zero_measure
+
+        def pressed(*args, **options):
+            (*_, clips), = owner._faces.values()
+            self.assertTrue(clips)
+            free = self.budget.available_bytes+owner._retained_bytes-owner.HEADROOM_BYTES+1
+            with self.budget.reserve(free, category="other"):
+                proof = cone(*args, **options)          # sheds what the outer proof kept
+                self.assertEqual((owner._faces, owner._retained_bytes), ({}, 0))
+                self.assertEqual(sys.getrefcount(clips), 2)     # this name and the call: nothing unbooked is still held
+            return proof
+        self.assertEqual(wall(_box_owner=owner), expected)
+        with mock.patch.object(G, "_wall_cone_zero_measure", side_effect=pressed) as cones:
+            self.assertEqual(wall(_box_owner=owner), expected)
+        cones.assert_called_once()
 
     def test_decided_carry_matches_issued_wall_and_progress(self):
         rolling, parent, components, boxes = _make_rolling_walls(self.budget)
@@ -699,6 +723,95 @@ class WallConstraintBoxTests(unittest.TestCase):
             else:
                 high = size
         self.assertEqual(face(high, True), face(high, False))
+
+    def _proofs(self):
+        """Every (component, face) pair of a cell whose faces the shell or the constraints empty, or leave open."""
+        spin = [_q(0), _q(Q(1, 9)), _q(Q(1, 7))]
+        plane = lambda offset: dict(kind="fixed-plane", normal=[_q(0), _q(1), _q(0)], offset=_q(offset))
+        self.record = dict(constraints=dict(
+            loose=plane(-1), wide=plane(-2), half=plane(Q(1, 2)), beyond=plane(2),
+            turning=dict(kind="rotated-normal", normal=[_q(1), _q(2), _q(3)], angular_velocity_rad_s=spin)))
+        self.components = [dict(constraints=constraints) for constraints in (
+            [("loose", 1), ("half", 1), ("beyond", 1)],
+            [("wide", 1), ("half", 1), ("turning", 1)],     # another way to the polygon that half cuts
+            [("half", -1), ("turning", 1), ("half", 1)],
+            [("turning", 1)], [])]
+        cell = V.CartesianCell((Q(1, 3),)*3, (1, 1, 1), budget=self.budget)
+        self.layer = V.RadialLayer(Q(3, 2), 0, Q(3, 4), budget=self.budget)
+        return [(component, lambda axis=axis, end=end: G.W._face(cell, axis, end))
+                for component in self.components for axis in range(3) for end in (0, 1)]
+
+    def _prove(self, component, face, owner=None, budget=None, support_id="a", layer=None):
+        with G.B._Arena(budget or self.budget) as arena:
+            proof = G._wall_outer_zero_measure(self.record, component, layer or self.layer, face(), Q(1), arena,
+                                               _box_owner=owner, support_id=support_id)
+            return proof, arena.work_units
+
+    def test_each_face_and_clip_is_worked_out_once_per_support(self):
+        proofs = self._proofs()
+        expected = [self._prove(*proof) for proof in proofs]
+        self.assertEqual({proof is None for proof, _ in expected}, {True, False})
+        for support_id in "ab":
+            with mock.patch.object(G.W, "_radial_planes_pair", wraps=G.W._radial_planes_pair) as shells, \
+                    mock.patch.object(G, "_boxed_constraint_lines", wraps=G._boxed_constraint_lines) as lines:
+                self.assertEqual([self._prove(*proof, self.owner, support_id=support_id) for proof in proofs], expected)
+                self.assertEqual(shells.call_count, 6)
+                steps = [step for face in self.owner._faces.values() for step in face[3].items()]
+                self.assertTrue(all(key[0] == id(kept[0]) for key, kept in steps))      # or its id could be used again
+                self.assertEqual(lines.call_count, len(steps))
+                self.assertLess(len(steps), sum(proof["angular_literals_examined"] if proof else len(component["constraints"])
+                                                for (proof, _), (component, _) in zip(expected, proofs, strict=True)))
+                self.assertEqual([self._prove(*proof, self.owner, support_id=support_id) for proof in proofs], expected)
+                self.assertEqual((shells.call_count, lines.call_count), (6, len(steps)))
+        far = V.RadialLayer(Q(1, 4), 0, Q(1, 8), budget=self.budget)
+        empty = [self._prove(*proof, layer=far) for proof in proofs]
+        self.assertTrue(all(proof["angular_literals_examined"] == 0 for proof, _ in empty))
+        self.assertEqual([self._prove(*proof, self.owner, support_id="c", layer=far) for proof in proofs*2], empty*2)
+
+    def test_face_clips_stay_booked_and_optional(self):
+        proofs = self._proofs()
+        expected = [self._prove(*proof) for proof in proofs]
+        for limit in (0, 3000, 12000, 40000):       # room for no face, one face, some clips, more of them
+            with mock.patch.object(G._WallBoxOwner, "MAX_BYTES", limit):
+                self.assertEqual([self._prove(*proof, self.owner, support_id=limit) for proof in proofs], expected)
+                self.assertLessEqual(self.owner._retained_bytes, limit)
+        small = R.WorkBudget(6 << 20, max_predicate_work_units=1 << 30)     # less than the headroom
+        owner = G._WallBoxOwner(small)
+        self.assertEqual([self._prove(*proof, owner, small) for proof in proofs], expected)
+        self.assertEqual((owner._faces, small.reserved_bytes), ({}, 0))
+
+        # Memory runs short partway through a proof: what it is using stays booked, and the next proof sheds it.
+        self._prove(*proofs[0], self.owner, support_id="short")
+        boxes, short = G._constraint_boxes, ExitStack()
+
+        def fill():
+            free = self.budget.available_bytes+self.owner._retained_bytes-G._WallBoxOwner.HEADROOM_BYTES+1
+            if free > 0:
+                short.enter_context(self.budget.reserve(free, category="other"))
+
+        def pressed(*args):
+            fill()
+            self.assertTrue(self.owner._faces and self.owner._retained_bytes)
+            return boxes(*args)
+        with short:
+            with mock.patch.object(G, "_constraint_boxes", side_effect=pressed) as evaluated:
+                self.assertEqual(self._prove(*proofs[6], self.owner, support_id="short"), expected[6])
+            self.assertGreater(evaluated.call_count, 1)
+            fill()
+            self.assertEqual(self._prove(*proofs[6], self.owner, support_id="short"), expected[6])
+            self.assertEqual((self.owner._faces, self.owner._retained_bytes), ({}, 0))
+
+    def test_a_replaced_wall_function_sees_every_call(self):
+        proofs = self._proofs()
+        expected = [self._prove(*proof, self.owner) for proof in proofs]       # kept clips the replacements must not use
+        for module, name in ((G.W, "_clip2"), (G.W, "_line"), (G.W, "_integral"), (G.W, "_radial_planes"),
+                             (G, "_boxed_constraint_line")):
+            with self.subTest(name), mock.patch.object(module, name, wraps=getattr(module, name)) as replaced:
+                self.assertEqual([self._prove(*proof) for proof in proofs], expected)
+                calls = replaced.call_count
+                self.assertGreater(calls, 0)
+                self.assertEqual([self._prove(*proof, self.owner) for proof in proofs], expected)
+                self.assertEqual(replaced.call_count, 2*calls)
 
 
 class WaitingWallTests(unittest.TestCase):

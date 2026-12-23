@@ -1784,7 +1784,7 @@
     },
     {
       "id": "atlas.geometry.fixed-wall-lookahead",
-      "purpose": "Exercise fixed-wall cost prediction and conditional unscreened scaling, window-stride/cutoff progress, per-class screen disablement, a second look at walls queued before their class had an estimate, exact zero wall carry with matching record, work, progress, credit and bounded reservations, single-support screen reuse with exceptional _WallBoxOwner release, and physical visit order when a waiting worker requests more events.",
+      "purpose": "Exercise fixed-wall cost prediction and conditional unscreened scaling, window-stride/cutoff progress, per-class screen disablement, a second look at walls queued before their class had an estimate, exact zero wall carry with matching record, work, progress, credit and bounded reservations, single-support screen reuse with exceptional _WallBoxOwner release, one evaluation per support of each face's shell cut and constraint clips with unchanged work counts, booking and replaced-function calls, and physical visit order when a waiting worker requests more events.",
       "module": "atlas_shared.execution.schedule and atlas_tectonics.integration.geometry/parallel",
       "process": "Fixed-wall scheduling qualification",
       "entry_point": "unittest test_schedule_parent_reasons, test_wall_screen_cache and test_exterior_wall_facts_cache",

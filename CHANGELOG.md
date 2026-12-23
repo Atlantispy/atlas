@@ -3,6 +3,15 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev602 - 2026-12-23
+
+- Keep each wall face's shell cut and constraint clips while the walls of one support are screened, so cells that share a face reuse them. The clips use the support's existing memory limit and are worked out again when they don't fit. An empty face no longer has its area measured. Results and work counts don't change.
+- Compared with dev601, mean wall screening time fell from 2.050 to 1.324 s (35%) when all six faces of each cell were asked for, and from 0.598 to 0.507 s (15%) with one face per cell. The first dev601 run with six faces was 13% slower than the second. Against the second alone, the saving is 31%.
+- Mean replay time fell from 2.218 to 1.479 s and from 0.665 to 0.565 s. Mean process time fell from 4.667 to 3.860 s with six faces. With one face it went from 3.041 to 2.874 s, which is too close to the variation in start-up time to count as a saving.
+- The replay sampled every 40th non-empty support from a saved second interval (112 supports, 5,058 and 843 wall queries). It ran on one core with one thread and the compiled clip (`compiled:numba-gmp`) in old, new, new, old order. All rows, wall IDs and work counts matched, with the same 114 and 22 unresolved positions. Screening stopped before integration (`_screen_only=True`). A real run may ask for any number of faces per cell, and neither a full stage nor a whole interval was timed.
+- Peak booked memory fell from 8,737,565 to 7,458,205 bytes with six faces and from 6,739,347 to 5,970,075 bytes with one, and all bookings were released. Peak resident memory and peak commit changed by about 0.1% or less, so no process memory saving is claimed.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev601 - 2026-12-23
 
 - Reuse the decoded layer, cell and motion for consecutive parent walls of one support within the same memory budget. Hash direct interval flux rows with the canonical JSON encoder when scratch space is available and stream them otherwise.
