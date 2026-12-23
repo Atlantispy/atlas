@@ -1393,7 +1393,7 @@ _WP23_MEMO_LIMIT = 4096
 ROTATION_TABLE_CAP_BYTES = 256 << 20
 _ROTATION_TABLE = BoundedLRUMemo(
     lambda: ROTATION_TABLE_CAP_BYTES,
-    ('a', 'b', 'normal', 'chart', 'ie_fixed', 'ie_radcap', 'ie_plane', 'ie_form', 'end_carry'),
+    ('a', 'b', 'normal', 'chart', 'ie_fixed', 'ie_radcap', 'ie_plane', 'ie_form', 'end_carry', 'wall_cbox'),
 )
 
 
@@ -4964,10 +4964,19 @@ class _WallBoxOwner:
             if work:
                 scratch.work(work)      # the row records the work, so it can't depend on which wall came first
             return result
-        before = scratch.work_units
-        result = box, offset = _constraint_boxes(constraints[name], Q(0), duration, 0, scratch)
+        # Nearby supports repeat most constraints under names that change, so the shared table goes by content.
+        key = canonical_json(constraints[name]), duration
+        kept = _ROTATION_TABLE.get('wall_cbox', key)
+        if kept is None:
+            before = scratch.work_units
+            result = _constraint_boxes(constraints[name], Q(0), duration, 0, scratch)
+            kept = result, scratch.work_units-before
+            _ROTATION_TABLE.put('wall_cbox', key, kept)
+        elif kept[1]:
+            scratch.work(kept[1])
+        box, offset = result = kept[0]
         if active and self._admit(V._keep_bytes((*(q for pair in box for q in pair), offset), 8) + 4*len(name)):
-            self._boxes[name] = result, scratch.work_units-before
+            self._boxes[name] = kept
         return result
 
     def cone_graph(self, support_id, logical_cell_id, constraints, comp_constraints, duration):

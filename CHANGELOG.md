@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev603 - 2026-12-23
+
+- Keep each constraint's whole-interval box between supports in the existing 256 MiB geometry table, matched by the constraint's content and the duration. Screening the walls of neighbouring supports used to work out the same boxes again for each support. Results and work counts don't change.
+- Compared with dev602, mean replay time fell from 4.608 to 4.015 s (13%) when all six faces of each cell were asked for, and from 1.644 to 1.398 s (15%) with one face per cell. Every new run was faster than every old one. Mean process time, with loading and warm-up, fell from 6.809 to 6.199 s and from 3.811 to 3.553 s.
+- The replay used 300 consecutive non-empty supports from the middle of a saved second interval (12,966 and 2,161 wall queries). It ran on one core with one thread and the compiled clip (`compiled:numba-gmp`), in three rounds of old, new, new, old for each number of faces. All rows, wall IDs and work counts matched, with the same 707 and 120 unresolved positions. Screening stopped before integration (`_screen_only=True`). Workers, a full stage and a whole interval were not timed.
+- The kept boxes took 2.25 MB of the table with six faces and 1.82 MB with one. Peak booked memory is the same, all bookings were released, and mean peak process memory changed by less than 0.4 MiB, so no memory saving is claimed.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev602 - 2026-12-23
 
 - Keep each wall face's shell cut and constraint clips while the walls of one support are screened, so cells that share a face reuse them. The clips use the support's existing memory limit and are worked out again when they don't fit. An empty face no longer has its area measured. Results and work counts don't change.

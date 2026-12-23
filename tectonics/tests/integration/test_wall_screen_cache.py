@@ -176,6 +176,7 @@ def _make_rolling_walls(budget, *, screen_bytes=8 << 20, screen_units=65536, bat
 
 class WallScreenCacheTests(unittest.TestCase):
     def setUp(self):
+        G._ROTATION_TABLE.clear()
         self.budget = R.WorkBudget(128 << 20, max_predicate_work_units=1 << 30)
         self.scope = create_retained_scope(self.budget, process_epoch="wall-screen-cache-test")
         self.body, self.supports = _make_partition_data(self.budget, count=3)
@@ -647,9 +648,11 @@ class WallScreenCacheTests(unittest.TestCase):
 
 
 class WallConstraintBoxTests(unittest.TestCase):
-    """A support's walls share each constraint's whole-interval box."""
+    """Walls share each constraint's whole-interval box, within a support and between supports."""
 
     def setUp(self):
+        G._ROTATION_TABLE.clear()
+        self.addCleanup(G._ROTATION_TABLE.clear)
         self.budget = R.WorkBudget(64 << 20, max_predicate_work_units=1 << 30)
         self.owner = G._WallBoxOwner(self.budget)
         self.addCleanup(self.assertEqual, 0, self.budget.reserved_bytes)
@@ -661,7 +664,7 @@ class WallConstraintBoxTests(unittest.TestCase):
                    owner.constraint_boxes(support_id, constraints, name, duration, scratch))
             return box, arena.work_units
 
-    def test_each_kind_is_evaluated_once_per_support_and_duration(self):
+    def test_each_kind_is_evaluated_once_per_duration(self):
         spin = [_q(0), _q(Q(1, 9)), _q(Q(1, 7))]
         ray = dict(direction=[_q(1), _q(2), _q(3)], angular_velocity_rad_s=spin, prior_rotations=[])
         turned = dict(ray, prior_rotations=[dict(angular_velocity_rad_s=spin[::-1], duration_s=_q(Q(1, 3)))])
@@ -676,12 +679,42 @@ class WallConstraintBoxTests(unittest.TestCase):
         keys = (("a", Q(1)), ("a", Q(2)), ("b", Q(2)))
         expected = {(name, duration): self._box(constraints, name, duration) for name in constraints for _, duration in keys}
         with mock.patch.object(G, "_constraint_boxes", wraps=G._constraint_boxes) as evaluated:
-            for support_id, duration in keys:       # a new duration, then a new support, starts again
+            for support_id, duration in keys:       # only a new duration starts again
                 evaluated.reset_mock()
                 for name in (*constraints, *constraints):
                     self.assertEqual(self._box(constraints, name, duration, support_id, self.owner),
                                      expected[name, duration])
-                self.assertEqual(evaluated.call_count, len(constraints))
+                self.assertEqual(evaluated.call_count, 0 if support_id == "b" else len(constraints))
+
+    def test_another_support_reuses_content_not_names(self):
+        spin, other = ([_q(0), _q(Q(1, 9)), _q(Q(1, 7))], [_q(Q(1, 5)), _q(0), _q(Q(1, 8))])
+        turns = [dict(angular_velocity_rad_s=rate, duration_s=_q(Q(1, 3))) for rate in (spin, other)]
+        ray = dict(direction=[_q(1), _q(2), _q(3)], angular_velocity_rad_s=spin, prior_rotations=turns)
+        back = dict(ray, prior_rotations=turns[::-1])
+        normal = dict(kind="rotated-normal", normal=[_q(1), _q(0), _q(2)], angular_velocity_rad_s=spin)
+        snapshot = dict(kind="snapshot-rotated", snapshot_offset_s=_q(Q(1, 2)), constraint=normal, angular_velocity_rad_s=spin)
+        variants = [dict(kind="moving-ray-edge", rays=rays) for rays in ([ray, back], [back, ray], [ray, ray])]
+        variants += [normal, dict(normal, angular_velocity_rad_s=other), snapshot, dict(snapshot, snapshot_offset_s=_q(Q(1, 3)))]
+        expected = [self._box({"n": literal}, "n") for literal in variants]
+        with mock.patch.object(G, "_constraint_boxes", wraps=G._constraint_boxes) as evaluated:
+            for renamed in ("n", "m"):      # one name for every constraint, then another
+                self.assertEqual([self._box({renamed: literal}, renamed, support_id=(renamed, j), owner=self.owner)
+                                  for j, literal in enumerate(variants)], expected)
+                self.assertEqual(evaluated.call_count, len(variants))
+
+    def test_a_refused_evaluation_keeps_nothing(self):
+        constraints = {"normal": dict(kind="rotated-normal", normal=[_q(1), _q(0), _q(2)],
+                                      angular_velocity_rad_s=[_q(0), _q(Q(1, 9)), _q(Q(1, 7))])}
+        with mock.patch.object(G, "_rotation_boxes", side_effect=R.PredicateWorkLimitError(10, "synthetic")):
+            with self.assertRaises(R.PredicateWorkLimitError):
+                self._box(constraints, "normal", owner=self.owner)
+        self.assertEqual((G._ROTATION_TABLE.tables["wall_cbox"], self.owner._boxes), ({}, {}))
+        expected = self._box(constraints, "normal", owner=self.owner)
+        small = R.WorkBudget(64 << 20, max_predicate_work_units=expected[1]-1)      # a kept box is charged in full
+        owner = G._WallBoxOwner(small)
+        with self.assertRaises(R.PredicateWorkLimitError), G.B._Arena(small) as arena, G.B._ChildArena(arena) as scratch:
+            owner.constraint_boxes("b", constraints, "normal", Q(1), scratch)
+        self.assertEqual((owner._boxes, small.reserved_bytes), ({}, 0))
 
     def test_a_box_is_not_kept_without_free_memory(self):
         constraints = {"normal": dict(kind="rotated-normal", normal=[_q(1), _q(0), _q(2)],
@@ -690,6 +723,7 @@ class WallConstraintBoxTests(unittest.TestCase):
         self.assertEqual(self._box(constraints, "normal", owner=self.owner), expected)
         self.assertGreater(self.owner._retained_bytes, 0)
         with (self.budget.reserve(self.budget.available_bytes-G._WallBoxOwner.HEADROOM_BYTES+1, category="other"),
+              mock.patch.object(G, "ROTATION_TABLE_CAP_BYTES", 0),      # or the shared table would answer
               mock.patch.object(G, "_constraint_boxes", wraps=G._constraint_boxes) as evaluated):
             for _ in range(2):
                 self.assertEqual(self._box(constraints, "normal", owner=self.owner), expected)
@@ -722,7 +756,13 @@ class WallConstraintBoxTests(unittest.TestCase):
                 low = size
             else:
                 high = size
-        self.assertEqual(face(high, True), face(high, False))
+        expected = face(high, False)
+        for warm in ((), *constraints):     # a kept edge no longer leaves its rays for the next one
+            G._ROTATION_TABLE.clear()
+            for name in warm:
+                self._box(constraints, name, owner=self.owner)
+            self.owner.close()
+            self.assertEqual(face(high, True), expected)
 
     def _proofs(self):
         """Every (component, face) pair of a cell whose faces the shell or the constraints empty, or leave open."""
@@ -794,7 +834,8 @@ class WallConstraintBoxTests(unittest.TestCase):
             self.assertTrue(self.owner._faces and self.owner._retained_bytes)
             return boxes(*args)
         with short:
-            with mock.patch.object(G, "_constraint_boxes", side_effect=pressed) as evaluated:
+            with (mock.patch.object(G, "ROTATION_TABLE_CAP_BYTES", 0),      # so that every clip evaluates its boxes
+                  mock.patch.object(G, "_constraint_boxes", side_effect=pressed) as evaluated):
                 self.assertEqual(self._prove(*proofs[6], self.owner, support_id="short"), expected[6])
             self.assertGreater(evaluated.call_count, 1)
             fill()
