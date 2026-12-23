@@ -2111,6 +2111,11 @@ For aggregate meshes using GMP, workers send exact volumes, first moments
 and projected faces. The parent decodes one support at a time during
 assembly and computes centroids from the moments. It still matches faces
 across supports and combines the pieces into thermal cells.
+Most faces in one plane that come up for comparison share no area. The
+parent first looks for an edge of one face with every corner of the other
+beyond it, using floating-point bounds and a margin for rounding. Corners
+that end that edge lie on its line. If it finds one, it skips the exact clip.
+Otherwise the exact clip decides. Floating point can only rule a pair out.
 The separate endpoint geometry provider keeps its own route.
 
 The END thermal mesh uses flat facets. A smaller `max_thermal_span_m` can refine

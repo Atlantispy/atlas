@@ -2,6 +2,7 @@
 from contextlib import nullcontext
 from fractions import Fraction as Q
 import hashlib
+import itertools
 import json
 import os
 from pathlib import Path
@@ -13,7 +14,7 @@ from unittest import mock
 
 from threadpoolctl import threadpool_limits
 
-from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
+from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget, _drop_preserved_workspaces
 from atlas_tectonics._exact_runtime import BACKEND, selected
 from atlas_tectonics._private.codecs import partition_tables as P
 from atlas_tectonics.integration.coupling import exterior_mesh as E
@@ -411,10 +412,36 @@ class MeshMpqMigrationTests(unittest.TestCase):
                 self.assertEqual(E._area(shared), width)
                 _assert_pure_boundary(self, (first[2], second[2], shared))
 
+    def test_apart_never_hides_an_overlap(self):
+        square = ((0, 0), (1, 0), (1, 1), (0, 1))
+        tiny, slope = Q(1, 10**30), Q(1, 3)
+
+        def moved(poly, x, y):      # sheared, so that no edge is axis-aligned and the products cancel
+            return tuple((u+x+slope*(v+y)+10**6, v+y+slope*(u+x)) for u, v in poly)
+        for wrap in (Q, *([E._MPQ] if E._MPQ is not None else ())):
+            for x, y, apart, overlap in (
+                    (1, 0, True, False), (1, Q(1, 2), False, False), (1+tiny, Q(1, 2), False, False),
+                    (1-tiny, Q(1, 2), False, True), (1-tiny, 0, False, True), (Q(11, 10), Q(1, 2), True, False),
+                    (Q(1, 2), 0, False, True)):
+                a, b = (tuple(tuple(map(wrap, p)) for p in moved(square, *at)) for at in ((0, 0), (x, y)))
+                with self.subTest(wrap=wrap, x=x, y=y), B._Arena(WorkBudget(1 << 24)) as arena:
+                    self.assertEqual(bool(E._intersection(a, b, arena)), overlap)
+                    for floats in {False, E._filtered._available()}:
+                        with mock.patch.object(E._filtered, '_available', return_value=floats):
+                            found = E._Apart()(0, a, 1, b), E._Apart()(0, b, 1, a)
+                        self.assertEqual(found, (apart and floats,)*2)
+            # The same edge in the same direction: one triangle lies inside the other.
+            a, b = (tuple(tuple(map(wrap, p)) for p in ((0, 0), (2, 0), top)) for top in ((1, 2), (1, 1)))
+            self.assertFalse(E._Apart()(0, a, 1, b))
+
     def test_two_polygons_that_do_not_overlap_are_clipped_once_a_plane(self):
         # A cube each side of z=0, both cut along one diagonal: the four halves meet z=0 as two triangles, twice each.
-        def assemble(native, extra=False, back=False):
+        # With step, one half is cut again, so its long edge meets half of the other's: only the exact clip settles that.
+        budgets = []
+
+        def assemble(native, extra=False, back=False, step=False):
             budget, found, clip = WorkBudget(1 << 28, max_predicate_work_units=1 << 26), [], E._intersection_with_area
+            budgets.append(budget)
 
             def watched(first, second, arena):
                 got = clip(first, second, arena)
@@ -426,16 +453,22 @@ class MeshMpqMigrationTests(unittest.TestCase):
                 for side, low in (('below', -1), ('above', 0)):
                     cube = B._box(V.CartesianCell((0, 0, low), (1, 1, low+1), budget=budget))
                     halves = B._split(cube, (Q(1), Q(1), Q(0), Q(1)), arena)
-                    pieces += [(f'{half} {side}', part, dict(kind='exterior')) for half, part in zip('ab', halves, strict=True)]
+                    if step:
+                        halves = halves[0], *B._split(halves[1], (Q(1), Q(-1), Q(0), Q(0)), arena)
+                    pieces += [(f'{half} {side}', part, dict(kind='exterior')) for half, part in zip('abc' if step else 'ab', halves, strict=True)]
                 if extra:
                     small = V.CartesianCell((0, 0, 0), (Q(1, 4), Q(1, 4), 1), budget=budget)
                     pieces.append(('c', B._box(small), dict(kind='exterior')))
                 return E._assemble(pieces[::-1] if back else pieces, arena), found
 
-        for native in (False, True):
-            with self.subTest(native=native):
+        for native, floats in itertools.product((False, True), {False, E._filtered._available()}):
+            with self.subTest(native=native, floats=floats), \
+                    mock.patch.object(E._filtered, '_available', return_value=floats):
                 (cells, faces), found = assemble(native)
-                self.assertEqual(found, [False]*3)      # once each on z=-1, 0 and 1
+                # The halves share their whole long edge, which floats settle. Without them: once each on z=-1, 0 and 1.
+                self.assertEqual(found, [] if floats else [False]*3)
+                found = assemble(native, step=True)[1]
+                self.assertEqual((found.count(False), found.count(True)), (6 if floats else 9, 4))
                 shared = sorted(sorted(f['owners']) for f in faces if len(f['owners']) == 2)
                 self.assertEqual(shared, [['a above', 'a below'], ['a above', 'b above'],
                                           ['a below', 'b below'], ['b above', 'b below']])
@@ -445,12 +478,18 @@ class MeshMpqMigrationTests(unittest.TestCase):
                 seen = []
                 token = E._OVERLAP_OWNER.set(lambda *witness: seen.append(witness))
                 try:
-                    with self.assertRaisesRegex(V.VolumeError, 'overlapping cells'):
-                        assemble(native, extra=True)
+                    assemble(native, extra=True)
+                except V.VolumeError as error:
+                    self.assertIn('overlapping cells', str(error))
+                    self.assertGreater(budgets[-1].reserved_bytes, E._filtered.FILTER_BYTES)    # held with the error
+                    _drop_preserved_workspaces(error)
+                else:
+                    self.fail('the overlap was not refused')
                 finally:
                     E._OVERLAP_OWNER.reset(token)
                 (plane, first, second, shared), = seen
                 self.assertEqual((plane, {first[0], second[0]}, E._area(shared)), ((0, 0, 1, 0), {'b above', 'c'}, Q(1, 16)))
+                self.assertEqual([budget.reserved_bytes for budget in budgets], [0]*len(budgets))
 
     def test_empty_kernel_fallback_routes_and_budget_refusals(self):
         budget = WorkBudget(1 << 32, max_predicate_work_units=1 << 28)

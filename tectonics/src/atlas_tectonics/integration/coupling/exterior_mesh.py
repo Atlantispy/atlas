@@ -20,7 +20,9 @@ from atlas_tectonics.integration.geometry import volume as V
 from atlas_tectonics.integration.geometry import volume_bounds as B
 from atlas_tectonics.integration.geometry import volume_overlap as O
 from atlas_tectonics.integration.geometry import wall_measures as W
+from atlas_shared.exact import filtered_predicates as _filtered
 from atlas_shared.exact.exact_arithmetic import reduced_fraction
+from atlas_shared.execution.budgets import _workspace
 from atlas_tectonics._exact_runtime import selected
 from atlas_tectonics.integration.resources import _permissive_json, canonical_json, json_sha256
 
@@ -309,6 +311,63 @@ def _intersection_with_area(a, b, arena):
 
 def _intersection(a, b, arena):
     return _intersection_with_area(a, b, arena)[0]
+
+
+# A coordinate's float may be out by 2**-48 of itself. With any rounding direction that needs a margin of
+# 36*2**-52 of the products' size and a floor for underflow. The limit keeps every product finite.
+_LIMIT, _MARGIN, _FLOOR = 2.0**500, 2.0**-46, 2.0**-1068
+
+
+def _near(q):
+    low, high = _filtered.rational_bounds(q) or (0.0, math.inf)
+    return low if (high-low)*2.0**48 <= abs(low) <= _LIMIT else None
+
+
+class _Apart:
+    """Prove cheaply that two polygons of one plane share no area; False only means undecided.
+
+    They are convex, counterclockwise and in one projection (_normalised_face). Floats must put every
+    corner of one beyond an edge of the other. A corner that ends that edge is exactly on its line, so
+    neighbours that share an edge are settled too.
+    """
+
+    def __init__(self):
+        self.names, self.at, self.rings = {}, [], {}
+
+    def _ring(self, key, poly):
+        ring = self.rings.get(key)
+        if ring is None:
+            ring = self.rings[key] = []
+            for point in poly:
+                name = self.names.setdefault(point, len(self.at))
+                if name == len(self.at):
+                    x, y = map(_near, point)
+                    self.at.append(None if x is None or y is None else (x, y))
+                ring.append(name)
+        return ring
+
+    def __call__(self, key_a, a, key_b, b):
+        a, b = self._ring(key_a, a), self._ring(key_b, b)
+        return self._beyond(b, a) or self._beyond(a, b)
+
+    def _beyond(self, ring, corners):
+        at = self.at
+        for start, end in zip([ring[-1], *ring], ring, strict=False):
+            if at[start] is None or at[end] is None:
+                continue
+            (x0, y0), (x1, y1) = at[start], at[end]
+            dx, dy, sx, sy = x1-x0, y1-y0, abs(x1)+abs(x0), abs(y1)+abs(y0)
+            for corner in corners:
+                if corner == start or corner == end:
+                    continue
+                if at[corner] is None:
+                    break
+                x, y = at[corner]
+                if not dx*(y-y0)-dy*(x-x0) < -(_MARGIN*(sx*(abs(y)+abs(y0))+sy*(abs(x)+abs(x0)))+_FLOOR):
+                    break
+            else:
+                return True
+        return False
 
 
 def _subtract(poly, holes, arena):
@@ -708,6 +767,7 @@ def _assembled(candidates, arena, kernel, native, _face_planes, _plane_arena, _o
         faces.append(record)
         for c, sign in owners:
             cells[c]['faces'].append([key, sign])
+    window = arena.stack.enter_context(ExitStack())
     for plane, entries in sorted(groups.items()):
         if _face_planes is not None:
             # The overlay group already interns one tuple for all its fragments.
@@ -717,7 +777,7 @@ def _assembled(candidates, arena, kernel, native, _face_planes, _plane_arena, _o
         matched_areas = {i: [] for i in range(len(entries))}
         # Most polygons are here twice, once from each side, so two that miss each other would be clipped up to four times.
         # shortcut: held inside _candidate_pairs' allowance per entry and pair, book them if that allowance shrinks.
-        first, empty = {}, set()
+        first, empty, apart = {}, set(), None
         try:
             ids = [first.setdefault(poly, i) for i, (_, _, poly) in enumerate(entries)]
             # The extents are vertices _native_poly already settled: only the reference allowance is new.
@@ -731,7 +791,17 @@ def _assembled(candidates, arena, kernel, native, _face_planes, _plane_arena, _o
                 if pair in empty:
                     continue
                 twin = ids[i] == ids[j]
-                shared, area = (poly_a, None) if twin else _intersection_with_area(poly_a, poly_b, arena)
+                if not twin:
+                    if apart is None:
+                        widest = max((kernel or V)._bits(q) for poly in first for p in poly for q in p)
+                        window.enter_context(_workspace(
+                            arena.resource, _filtered.FILTER_BYTES+1024+widest+512*(len(first)+sum(map(len, first))),
+                            'thermal-face-separation'))
+                        apart = _Apart()
+                    arena.work(2*len(poly_a)*len(poly_b))
+                shared, area = ((poly_a, None) if twin else
+                                ((), None) if apart(ids[i], poly_a, ids[j], poly_b) else
+                                _intersection_with_area(poly_a, poly_b, arena))
                 if not shared:
                     empty.add(pair)
                     continue
@@ -776,7 +846,8 @@ def _assembled(candidates, arena, kernel, native, _face_planes, _plane_arena, _o
                     continue
                 issue(plane, shared, ((a, sign_a), (b, sign_b)), encoded_plane)
         finally:
-            first = ids = empty = None      # no refusal leaves them in this frame
+            first = ids = empty = apart = None      # no refusal leaves them in this frame
+        window.close()
         for i, (handle, sign, poly) in enumerate(entries):
             if matched_areas[i] is None:
                 continue

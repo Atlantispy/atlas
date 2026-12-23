@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev620 - 2026-12-23
+
+- When thermal mesh assembly looks for faces that touch, it now uses ordinary floating-point bounds to rule out pairs that share no area. The exact clip runs only for pairs the bounds can't settle. In a capture of 36,407 pairs from saved IV2 supports, this settled 35,077 of the 36,023 pairs that share no area and none of the 384 that do.
+- Assembling the first 600 saved IV2 supports took a mean of 13.08 seconds, down from 20.60 in dev618 (36.5% less), with two runs each and six workers preparing supports. The whole replay took 31.43 seconds, down from 38.60 (18.6% less). Joining pieces and preparing supports each took about 2% longer in the same runs, though this change touches neither. Sampled peak memory stayed within 0.1%.
+- Replaying all 4,446 supports gave identical ordered records in both versions. That replay was not timed. The comparison excludes cold setup, collars, face classification and packaging, and gives no interval time.
+- Each pair tested charges work units. On all 4,446 supports the total fell from 48.1 to 33.3 million. A pair that still needs the exact clip costs slightly more than before.
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev619 - 2026-12-23
 
 ### Documentation

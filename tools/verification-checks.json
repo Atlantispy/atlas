@@ -69,10 +69,26 @@
       "evidence": ["tectonics/tests/integration/test_support_cells_parallel.py"]
     },
     {
+      "id": "atlas.mesh.apart-hides-no-overlap",
+      "module": "tectonics/tests/integration/test_mesh_mpq_migration.py",
+      "entry_point": "MeshMpqMigrationTests.test_apart_never_hides_an_overlap",
+      "purpose": "Never rule out two polygons that share area, including overlaps too small for floating point, and use the exact clip when bounds are unavailable.",
+      "process": "Thermal mesh unit tests",
+      "owner": "Atlas tectonics",
+      "consumers": ["Differential thermal mesh"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Focused regression outside the production run.",
+      "classification_refs": ["https://github.com/Atlantispy/atlas/issues/123"],
+      "execution": {"stages":["unit tests"],"trigger":"Integration test discovery","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"unittest with PYTHONHASHSEED=0"},
+      "on_failure": "Fail the affected polygon pair.",
+      "affected_by": ["exterior_mesh._Apart", "filtered_predicates"],
+      "evidence": ["tectonics/tests/integration/test_mesh_mpq_migration.py"]
+    },
+    {
       "id": "atlas.mesh.missed-pairs-clipped-once",
       "module": "tectonics/tests/integration/test_mesh_mpq_migration.py",
       "entry_point": "MeshMpqMigrationTests.test_two_polygons_that_do_not_overlap_are_clipped_once_a_plane",
-      "purpose": "Compare two polygons that do not overlap once a plane, and still refuse a third cell that overlaps one of them.",
+      "purpose": "Clip two polygons that do not overlap at most once a plane, still refuse a third cell that overlaps one of them, and release the bookings held by that error.",
       "process": "Thermal mesh unit tests",
       "owner": "Atlas tectonics",
       "consumers": ["Differential thermal mesh"],
