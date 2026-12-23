@@ -650,10 +650,12 @@ def _interval_key(J):
     return J._interval_key if type(J) is _Jets else None
 
 
-def _rotated(vector, omega, bounds, J, arena):
+def _rotated(vector, omega, bounds, J, arena, *, exact=False):
     from . import differential_geometry as G
     posed = G._rotation_boxes(vector, omega, *bounds, POSE_LEVEL, arena)
     columns = [[(J.I.point(lo)[0], J.I.point(hi)[1])] for lo, hi in posed]
+    if exact and any(c[0][0] != c[0][1] for c in columns):
+        return None
     local_hoist = ((type(J.I) is _Intervals or type(J.I) is _RationalIntervals)
                    and type(omega) is tuple and len(omega) == 3 and all(type(w) is Q for w in omega))
     if not local_hoist:
@@ -690,13 +692,13 @@ def _rotated(vector, omega, bounds, J, arena):
 _undecoded_path = object()
 
 
-def _normal(constraint, bounds, J, arena, *, path=_undecoded_path, preposed_rays=None):
+def _normal(constraint, bounds, J, arena, *, path=_undecoded_path, preposed_rays=None, exact=False):
     from . import differential_geometry as G
     from . import wall_measures as W
     kind = constraint['kind']
     resolved_path = G._rigid_plane_path(constraint) if path is _undecoded_path else path
     ikey = _interval_key(J)
-    cache_kind = (kind != 'fixed-plane' and ikey is not None
+    cache_kind = (not exact and kind != 'fixed-plane' and ikey is not None
                   and (resolved_path is not None or kind == 'moving-ray-edge')
                   and type(bounds) is tuple and len(bounds) == 2
                   and type(bounds[0]) is Q and type(bounds[1]) is Q
@@ -717,7 +719,10 @@ def _normal(constraint, bounds, J, arena, *, path=_undecoded_path, preposed_rays
             rot_calls.append((vector, theta, Q(1), Q(1), POSE_LEVEL))
             vector = G._rotation_boxes(vector, theta, Q(1), Q(1), POSE_LEVEL, arena)
         rot_calls.append((vector, omega, bounds[0], bounds[1], POSE_LEVEL))
-        result = _rotated(vector, omega, bounds, J, arena), Q(0)
+        normal = _rotated(vector, omega, bounds, J, arena, exact=exact)
+        if normal is None:
+            return None
+        result = normal, Q(0)
         if key is not None:
             G._ROTATION_TABLE.put('normal', key, (result, tuple(rot_calls)))
         return result
@@ -726,7 +731,8 @@ def _normal(constraint, bounds, J, arena, *, path=_undecoded_path, preposed_rays
     if kind == 'snapshot-rotated':
         at = W._decode(constraint['snapshot_offset_s'])
         vector, offset = G._constraint_boxes(constraint['constraint'], at, at, POSE_LEVEL, arena)
-        return _rotated(vector, G._load_vec(constraint['angular_velocity_rad_s']), bounds, J, arena), offset
+        normal = _rotated(vector, G._load_vec(constraint['angular_velocity_rad_s']), bounds, J, arena, exact=exact)
+        return None if normal is None else (normal, offset)
     if kind == 'moving-ray-edge':
         rays = []
         rot_calls = []
@@ -745,6 +751,15 @@ def _normal(constraint, bounds, J, arena, *, path=_undecoded_path, preposed_rays
                 omega_ray = G._load_vec(ray['angular_velocity_rad_s'])
             rot_calls.append((vector, omega_ray, bounds[0], bounds[1], POSE_LEVEL))
             rays.append(_rotated(vector, omega_ray, bounds, J, arena))
+        if exact:
+            a, b = rays
+            I = J.I
+            for j in range(3):
+                # Check k=0 cross product, not each ray, so zero factors keep exact collapse.
+                c0 = I.sub(I.mul(a[(j+1) % 3][0], b[(j+2) % 3][0]),
+                           I.mul(a[(j+2) % 3][0], b[(j+1) % 3][0]))
+                if c0[0] != c0[1]:
+                    return None
         result = _cross(*rays, J), Q(0)
         if key is not None:
             G._ROTATION_TABLE.put('normal', key, (result, tuple(rot_calls)))

@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev595 - 2026-12-23
+
+- Added a keyword-only `exact=False` flag on `moving_face_moments._rotated` and `_normal` (`+17` net production lines total across both geometry files) so `world_jet` exits early when the order-0 pose is non-point, avoiding discarded `_cross` calls and higher-order jet expansions while keeping zero-factor interval collapse (checking the order-0 cross product on `moving-ray-edge`), `not exact` cache isolation, and the exact full-interval/IV1 routes unchanged. In `moving_interface_moments` (`exact_coefficients` and `numerator_exact`), `world_jet(('interface',))` is now checked before `world_jet(name)` so dead plane calls are skipped when the face is non-point.
+- **No full interval run has been timed.** In `3× ABBA` paired medians on the `build-r2` code (`dev592` base, production files unchanged here), the `6` chosen IV2 jobs measured `-6.18%` (`6.2%`) wall (`0.9382`) and `-6.14%` CPU (`0.9386`), while the `4` chosen IV1 jobs were flat (`1.0032` wall, `1.0000` CPU). Across the `43` replay parity jobs, `18/18` IV1 jobs were byte-identical including `work_units`, and `25/25` IV2 jobs were byte-identical excluding `work_units` (`-1.10%` from face-first ordering). `WorkBudget` ledger peaks were equal; physical process RSS was not measured.
+- Added `tectonics/tests/integration/geometry/test_world_jet_short_circuit.py` covering point-jet parity, non-point early exit, zero-factor interval collapse, early-exit `IM.integrate` output parity, and `exact=False` rotation cache behaviour.
+- Updated shifted line links in `docs/SHARED_ENGINEERING.md` (`moving_face_moments.py#L2384`) and `docs/SYSTEMS_REFERENCE.md` (`moving_interface_moments.py#L1939`).
+- `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev594 - 2026-12-23
 
 - When current pressure regions are built from an indexed state, use each cell's differential support ID directly. The code used to search the mesh's support table for that ID, twice per cell, to read back the content hash. A support's ID is that hash.

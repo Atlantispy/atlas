@@ -1075,7 +1075,7 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
                 return exact_jets[name]
             result=None
             if name==('interface',):
-                result=T._normal(interface_record,(Q(0),Q(0)),E,arena,preposed_rays=ray_prefix)
+                result=T._normal(interface_record,(Q(0),Q(0)),E,arena,preposed_rays=ray_prefix,exact=True)
             elif isinstance(name,tuple) and name[0]=='ray':
                 result=_ray((first,second)[name[1]],(Q(0),Q(0)),E,arena,preposed=ray_prefix(name[1])),Q(0)
             elif isinstance(name,tuple) and name[0]=='cone':
@@ -1084,7 +1084,7 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
                     vector=_ray((first,second)[name[1]],(Q(0),Q(0)),E,arena,preposed=ray_prefix(name[1]))
                     result=T._cross(face[0],vector,E),Q(0)
             elif name in path_record['constraints']:
-                result=T._normal(path_record['constraints'][name],(Q(0),Q(0)),E,arena)
+                result=T._normal(path_record['constraints'][name],(Q(0),Q(0)),E,arena,exact=True)
             if result is not None:
                 values=tuple(q for coordinate in result[0] for pair in coordinate for q in pair)
                 if any(lo!=hi for coordinate in result[0] for lo,hi in coordinate):
@@ -1101,7 +1101,8 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
             key=name,active
             if key in endpoint_coefficients:
                 return endpoint_coefficients[key]
-            new,face=world_jet(name),world_jet(('interface',))
+            face=world_jet(('interface',))
+            new=world_jet(name) if face is not None else None
             result=None
             if new is not None and face is not None:
                 for one,two in combinations((n for n in ordered_all if n in active),2):
@@ -1151,7 +1152,8 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
             key=name,active
             if key in numerator_cache:
                 return numerator_cache[key]
-            new,face=world_jet(name),world_jet(('interface',))
+            face=world_jet(('interface',))
+            new=world_jet(name) if face is not None else None
             result=None
             if new is not None and face is not None:
                 sign=cut_signs.get(name,1)
