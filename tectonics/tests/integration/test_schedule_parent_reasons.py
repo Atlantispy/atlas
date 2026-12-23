@@ -582,6 +582,7 @@ class _FakeWorker:
         self.rss = rss
         self.bad_end = None
         self._retire = False
+        self._pose_memo_version = None
         self.stopped = 0
         self.process = SimpleNamespace(poll=lambda: None)
 

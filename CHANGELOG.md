@@ -3,6 +3,11 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev628 - 2026-12-23
+
+- Initialised `_pose_memo_version = None` on the `_FakeWorker` stand-in in `test_schedule_parent_reasons.py` to match real workers when `_sync_pose_memo` runs after another test populates `D.W._pose_memo`.
+- Production code and worker behaviour are unchanged. `atlas-shared` remains at `0.1.49`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev627 - 2026-12-23
 
 - Joining the thermal mesh does less work for each face. A face polygon already turns at every corner, so its corners are no longer sorted and tested again before it is placed in 3D.
