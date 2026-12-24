@@ -3077,12 +3077,45 @@ quantisation before recentering, eligible-only zero-sum recentering when
 fields), Option A `B - G` sign preservation, `B = 53` floor-down limiting,
 topological transit ordering (refusing cyclic transit outflow above start
 volume) and exact coplanar polygon containment for directed-moment face
-centres. `v1` remains the default in `spatial_owner.py` until Stage 2 wires
-exact face vertices/centres, plate displacements, the previous end mesh
-(including restart), a packed mesh reader and existing mesh identity. On an
-isolated 160- and 320-cell cosine-wave chain (measured on build r1, not
-repeated), the observed order was `1.7051` (`N=160 -> 320`, `L2 = 0.095%`).
-No coupled interval, timing, production or scientific acceptance claim follows.
+centres. `v1` remains the default in `spatial_owner.py`. Stage 2 live wiring adds an
+opt-in `conservative-plm` path from `CollarWorkflow.advance_spatial` through
+`PreparedSpatialOwner.transport` (forwarding `differential_partition`) and
+through `runtime_spatial_fixture.initial_spatial_owner` and the
+`fresh_interval_driver.py` library entry points (`admission`, `create_root`,
+`reopen_root`, `advance_first_interval`). It reads packed `CompactMesh`
+(`c.*`/`f.*`) columns directly without `iter_legacy_json()`, passes
+`start_mesh_id` through without representation flags, shares one pre-booked
+`ReceiptSpan.spans` union scan across `surface_fields` and `receipt_fields`
+(dispatching `normal_polynomial` and `kind` before decoding fixed-face fields),
+looks up `support_id` via `supports.view.support_index` on compact partitions
+(funded map only for plain tuples), and streams per-face midpoint specs with
+donor-order limiter accumulation and `fallback_subcounts` mapped into the five
+existing fallback categories.
+
+For fixed voxel walls (`component-fixed-voxel-face`), the
+`midpoint-annular-clip-v1` provider checks the saved receipt's oriented
+one-way flux bounds once (`o_hi == 0`, `d_lo > 0`), clips the face at
+`t = dt / 2`, evaluates `(M_0, M_x, M_y, M_xx, M_xy, M_yy)` with
+`circular_moments.disk_annular_moments_scalar` in 80-digit `Decimal` (avoiding
+Earth-radius `float64` cancellation without jets or `_Branch`), guards
+`M_0 <= 0` and `F_mid <= 0` before dividing, normalises `(u_c, v_c)` by
+`F_mid`, and computes `displacement_m` via `wall_measures._rotated_normal` with
+componentwise-negated `omega` and unpacked `(x_start, rot_radius)` (`level=10`
+targets `tail <= ||x_f||_inf / 2**52`, about `1.4 nm` at Earth radius; exact
+zero holds when `omega × x_f = 0`, though the loop can also stop before the
+first nonzero term). Exact receipt fluxes are reused unchanged for
+conservation. Two counted first-order fallback heuristics (`midpoint_empty` and
+`midpoint_flux_mismatch` at `0.1%` plus receipt half-width) are recorded; this
+is a midpoint approximation, not a certified time-integral moment enclosure,
+and a moving cut with zero tangential velocity on the face (for example `y >= x
+sin(t)` on `x in [1, 2], y in [-1, 1], |t| <= 1/2, omega = (0, -1, 0)`) leaves
+flux matched while shifting the flux-weighted `y` centre from `0.5` to about
+`0.401`. On an isolated 160- and 320-cell cosine-wave chain (measured on Stage 1
+build r1, not repeated), the observed order was `1.7051` (`N=160 -> 320`,
+`L2 = 0.095%`). Full two-step continue-or-reopen, live interval comparison,
+fallback volume shares, `normal_polynomial` moments, `run_fresh_interval.py`
+CLI plumbing and swept-polytope overlap remain deferred; no coupled interval,
+timing, production or scientific acceptance claim follows.
 
 ### When physical ordering leaves a choice
 

@@ -55,8 +55,15 @@ _MESH_SCHEMA = 'atlas.source-bound-exterior-thermal-mesh.v1'
 _LIMITER_BITS = 53
 _FALLBACK_REASONS = ('moving_interface', 'no_directed_flux_moment', 'missing_start_centre',
                      'reservoir', 'no_usable_slope')
+_FALLBACK_REASON_SET = frozenset(_FALLBACK_REASONS)
+_FALLBACK_SUBREASONS = (
+    'no_receipt', 'native_contact', 'two_way_velocity', 'nonpositive_flux',
+    'cert_mismatch', 'midpoint_empty', 'midpoint_flux_mismatch', 'outside_face',
+    'missing_support', 'no_partition',
+)
 _RESERVOIR_KINDS = frozenset(('inventory', 'finite-inventory', 'finite-reservoir',
                               'reservoir', 'algebraic-port'))
+_MISSING = object()
 _QUADRATURE_FIELD = 'material_quadrature_m3'
 _COMPONENT_PREFIX = 'component_mass_kg:'
 _lib = selected.library()
@@ -180,6 +187,25 @@ def _resolve_face_centre(spec, exact):
     kind = spec.get('kind')
     if kind == 'moving_interface':
         return None, None, 'moving_interface'
+    if spec.get('moment_method') == 'midpoint-annular-clip-v1':
+        disp_raw = spec.get('displacement_m')
+        chart = spec.get('face_chart')
+        uv_raw = spec.get('midpoint_uv')
+        if disp_raw is None or chart is None or uv_raw is None:
+            return None, None, 'no_directed_flux_moment'
+        if type(chart) is not dict or type(uv_raw) not in (list, tuple) or len(uv_raw) != 2:
+            raise TectonicsError('midpoint-annular-clip-v1 requires face_chart dict and midpoint_uv pair')
+        disp_q = _vec3_exact(disp_raw, exact)
+        disp = tuple(_project(v) for v in disp_q)
+        origin_q = _vec3_exact(chart['origin_m'], exact)
+        eu_q = _vec3_exact(chart['tangent_u'], exact)
+        ev_q = _vec3_exact(chart['tangent_v'], exact)
+        u_c_q = _exact_scalar(uv_raw[0], exact)
+        v_c_q = _exact_scalar(uv_raw[1], exact)
+        centre_q = tuple(origin_q[k] + u_c_q * eu_q[k] + v_c_q * ev_q[k] for k in range(3))
+        if not _point_in_face(centre_q, spec, exact):
+            return None, None, 'outside_face'
+        return tuple(_project(v) for v in centre_q), disp, None
     disp_raw = spec.get('displacement_m')
     if disp_raw is None:
         return None, None, 'no_directed_flux_moment'
@@ -223,12 +249,139 @@ def _resolve_face_centre(spec, exact):
     return tuple(_project(v) for v in centre_q), disp, None
 
 
-def _read_start_mesh(start_mesh, geometry, keys, exact, cancel=None):
+def _graph_cell_index(mc_id, logical, identity_cells, parent_map, keys):
+    if identity_cells is not None:
+        # Collar cells keep their names and are absent from identity_start_cells.
+        if logical is not None and logical in parent_map:
+            child_id = parent_map[logical]
+        elif mc_id in parent_map:
+            child_id = parent_map[mc_id]
+        else:
+            child_id = logical if (logical is not None and logical in keys) else mc_id
+        return keys.get(child_id)
+    return keys.get(logical) if logical in keys else keys.get(mc_id)
+
+
+def _read_start_mesh_compact(start_mesh, geometry, keys, exact, cancel=None, *, start_mesh_id=None, budget=None):
+    from atlas_tectonics._private.codecs.mesh_tables import _decode_packed_rational
+    ident = start_mesh.identity()
+    mesh_id = start_mesh_id if start_mesh_id is not None else ident.geometry_id
+    parent_map = {}
+    identity_cells = geometry.get('identity_start_cells')
+    if identity_cells is not None:
+        for item in identity_cells:
+            _cancel(cancel)
+            parent_map[item['parent_cell_id']] = item['cell_id']
+    nc_mesh, nf_mesh = start_mesh.cell_count, start_mesh.face_count
+    centres = [None] * len(keys)
+    kind_counts = dict(volume_centroid=0, surrogate_planar=0, box_centre=0)
+    mesh_idx_to_graph = [None] * nc_mesh
+    adj = [set() for _ in range(len(keys))]
+    a = start_mesh._arrays
+    ibytes, offsets, signs, pairs = a['int.bytes'], a['int.offset'], a['int.sign'], a['q.pair']
+    in_memory = all(type(col) is np.ndarray for col in (ibytes, offsets, signs, pairs))
+    c_mask, c_q, c_tag = a['c.mask'], a['c.q'], a['c.tag']
+    f_owner_off, f_owner = a['f.owner_offset'], a['f.owner']
+    with start_mesh._read_context()():
+        if in_memory:
+            buf = memoryview(ibytes)
+            for ci in range(nc_mesh):
+                _cancel(cancel)
+                mc_id, logical = start_mesh.cell_ids_pair(ci)
+                gi = _graph_cell_index(mc_id, logical, identity_cells, parent_map, keys)
+                if gi is None:
+                    continue
+                mesh_idx_to_graph[ci] = gi
+                if int(c_mask[ci]) & 16:
+                    centres[gi] = tuple(
+                        _project(_decode_packed_rational(buf, offsets, signs, pairs, int(c_q[ci, k]), exact))
+                        for k in (7, 8, 9)
+                    )
+                    kind_counts['volume_centroid'] += 1
+                else:
+                    tag_idx = int(c_tag[ci])
+                    with _workspace(budget, start_mesh._tag_charge(tag_idx), 'plm-compact-mesh-tag'):
+                        tag = start_mesh._tag(tag_idx)
+                    if tag.get('metric_point_kind') is None:
+                        centres[gi] = tuple(
+                            _project(_decode_packed_rational(buf, offsets, signs, pairs, int(c_q[ci, k]), exact))
+                            for k in (1, 2, 3)
+                        )
+                        kind_counts['box_centre' if tag.get('kind') == 'collar' else 'surrogate_planar'] += 1
+            for fi in range(nf_mesh):
+                _cancel(cancel)
+                start, stop = int(f_owner_off[fi]), int(f_owner_off[fi + 1])
+                if stop - start != 2:
+                    continue
+                ga, gb = mesh_idx_to_graph[int(f_owner[start])], mesh_idx_to_graph[int(f_owner[start + 1])]
+                if ga is not None and gb is not None and ga != gb:
+                    adj[ga].add(gb)
+                    adj[gb].add(ga)
+        else:
+            c_id = a['c.id']
+            row_step = 256
+
+            def decode_q3_segmented(q_triple):
+                charge, parts = start_mesh._admitted_metric_parts(q_triple, 0)
+                with _workspace(budget, charge, 'plm-compact-mesh-row'):
+                    vals = []
+                    for k in range(0, len(parts), 2):
+                        ni, ns, ne = parts[k]
+                        di, ds, de = parts[k + 1]
+                        num = int(signs[ni:ni + 1][0]) * int.from_bytes(ibytes[ns:ne], 'little')
+                        den = int(signs[di:di + 1][0]) * int.from_bytes(ibytes[ds:de], 'little')
+                        vals.append(exact(num, den))
+                return tuple(_project(v) for v in vals)
+
+            for lo in range(0, nc_mesh, row_step):
+                hi = min(nc_mesh, lo + row_step)
+                cids, masks, cqs, tags = c_id[lo:hi], c_mask[lo:hi], c_q[lo:hi], c_tag[lo:hi]
+                for r in range(hi - lo):
+                    _cancel(cancel)
+                    mask = int(masks[r])
+                    mc_id = start_mesh.ident(int(cids[r, 0]))
+                    logical = start_mesh.ident(int(cids[r, 1])) if mask & 1 else None
+                    gi = _graph_cell_index(mc_id, logical, identity_cells, parent_map, keys)
+                    if gi is None:
+                        continue
+                    mesh_idx_to_graph[lo + r] = gi
+                    if mask & 16:
+                        centres[gi] = decode_q3_segmented(cqs[r, 7:10])
+                        kind_counts['volume_centroid'] += 1
+                    else:
+                        tag_idx = int(tags[r])
+                        with _workspace(budget, start_mesh._tag_charge(tag_idx), 'plm-compact-mesh-tag'):
+                            tag = start_mesh._tag(tag_idx)
+                        if tag.get('metric_point_kind') is None:
+                            centres[gi] = decode_q3_segmented(cqs[r, 1:4])
+                            kind_counts['box_centre' if tag.get('kind') == 'collar' else 'surrogate_planar'] += 1
+            for lo in range(0, nf_mesh, row_step):
+                hi = min(nf_mesh, lo + row_step)
+                oo = f_owner_off[lo:hi + 1]
+                base, end = int(oo[0]), int(oo[-1])
+                owners = f_owner[base:end] if end > base else ()
+                for r in range(hi - lo):
+                    _cancel(cancel)
+                    os_, oe_ = int(oo[r]) - base, int(oo[r + 1]) - base
+                    if oe_ - os_ != 2:
+                        continue
+                    ga, gb = mesh_idx_to_graph[int(owners[os_])], mesh_idx_to_graph[int(owners[os_ + 1])]
+                    if ga is not None and gb is not None and ga != gb:
+                        adj[ga].add(gb)
+                        adj[gb].add(ga)
+    return mesh_id, tuple(centres), kind_counts, adj
+
+
+def _read_start_mesh(start_mesh, geometry, keys, exact, cancel=None, *, start_mesh_id=None, budget=None):
     """Single read of start_mesh extracting both centres and zero-flow neighbours."""
-    # shortcut: record form only; add packed c.*/f.* reader when a caller passes packed mesh tables.
+    from atlas_tectonics._private.integration.geometry import spatial_indexed_patch as SIP
+    if SIP.is_compact(start_mesh):
+        return _read_start_mesh_compact(
+            start_mesh, geometry, keys, exact, cancel, start_mesh_id=start_mesh_id, budget=budget,
+        )
     if type(start_mesh) is not dict or start_mesh.get('schema') != _MESH_SCHEMA:
         raise TectonicsError('conservative-plm start_mesh requires schema ' + _MESH_SCHEMA)
-    mesh_id = hashlib.sha256(_json(start_mesh)).hexdigest()
+    mesh_id = start_mesh_id if start_mesh_id is not None else hashlib.sha256(_json(start_mesh)).hexdigest()
     parent_map = {}
     identity_cells = geometry.get('identity_start_cells')
     if identity_cells is not None:
@@ -242,17 +395,7 @@ def _read_start_mesh(start_mesh, geometry, keys, exact, cancel=None):
         _cancel(cancel)
         mc_id = mc['cell_id']
         logical = mc.get('logical_cell_id')
-        if identity_cells is not None:
-            # Collar cells keep their names and are absent from identity_start_cells.
-            if logical is not None and logical in parent_map:
-                child_id = parent_map[logical]
-            elif mc_id in parent_map:
-                child_id = parent_map[mc_id]
-            else:
-                child_id = logical if (logical is not None and logical in keys) else mc_id
-            gi = keys.get(child_id)
-        else:
-            gi = keys.get(logical) if logical in keys else keys.get(mc_id)
+        gi = _graph_cell_index(mc_id, logical, identity_cells, parent_map, keys)
         if gi is None:
             continue
         mesh_to_graph[mc_id] = gi
@@ -279,9 +422,13 @@ def _read_start_mesh(start_mesh, geometry, keys, exact, cancel=None):
 
 
 def _plm_geometry_capacity(start_mesh, transfer_geometry):
+    from atlas_tectonics._private.integration.geometry import spatial_indexed_patch as SIP
     extra = 0
     if start_mesh is not None:
-        extra += 4 * _width(start_mesh)
+        if SIP.is_compact(start_mesh):
+            extra += 65536 + 256 * start_mesh.cell_count + 128 * start_mesh.face_count
+        else:
+            extra += 4 * _width(start_mesh)
     if transfer_geometry is not None:
         extra += 4 * _width(transfer_geometry)
     return extra
@@ -429,7 +576,7 @@ def _json_encoding_capacity(value, budget):
     return encoded, temporary
 
 
-def _transport_plan_capacity(rows, faces, budget):
+def _transport_plan_capacity(rows, faces, budget, *, plm=False):
     """Retained plan versus construction scratch, from actual row/arc shape.
 
     Per-node incoming/outgoing rational sums use denominator-product bit
@@ -447,6 +594,7 @@ def _transport_plan_capacity(rows, faces, budget):
         retained = 65536 + 512 * (n + f)
         largest = 1
         face_n = face_d = 1
+        plm_meta = 0
         for row in rows:
             for name in ('start_volume_m3', 'end_volume_m3'):
                 bits = _hex_pair_bits(row[name])
@@ -455,6 +603,8 @@ def _transport_plan_capacity(rows, faces, budget):
         for face in faces:
             bits = _hex_pair_bits(face['volume_m3'])
             retained += _rational_storage(bits)
+            if plm:
+                plm_meta += 128 + _width(face.get('face_id')) + _width(face.get('physical_certificate_id'))
             face_n, face_d = max(face_n, bits[0]), max(face_d, bits[1])
             largest = max(largest, sum(bits))
             donor, receiver = indices.get(face.get('donor')), indices.get(face.get('receiver'))
@@ -489,6 +639,8 @@ def _transport_plan_capacity(rows, faces, budget):
         transient += sum(_integer_storage(2098 + (count - 1).bit_length())
                          for count in duplicate_counts.values())
         transient += 64 * _integer_storage(2098 + (max(duplicate_counts.values()) - 1).bit_length())
+        if plm:
+            transient += plm_meta
         return retained, transient
 
 
@@ -670,11 +822,17 @@ class PreparedSpatialTransport:
     """
     def __init__(self, geometry, *, budget, max_iterations=1000,
                  stock_keys=None, physical_surfaces=None, method='implicit-upwind',
-                 start_mesh=None, transfer_geometry=None, cancel=None):
+                 start_mesh=None, start_mesh_id=None, transfer_geometry=None,
+                 transfer_geometry_provider=None, cancel=None):
         if method not in _METHODS:
             raise TectonicsError(f'unsupported spatial transport method: {method}')
-        if method == 'implicit-upwind' and (start_mesh is not None or transfer_geometry is not None):
-            raise TectonicsError('start_mesh and transfer_geometry apply only to conservative-plm')
+        if method == 'implicit-upwind' and (
+            start_mesh is not None or start_mesh_id is not None
+            or transfer_geometry is not None or transfer_geometry_provider is not None
+        ):
+            raise TectonicsError('start_mesh, start_mesh_id and transfer_geometry apply only to conservative-plm')
+        if transfer_geometry is not None and transfer_geometry_provider is not None:
+            raise TectonicsError('pass transfer_geometry or transfer_geometry_provider, not both')
         _cancel(cancel)
         self._closed, self._active, self._guard = False, False, None
         self._budget, self._max_iterations = budget, max_iterations
@@ -689,7 +847,7 @@ class PreparedSpatialTransport:
             else LIVE_SPATIAL.materialize_receipts_record(geometry)
         )
         encoded_bytes, encoding_scratch = LIVE_SPATIAL.graph_encoding(encode_geometry, budget, _json_encoding_capacity)
-        plan_bytes, plan_scratch = _transport_plan_capacity(rows, faces, budget)
+        plan_bytes, plan_scratch = _transport_plan_capacity(rows, faces, budget, plm=(method == 'conservative-plm'))
         # Physical declarations and ordering tables are call-local; they never
         # enter the persistent graph or its existing encoded identity.
         ordering_bytes = 65536 + 1024 * (16 * len(rows) + 8 * len(faces))
@@ -727,13 +885,16 @@ class PreparedSpatialTransport:
                 nc = len(keys)
                 if method == 'conservative-plm':
                     transfers = []
+                    face_meta = []
                     for row in faces:
                         _cancel(cancel)
                         transfers.append((keys[row.get('donor')], keys[row.get('receiver')],
                                           _q(row['volume_m3'], exact)))
+                        face_meta.append((row.get('face_id', _MISSING), row.get('physical_certificate_id')))
                     out = ()
                     diagonal = ()
                 else:
+                    face_meta = ()
                     out = [zero]*nc
                     transfers = []
                     for row in faces:
@@ -789,9 +950,11 @@ class PreparedSpatialTransport:
                     self._matrix = None
                     self._floor = ()
                     self._wide = 0
-                    self._plm = self._build_plm(rows, faces, keys, start, end, transfers,
+                    self._plm = self._build_plm(rows, keys, self._keys, start, end, transfers, face_meta,
                                                 physical_values, inverse, start_mesh,
-                                                transfer_geometry, geometry, _tarjan_scc, exact, zero, cancel)
+                                                transfer_geometry, geometry, _tarjan_scc, exact, zero, cancel,
+                                                start_mesh_id=start_mesh_id,
+                                                transfer_geometry_provider=transfer_geometry_provider)
                     self._stats = dict(advances=0, krylov_iterations=0, matrix_builds=0)
                 else:
                     # Solve for w=D*c. Column scaling avoids division by the potentially
@@ -817,7 +980,7 @@ class PreparedSpatialTransport:
                     del matrix_rows, matrix_cols, data, entries
                 self._verify()
                 # Drop scratch containers before their construction lease.
-                del keys, start, end, out, transfers
+                del keys, start, end, out, transfers, face_meta
                 del physical, physical_values, order, inverse, surface_cache
         except BaseException as error:
             # Locals still own plan arrays/bytes through the escaping frame.
@@ -825,10 +988,11 @@ class PreparedSpatialTransport:
             _failure_owner = _preserve_workspace(error, self._guard)
             self.close(); raise
 
-    def _build_plm(self, rows, faces, keys, start, end, transfers, physical_values,
-                   inverse, start_mesh, transfer_geometry, geometry, tarjan_scc, exact, zero, cancel=None):
+    def _build_plm(self, rows, keys, cell_ids, start, end, transfers, face_meta, physical_values,
+                   inverse, start_mesh, transfer_geometry, geometry, tarjan_scc, exact, zero, cancel=None,
+                   *, start_mesh_id=None, transfer_geometry_provider=None):
         check = None if cancel is None else (lambda: _cancel(cancel))
-        nc = len(rows)
+        nc = len(cell_ids)
         in_faces = [[] for _ in range(nc)]
         out_faces = [[] for _ in range(nc)]
         for fi, (i, j, vol) in enumerate(transfers):
@@ -838,8 +1002,10 @@ class PreparedSpatialTransport:
         # Canonical outgoing face order for deterministic recentering/summation.
         for i in range(nc):
             _cancel(cancel)
-            out_faces[i].sort(key=lambda fi: (inverse[transfers[fi][1]], transfers[fi][2], str(faces[fi].get('face_id', fi))))
-            in_faces[i].sort(key=lambda fi: (inverse[transfers[fi][0]], transfers[fi][2], str(faces[fi].get('face_id', fi))))
+            out_faces[i].sort(key=lambda fi: (inverse[transfers[fi][1]], transfers[fi][2],
+                                              str(fi if face_meta[fi][0] is _MISSING else face_meta[fi][0])))
+            in_faces[i].sort(key=lambda fi: (inverse[transfers[fi][0]], transfers[fi][2],
+                                             str(fi if face_meta[fi][0] is _MISSING else face_meta[fi][0])))
         v_out = tuple(tree_sum(len(out_faces[i]), lambda k, fl=out_faces[i]: transfers[fl[k]][2], zero, check)
                       for i in range(nc))
         total_moved = tree_sum(len(transfers), lambda fi: transfers[fi][2], zero, check)
@@ -877,7 +1043,7 @@ class PreparedSpatialTransport:
                 if indeg[v] == 0:
                     heapq.heappush(heap, (inverse[v], v))
         if len(topo) < len(transit_nodes):
-            leftover = sorted((u for u in transit_nodes if indeg[u] > 0), key=lambda u: str(rows[u]['cell_id']))
+            leftover = sorted((u for u in transit_nodes if indeg[u] > 0), key=lambda u: str(cell_ids[u]))
             loc = {u: idx for idx, u in enumerate(leftover)}
             left_adj = [[loc[v] for v in t_adj[u] if v in loc] for u in leftover]
             scc_ids = tarjan_scc(len(leftover), left_adj)
@@ -886,7 +1052,7 @@ class PreparedSpatialTransport:
                 scc_sizes[sid] = scc_sizes.get(sid, 0) + 1
             cycle_members, blocked_cells = [], []
             for idx, u in enumerate(leftover):
-                cid = str(rows[u]['cell_id'])
+                cid = str(cell_ids[u])
                 if scc_sizes[scc_ids[idx]] >= 2 or idx in left_adj[idx]:
                     cycle_members.append(cid)
                 else:
@@ -895,7 +1061,10 @@ class PreparedSpatialTransport:
                 'cyclic transit outflow exceeds start volume (no backward-Euler fallback): '
                 f'cycle_members={cycle_members}, blocked_cells={blocked_cells}')
         if start_mesh is not None:
-            mesh_id, centres, kind_counts, raw_nbrs = _read_start_mesh(start_mesh, geometry, keys, exact, cancel)
+            mesh_id, centres, kind_counts, raw_nbrs = _read_start_mesh(
+                start_mesh, geometry, keys, exact, cancel,
+                start_mesh_id=start_mesh_id, budget=self._budget,
+            )
         else:
             mesh_id = None
             centres = (None,) * nc
@@ -903,7 +1072,7 @@ class PreparedSpatialTransport:
             raw_nbrs = [set() for _ in range(nc)]
         transfer_geom_id = (
             hashlib.sha256(_json(_normalise_spec(transfer_geometry))).hexdigest()
-            if transfer_geometry is not None else None
+            if (transfer_geometry is not None and transfer_geometry_provider is None) else None
         )
         # Union positive-measure graph transfer endpoints directly into mesh adjacency.
         for i, j, vol in transfers:
@@ -959,50 +1128,119 @@ class PreparedSpatialTransport:
                 stencils[i] = (tuple(kept), pinv_w)
         fallback_counts = {r: 0 for r in _FALLBACK_REASONS}
         fallback_vols = {r: CarrySum(zero) for r in _FALLBACK_REASONS}
+        fallback_subcounts = {r: 0 for r in _FALLBACK_SUBREASONS}
+        fallback_subvols = {r: CarrySum(zero) for r in _FALLBACK_SUBREASONS}
         elig_by_cell = [() for _ in range(nc)]
         face_offsets = {}
         tgeom = transfer_geometry or {}
-        for i in range(nc):
-            _cancel(cancel)
-            flist = out_faces[i]
-            if not flist or groups[i] in ('send_nothing', 'transit'):
-                continue
-            donor_reason = None
-            if groups[i] == 'reservoir':
-                donor_reason = 'reservoir'
-            elif centres[i] is None:
-                donor_reason = 'missing_start_centre'
-            elif stencils[i] is None or stencils[i][1] is None:
-                donor_reason = 'no_usable_slope'
-            if donor_reason is not None:
+        with (_workspace(self._budget, 65536 + 192 * len(transfers), 'plm-needed-faces')
+              if transfer_geometry_provider is not None else ExitStack()):
+            resolved = {}
+            if transfer_geometry_provider is not None:
+                needed_indices = []
+                for i in range(nc):
+                    _cancel(cancel)
+                    flist = out_faces[i]
+                    if not flist or groups[i] != 'active' or centres[i] is None:
+                        continue
+                    if stencils[i] is None or stencils[i][1] is None:
+                        continue
+                    needed_indices.extend(flist)
+                needed_indices.sort(key=lambda fi: str(fi if face_meta[fi][0] is _MISSING else face_meta[fi][0]))
+                needed_transfers = [
+                    (
+                        fi,
+                        None if face_meta[fi][0] is _MISSING else face_meta[fi][0],
+                        face_meta[fi][1],
+                        cell_ids[transfers[fi][0]],
+                        cell_ids[transfers[fi][1]],
+                    )
+                    for fi in needed_indices
+                ]
+                digest = hashlib.sha256(b'{')
+                has_spec = False
+                with _ResizableLease(self._budget, category='plm-transfer-spec') as spec_lease:
+                    for fi, fid, spec, reason in transfer_geometry_provider(needed_transfers):
+                        _cancel(cancel)
+                        if spec is None:
+                            resolved[fi] = (None, None, reason if reason is not None else 'no_receipt')
+                            continue
+                        spec_lease.resize(65536 + 6 * _width(spec))
+                        norm_spec = _normalise_spec(spec)
+                        spec_json = _json(norm_spec)
+                        fid_json = _json(str(fid))
+                        if has_spec:
+                            digest.update(b',')
+                        digest.update(fid_json)
+                        digest.update(b':')
+                        digest.update(spec_json)
+                        has_spec = True
+                        del norm_spec, spec_json, fid_json
+                        xf, disp, r_reason = _resolve_face_centre(spec, exact)
+                        resolved[fi] = (xf, disp, r_reason)
+                        spec = None
+                        spec_lease.resize(0)
+                digest.update(b'}')
+                transfer_geom_id = digest.hexdigest()
+            for i in range(nc):
+                _cancel(cancel)
+                flist = out_faces[i]
+                if not flist or groups[i] in ('send_nothing', 'transit'):
+                    continue
+                donor_reason = None
+                if groups[i] == 'reservoir':
+                    donor_reason = 'reservoir'
+                elif centres[i] is None:
+                    donor_reason = 'missing_start_centre'
+                elif stencils[i] is None or stencils[i][1] is None:
+                    donor_reason = 'no_usable_slope'
+                if donor_reason is not None:
+                    for fi in flist:
+                        fallback_counts[donor_reason] += 1
+                        fallback_vols[donor_reason].add(transfers[fi][2])
+                    continue
+                xi = centres[i]
+                elig = []
                 for fi in flist:
-                    fallback_counts[donor_reason] += 1
-                    fallback_vols[donor_reason].add(transfers[fi][2])
-                continue
-            xi = centres[i]
-            elig = []
-            for fi in flist:
-                fid = faces[fi].get('face_id')
-                xf, disp, reason = _resolve_face_centre(tgeom.get(fid), exact)
-                if reason is not None:
-                    fallback_counts[reason] += 1
-                    fallback_vols[reason].add(transfers[fi][2])
-                else:
-                    unswept = (xf[0] - xi[0], xf[1] - xi[1], xf[2] - xi[2])
-                    swept = (unswept[0] - 0.5*disp[0], unswept[1] - 0.5*disp[1], unswept[2] - 0.5*disp[2])
-                    elig.append(fi)
-                    face_offsets[fi] = (swept, unswept)
-            elig_by_cell[i] = tuple(elig)
+                    if transfer_geometry_provider is not None:
+                        xf, disp, reason = resolved[fi]
+                    else:
+                        fid = None if face_meta[fi][0] is _MISSING else face_meta[fi][0]
+                        xf, disp, reason = _resolve_face_centre(tgeom.get(fid), exact)
+                    if reason is not None:
+                        if reason in _FALLBACK_REASON_SET:
+                            fallback_counts[reason] += 1
+                            fallback_vols[reason].add(transfers[fi][2])
+                        else:
+                            fallback_counts['no_directed_flux_moment'] += 1
+                            fallback_vols['no_directed_flux_moment'].add(transfers[fi][2])
+                            fallback_subcounts[reason] += 1
+                            fallback_subvols[reason].add(transfers[fi][2])
+                    else:
+                        unswept = (xf[0] - xi[0], xf[1] - xi[1], xf[2] - xi[2])
+                        swept = (unswept[0] - 0.5*disp[0], unswept[1] - 0.5*disp[1], unswept[2] - 0.5*disp[2])
+                        elig.append(fi)
+                        face_offsets[fi] = (swept, unswept)
+                elig_by_cell[i] = tuple(elig)
         fb_shares = {
             r: (float(fallback_vols[r].total() / total_moved) if total_moved > zero else 0.0)
             for r in _FALLBACK_REASONS
+        }
+        fb_subshares = {
+            r: (float(fallback_subvols[r].total() / total_moved) if total_moved > zero else 0.0)
+            for r in _FALLBACK_SUBREASONS
         }
         binding = dict(
             start_mesh_id=mesh_id,
             start_centres_missing=mesh_id is None,
             centre_extraction_rule='volume_centroid_m preferred over centroid_m; kernel-substituted centroid_m never used; collar uses box_centre',
             centre_kind_counts=kind_counts,
-            directed_moment_rule='u_n face enclosure excludes zero, exact matching-sign denominator enclosure, and centre satisfies exact coplanar polygon containment (or axis-aligned collar_box bounds); no separation threshold',
+            directed_moment_rule=(
+                'Stage 1 exact-point rule (u_n face enclosure excludes zero, exact matching-sign denominator enclosure, '
+                'coplanar polygon containment or collar_box bounds); or midpoint-annular-clip-v1 receipt one-way rule '
+                '(o_hi == 0, d_lo > 0, midpoint F_mid > 0, 80-digit scalar annular clip, coplanar polygon containment; '
+                'no cutoff)'
+            ),
             reconstruction='distance-weighted constrained least-squares PLM (w=1/d^2, SVD rank with numpy eps*max(shape)*s0)',
             half_displacement_rule='x_f - 0.5 * displacement_m (exact for pure translation; discrete midpoint approximation for finite rotation)',
             limiter='shared exact mixture limiter with donor-included specific bounds, unswept-endpoint MC bounds, eligible-only V_rem=0 recentering, floor-down B=53',
@@ -1023,6 +1261,8 @@ class PreparedSpatialTransport:
             face_offsets=face_offsets,
             fallback_counts=fallback_counts,
             fallback_shares=fb_shares,
+            fallback_subcounts=fallback_subcounts,
+            fallback_subshares=fb_subshares,
             binding=binding,
         )
 
@@ -1925,6 +2165,8 @@ class PreparedSpatialTransport:
                 nonnegative_fields=sorted(nonnegative_fields),
                 first_order_fallback_transfers=dict(plm['fallback_counts']),
                 first_order_fallback_volume_share=dict(plm['fallback_shares']),
+                first_order_fallback_subcounts=dict(plm['fallback_subcounts']),
+                first_order_fallback_subvolume_share=dict(plm['fallback_subshares']),
                 zero_effective_correction_volume_share=zero_share,
                 zero_effective_correction_volume_share_all_fields=zero_all_share,
                 option_a_limited_cells=dict(

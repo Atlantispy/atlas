@@ -212,7 +212,8 @@ def preparation_ids(case, owner):
 
 
 def admission(m, *, budget, artifacts, phase, measurements=None, initial_workers=0, before_measurements=None,
-              launch_load=None, observe_heat_width=None, start_state=True, keep_workers=False):
+              launch_load=None, observe_heat_width=None, start_state=True, keep_workers=False,
+              transport_method='implicit-upwind'):
     """r9's deterministic admission with r9's execution contexts and measurement cache open.
 
     A plain function returning the context manager, not a decorated one: the loaded-source
@@ -235,7 +236,7 @@ def admission(m, *, budget, artifacts, phase, measurements=None, initial_workers
                                       measurements=measurements, initial_workers=initial_workers,
                                       before_measurements=before_measurements, launch_load=launch_load,
                                       observe_heat_width=observe_heat_width, start_state=start_state,
-                                      keep_workers=keep_workers)
+                                      keep_workers=keep_workers, transport_method=transport_method)
 
 
 # A2: queries per Plan09 admission batch (the pool accepts 1 to 64; its default is 16).
@@ -243,7 +244,8 @@ INITIAL_BATCH_JOBS = 64
 
 
 def _admission(m, *, budget, artifacts, phase, measurements=None, initial_workers=0, before_measurements=None,
-               launch_load=None, observe_heat_width=None, start_state=True, keep_workers=False):
+               launch_load=None, observe_heat_width=None, start_state=True, keep_workers=False,
+               transport_method='implicit-upwind'):
     # Plan09 eight-worker initial admission (R1): producers, and since o2 the ordinary reader. 0 = serial (an overlap
     # reader, Plan11 section 4).
     from atlas_tectonics.integration.parallel.initial_parallel import initial_ceiling
@@ -287,7 +289,8 @@ def _admission(m, *, budget, artifacts, phase, measurements=None, initial_worker
         if measurements is not None:
             measurements(statistics, bounds)            # the store is closed: its bytes are final
         with m.spatial.initial_spatial_owner(case, partition, bounds, mesh, created_tracers=CREATED_TRACERS,
-                measure_policy=dict(m.D.POLICY, **case.get('measure_policy_widths', {})), heat_method=m.J.METHOD) as owner:
+                measure_policy=dict(m.D.POLICY, **case.get('measure_policy_widths', {})), heat_method=m.J.METHOD,
+                transport_method=transport_method) as owner:
             yield SimpleNamespace(case=case, current=current, partition=partition, owner=owner,
                                   reference_execution=reference_execution, heat_execution=heat_execution,
                                   initial_parallel=None if initial_pass is None else dict(initial_pass.report))
@@ -304,7 +307,8 @@ def published_root(workflow, store, a):
             'preparation_ids': preparation_ids(a.case, a.owner)}
 
 
-def create_root(m, *, open_store, budget, artifacts, phase, finish_root, measurements=None):
+def create_root(m, *, open_store, budget, artifacts, phase, finish_root, measurements=None,
+                transport_method='implicit-upwind'):
     """Run A: admit and create the sequence-0 root on a fresh compact store; nothing advances.
 
     RC1 derives a fresh root's workflow ID from the collar plan, the funding and
@@ -317,7 +321,8 @@ def create_root(m, *, open_store, budget, artifacts, phase, finish_root, measure
     """
     _seed_pinned()
     with admission(m, budget=budget, artifacts=artifacts, phase=phase,
-                   measurements=measurements, initial_workers=initial_admission_workers(), keep_workers=True) as a:
+                   measurements=measurements, initial_workers=initial_admission_workers(), keep_workers=True,
+                   transport_method=transport_method) as a:
         collar, funding = a.case['collar'], a.case['funding']
         workflow_id = m.Workflow._identity(collar, funding,
                                            m.Workflow._exterior_inputs(a.owner, collar, funding, budget))
@@ -330,7 +335,8 @@ def create_root(m, *, open_store, budget, artifacts, phase, finish_root, measure
             return finish_root(workflow, store, published_root(workflow, store, a))
 
 
-def reopen_root(m, *, store, expected_root, budget, artifacts, phase, measurements=None):
+def reopen_root(m, *, store, expected_root, budget, artifacts, phase, measurements=None,
+                transport_method='implicit-upwind'):
     """Run B up to the advance (stop-before-advance smoke): the same admission, then the adopted root.
 
     CollarWorkflow.open reopens the stored workflow by ID using the admitted
@@ -341,7 +347,8 @@ def reopen_root(m, *, store, expected_root, budget, artifacts, phase, measuremen
     """
     _seed_pinned()
     with admission(m, budget=budget, artifacts=artifacts, phase=phase,
-                   measurements=measurements, initial_workers=initial_admission_workers()) as a:
+                   measurements=measurements, initial_workers=initial_admission_workers(),
+                   transport_method=transport_method) as a:
         phase('reopen-adopted-fresh-root')
         with m.Workflow.open(store, expected_root['workflow_id'], a.case['collar'], a.case['owner'],
                              a.case['funding'], budget=budget, exterior_owner=a.owner) as workflow:
@@ -352,7 +359,7 @@ def reopen_root(m, *, store, expected_root, budget, artifacts, phase, measuremen
 
 def advance_first_interval(m, *, store, expected_root, budget, artifacts, phase, guard, record, save,
                            query_checkpoints, finish, measurements=None, end_geometry_provider_factory=None,
-                           require_heat_pool=False, output_proofs=nullcontext):
+                           require_heat_pool=False, output_proofs=nullcontext, transport_method='implicit-upwind'):
     """Run B: the same admission, then open the sealed root and advance interval 1 once.
 
     ``expected_root`` is run A's published root record (providing ``workflow_id``).
@@ -391,7 +398,7 @@ def advance_first_interval(m, *, store, expected_root, budget, artifacts, phase,
                                       if name != 'actual-differential-geometry']), \
             admission(m, budget=budget, artifacts=artifacts, phase=phase,
                    measurements=measurements, initial_workers=width, launch_load=load,
-                   observe_heat_width=observe_heat_width) as a, \
+                   observe_heat_width=observe_heat_width, transport_method=transport_method) as a, \
             m.geometry_observer.observe(guard, stages, ticks, joined=m.joined,
                                         geometry=m.G.enclose_differential_ale) as end_mesh_scope, \
             m.threadpool_limits(1), query_checkpoints(a.heat_execution) as checkpoints:

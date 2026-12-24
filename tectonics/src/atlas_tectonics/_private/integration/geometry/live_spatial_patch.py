@@ -552,15 +552,27 @@ class ReceiptSpan:
         self.spans = None
         self.full = None
 
+    def _ensure_spans(self, record, certificate):
+        from atlas_tectonics._private.codecs import compact_restart_patch as codec
+        if self.spans is not None:
+            return
+        face_intervals = record.get('face_intervals', ())
+        transfers = record.get('transfers', ())
+        # Book the union upper bound before building wanted so neither reader starves the other.
+        max_wanted = len(face_intervals) + len(transfers) + 1
+        self.held.enter_context(workspace(self.budget, 65536 + 384 * (1 + max_wanted)))
+        wanted = {
+            row['physical_certificate_id']
+            for rows in (face_intervals, transfers)
+            for row in rows
+            if type(row.get('physical_certificate_id')) is str
+        }
+        wanted.add(certificate)
+        self.spans = codec.optional_member_spans(self.view, wanted, budget=self.budget)
+
     def surface_fields(self, record, certificate, names):
         from atlas_tectonics._private.codecs import compact_restart_patch as codec
-        if self.spans is None:
-            faces = record.get('face_intervals', record.get('transfers', ()))
-            self.held.enter_context(workspace(self.budget, 65536 + 384 * (1 + len(faces))))
-            wanted = {row['physical_certificate_id'] for row in faces
-                      if type(row.get('physical_certificate_id')) is str}
-            wanted.add(certificate)
-            self.spans = codec.optional_member_spans(self.view, wanted, budget=self.budget)
+        self._ensure_spans(record, certificate)
         span = self.spans.get(certificate)
         if span is None or self.view[span[0]] != ord('{'):
             return None
@@ -573,6 +585,43 @@ class ReceiptSpan:
             return codec.read_object_members(self.view, names, start=start, budget=self.budget)
         except KeyError:
             return None
+
+    def receipt_fields(self, record, certificate, names, *, face_names=()):
+        from atlas_tectonics._private.codecs import compact_restart_patch as codec
+        self._ensure_spans(record, certificate)
+        span = self.spans.get(certificate)
+        if span is None or self.view[span[0]] != ord('{'):
+            return None
+        rec_view = self.view[span[0]:span[1]]
+        top = codec.optional_member_spans(
+            rec_view, ('kind', 'normal_polynomial', 'face', *names), budget=self.budget,
+        )
+        if 'normal_polynomial' in top:
+            return {'has_normal_polynomial': True}
+        kind_span = top.get('kind')
+        if kind_span is None:
+            return None
+        ks, ke = kind_span
+        with workspace(self.budget, 4096 + 16 * (ke - ks)):
+            kind = json.loads(bytes(rec_view[ks:ke]))
+        if kind != 'component-fixed-voxel-face':
+            return {'kind': kind}
+        if any(name not in top for name in names) or (face_names and 'face' not in top):
+            return None
+        total_len = sum(top[name][1] - top[name][0] for name in names)
+        result = {'kind': kind}
+        with workspace(self.budget, 4096 + 16 * total_len):
+            for name in names:
+                s, e = top[name]
+                result[name] = json.loads(bytes(rec_view[s:e]))
+        if face_names:
+            fs, fe = top['face']
+            if rec_view[fs] != ord('{'):
+                return None
+            face_view = rec_view[fs:fe]
+            with workspace(self.budget, 4096 + 16 * (fe - fs)):
+                result['face'] = codec.read_object_members(face_view, face_names, budget=self.budget)
+        return result
 
     def materialize(self):
         from atlas_tectonics._private.codecs.mesh_tables import _decode_charge_funded

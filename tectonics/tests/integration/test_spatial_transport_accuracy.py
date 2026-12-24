@@ -1078,6 +1078,790 @@ class Stage1PLM(unittest.TestCase):
             )), flush=True)
 
 
+class Stage2Wiring(unittest.TestCase):
+    def _make_support(self, support_id, logical_cell_id, *, omega, dt, top_r, bot_r, constraints):
+        from types import SimpleNamespace
+        from atlas_tectonics.integration.geometry import volume as V
+        from atlas_tectonics.integration.geometry.differential_geometry import _store_vec
+        from atlas_tectonics.integration.resources import canonical_json
+        voxel = V.CartesianCell(
+            (Q(-10), Q(-10), Q(-10)),
+            (Q(10), Q(10), Q(10)),
+            (Q(0), Q(0), Q(0)),
+            ((Q(1), Q(0), Q(0)), (Q(0), Q(1), Q(0)), (Q(0), Q(0), Q(1))),
+            budget=WorkBudget(1 << 20),
+        ).record()
+        record = dict(
+            support_id=support_id,
+            material_angular_velocity_rad_s=_store_vec(omega),
+            duration_s=_enc(Q(dt)),
+            radial_layer=dict(radius_m=_enc(Q(top_r)), top_depth_m=_enc(Q(0)),
+                              bottom_depth_m=_enc(Q(top_r) - Q(bot_r))),
+            voxel=voxel,
+            constraints=constraints,
+            components=[dict(logical_cell_id=logical_cell_id,
+                             constraints=[[name, sign] for name, sign in
+                                          ((k, 1) for k in sorted(constraints))])],
+        )
+        return SimpleNamespace(support_id=support_id, _json=canonical_json(record),
+                               record=lambda r=record: r)
+
+    def _fixed_receipt(self, *, support_id, logical_cell_id, origin, eu, ev, normal, bounds,
+                       out_bounds, in_bounds, axis=2, end=1, extra=None):
+        from atlas_tectonics.integration.geometry.differential_geometry import _store_vec
+        rec = dict(
+            kind='component-fixed-voxel-face',
+            support_id=support_id,
+            logical_cell_id=logical_cell_id,
+            axis=axis,
+            end=end,
+            outward_volume_bounds_m3=[_enc(Q(out_bounds[0])), _enc(Q(out_bounds[1]))],
+            inward_volume_bounds_m3=[_enc(Q(in_bounds[0])), _enc(Q(in_bounds[1]))],
+            face=dict(
+                origin_m=_store_vec(origin),
+                tangent_u=_store_vec(eu),
+                tangent_v=_store_vec(ev),
+                outward_normal=_store_vec(normal),
+                coordinate_bounds_m=[[_enc(Q(lo)), _enc(Q(hi))] for lo, hi in bounds],
+            ),
+        )
+        if extra:
+            rec.update(extra)
+        return rec
+
+    def test_stage2_shell_cut_midpoint_two_way_and_signs(self):
+        from types import SimpleNamespace
+        from unittest import mock
+        from atlas_tectonics.integration.coupling import spatial_owner as SO
+        from atlas_tectonics.integration.geometry import circular_moments as CM
+        from atlas_tectonics.integration.geometry import differential_geometry as G
+        from atlas_tectonics.integration.geometry import volume_bounds as B
+        from atlas_tectonics.integration.geometry import wall_measures as W
+        with threadpool_limits(1):
+            budget = WorkBudget(64 << 20)
+            # 1. Analytic disk & quarter-annulus scalar moment checks (including (0, 0) inside polygon).
+            sq_disk = ((Q(-2), Q(-2)), (Q(2), Q(-2)), (Q(2), Q(2)), (Q(-2), Q(2)))
+            m0, mx, my, mxx, mxy, myy = CM.disk_annular_moments_scalar(sq_disk, Q(1), Q(0))
+            self.assertAlmostEqual(float(m0), math.pi, places=15)
+            self.assertAlmostEqual(float(mx), 0.0, places=15)
+            self.assertAlmostEqual(float(my), 0.0, places=15)
+            self.assertAlmostEqual(float(mxx), math.pi / 4.0, places=15)
+            self.assertAlmostEqual(float(myy), math.pi / 4.0, places=15)
+            self.assertAlmostEqual(float(mxy), 0.0, places=15)
+
+            q_unit = ((Q(0), Q(0)), (Q(1), Q(0)), (Q(1), Q(1)), (Q(0), Q(1)))
+            qm0, qmx, qmy, qmxx, qmxy, qmyy = CM.disk_annular_moments_scalar(q_unit, Q(1), Q(1, 4))
+            self.assertAlmostEqual(float(qm0), 3.0 * math.pi / 16.0, places=15)
+            self.assertAlmostEqual(float(qmx), 7.0 / 24.0, places=15)
+            self.assertAlmostEqual(float(qmy), 7.0 / 24.0, places=15)
+            self.assertAlmostEqual(float(qmxx), 15.0 * math.pi / 256.0, places=15)
+            self.assertAlmostEqual(float(qmyy), 15.0 * math.pi / 256.0, places=15)
+            self.assertAlmostEqual(float(qmxy), 15.0 / 128.0, places=15)
+
+            # 2. Live provider + PreparedSpatialTransport covering:
+            #    - shell-cut u_n=0 edge accepted (outward s=+1 and inward s=-1)
+            #    - moving-cut reference (|y_c - 0.5| <= 1e-12; documents ~0.401 time-integral discrepancy)
+            #    - two-way velocity skip (W._one_way truthy dict, query_count == 0, no KeyError)
+            #    - native-contact normal_polynomial skip (query_count == 0)
+            #    - moving receipt -> fallback_counts['moving_interface']
+            #    - midpoint_empty (empty poly AND F_mid <= 0 guard before division)
+            #    - midpoint_flux_mismatch
+            omega_rot = (Q(0), Q(-1), Q(0))
+            n0_mc = (Q(math.sin(0.5)), Q(1), Q(math.cos(0.5)))
+            sup_shell = self._make_support(
+                'sup-shell', 'c_donor', omega=omega_rot, dt=Q(1), top_r=Q(1), bot_r=Q(1, 2), constraints={},
+            )
+            sup_in = self._make_support(
+                'sup-in', 'c_recv', omega=omega_rot, dt=Q(1), top_r=Q(1), bot_r=Q(1, 2), constraints={},
+            )
+            sup_mc = self._make_support(
+                'sup-mc', 'c_donor', omega=omega_rot, dt=Q(1), top_r=Q(10), bot_r=Q(0),
+                constraints={'cut': dict(kind='rotated-normal', normal=[_enc(v) for v in n0_mc],
+                                         angular_velocity_rad_s=[_enc(v) for v in omega_rot])},
+            )
+            sup_empty = self._make_support(
+                'sup-empty', 'c_donor', omega=omega_rot, dt=Q(1), top_r=Q(10), bot_r=Q(0),
+                constraints={'out': dict(kind='fixed-plane', normal=[_enc(0), _enc(1), _enc(0)], offset=_enc(5))},
+            )
+            sup_fzero = self._make_support(
+                'sup-fzero', 'c_donor', omega=(Q(0), Q(0), Q(0)), dt=Q(1), top_r=Q(10), bot_r=Q(0), constraints={},
+            )
+            part = SimpleNamespace(supports=(sup_shell, sup_in, sup_mc, sup_empty, sup_fzero))
+            # Verify W._one_way returns a non-empty truthy dict on the two-way face.
+            tw_face = ((Q(0), Q(0), Q(0)), (Q(1), Q(0), Q(0)), (Q(0), Q(1), Q(0)),
+                       (Q(0), Q(0), Q(1)), ((Q(-1), Q(1)), (Q(0), Q(1))))
+            tw_ow = W._one_way(W._wall_velocities(tw_face, omega_rot), tw_face[4])
+            self.assertIsInstance(tw_ow, dict)
+            self.assertTrue(bool(tw_ow))
+            self.assertEqual(tw_ow, {-1: False, 1: False})
+
+            receipts = {
+                'cert_out': self._fixed_receipt(
+                    support_id='sup-shell', logical_cell_id='c_donor',
+                    origin=(Q(0), Q(0), Q(0)), eu=(Q(1), Q(0), Q(0)), ev=(Q(0), Q(1), Q(0)),
+                    normal=(Q(0), Q(0), Q(1)), bounds=((Q(0), Q(1)), (Q(0), Q(1))),
+                    out_bounds=(Q(7, 24), Q(7, 24)), in_bounds=(Q(0), Q(0)),
+                ),
+                'cert_in': self._fixed_receipt(
+                    support_id='sup-in', logical_cell_id='c_recv',
+                    origin=(Q(0), Q(0), Q(0)), eu=(Q(1), Q(0), Q(0)), ev=(Q(0), Q(1), Q(0)),
+                    normal=(Q(0), Q(0), Q(-1)), bounds=((Q(0), Q(1)), (Q(0), Q(1))),
+                    out_bounds=(Q(0), Q(0)), in_bounds=(Q(7, 24), Q(7, 24)),
+                ),
+                'cert_mc': self._fixed_receipt(
+                    support_id='sup-mc', logical_cell_id='c_donor',
+                    origin=(Q(0), Q(0), Q(0)), eu=(Q(1), Q(0), Q(0)), ev=(Q(0), Q(1), Q(0)),
+                    normal=(Q(0), Q(0), Q(1)), bounds=((Q(1), Q(2)), (Q(-1), Q(1))),
+                    out_bounds=(Q(3, 2), Q(3, 2)), in_bounds=(Q(0), Q(0)),
+                ),
+                'cert_tw': self._fixed_receipt(
+                    support_id='sup-shell', logical_cell_id='c_donor',
+                    origin=(Q(0), Q(0), Q(0)), eu=(Q(1), Q(0), Q(0)), ev=(Q(0), Q(1), Q(0)),
+                    normal=(Q(0), Q(0), Q(1)), bounds=((Q(-1), Q(1)), (Q(0), Q(1))),
+                    out_bounds=(Q(1, 2), Q(1, 2)), in_bounds=(Q(1, 2), Q(1, 2)),
+                ),
+                'cert_np': self._fixed_receipt(
+                    support_id='sup-shell', logical_cell_id='c_donor',
+                    origin=(Q(0), Q(0), Q(0)), eu=(Q(1), Q(0), Q(0)), ev=(Q(0), Q(1), Q(0)),
+                    normal=(Q(0), Q(0), Q(1)), bounds=((Q(0), Q(1)), (Q(0), Q(1))),
+                    out_bounds=(Q(7, 24), Q(7, 24)), in_bounds=(Q(0), Q(0)),
+                    extra={'normal_polynomial': [[0, 0, _enc(1)]]},
+                ),
+                'cert_mv': dict(kind='component-moving-radial-interface'),
+                'cert_emp': self._fixed_receipt(
+                    support_id='sup-empty', logical_cell_id='c_donor',
+                    origin=(Q(0), Q(0), Q(0)), eu=(Q(1), Q(0), Q(0)), ev=(Q(0), Q(1), Q(0)),
+                    normal=(Q(0), Q(0), Q(1)), bounds=((Q(1), Q(2)), (Q(0), Q(1))),
+                    out_bounds=(Q(1), Q(1)), in_bounds=(Q(0), Q(0)),
+                ),
+                'cert_fzero': self._fixed_receipt(
+                    support_id='sup-fzero', logical_cell_id='c_donor',
+                    origin=(Q(0), Q(0), Q(0)), eu=(Q(1), Q(0), Q(0)), ev=(Q(0), Q(1), Q(0)),
+                    normal=(Q(0), Q(0), Q(1)), bounds=((Q(1), Q(2)), (Q(0), Q(1))),
+                    out_bounds=(Q(1), Q(1)), in_bounds=(Q(0), Q(0)),
+                ),
+                'cert_mm': self._fixed_receipt(
+                    support_id='sup-shell', logical_cell_id='c_donor',
+                    origin=(Q(0), Q(0), Q(0)), eu=(Q(1), Q(0), Q(0)), ev=(Q(0), Q(1), Q(0)),
+                    normal=(Q(0), Q(0), Q(1)), bounds=((Q(0), Q(1)), (Q(0), Q(1))),
+                    out_bounds=(Q(1), Q(1)), in_bounds=(Q(0), Q(0)),
+                ),
+            }
+            receipts['cert_in'].pop('axis')
+            receipts['cert_in'].pop('end')
+            transfers = [
+                dict(face_id=fid, donor='c_donor', receiver='c_recv', volume_m3=_enc(Q(1, 16)),
+                     physical_certificate_id=cid)
+                for fid, cid in (
+                    ('f_out', 'cert_out'), ('f_in', 'cert_in'), ('f_mc', 'cert_mc'),
+                    ('f_tw', 'cert_tw'), ('f_np', 'cert_np'), ('f_mv', 'cert_mv'),
+                    ('f_emp', 'cert_emp'), ('f_fzero', 'cert_fzero'), ('f_mm', 'cert_mm'),
+                )
+            ]
+            cells = [
+                dict(cell_id='c_nbr', kind='exterior', start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(1))),
+                dict(cell_id='c_donor', kind='exterior', start_volume_m3=_enc(Q(1)),
+                     end_volume_m3=_enc(Q(1) - Q(9, 16))),
+                dict(cell_id='c_recv', kind='exterior', start_volume_m3=_enc(Q(1)),
+                     end_volume_m3=_enc(Q(1) + Q(9, 16))),
+            ]
+            graph = dict(cells=cells, transfers=transfers, physical_measure_receipts=receipts)
+            mesh = _make_mesh(
+                [dict(cell_id='c_nbr', kind='exterior', centroid_m=(Q(-1), Q(0), Q(0))),
+                 dict(cell_id='c_donor', kind='exterior', centroid_m=(Q(0), Q(0), Q(0))),
+                 dict(cell_id='c_recv', kind='exterior', centroid_m=(Q(1), Q(0), Q(0)))],
+                [('c_nbr', 'c_donor'), ('c_donor', 'c_recv')],
+            )
+            seen_specs = {}
+            orig_moments = CM.disk_annular_moments_scalar
+            query_calls = []
+
+            def spy_moments(*args, **kwargs):
+                query_calls.append(args[0])
+                return orig_moments(*args, **kwargs)
+
+            def provider(needed_transfers):
+                for fi, fid, spec, reason in SO._plm_geometry_provider(
+                    graph, needed_transfers, differential_partition=part, budget=budget,
+                ):
+                    if spec is not None:
+                        seen_specs[fid] = spec
+                    yield fi, fid, spec, reason
+
+            # Also verify zero moment queries on two-way and native-contact alone.
+            with mock.patch.object(CM, 'disk_annular_moments_scalar', side_effect=spy_moments):
+                skip_only = list(SO._plm_geometry_provider(
+                    graph,
+                    [(3, 'f_tw', 'cert_tw', 'c_donor', 'c_recv'),
+                     (4, 'f_np', 'cert_np', 'c_donor', 'c_recv')],
+                    differential_partition=part, budget=budget,
+                ))
+            self.assertEqual(len(query_calls), 0)
+            self.assertEqual([(x[1], x[2], x[3]) for x in skip_only],
+                             [('f_tw', None, 'two_way_velocity'), ('f_np', None, 'native_contact')])
+
+            with PreparedSpatialTransport(
+                graph, budget=budget, method='conservative-plm', start_mesh=mesh,
+                transfer_geometry_provider=provider,
+            ) as op:
+                res = op.advance({'c': [Q(0), Q(1), Q(2)]}, state_id='s2t1', source_stage_id='flow',
+                                 max_projection_errors={'c': Q(1, 10**9)}, nonnegative_fields=('c',))
+            rec = res.record()
+            fb = rec['first_order_fallback_transfers']
+            sub = rec['first_order_fallback_subcounts']
+            self.assertEqual(fb['moving_interface'], 1)
+            self.assertEqual(sub['two_way_velocity'], 1)
+            self.assertEqual(sub['native_contact'], 1)
+            self.assertEqual(sub['midpoint_empty'], 2)
+            self.assertEqual(sub['midpoint_flux_mismatch'], 1)
+            self.assertEqual(fb['no_directed_flux_moment'], 5)
+            self.assertNotIn('opposite_volume_enclosure', seen_specs['f_out'])
+            self.assertNotIn('flux_denominator_enclosure', seen_specs['f_out'])
+
+            # Outward (s=+1) and inward (s=-1) agree on analytic quarter-annulus centre.
+            expected_u = 45.0 * math.pi / 224.0
+            expected_v = 45.0 / 112.0
+            for fid in ('f_out', 'f_in'):
+                uv = [_q(v) for v in seen_specs[fid]['midpoint_uv']]
+                self.assertAlmostEqual(float(uv[0]), expected_u, places=14)
+                self.assertAlmostEqual(float(uv[1]), expected_v, places=14)
+
+            # Moving-cut reference: midpoint y_c == 0.5 within 1e-12 (discrepancy vs ~0.401 documented).
+            mc_uv = [float(_q(v)) for v in seen_specs['f_mc']['midpoint_uv']]
+            self.assertLessEqual(abs(mc_uv[1] - 0.5), 1e-12)
+            self.assertAlmostEqual(0.5 - 1.25 * (1.0 - math.sin(1.0)) / 2.0, 0.40092, places=4)
+
+            # Displacement check: componentwise-negated omega, unpacked (x_start, rot_radius), omega==0 -> exact zero.
+            mc_xf = (Q(float(mc_uv[0])), Q(float(mc_uv[1])), Q(0))
+            disp_q = tuple(_q(v) for v in seen_specs['f_mc']['displacement_m'])
+            with B._Arena(budget) as arena:
+                x_start, rot_radius = W._rotated_normal(
+                    mc_xf, tuple(-q for q in omega_rot), Q(1), Q(1), level=10, arena=arena,
+                )
+                zero_start, zero_rad = W._rotated_normal(mc_xf, (Q(0), Q(0), Q(0)), Q(1), Q(1), level=10, arena=arena)
+            disp_analytic = (
+                float(mc_xf[0]) * (1.0 - math.cos(1.0)),
+                0.0,
+                float(mc_xf[0]) * math.sin(1.0),
+            )
+            err_norm = math.sqrt(sum((float(disp_q[k]) - disp_analytic[k]) ** 2 for k in range(3)))
+            self.assertLessEqual(err_norm, float(rot_radius) + 1e-15)
+            self.assertEqual(tuple(mc_xf[k] - x_start[k] for k in range(3)), disp_q)
+            self.assertEqual(tuple(mc_xf[k] - zero_start[k] for k in range(3)), (Q(0), Q(0), Q(0)))
+            self.assertEqual(zero_rad, Q(0))
+            print('STAGE2_T1', json.dumps(dict(
+                shell_uv=[round(expected_u, 12), round(expected_v, 12)],
+                mc_y_c=mc_uv[1],
+                mc_time_avg_ref=round(0.5 - 1.25 * (1.0 - math.sin(1.0)) / 2.0, 6),
+                disp_err=err_norm,
+                fb=fb,
+                sub=sub,
+            )), flush=True)
+
+    def test_stage2_segmented_replay_parity_and_sparse_receipts(self):
+        from contextlib import closing, nullcontext
+        from pathlib import Path
+        import tempfile
+        from types import SimpleNamespace
+        from unittest import mock
+        from atlas_tectonics._private.codecs import mesh_tables as M
+        from atlas_tectonics._private.codecs.compact_contracts import proofs
+        from atlas_tectonics._private.codecs.compact_store import CompactMeshStoreV3
+        from atlas_tectonics._private.codecs.content_cache import ChargeSpec, create_retained_scope
+        from atlas_tectonics._private.codecs.interval_store_set import IntervalStoreSet
+        from atlas_tectonics._private.integration.geometry import live_spatial_patch as LSP
+        from atlas_tectonics.integration.coupling import spatial_ale as SALE
+        from atlas_tectonics.integration.coupling import spatial_owner as SO
+        from atlas_tectonics.integration.coupling import spatial_transport as ST
+        from atlas_tectonics.integration.geometry import differential_geometry as G
+        from atlas_tectonics.integration.resources import canonical_json
+        with threadpool_limits(1):
+            budget = WorkBudget(1 << 28)
+            # 1. Segmented CompactMeshStoreV3 parity vs dict mesh (zero iter_legacy_json / _json(start_mesh)).
+            id0, id1, id2, id3 = ('1' * 64), ('2' * 64), ('3' * 64), ('4' * 64)
+            dict_mesh = _make_mesh(
+                [
+                    dict(cell_id=id0, logical_cell_id=id0, kind='exterior',
+                         volume_m3=Q(1), centroid_m=(Q(99), Q(0), Q(0)),
+                         volume_centroid_m=(Q(0), Q(0), Q(0)),
+                         metric_point_kind='strict kernel point; not the volume centroid'),
+                    dict(cell_id=id1, logical_cell_id=id1, kind='exterior',
+                         volume_m3=Q(1), centroid_m=(Q(1), Q(0), Q(0))),
+                    dict(cell_id=id2, logical_cell_id=id2, kind='exterior',
+                         volume_m3=Q(1), centroid_m=(Q(2), Q(0), Q(0)),
+                         metric_point_kind='surrogate'),
+                    dict(cell_id=id3, logical_cell_id=id3, kind='collar',
+                         volume_m3=Q(1), centroid_m=(Q(-1), Q(0), Q(0))),
+                ],
+                [(id3, id0), (id0, id1), (id1, id2)],
+            )
+            # Replace synthetic face_ids with 64-hex IDs required by pack_mesh.
+            for idx, face in enumerate(dict_mesh['faces']):
+                new_fid = f'{idx + 10:064x}'
+                old_fid = face['face_id']
+                face['face_id'] = new_fid
+                for cell in dict_mesh['cells']:
+                    cell['faces'] = [[new_fid if f == old_fid else f, s] for f, s in cell['faces']]
+            dict_mesh['support_tables'] = {}
+            dict_mesh_id = __import__('hashlib').sha256(canonical_json(dict_mesh)).hexdigest()
+            meta, arrays = M.pack_mesh(dict_mesh, support_writer=None, budget=budget)
+            graph = dict(
+                cells=[
+                    dict(cell_id=id3, kind='collar', start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(1))),
+                    dict(cell_id=id0, kind='exterior', start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(3, 4))),
+                    dict(cell_id=id1, kind='exterior', start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(5, 4))),
+                    dict(cell_id=id2, kind='exterior', start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(1))),
+                ],
+                transfers=[dict(face_id='f01', donor=id0, receiver=id1, volume_m3=_enc(Q(1, 4)))],
+            )
+            tgeom = {
+                'f01': dict(
+                    kind='fixed_wall', u_n_enclosure=[_enc(1), _enc(1)],
+                    flux_denominator_enclosure=[_enc(1), _enc(1)],
+                    weighted_moment=[_enc(Q(1, 2)), _enc(0), _enc(0)],
+                    displacement_m=[_enc(Q(1, 4)), _enc(0), _enc(0)],
+                    face_vertices_m=[_mesh_pt((Q(1, 2), Q(-1), Q(-1))), _mesh_pt((Q(1, 2), Q(1), Q(-1))),
+                                     _mesh_pt((Q(1, 2), Q(1), Q(1))), _mesh_pt((Q(1, 2), Q(-1), Q(1)))],
+                ),
+            }
+            with (tempfile.TemporaryDirectory() as folder, proofs(False),
+                  closing(create_retained_scope(budget, process_epoch='s2-t2')) as scope,
+                  closing(IntervalStoreSet.create_migration(str(Path(folder) / 'catalog.json'),
+                                                            workflow_id='a' * 64, scope=scope)) as stores,
+                  closing(stores.begin_interval(None, producer_identity='b' * 64, runtime_identity='c' * 64)) as store,
+                  closing(scope.reserve(ChargeSpec('empty-sup', 64)).commit(None)) as sup_tok):
+                source = SimpleNamespace(binding=SimpleNamespace(to_wire=lambda: {}), _owner=sup_tok,
+                                         _partition=SimpleNamespace(record=SimpleNamespace(_read_batch=nullcontext)))
+                codec = CompactMeshStoreV3(store, scope=scope, support_source=source)
+                view = M.CompactMesh(meta, arrays, support_reader=None, expected_geometry_id=meta['geometry_id'],
+                                     budget=budget, scope=scope)
+                del arrays
+                ref = codec.publish(view, producer='d' * 64)
+                view.close()
+                del view
+                with closing(codec.open(ref, expected_geometry_id=meta['geometry_id'])) as cold:
+                    self.assertIs(type(cold._arrays['int.bytes']), M.SegmentColumn)
+                    keys = {c['cell_id']: i for i, c in enumerate(graph['cells'])}
+                    orig_json = ST._json
+                    with mock.patch.object(M.CompactMesh, 'iter_legacy_json',
+                                           side_effect=AssertionError('must not call iter_legacy_json')), \
+                         mock.patch.object(ST, '_json',
+                                           side_effect=lambda v: (_ for _ in ()).throw(AssertionError('must not _json start_mesh'))
+                                           if v is cold else orig_json(v)), \
+                         mock.patch.object(M.SegmentColumn, '_flat_value',
+                                           side_effect=AssertionError('must not call _flat_value')):
+                        d_info = ST._read_start_mesh(dict_mesh, graph, keys, Q, start_mesh_id=dict_mesh_id, budget=budget)
+                        c_info = ST._read_start_mesh(cold, graph, keys, Q, start_mesh_id=dict_mesh_id, budget=budget)
+                        self.assertEqual(c_info, d_info)
+                        with PreparedSpatialTransport(
+                            graph, budget=budget, method='conservative-plm',
+                            start_mesh=dict_mesh, start_mesh_id=dict_mesh_id, transfer_geometry=tgeom,
+                        ) as d_op, PreparedSpatialTransport(
+                            graph, budget=budget, method='conservative-plm',
+                            start_mesh=cold, start_mesh_id=dict_mesh_id, transfer_geometry=tgeom,
+                        ) as c_op:
+                            stocks = {'c': [Q(0), Q(1), Q(2), Q(3)]}
+                            d_res = d_op.advance(stocks, state_id='st', source_stage_id='src',
+                                                 max_projection_errors={'c': Q(1, 10**9)}, nonnegative_fields=('c',))
+                            c_res = c_op.advance(stocks, state_id='st', source_stage_id='src',
+                                                 max_projection_errors={'c': Q(1, 10**9)}, nonnegative_fields=('c',))
+                    self.assertEqual(c_res.result_id, d_res.result_id)
+                    self.assertEqual(c_res.record()['geometry_binding'], d_res.record()['geometry_binding'])
+                    self.assertEqual(c_res.record()['geometry_binding']['start_mesh_id'], dict_mesh_id)
+                    self.assertNotIn('start_mesh_source', c_res.record()['geometry_binding'])
+                    del d_res, c_res
+
+            # 2. ReceiptSpan shared union scan (both call orders), interleaved A, B, A supports,
+            #    compact view.support_index vs plain tuple, and O(1) live spec.
+            omega = (Q(0), Q(-1), Q(0))
+            sup_a = self._make_support('sup_A', 'd', omega=omega, dt=Q(1), top_r=Q(1), bot_r=Q(1, 2), constraints={})
+            sup_b = self._make_support('sup_B', 'd', omega=omega, dt=Q(1), top_r=Q(1), bot_r=Q(1, 2), constraints={})
+            receipts = {
+                'r_a1': self._fixed_receipt(
+                    support_id='sup_A', logical_cell_id='d',
+                    origin=(Q(0), Q(0), Q(0)), eu=(Q(1), Q(0), Q(0)), ev=(Q(0), Q(1), Q(0)),
+                    normal=(Q(0), Q(0), Q(1)), bounds=((Q(0), Q(1)), (Q(0), Q(1))),
+                    out_bounds=(Q(7, 24), Q(7, 24)), in_bounds=(Q(0), Q(0)),
+                ),
+                'r_b': self._fixed_receipt(
+                    support_id='sup_B', logical_cell_id='d',
+                    origin=(Q(0), Q(0), Q(0)), eu=(Q(1), Q(0), Q(0)), ev=(Q(0), Q(1), Q(0)),
+                    normal=(Q(0), Q(0), Q(1)), bounds=((Q(0), Q(1)), (Q(0), Q(1))),
+                    out_bounds=(Q(7, 24), Q(7, 24)), in_bounds=(Q(0), Q(0)),
+                ),
+                'r_a2': self._fixed_receipt(
+                    support_id='sup_A', logical_cell_id='d',
+                    origin=(Q(0), Q(0), Q(0)), eu=(Q(1), Q(0), Q(0)), ev=(Q(0), Q(1), Q(0)),
+                    normal=(Q(0), Q(0), Q(1)), bounds=((Q(0), Q(1)), (Q(0), Q(1))),
+                    out_bounds=(Q(7, 24), Q(7, 24)), in_bounds=(Q(0), Q(0)),
+                ),
+                'r_mv': dict(kind='component-moving-radial-interface'),
+                'r_np': self._fixed_receipt(
+                    support_id='sup_A', logical_cell_id='d',
+                    origin=(Q(0), Q(0), Q(0)), eu=(Q(1), Q(0), Q(0)), ev=(Q(0), Q(1), Q(0)),
+                    normal=(Q(0), Q(0), Q(1)), bounds=((Q(0), Q(1)), (Q(0), Q(1))),
+                    out_bounds=(Q(7, 24), Q(7, 24)), in_bounds=(Q(0), Q(0)),
+                    extra={'normal_polynomial': [[0, 0, _enc(1)]]},
+                ),
+                'r_exp': self._fixed_receipt(
+                    support_id='sup_B', logical_cell_id='d',
+                    origin=(Q(0), Q(0), Q(0)), eu=(Q(1), Q(0), Q(0)), ev=(Q(0), Q(1), Q(0)),
+                    normal=(Q(0), Q(0), Q(1)), bounds=((Q(0), Q(1)), (Q(0), Q(1))),
+                    out_bounds=(Q(7, 24), Q(7, 24)), in_bounds=(Q(0), Q(0)),
+                ),
+            }
+            payload = canonical_json(receipts)
+            base_transfers = [
+                dict(face_id='fa1', donor='d', receiver='r', volume_m3=_enc(Q(1, 16)), physical_certificate_id='r_a1'),
+                dict(face_id='fb1', donor='d', receiver='r', volume_m3=_enc(Q(1, 16)), physical_certificate_id='r_b'),
+                dict(face_id='fa2', donor='d', receiver='r', volume_m3=_enc(Q(1, 16)), physical_certificate_id='r_a2'),
+                dict(face_id='fmv', donor='d', receiver='r', volume_m3=_enc(Q(1, 16)), physical_certificate_id='r_mv'),
+                dict(face_id='fnp', donor='d', receiver='r', volume_m3=_enc(Q(1, 16)), physical_certificate_id='r_np'),
+                dict(face_id='fexp', donor='d', receiver='r', volume_m3=_enc(Q(1, 16)), physical_certificate_id='r_exp'),
+            ]
+            span_keys = {}
+            for surface_first in (True, False):
+                with __import__('contextlib').ExitStack() as held:
+                    rs = LSP.ReceiptSpan(payload, 0, len(payload), budget, held)
+                    rec = dict(
+                        cells=[
+                            dict(cell_id='l', kind='exterior', start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(1))),
+                            dict(cell_id='d', kind='exterior', start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(5, 8))),
+                            dict(cell_id='r', kind='exterior', start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(11, 8))),
+                        ],
+                        transfers=base_transfers,
+                        physical_measure_receipts=rs,
+                    )
+                    with mock.patch.object(LSP.ReceiptSpan, 'materialize',
+                                           side_effect=AssertionError('must not materialize ReceiptSpan')):
+                        if surface_first:
+                            skey = SALE._read_surface_key(rec, base_transfers[0])
+                            self.assertIsNotNone(skey)
+                            rf_mv = rs.receipt_fields(rec, 'r_mv', SO._PLM_RECEIPT_NAMES, face_names=SO._PLM_FACE_NAMES)
+                            rf_np = rs.receipt_fields(rec, 'r_np', SO._PLM_RECEIPT_NAMES, face_names=SO._PLM_FACE_NAMES)
+                        else:
+                            rf_mv = rs.receipt_fields(rec, 'r_mv', SO._PLM_RECEIPT_NAMES, face_names=SO._PLM_FACE_NAMES)
+                            rf_np = rs.receipt_fields(rec, 'r_np', SO._PLM_RECEIPT_NAMES, face_names=SO._PLM_FACE_NAMES)
+                            skey = SALE._read_surface_key(rec, base_transfers[0])
+                            self.assertIsNotNone(skey)
+                        self.assertEqual(rf_mv, {'kind': 'component-moving-radial-interface'})
+                        self.assertEqual(rf_np, {'has_normal_polynomial': True})
+                        span_keys[surface_first] = set(rs.spans)
+            self.assertEqual(span_keys[True], set(receipts))
+            self.assertEqual(span_keys[False], set(receipts))
+
+            # Compare real compact _Object/_Rows (RecordRef + view.support_index) vs
+            # real issued sparse ReceiptSpan (shared_read + record_access + issued_identity + plain tuple),
+            # keeping both materialize guards active across each entire call.
+            from atlas_tectonics._private.codecs.record_tables import RecordCodec
+            receipts['r_a2'].pop('axis')
+            receipts['r_a2'].pop('end')
+
+            class _CompactSupports:
+                def __init__(self, items):
+                    self._items = tuple(items)
+                    idx = {s.support_id: i for i, s in enumerate(self._items)}
+                    self.view = SimpleNamespace(support_index=lambda sid: idx.get(sid))
+                def __len__(self):
+                    return len(self._items)
+                def __getitem__(self, i):
+                    return self._items[i]
+
+            m_s2 = _make_mesh(
+                [dict(cell_id='l', kind='exterior', centroid_m=(Q(-1), Q(0), Q(0))),
+                 dict(cell_id='d', kind='exterior', centroid_m=(Q(0), Q(0), Q(0))),
+                 dict(cell_id='r', kind='exterior', centroid_m=(Q(1), Q(0), Q(0)))],
+                [('l', 'd'), ('d', 'r')],
+            )
+            rec_s2_dict = dict(
+                schema='atlas.spatial-ale-graph.v1',
+                start_time_s=_enc(Q(0)),
+                end_time_s=_enc(Q(1)),
+                cells=[
+                    dict(cell_id='l', kind='exterior', start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(1))),
+                    dict(cell_id='d', kind='exterior', start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(5, 8))),
+                    dict(cell_id='r', kind='exterior', start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(11, 8))),
+                ],
+                transfers=base_transfers,
+                physical_measure_receipts=receipts,
+            )
+            results = []
+            midpoint_counts = []
+            with proofs(False), closing(create_retained_scope(budget, process_epoch='s2-t2-graph')) as gscope:
+                for use_compact in (True, False):
+                    part = SimpleNamespace(
+                        supports=(_CompactSupports((sup_a, sup_b)) if use_compact else (sup_a, sup_b)),
+                    )
+                    with __import__('contextlib').ExitStack() as call_stack, \
+                         mock.patch.object(LSP.ReceiptSpan, 'materialize',
+                                           side_effect=AssertionError('must not materialize ReceiptSpan')), \
+                         mock.patch.object(LSP, 'materialize_receipts_record',
+                                           side_effect=AssertionError('must not call materialize_receipts_record')), \
+                         mock.patch.object(G, '_support_component', wraps=G._support_component) as sc_spy:
+                        if use_compact:
+                            packed = RecordCodec().pack_record(
+                                rec_s2_dict, record_schema='atlas.spatial-working-record.v1',
+                                scope=gscope, check=lambda: None,
+                            )
+                            ref = packed.root()
+                            call_stack.callback(ref.close)
+                            rec_s2 = LSP._Object(ref, call_stack)
+                            self.assertIs(type(rec_s2['transfers']), LSP.VALIDATION._Rows)
+                            self.assertIs(type(rec_s2['cells']), LSP.VALIDATION._Rows)
+                            self.assertEqual(len(rec_s2['transfers']), 6)
+                        else:
+                            graph_holder = SALE._issue(SALE.SpatialALEGraph, rec_s2_dict, budget)
+                            call_stack.enter_context(LSP.shared_read(graph_holder))
+                            rec_s2 = call_stack.enter_context(LSP.record_access(graph_holder))
+                            self.assertIs(type(rec_s2['physical_measure_receipts']), LSP.ReceiptSpan)
+                            call_stack.enter_context(LSP.issued_identity(rec_s2, graph_holder.geometry_id))
+                        with PreparedSpatialTransport(
+                            rec_s2, budget=budget, method='conservative-plm', start_mesh=m_s2,
+                            transfer_geometry_provider=lambda nt, g=rec_s2, p=part: SO._plm_geometry_provider(
+                                g, nt, differential_partition=p, budget=budget,
+                            ),
+                        ) as op:
+                            self.assertEqual(sc_spy.call_count, 4)  # r_a1, r_b, r_a2, r_exp
+                            midpoint_counts.append(len(op._plm['face_offsets']))
+                            res = op.advance({'c': [Q(0), Q(1), Q(2)]}, state_id='s2t2', source_stage_id='flow',
+                                             max_projection_errors={'c': Q(1, 10**9)}, nonnegative_fields=('c',))
+                        results.append((res.result_id, res.record()))
+                        del res, rec_s2
+                        if use_compact:
+                            del packed, ref
+                        else:
+                            del graph_holder
+            self.assertEqual(midpoint_counts, [4, 4])
+            self.assertEqual(results[0][0], results[1][0])
+            self.assertEqual(results[0][1]['first_order_fallback_transfers']['moving_interface'], 1)
+            self.assertEqual(results[0][1]['first_order_fallback_subcounts']['native_contact'], 1)
+            self.assertEqual(budget.reserved_bytes, 0)
+            print('STAGE2_T2', json.dumps(dict(
+                compact_rows_issued_sparse_result_id_match=True,
+                midpoint_counts=midpoint_counts,
+                span_union_size=len(span_keys[True]),
+                fb=results[0][1]['first_order_fallback_transfers'],
+                sub=results[0][1]['first_order_fallback_subcounts'],
+            )), flush=True)
+
+    def test_stage2_driver_transport_method_threading(self):
+        from contextlib import contextmanager, nullcontext
+        from pathlib import Path
+        import tempfile
+        from types import SimpleNamespace
+        from unittest import mock
+        from atlas_tectonics._private.integration import fresh_interval_driver as FID
+        from atlas_tectonics._private.integration.geometry import runtime_spatial_fixture as RSF
+        # Part 1: intercept admission in create_root, reopen_root, and advance_first_interval.
+        seen_calls = []
+
+        @contextmanager
+        def fake_admission(*args, **kwargs):
+            seen_calls.append(kwargs.get('transport_method'))
+            raise StopIteration('intercepted')
+
+        dummy_m = SimpleNamespace(
+            J=SimpleNamespace(I=SimpleNamespace(F=SimpleNamespace(
+                FUNCTIONS=SimpleNamespace(PARALLEL=SimpleNamespace(strict=lambda: '')),
+            ))),
+        )
+        dummy_guard = SimpleNamespace(check3=SimpleNamespace(forward=lambda *a, **kw: nullcontext()))
+        with mock.patch.object(FID, '_seed_pinned'), \
+             mock.patch.object(FID, 'initial_admission_workers', return_value=0), \
+             mock.patch.object(FID, 'admission', side_effect=fake_admission), \
+             mock.patch.object(FID, '_stages', return_value=()), \
+             mock.patch.object(FID, '_ticks', return_value=()), \
+             mock.patch.object(FID, 'pool_widths', return_value={'widths': {}}), \
+             mock.patch.object(FID, 'samples_saved', return_value=nullcontext()), \
+             mock.patch('atlas_tectonics._private.codecs.compact_restart_patch.require_capture_route'), \
+             mock.patch('atlas_shared.machine.resources_monitor.launch_load', return_value=0):
+            for fn, extra in (
+                (FID.create_root, dict(open_store=None, finish_root=None)),
+                (FID.reopen_root, dict(store=None, expected_root={})),
+                (FID.advance_first_interval, dict(store=None, expected_root={}, guard=dummy_guard,
+                                                  record={}, save=lambda: None, query_checkpoints=None,
+                                                  finish=None)),
+            ):
+                for kw in ({}, {'transport_method': 'conservative-plm'}):
+                    with self.assertRaises(StopIteration):
+                        fn(dummy_m, budget=None, artifacts=Path('.'), phase=lambda *_: None, **extra, **kw)
+        self.assertEqual(seen_calls, [
+            'implicit-upwind', 'conservative-plm',
+            'implicit-upwind', 'conservative-plm',
+            'implicit-upwind', 'conservative-plm',
+        ])
+
+        # Part 2: drive REAL fresh_interval_driver.admission wrapper with stand-ins down to initial_spatial_owner.
+        owner_calls = []
+
+        @contextmanager
+        def fake_owner(*args, **kwargs):
+            owner_calls.append(kwargs.get('transport_method'))
+            yield SimpleNamespace()
+
+        stub_case = dict(collar=None, funding=None)
+        stub_m = SimpleNamespace(
+            J=SimpleNamespace(
+                METHOD='hybrid-mimetic',
+                I=SimpleNamespace(F=SimpleNamespace(FUNCTIONS=SimpleNamespace(PARALLEL=SimpleNamespace(
+                    configure=lambda workers=None: 0,
+                    chosen_again=lambda fn: nullcontext(),
+                )))),
+            ),
+            D=SimpleNamespace(POLICY={}),
+            ExecutionContext=lambda name: nullcontext(),
+            radial_differential_fixture=lambda **kw: contextmanager(lambda: (yield stub_case))(),
+            ArrayStore=lambda *a, **kw: contextmanager(lambda: (yield SimpleNamespace(statistics=lambda: {})))(),
+            StoreLimits=lambda **kw: kw,
+            Compression=lambda **kw: kw,
+            spatial=SimpleNamespace(
+                initial_partition=lambda *a, **kw: (None, None),
+                initial_metrics=lambda *a, **kw: (None, None),
+                initial_spatial_owner=fake_owner,
+            ),
+        )
+        with tempfile.TemporaryDirectory() as td, \
+             mock.patch.object(FID, 'heat_workers', return_value=0):
+            for kw in ({}, {'transport_method': 'conservative-plm'}):
+                with FID.admission(stub_m, budget=None, artifacts=Path(td), phase=lambda *_: None, **kw):
+                    pass
+        self.assertEqual(owner_calls, ['implicit-upwind', 'conservative-plm'])
+
+        # Confirm runtime_spatial_fixture.initial_spatial_owner forwards method=transport_method.
+        import numpy as np
+        fwd_methods = []
+        fake_funding = SimpleNamespace(
+            descriptor=lambda: dict(component_keys=[], excluded_static_cells=[]),
+            arrays=lambda: {'enthalpy_j': np.zeros(0)},
+            exterior_remainder=lambda: (),
+        )
+        fake_case = dict(budget=None, funding=fake_funding, collar=None,
+                         registry=SimpleNamespace(registry_id='r', rows=()), finite_rows=())
+        @contextmanager
+        def fake_pso(*args, **kwargs):
+            fwd_methods.append(kwargs.get('method'))
+            yield SimpleNamespace()
+        with mock.patch.object(RSF, 'PreparedFiniteStocks', side_effect=lambda *a, **kw: nullcontext()), \
+             mock.patch.object(RSF, 'PreparedSpatialOwner', side_effect=fake_pso):
+            for kw in ({}, {'transport_method': 'conservative-plm'}):
+                with RSF.initial_spatial_owner(fake_case, None, None, None, **kw):
+                    pass
+        self.assertEqual(fwd_methods, ['implicit-upwind', 'conservative-plm'])
+        print('STAGE2_T3A', json.dumps(dict(wrapper_calls=seen_calls, admission_calls=owner_calls,
+                                            fixture_calls=fwd_methods)), flush=True)
+
+    def test_stage2_save_restore_wiring_and_identity(self):
+        from pathlib import Path
+        import tempfile
+        from types import SimpleNamespace
+        from unittest import mock
+        import numpy as np
+        from atlas_tectonics._private.codecs.compact_contracts import proofs, proving
+        from atlas_tectonics.integration import endpoint_checkpoints as EC
+        from atlas_tectonics.integration.coupling import spatial_ale as SALE
+        from atlas_tectonics.integration.coupling.spatial_owner import PreparedSpatialOwner
+        with threadpool_limits(1), tempfile.TemporaryDirectory() as td:
+            budget = WorkBudget(64 << 20)
+            funding = SimpleNamespace(
+                funding_id='1' * 64,
+                descriptor=lambda: dict(
+                    source=dict(kind='synthetic'), time_s=0.0,
+                    component_keys=[['p', 0]], native_initial_state_id='2' * 64,
+                ),
+                exterior_remainder=lambda: [dict(
+                    patch_id='p', sublayer=0,
+                    stocks=dict(volume_m3=_enc(Q(1)), mass_kg=_enc(Q(1)),
+                                enthalpy_j=_enc(Q(0)), source_kappa_mass_kg=_enc(Q(0))),
+                )],
+                arrays=lambda: {'tracer:source_kappa': np.zeros(1)},
+            )
+            collar = SimpleNamespace(
+                plan_id='3' * 64,
+                _native=SimpleNamespace(_material=SimpleNamespace(
+                    conductivity_w_m_k=1.0, heat_capacity_j_kg_k=1.0, density_kg_m3=1.0,
+                )),
+            )
+            init_bounds = SimpleNamespace(
+                bounds_id='4' * 64,
+                record=lambda: dict(
+                    grid_id='5' * 64, start_support_id='6' * 64, prior_trajectory_id='7' * 64,
+                    trajectory={'segments': []},
+                    cells=[dict(kind='exterior', cell_id='e0', source_key=['p', 0],
+                                start_volume_bounds_m3=[_enc(Q(1)), _enc(Q(1))])],
+                ),
+            )
+            mesh_rec = dict(
+                schema='atlas.source-bound-exterior-thermal-mesh.v1',
+                cells=[dict(cell_id='e0', logical_cell_id='e0', kind='exterior',
+                            volume_m3=_enc(Q(1)), centroid_m=_mesh_pt((0, 0, 0)), faces=[])],
+                faces=[],
+            )
+            init_mesh = SimpleNamespace(geometry_id='8' * 64, record=lambda: mesh_rec)
+            flow_stage = SimpleNamespace(
+                result_id='9' * 64,
+                inventory=SimpleNamespace(array_names=(), array=lambda k: np.zeros(0)),
+            )
+            closed_graph = SALE._issue(
+                SALE.SpatialALEGraph,
+                dict(schema='atlas.spatial-ale-graph.v1',
+                     start_time_s=_enc(Q(0)), end_time_s=_enc(Q(1)),
+                     cells=[dict(kind='exterior', cell_id='e0', source_key=['p', 0],
+                                 start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(1)))],
+                     transfers=[]),
+                budget,
+            )
+            errs = {'component_mass_kg:0': Q(1, 10**9), 'enthalpy_j': Q(1, 10**9),
+                    'tracer:source_kappa': Q(1, 10**9)}
+            ctx_a = SimpleNamespace(identity='a' * 64, backend='serial', _runtime={'versions': {}, 'binaries': {}})
+            ctx_b = SimpleNamespace(identity='b' * 64, backend='serial', _runtime={'versions': {}, 'binaries': {}})
+            save_dir = Path(td) / 'ckpt'
+            save_dir.mkdir()
+            with proofs(False):
+                self.assertFalse(proving())
+                owner_v2 = PreparedSpatialOwner(
+                    funding, collar, init_bounds, init_mesh,
+                    method='conservative-plm', max_projection_errors=errs, budget=budget,
+                )
+                owner_v1 = PreparedSpatialOwner(
+                    funding, collar, init_bounds, init_mesh,
+                    method='implicit-upwind', max_projection_errors=errs, budget=budget,
+                )
+                self.assertNotEqual(owner_v2.owner_id, owner_v1.owner_id)
+                with EC.EndpointCheckpoints(save_dir, context=ctx_a, budget=budget) as s1:
+                    step_saved = owner_v2.transport(
+                        owner_v2.initial_state, flow_stage, closed_graph, endpoint_checkpoints=s1,
+                    )
+                    self.assertEqual(s1.transport['status'], 'saved')
+                self.assertEqual(step_saved.result.record()['schema'], 'atlas.spatial-conservative-transport.v2')
+                self.assertEqual(step_saved.result.record()['geometry_binding']['start_mesh_id'], init_mesh.geometry_id)
+                with EC.EndpointCheckpoints(save_dir, context=ctx_b, budget=budget) as s2:
+                    with mock.patch.object(PreparedSpatialTransport, 'advance',
+                                           side_effect=AssertionError('must restore without advancing')):
+                        step_restored = owner_v2.transport(
+                            owner_v2.initial_state, flow_stage, closed_graph, endpoint_checkpoints=s2,
+                        )
+                    self.assertEqual(s2.transport['status'], 'restored')
+                self.assertEqual(step_restored.result_id, step_saved.result_id)
+                self.assertEqual(step_restored.result.record()['schema'], 'atlas.spatial-conservative-transport.v2')
+                # Default v1 owner produces v1 schema and misses v2 checkpoint cleanly.
+                with EC.EndpointCheckpoints(save_dir, context=ctx_b, budget=budget) as s_v1:
+                    step_v1 = owner_v1.transport(
+                        owner_v1.initial_state, flow_stage, closed_graph, endpoint_checkpoints=s_v1,
+                    )
+                    self.assertEqual(s_v1.transport['status'], 'saved')
+                self.assertEqual(step_v1.result.record()['schema'], 'atlas.spatial-implicit-transport.v1')
+                self.assertNotEqual(step_v1.result_id, step_saved.result_id)
+                owner_v2.close()
+                owner_v1.close()
+            print('STAGE2_T3B', json.dumps(dict(
+                v2_schema=step_saved.result.record()['schema'],
+                v1_schema=step_v1.result.record()['schema'],
+                owner_ids_distinct=True,
+                cross_method_miss=True,
+                zero_transfers_only=True,
+            )), flush=True)
+
+
 def measurements(wide=False):
     for route in ('ordered', 'equivariant', 'finite'):
         yield 'routes', 16, 2, Q(1), route

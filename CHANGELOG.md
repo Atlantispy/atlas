@@ -3,6 +3,15 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev663 - 2026-12-24
+
+- Added opt-in Stage 2 live wiring for `method='conservative-plm'` (`atlas.spatial-conservative-transport.v2`, [#138](https://github.com/Atlantispy/atlas/issues/138)). `spatial_owner.py` still defaults to `implicit-upwind` (`v1`), whose calculation, constructor arguments and checkpoint identity are unchanged.
+- Wired `differential_partition` from `CollarWorkflow.advance_spatial` into `PreparedSpatialOwner.transport`, and threaded `transport_method` through `runtime_spatial_fixture.initial_spatial_owner` and the `fresh_interval_driver.py` library entry points (`admission`, `create_root`, `reopen_root`, `advance_first_interval`).
+- Added a compact `CompactMesh` (`c.*`/`f.*`) start-mesh reader reusing packed integer and rational helpers from `mesh_tables.py` without `iter_legacy_json()` or `_json(start_mesh)`.
+- Added a streaming `midpoint-annular-clip-v1` transfer-geometry provider using a shared pre-booked `ReceiptSpan` union scan across `surface_fields` and `receipt_fields`, scalar 80-digit `Decimal` annular moments (`circular_moments.disk_annular_moments_scalar`), `supports.view.support_index` lookups on compact partitions, and pre-reserved `(face_id, physical_certificate_id)` plus `cell_id` projection so compact `_Object`/`_Rows` graphs never subscript `_Rows`. `wanted_certificates` and unused `axis`/`end` receipt fields were dropped, and motion-decode, `Decimal` moment and `spec` construction scratch are booked before allocation.
+- Limits: the midpoint rule is an approximation with a known blind spot for moving cuts whose face velocity is purely tangential; no live interval has used this route and no accuracy or speed gain has been shown on one; per-face work is serial Python with 80-digit `Decimal` arithmetic whose cost at Earth scale has not been measured; `M7`, scientific acceptance and production acceptance holds stay intact, and #138 remains open.
+- `atlas-shared` remains at `0.1.53`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev662 - 2026-12-24
 
 - A saved snapshot can now grow with the world ([#141](https://github.com/Atlantispy/atlas/issues/141)). Three fixed limits could refuse one at the end of an interval, after its calculation: 64 KiB of details in a later snapshot, 1 MiB for a whole description and 512 MiB of arrays. The first was the tightest. By a saved run's figures, more than 39 collar cells couldn't have been saved.

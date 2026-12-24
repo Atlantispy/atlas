@@ -55,7 +55,7 @@ def projection_allowances(totals, created_tracers=()):
 
 @contextmanager
 def initial_spatial_owner(case, partition, bounds, mesh, *, created_tracers=(), measure_policy=None,
-                          heat_method='hybrid-mimetic'):
+                          heat_method='hybrid-mimetic', transport_method='implicit-upwind'):
     budget, funding = case['budget'], case['funding']
     dual = measure_policy is not None
     if dual:
@@ -90,7 +90,7 @@ def initial_spatial_owner(case, partition, bounds, mesh, *, created_tracers=(), 
     case['created_tracers'] = tuple(created_tracers)
     with PreparedFiniteStocks(case['registry'].registry_id, case['finite_rows'],
             field_names=names, nonnegative_fields=positive, budget=budget) as finite, \
-         PreparedSpatialOwner(funding, case['collar'], bounds, mesh, method='implicit-upwind',
+         PreparedSpatialOwner(funding, case['collar'], bounds, mesh, method=transport_method,
             max_projection_errors=errors, finite_stocks=finite, budget=budget,
             measure_policy=measure_policy, heat_method=heat_method) as owner:
         yield owner

@@ -953,7 +953,8 @@ class CollarWorkflow:
         with _LIVE_SPATIAL.shared_read(graph):
             step = self._exterior_owner.transport(self._exterior_state, source_flow_stage, graph,
                                                    finite_exchanges=finite_exchanges, cancel=cancel,
-                                                   endpoint_checkpoints=endpoint_checkpoints)
+                                                   endpoint_checkpoints=endpoint_checkpoints,
+                                                   differential_partition=differential_partition)
             TIMING.checkpoint('exterior-transport-complete')
             transport = self._collar.transport_from_spatial(source_flow_stage, step.result, graph,
                 method=self._exterior_owner._definition['method'],

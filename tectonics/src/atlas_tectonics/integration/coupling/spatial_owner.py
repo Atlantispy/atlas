@@ -217,6 +217,264 @@ def _proved_composed(checkpoint, owner, state, collar_state, exchange, audit_arr
     return type(value) is RestoredHeatBinding and value.proved_for(owner, state, collar_state, exchange, audit_arrays)
 
 
+_PLM_RECEIPT_NAMES = (
+    'support_id', 'logical_cell_id',
+    'outward_volume_bounds_m3', 'inward_volume_bounds_m3',
+)
+_PLM_FACE_NAMES = ('origin_m', 'tangent_u', 'tangent_v', 'outward_normal', 'coordinate_bounds_m')
+
+
+def _read_receipt(record, certificate, names, face_names):
+    from atlas_tectonics._private.codecs.record_views import RecordRef
+    from atlas_tectonics._private.integration.geometry.spatial_validation_patch import SMALL_BYTES
+
+    def native_receipt(table):
+        try:
+            with table.field(certificate) as receipt:
+                try:
+                    with receipt.field('normal_polynomial'):
+                        return {'has_normal_polynomial': True}
+                except KeyError:
+                    pass
+                with receipt.field('kind') as member, member.export(
+                        max_logical_bytes=SMALL_BYTES, max_owned_bytes=SMALL_BYTES) as owned:
+                    kind = owned.value
+                if kind != 'component-fixed-voxel-face':
+                    return {'kind': kind}
+                out = {'kind': kind}
+                for name in names:
+                    with receipt.field(name) as member, member.export(
+                            max_logical_bytes=SMALL_BYTES, max_owned_bytes=SMALL_BYTES) as owned:
+                        out[name] = owned.value
+                if face_names:
+                    with receipt.field('face') as face_ref:
+                        face_out = {}
+                        for fn in face_names:
+                            with face_ref.field(fn) as member, member.export(
+                                    max_logical_bytes=SMALL_BYTES, max_owned_bytes=SMALL_BYTES) as owned:
+                                face_out[fn] = owned.value
+                        out['face'] = face_out
+                return out
+        except KeyError:
+            return None
+
+    reference = LIVE_SPATIAL.reference(record)
+    if isinstance(reference, RecordRef):
+        try:
+            with reference.field('physical_measure_receipts') as table:
+                return native_receipt(table)
+        except KeyError:
+            return None
+    table = record.get('physical_measure_receipts')
+    if table is None:
+        return None
+    if isinstance(table, RecordRef):
+        return native_receipt(table)
+    if type(table) is LIVE_SPATIAL.ReceiptSpan:
+        return table.receipt_fields(record, certificate, names, face_names=face_names)
+    receipt = table.get(certificate) if hasattr(table, 'get') else None
+    if not hasattr(receipt, 'get'):
+        return None
+    if 'normal_polynomial' in receipt:
+        return {'has_normal_polynomial': True}
+    kind = receipt.get('kind')
+    if kind is None:
+        return None
+    if kind != 'component-fixed-voxel-face':
+        return {'kind': kind}
+    if any(name not in receipt for name in names):
+        return None
+    out = {'kind': kind, **{name: receipt[name] for name in names}}
+    if face_names:
+        face = receipt.get('face')
+        if not hasattr(face, 'get') or any(fn not in face for fn in face_names):
+            return None
+        out['face'] = {fn: face[fn] for fn in face_names}
+    return out
+
+
+def _plm_geometry_provider(geometry, needed_transfers, *, differential_partition, budget):
+    from decimal import Decimal, localcontext
+    from atlas_shared.execution.budgets import _ResizableLease
+    from atlas_tectonics.integration.geometry import circular_moments as CM
+    from atlas_tectonics.integration.geometry import differential_geometry as G
+    from atlas_tectonics.integration.geometry import volume_bounds as B
+    from atlas_tectonics.integration.geometry import volume_overlap as O
+    from atlas_tectonics.integration.geometry import wall_measures as W
+
+    zero_d = Decimal(0)
+    two_d = Decimal(2)
+    thousand_d = Decimal(1000)
+    supports = None if differential_partition is None else differential_partition.supports
+    compact_view = getattr(supports, 'view', None) if supports is not None else None
+    has_support_index = compact_view is not None and hasattr(compact_view, 'support_index')
+    plain_support_map = None
+    support_motion = {}
+    motion_bytes = 0
+    with ExitStack() as stream_stack:
+        motion_lease = stream_stack.enter_context(_ResizableLease(budget, category='plm-support-motion'))
+        face_lease = stream_stack.enter_context(_ResizableLease(budget, category='plm-face-scratch'))
+        for fi, fid, cert, donor, receiver in needed_transfers:
+            if type(cert) is not str:
+                yield fi, fid, None, 'no_receipt'
+                continue
+            receipt = _read_receipt(geometry, cert, _PLM_RECEIPT_NAMES, _PLM_FACE_NAMES)
+            if receipt is None:
+                yield fi, fid, None, 'no_receipt'
+                continue
+            if receipt.get('has_normal_polynomial'):
+                yield fi, fid, None, 'native_contact'
+                continue
+            kind = receipt.get('kind')
+            if kind == 'component-moving-radial-interface':
+                yield fi, fid, None, 'moving_interface'
+                continue
+            if kind != 'component-fixed-voxel-face':
+                yield fi, fid, None, 'no_directed_flux_moment'
+                continue
+            logical_cell_id = receipt['logical_cell_id']
+            if logical_cell_id == donor:
+                s = 1
+                d_bounds = receipt['outward_volume_bounds_m3']
+                o_bounds = receipt['inward_volume_bounds_m3']
+            elif logical_cell_id == receiver:
+                s = -1
+                d_bounds = receipt['inward_volume_bounds_m3']
+                o_bounds = receipt['outward_volume_bounds_m3']
+            else:
+                yield fi, fid, None, 'cert_mismatch'
+                continue
+            d_lo, d_hi = W._decode(d_bounds[0]), W._decode(d_bounds[1])
+            o_hi = W._decode(o_bounds[1])
+            # Single receipt one-way check; _resolve_face_centre does not repeat it.
+            if o_hi != 0:
+                yield fi, fid, None, 'two_way_velocity'
+                continue
+            if d_lo <= 0:
+                yield fi, fid, None, 'nonpositive_flux'
+                continue
+            if supports is None:
+                yield fi, fid, None, 'no_partition'
+                continue
+            support_id = receipt['support_id']
+            if has_support_index:
+                support_idx = compact_view.support_index(support_id)
+            else:
+                if plain_support_map is None:
+                    stream_stack.enter_context(
+                        LIVE_SPATIAL.workspace(budget, 65536 + 256 * len(supports))
+                    )
+                    plain_support_map = {sup.support_id: idx for idx, sup in enumerate(supports)}
+                support_idx = plain_support_map.get(support_id)
+            if support_idx is None:
+                yield fi, fid, None, 'missing_support'
+                continue
+            support = supports[support_idx]
+            record_sup, component, layer, _cell = G._support_component(support, logical_cell_id, budget)
+            if component is None:
+                record_sup = layer = _cell = support = None
+                yield fi, fid, None, 'missing_support'
+                continue
+            if support_id in support_motion:
+                omega_d, dt = support_motion[support_id]
+            else:
+                raw_omega = record_sup['material_angular_velocity_rad_s']
+                raw_dt = record_sup['duration_s']
+                decode_est = 4096 + 16 * _width((raw_omega, raw_dt))
+                motion_lease.resize(motion_bytes + decode_est)
+                omega_d = G._load_vec(raw_omega)
+                dt = W._decode(raw_dt)
+                motion_bytes += 4096 + 8 * _width((omega_d, dt))
+                motion_lease.resize(motion_bytes)
+                support_motion[support_id] = (omega_d, dt)
+            face_raw = receipt['face']
+            face_bytes = 65536 + 16 * _width((face_raw, d_bounds, o_bounds, omega_d, dt))
+            face_lease.resize(face_bytes)
+            spec = None
+            skip_reason = None
+            try:
+                origin_q = G._load_vec(face_raw['origin_m'])
+                eu_q = G._load_vec(face_raw['tangent_u'])
+                ev_q = G._load_vec(face_raw['tangent_v'])
+                n_q = G._load_vec(face_raw['outward_normal'])
+                bounds_q = tuple((W._decode(b[0]), W._decode(b[1])) for b in face_raw['coordinate_bounds_m'])
+                face_tuple = (origin_q, eu_q, ev_q, n_q, bounds_q)
+                a, b, _c = W._wall_velocities(face_tuple, omega_d)
+                a_t, b_t = s * a, s * b
+                mid = dt / 2
+                with B._Arena(budget) as arena:
+                    poly = W._rectangle(bounds_q)
+                    for name, sign in component['constraints']:
+                        normal_box, off_mid = G._constraint_boxes(
+                            record_sup['constraints'][name], mid, mid, 10, arena,
+                        )
+                        n_mid = tuple((lo + hi) / 2 for lo, hi in normal_box)
+                        line = tuple(sign * q for q in W._line(face_tuple, n_mid, off_mid))
+                        poly = W._clip2(poly, line, arena)
+                        if not poly:
+                            break
+                    if not poly:
+                        skip_reason = 'midpoint_empty'
+                    else:
+                        # Book centred polygon, 80-digit Decimal conversion and moments before construction.
+                        arena._retain(
+                            65536 + 16 * _width((poly, origin_q, eu_q, ev_q, n_q,
+                                                 layer.top_radius_m, layer.bottom_radius_m,
+                                                 dt, a_t, b_t, d_lo, d_hi)) + 2048 * len(poly),
+                            category='plm-decimal-moments',
+                        )
+                        shift = (O._dot(origin_q, eu_q), O._dot(origin_q, ev_q))
+                        face_offset = O._dot(origin_q, n_q)
+                        outer_r2 = layer.top_radius_m ** 2 - face_offset ** 2
+                        inner_r2 = layer.bottom_radius_m ** 2 - face_offset ** 2
+                        centred = tuple((p[0] + shift[0], p[1] + shift[1]) for p in poly)
+                        m0, mx, my, mxx, mxy, myy = CM.disk_annular_moments_scalar(centred, outer_r2, inner_r2)
+                        with localcontext() as ctx:
+                            ctx.prec = 80
+                            dt_d, a_d, b_d = CM._dec(dt), CM._dec(a_t), CM._dec(b_t)
+                            sx, sy = CM._dec(shift[0]), CM._dec(shift[1])
+                            f_mid = dt_d * (a_d * mx + b_d * my)
+                            if m0 <= zero_d or f_mid <= zero_d:
+                                skip_reason = 'midpoint_empty'
+                            else:
+                                d_lo_d, d_hi_d = CM._dec(d_lo), CM._dec(d_hi)
+                                f_rec_mid = (d_lo_d + d_hi_d) / two_d
+                                if abs(f_mid - f_rec_mid) > f_rec_mid / thousand_d + (d_hi_d - d_lo_d) / two_d:
+                                    skip_reason = 'midpoint_flux_mismatch'
+                                else:
+                                    mu_mid = dt_d * (a_d * (mxx - sx * mx) + b_d * (mxy - sx * my))
+                                    mv_mid = dt_d * (a_d * (mxy - sy * mx) + b_d * (myy - sy * my))
+                                    u_c_q, v_c_q = Q(float(mu_mid / f_mid)), Q(float(mv_mid / f_mid))
+                        if skip_reason is None:
+                            x_f = W._point(face_tuple, (u_c_q, v_c_q))
+                            neg_omega = tuple(-q for q in omega_d)
+                            x_start, _rot_radius = W._rotated_normal(x_f, neg_omega, dt, dt, level=10, arena=arena)
+                            disp_q = (x_f[0] - x_start[0], x_f[1] - x_start[1], x_f[2] - x_start[2])
+                            spec_est = 65536 + 32 * _width((origin_q, eu_q, ev_q, u_c_q, v_c_q, disp_q, bounds_q))
+                            face_lease.resize(max(face_bytes, spec_est))
+                            corners = tuple(W._point(face_tuple, uv) for uv in W._rectangle(bounds_q))
+                            spec = dict(
+                                moment_method='midpoint-annular-clip-v1',
+                                face_chart=dict(
+                                    origin_m=[_enc(q) for q in origin_q],
+                                    tangent_u=[_enc(q) for q in eu_q],
+                                    tangent_v=[_enc(q) for q in ev_q],
+                                ),
+                                midpoint_uv=[_enc(u_c_q), _enc(v_c_q)],
+                                face_vertices_m=[[_enc(q) for q in c] for c in corners],
+                                displacement_m=[_enc(q) for q in disp_q],
+                            )
+                record_sup = component = layer = _cell = support = receipt = poly = None
+                if spec is None:
+                    face_lease.resize(0)
+                    yield fi, fid, None, skip_reason
+                else:
+                    yield fi, fid, spec, None
+                    spec = None
+            finally:
+                face_lease.resize(0)
+
+
 class PreparedSpatialOwner:
     """Implicit first-order backward-Euler upwinding and one joined finite-cell heat solve.
 
@@ -480,7 +738,7 @@ class PreparedSpatialOwner:
             return close_spatial_ale(bounds, starts, budget=self._budget)
 
     def transport(self, state, source, graph, *, finite_exchanges=None, cancel=None,
-                  endpoint_checkpoints=None):
+                  endpoint_checkpoints=None, differential_partition=None):
         """One joint solve from actual native donor fields and spatial history."""
         from atlas_tectonics.regional.heat3d import _cancel
         _cancel(cancel)
@@ -689,9 +947,26 @@ class PreparedSpatialOwner:
             with LIVE_SPATIAL.workspace(self._budget, 65536 + 8 * _width(stock_rows)) as key_workspace:
                 stock_keys = {'finite-stock:' + row['stock_id']: _stock_physical_key(row['lineage'])
                               for row in stock_rows}
+                method = self._definition['method']
+
                 def construct(geometry):
-                    return PreparedSpatialTransport(geometry, budget=self._budget, stock_keys=stock_keys,
-                                                    physical_surfaces=getattr(graph, '_physical_surfaces', None))
+                    extra = (
+                        dict(
+                            method=method,
+                            start_mesh=r['thermal_mesh'],
+                            start_mesh_id=r['thermal_mesh_id'],
+                            transfer_geometry_provider=lambda needed_transfers: _plm_geometry_provider(
+                                geometry, needed_transfers,
+                                differential_partition=differential_partition,
+                                budget=self._budget,
+                            ),
+                            cancel=cancel,
+                        ) if method == 'conservative-plm' else {}
+                    )
+                    return PreparedSpatialTransport(
+                        geometry, budget=self._budget, stock_keys=stock_keys,
+                        physical_surfaces=getattr(graph, '_physical_surfaces', None), **extra,
+                    )
                 if transport_graph is not None:
                     if finite_proposal is None:
                         known = graph.geometry_id if type(graph._json) is bytes else None

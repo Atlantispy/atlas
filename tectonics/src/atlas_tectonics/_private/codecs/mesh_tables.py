@@ -1452,13 +1452,8 @@ class CompactMesh:
                 owner = self._row_owner(chain(fq, fv.flat), extra)
                 buf = memoryview(ibytes)
 
-                def integer(i):
-                    start, end = int(offsets[i]), int(offsets[i + 1])
-                    return int(signs[i]) * int.from_bytes(buf[start:end], 'little')
-
                 def decode(q):
-                    pair = pairs[int(q)]
-                    return rational(integer(int(pair[0])), integer(int(pair[1])))
+                    return _decode_packed_rational(buf, offsets, signs, pairs, q, rational)
 
                 p = tuple(map(decode, fq[:3]))
                 area = tuple(map(decode, fq[3:]))
@@ -1505,6 +1500,19 @@ class CompactMesh:
                 tag = self._tag(tag_index)
         role = tag.get('geometry_kind', 'unspecified'), tag.get('boundary_role', 'unspecified')
         return OwnedRow((p, area, ring, owners.stop - owners.start, role, tag.get('kind')), owner)
+
+
+def _decode_packed_int(buf, offsets, signs, index):
+    start, end = int(offsets[index]), int(offsets[index + 1])
+    return int(signs[index]) * int.from_bytes(buf[start:end], 'little')
+
+
+def _decode_packed_rational(buf, offsets, signs, pairs, q_index, rational):
+    pair = pairs[int(q_index)]
+    return rational(
+        _decode_packed_int(buf, offsets, signs, int(pair[0])),
+        _decode_packed_int(buf, offsets, signs, int(pair[1])),
+    )
 
 
 class _OwnedArray(np.ndarray):

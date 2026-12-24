@@ -7,6 +7,7 @@ exception for the caller's original bounded enclosure/refinement.
 SPDX-License-Identifier: AGPL-3.0-only
 """
 from contextlib import contextmanager
+from decimal import Decimal, localcontext
 from fractions import Fraction as Q
 
 from atlas_tectonics.integration.coupling.q2_directed import _Branch
@@ -326,3 +327,135 @@ def _disk_first_moments(points,r2,J,arena,order,dot,norm,edges):
         if hi != one_jet:
             arc(end, b, i_end, j, a_circle=hi_circle)
     return (total0, total1)
+
+
+def _dec(value):
+    if type(value) is Decimal:
+        return value
+    if type(value) is int:
+        return Decimal(value)
+    return Decimal(int(value.numerator)) / Decimal(int(value.denominator))
+
+
+def _atan(x):
+    """80-digit Decimal arctan via four exact half-angle reductions (no pi constant)."""
+    one = Decimal(1)
+    z = x
+    for _ in range(4):
+        z = z / (one + (one + z * z).sqrt())
+    z2 = z * z
+    power = z
+    total = z
+    for k in range(1, 43):
+        power = -power * z2
+        total += power / Decimal(2 * k + 1)
+    return total * Decimal(16)
+
+
+def _disk_moments_scalar(points, r2):
+    zero = Decimal(0)
+    one = Decimal(1)
+    two = Decimal(2)
+    three = Decimal(3)
+    four = Decimal(4)
+    six = Decimal(6)
+    eight = Decimal(8)
+    twelve = Decimal(12)
+    twenty_four = Decimal(24)
+    m0 = mx = my = mxx = mxy = myy = zero
+    radius = r2.sqrt()
+
+    def project(p):
+        length = (p[0] * p[0] + p[1] * p[1]).sqrt()
+        scale = radius / length
+        return p[0] * scale, p[1] * scale, length
+
+    def arc(p, q):
+        nonlocal m0, mx, my, mxx, mxy, myy
+        xp, yp, lp = project(p)
+        xq, yq, lq = project(q)
+        cross = p[0] * q[1] - p[1] * q[0]
+        dot = p[0] * q[0] + p[1] * q[1]
+        dtheta = two * _atan(cross / (lp * lq + dot))
+        m0 += (r2 / two) * dtheta
+        mx += (r2 / three) * (yq - yp)
+        my += (r2 / three) * (xp - xq)
+        i_sum = (r2 * r2 / four) * dtheta
+        i_diff = (r2 / four) * (xq * yq - xp * yp)
+        mxx += (i_sum + i_diff) / two
+        myy += (i_sum - i_diff) / two
+        mxy += (r2 / eight) * (yq * yq - yp * yp)
+
+    def line(a, b):
+        nonlocal m0, mx, my, mxx, mxy, myy
+        cross = a[0] * b[1] - a[1] * b[0]
+        m0 += cross / two
+        mx += cross * (a[0] + b[0]) / six
+        my += cross * (a[1] + b[1]) / six
+        mxx += cross * (a[0] * a[0] + a[0] * b[0] + b[0] * b[0]) / twelve
+        myy += cross * (a[1] * a[1] + a[1] * b[1] + b[1] * b[1]) / twelve
+        mxy += cross * (two * a[0] * a[1] + a[0] * b[1] + b[0] * a[1] + two * b[1] * b[0]) / twenty_four
+
+    n = len(points)
+    for i in range(n):
+        a = points[i]
+        b = points[(i + 1) % n]
+        if a == b:
+            continue
+        aa = a[0] * a[0] + a[1] * a[1]
+        bb = b[0] * b[0] + b[1] * b[1]
+        if aa <= r2 and bb <= r2:
+            line(a, b)
+            continue
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        A = dx * dx + dy * dy
+        if A == zero:
+            continue
+        B = a[0] * dx + a[1] * dy
+        C = aa - r2
+        D = B * B - A * C
+        if D <= zero:
+            arc(a, b)
+            continue
+        if C == zero:
+            t0, t1 = zero, (-two * B) / A
+        elif bb == r2:
+            t0, t1 = one, C / A
+        else:
+            sq = D.sqrt()
+            t0, t1 = (-B - sq) / A, (-B + sq) / A
+        if t0 > t1:
+            t0, t1 = t1, t0
+        lo = zero if t0 < zero else t0
+        hi = one if t1 > one else t1
+        if lo >= hi:
+            arc(a, b)
+            continue
+        start = a if lo == zero else (a[0] + lo * dx, a[1] + lo * dy)
+        end = b if hi == one else (a[0] + hi * dx, a[1] + hi * dy)
+        if lo > zero:
+            arc(a, start)
+        line(start, end)
+        if hi < one:
+            arc(end, b)
+    return (m0, mx, my, mxx, mxy, myy)
+
+
+def disk_annular_moments_scalar(polygon, outer_r2, inner_r2):
+    """Return 80-digit Decimal (M_0, M_x, M_y, M_xx, M_xy, M_yy) on CCW polygon ∩ annulus.
+
+    Coordinates are in the disk-centred chart without jets or ``_Branch``.
+    """
+    with localcontext() as ctx:
+        ctx.prec = 80
+        zero = Decimal(0)
+        out_r2 = _dec(outer_r2)
+        if len(polygon) < 3 or out_r2 <= zero:
+            return (zero, zero, zero, zero, zero, zero)
+        pts = tuple((_dec(p[0]), _dec(p[1])) for p in polygon)
+        outer = _disk_moments_scalar(pts, out_r2)
+        in_r2 = _dec(inner_r2)
+        if in_r2 <= zero:
+            return outer
+        inner = _disk_moments_scalar(pts, in_r2)
+        return tuple(o - i for o, i in zip(outer, inner, strict=True))

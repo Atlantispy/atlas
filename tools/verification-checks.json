@@ -740,8 +740,8 @@
     {
       "id": "atlas.transport.chain-accuracy",
       "module": "tectonics/tests/integration/test_spatial_transport_accuracy.py",
-      "entry_point": "measurements, Chain and Stage1PLM",
-      "purpose": "Compare implicit transport with an independent recurrence, exact local accounts and continuous translation on a uniform chain.",
+      "entry_point": "measurements, Chain, Stage1PLM and Stage2Wiring",
+      "purpose": "Compare implicit transport with an independent recurrence, exact local accounts and continuous translation on a uniform chain, and verify opt-in conservative-plm accuracy, midpoint receipt wiring, compact mesh/graph reads and save/restore identity.",
       "process": "Offline material transport comparison",
       "owner": "Atlas tectonics",
       "consumers": ["Transport accuracy reviewers"],
