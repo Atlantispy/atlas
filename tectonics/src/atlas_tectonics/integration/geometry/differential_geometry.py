@@ -2428,6 +2428,21 @@ def _interface_identity(constraint, *, _plane=None, _memo=None):
     return None
 
 
+_last_planes = None, {}     # the last support asked about, and its planes by constraint name
+
+
+def _support_plane(support_id, name, constraint):
+    """_interface_identity of a support's constraint. All contacts of a support follow each other, so one is held."""
+    global _last_planes
+    held, planes = _last_planes
+    if held != support_id:
+        planes = {}
+        _last_planes = support_id, planes
+    if name not in planes:
+        planes[name] = _interface_identity(constraint)
+    return planes[name]
+
+
 class _AngularCache:
     """Proof cache for one partition assembly."""
     __slots__ = ('entries', 'fans', 'owner', 'texts', 'exchange')
@@ -5844,9 +5859,9 @@ def enclose_component_interface(support, logical_cell_id, constraint_name, *,
             item = other['constraints'][name]
             # Same/reversed ray paths name the identical physical moving plane.
             if not left_set:
-                left = _interface_identity(constraint)
+                left = _support_plane(support.support_id, constraint_name, constraint)
                 left_set = True
-            right = _interface_identity(item)
+            right = _support_plane(other_id, name, item)
             equivalent = left is not None and right is not None and left[0] == right[0]
             same = item == constraint or equivalent and cast(tuple, left)[1] == cast(tuple, right)[1]
             reverse = equivalent and cast(tuple, left)[1] != cast(tuple, right)[1]

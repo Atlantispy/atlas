@@ -3296,7 +3296,8 @@ for its own lifetime and charges the work a repeat would spend, excluding work
 for rays already retained by that query. Components of the same support also
 share each cutting plane's motion path, including the finding that a plane has
 none. The path is kept only when the budget has room; otherwise it is worked out
-again.
+again. Matching the shared boundary of two components in contact also reuses the
+exact planes already found for that support, until another support is asked about.
 When a plane certificate raises the series
 order for the same vertex, endpoint and plane, the projection bound resumes the
 cosine and sinc partial sums where the lower order stopped and keeps the dot and

@@ -361,6 +361,8 @@ class OffsetWall(unittest.TestCase):
         self.assertEqual(budget.reserved_bytes, 0)
 
     def test_paired_interface_on_one_support(self):
+        from unittest.mock import patch
+
         budget = WorkBudget(256 << 20, max_predicate_work_units=1 << 40)
         layer = V.RadialLayer(10, 0, 3, budget=budget)
         box = V.CartesianCell((0, 0, 0), (11, 11, 11), budget=budget)
@@ -377,7 +379,11 @@ class OffsetWall(unittest.TestCase):
         ask = dict(other_logical_cell_id=far, max_width_m3=100, max_leaves=64, budget=budget)
         own = D.enclose_component_interface(one, key, 'edge', other_support=one, **ask)
         self.assertTrue(own.record()['met'])
-        self.assertEqual(D.enclose_component_interface(one, key, 'edge', other_support=twin, **ask)._json, own._json)
+        with patch.object(D, '_interface_identity', wraps=D._interface_identity) as planes:
+            self.assertEqual(D.enclose_component_interface(one, key, 'edge', other_support=twin, **ask)._json, own._json)
+            planes.assert_not_called()      # this support's planes are held
+            D.enclose_component_interface(elsewhere, key, 'edge', other_support=elsewhere, **ask)
+            self.assertEqual(planes.call_count, 1)      # another support's are not
         with self.assertRaisesRegex(V.VolumeError, 'share actual interval, plate, layer and voxel'):
             D.enclose_component_interface(one, key, 'edge', other_support=elsewhere, **ask)
         with self.assertRaisesRegex(V.VolumeError, 'opposite sides'):

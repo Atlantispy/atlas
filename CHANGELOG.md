@@ -3,6 +3,15 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev673 - 2026-12-24
+
+- When Atlas measures the contact between two components of a support, it checks which of their boundaries are the same moving plane. It used to work out every plane again for each contact. It now remembers the planes of the last support it was asked about.
+- One support is enough. In the saved dev620 IV1 and IV2 intervals, all 33,617 contacts with a neighbour were within one support, and each support's contacts were saved one after another.
+- On 284 saved IV2 contacts, plane calculations fell from 2,695 to 970 (64.0%), and the time spent in them from 226.9 to 69.3 ms. Every answer matched dev671 byte for byte, work counts included, with no refusals and the same peak booked memory.
+- Total CPU time was 7.797 s before and 6.984 s after, from one pass of each with the old code first. That difference is larger than the time saved in the calculations, so most of it is not explained by this change. No whole-interval saving is claimed.
+- The remembered planes are not booked. A separate count on 112 saved supports puts them at about 33 kB on average and 58 kB at most.
+- `atlas-shared` remains at `0.1.53`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev672 - 2026-12-24
 
 - Added private compiled helper `link_moments_and_T` (and Numba kernel `_link_moments_and_T`) in `compiled_stiffness.py` to fuse high-precision link monomial generation (`values(x, nm)`), moment accumulation (`w @ mon`) and trace basis projection (`project @ mon[:, :nt]`), matching `matmul` values, signs of zero and final ternary `rc`, or returning `None` on an exceptional MPFR flag. `_scratch_for` now keys thread-local MPFR scratch by `(precision, count)`. `hho_k2_closure._Basis.build` calls the fused helper when `hp` and H3 are available, keeping the existing `values` and `matmul` path as fallback.
