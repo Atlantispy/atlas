@@ -533,6 +533,12 @@ not change. When each interval depends on all earlier ones, that catalogue grows
 with the square of the run's length. Saving interval 0 afresh starts the new
 form. An older Atlas refuses that form.
 
+A block or record that an earlier interval already saved isn't saved again. Before
+adding the first one, Atlas [lists the ids in every earlier file](../../src/atlas_tectonics/_private/codecs/interval_store_set.py)
+and merges them into one sorted list, so each later search costs about the same
+however long the run is. If memory for that list is refused, it searches each
+file's own list, or asks the file itself.
+
 Saved volumes and stocks are exact fractions, and they get wider with each
 interval. After an interval, a [width check](../../src/atlas_tectonics/_private/integration/width_gate.py)
 projects each field's growth and refuses to continue if a number is heading for

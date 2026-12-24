@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev715 - 2026-12-24
+
+### Changed
+
+- **Saving an interval in a long run spends less time looking back at earlier intervals.** Atlas checks whether each new block was already saved. It used to search each earlier interval's list in turn. It now merges those lists into one sorted list, once per save. Before finishing a save, it also used to open every earlier interval file twice more just to check that it was there. Those checks are gone. With 300 earlier intervals of about 3,800 blocks each, adding 3,800 new blocks took 0.3 s instead of 3.2 to 3.6 s, and finishing the save took about 0.2 s instead of 0.7 to 0.9 s. Listing the earlier files' ids still takes time that grows with the run (#144).
+- Saved files and catalogues are identical to those of the old code. If there isn't enough memory for the merged list, Atlas searches each interval's own list, or the file itself, as before. The lists now use the run's own memory budget, not the fixed 256 MiB kept for reused data.
+- If an earlier interval's file has been deleted, Atlas now reports it when the run is next opened, not while the new interval is being saved.
+
 ## 0.1.0.dev714 - 2026-12-24
 
 ### Fixed

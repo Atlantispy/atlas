@@ -7,7 +7,7 @@ External chunk owners belong exclusively in versioned caller metadata.
 from __future__ import annotations
 
 from collections import OrderedDict
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 import hashlib
 import logging
@@ -468,16 +468,15 @@ class ReadOnlyNative:
         self._check_identity()
         return True
 
-    def saved_ids(self, *, cancel=None):
-        """This file's chunk and snapshot ids as sorted 32-byte arrays, owned; None when memory for them is declined."""
+    def saved_ids(self, held, *, cancel=None):
+        """This file's chunk and snapshot ids as sorted 32-byte arrays, booked in ``held``; None when memory is declined."""
         self._check_identity()
         counts = {table: self._db.execute(f'SELECT count(*) FROM {table}').fetchone()[0]
                   for table in ('chunks', 'snapshots')}
-        reservation = self.scope.reserve(ChargeSpec('interval-saved-ids', 32 * sum(counts.values())),
-                                         required=False, cancel=cancel)
-        if reservation is None:
+        budget = self.scope.run_budget
+        if not held.enter_context(budget.try_reserve(32 * sum(counts.values()), category='interval-saved-ids')):
             return None
-        with reservation, self.scope.run_budget.try_reserve(1 << 20, category='interval-saved-ids') as funded:
+        with budget.try_reserve(1 << 20, category='interval-saved-ids') as funded:
             if not funded:
                 return None
             tables = {}
@@ -490,7 +489,7 @@ class ReadOnlyNative:
                     at += len(part)
                 tables[table] = ids
             self._check_identity()
-            return reservation.commit(tables)
+            return tables
 
     def chunk(self, key, descriptor, *, batched=False, typed=None):
         """One authenticated payload chunk (stored checksum and typed content
@@ -1057,8 +1056,6 @@ class IntervalStoreSet:
             raise ContractError('stale expected catalog digest')
         entry = sealed.entry
         candidate = cast('UnlistedCandidate', self._candidate)
-        for owner in entry.reference_intervals():
-            self._handle(owner, cancel=cancel)
         catalog = extended(self.workflow_id, self._schema, self._entries(), entry)
         # L16: rewrite transient scaled to the new catalog's size bound (old
         # file + the new entry's wire + generation digits); the retained owner
@@ -1160,8 +1157,6 @@ class IntervalStoreSet:
             expected_sha256=expected_sha256, expected_logical_seal=expected_logical_seal,
             head=head, producer_identity=producer_identity, runtime_identity=runtime_identity,
             cancel=cancel)
-        for owner in entry.reference_intervals():
-            self._handle(owner, cancel=cancel)
         catalog = extended(self.workflow_id, self._schema, self._entries(), entry)
         path = relative_file(self.catalog_path.parent, entry.filename)
         if self.crash_hook:
@@ -1221,7 +1216,9 @@ class UnlistedCandidate:
         self.path = relative_file(stores.catalog_path.parent, f'interval-{self.interval:04d}.sqlite')
         self._state, self._closed, self._failed = 'WRITING', False, False
         self._references = set()
-        self._saved_ids = {}  # by earlier interval: its owned id lists, or None when declined
+        self._saved_ids = []  # each earlier interval's id lists, or None when declined
+        self._index = None    # those lists merged into one
+        self._held = ExitStack()  # the memory booked for either
         self._lock = threading.RLock()
         self._sealed = None
         self._reader = None
@@ -1323,27 +1320,57 @@ class UnlistedCandidate:
     def _earliest_holder(self, table, key, holds, cancel):
         """Earliest sealed interval that saved this id, now referenced; None when it is new.
 
-        Only a few files stay open, so asking each file about each id would reopen them all every time. Each file's
-        ids are listed once per candidate instead; ``holds`` asks a file whose list was declined.
+        Only a few files stay open, so asking each file about each id would reopen them all every time. Every file's
+        ids are merged once per candidate into one sorted list instead. Without memory for that, each file's own list
+        is searched, and ``holds`` asks a file whose list was declined.
         """
         # An array, not a scalar: NumPy drops trailing zero bytes from a scalar, and it would then match nothing.
         wanted = np.array([bytes.fromhex(key)], 'S32')
-        for owner in self._ancestors():
+        if self._index is None and not self._saved_ids:
+            self._index = self._merged_ids(cancel)
+        if self._index is not None:
+            ids, owners = self._index[table]
+            at = ids.searchsorted(wanted)[0]
+            if not (ids[at:at + 1] == wanted).any():
+                return None
+            owner = int(owners[at])
+            self._reference(owner)
+            return owner
+        for owner, listed in enumerate(self._saved_ids):
             check_cancel(cancel)
-            if owner not in self._saved_ids:
-                handle = self.stores._handle(owner, cancel=cancel, validate=False)
-                self._saved_ids[owner] = handle.value.saved_ids(cancel=cancel)
-            listed = self._saved_ids[owner]
             if listed is None:
                 found = holds(self.stores._handle(owner, cancel=cancel, validate=False).value)
             else:
-                ids = listed.value[table]
+                ids = listed[table]
                 at = ids.searchsorted(wanted)[0]
                 found = (ids[at:at + 1] == wanted).any()
             if found:
                 self._reference(owner)
                 return owner
         return None
+
+    def _merged_ids(self, cancel):
+        """List every earlier file, then merge the lists: per table, all ids sorted, with the interval each came from,
+        earliest first. None when there is no earlier file or memory is declined."""
+        lists = [self.stores._handle(owner, cancel=cancel, validate=False).value.saved_ids(self._held, cancel=cancel)
+                 for owner in self._ancestors()]
+        self._saved_ids = lists
+        if not lists or None in lists:
+            return None
+        size, budget, index = sum(len(ids) for listed in lists for ids in listed.values()), self.scope.run_budget, {}
+        with ExitStack() as held, budget.try_reserve(48 * size, category='interval-saved-ids') as funded:
+            if not funded or not held.enter_context(budget.try_reserve(36 * size, category='interval-saved-ids')):
+                return None
+            for table in ('chunks', 'snapshots'):
+                part = [listed[table] for listed in lists]
+                ids = np.concatenate(part)
+                order = ids.argsort(kind='stable')
+                owners = np.repeat(np.arange(len(part), dtype=np.int32), [len(own) for own in part])
+                index[table] = ids[order], owners[order]
+            held, self._held = self._held, held.pop_all()
+        self._saved_ids = []
+        held.close()
+        return index
 
     def _find_chunk_location(self, chunk_id, descriptor, *, cancel=None):
         # Current candidate first, then deterministic earliest sealed ancestor.
@@ -1531,8 +1558,6 @@ class UnlistedCandidate:
         entry = CatalogEntry(self.interval, self.path.name, h.hexdigest(), logical_seal,
                              self.interval - 1 if self.interval else None, parent_seal,
                              head, self.producer_identity, self.runtime_identity, references)
-        for owner, _ in references:
-            self.stores._handle(owner, cancel=cancel)
         self._sealed = SealedCandidate(entry, self.expected_catalog_digest, self.stores)
         self._state = 'SEALED'
         if self.stores.crash_hook:
@@ -1546,9 +1571,7 @@ class UnlistedCandidate:
         if self._state == 'WRITING':
             self._db.close()
         self._references.clear()
-        for listed in self._saved_ids.values():
-            if listed is not None:
-                listed.close()
-        self._saved_ids.clear()
+        self._index, self._saved_ids = None, []
+        self._held.close()
         self._owner.close()
         self._closed = True

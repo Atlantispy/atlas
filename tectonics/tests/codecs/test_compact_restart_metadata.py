@@ -9,6 +9,7 @@ import os
 import stat
 import tempfile
 import unittest
+from contextlib import closing, nullcontext
 from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
@@ -125,6 +126,49 @@ class ExternalMetadataTests(unittest.TestCase):
                 self.assertEqual(view._owner.value['identity']['sha256'], sha256(manifest).hexdigest())
             self.assertEqual(N._json(self.store.metadata(metadata['key'])), N._json(metadata))
             self.assertEqual(self.store.get(metadata['key'])['values'].tobytes(), values.tobytes())
+
+
+class EarlierBlockTests(unittest.TestCase):
+    def test_a_saved_block_is_found_in_its_earliest_file_whatever_memory_allows(self):
+        """With the merged list, with each file's own list, and with one file or every file asked directly."""
+        block, admit, declined = N._json({'count': 64, 'dtype': '|u1'}), WorkBudget.try_reserve, []
+        run = dict(producer_identity=key('producer'), runtime_identity=key('runtime'))
+
+        def reserve(budget, count, *, category='work'):
+            if category == 'interval-saved-ids':
+                declined.append(refuse(len(declined)))
+                if declined[-1]:
+                    return nullcontext(False)
+            return admit(budget, count, category=category)
+        # Two bookings a file (ids, reading space), then two for the merged list.
+        for name, refuse in (('merged', lambda n: False), ('own lists', lambda n: n >= 4),
+                             ('first file asked', lambda n: n == 0), ('all asked', lambda n: True)):
+            budget = WorkBudget(768 << 20)
+            with self.subTest(name), tempfile.TemporaryDirectory(prefix='crs-earlier-') as folder, \
+                    closing(create_retained_scope(budget, process_epoch='crs-earlier')) as scope, \
+                    closing(CRS.CompactRestartStore.create_migration(
+                        Path(folder) / 'catalog.json', workflow_id=key('workflow'), scope=scope, **run)) as store:
+                declined.clear()
+                later = store
+                for interval in range(3):
+                    if interval:
+                        later = store.begin_interval(**run)
+                    candidate = later.candidate
+                    with patch.object(WorkBudget, 'try_reserve', reserve if interval == 2 else admit):
+                        # One new block an interval; every earlier one is offered again and found where it was first saved.
+                        owners = [candidate.put_chunk(block, bytes([i]) * 64)[0] for i in range(interval + 1)]
+                        self.assertEqual(owners, list(range(interval + 1)))
+                        if interval == 2:
+                            found = [candidate.find_manifest(key('record%d' % i)) for i in range(4)]
+                            self.assertEqual([f and f.interval for f in found], [0, 1, None, None])
+                            self.assertEqual(candidate._index is not None, name == 'merged')
+                        later.put(key('record%d' % interval), {'values': np.arange(9 + interval)}, {'at': interval})
+                    later.seal_and_promote(key('record%d' % interval))
+                    if interval:
+                        later.close()
+                self.assertTrue(declined)
+                for file in Path(folder).iterdir():
+                    os.chmod(file, stat.S_IWRITE | stat.S_IREAD)
 
 
 class ReadArraysTests(unittest.TestCase):
