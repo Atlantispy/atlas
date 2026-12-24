@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev687 - 2026-12-24
+
+- `_rotation_boxes` encloses a turning direction over a time range and keeps the result for reuse. When a kept result was reused, the program repeated the work charge and temporary memory booking of every step of the first calculation. It now charges the total work once and makes one booking, for the largest step. The enclosures and total work are the same.
+- The highest booking of a reuse is never lower than before. It could be slightly higher if an earlier step had the largest booking. If the budget refuses, it now refuses the total rather than one step, so steps before the refusal are no longer counted as work done.
+- In a saved IV2 sample (5,058 walls of 112 sampled supports) under single-threaded settings, every answer, work count and the highest booking were the same, and nothing was left booked. CPU time fell from 15.703 to 15.234 s (3.0%) and elapsed time from 15.719 to 15.332 s (2.5%) in one run of each on `dev685`, old version first. That is less than the difference between separate runs of the same code, so it is only a rough guide. The kept rotation results took 3.7% less memory. No whole-interval saving is claimed.
+- `atlas-shared` remains at `0.1.56`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev686 - 2026-12-24
 
 - In `cone_zero.certificate`, triple setup now delegates all-`Fraction` determinant and adjugate generation to `exact_gmp._triple_generators` when the GMP backend is resident and `_dot`/`_cross` are unpatched: each normal is cleared once onto native `mpz` over its positive least common denominator (with the `CEILING_BITS` check before native allocation), coplanar triples return `(Fraction(0), None)` without computing the other two cross products or conversions, and nonzero results convert back to canonical Python-`int` `Fraction`s via `reduced_fraction` (`_exact`). The float rotation vector and Horner coefficients are now computed once per `theta` group lazily via `_rotation_frame` and reused across the unrolled three-generator `_rotated` calls. `_near` converts each rational directly via `numerator/denominator` with hoisted `2**-450` and `2**450` bounds, keeping exact-zero rejection and `OverflowError` handling unchanged. Every `G.V._work` lease, `arena.work(128)`, and `BoundsMemo` entry stays unchanged.

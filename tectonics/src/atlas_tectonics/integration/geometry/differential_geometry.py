@@ -584,18 +584,6 @@ def _ray_key(ray):
 _replay = W._replay
 
 
-def _replay_wp23(arena, charges, reserves):
-    """Replay WP23 step work counts and exact i03-physical-volume transient reservations."""
-    if not reserves:
-        _replay(arena, charges)
-        return
-    budget = V.select_budget(arena.resource)
-    for count, size in zip(charges, reserves, strict=True):
-        arena.work(count)
-        with budget.reserve(size, category='i03-physical-volume'):
-            pass
-
-
 class _ComponentOwnerCache:
     """Bounded owner-lifetime pose, ray and rigid-plane reuse for one isolated support."""
 
@@ -1582,10 +1570,14 @@ def _rotation_boxes(vector, omega, a, b, level, arena):
     if entry is None:
         charges, reserves = [], []
         result = _wp23_rotation_compute(vector, omega, a, b, level, arena, charges, library.mpq, reserves)
-        entry = (result, tuple(charges), tuple(reserves))
+        # A hit charges the work at once, then books the largest temporary step: the same units, and never a lower peak.
+        entry = (result, (sum(charges),), max(reserves)) if charges else (result, (), 0)
         _ROTATION_TABLE.put('a', key, entry)
     else:
-        _replay_wp23(arena, entry[1], entry[2])
+        _replay(arena, entry[1])
+        if entry[2]:
+            with V.select_budget(arena.resource).reserve(entry[2], category='i03-physical-volume'):
+                pass
     result, charges = entry[:2]
     if memo is None:
         try:
