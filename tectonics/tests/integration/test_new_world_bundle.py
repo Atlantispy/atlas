@@ -392,9 +392,10 @@ class NewWorldBundleTests(unittest.TestCase):
     def test_a_job_with_more_than_256_outputs_round_trips(self):
         schedule = [index / 128 for index in range(257)]
         self.make_job('b' * 32, count=257, state='completed', schedule=schedule, legacy=False)
-        with mock.patch.object(bundle, 'MAX_MEMBERS', 262):        # one fewer than it needs
+        unknown = mock.patch.object(job, '_available_memory_bytes', return_value=None)
+        with unknown, mock.patch.object(bundle, 'MAX_MEMBERS', 262):        # one fewer than it needs
             self.assert_refused('BUNDLE_LIMIT', self.save, job_ids=['b' * 32])
-        with mock.patch.object(bundle, 'MAX_MEMBERS', 263):
+        with unknown, mock.patch.object(bundle, 'MAX_MEMBERS', 263):
             saved = self.save(job_ids=['b' * 32])
         self.assertEqual(bundle.inspect_bundle(self.archive)['jobs'], saved['jobs'])
         self.assertEqual((saved['jobs'][0]['completed_outputs'], len(set(saved['jobs'][0]['output_ids']))), (257, 257))
@@ -404,9 +405,110 @@ class NewWorldBundleTests(unittest.TestCase):
         self.assertEqual(bundle.load_bundle(self.archive, self.root / 'restored')['jobs'], saved['jobs'])
 
     def test_a_bundle_whose_manifest_is_too_large_is_not_saved(self):
-        with mock.patch.object(bundle, 'MAX_MANIFEST', 500):
+        with (mock.patch.object(job, '_available_memory_bytes', return_value=None),
+              mock.patch.object(bundle, 'MAX_MANIFEST', 500)):
             self.assert_refused('OUTPUT_LIMIT', self.save)
         self.assertFalse(self.archive.exists())
+
+    LIMITS = ('MAX_DATA', 'MAX_MANIFEST', 'MAX_ARCHIVE', 'MAX_MEMBERS', 'MAX_DIRECTORY')
+
+    def test_large_format_fields_round_trip_and_fixed_limits_apply_only_when_memory_is_unknown(self):
+        schedule = [0, 1., *(index * 2 / 9001 for index in range(4501, 9001)), 2]       # past the fixed 64 KiB
+        ident, new_archive = 'b' * 32, bundle._new_archive
+        directory = self.make_job(ident, count=1, state='partial', schedule=schedule, legacy=False)
+        self.assertGreater((directory / 'request.json').stat().st_size, 65536)
+
+        def large_format(*args):        # what zipfile writes past 4 GiB or 65,535 files, on a small archive
+            with mock.patch.object(zipfile, 'ZIP64_LIMIT', 200), mock.patch.object(zipfile, 'ZIP_FILECOUNT_LIMIT', 4):
+                return new_archive(*args)
+        with (mock.patch.object(job, '_available_memory_bytes', return_value=1 << 40),
+              mock.patch.multiple(bundle, _new_archive=large_format, **dict.fromkeys(self.LIMITS, 1))):
+            saved = self.save(job_ids=[ident])
+            raw = self.archive.read_bytes()
+            self.assertIn(b'PK\x06\x06', raw)           # the 64-bit end record
+            self.assertEqual(raw[raw.rindex(b'PK\x01\x02'):][20:28], b'\xff' * 8)     # and a 64-bit file size
+            target = self.root / 'restored'
+            self.assertEqual(bundle.inspect_bundle(self.archive), bundle.load_bundle(self.archive, target))
+        self.assertEqual(json.dumps(saved['jobs'][0]['requested_elapsed_s']), json.dumps(schedule))
+        for name in (*bundle.FIXED, 'output-0000.json'):
+            self.assertEqual((target / 'jobs' / ident / name).read_bytes(), (directory / name).read_bytes())
+        self.assertEqual((target / 'world.atlas').read_bytes(), self.world_bytes)
+
+        small, other = self.root / 'small.atlas', self.root / 'other.atlas'
+        with mock.patch.object(job, '_available_memory_bytes', return_value=None):
+            self.assert_refused('INVALID_PATH', self.save, other, job_ids=[ident])      # the 64 KiB request
+            self.assert_refused('BUNDLE_LIMIT', bundle.inspect_bundle, self.archive)
+            self.save(small)
+            for limit, saving, reading in zip(self.LIMITS,
+                    ('BUNDLE_LIMIT', 'OUTPUT_LIMIT', 'BUNDLE_LIMIT', 'BUNDLE_LIMIT', None),
+                    ('BUNDLE_LIMIT', 'INVALID_BUNDLE', 'INVALID_PATH', 'BUNDLE_LIMIT', 'BUNDLE_LIMIT')):
+                with self.subTest(limit=limit), mock.patch.object(bundle, limit, 1):
+                    if saving:
+                        self.assert_refused(saving, self.save, other)
+                    self.assert_refused(reading, bundle.inspect_bundle, small)
+        self.assertFalse(other.exists())
+
+    def test_every_step_checks_the_memory_free_at_that_moment(self):
+        target = self.root / 'restored'
+        steps = ((self.save, self.archive, 4),          # file list, request, manifest, archive
+                 (lambda: bundle.load_bundle(self.archive, target), target, 6))
+        #                               directory, manifest's bytes, manifest, request, ready.json, undoing
+        def run(function, readings):
+            with mock.patch.object(job, '_available_memory_bytes', side_effect=readings) as reading:
+                try:
+                    function()
+                finally:
+                    self.assertEqual(list(readings), [])        # every reading was used
+        with mock.patch.object(job, 'SMALL_REQUEST', 10):               # makes the fixture's request a large one
+            for function, made, count in steps:
+                for low in range(count):
+                    with self.subTest(made=made.name, low=low):
+                        self.assert_refused('MEMORY_LIMIT', run, function, iter([1 << 40] * (low + 1) + [1]))
+                        self.assertFalse(made.exists())
+                with mock.patch.multiple(bundle, **dict.fromkeys(self.LIMITS, 1)):      # later unknown: no fixed limits
+                    run(function, iter([1 << 40] + [None] * count))
+                self.assertTrue(made.exists())
+
+    def test_a_false_or_oversized_file_list_is_refused_before_it_is_decoded(self):
+        self.save()
+        rows = self.root / 'rows.atlas'
+        self.write_zip(rows, [(f'{index:x}', b'x') for index in range(200)])
+        raw = bytearray(rows.read_bytes())
+        raw[-14:-10] = b'\x01\0\x01\0'                 # the end record claims one entry
+        rows.write_bytes(raw)
+        with mock.patch.object(job, '_available_memory_bytes', return_value=100_000):
+            self.assert_refused('MEMORY_LIMIT', bundle.inspect_bundle, rows)
+
+        size, marks = bundle._manifest_bounds(len(self.entries()) - 1)
+        padded = self.rewrite('padded.atlas', lambda entries: entries.update(
+            {'bundle.json': entries['bundle.json'] + b' ' * size}))
+        marked = self.rewrite('marked.atlas', lambda entries: entries.update({'bundle.json': b'[' * (marks + 1)}))
+        with (mock.patch.object(json, 'loads') as decode,
+              mock.patch.object(zipfile.ZipFile, 'read', autospec=True, side_effect=zipfile.ZipFile.read) as read):
+            self.assert_refused('INVALID_BUNDLE', bundle.inspect_bundle, padded)
+            read.assert_not_called()
+            self.assert_refused('INVALID_BUNDLE', bundle.inspect_bundle, marked)
+            read.assert_called_once()
+            decode.assert_not_called()
+
+        nested, depth = self.root / 'nested.atlas', 20_000
+        body = b'[' * depth + b']' * depth
+        with self.assertRaises(RecursionError):
+            json.loads(body)
+        self.write_zip(nested, [('bundle.json', body), *((f'{index:x}', b'x') for index in range(2000))])
+        self.assertGreater(bundle._manifest_bounds(2000)[1], depth)
+        self.assert_refused('INVALID_BUNDLE', bundle.inspect_bundle, nested)
+
+    def test_a_reply_that_runs_out_of_memory_prints_one_error(self):
+        output, encode = io.BytesIO(), job._canonical_json
+        with (mock.patch.object(bundle, 'response', return_value=({}, 0)),
+              mock.patch.object(job, '_canonical_json', side_effect=[MemoryError(), mock.DEFAULT], wraps=encode),
+              mock.patch.object(bundle.sys, 'stdin', SimpleNamespace(buffer=io.BytesIO())),
+              mock.patch.object(bundle.sys, 'stdout', SimpleNamespace(buffer=output))):
+            self.assertEqual(bundle.main(['inspect']), 2)
+        answer = json.loads(output.getvalue())
+        self.assertEqual((output.getvalue().count(b'\n'), answer['schema'], answer['error']['code']),
+                         (1, bundle.RESPONSE_SCHEMA, 'MEMORY_LIMIT'))
 
     def test_a_long_uneven_schedule_runs_saves_and_loads(self):
         # Past both limits this replaced: 150,000 values and a 2 MiB reply. Three outputs are enough.

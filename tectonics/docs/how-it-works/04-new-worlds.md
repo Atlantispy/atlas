@@ -411,6 +411,9 @@ are admitted; [persistence and resources](../NEW_WORLD_EVOLUTION.md#persistence-
 
 A portable bundle can contain one original world and selected regional jobs.
 Already compressed world data is stored once, not recompressed for every job.
+The bundle's total size and number of files have no fixed limit. The lists that
+describe them must fit in free memory, or the bundle is refused with `MEMORY_LIMIT`.
+Fixed limits still apply where the system doesn't report free memory.
 Strict member and size checks, hashes and exclusive publication protect integrity.
 A project's ZIP directory is size-checked from its end record before it is parsed,
 and reopening a project applies the same title rule as saving it, because the

@@ -141,6 +141,13 @@ def _available_memory_bytes():
     return pages * size if pages >= 0 and size > 0 else None
 
 
+def _live_memory(fallback):
+    """Free memory for a check inside an operation that found at its start whether the system says (``fallback``: it
+    doesn't, and the fixed limits apply). None then; a later reading that fails refuses nothing."""
+    available = None if fallback else _available_memory_bytes()
+    return math.inf if available is None and not fallback else available
+
+
 def _check_json_marks(raw, maximum, on_limit):
     """Count the bytes that open a list, object or string, before ``json.loads`` can turn each into an object
     many times its size; more than ``maximum`` calls ``on_limit``, which raises."""
@@ -348,12 +355,13 @@ def _prepared_by(initial, prefix, request):
         _fail('INVALID_STATE')
 
 
-def _request(directory, *, strict=False):
-    """``strict`` (here and in _state): validates external archive records (used by new_world_bundle)."""
+def _request(directory, *, strict=False, fallback=False):
+    """``strict`` (here and in _state): validates external archive records (used by new_world_bundle, whose
+    ``fallback`` says that free memory is unknown)."""
     if not strict:
         value, body = _json(directory / 'request.json', MAX_REQUEST_BYTES)
         return value, _sha(body)
-    available = _available_memory_bytes()
+    available = _live_memory(fallback)
 
     def admit(size):
         if size > SMALL_REQUEST:
@@ -761,19 +769,27 @@ def response(argv, stdin):
             answer = globals()[action](root, job_id)
         return answer, 0 if answer.get('job', {}).get('state') != 'failed' else 2
     except Exception as exc:
-        return dict(schema=SCHEMA, status='error', error=_safe(exc)), 2
+        return _refusal(exc)
 
 
-def main(argv=None):
-    answer, code = response(sys.argv[1:] if argv is None else argv,
-                            getattr(sys.stdin, 'buffer', sys.stdin))
+def _refusal(exc):
+    return dict(schema=SCHEMA, status='error', error=_safe(exc)), 2
+
+
+def _reply(answer, code, refusal):
+    """Print one JSON line, encoded before any of it is written so that a failure prints one clean error."""
     try:
         payload = _canonical_json(answer)
     except Exception as exc:
-        payload, code = _canonical_json(dict(schema=SCHEMA, status='error', error=_safe(exc))), 2
+        answer, code = refusal(exc)
+        payload = _canonical_json(answer)
     sys.stdout.buffer.write(payload)
     sys.stdout.buffer.write(b'\n')
     return code
+
+
+def main(argv=None):
+    return _reply(*response(sys.argv[1:] if argv is None else argv, getattr(sys.stdin, 'buffer', sys.stdin)), _refusal)
 
 
 if __name__ == '__main__':

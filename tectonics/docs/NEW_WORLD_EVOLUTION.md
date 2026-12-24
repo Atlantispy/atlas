@@ -489,7 +489,9 @@ storage contract.
   copying prevent archive-path extraction and unbounded decompression. No
   `extractall` is used. Native codecs still enforce their own limits.
 - The central-directory bound is checked from the ZIP end record before
-  `zipfile.ZipFile` reads or parses the directory. The outer bundle admits at most
+  `zipfile.ZipFile` reads or parses the directory. The outer bundle admits a
+  directory if 12 times its size fits in free memory, whatever number of members
+  the record claims. If the system doesn't report free memory, it admits at most
   `2 + 32 × (4 + 256)` members in at most 4 MiB. Every project container admits
   exactly two members in at most 4096 directory bytes, on disk 0: a directly opened
   `.atlas` project, a legacy initial-only file and a bundle's inner `world.atlas`
@@ -557,16 +559,34 @@ python -B tectonics/tools/run/new_world_bundle.py load --file SAVED.atlas --dire
 
 `save` reads exactly `{"job_ids":["lowercase-32-hex-job-id"]}` from standard input.
 An empty list saves the initial world alone; `--root` may then be omitted.
-At most 32 distinct IDs, 8,322 files and 256 MiB total payload are admitted,
-including the world. Individual native bounds remain unchanged. The
-manifest is at most 2 MiB and 150,000 values, and the complete archive at most
-260 MiB. The `ready.json` written on loading repeats every requested time. It has no
-size limit of its own beyond those of the bundle and its requests. If the estimate
-for it doesn't fit in free memory, `load` refuses with `MEMORY_LIMIT` before it
-creates the new directory. If free memory is unknown, a bundled request over
-64 KiB is refused with `INVALID_BUNDLE`. A job whose
-outputs exceed these limits still runs, resumes and reads normally, but can't be
-bundled.
+At most 32 distinct IDs are admitted. The size limits on each file remain: about
+64 MiB for the world and for a request, 2 MiB for an initial state or an output, and
+64 KiB for a job's other two records. The bundle itself has no fixed limit on its
+total size, its number of files or its manifest. An archive over 4 GiB or 65,535
+files uses the ZIP64 fields of the ZIP format. Those fields are tested on a small
+archive. No real archive over 4 GiB has been saved or loaded.
+
+Files are copied in small pieces, but the lists that describe them are held in
+memory. Before building or reading each list, and before writing `ready.json`, the
+tool compares an estimate with the memory free at that moment, and refuses with
+`MEMORY_LIMIT` if it doesn't fit. `load` makes all these checks before it creates
+the new directory. The estimates are deliberately high, but they can't account for
+what other programs take afterwards. If the system stops reporting free memory
+part-way, the checks that can't get a reading are skipped. The manifest is also checked against the most
+that its number of files could need, before it is decoded.
+
+If the system doesn't report free memory when the operation starts, that whole
+operation uses fixed limits instead: 8,322 files, 256 MiB of data including the
+world, a manifest of 2 MiB and 150,000 values, an archive of 260 MiB and a request
+of 64 KiB. A job past those limits still runs, resumes and reads normally there,
+but can't be bundled.
+
+Saving and loading each make a complete temporary copy, so allow free disk space of
+about twice the bundle's size. Loading also gives every job its own copy of the
+world. `inspect` and `result` unpack the whole bundle to a temporary folder too,
+even to show one output. A command that runs out of memory while it prepares its
+reply, before printing any of it, gives one `MEMORY_LIMIT` error. A save or load
+that had already finished stays in place.
 
 All commands return a path-free envelope:
 

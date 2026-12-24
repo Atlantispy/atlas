@@ -3,6 +3,16 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev654 - 2026-12-24
+
+- A portable New World bundle no longer has a fixed limit on its total size, its number of files or its list of them ([#142](https://github.com/Atlantispy/atlas/issues/142)). The old limits were 256 MiB of data and 8,322 files. Limits on each file and on the number of jobs (32) are unchanged.
+- Each list that has to be held in memory is now compared with the memory free at that moment. If the estimate is too high, saving or reading the bundle is refused with `MEMORY_LIMIT`. Loading makes these checks before it creates the new directory. Where the system doesn't report free memory, all the old limits still apply.
+- Archives over 4 GiB or 65,535 files use the ZIP64 fields of the ZIP format. This was tested by making a small archive use those fields. No real archive over 4 GiB has been saved or loaded.
+- A bundle whose file list is nested too deeply, or holds more than its number of files could need, is refused with `INVALID_BUNDLE` before anything is loaded.
+- A bundle command that runs out of memory while preparing its reply, before printing any of it, now gives one clear error. A save or load that had already finished stays in place.
+- `inspect` and `result` still unpack the whole bundle to a temporary folder, even to show one output. That stays open in the issue.
+- The calculation and file contents are unchanged. `atlas-shared` remains at `0.1.53`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev653 - 2026-12-24
 
 - A New World job can now ask for many more output times ([#142](https://github.com/Atlantispy/atlas/issues/142)). The saved request, which lists them, may be up to about 64 MiB instead of 64 KiB. That is about 3.5 million long decimal times instead of about 3,000. The replies and a loaded bundle's `ready.json` no longer stop at 2 MiB or 150,000 values.

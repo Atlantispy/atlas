@@ -14,6 +14,7 @@ if __name__ == '__main__' and not __package__:
 
 from contextlib import contextmanager
 import hashlib
+from itertools import chain
 import json
 import math
 import os
@@ -30,10 +31,13 @@ import tectonics.tools.run.new_world_job as job
 
 SCHEMA = 'atlas.world-bundle.v1'
 RESPONSE_SCHEMA = 'atlas.world-bundle-response.v1'
+# Limits where the system doesn't report free memory. Elsewhere each step is sized against what is free.
 MAX_DATA = 256 << 20
 MAX_MANIFEST = 2 << 20
 MAX_ARCHIVE = MAX_DATA + (4 << 20)
 MAX_MEMBERS = 2 + 32 * (4 + 256)
+MAX_DIRECTORY = 4 << 20
+ENTRY_BYTES = 712           # an estimate of one file's manifest entry while saving
 FIXED = ('request.json', 'initial.json', 'prefix.json', 'status.json')
 _SELF = Path(__file__).resolve()
 _SELF_HASH = hashlib.sha256(_SELF.read_bytes()).hexdigest()
@@ -68,12 +72,24 @@ def _entry(name, body):
     return dict(file=name, size_bytes=len(body), sha256=hashlib.sha256(body).hexdigest())
 
 
+def _fallback():
+    """Whether this operation uses the fixed limits; asked once, so that it can't change part-way."""
+    return job._available_memory_bytes() is None
+
+
+def _check_memory(estimate, fallback):
+    if not fallback and estimate > job._live_memory(False):
+        _fail('MEMORY_LIMIT')
+
+
 @contextmanager
 def _open(raw_path, maximum):
+    """``maximum`` None admits a regular file of any size."""
     path, parents = paths._checked_path(os.fspath(raw_path))
     with paths._Directory(path.parent, parents) as directory:
         info = directory.inspect(path.name)
-        if paths._unsafe(info) or not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= maximum:
+        if (paths._unsafe(info) or not stat.S_ISREG(info.st_mode) or info.st_size <= 0
+                or maximum is not None and info.st_size > maximum):
             _fail('INVALID_PATH')
         flags = os.O_RDONLY | getattr(os, 'O_BINARY', 0) | getattr(os, 'O_NOFOLLOW', 0)
         with os.fdopen(directory.open(path.name, flags), 'rb') as source:
@@ -89,9 +105,9 @@ def _open(raw_path, maximum):
         paths._check_parents(parents)
 
 
-def _record_limit(name):
+def _record_limit(name, fallback):
     """The most bytes one of a job's own files may hold."""
-    return (job.MAX_REQUEST_BYTES if name == 'request.json' else
+    return (job.MAX_REQUEST_BYTES if name == 'request.json' and not fallback else
             job.MAX_RECORD if name == 'initial.json' or name.startswith('output-') else 65536)
 
 
@@ -140,11 +156,23 @@ def _job_ids(values):
 
 
 def _json(raw):
-    value = json.loads(raw.decode('utf-8'), object_pairs_hook=job.jobs.reader._pairs,
-                       parse_constant=job.jobs.reader._constant)
-    if job._encoded(value, MAX_MANIFEST) != raw:
-        _fail()
-    return value
+    try:
+        value = job._decoded(raw)
+        if job._canonical_json(value) == raw:
+            return value
+    except (ValueError, RecursionError):
+        pass
+    _fail()
+
+
+def _manifest_bounds(entries):
+    """The most bytes, and '[', '{' and '"' marks, that bundle.json can hold when it lists ``entries`` files."""
+    listed = min(job.jobs.MAX_JOBS, (entries - 1) // len(FIXED))
+    return 256 + 64 * listed + 200 * entries, 22 + 8 * listed + 11 * entries
+
+
+def _manifest_bytes(manifest, fallback):
+    return job._encoded(manifest, MAX_MANIFEST) if fallback else job._canonical_json(manifest)
 
 
 @contextmanager
@@ -158,7 +186,7 @@ def _saved_records():
         _fail()
 
 
-def _validate_job(directory, world, world_entry, count, *, select_index=None, selected_out=None):
+def _validate_job(directory, world, world_entry, count, fallback, *, select_index=None, selected_out=None):
     """Lock-free validator for an owned snapshot of ``count`` outputs; never prepare or evaluate.
 
     A job made by other code or another runtime is admitted with its original
@@ -169,7 +197,7 @@ def _validate_job(directory, world, world_entry, count, *, select_index=None, se
     ``selected_out['result']`` receives output ``select_index`` (-1 for the last) when a caller asks for one.
     """
     with _saved_records():
-        request, request_sha = job._request(directory, strict=True)
+        request, request_sha = job._request(directory, strict=True, fallback=fallback)
     if request['input'] != {k: world_entry[k] for k in ('size_bytes', 'sha256')}:
         _fail('BUNDLE_WORLD_MISMATCH')
     initial, initial_bytes = job._json(directory / 'initial.json', job.MAX_RECORD)
@@ -279,7 +307,7 @@ def _ready_ram(states):
                 + (job.MAX_SOURCES + 4096) * (len(states) + 1))
 
 
-def _new_archive(raw_path, staged, manifest):
+def _new_archive(raw_path, staged, manifest, fallback):
     path, parents = paths._checked_path(os.fspath(raw_path))
     with paths._Directory(path.parent, parents) as directory:
         name = '.world-bundle-' + secrets.token_hex(16) + '.tmp'
@@ -287,12 +315,12 @@ def _new_archive(raw_path, staged, manifest):
         identity = paths._identity(os.fstat(fd))
         try:
             with os.fdopen(fd, 'w+b') as handle:
-                with zipfile.ZipFile(handle, 'w', compression=zipfile.ZIP_STORED, allowZip64=False) as archive:
-                    archive.writestr('bundle.json', job._encoded(manifest, MAX_MANIFEST))
-                    for entry in [manifest['world']] + [e for j in manifest['jobs'] for e in j['files']]:
+                with zipfile.ZipFile(handle, 'w', compression=zipfile.ZIP_STORED, allowZip64=True) as archive:
+                    archive.writestr('bundle.json', _manifest_bytes(manifest, fallback))
+                    for entry in chain([manifest['world']], *(item['files'] for item in manifest['jobs'])):
                         archive.write(staged / entry['file'], entry['file'])
                 size = handle.tell()
-                if size > MAX_ARCHIVE:
+                if fallback and size > MAX_ARCHIVE:
                     _fail('BUNDLE_LIMIT')
                 handle.flush(); os.fsync(handle.fileno())
             _guard()
@@ -315,6 +343,7 @@ def save_bundle(raw_path, world_path, *, jobs_root=None, job_ids=()):
     ids = _job_ids(job_ids)
     if ids and jobs_root is None:
         _fail('INVALID_REQUEST')
+    fallback = _fallback()
     with projects._temporary_directory('atlas-bundle-') as staged:
         world_entry = dict(file='world.atlas', **_copy(world_path, staged/'world.atlas', projects.MAX_PROJECT))
         world = projects.load_project(staged/'world.atlas')
@@ -330,39 +359,47 @@ def save_bundle(raw_path, world_path, *, jobs_root=None, job_ids=()):
                     _fail('INITIAL_INCOMPLETE')
                 count = job._output_count(source, job._state(source)['completed_outputs'])
                 members += len(FIXED) + count
-                if members > MAX_MEMBERS:
+                if fallback and members > MAX_MEMBERS:
                     _fail('BUNDLE_LIMIT')
-                names = [*FIXED, *(f'output-{i:04d}.json' for i in range(count))]
+                _check_memory(ENTRY_BYTES * (len(FIXED) + count), fallback)
                 with _open(source/'input.atlas', projects.MAX_PROJECT) as handle:
                     if _transfer(handle, None, projects.MAX_PROJECT) != {k:world_entry[k] for k in ('size_bytes','sha256')}:
                         _fail('BUNDLE_WORLD_MISMATCH')
                 entries = []
-                for name in names:
-                    info = _copy(source/name, target/name, _record_limit(name))
+                for name in chain(FIXED, (f'output-{i:04d}.json' for i in range(count))):
+                    info = _copy(source/name, target/name, _record_limit(name, fallback))
                     total += info['size_bytes']
-                    if total > MAX_DATA:
+                    if fallback and total > MAX_DATA:
                         _fail('BUNDLE_LIMIT')
                     entries.append(dict(file=f'jobs/{ident}/{name}', **info))
-                states.append(_validate_job(target, world, world_entry, count))
+                states.append(_validate_job(target, world, world_entry, count, fallback))
             records.append(dict(job_id=ident, files=entries))
         if ids and job._sources(job._backend()) != sources:
             _fail('SOURCE_MISMATCH')
         manifest = dict(schema=SCHEMA, status='WORKING NON-CANON', project_id=world.manifest['project_id'],
                         world=world_entry, jobs=records)
-        manifest['bundle_id'] = hashlib.sha256(job._encoded(manifest, MAX_MANIFEST)).hexdigest()
+        # bundle.json as text and as bytes, once for its own ID and once in the archive, which also lists its members.
+        encoded = 2 * _manifest_bounds(members - 1)[0]
+        _check_memory(encoded, fallback)
+        manifest['bundle_id'] = hashlib.sha256(_manifest_bytes(manifest, fallback)).hexdigest()
         answer = _summary(manifest, world, states, sources)
-        size = _new_archive(raw_path, staged, manifest)
+        _check_memory(encoded + 512 * members, fallback)
+        size = _new_archive(raw_path, staged, manifest, fallback)
         return dict(answer, archive_bytes=size,
             stored_world_copies=1, avoided_frozen_world_copies=len(ids))
 
 
-def _manifest(archive):
-    manifest = _json(archive.read('bundle.json'))
+def _manifest(archive, entry_count, fallback):
+    _check_memory(archive.getinfo('bundle.json').file_size, fallback)
+    raw = archive.read('bundle.json')
+    marks = job._check_json_marks(raw, _manifest_bounds(entry_count)[1], _fail)
+    _check_memory(job._estimate_json_ram(raw, marks), fallback)
+    manifest = _json(raw)
     if (type(manifest) is not dict or set(manifest) != {'schema','status','project_id','world','jobs','bundle_id'}
             or manifest['schema'] != SCHEMA or manifest['status'] != 'WORKING NON-CANON'
             or not job._hex(manifest['project_id']) or not job._hex(manifest['bundle_id'])
-            or manifest['bundle_id'] != hashlib.sha256(job._encoded(
-                {k:v for k,v in manifest.items() if k != 'bundle_id'}, MAX_MANIFEST)).hexdigest()
+            or manifest['bundle_id'] != hashlib.sha256(job._canonical_json(
+                {k:v for k,v in manifest.items() if k != 'bundle_id'})).hexdigest()
             or type(manifest['world']) is not dict or manifest['world'].get('file') != 'world.atlas'
             or type(manifest['jobs']) is not list):
         _fail()
@@ -381,12 +418,12 @@ def _manifest(archive):
         if type(entry) is not dict or set(entry) != {'file','size_bytes','sha256'}:
             _fail()
         name = entry['file'].split('/')[-1]
-        maximum = projects.MAX_PROJECT if entry['file'] == 'world.atlas' else _record_limit(name)
+        maximum = projects.MAX_PROJECT if entry['file'] == 'world.atlas' else _record_limit(name, fallback)
         if (not job._hex(entry['sha256']) or type(entry['size_bytes']) is not int
                 or not 0 < entry['size_bytes'] <= maximum):
             _fail('BUNDLE_LIMIT')
         total += entry['size_bytes']
-    if total > MAX_DATA or len(entries)+1 > MAX_MEMBERS:
+    if fallback and total > MAX_DATA:
         _fail('BUNDLE_LIMIT')
     return manifest, entries
 
@@ -400,37 +437,39 @@ def _archive_errors():
         _fail('INVALID_BUNDLE')
 
 
-def _read_into(raw_path, staged, *, select=None, selected_out=None):
+def _read_into(raw_path, staged, fallback, *, select=None, selected_out=None):
     """``select`` is ``(job_id, index)``: that job's output lands in ``selected_out['result']``. The last value
     returned is the reading build's sources, or None for a bundle without jobs."""
     _guard()
-    with _open(raw_path, MAX_ARCHIVE) as handle, _archive_errors():
-        # Check the declared central-directory entry count, byte span and disk
-        # numbers before ZipFile parses directory entries; infolist() below remains
-        # the member-list check.
+    with _open(raw_path, MAX_ARCHIVE if fallback else None) as handle, _archive_errors():
+        # Check the declared central-directory byte span and disk numbers before ZipFile parses directory entries;
+        # infolist() below remains the member-list check. The declared entry count can be false, so memory is
+        # sized by the span alone: parsed entries measured at most 10.7 times its bytes.
         end = zip_end_record(handle)
-        if (end is None or end.entries_total > MAX_MEMBERS or end.directory_size > 4 << 20
-                or end.disk_number != 0 or end.disk_start != 0):
+        if (end is None or end.disk_number != 0 or end.disk_start != 0
+                or fallback and (end.entries_total > MAX_MEMBERS or end.directory_size > MAX_DIRECTORY)):
             _fail('BUNDLE_LIMIT')
+        _check_memory(12 * end.directory_size, fallback)
         handle.seek(0)
         with zipfile.ZipFile(handle) as archive:
             infos = archive.infolist()
-            names = [i.filename for i in infos]
-            if len(names) != len(set(names)) or len(names) > MAX_MEMBERS:
+            names = {i.filename for i in infos}
+            if len(names) != len(infos) or fallback and len(infos) > MAX_MEMBERS:
                 _fail()
-            if set(names) == {'project.json','arrays.sqlite'}:
+            if names == {'project.json','arrays.sqlite'}:
                 manifest, entries = None, None
             else:
                 if 'bundle.json' not in names:
                     _fail()
+                manifest_limit = MAX_MANIFEST if fallback else _manifest_bounds(len(infos) - 1)[0]
                 for info in infos:
                     mode = stat.S_IFMT(info.external_attr >> 16)
                     if (info.compress_type != zipfile.ZIP_STORED or info.flag_bits & 1 or info.is_dir()
                             or mode not in (0,stat.S_IFREG) or info.file_size != info.compress_size
-                            or not 0 < info.file_size <= (MAX_MANIFEST if info.filename == 'bundle.json' else projects.MAX_PROJECT)):
+                            or not 0 < info.file_size <= (manifest_limit if info.filename == 'bundle.json' else projects.MAX_PROJECT)):
                         _fail()
-                manifest, entries = _manifest(archive)
-                if set(names) != {'bundle.json', *(e['file'] for e in entries)}:
+                manifest, entries = _manifest(archive, len(infos) - 1, fallback)
+                if names != {'bundle.json', *(e['file'] for e in entries)}:
                     _fail()
                 for entry in entries:
                     info = archive.getinfo(entry['file'])
@@ -459,7 +498,7 @@ def _read_into(raw_path, staged, *, select=None, selected_out=None):
             directory = staged/'jobs'/item['job_id']
             wanted = (dict(select_index=select[1], selected_out=selected_out)
                       if select is not None and item['job_id'] == select[0] else {})
-            states.append(_validate_job(directory, world, world_entry, len(item['files']) - 4, **wanted))
+            states.append(_validate_job(directory, world, world_entry, len(item['files']) - 4, fallback, **wanted))
         if job._sources(job._backend()) != sources:
             _fail('SOURCE_MISMATCH')
     _guard()
@@ -468,7 +507,7 @@ def _read_into(raw_path, staged, *, select=None, selected_out=None):
 
 def inspect_bundle(raw_path):
     with projects._temporary_directory('atlas-bundle-read-') as staged:
-        return _summary(*_read_into(raw_path, staged))
+        return _summary(*_read_into(raw_path, staged, _fallback()))
 
 
 def read_bundle_output(raw_path, job_id, index=-1):
@@ -478,7 +517,7 @@ def read_bundle_output(raw_path, job_id, index=-1):
         _fail('INVALID_REQUEST')
     with projects._temporary_directory('atlas-bundle-read-') as staged:
         captured = {}
-        _, _, states, _ = _read_into(raw_path, staged, select=(job_id, index), selected_out=captured)
+        _, _, states, _ = _read_into(raw_path, staged, _fallback(), select=(job_id, index), selected_out=captured)
         state = next((s for s in states if s['job_id'] == job_id), None)
         if state is None or not state['completed_outputs'] or index >= state['completed_outputs']:
             _fail('INVALID_REQUEST')
@@ -497,12 +536,14 @@ def load_bundle(raw_path, new_directory):
     if target.exists() or target.is_symlink():
         _fail('FILE_EXISTS')
     with projects._temporary_directory('atlas-bundle-read-') as staged:
-        manifest, world, states, sources = _read_into(raw_path, staged)
+        fallback = _fallback()
+        manifest, world, states, sources = _read_into(raw_path, staged, fallback)
         answer = _summary(manifest, world, states, sources)
-        available = job._available_memory_bytes()
-        if available is not None and _ready_ram(states) > available:
-            _fail('MEMORY_LIMIT')
+        _check_memory(_ready_ram(states), fallback)
         ready = job._canonical_json(answer)
+        # What undoing a failed load needs to remember: each file and folder, and each job's copy of the world.
+        if manifest:
+            _check_memory(400 * (3 + sum(len(item['files']) + 2 for item in manifest['jobs'])), fallback)
         owned_files, owned_dirs = [], []
         def folder(path):
             path.mkdir()
@@ -556,6 +597,14 @@ def load_bundle(raw_path, new_directory):
     return answer
 
 
+def _refusal(exc):
+    code = getattr(exc, 'code', None)
+    if code not in MESSAGES:
+        code = ('FILE_EXISTS' if isinstance(exc, FileExistsError) else
+                'MEMORY_LIMIT' if isinstance(exc, MemoryError) else 'BUNDLE_FAILED')
+    return dict(schema=RESPONSE_SCHEMA,status='error',error=dict(code=code,message=MESSAGES[code])), 2
+
+
 def response(argv, stdin):
     try:
         if not argv or len(argv[1:]) % 2:
@@ -583,17 +632,11 @@ def response(argv, stdin):
             _fail('INVALID_REQUEST')
         return dict(schema=RESPONSE_SCHEMA, status='ok', data=result), 0
     except Exception as exc:
-        code = getattr(exc, 'code', None)
-        if code not in MESSAGES:
-            code = ('FILE_EXISTS' if isinstance(exc, FileExistsError) else
-                    'MEMORY_LIMIT' if isinstance(exc, MemoryError) else 'BUNDLE_FAILED')
-        return dict(schema=RESPONSE_SCHEMA,status='error',error=dict(code=code,message=MESSAGES[code])), 2
+        return _refusal(exc)
 
 
 def main(argv=None):
-    answer, code = response(sys.argv[1:] if argv is None else argv, sys.stdin.buffer)
-    print(json.dumps(answer, sort_keys=True, allow_nan=False))
-    return code
+    return job._reply(*response(sys.argv[1:] if argv is None else argv, sys.stdin.buffer), _refusal)
 
 
 if __name__ == '__main__':
