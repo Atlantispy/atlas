@@ -12,7 +12,8 @@ if __name__ == '__main__' and not __package__:
 
     _script_sys.path.insert(0, str(_ScriptPath(__file__).resolve().parents[3]))
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
+from functools import partial
 import hashlib
 from itertools import chain
 import json
@@ -186,7 +187,8 @@ def _saved_records():
         _fail()
 
 
-def _validate_job(directory, world, world_entry, count, fallback, *, select_index=None, selected_out=None):
+def _validate_job(directory, world, world_entry, count, fallback, *, select_index=None, selected_out=None,
+                  output_bytes=None):
     """Lock-free validator for an owned snapshot of ``count`` outputs; never prepare or evaluate.
 
     A job made by other code or another runtime is admitted with its original
@@ -195,6 +197,7 @@ def _validate_job(directory, world, world_entry, count, fallback, *, select_inde
     check that here (``strict``), once each. Each output is decoded once, by the prefix check: its
     scientific check runs there and its verdict is held until the initial record has been checked, as before.
     ``selected_out['result']`` receives output ``select_index`` (-1 for the last) when a caller asks for one.
+    ``output_bytes`` is for ``job._prefix``.
     """
     with _saved_records():
         request, request_sha = job._request(directory, strict=True, fallback=fallback)
@@ -227,7 +230,8 @@ def _validate_job(directory, world, world_entry, count, fallback, *, select_inde
         if selected_out is not None and position == (count - 1 if select_index == -1 else select_index):
             selected_out['result'] = result
     with _saved_records():
-        prefix, writer = job._prefix(directory, request, request_sha, count, on_output=inspect)
+        prefix, writer = job._prefix(directory, request, request_sha, count, on_output=inspect,
+                                     output_bytes=output_bytes)
     if (hashlib.sha256(initial_bytes).hexdigest() != prefix['initial_sha256']
             or request['schedule_s'][-1] > initial['max_elapsed_s']):
         _fail()
@@ -437,21 +441,33 @@ def _archive_errors():
         _fail('INVALID_BUNDLE')
 
 
-def _read_into(raw_path, staged, fallback, *, select=None, selected_out=None):
+def _read_into(raw_path, staged, fallback, *, unpack=False, select=None, selected_out=None):
     """``select`` is ``(job_id, index)``: that job's output lands in ``selected_out['result']``. The last value
-    returned is the reading build's sources, or None for a bundle without jobs."""
+    returned is the reading build's sources, or None for a bundle without jobs. Unless ``unpack``, outputs are not
+    written to ``staged``: each is read and checked from the archive, one at a time, which stays open meanwhile."""
+    def output_bytes(files, index):
+        entry = files[len(FIXED) + index]
+        with _archive_errors():
+            body = archive.read(entry['file'])      # its size already matches the list
+        digest = hashlib.sha256(body).hexdigest()
+        if digest != entry['sha256']:
+            _fail()
+        return body, digest
+
     _guard()
-    with _open(raw_path, MAX_ARCHIVE if fallback else None) as handle, _archive_errors():
-        # Check the declared central-directory byte span and disk numbers before ZipFile parses directory entries;
-        # infolist() below remains the member-list check. The declared entry count can be false, so memory is
-        # sized by the span alone: parsed entries measured at most 10.7 times its bytes.
-        end = zip_end_record(handle)
-        if (end is None or end.disk_number != 0 or end.disk_start != 0
-                or fallback and (end.entries_total > MAX_MEMBERS or end.directory_size > MAX_DIRECTORY)):
-            _fail('BUNDLE_LIMIT')
-        _check_memory(12 * end.directory_size, fallback)
-        handle.seek(0)
-        with zipfile.ZipFile(handle) as archive:
+    with ExitStack() as opened:
+        handle = opened.enter_context(_open(raw_path, MAX_ARCHIVE if fallback else None))
+        with _archive_errors():
+            # Check the declared central-directory byte span and disk numbers before ZipFile parses directory entries;
+            # infolist() below remains the member-list check. The declared entry count can be false, so memory is
+            # sized by the span alone: parsed entries measured at most 10.7 times its bytes.
+            end = zip_end_record(handle)
+            if (end is None or end.disk_number != 0 or end.disk_start != 0
+                    or fallback and (end.entries_total > MAX_MEMBERS or end.directory_size > MAX_DIRECTORY)):
+                _fail('BUNDLE_LIMIT')
+            _check_memory(12 * end.directory_size, fallback)
+            handle.seek(0)
+            archive = opened.enter_context(zipfile.ZipFile(handle))
             infos = archive.infolist()
             names = {i.filename for i in infos}
             if len(names) != len(infos) or fallback and len(infos) > MAX_MEMBERS:
@@ -475,6 +491,8 @@ def _read_into(raw_path, staged, fallback, *, select=None, selected_out=None):
                     info = archive.getinfo(entry['file'])
                     if info.file_size != entry['size_bytes']:
                         _fail()
+                    if not unpack and '/output-' in entry['file']:
+                        continue
                     target = staged/entry['file']
                     target.parent.mkdir(parents=True, exist_ok=True)
                     with archive.open(info) as source, target.open('xb') as output:
@@ -488,21 +506,24 @@ def _read_into(raw_path, staged, fallback, *, select=None, selected_out=None):
             world_entry = dict(file='world.atlas', **found)
         else:
             world_entry = manifest['world']
-    world = projects.load_project(staged/'world.atlas')
-    if manifest is not None and world.manifest['project_id'] != manifest['project_id']:
-        _fail('BUNDLE_WORLD_MISMATCH')
-    states, sources = [], None
-    if manifest is not None and manifest['jobs']:
-        sources = job._sources(job._backend())
-        for item in manifest['jobs']:
-            directory = staged/'jobs'/item['job_id']
-            wanted = (dict(select_index=select[1], selected_out=selected_out)
-                      if select is not None and item['job_id'] == select[0] else {})
-            states.append(_validate_job(directory, world, world_entry, len(item['files']) - 4, fallback, **wanted))
-        if job._sources(job._backend()) != sources:
-            _fail('SOURCE_MISMATCH')
-    _guard()
-    return manifest, world, states, sources
+        if unpack:
+            opened.close()
+        world = projects.load_project(staged/'world.atlas')
+        if manifest is not None and world.manifest['project_id'] != manifest['project_id']:
+            _fail('BUNDLE_WORLD_MISMATCH')
+        states, sources = [], None
+        if manifest is not None and manifest['jobs']:
+            sources = job._sources(job._backend())
+            for item in manifest['jobs']:
+                directory = staged/'jobs'/item['job_id']
+                wanted = (dict(select_index=select[1], selected_out=selected_out)
+                          if select is not None and item['job_id'] == select[0] else {})
+                states.append(_validate_job(directory, world, world_entry, len(item['files']) - 4, fallback,
+                    output_bytes=None if unpack else partial(output_bytes, item['files']), **wanted))
+            if job._sources(job._backend()) != sources:
+                _fail('SOURCE_MISMATCH')
+        _guard()
+        return manifest, world, states, sources
 
 
 def inspect_bundle(raw_path):
@@ -537,7 +558,7 @@ def load_bundle(raw_path, new_directory):
         _fail('FILE_EXISTS')
     with projects._temporary_directory('atlas-bundle-read-') as staged:
         fallback = _fallback()
-        manifest, world, states, sources = _read_into(raw_path, staged, fallback)
+        manifest, world, states, sources = _read_into(raw_path, staged, fallback, unpack=True)
         answer = _summary(manifest, world, states, sources)
         _check_memory(_ready_ram(states), fallback)
         ready = job._canonical_json(answer)

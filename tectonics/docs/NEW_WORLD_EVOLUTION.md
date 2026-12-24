@@ -583,8 +583,9 @@ but can't be bundled.
 
 Saving and loading each make a complete temporary copy, so allow free disk space of
 about twice the bundle's size. Loading also gives every job its own copy of the
-world. `inspect` and `result` unpack the whole bundle to a temporary folder too,
-even to show one output. A command that runs out of memory while it prepares its
+world. `inspect` and `result` unpack only the world and each job's request, initial,
+prefix and status records. They check the saved results inside the bundle, one at a
+time. A command that runs out of memory while it prepares its
 reply, before printing any of it, gives one `MEMORY_LIMIT` error. A save or load
 that had already finished stays in place.
 

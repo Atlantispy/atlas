@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev656 - 2026-12-24
+
+- The bundle commands `inspect` and `result` no longer write saved outputs to a temporary folder ([#142](https://github.com/Atlantispy/atlas/issues/142)). They check each one straight from the bundle, one at a time. They still unpack the world and each job's request, initial, prefix and status records.
+- Every output is still checked, so a damaged one anywhere still refuses the whole bundle with `INVALID_BUNDLE`. If a bundle has more than one fault, a different one may now be reported first. Replies are unchanged.
+- `load` still unpacks and checks everything before it creates the new directory.
+- No time saving has been measured. #142 stays open for the desktop application with very long replies and for a real archive over 4 GiB.
+- The calculation and file contents are unchanged. `atlas-shared` remains at `0.1.53`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev655 - 2026-12-24
 
 - Added an opt-in Stage 1 `boundary_width_profile` (`profile='linear-ramp'`, `s(t) = t`) to `PreparedDifferentialTrace` for stationary two-plate endpoint traces ([#138](https://github.com/Atlantispy/atlas/issues/138)). It supports `side` in `('both', 'left', 'right')` with positive finite `width_m` and a non-empty `width_source`, computing exact split-rectangle moments along the declared seam axis.

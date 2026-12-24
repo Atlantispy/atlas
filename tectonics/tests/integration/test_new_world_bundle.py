@@ -3,6 +3,7 @@
 The native loader/source/backend seams below are deliberately fake. Real native
 completed/partial import and resume are covered by the owner's separate run.
 """
+from contextlib import contextmanager
 import copy
 import hashlib
 import io
@@ -326,6 +327,36 @@ class NewWorldBundleTests(unittest.TestCase):
     def test_archive_integrity_and_scientific_output_identity_are_both_checked(self):
         self.save()
         self.assert_saved_output_integrity_checks()
+
+    def test_inspect_and_result_check_outputs_without_unpacking_them(self):
+        ident, staged = 'b' * 32, []
+        directory = self.make_job(ident, count=2, state='completed', legacy=False)
+        self.save(job_ids=[ident])
+        original = bundle.projects._temporary_directory
+
+        @contextmanager
+        def recorded(prefix):
+            with original(prefix) as folder:
+                yield folder
+                staged.append({path.name for path in folder.rglob('*') if path.is_file()})
+        with mock.patch.object(bundle.projects, '_temporary_directory', recorded):
+            inspected = bundle.inspect_bundle(self.archive)
+            selected = bundle.read_bundle_output(self.archive, ident, 0)
+        self.assertEqual(staged, [{'world.atlas', *bundle.FIXED}] * 2)
+        self.assertEqual(selected['result'], json.loads((directory / 'output-0000.json').read_bytes())['result'])
+        self.assertEqual(inspected, bundle.load_bundle(self.archive, self.root / 'loaded'))
+
+        # Damage to an output that wasn't asked for, which its scientific identity doesn't cover.
+        name = f'jobs/{ident}/output-0001.json'
+        body = dict(self.entries())[name]
+        changed = body.replace(b'"accounted_workspace_peak_bytes":0', b'"accounted_workspace_peak_bytes":1')
+        self.assertNotEqual(changed, body)
+        bad_digest = self.rewrite('bad-digest.atlas', lambda entries: entries.update({name: changed}))
+        bad_crc = self.root / 'bad-crc.atlas'
+        bad_crc.write_bytes(self.archive.read_bytes().replace(body, changed))
+        for damaged in (bad_digest, bad_crc):
+            self.assert_refused('INVALID_BUNDLE', bundle.inspect_bundle, damaged)
+            self.assert_refused('INVALID_BUNDLE', bundle.read_bundle_output, damaged, ident, 0)
 
     def assert_saved_output_integrity_checks(self):
         name = f'jobs/{self.ident}/output-0000.json'

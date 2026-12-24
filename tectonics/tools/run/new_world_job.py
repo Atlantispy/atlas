@@ -405,10 +405,11 @@ def _state(directory, *, strict=False):
     return state
 
 
-def _prefix(directory, request, request_sha, count, *, on_output):
+def _prefix(directory, request, request_sha, count, *, on_output, output_bytes=None):
     """Check the prefix record and ``count`` outputs of a job from an external bundle, and return the prefix and the
     sources of the build that wrote the latest work. ``on_output(index, output)`` receives each output as it
-    is decoded. A v1 prefix also lists outputs, with their digests; a job continued since then has more than it lists."""
+    is decoded. A v1 prefix also lists outputs, with their digests; a job continued since then has more than it lists.
+    ``output_bytes(index)`` supplies an output's bytes and SHA-256 when it isn't in the folder."""
     prefix = _control_json(directory / 'prefix.json')
     legacy = type(prefix) is dict and prefix.get('schema') == LEGACY_PREFIX_SCHEMA
     if (type(prefix) is not dict or prefix.get('schema') not in (PREFIX_SCHEMA, LEGACY_PREFIX_SCHEMA)
@@ -427,7 +428,8 @@ def _prefix(directory, request, request_sha, count, *, on_output):
     for index in range(count):
         output = body = None                      # release the previous record before decoding the next
         name = f'output-{index:04d}.json'
-        output, body = _json(directory / name, MAX_RECORD)
+        body, digest = (_read(directory / name, MAX_RECORD), None) if output_bytes is None else output_bytes(index)
+        output = _decoded(body)
         if (type(output) is not dict or set(output) - {'continued_sources'} != _OUTPUT_KEYS
                 or output['schema'] != OUTPUT_SCHEMA or output['request_sha256'] != request_sha
                 or output['initial_sha256'] != prefix['initial_sha256'] or output['index'] != index
@@ -436,7 +438,8 @@ def _prefix(directory, request, request_sha, count, *, on_output):
                 or ('continued_sources' in output and validate_saved_sources(
                     output['continued_sources'], strict_evolution=True) == request['sources'])
                 or index < len(listed) and (listed[index] != dict(index=index, elapsed_s=output['elapsed_s'],
-                    file=name, sha256=_sha(body), size_bytes=len(body), output_id=output['result']['output_id'])
+                    file=name, sha256=digest or _sha(body), size_bytes=len(body),
+                    output_id=output['result']['output_id'])
                     or type(listed[index]['index']) is not int or type(listed[index]['size_bytes']) is not int)):
             _fail('INVALID_STATE')
         on_output(index, output)
