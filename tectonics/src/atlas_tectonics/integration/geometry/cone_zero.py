@@ -84,30 +84,45 @@ def projection_bounds(u, theta, g, arena, *, order=8, carry=None):
             return A+bc[0]+ds[0], A+bc[1]+ds[1]
 
 
+_MIN_NEAR = 2.**-450
+_MAX_NEAR = 2.**450
+
+
 def _near(v):
     """v in floats, or None outside the range where _sign can neither overflow nor lose its slack to underflow."""
+    a, b, c = v
     try:
-        v = tuple(map(float, v))
+        x, y, z = a.numerator/a.denominator, b.numerator/b.denominator, c.numerator/c.denominator
     except OverflowError:
         return None
-    return v if 2.**-450 <= max(map(abs, v)) <= 2.**450 else None
+    m = max(abs(x), abs(y), abs(z))
+    return (x, y, z) if _MIN_NEAR <= m <= _MAX_NEAR else None
 
 
-def _rotated(theta, g):
-    """R(theta).g in floats for |theta| <= 1, then sum(|g|); None if g is out of range."""
-    g = _near(g)
-    if g is None:
-        return None
-    theta = tuple(map(float, theta))
-    s = theta[0]*theta[0]+theta[1]*theta[1]+theta[2]*theta[2]
+def _rotation_frame(theta):
+    """Float rotation vector and Horner coefficients for |theta| <= 1, computed once per theta group."""
+    tx, ty, tz = float(theta[0]), float(theta[1]), float(theta[2])
+    s = tx*tx+ty*ty+tz*tz
     cosine = sinc = versine = 1.
     for k in range(20, 0, -2):    # cos, sin(x)/x and 2(1-cos)/x**2; the first term left out is below 2**-69
         cosine = 1.-s*cosine/((k-1)*k)
         sinc = 1.-s*sinc/(k*(k+1))
         versine = 1.-s*versine/((k+1)*(k+2))
-    along = versine*(theta[0]*g[0]+theta[1]*g[1]+theta[2]*g[2])/2.
-    return (*(cosine*a+sinc*b+along*c for a, b, c in zip(g, _cross(theta, g), theta, strict=True)),
-            abs(g[0])+abs(g[1])+abs(g[2]))
+    return tx, ty, tz, cosine, sinc, versine
+
+
+def _rotated(theta, g, *, _frame=None):
+    """R(theta).g in floats for |theta| <= 1, then sum(|g|); None if g is out of range."""
+    g = _near(g)
+    if g is None:
+        return None
+    tx, ty, tz, cosine, sinc, versine = _rotation_frame(theta) if _frame is None else _frame
+    gx, gy, gz = g
+    along = versine*(tx*gx+ty*gy+tz*gz)/2.
+    return (cosine*gx+sinc*(ty*gz-tz*gy)+along*tx,
+            cosine*gy+sinc*(tz*gx-tx*gz)+along*ty,
+            cosine*gz+sinc*(tx*gy-ty*gx)+along*tz,
+            abs(gx)+abs(gy)+abs(gz))
 
 
 def _sign(u, rotated):
@@ -393,7 +408,9 @@ def certificate(cell, literals, constraints, time, arena, *, detail=None, bounds
             root_handoff.planes = tuple(planes)
     attempts = 0
     axes = [(u, maximum, _near(u)) for u, maximum in axes]
+    kernel = G.B._resident()
     for theta, entries in groups.items():
+        frame = None
         for triple in combinations(entries, 3):
             attempts += 1
             if attempts > MAX_TRIPLES:
@@ -404,14 +421,22 @@ def certificate(cell, literals, constraints, time, arena, *, detail=None, bounds
                 generators = rotated = None
                 with G.V._work((*theta, *(x for row in normals for x in row)), arena.resource, convert_values=False):
                     arena.work(128)
-                    first = _cross(normals[1], normals[2])  # the determinant's cross product is also the first generator
-                    delta = _dot(normals[0], first)
+                    if kernel is not G.B and _dot is _reference[1] and _cross is _reference[2]:
+                        delta, generators = kernel._triple_generators(normals)
+                    else:
+                        first = _cross(normals[1], normals[2])  # the determinant's cross product is also the first generator
+                        delta = _dot(normals[0], first)
+                        if delta:
+                            sign = 1 if delta > 0 else -1
+                            generators = tuple(tuple(sign*x for x in (_cross(normals[(i+1) % 3], normals[(i+2) % 3]) if i else first))
+                                               for i in range(3))
+                        first = None
                     if delta:
-                        sign = 1 if delta > 0 else -1
-                        generators = tuple(tuple(sign*x for x in (_cross(normals[(i+1) % 3], normals[(i+2) % 3]) if i else first))
-                                           for i in range(3))
-                        rotated = tuple(_rotated(theta, g) for g in generators)
-                    first = None
+                        if frame is None:
+                            frame = _rotation_frame(theta)
+                        rotated = (_rotated(theta, generators[0], _frame=frame),
+                                   _rotated(theta, generators[1], _frame=frame),
+                                   _rotated(theta, generators[2], _frame=frame))
                 entry = normals, delta, generators, rotated, set()
                 if triples is not None:
                     bounds_memo.keep_triple(triples, attempts, entry)

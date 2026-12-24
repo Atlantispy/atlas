@@ -3466,9 +3466,10 @@ shared-rotation helper. The helper counts work on every call, and a second call 
 give a wider value, so that corner is valued again.
 
 To divide one range by another, the route uses the signs to pick the two pairs of
-ends that give the smallest and largest answers. It rounds the first down and the
-second up. If an end of the range being divided is zero, it tries all four pairs,
-which keeps the sign of a zero answer.
+ends that give the smallest and largest answers, rounding the first down and the
+second up (two singleton ranges still take two divisions even when the numerator
+is zero). Otherwise, if an end of the range being divided is zero, it tries all
+four pairs, which keeps the sign of a zero answer.
 
 On the GMP wall-leaf clipping path (`exact_gmp._Chain2`), `clip` clears the
 cutting line once from `Fraction` numerators and denominators onto `mpz`
@@ -3485,6 +3486,29 @@ were unchanged (`2,195,867,408` B peak, `0` B left), with 0.531 s less CPU
 (-3.4%, 15.562 -> 15.031 s) and 0.497 s less elapsed (-3.2%, 15.623 ->
 15.126 s); that difference is smaller than run-to-run variation between
 separate runs and is not added to other savings.
+
+On the empty-cone certificate path (`cone_zero.certificate`), triple setup
+delegates all-`Fraction` determinant and adjugate generation to
+`exact_gmp._triple_generators` whenever the GMP backend is resident and `_dot`
+and `_cross` are unpatched. After checking the `CEILING_BITS` bound, it clears
+each normal once onto native `mpz` integers over its positive least common
+denominator, computes the determinant and first generator, returns
+`(Fraction(0), None)` immediately for coplanar triples, and otherwise converts
+the determinant and nine generator entries back to canonical Python-`int`
+`Fraction` values through `reduced_fraction` (`_exact`). For nonzero triples,
+`_rotation_frame` computes the float rotation vector and Horner coefficients
+once lazily per `theta` group and passes them into the unrolled `_rotated`
+calls, while `_near` converts rational coordinates directly with
+`numerator/denominator` against hoisted `2**-450` and `2**450` limits. Every
+`G.V._work` lease, `arena.work(128)`, and `BoundsMemo` entry is unchanged. In
+one instrumented A-then-B pair on 729 saved end volumes on `dev682` (includes
+certificate hashing; `dev683`-`dev685` touch disjoint functions), the results
+and certificate digests, aggregate `work_units` (`5,824,192`), peak booked
+memory (`5,295,423` B), refusals (`0`), and leftover bookings (`0`) matched
+exactly, with CPU time `3.188 -> 2.625 s` (-17.7%) and elapsed time
+`3.182 -> 2.627 s` (-17.4%), and sampled guard peaks `135.3 -> 135.0 MB`
+(`129.0 -> 128.8 MiB`); no repeatability, per-request work, or whole-interval
+saving is claimed.
 
 ### Refine only the geometric bounds that need it
 

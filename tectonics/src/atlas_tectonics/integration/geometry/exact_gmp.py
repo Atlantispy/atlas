@@ -1034,6 +1034,37 @@ def _projection_bounds(u, theta, g, arena, order, carry=None):
             return _exact(A+bc[0]+ds[0]), _exact(A+bc[1]+ds[1])
 
 
+def _triple_generators(normals):
+    """Exact (delta, generators) for three all-Fraction normals, matching cone_zero.certificate.
+
+    Caller holds G.V._work admitting all nine scalars. Returns (Fraction(0), None) when coplanar.
+    """
+    if sum(x.numerator.bit_length()+x.denominator.bit_length() for row in normals for x in row) > CEILING_BITS:
+        raise V.VolumeError(
+            'exact operands exceed the GMP route ceiling of 2**27 bits in one step; '
+            'use ATLAS_EXACT_ARITHMETIC=python')
+    cleared, scales = [], []
+    for x, y, z in normals:
+        dx, dy, dz = x.denominator, y.denominator, z.denominator
+        den = _lcm(dx, dy, dz)
+        if den == 1:
+            cleared.append((mpz(x.numerator), mpz(y.numerator), mpz(z.numerator)))
+        else:
+            cleared.append((mpz(x.numerator)*(den//dx), mpz(y.numerator)*(den//dy), mpz(z.numerator)*(den//dz)))
+        scales.append(den)
+    (a0, a1, a2), (b0, b1, b2), (c0, c1, c2) = cleared
+    d0, d1, d2 = scales
+    g0 = (b1*c2-b2*c1, b2*c0-b0*c2, b0*c1-b1*c0)
+    det = a0*g0[0]+a1*g0[1]+a2*g0[2]
+    if not det:
+        return Fraction(0), None
+    neg = det < 0
+    raw = (g0, (c1*a2-c2*a1, c2*a0-c0*a2, c0*a1-c1*a0), (a1*b2-a2*b1, a2*b0-a0*b2, a0*b1-a1*b0))
+    dens = (d1*d2, d2*d0, d0*d1)
+    generators = tuple(tuple(_exact(mpq(-x if neg else x, den)) for x in vec) for vec, den in zip(raw, dens, strict=True))
+    return _exact(mpq(det, d0*dens[0])), generators
+
+
 def _mesh_closure_allowance(terms, volume):
     """Advance bounds for one cell's integer closure, without native allocation.
 
