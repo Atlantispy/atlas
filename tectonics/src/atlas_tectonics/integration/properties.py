@@ -294,18 +294,18 @@ def _half_rises(record, thickness, temperature):
     conducts nothing: a face takes its conducting neighbour's temperature, and has none between two such rows.
     """
     ratios = []                         # k/h as whole numbers: no overflow, and one rounding per face
-    for s, h in zip(record.sublayers, thickness):
+    for s, h in zip(record.sublayers, thickness, strict=True):
         k = s.conductivity_w_m_k
         (kn, kd), (hn, hd) = (k.as_integer_ratio(), h.as_integer_ratio()) if 0. < k < math.inf and h > 0. \
             else ((0, 1), (1, 1))
         ratios.append((kn*hd, kd*hn))
     faces = [record.surface_temperature_k]
-    for a, b, (gn, gd), (hn, hd) in zip(temperature, temperature[1:], ratios, ratios[1:]):
+    for a, b, (gn, gd), (hn, hd) in zip(temperature, temperature[1:], ratios, ratios[1:], strict=False):
         above, below = gn*hd, hn*gd
         faces.append(a+(b-a)*(below/(above+below)) if above or below else math.nan)     # nan: both rows stay flat
     faces.append(temperature[-1] if record.base_temperature_k is None else record.base_temperature_k)
     return [min(abs(T-a), abs(b-T))*(1 if a < b else -1) if a < T < b or a > T > b else 0.
-            for a, T, b in zip(faces, temperature, faces[1:])]
+            for a, T, b in zip(faces, temperature, faces[1:], strict=False)]
 
 
 def _strength_rows(piece, record, thickness, temperature, gravity, reference_k):
@@ -316,13 +316,13 @@ def _strength_rows(piece, record, thickness, temperature, gravity, reference_k):
         stress.append(stress[-1]+gravity*effective*t)
     rows, materials, creeps = [[] for _ in STRENGTH_ROWS], [], []
     layers = zip(record.sublayers, thickness, temperature, stress[:-1], stress[1:], record.kappa,
-                 _half_rises(record, thickness, temperature))
+                 _half_rises(record, thickness, temperature), strict=True)
     for s, t, T, top, bottom, kappa, rise in reversed(list(layers)):
         if s.pore_pressure_pa is None or s.creep_law_id is None:
             name = 'pore_pressure_pa' if s.pore_pressure_pa is None else 'creep_law_id'
             raise P.PortRefused('piece (%r, %r) declares no %s' % (piece.face_id, piece.cohort_id, name),
                                 P.MISSING_VALUE, detail=name)
-        for column, value in zip(rows, (t, T, bottom, top, s.pore_pressure_pa, kappa, rise)):
+        for column, value in zip(rows, (t, T, bottom, top, s.pore_pressure_pa, kappa, rise), strict=True):
             column.append(float(value))
         materials.append(s.material_id)
         creeps.append(s.creep_law_id)

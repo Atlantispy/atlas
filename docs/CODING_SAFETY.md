@@ -148,8 +148,10 @@ python -B tools/atlas.py check ruff <last published commit>
 ```
 
 It reads the rules from `ruff.toml`. Do not list rules by hand, since a shorter list
-can pass locally and fail in CI. `quick-tests` compares each push with the one
-before, so a finding that has been published is not reported again. Fix it anyway.
+can pass locally and fail in CI. The check counts the findings in each file and names
+the last ones, which may not be the ones you added, so look through your own changes.
+`quick-tests` compares each push with the one before. If a new finding does get
+published, later runs won't report it, so fix it.
 
 The historical `tectonics/evidence/` receipts, `tools/check_current_evidence.py`
 and the [archived register at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md)

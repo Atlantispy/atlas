@@ -1023,7 +1023,7 @@ def _radial_column(column, radius, budget):
     """
     layers = tuple(V.RadialLayer(radius, float(a), float(b), budget=budget)
                    for a, b in zip(column.depths_m[:-1], column.depths_m[1:]))
-    phases = tuple(phase for (_, phase, _), n in zip(column.layers, column.rows) for _ in range(n))
+    phases = tuple(phase for (_, phase, _), n in zip(column.layers, column.rows, strict=True) for _ in range(n))
     volume = tuple(float(sum((layer.volume_per_area_m for layer, p in zip(layers, phases) if p == phase),
                              Fraction(0))) for phase in PHASES)
     mass = tuple(float(sum((Fraction(float(rho))*layer.volume_per_area_m
@@ -1075,10 +1075,10 @@ def _oceanic_sublayers(edges, table, age_s, budget):
     z, t = np.asarray(table.depths_m), np.asarray(table.temperatures_k)
     share = 2*(t-SURFACE_K)/(BASE_K-SURFACE_K)+z/z[-1]
     at, total = np.interp(edges, z, share), 3*SUBLAYERS
-    crust = [max(1, round(total*float(b-a)/float(at[-1]))) for a, b in zip(at[:2], at[1:3])]
+    crust = [max(1, round(total*float(b-a)/float(at[-1]))) for a, b in zip(at[:2], at[1:3], strict=True)]
     rows = (*crust, total-sum(crust))
     depths = np.concatenate([[0.]]+[np.interp(np.linspace(a, b, n+1), share, z)[1:]
-                                    for a, b, n in zip(at, at[1:], rows)])
+                                    for a, b, n in zip(at, at[1:], rows, strict=False)])
     depths[np.cumsum(rows)] = edges[1:]
     plate = _ocean_plate(edges[-1], SURFACE_K, BASE_K)
     native = finite_plate_temperature(depths, age_s, plate, budget=budget)
