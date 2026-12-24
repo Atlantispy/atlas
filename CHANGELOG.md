@@ -3,6 +3,17 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev701 - 2026-12-24
+
+### Miscellaneous
+
+- Saving or continuing a coupled interval no longer calculates a digest of the whole result. The digest was compared, but a mismatch was ignored, so an edited result already passed. **One case changes:** a copy that the solver didn't return used to stop with a bare `KeyError`. It is no longer stopped there, so pass on the solver's own result unchanged. Saved records don't change.
+- Removed `bind_commit_interval`, which had no body, and three unused look-ups.
+
+### Documentation
+
+- The guide, the I04 records, the code comments and four test names no longer claim checks that Atlas doesn't make: that it refuses an edited coupled result, or compares a saved record's interval and inherited values with the history. They now describe the checks that are made.
+
 ## 0.1.0.dev700 - 2026-12-24
 
 ### Bugfixes

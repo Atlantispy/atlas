@@ -587,12 +587,10 @@ saved, not replayed. A reopened history is therefore replayed once before it
 continues, one solve per interval, back to the latest of those or to the start. Atlas also reports the boundary's reaction
 force for a later regional model.
 
-Before saving, Atlas also checks that the result is the unchanged object its solver
-actually produced. Constructing a lookalike, replacing its heat-warning record, or
-editing a nested result cannot give it trusted provenance. This comparison happens
-before anything is written and does not rerun the simulation. Focused checks try
-those edits, alongside normal save and restart, so the fast in-process route and
-the stricter reopened route cannot disagree about an altered result.
+Saving takes the solver's result as it stands. Atlas first checks that it starts from the
+latest saved state. Afterwards it checks that the saved end state is the one that was
+solved. It does not look for edits made in between, so the result must be passed on
+unchanged.
 
 **Checks.** On a two-hemisphere world with a sliding equatorial belt:
 - the speed responds the predeclared way to stronger rock, warmer rock, more

@@ -331,11 +331,11 @@ I04a's v1 gate applies: the datum must be exactly 3300 kg/m³ at 293.15 K, else 
     cumulative belt strain and heat-omission bound) comes from the parent interval's own record, never a caller's:
     `integration_feedback.step(ledger, inputs)` reads the head commit's record, replays it (or accepts the Verified
     value `commit` returned for that head) and inherits from it. The record carries the parent record's digest.
-  - **At commit (ruling P2(e)).** `integration_feedback.commit(ledger, coupled)` binds the interval to the ledger's
-    next interval field by field (ledger `(start_s, end_s, start_step, end_step)` against P5 `(interval[2],
-    interval[3], interval[0], interval[1])`) and requires the record to inherit from the head's own record, before
-    writing. On every commit path, including the plain one, I05 (`integration_material._bound_driving`) checks the
-    record's parent state, endpoint state, motion and interval against the step being committed, field by field.
+  - **At commit (ruling P2(e)).** `integration_feedback.commit(ledger, coupled)` takes the solver's result unedited.
+    Before writing, it requires the parent state to be the head's and the coupled history to be unbroken. Afterwards
+    it requires the head's endpoint to be the solved one. On every commit path I05
+    (`integration_material._bound_driving`) requires the record's binding fields to be present. Neither compares the
+    record's interval or inheritance with the ledger.
   - **Unbroken history (v1).** A non-coupled interval after a coupled one, and any committed I03 topology event,
     refuse the coupled route and the reader by name (`chain`, `events`): E_b and the labels are not carried across
     them, and there is no lineage mapping for E_b.

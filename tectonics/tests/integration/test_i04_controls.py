@@ -454,8 +454,8 @@ def ledger_inputs():
 
 def ledger_interval(ledger, verified=None):
     """One coupled interval on the ledger through the ledger route: step reads the head's own record (replaying it
-    unless ``verified`` is the value commit returned for that head) and commit binds the interval and the
-    inheritance before writing. Returns the new head's Verified value."""
+    unless ``verified`` is the value commit returned for that head) and commit saves it.
+    Returns the new head's Verified value."""
     coupled = B.step(ledger, ledger_inputs(), verified=verified)
     return B.commit(ledger, coupled, deadline=time.perf_counter()+600.)
 

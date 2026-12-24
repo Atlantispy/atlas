@@ -561,18 +561,12 @@ P9 and a coupling report.
    identities, and the digest of the parent interval's record (`parent_driving_sha256`).
    - **On a ledger** (round 1, rulings P1 and P2(e)): `step(ledger, inputs)` reads the head commit's own record,
      replays it (or accepts the Verified value `commit` returned for that head) and inherits from it; `commit(ledger,
-     coupled)` binds the interval to the ledger's next interval field by field and requires the record to inherit
-     from the head's record, before writing. I05 checks the record's parent, endpoint, motion and interval again
-     inside every commit, so the plain ledger path cannot commit a record solved for another interval.
+     coupled)` takes the solver's result unedited. Before writing, it requires the parent state to be the head's and
+     the coupled history to be unbroken. Afterwards it requires the head's endpoint to be the solved one; a
+     mismatch refuses, but the head may already have moved. I05 requires the record's binding fields to be present.
+     Neither compares the record's interval or inheritance with the ledger, and neither detects an edited result.
    - In v1 a coupled history must be unbroken: a non-coupled interval after a coupled one, and any committed I03
      topology event, refuse by name (`chain`, `events`): E_b and the labels are not carried across them.
-   - Before a `CoupledInterval` can be committed or used as a parent, it must be the exact object issued by the
-     converged solver, with its retained content digest unchanged. The digest covers its transfer records, endpoint
-     descriptors, complete ports, balance and report. A public constructor, copy or `dataclasses.replace` does not
-     inherit issuance; editing a nested diagnostic also invalidates it. Refusal precedes the ledger clock or the
-     next solve. Weak registry keys retain only the digest, not released states. This check does not repeat physics;
-     cold verification still replays the saved interval as below. It protects the public API, not arbitrary private
-     Python-state mutation.
    - The cache accepts only Verified values issued in this process by `verify_driving` or `commit` (a module-private
      registry); a hand-built value in it refuses by name. A cache hit is accepted only for an issued verification of the
      very record and endpoint stored at that commit, because the cache key is positional and another ledger of the
@@ -868,7 +862,7 @@ left the staircase criterion unmet; the genuine repair control below now covers 
 | Zero forcing; caps; strain guard | exact zero; named refusals; byte-level non-commit | the zero branch and refusals |
 | Tilted pole (oblique `0 < |c| < 1`) | Newton converges; tangent non-symmetric; monotone | the non-symmetric control (C1(3)) |
 | fv-cell-mean | one coupled balance with GPE on `s00-merged` records its trace indices | the P7(2) obligation |
-| Provenance on an I02 ledger (round 1) | inheritance from the parent commit (`step`/`commit`); found = "recorded, not replayed"; the whole interval replayed; forged labels, strain, heat or P5, a dropped inheritance and a malformed record refuse by name; an interval solved for another span cannot be committed | D1 provenance after reopen |
+| Provenance on an I02 ledger (round 1) | inheritance from the parent commit (`step`/`commit`); found = "recorded, not replayed"; the whole interval replayed and its endpoint compared; a malformed record refuses by name; a cache from another ledger never certifies a forged record | D1 provenance after reopen |
 | Case A frame | tilted world: rotated omega, same increments within `cond(M+J) 1e-10 + 2e-11` | frame invariance |
 | Case B direction | cohesion x2 slower; +100 K faster; kappa0 2.5 faster; torque x2 faster. The original larger-plastic-share expectation was withdrawn as an authored error (Part B results) | the supported direction controls, retaining the failed historical expectation |
 | Case B rows 2/4/8 | change 4 to 8 `<= 0.03` (peak force, speed, kappa gain, width_2sigma (the raw-history width)) | coarse peak increment fails; the separately predeclared 42/84-row successor passes all four unchanged 3% comparisons (reviewed repairs below). This is reduced-model numerical refinement, not a physical width |
@@ -1128,9 +1122,9 @@ them:
 - on an I02 ledger (round 1): a chain inherits through `step` and `commit` (the second record carries the first's
   digest, its labels and its cumulative heat and strain), and `verify_driving` replays both intervals exactly with one
   cache; forged labels, cumulative strain, heat bound and P5 omega (one part in `10^6`), each committed through the
-  plain path, refuse `stale identity` naming that field; an interval solved without its parent refuses at `commit`
-  (`parent`) and on reopen; a record with only its binding fields refuses `missing value`; a record without them,
-  and an interval solved for half a step, are refused inside the commit by I05, the head unchanged; a coupled
+  plain path, are never certified by an honest ledger's cache (`stale identity`, `cache`); a record with only its
+  binding fields refuses `missing value`; a record without them is refused inside the commit by I05, the head
+  unchanged. Commit accepts an interval solved without its parent, and replay does not compare those fields; a coupled
   interval with GPE replays; a forced cap of 1 refuses with the ledger head, chain and store file unchanged;
 - the inner-solve refusals (non-monotone, the 64-halving cap, unresolved inner solve) and the outer ones (stopped
   contracting, a changed endpoint support) fire by name; a missed face refuses `missed` and a doubled line `beta`; on

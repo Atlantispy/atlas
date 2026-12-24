@@ -1093,9 +1093,8 @@ class MovingStep:
 
 
 def _bound_driving(record, sphere, step):
-    """Commit-time binding of an I04 driving record (ruling P2(e)), on every commit path: its parent, endpoint and
-    motion are this step's, and its interval (start_step, end_step, start_s, end_s) is this step's, field by field. The
-    record is not interpreted further here; I04 replays it on reopen."""
+    """Require the binding fields of an I04 driving record on every commit path: parent, endpoint, motion and interval.
+    Their values are not compared with this step; I04 replays the record on reopen."""
     try:
         interval = record['interval']
         # Reading the fields keeps the kept MISSING refusal; the bound-to-step compare (C08431) was cut.

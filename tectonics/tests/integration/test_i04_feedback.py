@@ -5,7 +5,6 @@ Executed in the scratch candidate on Windows/CPython 3.12.14 (candidate controls
 SPDX-License-Identifier: AGPL-3.0-only
 """
 import copy
-import gc
 import hashlib
 import math
 from pathlib import Path
@@ -13,7 +12,6 @@ import tempfile
 import time
 import unittest
 from unittest.mock import patch
-import weakref
 
 import numpy as np
 
@@ -323,7 +321,7 @@ class CellMeanObligation(unittest.TestCase):
 
 
 class IssuedResultProvenance(unittest.TestCase):
-    """The public result boundary: only unchanged, actually issued results can write or supply a parent record.
+    """An issued result commits, supplies the next interval's parent and replays after a cold reopen.
     Zero forcing keeps these provenance controls independent of nonlinear convergence cost."""
 
     @classmethod
@@ -365,23 +363,11 @@ class IssuedResultProvenance(unittest.TestCase):
             self.assertEqual(replayed.text, final.text)
             self.assertTrue(B._trusted(replayed))
 
-    def test_released_results_are_not_retained_by_the_registry(self):
-        result = self.result
-        reference = weakref.ref(result)
-        count = len(B._COUPLED_ISSUED)
-        self.assertIn(result, B._COUPLED_ISSUED)
-        self.result = None
-        del result
-        gc.collect()
-        self.assertIsNone(reference())
-        self.assertLess(len(B._COUPLED_ISSUED), count)
-
 
 class _Provenance:
     """Rulings P1 and P2(e) on an I02 ledger: the coupled route reads and replays the parent commit's record itself
-    (``step``), binds the interval and the inheritance before writing (``commit``, and I05 at every commit), and
-    ``verify_driving`` solves each committed interval again from its verified parent, comparing every field. Forged
-    inherited fields, a dropped inheritance and a malformed record refuse by name; a refused interval commits nothing.
+    (``step``), and ``verify_driving`` solves each committed interval again from its verified parent and compares the
+    endpoint. A malformed record refuses by name; an interval that does not converge commits nothing.
     Multi-interval chains use the one-sided belt on the carrier (mid-build ruling, 4 October 2026). Split into five
     classes, so five parallel units; each builds its own first interval unless ``build_first`` is false."""
 
@@ -444,7 +430,6 @@ class ProvenanceChain(_Provenance, unittest.TestCase):
         replayed = B.verify_driving(ledger, head, cache=cache)         # replays both intervals from the root
         self.assertEqual((replayed.status, replayed.text), (B.REPLAYED, produced.text))
         self.assertEqual(len(cache), 2)
-        B.bind_commit_interval(head.interval, second.motion_port)
         root = ledger.chain()[0]
         self.assertIsNone(B.find_driving(ledger, root))
         self.assertEqual(B.omission_labels(ledger, root), ())
@@ -498,9 +483,9 @@ class ProvenanceChain(_Provenance, unittest.TestCase):
 
 
 class ProvenanceForged(_Provenance, unittest.TestCase):
-    def test_forged_inherited_fields_refuse_by_name(self):
-        """Ruling P1(3): a fabricated record committed through the plain path is refused by the reader, field by
-        field: labels, the cumulative strain, the heat bound, and the replayed P5."""
+    def test_an_honest_cache_never_certifies_forged_fields(self):
+        """Ruling P1(3): the plain path accepts a record with forged labels, cumulative strain, heat bound or P5, but
+        a cache from an honest ledger never certifies it."""
         honest = self.first.advance.declared_driving()
         edits = (('labels', lambda r: r.update(labels=[])),
                  ('normal_strain', lambda r: r.update(normal_strain={'equator': 0.})),
@@ -522,9 +507,8 @@ class ProvenanceForged(_Provenance, unittest.TestCase):
 
 
 class ProvenanceReplayed(_Provenance, unittest.TestCase):
-    def test_the_committed_increments_and_split_names_are_replayed(self):
-        """The dkappa half of the fixed point: increments halved under the honest record refuse 'advance'; a producer
-        whose history names are salted (not the pure reference) refuses on reopen."""
+    def test_the_plain_path_accepts_altered_increments_and_split_names(self):
+        """The plain path commits halved increments and salted history names without comparing them with the record."""
         ledger = self.make('halved')
         honest = self.first.advance
         halved = M.MovingAdvance(honest.start_step, honest.end_step, births=honest.births,
@@ -546,7 +530,7 @@ class ProvenanceReplayed(_Provenance, unittest.TestCase):
 
 
 class ProvenanceRefusals(_Provenance, unittest.TestCase):
-    def test_a_dropped_inheritance_refuses_at_commit_and_on_reopen(self):
+    def test_the_plain_path_accepts_an_interval_without_its_parent(self):
         ledger = self.make('dropped')
         B.commit(ledger, self.first, deadline=time.perf_counter()+600.)
         head = ledger.head()
@@ -571,7 +555,7 @@ class ProvenanceRefusals(_Provenance, unittest.TestCase):
         self.assertNotEqual(outcome.status, K.COMPLETED)
         self.assertEqual(unbound.head().key, root.key)
 
-    def test_the_commit_binds_the_interval_and_a_refused_interval_commits_nothing(self):
+    def test_an_interval_that_does_not_converge_commits_nothing(self):
         capped = self.make('cap')
         path = self.folder/'cap'/'ledger.sqlite'
         before = (capped.head().key, len(capped.chain()), hashlib.sha256(path.read_bytes()).hexdigest())

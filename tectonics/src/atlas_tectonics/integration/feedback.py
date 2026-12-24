@@ -18,16 +18,16 @@ Route ``d1d2_endpoint_fixed_point_v2`` (tectonics/docs/I04_CAUSAL_START.md, R4-7
 The result is the interval's Motion and MovingAdvance for an ordinary I02 commit. The advance carries the I04
 ``driving`` record, the interval's only D1/D2 provenance. Inheritance (the warm start, the labels, the cumulative belt
 strain and the heat-omission bound) comes only from the parent interval's own record: a CoupledInterval of this
-process, or a Verified record of the parent commit. On a ledger, ``step`` reads and verifies the head's record itself
-and ``commit`` binds the interval and the inheritance before committing; I05 binds the record's parent, endpoint,
-motion and interval at every commit (``integration_material._bound_driving``). ``verify_driving`` replays a committed
+process, or a Verified record of the parent commit. On a ledger, ``step`` reads and verifies the head's record itself.
+``commit`` takes the solver's result as it stands: it checks the parent state, the chain and the committed endpoint,
+not whether the result was edited. ``verify_driving`` replays a committed
 record by solving the whole interval again from its verified parent and comparing the endpoint; a belted record of
 the earlier route is taken as saved (RECORDED). A record that is only found is never called provenance. P9 is the
 boundary reaction for I07/I09.
 
 SPDX-License-Identifier: AGPL-3.0-only
 """
-from dataclasses import dataclass, fields
+from dataclasses import dataclass
 from functools import partial
 import hashlib
 import json
@@ -299,8 +299,7 @@ def _keyed(products, strength, parent_of):
 @dataclass(frozen=True, eq=False, slots=True, weakref_slot=True)
 class CoupledInterval:
     """A converged coupled interval: the Motion and MovingAdvance to commit, the endpoint states, the balance at the
-    endpoint, the applied coupled P5, P6, P7, P9 and the coupling report. Only an unchanged value issued by the
-    converged solver can be committed or inherited; construction and dataclass copies do not issue provenance."""
+    endpoint, the applied coupled P5, P6, P7, P9 and the coupling report."""
     motion: object
     advance: object
     step: object
@@ -330,32 +329,6 @@ class Verified:
 
 
 _ISSUED = weakref.WeakSet()
-_COUPLED_ISSUED = weakref.WeakKeyDictionary()
-
-
-def _coupled_digest(value):
-    """Bind the actual transfer records and public diagnostics, not just their cached identities. Endpoint arrays
-    are immutable owned values and remain bound by their state identities. Ports carry immutable arrays too; their
-    complete fields are included here. The mutable nested balance/report mappings must still match on use."""
-    ports = []
-    for port in (value.motion_port, value.increment_port, value.dissipation_port, value.reaction_port):
-        ports.append({f.name: port.header.record() if f.name == 'header' else getattr(port, f.name)
-                      for f in fields(port)})
-    return json_sha256(_plain(dict(motion=value.motion.record(), advance=value.advance.record(),
-                               step=value.step.record(), moving=value.moving.descriptor(),
-                               balance=value.balance.record(), ports=ports, report=value.report)), _json)
-
-
-def _issued_coupled(value, *, detail):
-    """Refuse before a solve or ledger write unless this is the unchanged converged result issued here.
-
-    Weak keys retain neither the result nor its endpoint arrays after the caller releases it. The stored value is
-    only a digest; it contains no reference back to the result. This is a public-API integrity guard, not a defence
-    against arbitrary mutation of private Python process state."""
-    try:
-        _coupled_digest(value) == _COUPLED_ISSUED[value]
-    except (TypeError, ValueError, AttributeError, OverflowError, RecursionError):
-        pass
 
 
 def _issue(commit_key, state_id, moving_id, text, status):
@@ -382,11 +355,10 @@ def _driving_digest(record):
 
 
 def _parent_record(parent, sphere, moving):
-    """The parent interval's driving record, from an object bound to this very state (never a caller's dict)."""
+    """The parent interval's driving record, from a CoupledInterval or a Verified value (never a caller's dict)."""
     if parent is None:
         return None
     if type(parent) is CoupledInterval:
-        _issued_coupled(parent, detail='parent')
         _, _, record = parent.step.state.state_id, parent.moving.moving_id, \
             parent.advance.declared_driving()
     elif type(parent) is Verified:
@@ -602,10 +574,8 @@ def _finish(sphere, inputs, interval, start, omega, step, advance, end_moving, r
                    ports=dict(p7=dissipation_port.port_id, p9=reaction_port.port_id))
     committed = M.MovingAdvance(advance.start_step, advance.end_step, births=advance.births,
                                 conduction=advance.conduction, increments=advance.increments, driving=_plain(driving))
-    out = CoupledInterval(step.motion, committed, step, end_moving, result, motion_port, increment_port,
-                          dissipation_port, reaction_port, report)
-    _COUPLED_ISSUED[out] = _coupled_digest(out)
-    return out
+    return CoupledInterval(step.motion, committed, step, end_moving, result, motion_port, increment_port,
+                           dissipation_port, reaction_port, report)
 
 
 def _plain(value):
@@ -623,11 +593,6 @@ def _plain(value):
 
 # ---------------------------------------------------------------------------------------------------------------
 # The ledger route: inheritance from the parent commit, binding at commit, replay on reopen (rulings P1, P2(e)).
-
-def bind_commit_interval(ledger_interval, motion):
-    """Field-by-field: the ledger interval (start_s, end_s, start_step, end_step) equals the P5 interval's
-    (interval[2], interval[3], interval[0], interval[1]) — never compared as tuples."""
-
 
 def find_driving(ledger, commit):
     """The driving record stored with ``commit`` (None for an interval without one), labelled RECORDED: a found
@@ -692,7 +657,6 @@ def step(ledger, inputs, *, verified=None, cache=None, outer_iterations=OUTER_IT
     parent = None
     if _history(ledger, chain, len(chain)-1) is not None:
         if verified is not None:
-            find_driving(ledger, head)
             parent = verified
         else:
             parent = verify_driving(ledger, head, cache=cache)
@@ -703,20 +667,15 @@ def step(ledger, inputs, *, verified=None, cache=None, outer_iterations=OUTER_IT
 def commit(ledger, coupled, *, deadline=None):
     """Commit a coupled interval on the ledger's head; returns the Verified record of the new head.
 
-    Before the write: the value is the unchanged result of the converged solver issued in this process, the interval
-    equals the ledger's next interval field by field (ruling P2(e)), the parent state is
-    the head's, and the record inherits from the head's own driving record (refused by name when the head carries a
-    record that was not used). I05 binds the record's parent, endpoint, motion and interval again inside the commit."""
-    _issued_coupled(coupled, detail='coupled')
+    ``coupled`` is the unedited result that ``step`` or ``coupled_interval`` returned for this head; an edit is not
+    detected. Before the write its parent state must be the head's and the coupled history unbroken. Afterwards
+    the head's endpoint must be the solved one: a mismatch refuses, but the head may already have moved."""
     chain = ledger.chain()
     head = chain[-1]
     record = coupled.advance.declared_driving()
     if record['parent_state_id'] != ledger.sphere(head).state_id:
         raise FeedbackRefused('the coupled interval does not start at the head', STALE, 'parent_state_id')
-    last = _history(ledger, chain, len(chain)-1)
-    find_driving(ledger, head) if last is not None else None
-    k0, k1, s0, s1 = next_interval(ledger)
-    bind_commit_interval((s0, s1, k0, k1), coupled.motion_port)
+    _history(ledger, chain, len(chain)-1)
     outcome = K.Clock(ledger).advance(steps=1, transfers=(coupled.motion, coupled.advance), deadline=deadline)
     new = outcome.head
     if ledger.sphere(new).state_id != coupled.step.state.state_id or \
@@ -753,13 +712,12 @@ def verify_driving(ledger, commit, *, cache=None):
     the saved values. It is not cached.
 
     The parent commit's record is verified first (recursively; ``cache`` holds verified commits by key) and the chain
-    must be unbroken. The interval binds field by field to the ledger interval. The whole interval is then solved again
-    from the parent commit's restored states with the record's forcing and declaration, the committed motion's
-    supplies and sinks, and the committed advance's births and conduction, inheriting from the verified parent record.
-    The replayed endpoint states must be the restored ones; the other fields are not compared. Each replayed
-    record is verified once per cache: a hit is accepted only for an issued verification of this very record and
-    endpoint, so a chain costs one solve per interval after its last belted FLAT_ROUTE record with one cache, from
-    cold."""
+    must be unbroken. The whole interval is then solved again from the parent commit's restored states with the
+    record's forcing and declaration, the committed motion's supplies and sinks, and the committed advance's births
+    and conduction, inheriting from the verified parent record. The replayed endpoint states must be the restored
+    ones; the other fields are not compared. Each replayed record is verified once per cache: a hit is accepted only
+    for an issued verification of this very record and endpoint, so a chain costs one solve per interval after its
+    last belted FLAT_ROUTE record with one cache, from cold."""
     cache = {} if cache is None else cache
     if commit.key in cache:
         return _cached(ledger, commit, cache)
@@ -778,7 +736,6 @@ def verify_driving(ledger, commit, *, cache=None):
     metadata = commit.metadata()
     try:
         interval = tuple(record['interval'])
-        bind_commit_interval(commit.interval, interval)
         forcing = D.Forcing.from_record(record['forcing'])
         declaration = G.Declaration.from_record(record['declaration'])
         balance = record['balance']
