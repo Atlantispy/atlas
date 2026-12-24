@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev698 - 2026-12-24
+
+### Bugfixes
+
+- **Saved histories that contain plate-boundary belts may no longer replay.** Belt strength can change by about 2e-11, and a replay requires exact agreement. A history that differs is refused after a full replay, with a general message. Histories without belts are unaffected.
+- More slow plate-boundary belts now solve. The search for a belt's strength used to pass through rates the column solver cannot handle, although the answer was in range. It now starts from the belt's mean rate. In 2,870 sampled cases, 1,766 now solve, up from 722, and none that solved before is refused. The largest strength change among those 722 is 2e-11. The other 1,104 are still refused, including many belts with one strong and one weak cell (#138).
+
 ## 0.1.0.dev697 - 2026-12-24
 
 ### Features
