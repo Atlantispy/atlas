@@ -452,11 +452,13 @@ it as pure-shear stretching of fixed columns. That is what the reduced represent
 
 **Predeclared refusals (fixed before running, `i04_controls_v1.json` part_b).** Normal belts in multi-interval
 feedback (the cumulative strain guard or `unresolved column`); convergent belts with the I01 weakening-case dry olivine
-(the kernel's monotonicity check at `c = -1`, which fires at the belt's own mean rate `U/w`; never relaxed); three plates with belts (the uncarried B|C
+(the monotonicity check inside the inherited bracket search at `c = -1`, which fires at rates the search visits,
+not at the root; never relaxed); three plates with belts (the uncarried B|C
 transform once D1 drags B and C unequally); a locked belt whose rates leave the kernel's support. Found by the
 feasibility probes and added before any control ran: the symmetric belt on the twin transform at interval 2
 (`unresolved column`), and ridge belts at the first coupled interval (`unresolved belt`, beta aliasing on a birth
-strip; section 5, Part B results).
+strip; section 5, Part B results). The belt solve no longer has that bracket search. It starts at the belt's mean
+rate `U/w`, and the same check refuses the belt there if it fails.
 
 ### R4-5. Material inputs versus scenario assumptions
 
@@ -1255,7 +1257,7 @@ not a claim that the long test executed the final package's exact bytes.
   interval 2 (non-carrier rows shear every interval; tied to the open splits-1 owner decision); a declared one-sided
   belt on the carrier is required (labelled). Ridge belts refuse at their first coupled interval (beta aliasing on birth
   strips: the midpoint-line deposit, with no exact piece–strip overlap); trench belts refuse already at the start
-  balance (the inherited bracket check). On the two-plate lune only the ridge belts' start balance runs. Splits-1
+  balance (the kernel's monotonicity check). On the two-plate lune only the ridge belts' start balance runs. Splits-1
   fragmentation (one sub-cohort per piece from ulp-level differences) is reported and never grouped within a
   tolerance.
 - **Orientation independence** is claimed only for aligned belts with beta within tolerance.

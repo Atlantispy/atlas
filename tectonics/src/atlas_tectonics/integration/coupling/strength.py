@@ -822,14 +822,16 @@ def solve_line(line, dv, *, history=None):
 
     def compatibility(x):
         if x not in cache:
-            rows = [invert_resultant(cell.prep, f, math.exp(x), c, mean) for cell, f in zip(line.cells, factors)]
+            rows = [invert_resultant(cell.prep, f, math.exp(x), c, mean_rate)
+                    for cell, f in zip(line.cells, factors)]
             cache[x] = (math.fsum(dy*row[0] for dy, row in zip(lengths, rows)), rows)
         return cache[x][0]
     width = math.fsum(lengths)
-    mean = u/width
-    # S rises with rate in every cell: at the least S(mean) no cell runs faster than the mean rate, at the greatest none
-    # slower, so the two bracket the answer (and are the answer where the cells are equal).
-    at_mean = [math.log(resultant(cell.prep, f, mean, c)[0]) for cell, f in zip(line.cells, factors, strict=True)]
+    mean_rate = u/width
+    # S rises with rate in every cell: at the least S(mean_rate) no cell runs faster than the mean rate, at the greatest
+    # none slower, so the two bracket the answer (and are the answer where the cells are equal).
+    at_mean = [math.log(resultant(cell.prep, f, mean_rate, c)[0])
+               for cell, f in zip(line.cells, factors, strict=True)]
     lo, hi = min(at_mean), max(at_mean)
     x = hi
     for _ in range(ITERATIONS):

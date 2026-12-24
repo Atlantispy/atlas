@@ -530,7 +530,7 @@ class ReopenParity(unittest.TestCase):
 class LuneFixtures(unittest.TestCase):
     """Ruling P5 (replacement fixtures): the lune ridge and the zigzag ridge take a D1/D2 balance at the interval
     start (labelled COARSE: 45 degree sectors), and their coupled intervals refuse by name (beta aliasing on the
-    birth strip); the trench refuses at the inherited bracket check. Nothing is worked around."""
+    birth strip); the trench refuses at the kernel's monotonicity check. Nothing is worked around."""
 
     def case(self, network, belts):
         state = Z.crust(network)
@@ -559,13 +559,13 @@ class LuneFixtures(unittest.TestCase):
         self.assertLess(found['zigzag']['c_min'], 1.)                    # oblique segments
         REPORT['lune'] = found
 
-    def test_the_trench_belt_refuses_at_the_inherited_bracket_check(self):
+    def test_the_trench_belt_refuses_at_the_kernel_monotonicity_check(self):
         state, moving, inputs = self.case(F.lune_world(), (TRENCH,))
         with self.assertRaises(G.StrengthRefused) as caught:
             B.solve_at(state, moving, inputs, interval=Z.interval(state), parent_state_id=state.state_id,
                        evaluation='start')
         self.assertEqual(caught.exception.code, G.UNSUPPORTED)
-        self.assertIn('not monotone', str(caught.exception))         # the bracket search's monotonicity check
+        self.assertIn('not monotone', str(caught.exception))         # the kernel's monotonicity check
         REPORT['lune_trench'] = str(caught.exception)
 
 
