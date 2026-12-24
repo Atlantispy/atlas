@@ -1168,7 +1168,8 @@ def park_retained_interval(store_directory, aside, interval, *, pins, parent_ado
             if interval:
                 parent = F.read_record(F.adopted_path(directory, interval-1), schema=F.ADOPTED_SCHEMA,
                                        expected_sha256=RUN._sha(parent_adopted_pin))
-                prefix_raw = IC.Catalog(catalog.workflow_id, interval, catalog.entries[:-1]).to_bytes()
+                prefix_raw = IC.Catalog(catalog.workflow_id, interval, catalog.entries[:-1],
+                                        catalog.schema).to_bytes()
                 prefix = IC.digest(prefix_raw)
                 require(parent['entry'] == catalog.entries[-2].to_wire() and
                         parent['catalog_digest'] == parent['catalog_sha256'] == prefix,
@@ -1280,7 +1281,8 @@ def restore_retained_interval(store_directory, disposition, *, scope, assert_exc
                 source = location(path)
                 if source != path:
                     durable_replace(source, path)
-            stores = (IS.IntervalStoreSet.create_migration(catalog, workflow_id=runner['workflow_id'], scope=scope)
+            stores = (IS.IntervalStoreSet.create_migration(catalog, workflow_id=runner['workflow_id'], scope=scope,
+                                                           schema=history.schema)
                       if before is None else IS.IntervalStoreSet.open_catalog(catalog, scope=scope))
             try:
                 stores.crash_hook = crash_hook

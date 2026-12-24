@@ -236,7 +236,7 @@ class CompactRestartStore:
         head = self.store_set.head
         if head is None:
             return ()
-        return tuple(sorted({head.interval, *(i for i, _ in head.references)}, reverse=True))
+        return tuple(sorted({head.interval, *head.reference_intervals()}, reverse=True))
 
     def _alias(self, invocation):
         if self.candidate is not None:
@@ -612,7 +612,7 @@ class CompactRestartStore:
                 entries=dict(scope.entries), category_bytes=dict(scope.category_bytes)),
             resource_allowances=dict(chunk_bytes=LIMITS.chunk_bytes,
                 max_array_bytes=LIMITS.max_array_bytes, max_store_bytes=LIMITS.max_store_bytes,
-                catalog_bytes=1 << 20, shared_retained_bytes=256 << 20),
+                shared_retained_bytes=256 << 20),
             shared_budget=self._budget.statistics())
 
     def close(self):

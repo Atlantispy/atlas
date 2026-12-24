@@ -1,4 +1,4 @@
-"""Bounded interval catalog, cooperative CAS lock and durable local replacement.
+"""Interval catalog, cooperative CAS lock and durable local replacement.
 
 The catalog is the only accepted-state index. Orphan candidates and temporary
 catalogs are deliberately preserved. Windows publication requests MoveFileExW
@@ -8,7 +8,7 @@ power-loss or atomic-filesystem guarantee for a particular device/filesystem.
 from __future__ import annotations
 
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import hashlib
 import json
 import os
@@ -18,10 +18,11 @@ import stat
 import uuid
 
 from atlas_shared.execution.save_points import SavePointRefused, durable_replace, flush_file, ordinary_info
-from atlas_tectonics._private.codecs.compact_contracts import CATALOG_BYTES, ContractError, SegmentRef, _sha, _uint
+from atlas_tectonics._private.codecs.compact_contracts import ContractError, SegmentRef, _sha, _uint
 from atlas_tectonics.integration.resources import canonical_json as canonical
 
-CATALOG_SCHEMA = 'atlas.interval-catalog.v1'
+CATALOG_SCHEMA = 'atlas.interval-catalog.v1'      # each entry lists every (interval, seal) it depends on
+RANGE_SCHEMA = 'atlas.interval-catalog.v2'        # each entry lists inclusive interval ranges; new runs
 _BASENAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,199}\.sqlite\Z')
 _RESERVED = {'CON', 'PRN', 'AUX', 'NUL', *(f'COM{i}' for i in range(1, 10)), *(f'LPT{i}' for i in range(1, 10))}
 
@@ -83,6 +84,30 @@ def file_token(path, *, reject_sidecars=False):
             info.st_ctime_ns, info.st_mode, getattr(info, 'st_file_attributes', 0))
 
 
+class References:
+    """The (interval, seal) pairs of one entry, held as inclusive ranges over the catalog's one seal list."""
+    __slots__ = ('ranges', 'seals')
+
+    def __init__(self, ranges, seals):
+        self.ranges, self.seals = ranges, seals
+
+    def intervals(self):
+        return (i for first, last in self.ranges for i in range(first, last + 1))
+
+    def __iter__(self):
+        return ((i, self.seals[i]) for i in self.intervals())
+
+
+def _ranges(intervals):
+    ranges = []
+    for i in intervals:
+        if ranges and ranges[-1][1] == i - 1:
+            ranges[-1][1] = i
+        else:
+            ranges.append([i, i])
+    return ranges
+
+
 @dataclass(frozen=True, slots=True)
 class CatalogEntry:
     interval: int
@@ -94,7 +119,7 @@ class CatalogEntry:
     head: SegmentRef
     producer_identity: str
     runtime_identity: str
-    references: tuple[tuple[int, str], ...]
+    references: tuple[tuple[int, str], ...] | References
 
     def __post_init__(self):
         _uint(self.interval, 'interval')
@@ -110,6 +135,13 @@ class CatalogEntry:
             _sha(self.parent_seal, 'parent seal')
         if type(self.head) is not SegmentRef or self.head.root_key.interval > self.interval:
             raise ContractError('invalid head reference')
+        if type(self.references) is References:
+            previous = -1
+            for first, last in self.references.ranges:
+                if not previous < first <= last < self.interval:
+                    raise ContractError('reference ranges must be ordered earlier intervals')
+                previous = last
+            return
         if type(self.references) is not tuple:
             raise ContractError('references must be an immutable tuple')
         previous = -1
@@ -123,22 +155,41 @@ class CatalogEntry:
                 raise ContractError('references must be sorted unique earlier intervals')
             previous = interval
 
-    def to_wire(self):
+    def reference_intervals(self):
+        if type(self.references) is References:
+            return self.references.intervals()
+        return (i for i, _ in self.references)
+
+    def to_wire(self, schema=CATALOG_SCHEMA):
+        """Full pairs, as seals and records hold them; ranges only inside a range catalog."""
+        if schema == RANGE_SCHEMA:
+            references = {'reference_ranges': self.references.ranges if type(self.references) is References
+                          else _ranges(self.reference_intervals())}
+        else:
+            references = {'references': [list(p) for p in self.references]}
         return {name: getattr(self, name) for name in (
             'interval', 'filename', 'file_sha256', 'logical_seal',
             'parent_interval', 'parent_seal', 'producer_identity', 'runtime_identity')} | {
-                'head': self.head.to_wire(), 'references': [list(p) for p in self.references]}
+                'head': self.head.to_wire()} | references
 
     @classmethod
-    def from_wire(cls, value):
+    def from_wire(cls, value, seals=None):
+        """``seals`` is the seal list of a range catalog; None reads full pairs."""
+        key = 'references' if seals is None else 'reference_ranges'
         fields = {'interval', 'filename', 'file_sha256', 'logical_seal', 'parent_interval',
-                  'parent_seal', 'head', 'producer_identity', 'runtime_identity', 'references'}
-        if type(value) is not dict or set(value) != fields or type(value['references']) is not list:
+                  'parent_seal', 'head', 'producer_identity', 'runtime_identity', key}
+        if type(value) is not dict or set(value) != fields or type(value[key]) is not list:
             raise ContractError('unknown catalog entry fields')
-        if any(type(p) is not list or len(p) != 2 for p in value['references']):
+        if any(type(p) is not list or len(p) != 2 for p in value[key]):
             raise ContractError('invalid catalog reference')
-        return cls(**(value | {'head': SegmentRef.from_wire(value['head']),
-                              'references': tuple(tuple(p) for p in value['references'])}))
+        if seals is None:
+            references = tuple(tuple(p) for p in value[key])
+        else:
+            for bound in (i for r in value[key] for i in r):
+                _uint(bound, 'reference interval')
+            references = References(value[key], seals)
+        return cls(**({k: v for k, v in value.items() if k != key} |
+                      {'head': SegmentRef.from_wire(value['head']), 'references': references}))
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,41 +197,43 @@ class Catalog:
     workflow_id: str
     generation: int
     entries: tuple[CatalogEntry, ...]
+    schema: str
 
     def __post_init__(self):
+        if self.schema not in (CATALOG_SCHEMA, RANGE_SCHEMA):
+            raise ContractError('unknown catalog schema')
         if type(self.entries) is not tuple or not self.entries or self.generation != len(self.entries):
             raise ContractError('catalog generation/entry count mismatch')
 
     def to_bytes(self):
-        if len(self.entries) > CATALOG_BYTES // 512:
-            raise ContractError('catalog exceeds 1 MiB bound')
-        value = {'schema': CATALOG_SCHEMA, 'workflow_id': self.workflow_id,
-                 'generation': self.generation, 'entries': [e.to_wire() for e in self.entries]}
-        raw = bytearray()
-        encoder = json.JSONEncoder(sort_keys=True, separators=(',', ':'),
-                                   ensure_ascii=True, allow_nan=False)
-        for part in encoder.iterencode(value):
-            block = part.encode('ascii')
-            if len(raw) + len(block) > CATALOG_BYTES:
-                raise ContractError('catalog exceeds 1 MiB bound')
-            raw.extend(block)
-        return bytes(raw)
+        return canonical({'schema': self.schema, 'workflow_id': self.workflow_id, 'generation': self.generation,
+                          'entries': [e.to_wire(self.schema) for e in self.entries]})
 
     @classmethod
     def from_bytes(cls, raw):
         value = json.loads(raw)
+        seals = [e['logical_seal'] for e in value['entries']] if value['schema'] == RANGE_SCHEMA else None
         return cls(value['workflow_id'], value['generation'],
-                   tuple(CatalogEntry.from_wire(e) for e in value['entries']))
+                   tuple(CatalogEntry.from_wire(e, seals) for e in value['entries']), value['schema'])
+
+
+def extended(workflow_id, schema, entries, entry):
+    """The catalog of ``entries`` plus the next ``entry``, in the run's own format."""
+    if schema == RANGE_SCHEMA:
+        # Shared by every entry. A refused candidate's seal is overwritten here by the next one, and no
+        # entry refers to its own position or a later one.
+        seals = entries[-1].references.seals if entries else []
+        seals[entry.interval:] = [entry.logical_seal]
+        entry = replace(entry, references=References(_ranges(entry.reference_intervals()), seals))
+    return Catalog(workflow_id, entry.interval + 1, (*entries, entry), schema)
 
 
 def _read_catalog_image(path, *, expected_size=None):
     path = Path(path).absolute()
     before = file_token(path)
-    if before[2] > CATALOG_BYTES:
-        raise ContractError('catalog exceeds 1 MiB bound')
     if expected_size is not None and before[2] != expected_size:
         raise ContractError('catalog changed while reading')
-    # Read the stat size plus one byte (not a 1 MiB preallocation); a file that
+    # Read the stat size plus one byte (no preallocation); a file that
     # grew is caught by the length and token checks below.
     with path.open('rb') as source:
         raw = source.read(before[2] + 1)

@@ -93,39 +93,40 @@ def checked(summary):
 def export(store_directory):
     """Summary of the newest adopted interval in a completed store folder. Opens nothing for writing."""
     directory = bridge._path(store_directory, directory=True)
-    catalog_path = bridge._path(directory/'interval-catalog.json', maximum=MAX_RECORD)
-    catalog = bridge._read_json(catalog_path, MAX_RECORD)
-    interval = max(entry['interval'] for entry in catalog['entries'])
-    if interval < 1:
-        # shortcut: Root's record has another shape and no advance; add it when a reader wants Root alone
-        raise bridge.ReadError('NO_INTERVAL', 'This store holds only the starting state; no interval has finished.')
+    catalog_path = bridge._path(directory/'interval-catalog.json')
     import atlas_tectonics           # first: a plain checkout finds atlas_shared through it
-    from atlas_shared.execution.budgets import WorkBudget
+    from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
     from atlas_tectonics._private.codecs.compact_restart_store import CompactRestartStore
     from atlas_tectonics._private.integration import run_fresh_interval as fresh
     from atlas_tectonics._private.integration.run_prepared_restart import new_retained_scope
     from atlas_tectonics.integration.resources import is_sha256
-    # The adoption record names the exact runner record and catalogue it accepted; the chain's own reader checks both.
-    try:
-        adopted = fresh.read_record(bridge._path(fresh.adopted_path(directory, interval), maximum=MAX_RECORD),
-                                    schema=fresh.ADOPTED_SCHEMA)
-        if not is_sha256(adopted.get('runner_record_sha256')):           # read_record reads unpinned when given None
-            raise bridge.ReadError('NOT_ADOPTED', 'The adoption record names no runner record.')
-        runner = fresh.read_record(bridge._path(fresh.runner_record_path(directory, interval), maximum=MAX_RECORD),
-                                   schema=fresh.RUNNER_RECORD_SCHEMA,
-                                   expected_sha256=adopted['runner_record_sha256'])
-    except fresh.FreshRefused as error:
-        raise bridge.ReadError('NOT_ADOPTED', 'The adoption or runner record is not the one the run wrote.') from error
-    endpoint = runner['advanced_endpoint']
     scope = new_retained_scope(WorkBudget(READ_BUDGET))
     try:
         with CompactRestartStore.open_catalog(catalog_path, scope=scope) as store:
+            interval = store.store_set.head.interval
+            if interval < 1:
+                # shortcut: Root's record has another shape and no advance; add it when a reader wants Root alone
+                raise bridge.ReadError('NO_INTERVAL', 'This store holds only the starting state; no interval has finished.')
+            # The adoption record names the exact runner record and catalogue it accepted; the chain's own reader checks both.
+            try:
+                adopted = fresh.read_record(bridge._path(fresh.adopted_path(directory, interval), maximum=MAX_RECORD),
+                                            schema=fresh.ADOPTED_SCHEMA)
+                if not is_sha256(adopted.get('runner_record_sha256')):           # read_record reads unpinned when given None
+                    raise bridge.ReadError('NOT_ADOPTED', 'The adoption record names no runner record.')
+                runner = fresh.read_record(bridge._path(fresh.runner_record_path(directory, interval), maximum=MAX_RECORD),
+                                           schema=fresh.RUNNER_RECORD_SCHEMA,
+                                           expected_sha256=adopted['runner_record_sha256'])
+            except fresh.FreshRefused as error:
+                raise bridge.ReadError('NOT_ADOPTED', 'The adoption or runner record is not the one the run wrote.') from error
+            endpoint = runner['advanced_endpoint']
             catalog_sha256 = store.store_set.catalog_digest
             if (adopted['status'] != fresh.ADOPTED_STATUS or adopted['interval'] != interval
                     or runner['interval'] != interval or adopted['catalog_digest'] != catalog_sha256):
                 raise bridge.ReadError('NOT_ADOPTED', 'The newest interval is not the one its adoption record accepted.')
             key = endpoint['head']
             metadata, arrays = store.metadata(key), store.get(key)
+    except MemoryLimitError as error:
+        raise bridge.ReadError('RESOURCE_LIMIT', 'The store needs more memory than the report tool may use.') from error
     finally:
         scope.close()                                                    # the store closes only its own share
     if arrays is None:

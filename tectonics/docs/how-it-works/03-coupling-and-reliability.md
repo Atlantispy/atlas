@@ -522,6 +522,17 @@ first-write path alongside faster repeated reads: compression and staging do
 not guarantee every operation improves. Journals, spools and backups need space
 in addition to the database allowance; referenced histories are dependencies.
 
+A long run is saved as one file per interval and [one catalogue](../../src/atlas_tectonics/_private/codecs/interval_catalog.py)
+naming them in order. Each catalogue entry says which earlier intervals it
+depends on. A new run writes these as ranges, such as 0 to 729, and takes each
+interval's seal from that interval's own entry. When each interval depends on
+all earlier ones, the catalogue then grows in step with the run. Gaps in the
+dependencies need more ranges, so it grows faster. A run whose catalogue already
+lists every pair carries on that way, so its saved bytes and recorded digests do
+not change. With the same dependencies, that catalogue grows with the square of
+the run's length. Saving interval 0 afresh starts the new form. An older Atlas
+refuses that form.
+
 ### Carry verified pages between read batches
 
 The optional [L3 selection](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan22/README-r4.md)

@@ -29,14 +29,14 @@ import numpy as np
 
 from atlas_tectonics.codecs import storage as native
 from atlas_shared.execution.budgets import _workspace
-from atlas_tectonics._private.codecs.compact_contracts import (CATALOG_BYTES, ContractError, MAX_OPEN_FILES, NATIVE_CHUNK_BYTES,
-                               ROOT_METADATA_MAX, SEGMENT_MANIFEST_BYTES,
+from atlas_tectonics._private.codecs.compact_contracts import (ContractError, MAX_OPEN_FILES, NATIVE_CHUNK_BYTES,
+                               SEGMENT_MANIFEST_BYTES,
                                SnapshotLocator, _sha)
 from atlas_tectonics._private.codecs.content_cache import ChargeSpec
 from atlas_shared.execution.save_points import durable_move, flush_file
 from atlas_tectonics._private.integration.interval_admission import admitted
-from atlas_tectonics._private.codecs.interval_catalog import (Catalog, CatalogEntry, canonical, check_cancel,
-                              digest, file_token, publication_lock,
+from atlas_tectonics._private.codecs.interval_catalog import (RANGE_SCHEMA, CatalogEntry, canonical, check_cancel,
+                              digest, extended, file_token, publication_lock,
                               publish_catalog, read_catalog, relative_file, safe_path, tagged)
 from atlas_tectonics._private.integration import sealed_guard_set
 
@@ -44,18 +44,15 @@ from atlas_tectonics._private.integration import sealed_guard_set
 LIMITS = native.StoreLimits(chunk_bytes=65536, max_array_bytes=512 << 20,
                            max_store_bytes=4 << 30, max_manifest_bytes=1 << 20,
                            max_staging_bytes=1 << 30, decoded_cache_bytes=0)
-# Upper bound of the former fixed catalog charge. Kept as the ceiling: the
-# retained owner is now booked from the decoded catalog actually held
-# (catalog_retained_charge) and read/rewrite transients from the file size.
-CATALOG_CHARGE = 12 * (1 << 20) + 16384
 # Measured (W1): sqlite3_memory_used per read-only handle after a full
 # seal scan is the 2 MiB page cache plus about 132-153 KB of fixed connection
 # state (lookaside, schema, statements). 192 KiB covers it (review M6/S4W-2).
 HANDLE_CHARGE = LIMITS.sqlite_cache_bytes + (192 << 10)
 # Writer candidate owner: unchanged booking (measured 2,077,496 B held).
 WRITER_CHARGE = LIMITS.sqlite_cache_bytes + 65536 + (1 << 20)
-# Measured tracemalloc peak / catalog bytes: read 6.7-7.5x, rewrite 7.7-8.6x.
-CATALOG_TRANSIENT_FACTOR = 9
+# Peak memory / catalog bytes. Measured: read 4-5x, or 12x with a gap after every referenced interval, and rewrite
+# 2-4x. A file of nothing but single-interval ranges ("[100,100],", about 176 bytes parsed) would need 19x.
+CATALOG_TRANSIENT_FACTOR = 20
 SEAL_SCHEMA = 'atlas.interval-seal.v1'
 QUARANTINE_SCHEMA = 'atlas.interval-quarantine.v1'
 # Step 9(a): identity of a read-only view of the accepted catalog plus one
@@ -90,9 +87,9 @@ _SIDECAR_SUFFIXES = ('-journal', '-wal', '-shm')
 _LOG = logging.getLogger('atlas.interval_store_set')
 
 
-def _deep_size(value):
-    """sys.getsizeof closure of a decoded catalog (shared objects counted once)."""
-    seen, stack, total = set(), [value], 0
+def _deep_size(value, skip):
+    """sys.getsizeof closure of value (shared objects counted once), leaving out the object skip."""
+    seen, stack, total = {id(skip)}, [value], 0
     while stack:
         item = stack.pop()
         if id(item) in seen:
@@ -118,16 +115,20 @@ def catalog_retained_charge(catalog):
     """Retained booking for a decoded catalog.
 
     Allocator rounding and the identity string are covered by 1.25x the
-    getsizeof closure plus 16 KiB. Never above the former fixed CATALOG_CHARGE.
+    getsizeof closure plus 16 KiB. Sized one entry at a time: a walk of the
+    whole catalog would hold an id for every object in it, unbooked.
     """
     if catalog is None:
         return 16384
-    charge = (_deep_size(catalog) * 5) // 4 + 16384
-    return min(charge, CATALOG_CHARGE)
+    entries = catalog.entries
+    seals = getattr(entries[-1].references, 'seals', None)    # one list for all entries; its strings are theirs
+    size = (_deep_size(catalog, entries) + sys.getsizeof(entries) + sys.getsizeof(seals)
+            + sum(_deep_size(entry, seals) for entry in entries))
+    return (size * 5) // 4 + 16384
 
 
 def catalog_transient_charge(size):
-    return min(CATALOG_TRANSIENT_FACTOR * size + 65536, CATALOG_CHARGE)
+    return CATALOG_TRANSIENT_FACTOR * size + 65536
 
 
 def _publication_boundary():
@@ -271,8 +272,6 @@ def _foreign_catalog_file(catalog_path, cancel):
                 continue
             try:
                 if not entry.is_file(follow_symlinks=False):
-                    continue
-                if entry.stat(follow_symlinks=False).st_size > CATALOG_BYTES:
                     continue
                 with open(entry.path, 'rb') as stream:
                     prefix = stream.read(len(_CATALOG_PREFIX))
@@ -628,11 +627,13 @@ def _admitted_open(open_store):
 class IntervalStoreSet:
     """One workflow, one shared retained scope, at most eight pinned native handles."""
 
-    def __init__(self, catalog_path, *, scope, workflow_id, catalog, catalog_digest, owner, access):
+    def __init__(self, catalog_path, *, scope, workflow_id, catalog, catalog_digest, owner, access,
+                 schema=RANGE_SCHEMA):
         self.catalog_path = catalog_path
         self._home_access = access.retain()
         self.scope, self.workflow_id = scope, workflow_id
         self._catalog, self.catalog_digest, self._owner = catalog, catalog_digest, owner
+        self._schema = catalog.schema if catalog else schema        # a run keeps the format it started with
         self._handles = OrderedDict()
 
         self._candidate = None
@@ -648,12 +649,12 @@ class IntervalStoreSet:
 
     @classmethod
     @_admitted_open
-    def create_migration(cls, catalog_path, *, workflow_id, scope, _access, cancel=None):
+    def create_migration(cls, catalog_path, *, workflow_id, scope, _access, cancel=None, schema=RANGE_SCHEMA):
         _sha(workflow_id, 'workflow identity')
         path = safe_path(catalog_path)
         owner = _owned(scope, catalog_retained_charge(None), lambda: None, cancel=cancel)
         return cls(path, scope=scope, workflow_id=workflow_id, catalog=None,
-                   catalog_digest=None, owner=owner, access=_access)
+                   catalog_digest=None, owner=owner, access=_access, schema=schema)
 
     @classmethod
     @_admitted_open
@@ -664,15 +665,15 @@ class IntervalStoreSet:
         # (L16); the read refuses a file that changed size since this stat.
         with _workspace(scope.run_budget, catalog_transient_charge(size), 'catalog-read'):
             decoded = read_catalog(catalog_path, expected_size=size)
-        owner = _owned(scope, catalog_retained_charge(decoded[0]), lambda: decoded,
-                       cancel=cancel)
+            owner = _owned(scope, catalog_retained_charge(decoded[0]), lambda: decoded,
+                           cancel=cancel)
         catalog, identity = owner.value
         result = cls(catalog_path, scope=scope, workflow_id=catalog.workflow_id,
                      catalog=catalog, catalog_digest=identity, owner=owner, access=_access)
         try:
             # Validate closure paths/existence, but open only head now; ancestors lazily.
             required = {catalog.entries[-1].interval,
-                        *(i for i, _ in catalog.entries[-1].references)}
+                        *catalog.entries[-1].reference_intervals()}
             for i in required:
                 entry = catalog.entries[i]
                 relative_file(result.catalog_path.parent, entry.filename, existing=True)
@@ -722,7 +723,7 @@ class IntervalStoreSet:
                 expected_sha256=expected_sha256, expected_logical_seal=expected_logical_seal,
                 head=head, producer_identity=producer_identity, runtime_identity=runtime_identity,
                 cancel=cancel)
-            catalog = Catalog(workflow_id, entry.interval + 1, (*result._entries(), entry))
+            catalog = extended(workflow_id, result._schema, result._entries(), entry)
             view = pending_view_digest(expected_catalog_digest, entry)
             owner = _owned(scope, catalog_retained_charge(catalog), lambda: (catalog, view), cancel=cancel)
             previous, result._owner = result._owner, owner
@@ -875,7 +876,7 @@ class IntervalStoreSet:
         head = self.head
         if head is None:
             return None
-        for interval in sorted({head.interval, *(i for i, _ in head.references)}, reverse=True):
+        for interval in sorted({head.interval, *head.reference_intervals()}, reverse=True):
             handle = self._handle(interval, cancel=cancel)
             try:
                 body = handle.value.manifest(snapshot_key, batched=self._batched())
@@ -1056,15 +1057,15 @@ class IntervalStoreSet:
             raise ContractError('stale expected catalog digest')
         entry = sealed.entry
         candidate = cast('UnlistedCandidate', self._candidate)
-        for owner, _ in entry.references:
+        for owner in entry.reference_intervals():
             self._handle(owner, cancel=cancel)
-        catalog = Catalog(self.workflow_id, entry.interval + 1, (*self._entries(), entry))
+        catalog = extended(self.workflow_id, self._schema, self._entries(), entry)
         # L16: rewrite transient scaled to the new catalog's size bound (old
         # file + the new entry's wire + generation digits); the retained owner
         # for the new catalog is reserved before publication, so a refusal
         # cannot follow an accepted catalog replacement.
         old_size = file_token(self.catalog_path)[2] if self._catalog is not None else 128
-        new_size = min(old_size + len(canonical(entry.to_wire())) + 64, CATALOG_BYTES)
+        new_size = old_size + len(canonical(catalog.entries[-1].to_wire(self._schema))) + 64
         def still_sealed():
             # Under the publication lock just before durable replace: refuse if missing or sidecars appear.
             try:
@@ -1159,14 +1160,14 @@ class IntervalStoreSet:
             expected_sha256=expected_sha256, expected_logical_seal=expected_logical_seal,
             head=head, producer_identity=producer_identity, runtime_identity=runtime_identity,
             cancel=cancel)
-        for owner, _ in entry.references:
+        for owner in entry.reference_intervals():
             self._handle(owner, cancel=cancel)
-        catalog = Catalog(self.workflow_id, entry.interval + 1, (*self._entries(), entry))
+        catalog = extended(self.workflow_id, self._schema, self._entries(), entry)
         path = relative_file(self.catalog_path.parent, entry.filename)
         if self.crash_hook:
             self.crash_hook('adopt_verified')
         old_size = file_token(self.catalog_path)[2] if self._catalog is not None else 128
-        new_size = min(old_size + len(canonical(entry.to_wire())) + 64, CATALOG_BYTES)
+        new_size = old_size + len(canonical(catalog.entries[-1].to_wire(self._schema))) + 64
 
         def still_verified():
             # Under the publication lock just before durable replace: refuse if missing or sidecars appear.
@@ -1297,7 +1298,7 @@ class UnlistedCandidate:
             entry = self.stores._entry(owner)
             self._references.add(owner)
             # Preserve complete required closure in the successor's reference set.
-            self._references.update(i for i, _ in entry.references)
+            self._references.update(entry.reference_intervals())
 
     def _ancestors(self):
         # Earlier sealed catalog entries form the eligible immutable lineage.
@@ -1497,9 +1498,9 @@ class UnlistedCandidate:
                                             self.runtime_identity, references)
             key = seal_key(self.workflow_id, self.interval)
             seal_metadata = _seal_metadata(temporary_entry, self.workflow_id)
-            if len(canonical(seal_metadata)) > ROOT_METADATA_MAX:
-                raise ContractError('final seal metadata exceeds 64 KiB bound')
             body = _manifest_bytes(key, seal_metadata)
+            if len(body) > LIMITS.max_manifest_bytes:
+                raise ContractError("final seal record exceeds the store's record limit")
             final = sqlite3.connect(self.path, isolation_level=None, timeout=0)
             try:
                 final.execute('PRAGMA synchronous=FULL')

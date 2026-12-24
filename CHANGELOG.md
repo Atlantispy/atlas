@@ -3,6 +3,20 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev704 - 2026-12-24
+
+### Bugfixes
+
+- **A run can now save more than 153 intervals.** Atlas used to refuse the next one, because the catalogue of saved intervals had passed 1 MiB. Each entry listed every earlier interval it depends on. In the saved runs checked, that is all of them, so the file grew with the square of the run's length. New runs list ranges instead. With the same dependencies, the file grows in step with the run: 0.98 MB at 730 intervals, where the old form would need 20 MB. It grows faster if the dependencies have gaps. In a check with small test files, both forms saved 157 intervals and reopened. For a new-form run without gaps, the next known limits are about 9,000 intervals for `atlas report interval export` and 14,000 for saving. Both are calculated, not tested (#144).
+- **Runs you have already started carry on in their existing form,** with the same saved bytes. Where each interval depends on all earlier ones, their catalogues still grow with the square of the run's length. If a run is redone from interval 0, it uses the new form.
+- **An older Atlas refuses a run saved in the new form.** Continue it with this version or later.
+- `atlas report interval export` now says when a store needs more memory than it may use, instead of calling the input invalid. For an old-form run without gaps, that happens at around 550 intervals.
+
+### Miscellaneous
+
+- Memory set aside for the catalogue now follows its real size, with no fixed ceiling. Reading or writing it sets aside 20 times the file's size, up from 9.
+- `CompactRestartStore.statistics()` no longer reports `catalog_bytes`, which was a fixed number.
+
 ## 0.1.0.dev703 - 2026-12-24
 
 ### Performance

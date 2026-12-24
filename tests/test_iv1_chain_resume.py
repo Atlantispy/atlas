@@ -68,11 +68,10 @@ def _read_real_catalog(path: Path):
 
 
 def _write_prefix_catalog(path: Path, count: int) -> None:
-    raw = _with_interval_catalog(
-        lambda ic: ic.Catalog(ic.read_catalog(path)[0].workflow_id, count,
-                              ic.read_catalog(path)[0].entries[:count]).to_bytes(),
-    )
-    path.write_bytes(raw)
+    def prefix(ic):
+        catalog, _ = ic.read_catalog(path)
+        return ic.Catalog(catalog.workflow_id, count, catalog.entries[:count], catalog.schema).to_bytes()
+    path.write_bytes(_with_interval_catalog(prefix))
 
 
 def _sha_bytes(raw: bytes) -> str:
@@ -222,7 +221,7 @@ def park_retained_interval(store_directory, aside, interval, *, pins, parent_ado
         prefix = None
         prefix_raw = None
         if interval:
-            prefix_raw = IC.Catalog(catalog.workflow_id, interval, catalog.entries[:-1]).to_bytes()
+            prefix_raw = IC.Catalog(catalog.workflow_id, interval, catalog.entries[:-1], catalog.schema).to_bytes()
             prefix = IC.digest(prefix_raw)
         save_disposition({
             'interval': interval, 'before': previous, 'after': prefix,
@@ -692,10 +691,10 @@ def main():
             if cat_path.exists():
                 prev_cat, prev_sha = IC.read_catalog(cat_path)
                 entries = (*prev_cat.entries, IC.CatalogEntry.from_wire(entry))
-                new_cat = IC.Catalog(prev_cat.workflow_id, len(entries), entries)
+                new_cat = IC.Catalog(prev_cat.workflow_id, len(entries), entries, prev_cat.schema)
                 catalog_digest = IC.publish_catalog(cat_path, new_cat, expected_digest=prev_sha)
             else:
-                new_cat = IC.Catalog(runner['workflow_id'], 1, (IC.CatalogEntry.from_wire(entry),))
+                new_cat = IC.Catalog(runner['workflow_id'], 1, (IC.CatalogEntry.from_wire(entry),), IC.CATALOG_SCHEMA)
                 catalog_digest = IC.publish_catalog(cat_path, new_cat, expected_digest=None)
         adopted_path = store / f'adopted-interval-{{n:04d}}.json'
         value = {{

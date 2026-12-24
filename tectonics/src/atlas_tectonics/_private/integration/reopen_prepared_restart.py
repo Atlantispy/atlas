@@ -68,7 +68,6 @@ CHECKPOINT = 'checkpoint-reopen.sqlite'
 COMPACT_DIRECTORY = 'compact-checkpoint'
 COMPACT_CATALOG = 'interval-catalog.json'
 STORAGE_SCHEMA = 'atlas.prepared-restart-storage.v1'
-CATALOG_BYTES = 1 << 20
 MAX_RECEIPT = 64 << 20
 MAX_SNAPSHOTS = 8192
 GROUPS = frozenset(('collar', 'native', 'exterior', 'source_audit', 'full_collar', 'spatial_audit'))
@@ -670,8 +669,7 @@ def _storage_record(storage):
             is_sha256(storage['catalog_sha256']), 'complete compact storage inventory required')
     _canonical_path(storage['catalog'], 'compact interval catalog')
     files = storage['files']
-    require(type(files) is list and 0 < len(files) <= MAX_SNAPSHOTS,
-            'bounded nonempty compact interval inventory required')
+    require(type(files) is list and files, 'nonempty compact interval inventory required')
     names = []
     for row in files:
         require(type(row) is dict and set(row) == {'filename', 'sha256', 'nbytes'} and
@@ -693,16 +691,17 @@ def storage_inventory(catalog, *, budget=None, check=lambda: None):
     typed payloads and ancestor closure when opening this complete copied set.
     """
     path = _ordinary(catalog, directory=False)
-    allowance = budget.reserve(65536+10*CATALOG_BYTES, category='reopen-storage-inventory') if budget else nullcontext()
+    size = path.stat().st_size
+    allowance = budget.reserve(65536+20*size,       # as interval_store_set.CATALOG_TRANSIENT_FACTOR
+                                category='reopen-storage-inventory') if budget else nullcontext()
     with allowance:
         check()
-        row, binding = _bounded_json(path, CATALOG_BYTES, with_binding=True)
+        row, binding = _bounded_json(path, size, with_binding=True)
         pin = binding['sha256']
         require(type(row) is dict and set(row) == {'schema', 'workflow_id', 'generation', 'entries'} and
-                row['schema'] == 'atlas.interval-catalog.v1' and is_sha256(row['workflow_id']) and
+                row['schema'] in ('atlas.interval-catalog.v1', 'atlas.interval-catalog.v2') and is_sha256(row['workflow_id']) and
                 type(row['generation']) is int and type(row['entries']) is list and
-                0 < len(row['entries']) == row['generation'] <= MAX_SNAPSHOTS,
-                'bounded complete interval catalog required')
+                0 < len(row['entries']) == row['generation'], 'complete interval catalog required')
         files = []
         for index, entry in enumerate(row['entries']):
             require(type(entry) is dict and type(entry.get('interval')) is int and
