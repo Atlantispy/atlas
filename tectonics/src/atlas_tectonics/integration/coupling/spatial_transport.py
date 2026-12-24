@@ -28,7 +28,7 @@ from atlas_tectonics._exact_runtime import selected
 from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics._validation import _float_quanta as _dyadic_integer, _quanta_float
 from atlas_tectonics.integration.heat.mimetic_heat import _enc, _q
-from atlas_tectonics.integration.coupling.regional_inventory import _width, _project
+from atlas_tectonics.integration.coupling.regional_inventory import InventoryRefused, _width, _project
 from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
 from atlas_tectonics.regional.heat3d import _cancel
 from atlas_shared.execution.budgets import _GrowingLease, _ResizableLease, _preserve_workspace, _workspace
@@ -50,7 +50,11 @@ MAX_REFINEMENTS = 32
 _FLOOR = Q(1, 2**1022)
 _SCHEMA_V1 = 'atlas.spatial-implicit-transport.v1'
 _SCHEMA_V2 = 'atlas.spatial-conservative-transport.v2'
-_METHODS = ('implicit-upwind', 'conservative-plm')
+PLM_GL3 = 'conservative-plm-gl3'
+PLM_METHODS = ('conservative-plm', PLM_GL3)
+_METHODS = ('implicit-upwind', *PLM_METHODS)
+MIDPOINT = 'midpoint-annular-clip-v1'
+GL3 = 'gl3-annular-clip-v1'
 _MESH_SCHEMA = 'atlas.source-bound-exterior-thermal-mesh.v1'
 _LIMITER_BITS = 53
 _FALLBACK_REASONS = ('moving_interface', 'no_directed_flux_moment', 'missing_start_centre',
@@ -173,7 +177,7 @@ def _point_in_face(point_q, spec, exact):
     return all(a <= x <= b for a, x, b in zip(lo, point_q, hi, strict=True))
 
 
-def _resolve_face_centre(spec, exact):
+def _resolve_face_centre(spec, exact, moment_method):
     """Return (centre_float3, disp_float3, fallback_reason) with zero invented threshold.
 
     Malformed internal face descriptions raise TectonicsError; fallback is used
@@ -187,14 +191,14 @@ def _resolve_face_centre(spec, exact):
     kind = spec.get('kind')
     if kind == 'moving_interface':
         return None, None, 'moving_interface'
-    if spec.get('moment_method') == 'midpoint-annular-clip-v1':
+    if spec.get('moment_method') == moment_method:
         disp_raw = spec.get('displacement_m')
         chart = spec.get('face_chart')
         uv_raw = spec.get('midpoint_uv')
         if disp_raw is None or chart is None or uv_raw is None:
             return None, None, 'no_directed_flux_moment'
         if type(chart) is not dict or type(uv_raw) not in (list, tuple) or len(uv_raw) != 2:
-            raise TectonicsError('midpoint-annular-clip-v1 requires face_chart dict and midpoint_uv pair')
+            raise TectonicsError(f'{moment_method} requires face_chart dict and midpoint_uv pair')
         disp_q = _vec3_exact(disp_raw, exact)
         disp = tuple(_project(v) for v in disp_q)
         origin_q = _vec3_exact(chart['origin_m'], exact)
@@ -830,7 +834,7 @@ class PreparedSpatialTransport:
             start_mesh is not None or start_mesh_id is not None
             or transfer_geometry is not None or transfer_geometry_provider is not None
         ):
-            raise TectonicsError('start_mesh, start_mesh_id and transfer_geometry apply only to conservative-plm')
+            raise TectonicsError('start_mesh, start_mesh_id and transfer_geometry apply only to PLM methods')
         if transfer_geometry is not None and transfer_geometry_provider is not None:
             raise TectonicsError('pass transfer_geometry or transfer_geometry_provider, not both')
         _cancel(cancel)
@@ -847,12 +851,13 @@ class PreparedSpatialTransport:
             else LIVE_SPATIAL.materialize_receipts_record(geometry)
         )
         encoded_bytes, encoding_scratch = LIVE_SPATIAL.graph_encoding(encode_geometry, budget, _json_encoding_capacity)
-        plan_bytes, plan_scratch = _transport_plan_capacity(rows, faces, budget, plm=(method == 'conservative-plm'))
+        plm = method in PLM_METHODS
+        plan_bytes, plan_scratch = _transport_plan_capacity(rows, faces, budget, plm=plm)
         # Physical declarations and ordering tables are call-local; they never
         # enter the persistent graph or its existing encoded identity.
         ordering_bytes = 65536 + 1024 * (16 * len(rows) + 8 * len(faces))
         ordering_bytes += 8 * _width((stock_keys, physical_surfaces)) + 8 * _physical_region_width(geometry)
-        if method == 'conservative-plm':
+        if plm:
             plm_extra = _plm_geometry_capacity(start_mesh, transfer_geometry)
             plan_bytes += 256 * len(rows) + 256 * len(faces) + plm_extra // 2
             plan_scratch += ordering_bytes + plm_extra
@@ -883,7 +888,7 @@ class PreparedSpatialTransport:
                     a, b = _q(row['start_volume_m3'], exact), _q(row['end_volume_m3'], exact)
                     keys[key] = len(keys); start.append(a); end.append(b)
                 nc = len(keys)
-                if method == 'conservative-plm':
+                if plm:
                     transfers = []
                     face_meta = []
                     for row in faces:
@@ -946,7 +951,7 @@ class PreparedSpatialTransport:
                 self._order, self._inverse = order, tuple(inverse)
                 self._keys, self._start, self._end = tuple(keys), tuple(start), tuple(end)
                 self._transfers, self._diagonal = tuple(transfers), diagonal
-                if method == 'conservative-plm':
+                if plm:
                     self._matrix = None
                     self._floor = ()
                     self._wide = 0
@@ -1130,6 +1135,22 @@ class PreparedSpatialTransport:
         fallback_vols = {r: CarrySum(zero) for r in _FALLBACK_REASONS}
         fallback_subcounts = {r: 0 for r in _FALLBACK_SUBREASONS}
         fallback_subvols = {r: CarrySum(zero) for r in _FALLBACK_SUBREASONS}
+        mismatch_count = 0
+        gl3 = self._method == PLM_GL3
+        mismatch_volume = CarrySum(zero) if gl3 else None
+        moment_method = GL3 if gl3 else MIDPOINT
+
+        def resolve(spec, fi):
+            nonlocal mismatch_count
+            xf, disp, reason = _resolve_face_centre(spec, exact, moment_method)
+            if reason is None:
+                if not gl3 or spec.get('moment_method') != GL3:
+                    disp = tuple(0.5 * d for d in disp)
+                elif spec.get('flux_mismatch'):
+                    mismatch_count += 1
+                    mismatch_volume.add(transfers[fi][2])
+            return xf, disp, reason
+
         elig_by_cell = [() for _ in range(nc)]
         face_offsets = {}
         tgeom = transfer_geometry or {}
@@ -1176,8 +1197,7 @@ class PreparedSpatialTransport:
                         digest.update(spec_json)
                         has_spec = True
                         del norm_spec, spec_json, fid_json
-                        xf, disp, r_reason = _resolve_face_centre(spec, exact)
-                        resolved[fi] = (xf, disp, r_reason)
+                        resolved[fi] = resolve(spec, fi)
                         spec = None
                         spec_lease.resize(0)
                 digest.update(b'}')
@@ -1206,7 +1226,7 @@ class PreparedSpatialTransport:
                         xf, disp, reason = resolved[fi]
                     else:
                         fid = None if face_meta[fi][0] is _MISSING else face_meta[fi][0]
-                        xf, disp, reason = _resolve_face_centre(tgeom.get(fid), exact)
+                        xf, disp, reason = resolve(tgeom.get(fid), fi)
                     if reason is not None:
                         if reason in _FALLBACK_REASON_SET:
                             fallback_counts[reason] += 1
@@ -1218,7 +1238,7 @@ class PreparedSpatialTransport:
                             fallback_subvols[reason].add(transfers[fi][2])
                     else:
                         unswept = (xf[0] - xi[0], xf[1] - xi[1], xf[2] - xi[2])
-                        swept = (unswept[0] - 0.5*disp[0], unswept[1] - 0.5*disp[1], unswept[2] - 0.5*disp[2])
+                        swept = (unswept[0] - disp[0], unswept[1] - disp[1], unswept[2] - disp[2])
                         elig.append(fi)
                         face_offsets[fi] = (swept, unswept)
                 elig_by_cell[i] = tuple(elig)
@@ -1237,16 +1257,27 @@ class PreparedSpatialTransport:
             centre_kind_counts=kind_counts,
             directed_moment_rule=(
                 'Stage 1 exact-point rule (u_n face enclosure excludes zero, exact matching-sign denominator enclosure, '
-                'coplanar polygon containment or collar_box bounds); or midpoint-annular-clip-v1 receipt one-way rule '
-                '(o_hi == 0, d_lo > 0, midpoint F_mid > 0, 80-digit scalar annular clip, coplanar polygon containment; '
-                'no cutoff)'
+                'coplanar polygon containment or collar_box bounds); or ' + (
+                    'gl3-annular-clip-v1 receipt one-way rule (positive integrated flux, '
+                    '80-digit scalar moments, coplanar polygon containment)' if gl3 else
+                    'midpoint-annular-clip-v1 receipt one-way rule '
+                    '(o_hi == 0, d_lo > 0, midpoint F_mid > 0, 80-digit scalar annular clip, coplanar polygon containment; '
+                    'no cutoff)'
+                )
             ),
             reconstruction='distance-weighted constrained least-squares PLM (w=1/d^2, SVD rank with numpy eps*max(shape)*s0)',
-            half_displacement_rule='x_f - 0.5 * displacement_m (exact for pure translation; discrete midpoint approximation for finite rotation)',
+            half_displacement_rule=(
+                'GL3 uses full displacement at flux-weighted crossing time, exact points use half' if gl3 else
+                'x_f - 0.5 * displacement_m (exact for pure translation; discrete midpoint approximation for finite rotation)'
+            ),
             limiter='shared exact mixture limiter with donor-included specific bounds, unswept-endpoint MC bounds, eligible-only V_rem=0 recentering, floor-down B=53',
             limiter_bits=_LIMITER_BITS,
             option_a=True,
-            inter_step_rounding='single per-cell binary64 end concentration (v1 rule); exact_projection_accounts retains rounding only',
+            inter_step_rounding=(
+                f'{PLM_GL3}: binary64 heat density at outflow or transit mixing, '
+                'then binary64 end concentrations; signed local accounts include both projections' if gl3 else
+                'single per-cell binary64 end concentration (v1 rule); exact_projection_accounts retains rounding only'
+            ),
             transfer_geometry_id=transfer_geom_id,
         )
         return dict(
@@ -1263,6 +1294,10 @@ class PreparedSpatialTransport:
             fallback_shares=fb_shares,
             fallback_subcounts=fallback_subcounts,
             fallback_subshares=fb_subshares,
+            flux_mismatch_count=mismatch_count,
+            flux_mismatch_volume_share=(
+                float(mismatch_volume.total() / total_moved) if mismatch_count and total_moved > zero else 0.0
+            ),
             binding=binding,
         )
 
@@ -1305,7 +1340,7 @@ class PreparedSpatialTransport:
         krylov_iterations counts every solve, kept or not.
         """
         nc = len(self._keys); nf = len(self._transfers)
-        if self._method == 'conservative-plm':
+        if self._method in PLM_METHODS:
             return self._advance_plm(stocks, state_id=state_id, source_stage_id=source_stage_id,
                                      max_projection_errors=max_projection_errors,
                                      nonnegative_fields=nonnegative_fields, cancel=cancel)
@@ -1533,7 +1568,23 @@ class PreparedSpatialTransport:
                     _add_profile(prof, _mul_bits(_exact_bits(transfers[fi][2]), _exact_bits(val)))
             return _sum_profile_bits(prof)
 
+        heat = 'enthalpy_j'
         float_bits = (1024, 1075)
+
+        def heat_density(value):
+            try:
+                rounded = _project(value)
+            except InventoryRefused:
+                return value
+            if not math.isfinite(rounded) or (rounded == 0. and value != zero):
+                return value
+            return exact(rounded)
+
+        def heat_space(stock_bits, volume_bits):
+            product = _mul_bits(volume_bits, float_bits)
+            return 16 * (_rational_storage(float_bits) + _rational_storage(product)
+                         + _rational_storage(_difference_bits(stock_bits, product)))
+
         with self._operation(cancel, allowance) as leases:
             live_lease = leases.enter_context(_ResizableLease(self._budget, category='spatial-transport-step'))
             flux_live_bytes = 0
@@ -1590,13 +1641,44 @@ class PreparedSpatialTransport:
             }
             # Constant-field check per field; global fast path requires every cell (including transit) to match.
             is_const = {name: len(densities[name]) == 1 for name in field_names}
-            all_const = bool(field_names) and all(is_const.values())
-            if all_const:
-                for name in field_names:
-                    c0 = next(iter(densities[name]))
-                    if any(exact_old[name][i] != c0 * self._start[i] for i in range(nc) if groups[i] == 'transit'):
-                        all_const = False
-                        break
+
+            def uniform(name):
+                if not is_const[name]:
+                    return False
+                c0 = next(iter(densities[name]))
+                return all(exact_old[name][i] == c0 * self._start[i] for i in plm['topo'])
+
+            nonuniform_heat = heat in exact_old and not uniform(heat)
+            all_const = bool(field_names) and not nonuniform_heat and all(
+                uniform(name) for name in field_names if name != heat
+            )
+            # The unrounded field alone decides the uniform shortcut. Do not create a
+            # gradient or a mixing charge for a genuinely uniform non-dyadic field.
+            start_error = None
+            gl3 = self._method == PLM_GL3
+            if gl3 and nonuniform_heat:
+                heat_lease = leases.enter_context(_ResizableLease(self._budget, category='spatial-transport-step'))
+                heat_bytes = 128 + 32 * nc + sum(
+                    heat_space(_exact_bits(exact_old[heat][i]), _exact_bits(self._start[i]))
+                    for i in range(nc) if out_faces[i] and conc[heat][i] != zero
+                )
+                heat_lease.resize(heat_bytes)
+                start_error = [zero] * nc
+                densities.pop(heat)
+                h = list(conc[heat])
+                for i in range(nc):
+                    # A stencil-only neighbour sends no factor into the graph. Keep its
+                    # exact extrema so that rounding cannot tighten a different donor.
+                    if not out_faces[i] or h[i] == zero:
+                        continue
+                    _cancel(cancel)
+                    rounded = heat_density(h[i])
+                    if rounded != h[i]:
+                        start_error[i] = exact_old[heat][i] - self._start[i] * rounded
+                        h[i] = rounded
+                    del rounded
+                conc[heat] = tuple(h)
+                del h
             # Keep B-G deviation reporting separate so positive-start transit nodes are still reported.
             b_ne_g_cells = 0
             max_abs_b_m1 = zero
@@ -1677,9 +1759,10 @@ class PreparedSpatialTransport:
                             for j in pos_spec_cells:
                                 val = exact_old[name][j]
                                 if val != zero:
-                                    spec_est += 16 * _rational_storage(
-                                        _div_bits(_exact_bits(val), mass_actual_bits[j])
-                                    )
+                                    val_bits = (_mul_bits(_exact_bits(self._start[j]), _exact_bits(conc[name][j]))
+                                                if name == heat and start_error is not None and start_error[j] != zero
+                                                else _exact_bits(val))
+                                    spec_est += 16 * _rational_storage(_div_bits(val_bits, mass_actual_bits[j]))
                                 else:
                                     spec_est += 16 * _rational_storage((1, 1))
                         live_lease.resize(conc_live_bytes + mass_live_bytes + spec_est)
@@ -1687,7 +1770,9 @@ class PreparedSpatialTransport:
                             _cancel(cancel)
                             tbl = {}
                             for j in pos_spec_cells:
-                                val = exact_old[name][j]
+                                val = (self._start[j] * conc[name][j]
+                                       if name == heat and start_error is not None and start_error[j] != zero
+                                       else exact_old[name][j])
                                 tbl[j] = val / mass_i[j] if val != zero else zero
                             specific[name] = tbl
                         del tbl
@@ -2026,6 +2111,9 @@ class PreparedSpatialTransport:
                             _add_profile(st_prof, _exact_bits(moved[name][fi]))
                         st_bits = _sum_profile_bits(st_prof)
                         ctr_bits = _div_bits(st_bits, actual_vol_bits)
+                        if name == heat and start_error is not None:
+                            heat_lease.resize(heat_bytes + heat_space(st_bits, actual_vol_bits))
+                            ctr_bits = (max(ctr_bits[0], float_bits[0]), max(ctr_bits[1], float_bits[1]))
                         fan_add = sum(16 * _rational_storage(_mul_bits(fb, ctr_bits)) for fb in fan_f_bits)
                         field_scratch = vol_scratch + 16 * (_rational_storage(st_bits) + _rational_storage(ctr_bits))
                         live_lease.resize(flux_live_bytes + field_scratch + fan_add)
@@ -2035,6 +2123,13 @@ class PreparedSpatialTransport:
                             zero, check,
                         )
                         c_tr = avail_stock / avail_vol
+                        if name == heat and start_error is not None:
+                            rounded = heat_density(c_tr)
+                            if rounded != c_tr:
+                                start_error[u] = avail_stock - avail_vol * rounded
+                                heat_bytes += 16 * _rational_storage(_exact_bits(start_error[u]))
+                            c_tr = rounded
+                            del rounded
                         for fi in out_f:
                             val = transfers[fi][2] * c_tr
                             moved[name][fi] = val
@@ -2046,7 +2141,7 @@ class PreparedSpatialTransport:
                         zero_corr_all.add(transfers[fi][2])
                     del avail_vol
                     live_lease.resize(flux_live_bytes)
-            # Step 5: exact flux balance + single per-cell binary64 end-concentration rounding (v1 rule).
+            # Step 5: retain the full signed balance, project only the moving stock.
             exact_new, exact_faces, exact_residual, binary_residual, projected = {}, {}, {}, {}, {}
             field_errors = {}
             results_bytes = 0
@@ -2055,6 +2150,7 @@ class PreparedSpatialTransport:
                 _cancel(cancel)
                 old = exact_old[name]
                 mv = moved[name]
+                shifts = start_error if name == heat else None
                 new_list, res_list, c_end_list = [], [], []
                 max_f_nb = max_f_db = 1
                 max_s_nb = max_s_db = 1
@@ -2084,6 +2180,14 @@ class PreparedSpatialTransport:
                     ni_bits = _mul_bits(_exact_bits(self._end[i]), float_bits) if self._end[i] > zero else (1, 1)
                     res_bits = _difference_bits(ne_bits, ni_bits)
                     proj_bits = _difference_bits(ni_bits, float_bits)
+                    if shifts is not None and shifts[i] != zero:
+                        shift_bits = _exact_bits(shifts[i])
+                        working = _difference_bits(ne_bits, shift_bits)
+                        end_error = _difference_bits(res_bits, shift_bits)
+                        est_field_bytes += 16 * (
+                            _rational_storage(working) + _rational_storage(_div_bits(working, _exact_bits(self._end[i])))
+                            + _rational_storage(end_error) + _rational_storage(_difference_bits(end_error, shift_bits))
+                        )
                     est_field_bytes += 16 * (
                         _rational_storage(ne_bits) + _rational_storage(ni_bits)
                         + _rational_storage(res_bits) + _rational_storage(proj_bits)
@@ -2097,8 +2201,10 @@ class PreparedSpatialTransport:
                     new_exact = (old[i] + in_sum) - out_sum
                     v_end = self._end[i]
                     if v_end > zero:
-                        c_end = exact(_project(new_exact / v_end))
+                        working_stock = new_exact if shifts is None or shifts[i] == zero else new_exact - shifts[i]
+                        c_end = exact(_project(working_stock / v_end))
                         new_i = v_end * c_end
+                        del working_stock
                     else:
                         c_end = zero
                         new_i = zero
@@ -2115,8 +2221,16 @@ class PreparedSpatialTransport:
                 residual = tuple(res_list)
                 binary = np.asarray(list(map(_project, new)))
                 projection = tuple(v - exact(float(f)) for v, f in zip(new, binary, strict=True))
-                error = (tree_sum(nc, lambda i, r=residual: abs(r[i]), zero, check)
-                         + tree_sum(nc, lambda i, p=projection: abs(p[i]), zero, check))
+                if shifts is None:
+                    local = tree_sum(nc, lambda i, r=residual: abs(r[i]), zero, check)
+                else:
+                    # Opposite start and end errors must not cancel in the absolute allowance.
+                    local = tree_sum(nc, lambda i: abs(residual[i]) if shifts[i] == zero else
+                                     abs(shifts[i]) + abs(residual[i] - shifts[i]), zero, check)
+                    shifts = start_error = None
+                    heat_lease.resize(0)
+                error = local + tree_sum(nc, lambda i, p=projection: abs(p[i]), zero, check)
+                del local
                 if error > bounds[name]:
                     raise TectonicsError(f'{name} exact local projection residual exceeds declared bound')
                 exact_new[name], exact_faces[name], exact_residual[name] = new, moved_t, residual
@@ -2124,19 +2238,26 @@ class PreparedSpatialTransport:
                 # Account cumulatively across all simultaneously retained fields (matching v1:1187).
                 flux_live_bytes = max(0, flux_live_bytes - mv_bytes_name)
                 results_bytes += 16 * sum(map(_width, (old, new, moved_t, residual, projection)))
-                live_lease.resize(flux_live_bytes + results_bytes)
                 meta_enc_pre += 4 * total_f_bytes
                 for vec in (old, new, residual, projection):
                     meta_enc_pre += sum(4 * _rational_encoding_storage(_exact_bits(v)) for v in vec)
-                # Reported only, so saved as the nearest double: exact, they widen with every interval.
+                # Round only the two reports, then book their actual encodings.
+                reported = exact(_project(error))
+                del error
+                signed = exact(_project(tree_sum(nc, residual.__getitem__, zero, check)))
+                packing = 4 * sum(_rational_encoding_storage(_exact_bits(x)) for x in (reported, bounds[name], signed))
+                live_lease.resize(live_lease.count + packing)
+                results_bytes += packing
                 field_errors[name] = dict(
-                    sum_absolute_local_and_binary_residual=_enc(exact(_project(error))),
+                    sum_absolute_local_and_binary_residual=_enc(reported),
                     allowed=_enc(bounds[name]),
-                    signed_total_projection=_enc(exact(_project(tree_sum(nc, residual.__getitem__, zero, check)))),
+                    signed_total_projection=_enc(signed),
                     max_transfer_bits=[max_f_nb, max_f_db],
                     max_stock_bits=[max_s_nb, max_s_db],
                     encoded_transfer_bytes_est=total_f_bytes,
                 )
+                del signed, reported
+                live_lease.resize(flux_live_bytes + results_bytes)
                 projected['stock:' + name] = binary
                 projected['density:' + name] = np.asarray(list(map(_project, c_end_list)))
             zero_share = {
@@ -2157,7 +2278,8 @@ class PreparedSpatialTransport:
                 state_id=state_id,
                 source_stage_id=source_stage_id,
                 cell_ids=list(self._keys),
-                method='explicit conservative limited-slope FFSL-PLM (B=53, Option A, single end-concentration rounding)',
+                method=('explicit conservative limited-slope FFSL-PLM (B=53, Option A, conservative-plm-gl3)'
+                        if gl3 else 'explicit conservative limited-slope FFSL-PLM (B=53, Option A, single end-concentration rounding)'),
                 geometry_binding=plm['binding'],
                 exact_input_stocks={k: list(map(_enc, v)) for k, v in exact_old.items()},
                 exact_stocks={k: list(map(_enc, v)) for k, v in exact_new.items()},
@@ -2184,9 +2306,14 @@ class PreparedSpatialTransport:
                 ),
                 b_ne_g_cells=b_ne_g_cells,
                 max_abs_b_minus_1=float(max_abs_b_m1),
-                numerical_contract='projection accounts are signed numerical errors, never physical sources',
+                numerical_contract=('signed numerical accounts only; enthalpy allowance charges absolute start or '
+                                    'mixing, end and binary stock errors separately' if gl3 else
+                                    'projection accounts are signed numerical errors, never physical sources'),
                 accuracy='first-order fallback where directed moment, centre or slope unavailable; FFSL-PLM limited-slope otherwise',
             )
+            if gl3:
+                metadata.update(flux_mismatch_count=plm['flux_mismatch_count'],
+                                flux_mismatch_volume_share=plm['flux_mismatch_volume_share'])
             enc_est = 8192 + 3 * _width(metadata)
             if results_bytes + enc_est > live_lease.count:
                 live_lease.resize(results_bytes + enc_est)

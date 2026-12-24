@@ -1162,12 +1162,11 @@ class Stage2Wiring(unittest.TestCase):
 
             # 2. Live provider + PreparedSpatialTransport covering:
             #    - shell-cut u_n=0 edge accepted (outward s=+1 and inward s=-1)
-            #    - moving-cut reference (|y_c - 0.5| <= 1e-12; documents ~0.401 time-integral discrepancy)
+            #    - moving-cut position and crossing time from the clipped strip
             #    - two-way velocity skip (W._one_way truthy dict, query_count == 0, no KeyError)
             #    - native-contact normal_polynomial skip (query_count == 0)
             #    - moving receipt -> fallback_counts['moving_interface']
-            #    - midpoint_empty (empty poly AND F_mid <= 0 guard before division)
-            #    - midpoint_flux_mismatch
+            #    - zero integrated flux and a retained face outside its receipt bounds
             omega_rot = (Q(0), Q(-1), Q(0))
             n0_mc = (Q(math.sin(0.5)), Q(1), Q(math.cos(0.5)))
             sup_shell = self._make_support(
@@ -1206,7 +1205,7 @@ class Stage2Wiring(unittest.TestCase):
                 ),
                 'cert_in': self._fixed_receipt(
                     support_id='sup-in', logical_cell_id='c_recv',
-                    origin=(Q(0), Q(0), Q(0)), eu=(Q(1), Q(0), Q(0)), ev=(Q(0), Q(1), Q(0)),
+                    origin=(Q(0), Q(0), Q(0)), eu=(Q(0), Q(1), Q(0)), ev=(Q(1), Q(0), Q(0)),
                     normal=(Q(0), Q(0), Q(-1)), bounds=((Q(0), Q(1)), (Q(0), Q(1))),
                     out_bounds=(Q(0), Q(0)), in_bounds=(Q(7, 24), Q(7, 24)),
                 ),
@@ -1242,11 +1241,14 @@ class Stage2Wiring(unittest.TestCase):
                     normal=(Q(0), Q(0), Q(1)), bounds=((Q(1), Q(2)), (Q(0), Q(1))),
                     out_bounds=(Q(1), Q(1)), in_bounds=(Q(0), Q(0)),
                 ),
+                # Same moving cut as cert_mc on a shorter strip. The last node is empty.
+                # First half gives 3/16. For y in [0, 1/4] the remaining duration is asin(y/x),
+                # between y/x and 1.04 y/x. Thus total lies in [7/32, 11/50] and GL3 gives 13/48.
                 'cert_mm': self._fixed_receipt(
-                    support_id='sup-shell', logical_cell_id='c_donor',
+                    support_id='sup-mc', logical_cell_id='c_donor',
                     origin=(Q(0), Q(0), Q(0)), eu=(Q(1), Q(0), Q(0)), ev=(Q(0), Q(1), Q(0)),
-                    normal=(Q(0), Q(0), Q(1)), bounds=((Q(0), Q(1)), (Q(0), Q(1))),
-                    out_bounds=(Q(1), Q(1)), in_bounds=(Q(0), Q(0)),
+                    normal=(Q(0), Q(0), Q(1)), bounds=((Q(1), Q(2)), (Q(0), Q(1, 4))),
+                    out_bounds=(Q(7, 32), Q(11, 50)), in_bounds=(Q(0), Q(0)),
                 ),
             }
             receipts['cert_in'].pop('axis')
@@ -1284,7 +1286,7 @@ class Stage2Wiring(unittest.TestCase):
 
             def provider(needed_transfers):
                 for fi, fid, spec, reason in SO._plm_geometry_provider(
-                    graph, needed_transfers, differential_partition=part, budget=budget,
+                    graph, needed_transfers, differential_partition=part, budget=budget, gl3=True,
                 ):
                     if spec is not None:
                         seen_specs[fid] = spec
@@ -1296,14 +1298,14 @@ class Stage2Wiring(unittest.TestCase):
                     graph,
                     [(3, 'f_tw', 'cert_tw', 'c_donor', 'c_recv'),
                      (4, 'f_np', 'cert_np', 'c_donor', 'c_recv')],
-                    differential_partition=part, budget=budget,
+                    differential_partition=part, budget=budget, gl3=True,
                 ))
             self.assertEqual(len(query_calls), 0)
             self.assertEqual([(x[1], x[2], x[3]) for x in skip_only],
                              [('f_tw', None, 'two_way_velocity'), ('f_np', None, 'native_contact')])
 
             with PreparedSpatialTransport(
-                graph, budget=budget, method='conservative-plm', start_mesh=mesh,
+                graph, budget=budget, method='conservative-plm-gl3', start_mesh=mesh,
                 transfer_geometry_provider=provider,
             ) as op:
                 res = op.advance({'c': [Q(0), Q(1), Q(2)]}, state_id='s2t1', source_stage_id='flow',
@@ -1315,36 +1317,42 @@ class Stage2Wiring(unittest.TestCase):
             self.assertEqual(sub['two_way_velocity'], 1)
             self.assertEqual(sub['native_contact'], 1)
             self.assertEqual(sub['midpoint_empty'], 2)
-            self.assertEqual(sub['midpoint_flux_mismatch'], 1)
-            self.assertEqual(fb['no_directed_flux_moment'], 5)
+            self.assertEqual(sub['midpoint_flux_mismatch'], 0)
+            self.assertEqual(fb['no_directed_flux_moment'], 4)
+            self.assertEqual(rec['flux_mismatch_count'], 1)
+            self.assertAlmostEqual(rec['flux_mismatch_volume_share'], 1 / 9)
             self.assertNotIn('opposite_volume_enclosure', seen_specs['f_out'])
+            self.assertAlmostEqual(float(_q(seen_specs['f_mm']['midpoint_uv'][1])), 1 / 8, places=12)
             self.assertNotIn('flux_denominator_enclosure', seen_specs['f_out'])
 
-            # Outward (s=+1) and inward (s=-1) agree on analytic quarter-annulus centre.
-            expected_u = 45.0 * math.pi / 224.0
-            expected_v = 45.0 / 112.0
-            for fid in ('f_out', 'f_in'):
+            # The inward chart swaps the tangents. The same physical flux weights x = u or x = v.
+            expected_x = 45.0 * math.pi / 224.0
+            expected_y = 45.0 / 112.0
+            for fid, x_axis in (('f_out', 0), ('f_in', 1)):
                 uv = [_q(v) for v in seen_specs[fid]['midpoint_uv']]
-                self.assertAlmostEqual(float(uv[0]), expected_u, places=14)
-                self.assertAlmostEqual(float(uv[1]), expected_v, places=14)
+                self.assertAlmostEqual(float(uv[x_axis]), expected_x, places=14)
+                self.assertAlmostEqual(float(uv[1 - x_axis]), expected_y, places=14)
 
-            # Moving-cut reference: midpoint y_c == 0.5 within 1e-12 (discrepancy vs ~0.401 documented).
+            # Integrate x over 1 <= x <= 2, x sin(t - 1/2) <= y <= 1 at the symmetric nodes.
             mc_uv = [float(_q(v)) for v in seen_specs['f_mc']['midpoint_uv']]
-            self.assertLessEqual(abs(mc_uv[1] - 0.5), 1e-12)
-            self.assertAlmostEqual(0.5 - 1.25 * (1.0 - math.sin(1.0)) / 2.0, 0.40092, places=4)
+            h = math.sqrt(3 / 5) / 2
+            self.assertAlmostEqual(mc_uv[1], 0.5 - 1.25 * (5 / 9) * math.sin(h)**2, places=12)
+            t_mean = _q(seen_specs['f_mc']['t_mean'])
+            self.assertAlmostEqual(float(t_mean), 0.5 - (14 / 9) * (5 / 9) * h * math.sin(h), places=12)
+            self.assertAlmostEqual(mc_uv[1], 0.5 - 1.25 * (1.0 - math.sin(1.0)) / 2.0, places=4)
 
             # Displacement check: componentwise-negated omega, unpacked (x_start, rot_radius), omega==0 -> exact zero.
             mc_xf = (Q(float(mc_uv[0])), Q(float(mc_uv[1])), Q(0))
             disp_q = tuple(_q(v) for v in seen_specs['f_mc']['displacement_m'])
             with B._Arena(budget) as arena:
                 x_start, rot_radius = W._rotated_normal(
-                    mc_xf, tuple(-q for q in omega_rot), Q(1), Q(1), level=10, arena=arena,
+                    mc_xf, tuple(-q for q in omega_rot), t_mean, t_mean, level=10, arena=arena,
                 )
                 zero_start, zero_rad = W._rotated_normal(mc_xf, (Q(0), Q(0), Q(0)), Q(1), Q(1), level=10, arena=arena)
             disp_analytic = (
-                float(mc_xf[0]) * (1.0 - math.cos(1.0)),
+                float(mc_xf[0]) * (1.0 - math.cos(t_mean)),
                 0.0,
-                float(mc_xf[0]) * math.sin(1.0),
+                float(mc_xf[0]) * math.sin(t_mean),
             )
             err_norm = math.sqrt(sum((float(disp_q[k]) - disp_analytic[k]) ** 2 for k in range(3)))
             self.assertLessEqual(err_norm, float(rot_radius) + 1e-15)
@@ -1352,7 +1360,7 @@ class Stage2Wiring(unittest.TestCase):
             self.assertEqual(tuple(mc_xf[k] - zero_start[k] for k in range(3)), (Q(0), Q(0), Q(0)))
             self.assertEqual(zero_rad, Q(0))
             print('STAGE2_T1', json.dumps(dict(
-                shell_uv=[round(expected_u, 12), round(expected_v, 12)],
+                shell_uv=[round(expected_x, 12), round(expected_y, 12)],
                 mc_y_c=mc_uv[1],
                 mc_time_avg_ref=round(0.5 - 1.25 * (1.0 - math.sin(1.0)) / 2.0, 6),
                 disp_err=err_norm,
@@ -1677,20 +1685,29 @@ class Stage2Wiring(unittest.TestCase):
              mock.patch.object(FID, 'samples_saved', return_value=nullcontext()), \
              mock.patch('atlas_tectonics._private.codecs.compact_restart_patch.require_capture_route'), \
              mock.patch('atlas_shared.machine.resources_monitor.launch_load', return_value=0):
+            legacy = SimpleNamespace(metadata=lambda key: {'exterior_owner': None})
+            saved = SimpleNamespace(metadata=lambda key: {'exterior_owner': {
+                'schema': 'atlas.spatial-exterior-owner.v1', 'method': 'conservative-plm'}})
+            advance = dict(guard=dummy_guard, record={}, save=lambda: None, query_checkpoints=None, finish=None)
             for fn, extra in (
                 (FID.create_root, dict(open_store=None, finish_root=None)),
-                (FID.reopen_root, dict(store=None, expected_root={})),
-                (FID.advance_first_interval, dict(store=None, expected_root={}, guard=dummy_guard,
-                                                  record={}, save=lambda: None, query_checkpoints=None,
-                                                  finish=None)),
+                (FID.reopen_root, dict(store=legacy, expected_root={'root_key': 'root'})),
+                (FID.advance_first_interval, dict(store=legacy, expected_root={'root_key': 'root'}, **advance)),
             ):
                 for kw in ({}, {'transport_method': 'conservative-plm'}):
                     with self.assertRaises(StopIteration):
                         fn(dummy_m, budget=None, artifacts=Path('.'), phase=lambda *_: None, **extra, **kw)
-        self.assertEqual(seen_calls, [
-            'implicit-upwind', 'conservative-plm',
-            'implicit-upwind', 'conservative-plm',
-            'implicit-upwind', 'conservative-plm',
+            for fn, extra in (
+                (FID.reopen_root, dict(store=saved, expected_root={'root_key': 'root'})),
+                (FID.advance_first_interval, dict(store=None, expected_root={'transport_method': 'conservative-plm-gl3'},
+                                                  **advance)),
+                (FID.advance_successor_interval, dict(store=legacy, expected_root={'root_key': 'root'},
+                                                      lineage=None, **advance)),
+            ):
+                with self.assertRaises(StopIteration):
+                    fn(dummy_m, budget=None, artifacts=Path('.'), phase=lambda *_: None, **extra)
+        self.assertEqual(seen_calls, ['implicit-upwind', 'conservative-plm'] * 3 + [
+            'conservative-plm', 'conservative-plm-gl3', 'implicit-upwind',
         ])
 
         # Part 2: drive REAL fresh_interval_driver.admission wrapper with stand-ins down to initial_spatial_owner.

@@ -773,7 +773,7 @@
       "id": "atlas.transport.chain-accuracy",
       "module": "tectonics/tests/integration/test_spatial_transport_accuracy.py",
       "entry_point": "measurements, Chain, Stage1PLM, Stage2Wiring, Stage2Saves and Stage2SavesWiring",
-      "purpose": "Compare implicit transport with an independent recurrence, exact local accounts and continuous translation on a uniform chain, and verify opt-in conservative-plm accuracy, midpoint receipt wiring, compact mesh/graph reads and save/restore identity.",
+      "purpose": "Compare implicit transport with an independent recurrence, exact local accounts and continuous translation on a uniform chain, and verify opt-in conservative-plm accuracy, conservative-plm-gl3 flux-weighted position and time on both face axes and moving cuts, receipt mismatch reporting, compact mesh/graph reads and save/restore identity.",
       "process": "Offline material transport comparison",
       "owner": "Atlas tectonics",
       "consumers": ["Transport accuracy reviewers"],
@@ -782,7 +782,7 @@
       "classification_refs": ["https://github.com/Atlantispy/atlas/issues/76","tectonics/docs/how-it-works/06-physical-integration.md"],
       "execution": {"stages":["offline comparison","unit tests"],"trigger":"Module invocation for ladders, unittest for small route controls","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"Python module and unittest"},
       "on_failure": "Fail on refusal, broken accounting or discrete disagreement above 1e-12. Report continuum error, bounds and widths.",
-      "affected_by": ["Graph order, finite inventory, concentration projection, implicit transport and reference profiles"],
+      "affected_by": ["Graph order, finite inventory, concentration projection, implicit transport, reference profiles, face charts and annular moments"],
       "evidence": ["tectonics/tests/integration/test_spatial_transport_accuracy.py","tectonics/docs/how-it-works/06-physical-integration.md"]
     },
     {
@@ -1190,7 +1190,7 @@
       "id": "atlas.restart.full-core-fixtures",
       "module": "tectonics/tests/integration/test_fresh_reader_core.py",
       "entry_point": "FreshReaderTests and ChainRestartTests.test_full_core_request_survives_reader_restart",
-      "purpose": "Cover routing, restart, adopted roots, stale catalogue pins, full receipt acceptance, overlap downgrade refusal, proof failure, incomplete evidence and changed successor identities or digests.",
+      "purpose": "Cover routing, restart, adopted roots, explicit and legacy root transport methods, stale catalogue pins, full receipt acceptance, overlap downgrade refusal, proof failure, incomplete evidence and changed successor identities or digests.",
       "process": "Fresh interval restart",
       "owner": "Atlas restart reader",
       "consumers": ["Fresh reader finalisation and adoption"],

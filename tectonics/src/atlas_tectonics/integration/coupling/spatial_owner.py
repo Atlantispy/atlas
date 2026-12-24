@@ -29,7 +29,9 @@ from atlas_tectonics.integration.geometry.collar_geometry import _partition
 from atlas_tectonics.integration.heat.mimetic_heat import EXTREMUM, MimeticGeometry, PreparedMimeticHeat3D, _enc, _q
 from atlas_tectonics.integration.coupling.regional_inventory import ComponentRegistry, _width, _project
 from atlas_tectonics.integration.coupling.spatial_ale import SpatialALEGraph, close_spatial_ale
-from atlas_tectonics.integration.coupling.spatial_transport import PreparedSpatialTransport, SpatialTransportResult
+from atlas_tectonics.integration.coupling.spatial_transport import (
+    GL3, MIDPOINT, PLM_GL3, PLM_METHODS, PreparedSpatialTransport, SpatialTransportResult,
+)
 from atlas_tectonics.integration.coupling.spatial_reservoir import FiniteStockProposal, PreparedFiniteStocks
 from atlas_tectonics.regional.collar3d import RegionalCollarSourceFlowStage
 from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
@@ -289,7 +291,7 @@ def _read_receipt(record, certificate, names, face_names):
     return out
 
 
-def _plm_geometry_provider(geometry, needed_transfers, *, differential_partition, budget):
+def _plm_geometry_provider(geometry, needed_transfers, *, differential_partition, budget, gl3=False):
     from decimal import Decimal, localcontext
     from atlas_shared.execution.budgets import _ResizableLease
     from atlas_tectonics.integration.geometry import circular_moments as CM
@@ -298,9 +300,10 @@ def _plm_geometry_provider(geometry, needed_transfers, *, differential_partition
     from atlas_tectonics.integration.geometry import volume_overlap as O
     from atlas_tectonics.integration.geometry import wall_measures as W
 
-    zero_d = Decimal(0)
-    two_d = Decimal(2)
-    thousand_d = Decimal(1000)
+    if gl3:
+        with localcontext() as ctx:
+            ctx.prec = 80
+            first_node = Q((1 - (Decimal(3) / 5).sqrt()) / 2)
     supports = None if differential_partition is None else differential_partition.supports
     compact_view = getattr(supports, 'view', None) if supports is not None else None
     has_support_index = compact_view is not None and hasattr(compact_view, 'support_index')
@@ -397,60 +400,76 @@ def _plm_geometry_provider(geometry, needed_transfers, *, differential_partition
                 face_tuple = (origin_q, eu_q, ev_q, n_q, bounds_q)
                 a, b, _c = W._wall_velocities(face_tuple, omega_d)
                 a_t, b_t = s * a, s * b
-                mid = dt / 2
-                with B._Arena(budget) as arena:
-                    poly = W._rectangle(bounds_q)
-                    for name, sign in component['constraints']:
-                        normal_box, off_mid = G._constraint_boxes(
-                            record_sup['constraints'][name], mid, mid, 10, arena,
-                        )
-                        n_mid = tuple((lo + hi) / 2 for lo, hi in normal_box)
-                        line = tuple(sign * q for q in W._line(face_tuple, n_mid, off_mid))
-                        poly = W._clip2(poly, line, arena)
-                        if not poly:
-                            break
-                    if not poly:
+                shift = (O._dot(origin_q, eu_q), O._dot(origin_q, ev_q))
+                offset2 = O._dot(origin_q, n_q) ** 2
+                outer_r2 = layer.top_radius_m ** 2 - offset2
+                inner_r2 = layer.bottom_radius_m ** 2 - offset2
+                constraints = [(G._decode_constraint_inputs(record_sup['constraints'][name]), sign)
+                               for name, sign in component['constraints']]
+                # A stationary cut has the same moments at every node.
+                nodes = ((dt / 2, 18),)
+                if gl3 and any(c[0] != 'fixed-plane' for c, _ in constraints):
+                    first = dt * first_node
+                    nodes = ((first, 5), (dt / 2, 8), (dt - first, 5))
+                with localcontext() as ctx:
+                    ctx.prec = 80
+                    a_d, b_d = CM._dec(a_t), CM._dec(b_t)
+                    sx, sy = map(CM._dec, shift)
+                    flux = mu = mv = mt = Decimal(0)
+                    for time, weight in nodes:
+                        with B._Arena(budget) as arena:
+                            poly = W._rectangle(bounds_q)
+                            for constraint, sign in constraints:
+                                box, offset = G._eval_decoded_constraint(constraint, time, time, 10, arena)
+                                normal = tuple((lo + hi) / 2 for lo, hi in box)
+                                line = tuple(sign * q for q in W._line(face_tuple, normal, offset))
+                                poly = W._clip2(poly, line, arena)
+                                if not poly:
+                                    break
+                            if not poly:
+                                continue
+                            arena._retain(
+                                65536 + 16 * _width((poly, shift, outer_r2, inner_r2, time, a_t, b_t))
+                                + 2048 * len(poly), category='plm-decimal-moments',
+                            )
+                            centred = tuple((u + shift[0], v + shift[1]) for u, v in poly)
+                            m0, mx, my, mxx, mxy, myy = CM.disk_annular_moments_scalar(centred, outer_r2, inner_r2)
+                            if m0 <= 0:
+                                continue
+                            if not gl3:
+                                # Preserve the stored midpoint method's Decimal operation order.
+                                dt_d = CM._dec(dt)
+                                flux = dt_d * (a_d * mx + b_d * my)
+                                if flux > 0:
+                                    lo, hi = CM._dec(d_lo), CM._dec(d_hi)
+                                    mid = (lo + hi) / 2
+                                    if abs(flux - mid) > mid / 1000 + (hi - lo) / 2:
+                                        skip_reason = 'midpoint_flux_mismatch'
+                                    else:
+                                        mu = dt_d * (a_d * (mxx - sx * mx) + b_d * (mxy - sx * my))
+                                        mv = dt_d * (a_d * (mxy - sy * mx) + b_d * (myy - sy * my))
+                                break
+                            f = weight * (a_d * mx + b_d * my)
+                            flux += f
+                            mu += weight * (a_d * mxx + b_d * mxy) - sx * f
+                            mv += weight * (a_d * mxy + b_d * myy) - sy * f
+                            mt += CM._dec(time) * f
+                    if flux <= 0:
                         skip_reason = 'midpoint_empty'
-                    else:
-                        # Book centred polygon, 80-digit Decimal conversion and moments before construction.
-                        arena._retain(
-                            65536 + 16 * _width((poly, origin_q, eu_q, ev_q, n_q,
-                                                 layer.top_radius_m, layer.bottom_radius_m,
-                                                 dt, a_t, b_t, d_lo, d_hi)) + 2048 * len(poly),
-                            category='plm-decimal-moments',
-                        )
-                        shift = (O._dot(origin_q, eu_q), O._dot(origin_q, ev_q))
-                        face_offset = O._dot(origin_q, n_q)
-                        outer_r2 = layer.top_radius_m ** 2 - face_offset ** 2
-                        inner_r2 = layer.bottom_radius_m ** 2 - face_offset ** 2
-                        centred = tuple((p[0] + shift[0], p[1] + shift[1]) for p in poly)
-                        m0, mx, my, mxx, mxy, myy = CM.disk_annular_moments_scalar(centred, outer_r2, inner_r2)
-                        with localcontext() as ctx:
-                            ctx.prec = 80
-                            dt_d, a_d, b_d = CM._dec(dt), CM._dec(a_t), CM._dec(b_t)
-                            sx, sy = CM._dec(shift[0]), CM._dec(shift[1])
-                            f_mid = dt_d * (a_d * mx + b_d * my)
-                            if m0 <= zero_d or f_mid <= zero_d:
-                                skip_reason = 'midpoint_empty'
-                            else:
-                                d_lo_d, d_hi_d = CM._dec(d_lo), CM._dec(d_hi)
-                                f_rec_mid = (d_lo_d + d_hi_d) / two_d
-                                if abs(f_mid - f_rec_mid) > f_rec_mid / thousand_d + (d_hi_d - d_lo_d) / two_d:
-                                    skip_reason = 'midpoint_flux_mismatch'
-                                else:
-                                    mu_mid = dt_d * (a_d * (mxx - sx * mx) + b_d * (mxy - sx * my))
-                                    mv_mid = dt_d * (a_d * (mxy - sy * mx) + b_d * (myy - sy * my))
-                                    u_c_q, v_c_q = Q(float(mu_mid / f_mid)), Q(float(mv_mid / f_mid))
-                        if skip_reason is None:
-                            x_f = W._point(face_tuple, (u_c_q, v_c_q))
-                            neg_omega = tuple(-q for q in omega_d)
-                            x_start, _rot_radius = W._rotated_normal(x_f, neg_omega, dt, dt, level=10, arena=arena)
-                            disp_q = (x_f[0] - x_start[0], x_f[1] - x_start[1], x_f[2] - x_start[2])
-                            spec_est = 65536 + 32 * _width((origin_q, eu_q, ev_q, u_c_q, v_c_q, disp_q, bounds_q))
+                    elif skip_reason is None:
+                        u_c_q, v_c_q = Q(float(mu / flux)), Q(float(mv / flux))
+                        rotation_time = Q(float(mt / flux)) if gl3 else dt
+                        x_f = W._point(face_tuple, (u_c_q, v_c_q))
+                        with B._Arena(budget) as arena:
+                            x_start, _ = W._rotated_normal(
+                                x_f, tuple(-q for q in omega_d), rotation_time, rotation_time, level=10, arena=arena,
+                            )
+                            disp_q = tuple(x - y for x, y in zip(x_f, x_start, strict=True))
+                            spec_est = 65536 + 32 * _width((origin_q, eu_q, ev_q, u_c_q, v_c_q, rotation_time, disp_q, bounds_q))
                             face_lease.resize(max(face_bytes, spec_est))
                             corners = tuple(W._point(face_tuple, uv) for uv in W._rectangle(bounds_q))
                             spec = dict(
-                                moment_method='midpoint-annular-clip-v1',
+                                moment_method=GL3 if gl3 else MIDPOINT,
                                 face_chart=dict(
                                     origin_m=[_enc(q) for q in origin_q],
                                     tangent_u=[_enc(q) for q in eu_q],
@@ -460,6 +479,10 @@ def _plm_geometry_provider(geometry, needed_transfers, *, differential_partition
                                 face_vertices_m=[[_enc(q) for q in c] for c in corners],
                                 displacement_m=[_enc(q) for q in disp_q],
                             )
+                            if gl3:
+                                estimate = float(CM._dec(dt) * flux / 18)
+                                spec.update(t_mean=_enc(rotation_time),
+                                            flux_mismatch=not float(d_lo) <= estimate <= float(d_hi))
                 record_sup = component = layer = _cell = support = receipt = poly = None
                 if spec is None:
                     face_lease.resize(0)
@@ -954,10 +977,10 @@ class PreparedSpatialOwner:
                             transfer_geometry_provider=lambda needed_transfers: _plm_geometry_provider(
                                 geometry, needed_transfers,
                                 differential_partition=differential_partition,
-                                budget=self._budget,
+                                budget=self._budget, gl3=method == PLM_GL3,
                             ),
                             cancel=cancel,
-                        ) if method == 'conservative-plm' else {}
+                        ) if method in PLM_METHODS else {}
                     )
                     return PreparedSpatialTransport(
                         geometry, budget=self._budget, stock_keys=stock_keys,

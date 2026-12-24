@@ -1037,7 +1037,11 @@ def run_fresh_interval(profile, *, sources, guard, record, save, mode, stop_befo
                     root_runner = require_lineage_head(store, lineage)
                     root_sha = lineage['lineage']['records'][0]['runner_sha256']
                 reused = None
-                skip_seed = lineage is not None and FRESH._has_saved_spatial_owner(store, root_runner['root'])
+                expected_root = root_runner['root']
+                if lineage is not None and 'transport_method' not in expected_root:
+                    # Resolve a historical owner once without changing the pinned runner receipt.
+                    expected_root = dict(expected_root, transport_method=FRESH._saved_method(store, expected_root))
+                skip_seed = lineage is not None and expected_root['transport_method'] is not None
                 if seed is not None and not skip_seed:
                     guard.phase('seed-initial-measurements')
                     diagnostic = diagnostic_tree(sources)
@@ -1068,12 +1072,12 @@ def run_fresh_interval(profile, *, sources, guard, record, save, mode, stop_befo
                     guard.phase('reopen-adopted-root-stop-before-advance')
                     with _focused_capture(output):
                         record['root_reproduced'] = FRESH.reopen_root(m, store=store,
-                            expected_root=root_runner['root'], budget=budget, artifacts=output, phase=guard.phase,
+                            expected_root=expected_root, budget=budget, artifacts=output, phase=guard.phase,
                             measurements=measurements)
                     record.update(stop_before_advance=True, compact_operations=store.statistics())
                 else:
                     record['sealed'] = _advance(record=record, save=save, guard=guard, store=store, m=m, FRESH=FRESH,
-                        PRESEAL=PRESEAL, sources=sources, root_runner=root_runner, root_runner_sha256=root_sha,
+                        PRESEAL=PRESEAL, sources=sources, expected_root=expected_root, root_runner_sha256=root_sha,
                         identities=identities,
                         budget=budget, output=output, catalog=catalog, query_directory=query_directory,
                         store_directory=store_directory, check=check, query_stages=query_stages,
@@ -1099,7 +1103,7 @@ def qualification_root():
     return Path(root) if root else None
 
 
-def _advance(*, record, save, guard, store, m, FRESH, PRESEAL, sources, root_runner, root_runner_sha256,
+def _advance(*, record, save, guard, store, m, FRESH, PRESEAL, sources, expected_root, root_runner_sha256,
              identities, budget, output, catalog, query_directory, store_directory, check, query_store,
              measurements=None, query_stages=None, number=1, lineage=None,
              require_heat_pool=False):
@@ -1203,13 +1207,13 @@ def _advance(*, record, save, guard, store, m, FRESH, PRESEAL, sources, root_run
     from atlas_tectonics._private.integration import width_gate as WG       # function-local: not a pressure-startup module
     with _focused_capture(output):
         if lineage is None:
-            sealed = FRESH.advance_first_interval(m, store=store, expected_root=root_runner['root'], budget=budget,
+            sealed = FRESH.advance_first_interval(m, store=store, expected_root=expected_root, budget=budget,
                 artifacts=output, phase=guard.phase, guard=guard, record=record, save=save,
                 query_checkpoints=query_checkpoints, finish=finish, measurements=measurements,
                 end_geometry_provider_factory=end_provider_factory, output_proofs=WG.collect_proofs,
                 **({'require_heat_pool': True} if require_heat_pool else {}))
         else:
-            sealed = FRESH.advance_successor_interval(m, store=store, expected_root=root_runner['root'],
+            sealed = FRESH.advance_successor_interval(m, store=store, expected_root=expected_root,
                 lineage=lineage['lineage'], budget=budget, artifacts=output, phase=guard.phase, guard=guard,
                 record=record, save=save, query_checkpoints=query_checkpoints, finish=finish,
                 measurements=measurements, worker_selection=lineage['worker_selection'],

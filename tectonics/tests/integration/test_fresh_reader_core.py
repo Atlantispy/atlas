@@ -152,7 +152,7 @@ class FreshReaderTests(unittest.TestCase):
                 with self.assertRaises(reader.ReaderRefused):
                     validate(reader_core='full')
 
-    def _read_pending_root(self, record):
+    def _read_pending_root(self, record, method=None):
         with tempfile.TemporaryDirectory() as tmp, compact_contracts.proofs(False):
             directory = Path(tmp)/'store'
             directory.mkdir()
@@ -165,13 +165,20 @@ class FreshReaderTests(unittest.TestCase):
                 sealed = store.seal_pending(key, record_head=lambda ref: runner.update(head=ref))
             producer = dict(runner=runner, sealed=sealed, entry=sealed['entry'], interval=0, review=False,
                             receipt_sha256='a'*64, root=dict(preparation_ids={}))
+            if method is not None:
+                producer['root']['transport_method'] = method
             def refuse():
                 self.assertTrue(compact_contracts.proving())
                 self.assertIsNotNone(width_gate.current_proofs())
                 raise reader.ReaderRefused('fixture proof failed')
             case = dict(collar=None, owner=None, funding=NS(descriptor=refuse))
             admission = NS(case=case, owner=None, initial_parallel=None)
-            driver = NS(admission=lambda *a, **kw: nullcontext(admission), preparation_ids=lambda *_: {},
+
+            def admit(*args, **kwargs):
+                self.assertEqual(kwargs['transport_method'], method or 'implicit-upwind')
+                return nullcontext(admission)
+
+            driver = NS(admission=admit, preparation_ids=lambda *_: {},
                         published_root=lambda *_: {'inspect': {}})
             sources = object.__new__(F.FreshSources)
             sources.profile = profile
@@ -194,7 +201,7 @@ class FreshReaderTests(unittest.TestCase):
         record = {}
         with (patch.object(CollarWorkflow, 'open', return_value=nullcontext(NS(_head={}))),
               patch.object(reader, 'root_record_identities', return_value={})):
-            profile, producer, budget = self._read_pending_root(record)
+            profile, producer, budget = self._read_pending_root(record, 'conservative-plm')
         self.assertEqual(record['reader_core'], 'full')
         self.assertEqual(record['retained_balance'], {'status': 'not_applicable'})
         record.update(status=reader.WORKLOAD_STATUS['root'], errors=[], final_reserved_bytes=budget.reserved_bytes, pid=1)

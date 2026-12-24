@@ -613,8 +613,10 @@ def reopen_fresh_interval(profile, *, sources, guard, record, save, producer, mo
                 record['initial_measurements'] = seeded
                 save()
             requested = 0                                   # nothing is measured, so no pool
+            # Overlap admits before the producer gate. Only the launcher knows the method then.
+            source_root = overlap_spec if overlap_spec is not None else producer['root']
             admission = FRESH.admission(m, budget=budget, artifacts=output, phase=guard.phase, initial_workers=requested,
-                before_measurements=seed,
+                before_measurements=seed, transport_method=source_root.get('transport_method') or 'implicit-upwind',
                 measurements=lambda statistics, bounds: seeded.update(measured=statistics['snapshots']-seeded['seed_snapshots']))
             if overlap_spec is not None:
                 a, producer = contexts.enter_context(OR.admitted_before_gate(

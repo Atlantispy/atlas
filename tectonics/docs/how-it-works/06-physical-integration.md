@@ -3129,6 +3129,30 @@ fallback volume shares, `normal_polynomial` moments, `run_fresh_interval.py`
 CLI plumbing and swept-polytope overlap remain deferred; no coupled interval,
 timing, production or scientific acceptance claim follows.
 
+The opt-in method `conservative-plm-gl3` uses the same reconstruction and
+receipt volumes. For a moving cut on a fixed voxel wall it samples the
+clipped area at three Gauss–Legendre times. A stationary cut needs only the
+midpoint. The integrated flux weights both the face position and the time
+used to rotate that position back to the start. The estimated flux does
+not replace the recorded transfer volume. A positive estimate outside the
+receipt bounds is counted and its share of moved volume reported. The
+quadrature gives an estimate, with no guarantee that a short crossing
+between nodes will be sampled.
+
+For a nonuniform heat field this method rounds outgoing heat density and
+transit mixtures to binary64 where representable. A neighbour used only
+for a slope keeps its exact value. The local signed balance includes the
+initial or mixing error and the end error. The absolute allowance charges
+their magnitudes separately, plus the binary stock error, so opposite
+errors cannot cancel. The limiter is shared across fields, so a change in
+heat can change other transfers too.
+
+The saved owner identifies the method. A new root receipt carries that
+choice through admission and reopening. For older receipts the producer
+uses the stored definition. Existing `conservative-plm` owners retain
+midpoint geometry, half displacement and end-only rounding. The ordinary
+launcher still creates `implicit-upwind` roots.
+
 ### When physical ordering leaves a choice
 
 Two transfers can satisfy every cell balance yet move material along different

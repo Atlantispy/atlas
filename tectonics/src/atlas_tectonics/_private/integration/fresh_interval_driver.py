@@ -296,10 +296,24 @@ def _admission(m, *, budget, artifacts, phase, measurements=None, initial_worker
                                   initial_parallel=None if initial_pass is None else dict(initial_pass.report))
 
 
+def _owner_method(root):
+    saved = root.get('exterior_owner')
+    if type(saved) is dict and saved.get('schema') == 'atlas.spatial-exterior-owner.v1':
+        return saved.get('method', 'implicit-upwind')
+    return None
+
+
+def _saved_method(store, expected_root):
+    if 'transport_method' in expected_root:
+        return expected_root['transport_method']
+    return _owner_method(store.metadata(expected_root['root_key']))
+
+
 def published_root(workflow, store, a):
     """The root identity and provenance record extracted from a created or reopened workflow."""
     root = json.loads(workflow._root)
     return {'workflow_id': workflow.workflow_id, 'root_key': root['key'], 'kind': root['kind'],
+            'transport_method': _owner_method(root),
             'sequence': root['sequence'], 'inspect': workflow.inspect(), 'producer_pid': os.getpid(),
             'root_metadata_sha256': json_sha256(root),
             'store_limits': asdict(store.limits), 'store_compression': asdict(store.compression),
@@ -336,7 +350,7 @@ def create_root(m, *, open_store, budget, artifacts, phase, finish_root, measure
 
 
 def reopen_root(m, *, store, expected_root, budget, artifacts, phase, measurements=None,
-                transport_method='implicit-upwind'):
+                transport_method=None):
     """Run B up to the advance (stop-before-advance smoke): the same admission, then the adopted root.
 
     CollarWorkflow.open reopens the stored workflow by ID using the admitted
@@ -346,6 +360,8 @@ def reopen_root(m, *, store, expected_root, budget, artifacts, phase, measuremen
     ``measurements``: see admission.
     """
     _seed_pinned()
+    if transport_method is None:
+        transport_method = _saved_method(store, expected_root) or 'implicit-upwind'
     with admission(m, budget=budget, artifacts=artifacts, phase=phase,
                    measurements=measurements, initial_workers=initial_admission_workers(),
                    transport_method=transport_method) as a:
@@ -359,7 +375,7 @@ def reopen_root(m, *, store, expected_root, budget, artifacts, phase, measuremen
 
 def advance_first_interval(m, *, store, expected_root, budget, artifacts, phase, guard, record, save,
                            query_checkpoints, finish, measurements=None, end_geometry_provider_factory=None,
-                           require_heat_pool=False, output_proofs=nullcontext, transport_method='implicit-upwind'):
+                           require_heat_pool=False, output_proofs=nullcontext, transport_method=None):
     """Run B: the same admission, then open the sealed root and advance interval 1 once.
 
     ``expected_root`` is run A's published root record (providing ``workflow_id``).
@@ -394,6 +410,8 @@ def advance_first_interval(m, *, store, expected_root, budget, artifacts, phase,
             _require(configured >= 2, f'Matched ordinary interval deferred: configured heat workers {configured}; '
                                      'required minimum 2 ' + ('at the heat stage' if again else 'before geometry'))
 
+    if transport_method is None:
+        transport_method = _saved_method(store, expected_root) or 'implicit-upwind'
     with samples_saved(), guard.check3.forward(budget, [name for _, name in _stages(m)
                                       if name != 'actual-differential-geometry']), \
             admission(m, budget=budget, artifacts=artifacts, phase=phase,
@@ -476,13 +494,6 @@ def advance_first_interval(m, *, store, expected_root, budget, artifacts, phase,
                 endpoint_checkpoints=checkpoints, **PRESSURE_FORCE, prepared_control=prepared)
 
 
-def _has_saved_spatial_owner(store, expected_root):
-    """Whether the sealed root carries a recognised PreparedSpatialOwner definition."""
-    root = store.metadata(expected_root['root_key'])
-    saved = None if type(root) is not dict else root.get('exterior_owner')
-    return type(saved) is dict and saved.get('schema') == 'atlas.spatial-exterior-owner.v1'
-
-
 def advance_successor_interval(m, *, store, expected_root, lineage, budget, artifacts, phase, guard, record, save,
                                query_checkpoints, finish, measurements=None, worker_selection=None,
                                output_proofs=nullcontext):
@@ -518,13 +529,13 @@ def advance_successor_interval(m, *, store, expected_root, lineage, budget, arti
     load = MON.launch_load()    # this launch's one CPU sample, shared by its pools
     record['initial_admission_workers'] = width = initial_admission_workers(load)    # this launch's own width (Q-1)
     record['pool_widths'] = pool_widths(load, width)    # effective width per stage and its source
-    restore_owner = _has_saved_spatial_owner(store, expected_root)
+    restore_owner = _saved_method(store, expected_root) is not None
     admission_context = (
         admission(m, budget=budget, artifacts=artifacts, phase=phase, launch_load=load, start_state=False,
                   observe_heat_width=functools.partial(note_heat_width, record))
         if restore_owner else
         admission(m, budget=budget, artifacts=artifacts, phase=phase, measurements=measurements,
-                  initial_workers=width, launch_load=load, start_state=True,
+                  initial_workers=width, launch_load=load, start_state=True, transport_method='implicit-upwind',
                   observe_heat_width=functools.partial(note_heat_width, record)))
     with samples_saved(), guard.check3.forward(budget, [name for _, name in _stages(m)
                                       if name != 'actual-differential-geometry']), \
