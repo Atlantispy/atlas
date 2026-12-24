@@ -319,10 +319,12 @@ def _interval_cell(volume,rows,I,cancel):
     frame,hp = _frame(S)
     def cast(q):
         return I.pinch(q,hp)
-    return hi,lo,S,[(f,s,tuple(map(cast,o)),cast(w)) for f,s,o,w in links],frame,hp
+    return hi,lo,S,[(f,s,tuple(map(cast,o)),h:=cast(w),h) for f,s,o,w in links],frame,hp
 
 
 def _cell(cell,faces,I,cancel):
+    """Centroid, covariance and links ``(face, sign, offset, cone, height)`` of one cell. ``cone`` is the signed
+    one from the volume centroid, for integrals; ``height`` is the positive one that weights the face terms."""
     volume, _, ids, signs = cell[:4]
     volume = F.mq(volume)
     links = [(faces[j],sign) for j,sign in zip(ids,signs,strict=True)]
@@ -341,15 +343,21 @@ def _cell(cell,faces,I,cancel):
         _check(cancel)
         off = F.sub(f.p,centre)
         cone = sign*F.dot(f.a,off)
-        if cone<=0:
-            raise Refused(('nonpositive star height',f.j))
         covariance += (f._ensure_exact()+np.outer(off,off))*cone
         cones.append((f,sign,off,cone))
+    heights = [cone for *_,cone in cones]
+    bent = min(heights)<=0
+    if bent:
+        # The centroid lies on or behind a face. The cell's metric point sees every face.
+        heights = list(map(F.mq,cell[6]))
+        if min(heights)<=0:
+            raise Refused(('nonpositive star height',ids[heights.index(min(heights))]))
     S = np.array(covariance/(5*volume),float)
     frame,hp = _frame(S)
+    hp = hp or bent         # signed cones cancel, and a height can be tiny
     cast = g.mpfr if hp else float
     with g.context(precision=BITS if hp else 53,round=g.RoundToNearest):
-        links = [(f,s,tuple(map(cast,o)),cast(w)) for f,s,o,w in cones]
+        links = [(f,s,tuple(map(cast,o)),cast(w),cast(h)) for (f,s,o,w),h in zip(cones,heights,strict=True)]
     return *_split(centre),S,links,frame,hp
 
 
@@ -469,7 +477,7 @@ class _Basis:
         rhs = np.full((19,nl),self.cast(0),self.dtype)  # compiled_stiffness needs an MPFR number in every entry
         moments = np.zeros(len(powers),self.dtype)
         tabs = []
-        for pos,(f,s,off,cone) in enumerate(links):
+        for pos,(f,s,off,cone,height) in enumerate(links):
             _check(self.cancel)
             f.remaining -= 1
             p = self.quadrature(f)
@@ -495,7 +503,7 @@ class _Basis:
             else:
                 dn = (normal@self.grad.reshape(3,-1)).reshape(10,19)
                 rhs[:,sl] = (dn.T@(mon[:,:10].T@p.W.T))*p.A
-            tabs.append((p,sl,T,cone/p.A))
+            tabs.append((p,sl,T,height/p.A))
         moments *= self.radial
         cross = moments[gram]
         M = cross[:,:10]
@@ -625,10 +633,10 @@ def _target_bytes(x):
 
 def _template_key(links,frame,hp,kappa,I):
     """Key every consumed panel operand, including the rounded chart residual."""
-    if len(links)!=6 or any(f.wall for f,*_ in links):
+    if len(links)!=6 or any(f.wall or cone<=0 for f,_,_,cone,_ in links):
         return None
     return (hp,pack('<d',kappa),frame.tobytes(),
-            tuple((s,_target_bytes((_panel(f,hp,I),off,cone))) for f,s,off,cone in links))
+            tuple((s,_target_bytes((_panel(f,hp,I),off,cone))) for f,s,off,cone,_ in links))
 
 
 def _key_bytes(value):

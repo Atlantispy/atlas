@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev657 - 2026-12-24
+
+- The heat solver no longer stops with `nonpositive star height` on bent cells whose saved mesh point sees every face ([#138](https://github.com/Atlantispy/atlas/issues/138)). It used to stop when a cell's centre of volume lay on or behind one of its faces. It now measures that cell's face distances from the point the mesh already saves for this purpose.
+- Cells that were accepted before follow the same calculation with the same numbers. The affected cells' volume integrals and face weights always use 160-bit arithmetic. If the mesh's saved point can't see every face either, the solver still refuses.
+- This was found on a curved test shell with 12.5 m facets, which now solves. Compared with the earlier 25 m run on the same 63 cells, the RMS heat flux error was 3.3 times smaller on interior faces and 3.7 times smaller on boundary faces. The error still exceeds the test's flux allowance.
+- No saved interval is known to have met this. `#138` stays open. `atlas-shared` remains at `0.1.53`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev656 - 2026-12-24
 
 - The bundle commands `inspect` and `result` no longer write saved outputs to a temporary folder ([#142](https://github.com/Atlantispy/atlas/issues/142)). They check each one straight from the bundle, one at a time. They still unpack the world and each job's request, initial, prefix and status records.

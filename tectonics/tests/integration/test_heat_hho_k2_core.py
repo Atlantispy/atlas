@@ -1360,6 +1360,48 @@ class DirectHeat(unittest.TestCase):
                     self.assertTrue(np.all(r.F==0.))
                     self.assertAlmostEqual(r.linear_T[0],301.,places=12)
 
+    def test_bent_cell_weights_faces_from_its_metric_point(self):
+        # An L-shaped prism. Its centroid (1.1, 1.1) lies behind the two faces that meet at the inner corner.
+        H = core.closure
+        corners = [(0, 0), (3, 0), (3, 1), (1, 1), (1, 3), (0, 3)]
+        rows = [([(*p, z) for p in corners], (Q(11, 10), Q(11, 10), z), (0, 0, 5*(2*z-1))) for z in (0, 1)]
+        for (x, y), (u, v) in zip(corners, corners[1:]+corners[:1], strict=True):
+            rows.append(([(x, y, 0), (u, v, 0), (u, v, 1), (x, y, 1)], (Q(x+u, 2), Q(y+v, 2), Q(1, 2)), (v-y, x-u, 0)))
+
+        def geometry(point, budget):
+            enc = lambda p: [MH._enc(Q(x)) for x in p]
+            faces = [dict(face_id=str(j), centroid_m=enc(centre), area_vector_m2=enc(area), owners=['L'],
+                          vertices_m=list(map(enc, ring))) for j, (ring, centre, area) in enumerate(rows)]
+            cell = dict(cell_id='L', volume_m3=MH._enc(Q(5)), centroid_m=enc(point), faces=[[f['face_id'], 1] for f in faces])
+            return MH.MimeticGeometry(dict(schema='test.mimetic-metric.v1', cells=[cell], faces=faces), budget=budget)
+
+        budget, seen, cell = WorkBudget(1 << 28), [], H._cell
+        with patch.object(H, '_cell', lambda *a: seen.append(cell(*a)) or seen[-1]), \
+                core.assemble(geometry([Q(1, 2)]*3, budget), 1., budget=budget) as a:
+            K = np.array(a.cells[0].K)
+        _, _, _, links, frame, _ = seen[0]
+        cones, heights = (np.array([float(link[k]) for link in links]) for k in (3, 4))
+        np.testing.assert_allclose(cones, [2.5, 2.5, 3.3, 1.9, -.2, -.2, 1.9, 3.3], rtol=1e-15)
+        np.testing.assert_array_equal(heights, [2.5, 2.5, 1.5, 2.5, 1, 1, 2.5, 1.5])
+        spectrum = np.linalg.eigvalsh(K)
+        self.assertGreater(spectrum[1], 1e6*abs(spectrum[0]))      # only a constant carries no heat
+
+        # Exact flux of 7 + g.(x - centroid), in the cell's and the faces' own bases.
+        g = np.array([2., -3., 5.])
+        value, flux = [np.concatenate(([7.], np.linalg.solve(frame.T, g), np.zeros(6)))], [np.zeros(10)]
+        with H.g.context(precision=H.BITS):
+            arm = H._Basis(True, None, H._Directed())
+            for f, sign, off, *_ in links:
+                p = arm.quadrature(f)
+                y = (p.y+np.array(off, object)).astype(float)
+                value.append(p.project.astype(float)@(7+y@g))
+                flux.append(sign*float(p.A)*(p.n.astype(float)@g)*p.M[0].astype(float))
+        np.testing.assert_allclose(K@np.concatenate(value), np.concatenate(flux), rtol=0, atol=1e-11*abs(K).max())
+
+        with self.assertRaisesRegex(H.Refused, 'nonpositive star height'):
+            with core.assemble(geometry([Q(11, 10), Q(11, 10), Q(1, 2)], budget), 1., budget=budget):
+                pass
+
     def test_lone_cell_cartesian_wall(self):
         # The owner is the only donor, so the fallback finds no stencil.
         grid = _sheared_grid(1,indexed=True)

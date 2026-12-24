@@ -1938,6 +1938,12 @@ the solver's working vectors, if any, were held in memory or on disk.
    matrix and mean weights when their ordered quadrature inputs, effective
    frame, precision and conductivity match exactly. Each cell retains its own
    centre, face identifiers and neighbours.
+   A bent cell's volume centroid can lie on or behind one of its faces. The
+   volume integrals still start from that centroid, with signed contributions.
+   The terms that tie the cell to its faces need positive distances, so for such
+   a cell they are measured from the mesh's own point, which every face can see.
+   Their integrals and weights use 160-bit arithmetic, and they don't share
+   matrices.
    Once the stored matrices reach 16 MiB, the solver maps a temporary file.
    Each prepared operator stores the projected first row and column per cell
    for the binary64 equations. Recovery and residual checks insert these
@@ -2497,6 +2503,22 @@ the midpoint capacity reduced temperature RMS from 0.04128 to
 0.03595 K but increased flux RMS from 0.02201 to 0.02261 W/m².
 The smaller meshes used mixed rows at eight steps. These measurements
 do not establish a capacity choice or accuracy on the coupled chain.
+
+The steady case was later solved at two facet spans on the 25 m split grid, for
+1/64 s with spherical wall values. The 25 m row was run before bent cells were
+measured from the mesh's own point, and none of its cells needed that. The
+12.5 m row was run afterwards, because the earlier solver refused that mesh:
+
+| Largest facet span | Faces | Interior flux RMS (W/m²) | Boundary flux RMS (W/m²) | Outer total | Inner total | Flat volume against the exact octant |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 25 m | 238 | 0.002262 | 0.01747 | +42.6% | −62.9% | −2.12% |
+| 12.5 m | 737 | 0.0006904 | 0.004736 | +10.5% | −17.1% | −0.54% |
+
+The two totals compare the energy through each sphere with the exact value.
+Both runs kept the same 63 cells and solved directly, and the interior RMS error
+was 69% lower with 12.5 m facets. Neither run met the flux allowances.
+Smaller facets change the mesh's volume and the position of its walls, and give
+the solver more face unknowns. The runs do not separate those effects.
 
 ### Reduce repeated pressure arithmetic while preserving certified bounds
 
