@@ -29,6 +29,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 """
 from fractions import Fraction as Q
 
+from atlas_shared.exact.accounting import work_bytes as _work_bytes
 from . import volume as V, volume_overlap as O
 from .cone_intervals import _cone_minus as _minus, _cone_product as _product
 
@@ -98,13 +99,14 @@ def _clone_cert(value):
 
 def _replay_fixed_walls(wall_traces, arena, *, keep_values=None):
     last = len(wall_traces) - 1
+    budget = V.select_budget(arena.resource)
     for index, (reserve_size, ray_traces) in enumerate(wall_traces):
         with arena.resource.reserve(reserve_size, category='interface-exclusion-paths'):
-            for operands, work_count, coeff_values in ray_traces:
-                with V._work(operands, arena.resource, convert_values=False):
+            for wb_ops, work_count, wb_coeffs in ray_traces:
+                with budget.reserve(wb_ops, category='i03-physical-volume'):
                     arena.work(work_count)
-                    if coeff_values is not None:
-                        with V._work(coeff_values, arena.resource, convert_values=False):
+                    if wb_coeffs is not None:
+                        with budget.reserve(wb_coeffs, category='i03-physical-volume'):
                             pass
             if keep_values is not None and index == last:
                 arena.keep(keep_values, 24)
@@ -145,9 +147,11 @@ def _nonpositive(normal_path, ray_path, sign, duration, arena, table, *, trace=N
     operands = (*normal, *theta_n, *omega_n, *ray, *theta_r, *omega_r,
                 *(q for w in prior for q in w), duration)
     work_count = 128+16*len(prior)
-    coeff_values = None
+    wb_ops = wb_coeffs = None
+    budget = V.select_budget(arena.resource)
     try:
-        with V._work(operands, arena.resource, convert_values=False):
+        wb_ops = _work_bytes(sum(V._bits(v) for v in operands), len(operands))
+        with budget.reserve(wb_ops, category='i03-physical-volume'):
             arena.work(work_count)
             key = normal_path, ray_path, sign, duration
             held = table.get('ie_form', key)
@@ -164,8 +168,8 @@ def _nonpositive(normal_path, ray_path, sign, duration, arena, table, *, trace=N
                 return None, form
             A, N, kk, angle_squared = moving
             coefficients = (d, A, N, kk, duration, angle_squared)
-            coeff_values = coefficients
-            with V._work(coefficients, arena.resource, convert_values=False):
+            wb_coeffs = _work_bytes(sum(V._bits(q) for q in coefficients), 6)
+            with budget.reserve(wb_coeffs, category='i03-physical-volume'):
                 if A >= 0 and N <= 0:
                     return (d < 0 or A > 0 or N < 0, coefficients,
                             'exact-Rodrigues-same-sign-departure'), form
@@ -179,8 +183,8 @@ def _nonpositive(normal_path, ray_path, sign, duration, arena, table, *, trace=N
                     return (True, (*coefficients, upper), 'strict-negative-Rodrigues-envelope'), form
         return None, form
     finally:
-        if trace is not None:
-            trace.append((operands, work_count, coeff_values))
+        if trace is not None and wb_ops is not None:
+            trace.append((wb_ops, work_count, wb_coeffs))
 
 
 def _departure_bounds(d, moving, duration):
@@ -500,36 +504,62 @@ def zero_area(constraint, constraints, literals, duration, arena, *, fixed=()):
     with arena.resource.reserve(8192+32*_width(rays), category='interface-exclusion-paths'):
         paths = tuple(_ray_path(ray, G) for ray in rays)
         table = G._ROTATION_TABLE
+        can_cache_dur = type(duration) is Q
         halfspaces, founds = [], []    # each retained cut, and its forms along both generators
         zero = (Q(0),)*3
         for name, sign in literals:
             cut = constraints[name]
             key = _record_text(cut)
+            lit_key = (key, sign, paths, duration) if key is not None and can_cache_dur and type(sign) is int else None
+            hit = None if lit_key is None else table.get('ie_lit', lit_key)
+            if hit is not None:
+                kind, wall_traces = hit[0], hit[1]
+                if kind == 'cert':
+                    _replay_fixed_walls(wall_traces, arena, keep_values=hit[2])
+                    result = _clone_cert(hit[3])
+                    result['constraint_name'] = name
+                    return result
+                _replay_fixed_walls(wall_traces, arena)
+                if kind == 'miss':
+                    halfspaces.append((name, sign, hit[2], False))
+                    founds.append(hit[3])
+                continue
             held = None if key is None else table.get('ie_plane', key)
             width, plane = (_width(cut), None) if held is None else held
-            with arena.resource.reserve(8192+32*width, category='interface-exclusion-paths'):
+            reserve_size = 8192+32*width
+            ray_traces = []
+            with arena.resource.reserve(reserve_size, category='interface-exclusion-paths'):
                 if held is None:
                     plane = G._rigid_plane_path(cut)
                     if key is not None:
                         table.put('ie_plane', key, (width, plane))
                 if plane is None or not any(plane[0]):
+                    if lit_key is not None:
+                        table.put('ie_lit', lit_key, ('skip', ((reserve_size, ()),)))
                     continue
-                proofs, forms = zip(*(_nonpositive(plane, ray, sign, duration, arena, table)
+                proofs, forms = zip(*(_nonpositive(plane, ray, sign, duration, arena, table,
+                                                   trace=ray_traces if lit_key is not None else None)
                                       for ray in paths), strict=True)
+                wall_traces = ((reserve_size, tuple(ray_traces)),)
                 if any(p is None for p in proofs) or not any(p[0] for p in proofs):
+                    if lit_key is not None:
+                        table.put('ie_lit', lit_key, ('miss', wall_traces, plane, forms))
                     halfspaces.append((name, sign, plane, False))
                     founds.append(forms)
                     continue
                 values = (*(q for row in plane for q in row),
                           *(q for p in proofs for q in p[1]))
                 arena.keep(values, 24)
-                return dict(method='exact-coaxial-halfspace-generator-exclusion',
+                result = dict(method='exact-coaxial-halfspace-generator-exclusion',
                     constraint_name=name, halfspace_sign=sign,
                     open_interval='0 < t <= duration; t=0 has zero time measure',
                     duration_s=V._encoded(duration),
                     generator_proofs=[dict(strict=p[0], rule=p[2],
                         coefficients=list(map(V._encoded, p[1]))) for p in proofs],
                     area_rule='nonnegative ray cone meets this actual halfspace in at most a line')
+                if lit_key is not None:
+                    table.put('ie_lit', lit_key, ('cert', wall_traces, values, _clone_cert(result)))
+                return result
         fixed = tuple(fixed)
         if fixed:
             ie_key = None
