@@ -425,33 +425,7 @@ def _stream_native_support(ref, identity, size, capacity, resource, *, proven=No
         # lease funds the final bytes. Only the fixed writable buffer overlaps them.
         # Released on every exit, before the handle is issued or while a failure's traceback is live.
         with resource.reserve(4096+size, category='compact-mesh-owned'):
-            raw, position = memoryview(bytearray(size)), 0
-            def write(piece, raw=raw):
-                nonlocal position
-                end = position+len(piece)
-                if end > size:
-                    raise ValueError('materialised native support length differs')
-                raw[position:end] = piece
-                position = end
-            try:
-                from atlas_tectonics._private.codecs.record_views import RecordRef
-                if isinstance(ref, RecordRef):
-                    # The funded column renderer, not the per-chunk iter_json stream; same bound-before-copy.
-                    ref._feed_json(write, raw=True)
-                else:
-                    parts = _iter_ref(ref)
-                    try:
-                        for piece in parts:
-                            write(piece)
-                    finally:
-                        parts.close()
-                if position != size:
-                    raise ValueError('materialised native support length differs')
-                encoded = bytes(raw)
-            finally:
-                # A failing renderer's traceback can still hold write(); its default view must not reach the buffer.
-                raw.release()
-                del raw, write
+            encoded = _copy_ref_bytes(ref, size)
         if proven is not None:
             proven[index] = 1
         result = object.__new__(D.DifferentialSupport)
@@ -802,6 +776,36 @@ def _iter_ref(ref):
         yield from ref._view.iter_legacy_json(ref)
 
 
+def _copy_ref_bytes(ref, size, *, immutable=True, legacy_iter=_iter_ref):
+    raw, position = memoryview(bytearray(size)), 0
+    def write(piece, raw=raw):
+        nonlocal position
+        end = position+len(piece)
+        if end > size:
+            raise ValueError('materialised native support length differs')
+        raw[position:end] = piece
+        position = end
+    try:
+        from atlas_tectonics._private.codecs.record_views import RecordRef
+        if isinstance(ref, RecordRef):
+            # Pass exact size so matching non-root supports use a sized compiled buffer without widening other callers.
+            ref._feed_json(write, raw=True, limit=size)
+        else:
+            parts = legacy_iter(ref)
+            try:
+                for piece in parts:
+                    write(piece)
+            finally:
+                parts.close()
+        if position != size:
+            raise ValueError('materialised native support length differs')
+        return bytes(raw) if immutable else raw.obj
+    finally:
+        # A failing renderer's traceback can still hold write(); its default view must not reach the buffer.
+        raw.release()
+        del raw, write
+
+
 def issue_compact_operand(view, index, node, size, capacity):
     """Issue the originally admitted support from its bounded canonical stream."""
     identity = view.support_id(index)
@@ -869,20 +873,7 @@ def compact_screen_bytes(support, max_bytes):
         ref._view._live()
     else:
         ref._view._check()
-    raw, at = bytearray(size), 0
-    parts = _iter_ref(ref)
-    try:
-        for piece in parts:
-            end = at+len(piece)
-            if end > size:
-                raise ValueError('materialised native support length differs')
-            raw[at:end] = piece
-            at = end
-    finally:
-        parts.close()
-    if at != size:
-        raise ValueError('materialised native support length differs')
-    return raw
+    return _copy_ref_bytes(ref, size, immutable=False)
 
 
 def compact_transport(support, maximum, storage):
@@ -931,15 +922,7 @@ class InputMap(dict):
         # Byte buffer, its immutable copy, the largest scalar and the walk stack.
         scratch = M._Allocation(support._resource, 65536+2*size+
                                 2*getattr(ref._view, '_max_scalar', 0)+512*MAX_DEPTH)
-        raw, position = bytearray(size), 0
-        from atlas_tectonics._private.codecs.record_views import RecordRef
-        parts = _iter_ref(ref) if isinstance(ref, RecordRef) else ref._view._iter(ref.index)
-        for piece in parts:
-            end = position+len(piece)
-            raw[position:end] = piece
-            position = end
-        encoded = bytes(raw)
-        del raw
+        encoded = _copy_ref_bytes(ref, size, legacy_iter=lambda r: r._view._iter(r.index))
         self._owners.append((retained, support))
         self[name] = encoded
         del scratch

@@ -3,6 +3,15 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev669 - 2026-12-24
+
+- Added an optional `limit` parameter to `RecordRef._feed_json` so in-memory support feeds from `256` bytes up to the `64 KiB` chunk size (`T.CHUNK`) pass their exact byte length to `emit_memory_record_to_sink` for matching non-root supports, without widening other callers.
+- Shared `_copy_ref_bytes` across `_stream_native_support`, `compact_screen_bytes`, and `InputMap.add` (keeping buffer release on error and legacy iteration), and moved `SupportRoutingRows.__init__` to `RecordRef._feed_json(raw=True, limit=...)`.
+- On a sampled replay of `72` saved IV2 supports (`24` each in `4–16 KiB`, `16–64 KiB`, and `>= 64 KiB`; `7,411,813` bytes total), `12/12` route-by-bin SHA-256 digests matched across both arms with `0` bytes left reserved (`856,459` bytes base pre-close in both arms). Peak booked memory was unchanged in this replay (`18,098,887` bytes in both arms; `input_map_add`'s running peak fell from `9,682,293` to `8,435,393` bytes before `support_routing_rows` reached `18,098,887` bytes in both arms).
+- For the three newly compiled `>= 64 KiB` routes, measured CPU time moved from `9.000 / 7.625 / 8.109 s` to `0.344 / 0.375 / 0.953 s` (`compact_screen_bytes`, `input_map_add`, `support_routing_rows`; `stream_native_support`, already compiled in both arms, measured `0.453 s` vs `0.469 s`).
+- Caveats: small-support timings span only `4–6` ticks of a `15.6 ms` clock so their ratios are rough; process affinity was unpinned (`affinity_pinned_single_core: false`); `< 256 B` and `256 B–4 KiB` bins were absent from the sample; and no whole-IV2 saving is claimed.
+- `atlas-shared` remains at `0.1.53`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev668 - 2026-12-24
 
 - Proving that part of a rotated plate has no volume in a grid cell now takes less exact arithmetic. Atlas tries groups of three plate planes until one proves it. For each candidate axis Atlas stops at the first unsupported or strictly negative projection.

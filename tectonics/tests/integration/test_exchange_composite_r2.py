@@ -233,5 +233,245 @@ class IdSpillTierTests(unittest.TestCase):
             base_rec.close()
 
 
+class SizedSupportEmitterTests(unittest.TestCase):
+    def setUp(self):
+        self.budget = WorkBudget(64 * 1024**2)
+        self.scope = create_retained_scope(self.budget, process_epoch='sized-support-emitter')
+        self.addCleanup(self._close_scope)
+
+    def _close_scope(self):
+        self.scope.close()
+        self.assertEqual(self.budget.reserved_bytes, 0)
+
+    def _pack_supports(self):
+        tiny = {'id': 's0', 'v': 1}
+        small = {'id': 's1', 'big': 10**600, 'f': 1.25e-7, 'pad': 'a' * 500}
+        mid = {'id': 's2', 'blob': 'x' * 20000, 'f': -3.5}
+        payload = {'supports': [tiny, small, mid]}
+        record = RecordCodec().pack_record(payload, record_schema=XP.BODY_SCHEMA,
+                                           scope=self.scope, check=lambda: None)
+        return record, (tiny, small, mid)
+
+    def _make_support(self, ref, support_id, size):
+        from atlas_tectonics._private.integration.geometry import partition_routing_patch as PR
+        support = object.__new__(PR.CompactSupport)
+        for name, value in (('support_id', support_id), ('_ref', ref),
+                            ('encoded_size', size), ('_resource', self.budget)):
+            object.__setattr__(support, name, value)
+        return support
+
+    def _make_v2_view(self, record, ids, sizes):
+        from types import MappingProxyType
+        from atlas_tectonics._private.codecs.compact_contracts import LogicalIdentity
+        from atlas_tectonics._private.codecs.content_cache import ChargeSpec
+        from atlas_tectonics._private.integration.geometry import partition_adapter as PA
+        with record.root() as root, root.field('supports') as arr:
+            nodes = []
+            for idx in range(len(ids)):
+                with arr.at(idx) as ref:
+                    nodes.append(ref.index)
+        lookup = MappingProxyType({sup_id: pos for pos, sup_id in enumerate(ids)})
+        identities = tuple(
+            LogicalIdentity('t', sup_id, size)
+            for sup_id, size in zip(ids, sizes, strict=True)
+        )
+        view = object.__new__(PA.PartitionV2)
+        view._record, view._segment_ref, view._sealed = record, None, True
+        view._index = self.scope.reserve(ChargeSpec('partition-support-index', 64)).commit(
+            (tuple(ids), lookup, identities, tuple(nodes)),
+        )
+        return view, tuple(nodes)
+
+    def test_sized_non_root_dispatch_parity_callers_and_teardown(self):
+        from unittest.mock import patch
+        from atlas_tectonics._private.codecs import record_tables as RT
+        from atlas_tectonics._private.codecs import record_views as RV
+        from atlas_tectonics._private.integration.geometry import (
+            partition_native_patch as PN,
+            partition_routing_patch as PR,
+        )
+        from atlas_tectonics.integration.coupling import routing_views as RVC
+        from atlas_tectonics.integration.resources import canonical_json
+
+        record, items = self._pack_supports()
+        expected = [canonical_json(item) for item in items]
+        sizes = [len(raw) for raw in expected]
+        ids = tuple(sha256(raw).hexdigest() for raw in expected)
+        self.assertLess(sizes[0], 256)
+        self.assertTrue(256 <= sizes[1] < 16384)
+        self.assertTrue(16384 <= sizes[2] < RT.CHUNK)
+
+        view, nodes = self._make_v2_view(record, ids, sizes)
+        base_reserved = self.budget.reserved_bytes
+        by_node = dict(zip(nodes, expected, strict=True))
+        calls = []
+
+        def fake_emit(_view, node_index, out, limit, write, check):
+            hit = limit < RT.CHUNK and len(by_node[node_index]) >= limit
+            calls.append((node_index, limit, hit))
+            if not hit:
+                return False
+            if out:
+                check()
+                write(out)
+                out.clear()
+            raw = by_node[node_index]
+            for at in range(0, len(raw), limit):
+                check()
+                write(raw[at:at + limit])
+            return True
+
+        def feed(idx, *, limit=None):
+            buf = bytearray()
+            with record.root() as root, root.field('supports') as arr, arr.at(idx) as ref:
+                ref._feed_json(buf.extend, raw=True, limit=limit)
+            return bytes(buf)
+
+        try:
+            # Reference Python _renderer bytes (hook disabled).
+            with patch.object(RV, '_compiled_memory_emitter', None):
+                py_bytes = [feed(i, limit=sizes[i]) for i in range(3)]
+            self.assertEqual(py_bytes, expected)
+
+            with patch.object(RV, '_compiled_memory_emitter', fake_emit):
+                # Direct sized support feeds pass exact size for >=256B and RT.CHUNK for <256B.
+                calls.clear()
+                got = [feed(i, limit=sizes[i]) for i in range(3)]
+                self.assertEqual(got, expected)
+                self.assertEqual([(lim, hit) for _, lim, hit in calls],
+                                 [(RT.CHUNK, False), (sizes[1], True), (sizes[2], True)])
+
+                # Default non-support caller (limit=None) and direct _feed_ref_json prefix stay at RT.CHUNK.
+                calls.clear()
+                self.assertEqual(feed(1), expected[1])
+                prefixed = bytearray()
+                with record.root() as root, root.field('supports') as arr, arr.at(1) as ref:
+                    out = bytearray(b'{"p":')
+                    RV._feed_ref_json(ref, out, prefixed.extend, lambda: None, limit=RT.CHUNK)
+                    if out:
+                        prefixed.extend(out)
+                self.assertEqual(bytes(prefixed), b'{"p":' + expected[1])
+                self.assertEqual([(lim, hit) for _, lim, hit in calls],
+                                 [(RT.CHUNK, False), (RT.CHUNK, False)])
+
+                # compact_screen_bytes returns mutable bytearray with sized dispatch.
+                for idx, expect_hit in ((0, False), (1, True), (2, True)):
+                    with record.root() as root, root.field('supports') as arr, arr.at(idx) as ref:
+                        sup = self._make_support(ref, ids[idx], sizes[idx])
+                        calls.clear()
+                        screened = PR.compact_screen_bytes(sup, RT.CHUNK)
+                        self.assertIs(type(screened), bytearray)
+                        self.assertEqual(bytes(screened), expected[idx])
+                        self.assertEqual([hit for _, _, hit in calls], [expect_hit])
+
+                # Budget/emitter refusal fallback returns exact bytes from Python _renderer.
+                refused = []
+
+                def refuse_emit(_view, node_index, _out, limit, _write, _check):
+                    refused.append((node_index, limit))
+                    return False
+
+                with record.root() as root, root.field('supports') as arr, arr.at(1) as ref:
+                    sup = self._make_support(ref, ids[1], sizes[1])
+                    with patch.object(RV, '_compiled_memory_emitter', refuse_emit):
+                        fallback = PR.compact_screen_bytes(sup, RT.CHUNK)
+                    self.assertIs(type(fallback), bytearray)
+                    self.assertEqual(bytes(fallback), expected[1])
+                    self.assertEqual(refused, [(nodes[1], sizes[1])])
+
+                # InputMap.add on RecordRef dispatches with exact size limit.
+                imap = PR.InputMap(RT.CHUNK, 1 << 30)
+                try:
+                    with record.root() as root, root.field('supports') as arr, arr.at(1) as ref:
+                        sup = self._make_support(ref, ids[1], sizes[1])
+                        calls.clear()
+                        imap.add('in1', sup)
+                        self.assertEqual(imap['in1'], expected[1])
+                        self.assertEqual([(lim, hit) for _, lim, hit in calls], [(sizes[1], True)])
+                finally:
+                    imap.clear()
+                    imap._owners.clear()
+
+                # SupportRoutingRows.__init__ on a real PartitionV2-backed _Supports view.
+                calls.clear()
+                with RVC.RoutingArena(self.budget) as arena:
+                    rows = RVC.SupportRoutingRows(PN._Supports(view), self.budget, arena)
+                    self.assertEqual(list(rows._compact_lengths), sizes)
+                    self.assertEqual(list(rows._compact_capacities),
+                                     [RVC._decoded_json_capacity(raw) for raw in expected])
+                self.assertEqual([(lim, hit) for _, lim, hit in calls],
+                                 [(RT.CHUNK, False), (sizes[1], True), (sizes[2], True)])
+
+                # Mid-emit cancellation releases emitter and scratch bookings.
+                ticks = 0
+
+                def cancel():
+                    nonlocal ticks
+                    ticks += 1
+                    if ticks == 2:
+                        raise RuntimeError('cancelled')
+
+                with record.root() as root, root.field('supports') as arr, arr.at(1) as ref:
+                    with self.assertRaisesRegex(RuntimeError, 'cancelled'):
+                        ref._feed_json(lambda _piece: None, check=cancel, raw=True, limit=sizes[1])
+                self.assertEqual(self.budget.reserved_bytes, base_reserved)
+        finally:
+            view._index.close()
+            record.close()
+
+    def test_copy_ref_bytes_failure_releases_buffer_and_keeps_inputmap_legacy_iter(self):
+        from atlas_tectonics._private.integration.geometry import partition_routing_patch as PR
+
+        base_reserved = self.budget.reserved_bytes
+        # Failing write() while traceback remains live must not retain raw/buf/write or an unreleased memoryview.
+        def bad_parts(_ref):
+            yield b'ab'
+            yield object()
+
+        exc = None
+        try:
+            PR._copy_ref_bytes(SimpleNamespace(), 16, legacy_iter=bad_parts)
+        except TypeError as error:
+            exc = error
+        self.assertIsNotNone(exc)
+        tb = exc.__traceback__
+        saw_helper = saw_write = False
+        while tb is not None:
+            name = tb.tb_frame.f_code.co_name
+            if name == '_copy_ref_bytes':
+                saw_helper = True
+                self.assertFalse({'raw', 'buf', 'write'} & tb.tb_frame.f_locals.keys())
+            elif name == 'write':
+                saw_write = True
+                mv = tb.tb_frame.f_locals['raw']
+                self.assertIsInstance(mv, memoryview)
+                with self.assertRaises(ValueError):
+                    _ = mv.nbytes
+            tb = tb.tb_next
+        self.assertTrue(saw_helper and saw_write)
+        del tb, exc
+        self.assertEqual(self.budget.reserved_bytes, base_reserved)
+
+        # InputMap.add on legacy non-RecordRef must use _view._iter directly, not iter_legacy_json.
+        class _LegacyView:
+            _max_scalar = 0
+
+            def _iter(self, _index):
+                yield b'{"ok":1}'
+
+            def iter_legacy_json(self, _ref):
+                raise AssertionError('must not route InputMap legacy fallback through iter_legacy_json')
+
+        support = self._make_support(SimpleNamespace(_view=_LegacyView(), index=0), 'leg', 8)
+        imap = PR.InputMap(1024, 1 << 30)
+        try:
+            imap.add('leg', support)
+            self.assertEqual(imap['leg'], b'{"ok":1}')
+        finally:
+            imap.clear()
+            imap._owners.clear()
+        self.assertEqual(self.budget.reserved_bytes, base_reserved)
+
+
 if __name__ == '__main__':
     unittest.main()

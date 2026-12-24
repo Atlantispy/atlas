@@ -348,6 +348,12 @@ class SupportRoutingRows:
                     if need > scan_reserved:
                         scan_lease.add(need - scan_reserved, category='routing-diagnostic-decoder')
                         scan_reserved = need
+                def write(piece):
+                    if not is_v2:
+                        if len(buf) + len(piece) > P.MAX_NATIVE_SUPPORT_BYTES:
+                            raise P._native().V.VolumeError('selected native partition operand exceeds explicit byte bound')
+                        ensure_scan(65536 + 3 * (len(buf) + len(piece)))
+                    buf.extend(piece)
                 for index in range(len(supports)):
                     if is_v2:
                         expected_len = int(identities[index].canonical_bytes)
@@ -359,16 +365,15 @@ class SupportRoutingRows:
                     buf.clear()
                     ctx = ref if isinstance(ref, RecordRef) else nullcontext(ref)
                     with ctx:
-                        parts = _iter_ref(ref)
-                        try:
-                            for piece in parts:
-                                if not is_v2:
-                                    if len(buf) + len(piece) > P.MAX_NATIVE_SUPPORT_BYTES:
-                                        raise P._native().V.VolumeError('selected native partition operand exceeds explicit byte bound')
-                                    ensure_scan(65536 + 3 * (len(buf) + len(piece)))
-                                buf.extend(piece)
-                        finally:
-                            parts.close()
+                        if isinstance(ref, RecordRef):
+                            ref._feed_json(write, raw=True, limit=expected_len if is_v2 else None)
+                        else:
+                            parts = _iter_ref(ref)
+                            try:
+                                for piece in parts:
+                                    write(piece)
+                            finally:
+                                parts.close()
                     raw = bytes(buf)
                     buf.clear()
                     length = len(raw)

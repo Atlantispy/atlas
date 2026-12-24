@@ -2055,7 +2055,7 @@ class RecordRef:
                 at += amount
         return OwnedStream(generate(), owners=(anchor,) if selection is None else (anchor, selection), scope=self.scope)
 
-    def _feed_json(self, write, check=lambda: None, *, raw=False):
+    def _feed_json(self, write, check=lambda: None, *, raw=False, limit=None):
         self._live()
         check()
         with self.borrow() as anchor:
@@ -2063,7 +2063,9 @@ class RecordRef:
                                 3*T.CHUNK+65536+T.MAX_DEPTH*1024)
             out = bytearray()
             emit = write if raw else (lambda buf: write(buf if type(buf) is bytes else bytes(buf)))
-            _feed_ref_json(anchor, out, emit, check, limit=T.CHUNK)
+            # Sizes >= 256 pass through so emit_memory_record_to_sink admits matching non-root supports only.
+            chunk = T.CHUNK if limit is None or limit < 256 else min(limit, T.CHUNK)
+            _feed_ref_json(anchor, out, emit, check, limit=chunk)
             if out:
                 check()
                 emit(out)

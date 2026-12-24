@@ -3706,6 +3706,23 @@
       "affected_by": ["fresh_interval_driver.MEASUREMENT_CACHE", "differential_geometry.partition_physical_support", "differential_geometry._partition_body", "differential_geometry.prepare_interval_partition", "regional_inventory.ComponentRegistry"],
       "evidence": ["tectonics/tests/integration/test_partition_component_limits.py"],
       "cost_note": "Two deterministic unit checks on the 2-plate fixture, untimed."
+    },
+    {
+      "id": "atlas.codecs.sized-support-emitter",
+      "module": "tectonics/tests/integration/test_exchange_composite_r2.py",
+      "entry_point": "SizedSupportEmitterTests",
+      "purpose": "Verify sized non-root RecordRef._feed_json dispatch across byte-size tiers, byte-for-byte parity across _stream_native_support, compact_screen_bytes, InputMap.add and SupportRoutingRows, _copy_ref_bytes buffer release on failure with legacy InputMap iteration retained, and zero reserved bytes after scope close.",
+      "process": "Record views and compact support materialisation",
+      "owner": "Atlas tectonics",
+      "consumers": ["record_views", "partition_routing_patch", "routing_views"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Two deterministic in-process unit checks using small packed support fixtures and a WorkBudget; untimed.",
+      "classification_refs": ["docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"],
+      "execution": {"stages": ["unit tests"], "trigger": "Changes to RecordRef._feed_json, _copy_ref_bytes, _stream_native_support, compact_screen_bytes, InputMap.add or SupportRoutingRows.__init__.", "release_state": "NOT_APPLICABLE", "debug_state": "NOT_APPLICABLE", "control": "unittest"},
+      "on_failure": "Fail on wrong sized dispatch, byte-parity mismatch across callers, unreleased buffer or non-zero budget reservation after error or teardown, or broken legacy InputMap iteration.",
+      "affected_by": ["record_views.RecordRef._feed_json", "partition_routing_patch._copy_ref_bytes", "partition_routing_patch._stream_native_support", "partition_routing_patch.compact_screen_bytes", "partition_routing_patch.InputMap.add", "routing_views.SupportRoutingRows.__init__"],
+      "evidence": ["tectonics/tests/integration/test_exchange_composite_r2.py#SizedSupportEmitterTests"],
+      "cost_note": "Two deterministic in-process fixture checks, untimed."
     }
   ]
 }
