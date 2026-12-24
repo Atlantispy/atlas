@@ -1709,7 +1709,7 @@ class CompactRecord:
 
     def _validate_batch(self, keep_highs=None):
         """Validate the packed graph without expanding its canonical JSON."""
-        work_budget = WorkBudget(T.MAX_BUILD_BYTES, parent=self.scope.run_budget)
+        work_budget = WorkBudget(self.scope.run_budget.max_bytes, parent=self.scope.run_budget)
         n = self._n('node.kind')
         # R1: every column value below is read through exact per-validation
         # column views (_Access): the same values and the same checks in the

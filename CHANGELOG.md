@@ -3,6 +3,16 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev651 - 2026-12-24
+
+- Saving a compact record no longer stops at 16,000,000 links between its parts ([#141](https://github.com/Atlantispy/atlas/issues/141)). The largest record in the last saved two-interval run had 5.8 million, 4.9 times as many as one interval earlier.
+- Building and reopening these records no longer has a separate 256 MiB working-memory limit. It uses the run's own memory budget, which already counted the same bytes. By calculation, for records shaped like that one, the old limit would have stopped the compiled builder at about 980 MB of JSON. Reopening could handle at most about 1.05 million parts.
+- A record that doesn't fit the run's budget is still refused with a memory error. The limits of 4,000,000 parts in one record and 32 MiB of working memory for one row are unchanged.
+- One test record with 16.8 million links and 1.05 million parts was packed by the compiled builder, reopened and written back out. The bytes matched the input. The builder reserved up to 329 MiB.
+- Larger records can now use more memory while they are built. No full interval has been run with this change.
+- The calculation and file format are unchanged. An unused segment-size constant was also removed.
+- `atlas-shared` remains at `0.1.53`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev650 - 2026-12-24
 
 - When stage timing is on, the recorder now also saves how many memory blocks Python has allocated ([#139](https://github.com/Atlantispy/atlas/issues/139)). A new checkpoint, `heat-owner-call-bound`, falls between preparing the heat call and starting it.

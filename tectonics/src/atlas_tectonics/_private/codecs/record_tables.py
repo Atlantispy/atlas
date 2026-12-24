@@ -56,25 +56,22 @@ PROFILE = 'atlas.legacy-json.v1'
 #   (stack, spill buffers and block caches, key cache, five confirmed-entry
 #   caches, memo and capture buffer) plus the 48,000,412 B rows of a
 #   MAX_ITEMS-wide array; measured honest peak 36.8 B per unique node on fully
-#   unique graph-like content (1,980,300 nodes, 72.8 MB) -> 5.8 M; unique
-#   integers 45.5 B/node -> 4.7 M; unique 70-char strings 45.9 B/node -> 4.7 M.
+#   unique graph-like content (1,980,300 nodes, 72.8 MB); unique integers
+#   45.5 B/node; unique 70-char strings 45.9 B/node.
 #   Synthetic worst shape, unique single-key objects (token, shape and node
 #   entries each): 94.3 B/node measured at 500,002 nodes, up to about 114 B/node
-#   after simultaneous resizes -> 1.9-2.3 M, below the literal; such records
-#   refuse honestly (MemoryLimitError, booked before allocation). Measured at
+#   after simultaneous resizes. A builder that does not fit the run budget
+#   refuses honestly (MemoryLimitError, booked before allocation). Measured at
 #   the real literals: MAX_ITEMS nodes, tokens and width pass, one more refuses.
-# - MAX_EDGES: 4-byte edge.child per 128 MiB segment -> 33,554,432; edges are
-#   spilled (no resident cost per edge): 16,000,000 kept (passes, +1 refuses).
+# - Edges have no count limit: offsets are 64-bit, this builder spills them and
+#   the compiled one books them.
 # - MAX_ROW_WORK_BYTES: largest admissible row is an object of MAX_ITEMS keys,
 #   16 B per key + 785 -> 64,000,785 B (an array of MAX_ITEMS needs 32,000,076);
 #   kept at 32 MiB, so objects stop at 2,097,102 keys (passes, +1 refuses).
-# - MAX_BUILD_BYTES: 256 MiB fixed by decision.
 MAX_ITEMS = 4_000_000
-MAX_EDGES = 4*MAX_ITEMS
 MAX_DEPTH = 128
 MAX_INTEGER_BYTES = 1 << 20
 MAX_TOKEN_BYTES = 256 << 20
-MAX_BUILD_BYTES = 256 << 20
 MAX_ROW_WORK_BYTES = 32 << 20
 CHUNK = 65536
 NULL, BOOL, INTEGER, FLOAT, TEXT, IDENT, HEX, ARRAY, OBJECT, RATIONAL = range(10)
@@ -890,7 +887,7 @@ class _Builder:
         self.scope, self.check = scope, check
         # A mandatory child ledger, not another retained scope/revoker. It
         # bounds all simultaneously live builder maps, buffers and row scratch.
-        self.work_budget = WorkBudget(MAX_BUILD_BYTES, parent=scope.run_budget)
+        self.work_budget = WorkBudget(scope.run_budget.max_bytes, parent=scope.run_budget)
         self.live = _Live(self.work_budget)
         # Builder object and pool counters, plus the recursion stack booked by
         # level (2 KiB each, as _STACK_BYTES): 16 levels now, more before any
@@ -1821,7 +1818,6 @@ class _Builder:
 
     def _plan(self):
         n, e = self.n, self.e
-        require(e <= MAX_EDGES, 'edge count exceeds bound')
         refs = narrow(max(n, self.integers, self.tokens, self.floats, self.ids, self.pairs, self.shapes))
         dtypes = {'node.kind': 'u1', 'node.payload': refs, 'node.shape': narrow(self.shapes),
                   'node.length': '<u8', 'node.charge': '<u8', 'node.offset': '<u8',

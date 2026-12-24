@@ -17,7 +17,6 @@ from atlas_tectonics.integration.resources import require_sha256
 SEGMENT_REF_SCHEMA = 'atlas.segment-ref.v1'
 BINDING_INDEX_SCHEMA = 'atlas.binding-index.v1'
 NATIVE_CHUNK_BYTES = 64 * 1024
-SEGMENT_BYTES = 128 * 1024 * 1024
 SEGMENT_CHUNK_REFERENCES = 2048
 SEGMENT_MANIFEST_BYTES = 256 * 1024
 ROOT_METADATA_MAX = 64 * 1024

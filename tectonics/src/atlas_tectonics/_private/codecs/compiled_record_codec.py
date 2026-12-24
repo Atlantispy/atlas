@@ -6,7 +6,7 @@ recording exact ``width_gate.StreamScanner`` widths without a second pass or JSO
 
 All record bounds and constants are read dynamically from ``record_tables as T`` at call
 time. Temporary hash tables and growable workspace arrays are tracked via ``_BudgetArrays``
-against ``WorkBudget(T.MAX_BUILD_BYTES, parent=scope.run_budget)`` with traceback-unwind
+against a child ``WorkBudget`` of the run budget, of the same size, with traceback-unwind
 retention (no ``finally`` release on failure). Plain import does not import ``numba`` at
 package startup because callers import this module lazily from the interval producer route.
 """
@@ -393,7 +393,7 @@ def _intern_container_node(
     kind, shape_id, child_arr, c_start, c_count, logical_len,
     nod_fps, nod_idx, nod_mask, nod_shift, nod_limit,
     node_kind, node_payload, node_shape, node_length, node_charge, node_offset, edges,
-    counts, max_items, max_edges,
+    counts, max_items,
 ):
     cnt = counts[5]
     if cnt >= max_items:
@@ -433,8 +433,6 @@ def _intern_container_node(
     if cnt + 2 > node_offset.shape[0]:
         return -2, 0
     edge_end = counts[6]
-    if edge_end + c_count > max_edges:
-        return -5, 0
     if edge_end + c_count > edges.shape[0]:
         return -3, c_count
     for k in range(c_count):
@@ -489,7 +487,7 @@ def _parse_and_pack_step(
     fixed_nodes,
     wt_root_tok, wt_count, wt_ints, wt_max_n, wt_max_d, wt_node_is_hex, wt_node_hex_bits,
     k_null, k_bool, k_int, k_text, k_ident, k_hex, k_array, k_object, k_rat,
-    max_items, max_edges, max_depth, max_tok_bytes, max_int_bytes, chunk_bytes,
+    max_items, max_depth, max_tok_bytes, max_int_bytes, chunk_bytes,
     max_row_work, obj_row_base, arr_row_base,
 ):
     n_total = np.int64(raw.shape[0])
@@ -534,11 +532,11 @@ def _parse_and_pack_step(
                     k_object, sid, scratch_ch, st_cstart[top], 0, ln,
                     nod_fps, nod_idx, nod_mask, nod_shift, nod_limit,
                     node_kind, node_payload, node_shape, node_length, node_charge, node_offset, edges,
-                    counts, max_items, max_edges,
+                    counts, max_items,
                 )
                 if nid < 0:
-                    if nid <= -4:
-                        return -32 if nid == -4 else -33, pos
+                    if nid == -4:
+                        return -32, pos
                     cursor[0], cursor[1], cursor[2], cursor[3], cursor[4], cursor[5] = pos, sp, ks_used, cs_used, phase, next_check
                     return (RC_GROW_NOD_TBL if nid == -1 else RC_GROW_NOD_ROWS if nid == -2 else RC_GROW_EDGES), 0
                 wt_node_is_hex[nid] = 0
@@ -655,11 +653,11 @@ def _parse_and_pack_step(
                     k_object, sid, scratch_ch, cstart, cnt, ln,
                     nod_fps, nod_idx, nod_mask, nod_shift, nod_limit,
                     node_kind, node_payload, node_shape, node_length, node_charge, node_offset, edges,
-                    counts, max_items, max_edges,
+                    counts, max_items,
                 )
                 if nid < 0:
-                    if nid <= -4:
-                        return -32 if nid == -4 else -33, pos
+                    if nid == -4:
+                        return -32, pos
                     cursor[0], cursor[1], cursor[2], cursor[3], cursor[4], cursor[5] = pos, sp, ks_used, cs_used, phase, next_check
                     return (RC_GROW_NOD_TBL if nid == -1 else RC_GROW_NOD_ROWS if nid == -2 else RC_GROW_EDGES), nrc
                 wt_node_is_hex[nid] = 0
@@ -706,11 +704,11 @@ def _parse_and_pack_step(
                         k_array, 0, scratch_ch, cstart, cnt, ln,
                         nod_fps, nod_idx, nod_mask, nod_shift, nod_limit,
                         node_kind, node_payload, node_shape, node_length, node_charge, node_offset, edges,
-                        counts, max_items, max_edges,
+                        counts, max_items,
                     )
                     if nid < 0:
-                        if nid <= -4:
-                            return -32 if nid == -4 else -33, pos
+                        if nid == -4:
+                            return -32, pos
                         cursor[0], cursor[1], cursor[2], cursor[3], cursor[4], cursor[5] = pos, sp, ks_used, cs_used, phase, next_check
                         return (RC_GROW_NOD_TBL if nid == -1 else RC_GROW_NOD_ROWS if nid == -2 else RC_GROW_EDGES), nrc
                     wt_node_is_hex[nid] = 0
@@ -775,11 +773,11 @@ def _parse_and_pack_step(
                     k_object, sid, scratch_ch, cs_used, 0, 2,
                     nod_fps, nod_idx, nod_mask, nod_shift, nod_limit,
                     node_kind, node_payload, node_shape, node_length, node_charge, node_offset, edges,
-                    counts, max_items, max_edges,
+                    counts, max_items,
                 )
                 if nid < 0:
-                    if nid <= -4:
-                        return -32 if nid == -4 else -33, pos
+                    if nid == -4:
+                        return -32, pos
                     cursor[0], cursor[1], cursor[2], cursor[3], cursor[4], cursor[5] = pos, sp, ks_used, cs_used, phase, next_check
                     return (RC_GROW_NOD_TBL if nid == -1 else RC_GROW_NOD_ROWS if nid == -2 else RC_GROW_EDGES), 0
                 wt_node_is_hex[nid] = 0
@@ -816,11 +814,11 @@ def _parse_and_pack_step(
                     k_array, 0, scratch_ch, cs_used, 0, 2,
                     nod_fps, nod_idx, nod_mask, nod_shift, nod_limit,
                     node_kind, node_payload, node_shape, node_length, node_charge, node_offset, edges,
-                    counts, max_items, max_edges,
+                    counts, max_items,
                 )
                 if nid < 0:
-                    if nid <= -4:
-                        return -32 if nid == -4 else -33, pos
+                    if nid == -4:
+                        return -32, pos
                     cursor[0], cursor[1], cursor[2], cursor[3], cursor[4], cursor[5] = pos, sp, ks_used, cs_used, phase, next_check
                     return (RC_GROW_NOD_TBL if nid == -1 else RC_GROW_NOD_ROWS if nid == -2 else RC_GROW_EDGES), 0
                 wt_node_is_hex[nid] = 0
@@ -1559,17 +1557,15 @@ class _CompiledPackState:
         self.scope = scope
         self.check = check
         self.max_items = T.MAX_ITEMS
-        self.max_edges = T.MAX_EDGES
         self.max_depth = T.MAX_DEPTH
         self.max_tok_bytes = T.MAX_TOKEN_BYTES
         self.max_int_bytes = T.MAX_INTEGER_BYTES
-        self.max_build_bytes = T.MAX_BUILD_BYTES
         self.max_row_work = T.MAX_ROW_WORK_BYTES
         self.chunk_bytes = T.CHUNK
         self.obj_row_base = 3 * T._ARRAY_OBJECT + T._BYTES_OBJECT + 512
         self.arr_row_base = T._ARRAY_OBJECT + 256
 
-        self.work_budget = WorkBudget(self.max_build_bytes, parent=scope.run_budget)
+        self.work_budget = WorkBudget(scope.run_budget.max_bytes, parent=scope.run_budget)
         self.ba = _BudgetArrays(self.work_budget)
         ba = self.ba
 
@@ -1583,7 +1579,7 @@ class _CompiledPackState:
             est_n = max(1024, min(self.max_items, nb // 1000))
             est_t = max(512, min(self.max_items, nb // 1500))
             est_i = max(512, min(self.max_items, nb // 4000))
-            est_e = max(2048, min(self.max_edges, nb // 80))
+            est_e = max(2048, nb // 80)
             tok_b_cap = max(65536, nb // 24)
             int_b_cap = max(65536, nb // 40)
             id_b_cap = max(4096, est_i * 32)
@@ -1765,8 +1761,6 @@ class _CompiledPackState:
             raise ContractError(f'container/record count exceeds bound (at byte {aux})')
         elif rc in (-30, -31):
             raise ContractError('record row workspace exceeds fixed 32 MiB import bound')
-        elif rc == -33:
-            raise ContractError('edge count exceeds bound')
         elif rc == -34:
             raise ContractError('integer exceeds bound')
         elif rc < 0:
@@ -1895,7 +1889,7 @@ class _CompiledPackState:
                     self.wt_root_tok, self.wt_count, self.wt_ints, self.wt_max_n, self.wt_max_d,
                     self.wt_node_is_hex, self.wt_node_hex_bits,
                     T.NULL, T.BOOL, T.INTEGER, T.TEXT, T.IDENT, T.HEX, T.ARRAY, T.OBJECT, T.RATIONAL,
-                    self.max_items, self.max_edges, max_depth, self.max_tok_bytes,
+                    self.max_items, max_depth, self.max_tok_bytes,
                     self.max_int_bytes, self.chunk_bytes,
                     self.max_row_work, self.obj_row_base, self.arr_row_base,
                 )
@@ -2106,15 +2100,13 @@ class _CompiledPackState:
                 kind, shape_id, self.scratch_ch, 0, count, ln,
                 self.nod_fps, self.nod_idx, self.nod_mask, self.nod_shift, self.nod_limit,
                 self.node_kind, self.node_payload, self.node_shape, self.node_length,
-                self.node_charge, self.node_offset, self.edges, self.counts, self.max_items, self.max_edges,
+                self.node_charge, self.node_offset, self.edges, self.counts, self.max_items,
             )
             if nid >= 0:
                 self.wt_node_is_hex[nid] = 0
                 return int(nid)
             if nid == -4:
                 raise ContractError('record count exceeds bound')
-            if nid == -5:
-                raise ContractError('edge count exceeds bound')
             self._handle_rc(
                 RC_GROW_NOD_TBL if nid == -1 else RC_GROW_NOD_ROWS if nid == -2 else RC_GROW_EDGES,
                 int(nrc),
@@ -2383,7 +2375,7 @@ class _CompiledPackState:
         int_bytes_len = int(self.int_offsets[integers])
         shape_key_len = int(self.shape_offsets[shapes])
 
-        if n > self.max_items or tokens > self.max_items or e > self.max_edges:
+        if n > self.max_items or tokens > self.max_items:
             raise ContractError('record count exceeds bound')
 
         self._check_reachable(root, appended, referenced)
@@ -2960,7 +2952,7 @@ def _load_cached_entrypoints() -> None:
         fixed_nodes,
         wt_i, wt_i, wt_i, wt_i, wt_i, wt_u1, wt_i,
         0, 1, 2, 4, 5, 6, 7, 8, 9,
-        100, 100, 128, 1024, 1024, 65536,
+        100, 128, 1024, 1024, 65536,
         1 << 20, 768, 320,
     )
 
@@ -2989,7 +2981,7 @@ def _load_cached_entrypoints() -> None:
         np.zeros(8, dtype=np.uint64), np.full(8, NONE32, dtype=np.uint32), np.uint64(7), 62, 5,
         np.zeros(4, dtype=np.uint8), np.zeros(4, dtype=np.uint32), np.zeros(4, dtype=np.uint32),
         np.zeros(4, dtype=np.uint64), np.zeros(4, dtype=np.uint64), np.zeros(5, dtype=np.uint64),
-        np.zeros(4, dtype=np.uint32), counts_ep, 100, 100,
+        np.zeros(4, dtype=np.uint32), counts_ep, 100,
     )
 
 

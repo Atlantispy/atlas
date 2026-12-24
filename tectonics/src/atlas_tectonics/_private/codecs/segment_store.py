@@ -698,7 +698,7 @@ class SegmentView:
         workspace per chunk (codec workspace + 8 x 64 KiB) and one page
         booking per tree level, i.e. about 2 x size + 8.5 MiB + depth x page.
         The plan's '2 x segment + chunk' omitted the decode workspace and the
-        page bookings; reads are bounded by max_owned_bytes, not SEGMENT_BYTES.
+        page bookings; reads are bounded by max_owned_bytes.
         S1: on a sealed store set one read is one read batch (file identity
         checked at entry and on body failure, not around every page and chunk).
         """
