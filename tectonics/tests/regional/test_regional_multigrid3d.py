@@ -269,6 +269,25 @@ class MultigridPlanTests(unittest.TestCase):
                 self.assertLessEqual(budget.reserved_bytes, reserved*1.01)
         self.assertEqual(budget.reserved_bytes, 0)
 
+    def test_enriched_pressure_matches_direct_and_reuses_one_set_of_cell_rows(self):
+        cells = (4, 3, 5)
+        q = reference.quadrature(cells)
+        force = np.stack((np.sin(3*q[..., 2]), q[..., 0], np.cos(2*q[..., 1])), axis=-1)
+        eta = np.exp(2*np.sin(4*q[..., 0])+np.cos(5*q[..., 2]))
+        for boundary in (reference.pattern(), mixed_pattern()):            # with and without the gauge
+            options = dict(cells=cells, boundary=boundary, pressure_space='q1-p0', physical_mean_pressure_pa=None,
+                           budget=WorkBudget(1 << 30))
+            with prepare(eta=1., **options) as plan, prepare(eta=eta, method='direct', **options) as direct, \
+                    prepare(eta=eta, material_source='changed', **options) as fresh, \
+                    plan.with_viscosity(eta, material_source='changed') as changed:
+                self.assertTrue(changed.statistics()['geometry_reused'])
+                self.assertEqual(changed.plan_id, fresh.plan_id)
+                self.assertNotEqual(fresh.descriptor()['solver']['schur'], multigrid3d.SETTINGS['schur'])
+                exact, cold, reused = (reference.solve(p, force=force) for p in (direct, fresh, changed))
+            for name in cold.array_names:
+                assert_array_equal(reused.array(name), cold.array(name))
+            for name in ('velocity_m_s', 'relative_pressure_q_pa', 'velocity_constraint_reaction_n'):
+                self.assertLess(relative(cold.array(name), exact.array(name)), 1e-9)
 
     def test_default_budget_admits_an_eight_cube_and_refuses_underfunded_native_factors(self):
         # The assembled route refuses every 7x7x7 cube in the default 256 MiB.

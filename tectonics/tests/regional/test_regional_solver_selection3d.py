@@ -304,29 +304,27 @@ class SelectionRuleTests(unittest.TestCase):
 
 
 class AdmissionPredictionTests(unittest.TestCase):
-    def test_enriched_pressure_needs_assembled_storage(self):
+    def test_enriched_pressure_is_priced_and_auto_keeps_gmres(self):
         import tests.fixtures.regional_evolution3d_fixtures as evolution
 
         cells = (4, 4, 4)
         options = dict(cells=cells, pressure_space='q1-p0')
         limit = 1 << 28
         budget = WorkBudget(limit)
-        with self.assertRaisesRegex(TectonicsError, 'multigrid requires q1'):
-            reference.prepare(method='multigrid', budget=budget, **options)
-        with self.assertRaisesRegex(TectonicsError, 'multigrid requires q1'):
-            evolution.prepare(mechanics_method='multigrid', budget=budget, **options)
-        self.assertEqual(budget.peak_reserved_bytes, 0)
-
         with reference.prepare(budget=budget, **options) as plan:
             record = plan.solver_selection()
             self.assertEqual(plan.method, 'gmres')
-            self.assertFalse(record['multigrid_supported'])
+            self.assertEqual(record['unsupported'], ['multigrid must be requested by name for enriched pressure'])
             self.assertTrue(record['admission']['multigrid']['admitted'])
             required = budget.peak_reserved_bytes
             self.assertEqual(record['admission']['gmres']['bytes'], required)
             with plan.with_viscosity(3., material_source='changed') as changed:
                 self.assertEqual(changed.method, 'gmres')
                 self.assertEqual(changed.descriptor()['pressure_space'], 'q1-p0')
+        named = WorkBudget(limit)
+        with reference.prepare(method='multigrid', budget=named, **options) as plan:
+            self.assertEqual(plan.method, 'multigrid')
+            self.assertEqual(record['admission']['multigrid']['bytes'], named.peak_reserved_bytes)
         # At 5³ the multigrid estimate fits 112 MiB but enriched GMRES does not.
         tight = WorkBudget(112 << 20)
         with self.assertRaisesRegex(MemoryLimitError, 'gmres is not admitted'):

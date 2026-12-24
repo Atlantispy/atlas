@@ -18,21 +18,29 @@ from scipy import sparse
 def assembly_bytes(ncells):
     # COO/CSR intermediates, stacked B, pressure coefficients and result fields;
     # four copies of 81-entry rows plus 27 quadrature pressure/stress values.
+    # Multigrid needs about 10300 of these bytes: a second B (6003 at two cells an
+    # axis, less above), cell rows in B and twice in its transpose (2916), 151 longer
+    # Krylov and work vectors (1208) and the cell elimination and gauge vectors (112).
     return 65536+16384*ncells
 
 
+def pressure_basis(mesh, weights):
+    """Integral of each enriched basis function, and the coefficients of unit pressure."""
+    volume = float(np.sum(mesh.quadrature_weights))
+    return (np.r_[weights, np.full(mesh.nc-1, volume)],
+            np.r_[np.ones(mesh.np), np.zeros(mesh.nc-1)])
+
+
 def enrich(mesh, B, weights, diagonal, viscosity):
-    """Append all but one exact-Gauss cell continuity equation."""
+    """Append all but one exact-Gauss cell continuity equation; ``diagonal`` may be None."""
     local = -np.einsum('q,qai->ai', mesh.quadrature_weights, mesh._grad_v).reshape(81)
     dofs = (mesh.velocity_cells[:, :, None]*3+np.arange(3)).reshape(mesh.nc, 81)
     C = sparse.coo_matrix((np.tile(local, mesh.nc),
         (np.repeat(np.arange(mesh.nc), 81), dofs.ravel())),
         shape=(mesh.nc, 3*mesh.nv)).tocsr()
-    volume = float(np.sum(mesh.quadrature_weights))
-    extended_weights = np.r_[weights, np.full(mesh.nc-1, volume)]
-    extended_diagonal = np.r_[diagonal,
+    extended_weights, constant = pressure_basis(mesh, weights)
+    extended_diagonal = None if diagonal is None else np.r_[diagonal,
         np.sum(mesh.quadrature_weights/viscosity, axis=1)[:-1]]
-    constant = np.r_[np.ones(mesh.np), np.zeros(mesh.nc-1)]
     return sparse.vstack((B, C[:-1]), format='csr'), extended_weights, extended_diagonal, constant
 
 

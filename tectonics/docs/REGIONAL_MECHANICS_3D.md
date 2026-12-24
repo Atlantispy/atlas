@@ -91,7 +91,7 @@ it faces exactly the gates below. The default, `method='auto'`, chooses multigri
 wherever it has been shown to converge and GMRES elsewhere, for each prepared
 operator before anything is reserved
 ([automatic choice](#automatic-choice-between-gmres-and-multigrid-methodauto));
-explicit multigrid requires Q1 pressure. The fixed tolerances are linear relative residual
+enriched pressure uses multigrid only when you ask for it by name. The fixed tolerances are linear relative residual
 2e-9, mechanical-work residual 5e-9 and coupled-force residual 5e-8. GMRES asks
 for relative tolerance 1e-11 of the right-hand side (absolute tolerance 0, so
 SciPy's stopping target is purely relative) and at most 1,200 iterations.
@@ -615,14 +615,27 @@ policy `atlas.regional3d-solver-selection.v2` and prepares the chosen method in
 the ordinary way. Nothing is solved or timed to decide. A decision took 0.3-1.4
 ms in the measured runs, against preparations of 0.2-10 s.
 
-**Enriched pressure.** The matrix-free solver only supports continuous Q1 pressure.
-With `pressure_space='q1-p0'`, `auto` selects assembled GMRES if admitted and
-refuses otherwise, including on grids with four or more cells along every axis.
-An explicit multigrid request fails before preparation. A true admission bit for
-multigrid only says its Q1 storage estimate fits. It cannot enable enrichment.
-The GMRES prediction includes the cell pressure storage once. Its incomplete
-factor still uses just the free velocity block. The evolution restart mask uses
-the same prediction as the solver. The Q1 policy and feature record are unchanged.
+**Enriched pressure.** Multigrid also solves the space with a constant pressure
+added in each cell (`pressure_space='q1-p0'`), but only when you pass
+`method='multigrid'`. With `auto`, enriched pressure still uses assembled GMRES if
+admitted and refuses otherwise, whatever the grid. A true admission bit for
+multigrid only says its storage estimate fits. Both predictions include the cell
+pressure storage once. The GMRES incomplete factor still uses just the free
+velocity block. The evolution restart mask uses the same prediction as the solver.
+The Q1 policy and feature record are unchanged.
+
+The multigrid preconditioner removes the cell pressures exactly, one cell at a
+time, so the matrix it factors keeps the Q1 pattern. A plan made by
+`with_viscosity` reuses the divergence matrix with its cell rows already in place.
+
+On a 10 m cube with a 5 m velocity ramp, multigrid took 32, 37 and 39 iterations at
+4, 8 and 16 cells per axis. GMRES took 116, 427 and 3,600. Plate torque, boundary
+power and viscous dissipation agreed to better than 2e-11.
+
+A sharp, weak inclusion is harder. At 6 cells per axis with a viscosity contrast
+of 1e4, enriched multigrid took about 1,460 iterations, against 556 to 626 for Q1
+alone. At a contrast of 1e5 it solved the closed box and refused the one with an
+open top. This is why `auto` doesn't choose it.
 
 Admission cannot guarantee convergence. Enriched GMRES refused two
 [high-contrast examples](how-it-works/06-physical-integration.md#measure-regional-stokes-accuracy).

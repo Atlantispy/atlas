@@ -20,7 +20,8 @@ Rule (policy v2), in order:
    either brick aspect at most ``MAX_ELEMENT_ASPECT`` with viscosity contrast at
    most ``10**MAX_LOG10_CONTRAST``, or aspect at most ``FLAT_ELEMENT_ASPECT``
    with contrast at most ``10**FLAT_LOG10_CONTRAST``.
-3. Otherwise the assembled ``gmres`` route.
+3. Otherwise the assembled ``gmres`` route. Enriched (Q1-P0) pressure always takes
+   it here; multigrid also solves that space, but only when requested by name.
 
 Why multigrid first: on the 29 measured workloads (4^3-16x16x8, contrasts 1 to
 1e4, closed and open boxes, held-out structures included) multigrid was faster
@@ -40,6 +41,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
+from . import conservative3d
 from . import multigrid3d as multigrid3d
 
 SIDES = ('x0', 'x1', 'y0', 'y1', 'z0', 'z1')
@@ -99,7 +101,7 @@ def assembled_free_nonzeros(cells, pattern):
     return entries, _free_nodes([2*n+1 for n in cells], pattern)
 
 
-def multigrid_bytes(cells, spacing, pattern):
+def multigrid_bytes(cells, spacing, pattern, pressure_space='q1'):
     """The multigrid plan's complete reservation (structure, work and factor allowance).
 
     ``spacing`` must be the scaled brick spacing the mesh uses; the nested levels
@@ -133,14 +135,15 @@ def multigrid_bytes(cells, spacing, pattern):
         coords = [c[k] for c, k in zip(coords, keeps)]
     geometry = SimpleNamespace(levels=[dict(free=range(free))] if levels else [], free1=range(fine),
                                np=int(np.prod(np.asarray(cells)+1)))
-    return projected['structure']+projected['work']+multigrid3d.factor_allowance(geometry)
+    enrichment = conservative3d.assembly_bytes(math.prod(cells)) if pressure_space == 'q1-p0' else 0
+    return projected['structure']+projected['work']+enrichment+multigrid3d.factor_allowance(geometry)
 
 
 def unsupported(features, pressure_space='q1'):
     """Reasons the workload lies outside multigrid's shown range (empty inside it)."""
     reasons = []
     if pressure_space != 'q1':
-        reasons.append('multigrid requires q1 pressure')
+        reasons.append('multigrid must be requested by name for enriched pressure')
     contrast, aspect = features['log10_viscosity_contrast'], features['element_aspect']
     if contrast > MAX_LOG10_CONTRAST+_TOLERANCE:
         reasons.append('viscosity contrast above 1e%g' % MAX_LOG10_CONTRAST)

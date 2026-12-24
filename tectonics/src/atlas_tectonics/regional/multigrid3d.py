@@ -6,7 +6,8 @@ Serves only the explicitly selected ``method='multigrid'`` of
 ``regional_execution3d.PreparedRegionalStokes3D``. The discrete equations are
 those of ``regional_elements3d.TaylorHoodBox``: the same Q2/Q1 spaces, 27-point
 Gauss rule, quadrature-point viscosity, full symmetric-gradient form and
-``B = -integral q div(u)``. Nothing here changes a coefficient or a gate.
+``B = -integral q div(u)``. A divergence matrix from ``conservative3d.enrich``
+adds its cell pressures. Nothing here changes a coefficient or a gate.
 
 * Operator. Every brick of the regular mesh shares one reference gradient
   table, so ``A u + B^T p`` is two dense products per application: gather each
@@ -18,7 +19,8 @@ Gauss rule, quadrature-point viscosity, full symmetric-gradient form and
   node offset at a time (sum over elements first, then the absolute value), so
   every gate scale is the assembled one without retaining the matrix.
 * Preconditioner. Upper block-triangular: an exact sparse factorisation of the
-  1/eta-weighted Q1 pressure mass approximates the Schur complement, then one
+  1/eta-weighted pressure mass approximates the Schur complement (cell
+  pressures are eliminated exactly, which keeps the Q1 pattern), then one
   V-cycle approximates the velocity block. The cycle p-coarsens Q2 to Q1 on the
   same bricks (the Galerkin product is exactly Q1 assembly with the fine Gauss
   points and viscosities), h-coarsens Q1 on nested tensor grids with Galerkin
@@ -37,6 +39,7 @@ from scipy import sparse
 from scipy.linalg import eig, lstsq, norm as scipy_norm
 from scipy.sparse.linalg import splu
 
+from . import conservative3d
 from atlas_tectonics.integration.resources import check_event_or_callable
 
 # Fixed numerical settings; the caller records them in its plan identity.
@@ -54,6 +57,9 @@ SETTINGS = dict(operator='matrix-free Q2 (shared reference gradients), assembled
                 # stops at the floor and counts as converged only if the true
                 # residual meets the plan's 1e-11, the reference's own target.
                 krylov_rtol=1e-13)
+# Recorded instead of SETTINGS['schur'] when the pressure space has cell pressures.
+CELL_PRESSURE_SCHUR = ('sparse LU of the 1/eta-weighted Q1 pressure mass after exact elimination '
+                       'of the cell pressures')
 
 
 def _check(cancel):
@@ -295,7 +301,7 @@ class StructuredGeometry:
     pattern, nested transfer operators and the pressure-mass pattern. It keeps
     no viscosity or solution data, so a changed-coefficient plan may reuse it.
     """
-    def __init__(self, mesh, pattern, fixed, free, B, cancel=None):
+    def __init__(self, mesh, pattern, fixed, free, B, cancel=None, weights=None):
         _check(cancel)
         self.cells = tuple(mesh.cells)
         self.nc, self.nv, self.np = mesh.nc, mesh.nv, mesh.np
@@ -304,6 +310,7 @@ class StructuredGeometry:
         self.pattern = {k: tuple(v) for k, v in pattern.items()}
         self.fixed, self.free = fixed, free
         self.B = B
+        self.pressures = B.shape[0]         # Q1 nodes, then every cell but the last if enriched
         # CSR retains the pressure-index summation order of the former CSC
         # product, while avoiding a full velocity result before free-row gather.
         self.Bt_free = B.T.tocsr()[free]
@@ -363,8 +370,8 @@ class StructuredGeometry:
         cells = np.asarray(mesh.pressure_cells)
         self.mass_rows = np.repeat(cells, 8, axis=1).ravel()
         self.mass_cols = np.tile(cells, (1, 8)).ravel()
-        pw = np.asarray(mesh._pressure_weights)
-        self.w = pw/np.sum(pw)
+        # Weights of the pressure mean; the caller's, which must cover any cell pressures.
+        self.w = mesh._pressure_weights/np.sum(mesh._pressure_weights) if weights is None else weights
 
     def _q1_pattern(self):
         shape = self.pshape
@@ -439,13 +446,23 @@ class MultigridStokes:
             self.smoothers.append(self._chebyshev(M.__matmul__, 1/d, None, cancel))
         _check(cancel)
         self.coarse = _spd_factor(matrices[-1])
-        # Schur approximation: 1/eta-weighted Q1 pressure mass, exactly factored.
+        # Schur approximation: 1/eta-weighted pressure mass, exactly factored.
         _check(cancel)
         local = np.einsum('eq,qa,qb->eab', g.weights[None, :]/eta, g.shape_p, g.shape_p)
+        self._cell_ratio = self._cell_inverse = None
+        if g.pressures > g.np:
+            # The Q1 functions sum to one, so row sums couple them to the cell pressures.
+            # The last cell has no pressure of its own: its Q1 mass stays whole.
+            coupling = local.sum(axis=2)
+            inverse = 1/coupling.sum(axis=1)
+            ratio = coupling*inverse[:, None]
+            ratio[-1] = 0.
+            local -= ratio[:, :, None]*coupling[:, None, :]
+            self._cell_ratio, self._cell_inverse = np.ascontiguousarray(ratio.T), inverse
         mass = sparse.coo_matrix((local.ravel(), (g.mass_rows, g.mass_cols)), shape=(g.np, g.np)).tocsc()
         self.mass = _spd_factor(mass)
         self._mass_matrix = mass
-        self.Sw = self.mass.solve(g.w)
+        self.Sw = self._mass_solve(g.w)
         self.wSw = float(g.w@self.Sw)
 
     # ------------------------------------------------------------ structure
@@ -459,7 +476,8 @@ class MultigridStokes:
         """Retained non-factor bytes of the geometry and these operators."""
         # The |A| row-sum cache is created on first use; count it now.
         return (self.geometry.nbytes()+_nbytes(self._etaw, self._etaw_q, self._local, self._stress, self._mask,
-                                               self._gradient, self._pgather, self._mass_matrix, self.Sw)
+                                               self._gradient, self._pgather, self._mass_matrix, self.Sw,
+                                               self._cell_ratio, self._cell_inverse)
                 + sum(_nbytes(smoother[1]) for smoother in self.smoothers)
                 + 8*3*self.geometry.nv+sum(_nbytes(M) for M in self.matrices))
 
@@ -491,7 +509,9 @@ class MultigridStokes:
         gradient = np.matmul(g.gmat, local.reshape(27, 3*nc), out=self._gradient).reshape(27, 3, 3, nc)
         stress = self._stress
         if pressure is not None:
-            pq = g.shape_p@self._gather_p(pressure.reshape(g.pshape))       # (q, nc)
+            pq = g.shape_p@self._gather_p(pressure[:g.np].reshape(g.pshape))  # (q, nc)
+            if g.pressures > g.np:
+                pq += conservative3d.cell_coefficients(g, pressure)
             pq *= g.weights[:, None]
             _symmetric_stress(gradient, self._etaw_q, pq, True, stress)
         else:
@@ -505,6 +525,8 @@ class MultigridStokes:
         div = np.einsum('qdde->qe', gradient)*g.weights[:, None]
         p = np.zeros(g.pshape)
         self._scatter_p(-(g.shape_p.T@div), p)
+        if g.pressures > g.np:
+            return out, np.r_[p.ravel(), -div.sum(axis=0)[:-1]]
         return out, p.ravel()
 
     def _diagonal(self):
@@ -680,17 +702,28 @@ class MultigridStokes:
         nf = len(g.free)
         u = np.zeros(3*g.nv)
         u[g.free] = x[:nf]
-        p = x[nf:nf+g.np]
+        p = x[nf:nf+g.pressures]
         y, div = self.apply(u, p, divergence=True)
         if gauge:
             return np.concatenate((y[g.free], div+g.w*x[-1], [g.w@p]))
         return np.concatenate((y[g.free], div))
 
+    def _mass_solve(self, r):
+        """Solve the 1/eta-weighted pressure mass exactly, cell pressures eliminated first."""
+        g = self.geometry
+        if g.pressures == g.np:
+            return self.mass.solve(r)
+        cell = conservative3d.cell_coefficients(g, r)
+        rq = self._scatter_p(-self._cell_ratio*cell, r[:g.np].reshape(g.pshape).copy())
+        zq = self.mass.solve(rq.ravel())
+        zc = cell*self._cell_inverse-np.sum(self._cell_ratio*self._gather_p(zq.reshape(g.pshape)), axis=0)
+        return np.r_[zq, zc[:-1]]
+
     def precondition(self, r, gauge):
         g = self.geometry
         nf = len(g.free)
-        rv, rp = r[:nf], r[nf:nf+g.np]
-        zs = self.mass.solve(rp)
+        rv, rp = r[:nf], r[nf:nf+g.pressures]
+        zs = self._mass_solve(rp)
         if gauge:
             lam = (r[-1]+g.w@zs)/self.wSw
             zp = self.Sw*lam-zs

@@ -115,11 +115,6 @@ def _lu_allowance(nnz, n):
     return max(24*_LU_FILL*nnz, 16*n*n)+1024*n
 
 
-def _check_pressure_method(method, pressure_space):
-    if method == 'multigrid' and pressure_space != 'q1':
-        raise TectonicsError('multigrid requires q1 pressure')
-
-
 def _selection(cells, lengths, scales, pattern, viscosity_pa_s, available, pressure_space='q1'):
     """The ``auto`` selection record for a validated box, pattern and scales.
 
@@ -134,7 +129,7 @@ def _selection(cells, lengths, scales, pattern, viscosity_pa_s, available, press
     nnz, free = selection3d.assembled_free_nonzeros(cells, pattern)
     needs = dict(gmres=_assembly_bytes(nc, nv, np_)+_ilu_allowance(nnz, free),
                  multigrid=selection3d.multigrid_bytes(cells, np.asarray(dimension, dtype=float)/np.asarray(cells),
-                                                       pattern))
+                                                       pattern, pressure_space))
     if pressure_space == 'q1-p0':
         needs['gmres'] += conservative3d.assembly_bytes(nc)
     try:
@@ -171,8 +166,8 @@ class PreparedRegionalStokes3D:
     definition. ``gmres`` (assembled operator, incomplete factor) is the reference
     path; ``direct`` is an explicitly bounded check. ``multigrid`` is the
     matrix-free method (see ``regional_multigrid3d``): the same equations, gates
-    and outputs without an assembled velocity block for Q1 pressure. Enriched
-    pressure requires an assembled method.
+    and outputs without an assembled velocity block. ``auto`` never chooses it for
+    enriched pressure, which has to ask for it by name.
     """
     def __init__(self, cells, lengths_m, viscosity_pa_s, boundary_types, *,
                  scales, reference_viscosity_pa_s, frame_id, vertical_datum,
@@ -181,7 +176,6 @@ class PreparedRegionalStokes3D:
                  pressure_reference_pa=None, pressure_reference_source=None, pressure_load_partition=None,
                  pressure_space='q1'):
         start = perf_counter()
-        _check_pressure_method(method, pressure_space)
         if (type(cells) not in (tuple, list) or len(cells) != 3
                 or any(type(n) is not int or n < 2 for n in cells)):
             raise TectonicsError('3D grid needs three integer cell counts of at least 2')
@@ -251,8 +245,13 @@ class PreparedRegionalStokes3D:
                 self._retain(projected['work'], 'regional3d-multigrid-work')
             _cancel(cancel)
             if pressure_space == 'q1-p0':
-                self._retain(conservative3d.assembly_bytes(nc), 'regional3d-cell-pressure')
+                cell_bytes = conservative3d.assembly_bytes(nc)
+                self._retain(cell_bytes, 'regional3d-cell-pressure')
+                if method == 'multigrid':
+                    projected['structure'] += cell_bytes            # what the realised structure may use
             entries = 3*math.prod(5*n+1 for n in cells)             # divergence matrix
+            if pressure_space == 'q1-p0':
+                entries += 81*nc                                    # and its cell rows
             if method != 'multigrid':
                 entries = 9*math.prod(8*n+1 for n in cells)         # assembled velocity block: always more
             if entries > np.iinfo(np.int32).max:
@@ -279,8 +278,12 @@ class PreparedRegionalStokes3D:
                     self._A, self._B, self._pw, self._pd = mesh.assemble(eta, cancel=cancel)
             self._pressure_constant = np.ones(mesh.np)
             if pressure_space == 'q1-p0':
-                self._B, self._pw, self._pd, self._pressure_constant = conservative3d.enrich(
-                    mesh, self._B, self._pw, self._pd, eta)
+                if method == 'multigrid' and _shared is not None:
+                    # The shared divergence matrix already has its cell rows.
+                    self._pw, self._pressure_constant = conservative3d.pressure_basis(mesh, self._pw)
+                else:
+                    self._B, self._pw, self._pd, self._pressure_constant = conservative3d.enrich(
+                        mesh, self._B, self._pw, self._pd, eta)
             self._pressure_dofs = self._B.shape[0]
             coord = mesh.velocity_coordinates
             mask = np.zeros((mesh.nv, 3), dtype=bool)
@@ -365,6 +368,8 @@ class PreparedRegionalStokes3D:
             if method == 'multigrid':
                 self._definition['solver'] = dict(multigrid3d.SETTINGS, max_iterations=1200,
                                                   levels=self._mg.levels())
+                if pressure_space == 'q1-p0':
+                    self._definition['solver']['schur'] = multigrid3d.CELL_PRESSURE_SCHUR
             self.plan_id = _hash(content_record(self._definition))
             self._verify()
             self._stats['prepare_seconds'] = perf_counter()-start
@@ -444,7 +449,7 @@ class PreparedRegionalStokes3D:
         mesh = self._mesh
         with _native_lease():
             _cancel(cancel)
-            geometry = (multigrid3d.StructuredGeometry(mesh, pattern, self._fixed, self._free, self._B, cancel)
+            geometry = (multigrid3d.StructuredGeometry(mesh, pattern, self._fixed, self._free, self._B, cancel, self._w)
                         if shared is None else shared.geometry)
             allowance = multigrid3d.factor_allowance(geometry)
             self._retain(allowance, 'regional3d-multigrid-factor')
@@ -457,6 +462,8 @@ class PreparedRegionalStokes3D:
         structure = self._mg.structure_bytes()+sum(a.nbytes for a in (
             mesh.velocity_coordinates, mesh.velocity_cells, mesh.pressure_cells,
             mesh.quadrature_coordinates, self._eta, self._fixed, self._free))
+        if self._pressure_dofs > mesh.np:       # enriched B is a copy; the mesh keeps its own
+            structure += mesh._b_data.nbytes+mesh._b_indices.nbytes+mesh._b_ptr.nbytes
         if structure > projected['structure']:
             raise MemoryLimitError('realised multigrid structure exceeded admitted allowance')
         self._K = self._factor = self._P = None

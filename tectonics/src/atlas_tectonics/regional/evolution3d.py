@@ -22,7 +22,7 @@ from atlas_tectonics._validation import TectonicsError, scalar, frozen, input_sh
 from atlas_tectonics.materials.constitutive import (evaluate_rheology, advance_memory, boussinesq_response)
 from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
 from atlas_tectonics.regional.execution3d import (PreparedRegionalStokes3D, SIDES, _array, _cancel,
-    _name, _json, _hash, _digest_array, _selection, _check_pressure_method)
+    _name, _json, _hash, _digest_array, _selection)
 from atlas_tectonics.regional.solver_selection3d import POLICY as _SELECTION_POLICY
 from atlas_tectonics.regional.transport3d import PreparedRegionalTransport3D
 from atlas_tectonics.regional.heat3d import PreparedRegionalHeat3D
@@ -112,7 +112,6 @@ class PreparedRegionalEvolution3D:
                  radial_constitutive=None, physical_mean_pressure_pa=None,
                  pressure_reference_pa=None, pressure_reference_source=None, pressure_load_partition=None,
                  max_components=16, pressure_space='q1'):
-        _check_pressure_method(mechanics_method, pressure_space)
         if radial_constitutive is not None:
             from atlas_tectonics.integration.coupling import radial_strength as radial
             rheology = radial.native_descriptor(radial_constitutive)
