@@ -3,6 +3,23 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev696 - 2026-12-24
+
+### Optimisations
+
+- Added opt-out `include_offsets=False` on `MimeticGeometry.from_compact` (default `True` unchanged) for current-route callers (`mesh_patch.py:152`, `restored_binding_ram_context.py:213`) that do not read slot-4 offsets. Slot 4 stays singleton `()` so `vectors` and `distances` indices do not shift, and `_metric_profile_capacity` drops only slot-4 retained bytes while keeping offset bit-widths for distance/arithmetic scratch. A reconstructed IV2 `_cells` probe measured `699,683,208 B` (`69.53%` of reconstructed `_cells` bytes) in unread offsets. An 8-cell fixture verified `22,032 B` lower retained/peak booking (`308,288 -> 286,256 B`), `10,648 B` lower deduplicated `_cells` bytes, `0` bytes left reserved, and identical HHO/LOW digests. No full-interval speed or RSS saving is claimed (#139).
+- The inward heat correction now books the memory it needs. It previously reserved `384*n*n` bytes for `n` cells before knowing how many needed correcting. It now factors only the cells being corrected, as a band, and books that array exactly. The slower 288-bit solver books its own estimate only when it runs. On nine small synthetic corrections the exact energies and transfers match the previous solver. No time or memory saving is claimed for a full interval (#139).
+
+### Bugfixes
+
+- `InitialParallel._fill` now checks `session.can_hold_batch()` before dispatch and pauses retries after a concurrent funding refusal (#139).
+- `_LowBeside.start` now enforces the `resource_room` limit on process memory. It skips `process_rss()` when `rss_cap_bytes` is unset. It refuses work if a required memory reading is unavailable and records `free_memory_bytes`, `needed_bytes`, `rss_cap_bytes` and `tree_rss_bytes` for refusals under the RSS cap (#139).
+
+### Tectonics
+
+- The saved heat record gains `inward`, which gives the correction's outcome, active cells, solves, largest factor and any use of the slower solver.
+- Add Earth-scale checks of the forces, torques and work that plates exert on a region, against exact answers (#138).
+
 ## 0.1.0.dev695 - 2026-12-24
 
 ### Bugfixes

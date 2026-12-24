@@ -312,7 +312,8 @@ def _direct(geometry, old, capacity, dt, source, boundary, k, target, budget, ch
     result = keep(issue).value
     info.update(facts := dict(route='direct_hho_k2', workers=1, k_used=iterations, direct_coarse_solver=solver,
                               actual_lu_nnz=fill, krylov_basis=krylov_basis, heat_stores=heat_stores,
-                              low_beside=beside.record))
+                              low_beside=beside.record,
+                              inward={k: info[k] for k in ('arm', 'active', 'solves', 'fallbacks', 'factor', 'slow_bytes')}))
     if counts is not None:
         counts.update(facts)
     return SPARSE.P.OwnedSolve((result, info), work)

@@ -210,7 +210,7 @@ def _indexed_endpoint_differs(mesh, thermal, current, owner, graph, exchange):
 def _indexed_geometry(mesh, geometry, budget, cancel):
     """Indexed metric of the sealed endpoint mesh; a retained one is rehashed by streaming."""
     if geometry is None:
-        return MimeticGeometry.from_compact(_INDEXED_HEAT.stored_mesh(mesh), budget=budget)
+        return MimeticGeometry.from_compact(_INDEXED_HEAT.stored_mesh(mesh), budget=budget, include_offsets=False)
     return geometry
 
 

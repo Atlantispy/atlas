@@ -149,7 +149,7 @@ def prepare_indexed_inputs(mesh, graph, transported, *, graph_id, funding_id,
         capacity.append(float(_project(mass)*cp))
         del mass
     k = float(conductivity_w_m_k)
-    geometry = MimeticGeometry.from_compact(view, budget=budget)
+    geometry = MimeticGeometry.from_compact(view, budget=budget, include_offsets=False)
     for fid, entry in boundary.items():
         R.check(cancel)
         kind, value = entry

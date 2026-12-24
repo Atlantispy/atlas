@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 import numpy as np
+import psutil
 
 from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError, _drop_preserved_workspaces
 from atlas_tectonics._private.integration.heat import (
@@ -212,7 +213,13 @@ class InwardFinish(unittest.TestCase):
     def test_lifetime(self):
         for metered in (False, True):
             for stop in (True, False):
-                budget = WorkBudget(2 << 30 if metered or stop else 1024)
+                case = _case(2600 if metered and not stop else 0)
+                limit = 2 << 30 if stop else 1024
+                if metered and not stop:
+                    # Room to open the meter, but not for the 3.3 MB of matrix arrays 2,604 cells need.
+                    used = psutil.Process().memory_info()
+                    limit = max(used.private, used.rss)+inward.METER.MARGIN+(1 << 20)
+                budget = WorkBudget(limit)
                 meter = inward.METER.open(budget, meter_policy.HEAT) if metered else None
                 if metered:
                     self.assertIsNotNone(meter)
@@ -225,8 +232,7 @@ class InwardFinish(unittest.TestCase):
 
                 try:
                     with self.assertRaises(CancelledError if stop else MemoryLimitError) as caught:
-                        inward.finish(**_case(2600 if metered and not stop else 0),
-                                      cancel=cancel, budget=budget)
+                        inward.finish(**case, cancel=cancel, budget=budget)
                     _drop_preserved_workspaces(caught.exception)
                 finally:
                     inward.METER.finish(meter)

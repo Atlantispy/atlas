@@ -2023,7 +2023,13 @@ the solver's working vectors, if any, were held in memory or on disk.
    tries the high-order transfers first. If necessary it adjusts transfers
    against the fixed low-order temperature box, checking exact energy limits
    and the projected public bounds of the live `r2` `public_float.enclosed`
-   contract. `self.floor` and `self.ceiling` still clamp `self.lo` and
+   contract. The active cells are ordered to keep the matrix narrow, and their
+   band of half-width `b` is factored in place in an array of `8*m*(b+1)`
+   bytes for `m` cells. That array is booked while the factor is in use. The
+   288-bit pivoted solver books its own estimate only when it runs. The saved
+   heat record gives the arm, active cells, solves, largest factor and any
+   use of the slower solver under `inward`.
+   `self.floor` and `self.ceiling` still clamp `self.lo` and
    `self.hi`; only their direct final rejection was removed from `admissible`
    and `_row`, while they remain in the iteration stopping test (`converged`).
    In `hho_k2_finish.py`, `admissible` compares `self.projected`, while the

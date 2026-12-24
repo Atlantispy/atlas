@@ -20,6 +20,7 @@ from atlas_tectonics.integration.coupling import radial_strength as strength
 from atlas_tectonics.integration.coupling.strength import CreepLaw
 from atlas_tectonics.materials.constitutive import strain_rate_invariant
 from atlas_tectonics.regional.elements3d import _shape
+from atlas_tectonics.regional.execution import RegionalMechanicsScales
 
 from tests.fixtures.seeded_world_fixtures import world
 from tests.fixtures.regional_execution3d_fixtures import (
@@ -397,6 +398,97 @@ class StokesAccuracy(_RegionalExecutionAssertions, unittest.TestCase):
                                 with self.assertRaisesRegex(AssertionError, 'velocity_l2'):
                                     self._decrease(previous, dict(row, velocity_l2=row['mutant_l2']))
                         previous = row
+
+    def test_earth_scale_shear_reactions(self):
+        """Uniform shear between two plates with every face given: forces, moment and power are exact."""
+        eta, speed, lengths = 1e21, .05/3.15576e7, np.array([1e6, 1e5, 1e5])
+        cells, tau = (2, 2, 2), eta*speed/lengths[1]
+        sides, traction = {side: ('traction',)*3 for side in pattern()}, zeros()
+        sides['y0'] = sides['y1'] = ('velocity',)*3
+        shear = np.full((4, 9, 3), [0., tau, 0.])
+        traction['x0'], traction['x1'] = -shear, shear
+        with prepare(cells=cells, lengths=lengths, eta=eta, boundary=sides, pressure_space='q1-p0',
+                     scales=RegionalMechanicsScales(1e5, speed), reference_viscosity_pa_s=eta,
+                     physical_mean_pressure_pa=None, method='direct', budget=WorkBudget(1 << 30)) as plan:
+            x = plan.coordinates('velocity')-lengths/2
+            exact = np.zeros_like(x)
+            exact[:, 0] = speed*(x[:, 1]/lengths[1]+.5)
+            result = solve(plan, velocity=exact, tractions=traction)
+        self.assert_gates(result)
+        assert_allclose(result.array('velocity_m_s'), exact, rtol=0., atol=1e-8*speed)
+        reaction, load = result.array('velocity_constraint_reaction_n'), result.array('natural_boundary_force_n')
+        force = tau*lengths[0]*lengths[2]
+        for sign in (-1, 1):
+            plate = np.sum(reaction[sign*x[:, 1] > 0], axis=0)
+            assert_allclose(plate, [sign*force, 0., 0.], rtol=0., atol=1e-8*force)
+        moment = force*lengths[1]
+        for nodal, expected in ((reaction, -moment), (load, moment)):
+            assert_allclose(np.sum(np.cross(x, nodal), axis=0), [0., 0., expected], rtol=0., atol=1e-8*moment)
+        power = result.descriptor()['power_w']
+        for key in ('velocity_constraint_work', 'viscous_dissipation'):
+            assert_allclose(power[key], force*speed, rtol=1e-8)
+        self.assertLessEqual(abs(power['prescribed_traction_work']), 1e-8*force*speed)
+
+    def test_earth_scale_turning_reactions(self):
+        """Plates turning about an axis through the Earth's centre, with body force for the smooth ramp.
+
+        u = omega(y) (z, 0, -x) with omega = c sin(2y/w). The y faces cut the ramp, so
+        each plate carries a torque. A ramp that is flat there would need none.
+        """
+        coarse, fine = (self._turning(n, WorkBudget(1 << 30)) for n in (4, 8))
+        for key, error in fine.items():
+            self.assertLessEqual(error, 1e-3, key)
+        self.assertLess(fine['velocity'], coarse['velocity']/6)
+
+    def _turning(self, n, budget):
+        eta, speed, radius, scale = 1e21, .05/3.15576e7, 6.371e6, 1e5
+        cells, lengths = (2, n, 2), np.array([1e6, 1e5, 1e5])
+        length, width, height = lengths
+        origin = np.array([-length/2, -width/2, radius-height])
+        amplitude, wave = speed/radius/2/math.sin(1.), 2/width
+        sides, traction = pattern(), zeros()
+        sides['z0'] = ('traction',)*3
+
+        def mode(x):
+            return np.stack((x[..., 2], np.zeros_like(x[..., 0]), -x[..., 0]), axis=-1)
+
+        def velocity(x):
+            return amplitude*np.sin(wave*x[..., 1])[..., None]*mode(x)
+
+        points = quadrature(cells, lengths)+origin
+        exact = velocity(points)
+        body = eta*wave**2*exact
+        with prepare(cells=cells, lengths=lengths, eta=eta, boundary=sides, pressure_space='q1-p0',
+                     scales=RegionalMechanicsScales(scale, speed), reference_viscosity_pa_s=eta,
+                     physical_mean_pressure_pa=None, method='direct', budget=budget) as plan:
+            base = plan.coordinates('z0')+origin
+            traction['z0'] = np.zeros_like(base)
+            traction['z0'][..., 1] = eta*amplitude*wave*np.cos(wave*base[..., 1])*base[..., 0]
+            x = plan.coordinates('velocity')+origin
+            result = solve(plan, body, velocity(x), traction)
+            weights = plan._mesh.quadrature_weights
+        self.assert_gates(result)
+        reaction, load = result.array('velocity_constraint_reaction_n'), result.array('natural_boundary_force_n')
+        force = scale**3*weights[..., None]*body  # weights are in scaled lengths
+        for parts in ((reaction, load, force),
+                      (np.cross(x, reaction), np.cross(x, load), np.cross(points, force))):
+            parts = np.concatenate([part.reshape(-1, 3) for part in parts])
+            self.assertLessEqual(np.max(abs(parts.sum(axis=0))), 1e-8*np.sum(abs(parts)))
+        # Integral of x^2+z^2 over a y face.
+        area = length*height*(length**2/12+(radius**3-(radius-height)**3)/(3*height))
+        slope, spin = amplitude*wave*math.cos(1.), speed/radius/2
+        square = amplitude**2*wave**2*width/2*(1+math.sin(2.)/2)
+        torque = np.sum(mode(x)*reaction, axis=1)
+        power = result.descriptor()['power_w']
+        measured = dict(minus_torque=(torque[x[:, 1] < 0].sum(), -eta*slope*area),
+                        plus_torque=(torque[x[:, 1] > 0].sum(), eta*slope*area),
+                        reaction_power=(power['velocity_constraint_work'], 2*eta*slope*area*spin),
+                        dissipation=(power['viscous_dissipation'], eta*area*square),
+                        body_power=(power['body_work'], eta*area*(square-2*slope*spin)))
+        errors = {key: abs(value/reference-1) for key, (value, reference) in measured.items()}
+        errors['velocity'] = (_velocity_l2(result.array('velocity_q_m_s')-exact, weights)
+                              / _velocity_l2(exact, weights))
+        return errors
 
     def _decrease(self, coarse, fine):
         for key in ('velocity_l2', 'pressure_l2', 'quadrature_divergence_l2'):

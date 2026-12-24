@@ -4,14 +4,14 @@ Inputs are borrowed in LOW face order. The caller owns the returned IssueOwner
 and any separately admitted seal bundle. All energies are in joules.
 """
 from collections import defaultdict, deque
+from contextlib import ExitStack
 from math import inf, nextafter, ulp
-from warnings import catch_warnings, simplefilter
 
 import gmpy2 as g
 import numpy as np
 from scipy import sparse
+from scipy.linalg import LinAlgError, cho_solve_banded, cholesky_banded
 from scipy.sparse.csgraph import connected_components, reverse_cuthill_mckee
-from scipy.sparse.linalg import MatrixRankWarning, splu
 
 from atlas_shared.execution import process_meter as METER
 from atlas_shared.execution.budgets import _workspace
@@ -197,10 +197,15 @@ def _adjacent(rows, stats, check):
         flips.extend(f for f, bit in picked.items() if bit)
     return flips
 
+def _booked(budget, amount):
+    return METER.burst(budget, amount) if METER.active(budget) else _workspace(
+        budget, amount, 'heat-inward-factor')
+
+
 class _Laplacian:
     """One operator per duration and boundary mask. Reuse the last active factor."""
-    def __init__(self, n, faces, weights, dt, check, cancel):
-        self.check, self.cancel = check, cancel
+    def __init__(self, n, faces, weights, dt, check, cancel, budget):
+        self.check, self.cancel, self.budget = check, cancel, budget
         self.edges = []
         self.rows = [dict() for _ in range(n)]
         grounds = []
@@ -220,6 +225,7 @@ class _Laplacian:
                 a[j] = b[i] = a.get(j, 0)-w
         idx, col, data = [], [], []
         for i, row in enumerate(self.rows):
+            check()
             for j, w in row.items():
                 idx.append(i)
                 col.append(j)
@@ -229,9 +235,44 @@ class _Laplacian:
         count, self.labels = connected_components(self.matrix, directed=False)
         self.floating = np.ones(count, bool)
         self.floating[self.labels[grounds]] = False
-        self.key = None
-        self.lu = None
-        self.fallbacks = 0
+        self.key = self.factor = None
+        self.hold = ExitStack()     # the factor's booking, for as long as the factor lives
+        self.fallbacks = self.slow_bytes = 0
+        self.largest = (0, 0, 0)    # cells, band and bytes of the largest factor
+
+    def drop(self):
+        self.factor = None
+        self.hold.close()
+
+    def _refactor(self, on):
+        """Order the active cells and factor their band. The slow solver takes over if a pivot is not positive."""
+        self.drop()
+        n = len(on)
+        with _booked(self.budget, 64*self.matrix.nnz+128*n):
+            sub = self.matrix[on, :][:, on]
+            m = sub.shape[0]
+            order = reverse_cuthill_mckee(sub, symmetric_mode=True)
+            pos = np.empty(m, np.intp)
+            pos[order] = np.arange(m)
+            sub = sub.tocoo()
+            row, col = pos[sub.row], pos[sub.col]
+            lower = row >= col
+            row, col, data = row[lower]-col[lower], col[lower], sub.data[lower]
+            self.order, self.band = np.flatnonzero(on)[order].tolist(), int(row.max())
+            del sub, order, pos, lower
+            size = 8*m*(self.band+1)
+            self.largest = max(self.largest, (m, self.band, size), key=lambda held: held[2])
+            self.hold.enter_context(_booked(self.budget, size))
+            band = np.zeros((self.band+1, m), order='F')
+            band[row, col] = data
+            try:
+                self.factor = cholesky_banded(band, overwrite_ab=True, lower=True, check_finite=False)
+            except LinAlgError:
+                pass
+            finally:
+                if self.factor is None:
+                    del band
+                    self.drop()
 
     def solve(self, on, rhs):
         if np.any(on & (self.diag == 0)):
@@ -246,21 +287,20 @@ class _Laplacian:
         tol = norm/10**30
         key = on.tobytes()
         if key != self.key:
-            self.key, self.lu = key, None
-            self.sub = self.matrix[on, :][:, on]
-            try:
-                with catch_warnings():
-                    simplefilter('error', MatrixRankWarning)
-                    self.lu = splu(self.sub.tocsc())
-            except (RuntimeError, MatrixRankWarning, ValueError):
-                pass
+            self.key = None
+            self._refactor(on)
+            self.key = key
+        order = self.order
 
         def residual():
-            return {i: rhs[i]-sum(v*x[j] for j, v in self.rows[i].items() if j in x)
-                    for i in ids}
+            out = {}
+            for i in ids:
+                self.check()
+                out[i] = rhs[i]-sum(v*x[j] for j, v in self.rows[i].items() if j in x)
+            return out
 
         prev = None
-        if self.lu is not None:
+        if self.factor is not None:
             for step in range(17):
                 self.check()
                 r = residual()
@@ -269,23 +309,30 @@ class _Laplacian:
                     return x
                 if step == 16 or (prev is not None and peak > prev/10):
                     break
-                d = self.lu.solve(np.array([float(r[i]) for i in ids]))
+                d = cho_solve_banded((self.factor, True), np.array([float(r[i]) for i in order]), check_finite=False)
                 if not np.isfinite(d).all():
                     break
-                for i, change in zip(ids, d, strict=True):
+                for i, change in zip(order, d, strict=True):
                     if change:
                         x[i] = Q(g.mpfr(x[i])+g.mpfr(float(change)))
                 prev = peak
 
         self.fallbacks += 1
-        order = [ids[k] for k in reverse_cuthill_mckee(self.sub, symmetric_mode=True)]
-        pos = {i: k for k, i in enumerate(order)}
-        rows = [[(pos[j], v) for j, v in self.rows[i].items() if j in pos] for i in order]
-        try:
-            factors = mpfr_lu.factor(rows, precision=288, cancel=self.cancel)
-            sol = mpfr_lu.solve(factors, [rhs[i] for i in order], cancel=self.cancel)
-        except ValueError as exc:
-            raise Refused('singular active solve') from exc
+        # Partial pivoting keeps at most one band below the diagonal and two above it.
+        size = 416*len(order)*(3*self.band+1)+1024*len(order)
+        self.slow_bytes = max(self.slow_bytes, size)
+        with _booked(self.budget, size):
+            pos = {i: k for k, i in enumerate(order)}
+            rows = []
+            for i in order:
+                self.check()
+                rows.append([(pos[j], v) for j, v in self.rows[i].items() if j in pos])
+            try:
+                factors = mpfr_lu.factor(rows, precision=288, cancel=self.cancel)
+                sol = mpfr_lu.solve(factors, [rhs[i] for i in order], cancel=self.cancel)
+            except ValueError as exc:
+                raise Refused('singular active solve') from exc
+            del factors, rows
         if not all(map(g.is_finite, sol)):
             raise Refused('nonfinite active solve')
         x = dict(zip(order, map(Q, sol), strict=True))
@@ -357,7 +404,9 @@ class _Finish:
             if j is not None:
                 load[j] += amount
         self.stock = [e+r for e, r in zip(load, residual, strict=True)]
-        self.stats = dict(solves=0, trees=0, cycles=0, nodes=0, flips=0, fallbacks=0)
+        self.op = None
+        self.stats = dict(solves=0, trees=0, cycles=0, nodes=0, flips=0, fallbacks=0,
+                          active=0, factor=(0, 0, 0), slow_bytes=0)
 
     def public(self, energies):
         return np.array(energies, float)/self.capacity
@@ -396,6 +445,7 @@ class _Finish:
         flux = self.high.copy()
         choices = {}
         for f, i, j, weight in self.op.edges:
+            self.check()
             shift = weight*(psi.get(i, 0)-psi.get(j, 0))
             if not shift:
                 continue
@@ -419,6 +469,7 @@ class _Finish:
         flux, stock, ideal, rounding, choices = state
         moves = [[] for _ in stock]
         for f, (_, delta, _) in choices.items():
+            self.check()
             i, j, _ = self.faces[f]
             moves[i].append((f, -delta))
             moves[j].append((f, delta))
@@ -469,8 +520,10 @@ class _Finish:
                 self.stats['solves'] += 1
                 psi = {i: psi.get(i, 0)+dp[i] for i in sides}
                 if oracle:
-                    energy = [e+sum(v*psi[j] for j, v in row.items() if j in psi)
-                              for e, row in zip(self.stock, op.rows, strict=True)]
+                    energy = []
+                    for e, row in zip(self.stock, op.rows, strict=True):
+                        self.check()
+                        energy.append(e+sum(v*psi[j] for j, v in row.items() if j in psi))
                     t = np.array([float(e/c) for e, c in zip(energy, self.cap, strict=True)])
                 else:
                     state = self.rebuild(psi)
@@ -504,20 +557,22 @@ class _Finish:
         if self.admissible(self.stock, {}, None, None, raw=True):
             self.stats['arm'] = 'passthrough'
             return self.high, self.stock
-        # Keep the latest factor charged across R1 updates. The dense fill
-        # bound covers both sparse LU and the pivoted MPFR fallback.
+        # The matrix arrays. Factors book their own memory. A meter reads the exact
+        # rows and energies as they grow; without one they are booked here.
         n = len(self.cap)
         budget = self.ar.workspace.lease.budgets[0]
-        amount = 384*n*n + 65536*n
-        with METER.burst(budget, amount) if METER.active(budget) else _workspace(
-                budget, amount, 'heat-inward-factor'):
+        amount = 256*(n+2*len(self.faces))+1024*n if METER.active(budget) else 65536*n
+        with _booked(budget, amount):
             try:
-                return self._limited(weights, dt, cancel)
+                return self._limited(weights, dt, cancel, budget)
             finally:
-                self.op = None
+                op, self.op = self.op, None
+                if op is not None:
+                    self.stats.update(fallbacks=op.fallbacks, factor=op.largest, slow_bytes=op.slow_bytes)
+                    op.drop()
 
-    def _limited(self, weights, dt, cancel):
-        self.op = _Laplacian(len(self.cap), self.faces, weights, dt, self.check, cancel)
+    def _limited(self, weights, dt, cancel, budget):
+        self.op = _Laplacian(len(self.cap), self.faces, weights, dt, self.check, cancel, budget)
         for oracle in (False, True):
             try:
                 result = self.arm(oracle)
@@ -526,7 +581,7 @@ class _Finish:
                     raise
                 continue
             if result is not None:
-                self.stats.update(arm='exact_Q_flux' if oracle else 'issued_F', fallbacks=self.op.fallbacks)
+                self.stats['arm'] = 'exact_Q_flux' if oracle else 'issued_F'
                 return result
         raise Refused('no admissible inward issue')
 

@@ -24,9 +24,11 @@ SPDX-License-Identifier: AGPL-3.0-only
 """
 import contextvars
 from fractions import Fraction as Q
+import time
 
 from atlas_tectonics.integration.geometry import differential_geometry as G
 from . import dispatch as P
+from .selection import WIDTH_RECHECK_SECONDS
 from atlas_shared.machine import resources_monitor as MON
 from atlas_shared.machine import resources_gate as RG
 from atlas_tectonics.integration.geometry.component_volume_parallel import ComponentParallelSession, request_for
@@ -165,6 +167,8 @@ class InitialParallel:
         self.positions, self.jobs, self.cursor, self.held = None, None, 0, []
         # closing: a close was attempted; from then on nothing reaches the session but close().
         self.started = self.closed = self.closing = False
+        # Paused after a funding refusal: wait for an in-flight batch to finish, or WIDTH_RECHECK_SECONDS when none is.
+        self._retry_pending = self._retry_at = None
         self.report: dict = dict(workers=workers, batch_jobs=batch_jobs, outstanding=outstanding, opened=False,
                            batches=0, offered=0, unshipped=0, skipped=0, retired=0, adopted=0, serial=0,
                            refused=0, first_launch=None, note=None)
@@ -252,9 +256,17 @@ class InitialParallel:
         session = self.session
         if session is None or self.jobs is None or self.closed or self.closing:
             return
+        if self._retry_pending is not None:
+            if session.running() >= self._retry_pending:
+                return
+            self._retry_pending = None
+        elif self._retry_at is not None:
+            if time.monotonic() < self._retry_at:
+                return
+            self._retry_at = None
         try:
             while (self.jobs is not None and session.check() and session.running() < session.workers
-                   and session.has_room(self.outstanding)):
+                   and session.has_room(self.outstanding) and session.can_hold_batch()):
                 taken, done = [], False
                 while len(taken) < self.batch_jobs:
                     item = next(self.jobs, None)
@@ -264,11 +276,14 @@ class InitialParallel:
                     if item[0] >= self.cursor:
                         # Positions before the cursor were passed by the serial loop.
                         taken.append(item)
+                launched = True
                 if taken:
                     self.cursor = taken[-1][0]+1
-                    self._launch(session, taken)
+                    launched = self._launch(session, taken)
                 if done:
                     self._stop_reading()
+                elif not launched:
+                    break
         except Exception as error:
             # Malformed or unsupported read-ahead is not a failure at an earlier
             # position: the serial body meets the same input at its own.
@@ -280,21 +295,31 @@ class InitialParallel:
         shipped = [(index, support, cell) for index, support, cell in taken if session.shippable(support)]
         self.report['unshipped'] += len(taken)-len(shipped)
         if not shipped:
-            return
+            return True
+        refused_before = session.stats.get('refused', 0)
         batch = session.launch([(support, cell, 'start', {}) for _, support, cell in shipped],
                                timeout=session.timeout)
         if batch is None:
-            # As the endpoint pass: on any refusal the rest stays serial.
             self.report['note'] = 'launch: %s' % str(session.last_error or 'refused')[:512]
+            if session.stats.get('refused', 0) > refused_before:
+                # Funding refusal leaves shipped positions serial and resumes future ones only.
+                pending = session.running()
+                if pending > 0:
+                    self._retry_pending = pending
+                else:
+                    self._retry_at = time.monotonic()+WIDTH_RECHECK_SECONDS
+                return False
             self._stop_reading()
-            return
+            return False
         self.held.append((batch, shipped[-1][0]))
         if self.report['first_launch'] is None:
             self.report['first_launch'] = shipped[0][0]
         self.report['batches'] += 1
         self.report['offered'] += len(shipped)
+        return True
 
     def _stop_reading(self):
+        self._retry_pending = self._retry_at = None
         if self.jobs is not None:
             self.jobs.close()
             self.jobs = None

@@ -107,6 +107,7 @@ class LowBeside(unittest.TestCase):
         self.assertEqual((row['route'], row['workers'], row['face_rows_reused'], row['low_beside']['admitted'],
                           row['low_beside']['consumed']), ('direct_hho_k2', 1, 0, True, True))
         self.assertIn(row['k_used'], range(5))
+        self.assertEqual((row['inward']['arm'], row['inward']['factor']), ('issued_F', (4, 2, 96)))
         self.assertEqual((row['direct_coarse_solver']['route'], row['krylov_basis']), ('splu', dict(v='ram', z='none')))
         receipt = json.loads(json.dumps(dict(heat_first_pass=FP.report(), f13_paths=guard.record['f13_paths'],
             heat_workers_strict=True, observed_stages=[iv1_chain.FALLBACK_STAGE])))
@@ -115,7 +116,9 @@ class LowBeside(unittest.TestCase):
         self.left_clean()
 
     def test_a_call_that_cannot_use_a_child_computes_low_itself(self):
-        expected = self.step(1)[0]
+        expected, info, _ = self.step(1)
+        self.assertEqual(info['inward'], dict(arm='issued_F', active=4, solves=1, fallbacks=0, factor=(4, 2, 96),
+                                              slow_bytes=0))
         used = psutil.Process().memory_info()
         # Room for the step's meter and no more, whatever this process already holds.
         tight = WorkBudget(min(self.budget.max_bytes, max(used.private, used.rss)+F.METER.MARGIN+(256 << 20)))
@@ -437,8 +440,8 @@ class LowConductances(unittest.TestCase):
             return
         from atlas_tectonics._private.integration.heat import hho_k2_finish as inward
         faces = [(0, 1, 0), (0, 2, 0), (1, 3, 0), (2, 3, 0), (0, None, 0)]
-        got = inward._Laplacian(4, faces, emitted[:5], DT, lambda: None, None)
-        want = inward._Laplacian(4, faces, exact[:5], DT, lambda: None, None)
+        got = inward._Laplacian(4, faces, emitted[:5], DT, lambda: None, None, WorkBudget(1 << 20))
+        want = inward._Laplacian(4, faces, exact[:5], DT, lambda: None, None, WorkBudget(1 << 20))
         self.assertEqual(got.edges, want.edges)
         for attr in ('indptr', 'indices', 'data'):
             self.assertTrue(np.array_equal(getattr(got.matrix, attr), getattr(want.matrix, attr)))
@@ -458,29 +461,34 @@ class LowConductances(unittest.TestCase):
 class LowAdmission(unittest.TestCase):
     def test_iv2_sized_mesh_books_calibrated_item_bytes_and_refuses_short_ledger(self):
         # An IV2-sized mesh (1,224 cells, 28,130 faces) must cover the measured worker peak plus CHILD_MARGIN.
+        from atlas_shared.machine import resources_gate as RG
         geom = SimpleNamespace(_cells=[()] * 1224, _face_ids=[0] * 28130, _incidence=[])
-        seen, meter = [], mock.Mock(categories=None, failed=False)
-
-        def record_guard(workers, child_bytes, free_bytes):
-            seen.append((workers, child_bytes, free_bytes))
-            return False
+        meter = mock.Mock(categories=None, failed=False)
+        expected = FP.LOW_CHILD_BYTES + 40_960 * (1224 + 28130) + FP.METER.CHILD_MARGIN
+        os_need = FP.LOW_CALLER_BYTES + expected + RG.LAUNCHER_BYTES + RG.RESERVE_BYTES + RG.FLOOR_BYTES
 
         def start(budget):
-            return FP._LowBeside().start(geom, 1., {}, [], [], 1., [], Q(1, 10**11), budget, lambda: None)
+            side = FP._LowBeside()
+            reason = side.start(geom, 1., {}, [], [], 1., [], Q(1, 10**11), budget, lambda: None)
+            return reason, side.record
 
         with (mock.patch.object(FP.METER, 'active', return_value=meter),
               mock.patch.object(FP, 'starting', return_value=2),
               mock.patch.object(FP, '_observer_bound', return_value=False),
               mock.patch('os.cpu_count', return_value=4),
-              mock.patch('atlas_shared.machine.resources_monitor.free_memory', return_value=16 << 30),
-              mock.patch('atlas_shared.machine.resources_gate.under_guard', side_effect=record_guard)):
-            self.assertEqual(start(WorkBudget(16 << 30)), 'no free memory')
-            expected = FP.LOW_CHILD_BYTES + 40_960 * (1224 + 28130) + FP.METER.CHILD_MARGIN
-            self.assertEqual(seen, [(1, expected, (16 << 30) - FP.LOW_CALLER_BYTES)])
+              mock.patch('atlas_shared.machine.resources_monitor.free_memory',
+                         return_value=os_need - 1) as free_mock):
+            reason, record = start(WorkBudget(16 << 30))
+            self.assertEqual(reason, 'no free memory')
+            self.assertEqual((record['free_memory_bytes'], record['needed_bytes']), (os_need - 1, os_need))
             self.assertGreaterEqual(expected, 1_035_542_528)   # dev587 worker, saved IV2 mesh: 901,324,800 held + 134,217,728 margin
+            self.assertEqual(free_mock.call_count, 1)
             tight = WorkBudget(FP.LOW_CALLER_BYTES + expected + FP.LEDGER_HEADROOM - 1)
-            self.assertEqual(start(tight), 'no room on the ledger')
-            self.assertEqual(len(seen), 1)
+            reason, record = start(tight)
+            self.assertEqual(reason, 'no room on the ledger')
+            self.assertEqual((record['free_memory_bytes'], record['needed_bytes']),
+                             (None, FP.LOW_CALLER_BYTES + expected + FP.LEDGER_HEADROOM))
+            self.assertEqual(free_mock.call_count, 1)
 
 
 if __name__ == '__main__':

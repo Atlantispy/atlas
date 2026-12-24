@@ -2629,6 +2629,7 @@ class _LowBeside:
     def start(self, geometry, k, boundary, old, capacity, dt, source, target, budget, check):
         """Start the child if the call can use one. Returns why not, or None."""
         import decimal
+        import psutil
         import tempfile
         from atlas_shared.execution.temp_arrays import effective_threshold
         from atlas_shared.machine import resources_gate, resources_monitor
@@ -2642,13 +2643,41 @@ class _LowBeside:
             return 'an assembly observer is bound'      # its native admission is the reconstruction workers' own
         if starting() < 2 or (os.cpu_count() or 1) < 2:
             return 'one worker or one core'
+        rss_cap = getattr(budget, 'rss_cap_bytes', None)
 
         def room(caller):
-            # The child beside the assembling caller: both on the ledger, and both under the machine's memory guard.
-            if budget.available_bytes < caller+child+LEDGER_HEADROOM:
+            # Safety gate across ledger, OS free RAM and rss_cap_bytes (not parallelism recovery).
+            ledger_need = caller+child+LEDGER_HEADROOM
+            if budget.available_bytes < ledger_need:
+                self.record.update(free_memory_bytes=None, needed_bytes=ledger_need)
                 return 'no room on the ledger'
-            if not resources_gate.under_guard(1, child, resources_monitor.free_memory()-caller):
+            os_need = caller+child+resources_gate.LAUNCHER_BYTES+resources_gate.RESERVE_BYTES+resources_gate.FLOOR_BYTES
+            try:
+                available = resources_monitor.free_memory()
+            except (OSError, psutil.Error):
+                available = None
+            if available is None:
+                self.record.update(free_memory_bytes=None, needed_bytes=os_need)
                 return 'no free memory'
+            tree_rss = 0
+            if rss_cap is not None:
+                rss = resources_monitor.process_rss()
+                if rss is None:
+                    self.record.update(free_memory_bytes=available, needed_bytes=None)
+                    return 'process rss unavailable'
+                tree_rss = rss[1]
+            check_room = resources_gate.resource_room(
+                available_bytes=available, worker_bytes=child, tree_rss_bytes=tree_rss,
+                rss_cap_bytes=rss_cap, os_parent_growth_bytes=caller, cap_parent_growth_bytes=caller)
+            if check_room['admit_open'](1):
+                return None
+            if check_room['admit_limiting'](1) == 'rss_cap':
+                self.record.update(free_memory_bytes=available,
+                                   needed_bytes=tree_rss+caller+check_room['open_need'](1, with_launcher=True),
+                                   rss_cap_bytes=rss_cap, tree_rss_bytes=tree_rss)
+                return 'no room under rss cap'
+            self.record.update(free_memory_bytes=available, needed_bytes=os_need)
+            return 'no free memory'
 
         child = max(METER.CHILD_START, LOW_CHILD_BYTES+LOW_ITEM_BYTES*(len(cells)+len(face_ids)))+METER.CHILD_MARGIN
         problem = room(LOW_CALLER_BYTES)            # the least the caller can need, before the mesh is read
