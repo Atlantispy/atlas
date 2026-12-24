@@ -133,14 +133,16 @@ class EndpointCarry(unittest.TestCase):
         for q in witnesses:
             self.assertLessEqual((q.numerator >> (q.numerator & -q.numerator).bit_length()-1).bit_length()
                                  if q else 0, 1+D.W.OWN_GAP_BITS)
-        closed = _closed(record, self.budget)
+        rounded, outward = [], D.W._outward_own
+        with patch.object(D.W, '_outward_own', side_effect=lambda pair: rounded.append(outward(pair)) or rounded[-1]):
+            closed = _closed(record, self.budget)
         row = next(r for r in closed['cells']+closed['inactive_zero_measure_cells'] if r['cell_id'] == _ident('ext1'))
         start = D.W._decode(row['start_volume_m3'])
         low, high = map(D.W._decode, row['start_volume_bounds_m3'])
         error = tuple(map(D.W._decode, row['geometry_volume_error_m3']))
         self.assertTrue(0 <= Q(1, 3)-start < (high-low)/2**D.W.OWN_GAP_BITS)
-        for q in (start, *error):
-            self.assertEqual(q.denominator & (q.denominator-1), 0)
+        self.assertEqual(start.denominator & (start.denominator-1), 0)
+        self.assertIn(error, rounded)
 
     def test_closure_leaves_the_receipts_undecoded_and_keeps_its_refusal(self):
         budget = self.budget
@@ -865,7 +867,7 @@ class EndpointCarry(unittest.TestCase):
 class EndpointCarrySeeded(unittest.TestCase):
     @unittest.skipIf(SEEDED, 'already seeded')
     def test_seeded_run(self):
-        assert_seeded_run(self, f'{__name__}.EndpointCarry', 20)
+        assert_seeded_run(self, f'{__name__}.EndpointCarry', 21)
 
 
 class SnapshotRotatedCollapse(unittest.TestCase):

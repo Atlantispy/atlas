@@ -3247,9 +3247,10 @@ of two. For the first three it is 2^-128 of the range's own width or less
   would push the range past the requested width.
 - **The volume error carried to the next interval** (true volume minus chosen
   volume) is rounded outwards too.
-- **A carried start volume** is rounded down before the solver aims for it.
-  Rounding down means a cell that could empty still can. The recorded objective
-  is measured from this rounded start, and each cell's recorded rebase from the
+- **A carried start volume** is rounded down before the solver aims for it,
+  unless it is so small that rounding could move it by more than 2^-64 of
+  itself. Rounding down means a cell that could empty still can. The recorded
+  objective is measured from this rounded start, and each cell's recorded rebase from the
   exact one.
 - **A cell's proven minimum volume** is rounded down by at most 2^-128 of itself.
 
