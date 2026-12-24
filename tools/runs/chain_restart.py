@@ -283,7 +283,8 @@ def prepare_package_change(
     old_copy_root = staging_path / 'old_copy'
     diff_root = staging_path / 'diffs'
     rows = []
-    for rel in changed:
+    for index, rel in enumerate(changed):
+        flat = f'{index:04d}-{Path(rel).name}'            # no package folders: homes sit deep in Windows paths; the row names rel
         old_sha = then_members.get(rel)
         new_sha = now_members.get(rel)
         if old_sha is None:
@@ -293,13 +294,13 @@ def prepare_package_change(
             old_bytes = (old_root / rel).read_bytes()
             _require(hashlib.sha256(old_bytes).hexdigest() == old_sha,
                      f'earlier package file sha256 mismatch: {old_root / rel}')
-            dest = old_copy_root / rel
+            dest = old_copy_root / flat
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(old_bytes)
             old_copy_path = str(dest)
         new_bytes = (pkg_root / rel).read_bytes() if new_sha is not None else b''
         diff_bytes = _unified_diff_bytes(rel, old_bytes, new_bytes, old_sha=old_sha, new_sha=new_sha)
-        diff_path = diff_root / f'{rel}.diff'
+        diff_path = diff_root / f'{flat}.diff'
         diff_path.parent.mkdir(parents=True, exist_ok=True)
         diff_path.write_bytes(diff_bytes)
         rows.append({

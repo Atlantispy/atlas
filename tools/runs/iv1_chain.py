@@ -4968,7 +4968,7 @@ class ProtectedTransitionOwner:
                 scope.close()
             access.require_exclusive()
             paths = {label: Path(root) for label, root in self.trees.items()}
-            checkpoint = journal_path.parent/f'protected-{intent_digest(intent)}.json'
+            checkpoint = journal_path.parent/f'protected-{intent_digest(intent)[:16]}.json'     # short: homes sit deep in Windows paths
             return live_checkpoint(paths, checkpoint, replace=save_points.durable_replace,
                                    write_cost=save_points.WriteCost())
 

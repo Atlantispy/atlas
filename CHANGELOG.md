@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev712 - 2026-12-24
+
+### Fixed
+
+- **Restarting a run on a changed package could fail when the Atlas home was in a deep Windows folder.** The restart kept a copy and a diff of each changed file inside the package's full folder structure, up to 124 characters below the home. With homes deeper than 134 characters, that could pass Windows' 260-character limit and the restart was refused. The copies and diffs now sit in one folder each, numbered, at most 88 characters below the home with today's file names. The restart record still gives each file's full package path. A list of files that the restart writes while it sets finished work aside also has a shorter name: 61 characters below the home, not 109. A restart that also sets aside earlier geometry results still needs about 112, so keep the home to 146 characters or fewer. Restarts already prepared aren't affected (#144).
+
 ## 0.1.0.dev711 - 2026-12-24
 
 ### Fixed
