@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev707 - 2026-12-24
+
+### New option
+
+- **Spatial transport can now sample a moving cut through a voxel face at three times during a step** (#138). Select `conservative-plm-gl3` when setting up the spatial owner. The method estimates where and when material crosses the face. The recorded volume still determines how much moves. A brief crossing can fall between samples.
+- For nonuniform heat, the new method rounds outgoing heat density and mixtures in transit to double precision where possible. Each rounding error counts separately against the allowance. The fields share a limiter, so the change can also affect other quantities carried with the heat.
+- **Existing runs keep their saved method.** `conservative-plm` still samples the midpoint. The default remains `implicit-upwind`. Both PLM methods now reserve memory for the cut geometry while they use it, so a step close to its memory limit may need a larger budget.
+
 ## 0.1.0.dev706 - 2026-12-24
 
 ### Bugfixes
