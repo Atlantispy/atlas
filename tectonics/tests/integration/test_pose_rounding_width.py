@@ -61,6 +61,9 @@ class PoseRoundingWidthTests(unittest.TestCase):
         self.assertEqual(W._outward_own((Q(1, 3), Q(1, 3))), (Q(1, 3), Q(1, 3)))    # exact stays exact
         kept = (Q(1, 3), Q(2, 3))
         self.assertEqual(W._outward_own(kept, Q(1, 3)), kept)                       # never past the asked width
+        tiny = Q(1, 3**200)
+        self.assertEqual(W._outward_own((tiny, Q(1)))[0], tiny)                     # a nonzero end stays nonzero
+        self.assertEqual(W._outward_own((-Q(1), -tiny))[1], -tiny)
 
     def test_ray_pose_rounding_enclosure_and_width(self):
         budget = R.WorkBudget(1 << 32)

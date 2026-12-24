@@ -3237,9 +3237,9 @@ relative-accuracy, or global tie-policy claim.
 #### Keeping exact numbers short from one interval to the next
 
 Chosen volumes start the next interval, so long fractions in the certified
-ranges used to make every later interval longer. Three values are rounded to a
-power of two set by the range's own width (`wall_measures._own_step`, 2^-128 of
-it or less):
+ranges used to make every later interval longer. Four values are now rounded to a power
+of two. For the first three it is 2^-128 of the range's own width or less
+(`wall_measures._own_step`):
 
 - **Measured face and interface ranges, with their moments,** are rounded
   outwards as they are recorded (`_outward_own`). The rounded range contains
@@ -3248,7 +3248,10 @@ it or less):
 - **The volume error carried to the next interval** (true volume minus chosen
   volume) is rounded outwards too.
 - **A carried start volume** is rounded down before the solver aims for it.
-  Rounding down means a cell that could empty still can.
+  Rounding down means a cell that could empty still can. The recorded objective
+  is measured from this rounded start, and each cell's recorded rebase from the
+  exact one.
+- **A cell's proven minimum volume** is rounded down by at most 2^-128 of itself.
 
 The choice itself, its balances and its tie rule don't change. Material stocks
 follow, because each is an end volume times a double. Finite stocks, and cells

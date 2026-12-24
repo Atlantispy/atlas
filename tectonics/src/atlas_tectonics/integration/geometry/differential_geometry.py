@@ -6074,9 +6074,10 @@ def _close_dual_differential_record(record, start_volumes_m3, material_quadratur
         for row in augmented['cells']:
             low, high = map(W._decode, row['start_volume_bounds_m3'])
             if low != high and row['cell_id'] in preferred:
-                # Rounded down, so a cell that could empty still can. A positive start stays positive.
+                # Rounded down, so a cell that could empty still can. A start too small for that is kept.
                 value, step = Q(preferred[row['cell_id']]), W._own_step(low, high)
-                preferred[row['cell_id']] = value//step*step or value
+                if value >= step*2**64:
+                    preferred[row['cell_id']] = value//step*step
         closed = D.select_geometry(augmented, budget=budget, preferred_starts=preferred,
                                    physical_surfaces=physical_surfaces)
     except V.VolumeError:
@@ -7959,6 +7960,12 @@ def _component_volume_bounds_decoded(support, logical_cell_id, record, arena, *,
             high += sum(v[1] for v in values)-hi
             retain_aggregate(low, high, witness)
             leaves += 1
+        if witness and relative_error is None:
+            # A shorter proven minimum, unless the range would then be too wide.
+            step = Q(2)**(W._floor_log2(witness)-W.OWN_GAP_BITS)
+            short = witness//step*step
+            if high-max(low, short) <= width:
+                witness = short
         low = max(low, witness)
         retain_aggregate(low, high, witness)
         result = dict(schema='atlas.differential-component-volume.v1', support_id=support.support_id,

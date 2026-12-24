@@ -124,6 +124,24 @@ class EndpointCarry(unittest.TestCase):
         context = NS(identity='a'*64, backend='serial', _runtime={'versions': {}, 'binaries': {}})
         return EC.EndpointCheckpoints(self.root, context=context, budget=self.budget)
 
+    def test_carried_volume_error_and_minimum_are_short(self):
+        record = _bounds(self.funding, self.new, self.budget).record()
+        record['identity_start_cells'] = [dict(parent_cell_id=_ident('ext0'), cell_id=_ident('ext1'))]
+        witnesses = [D.W._decode(r['positive_witness_m3']) for r in record['physical_measure_receipts'].values()
+                     if 'positive_witness_m3' in r]
+        self.assertTrue(any(witnesses))
+        for q in witnesses:
+            self.assertLessEqual((q.numerator >> (q.numerator & -q.numerator).bit_length()-1).bit_length()
+                                 if q else 0, 1+D.W.OWN_GAP_BITS)
+        closed = _closed(record, self.budget)
+        row = next(r for r in closed['cells']+closed['inactive_zero_measure_cells'] if r['cell_id'] == _ident('ext1'))
+        start = D.W._decode(row['start_volume_m3'])
+        low, high = map(D.W._decode, row['start_volume_bounds_m3'])
+        error = tuple(map(D.W._decode, row['geometry_volume_error_m3']))
+        self.assertTrue(0 <= Q(1, 3)-start < (high-low)/2**D.W.OWN_GAP_BITS)
+        for q in (start, *error):
+            self.assertEqual(q.denominator & (q.denominator-1), 0)
+
     def test_closure_leaves_the_receipts_undecoded_and_keeps_its_refusal(self):
         budget = self.budget
         record = _bounds(self.funding, self.new, budget).record()

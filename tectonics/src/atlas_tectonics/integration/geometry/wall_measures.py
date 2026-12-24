@@ -126,11 +126,14 @@ def _own_step(low, high):
 
 
 def _outward_own(pair, width=None):
-    """The range rounded outwards to its own step. Exact ranges, and any this would push past ``width``, are kept."""
+    """The range rounded outwards to its own step. Exact ranges, and any this would push past ``width``, are kept.
+
+    An end that isn't zero never becomes zero or changes sign."""
     low, high = pair
     if low == high:
         return pair
-    short = _outward(pair, _own_step(low, high))
+    a, b = _outward(pair, _own_step(low, high))
+    short = low if low > 0 >= a else a, high if high < 0 <= b else b
     return pair if width is not None and short[1]-short[0] > width >= high-low else short
 
 
