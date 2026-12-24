@@ -12,7 +12,7 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
   - **A bound typed as text.** Atlas compares each bound with the differences it finds at the start and end of the step, but it skipped text. `"0"` was accepted where `0` was refused.
   - **A step that splits a face.** The option needs contacts that stay the same during the step. Since dev90, that was only checked where a piece was made of several patches.
 - Correct bounds on unchanged contacts give the same results as before. Interval runs don't use this option.
-- **Histories you have already saved still open and can continue.** Steps saved by dev90 to dev705 are read by those versions' rules. If one of them used any of these inputs, the error bound carried forward from it may still be too small. To correct that, go back to the step before it and continue from there with correct bounds.
+- **Histories you have already saved still open and can continue.** Steps saved by dev90 to dev705 are read by those versions' rules. If one of them used any of these inputs, the error bound carried forward from it may still be too small. A saved history can't go back a step, so to correct the bound, start again, or use a copy of the store from before that step, and give correct bounds. Submitting the same step again with its old bounds is refused.
 
 ## 0.1.0.dev705 - 2026-12-24
 

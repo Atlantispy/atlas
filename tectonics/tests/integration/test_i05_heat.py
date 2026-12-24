@@ -450,11 +450,13 @@ class HeatTests(unittest.TestCase):
         whole = X.crust(joined.network)
         split = X.stepped(whole, X.remesh(whole, ('s00-merged',), tuple(
             f for f in network.faces if f.face_id in ('s00-b01', 's00-b02')), step=1))
+        moving_whole = X.moving(whole)
+        advance = M.MovingAdvance(1, 2, conduction=M.Conduction('omit', X.nodes(network), certificate=(
+            X.omission_certificate(split.state, moving_whole, X.MYR, bound=1e4, allowance=1e9))))
         with self.assertRaises(H.ThermalRefused) as caught:    # no plate turns, but the split changes the contacts
-            M.advance_moving(X.moving(whole), whole, split, M.MovingAdvance(1, 2, conduction=M.Conduction(
-                'omit', X.nodes(network), certificate=X.omission_certificate(
-                    split.state, X.moving(whole), X.MYR, bound=1e4, allowance=1e9))))
+            M.advance_moving(moving_whole, whole, split, advance)
         self.assertEqual(caught.exception.detail, 'omit')
+        M.advance_moving(moving_whole, whole, split, advance, replay=True)     # dev90 to dev705 could save this step
         with self.assertRaises(H.ThermalRefused) as caught:    # the born ridge faces declare no node
             M.advance_moving(X.moving(plates), plates, turning, X.advance(conduction=M.Conduction(
                 'solve', X.nodes(moving_world))))
