@@ -423,6 +423,18 @@ class IntervalTables(unittest.TestCase):
         self.assertEqual(sizes, (0, 0))
         self.assertEqual(tiny, off)
 
+    def test_a_stored_rotation_is_not_converted_again(self):
+        moving, still = (self.VECTOR, self.OMEGA, self.BOUNDS), (self.VECTOR, (Q(0),)*3, self.BOUNDS)
+        jets = MFM._Jets(MFM._RationalIntervals())
+        with mock.patch.object(DG, 'ROTATION_TABLE_CAP_BYTES', 1 << 30), B._Arena(WorkBudget(1 << 30)) as arena:
+            DG._ROTATION_TABLE.clear()
+            first = [MFM._rotated(*args, jets, arena) for args in (moving, still)]
+            with mock.patch.object(MFM._RationalIntervals, 'point', side_effect=AssertionError):
+                self.assertEqual([MFM._rotated(*args, jets, arena) for args in (moving, still)], first)
+                # Asked for exactly, a stored box with width is still declined.
+                self.assertIsNone(MFM._rotated(*moving, jets, arena, exact=True))
+                self.assertEqual(MFM._rotated(*still, jets, arena, exact=True), first[1])
+
     def test_lru_partial_eviction_keeps_recent_entries(self):
         cap_box = [None]
         memo = W.BoundedLRUMemo(lambda: cap_box[0], ('ns1', 'ns2'))

@@ -3,10 +3,16 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev678 - 2026-12-24
+
+- When Atlas measures flow through the wall of a turning plate, it keeps bounds on each rotated direction and its rates of change for later walls. It used to redo the slow conversion of the direction to decimal bounds before looking for the stored result. It now looks first. When a conversion is needed, it also builds each whole number once instead of twice.
+- In a saved IV2 sample (5,058 walls of 112 plate pieces) under single-threaded settings, 1,060 of 4,472 lookups found a stored result. All results, counts and booked memory were the same. CPU time fell from 21.17 to 19.64 s (7.2%) in one run with the old version first, so the time is indicative. No whole-interval saving is claimed.
+- `atlas-shared` moves to `0.1.54` for the conversion change. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev677 - 2026-12-24
 
 - To prove that part of a rotated plate has no volume in a grid cell, Atlas tests many groups of plate planes, and most of them fail. It now works out each group's direction once in ordinary floating point and drops the group when the sign is certain, with a margin 128 times the proven error limit. Anything closer, very large or very small is still settled exactly. Every accepted proof still comes from exact arithmetic.
-- In a saved IV2 sample (729 requests on 112 plate pieces) on one core, exact projections fell from 50,657 to 1,732, counted work by 66.9% and peak booked memory by 20%. All volumes and proofs were the same. CPU time fell from 5.06 to 3.34 s. That was one run with the old version first, and it includes counting each exact projection, which favours the new version slightly. No whole-interval saving is claimed.
+- In a saved IV2 sample (729 requests on 112 plate pieces) under single-threaded settings, exact projections fell from 50,657 to 1,732, counted work by 67.0% and peak booked memory by 20%. All volumes and proofs were the same. CPU time fell from 5.06 to 3.34 s. That was one run with the old version first, and it includes counting each exact projection, which favours the new version. No whole-interval saving is claimed.
 - `atlas-shared` remains at `0.1.53`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
 
 ## 0.1.0.dev676 - 2026-12-24

@@ -3239,6 +3239,22 @@
       "evidence": ["tectonics/tests/integration/geometry/test_geometry_speed_equality.py"]
     },
     {
+      "id": "atlas.geometry.rotation-tables",
+      "module": "tectonics/tests/integration/geometry/test_geometry_speed_equality.py",
+      "entry_point": "IntervalTables",
+      "purpose": "Compare rotated directions and their rates with the tables on and off. A stored rotation must be returned without converting it again, and a stored box with width must still be declined when an exact one is asked for.",
+      "process": "Geometry unit tests",
+      "owner": "Atlas tectonics geometry",
+      "consumers": ["moving_face_moments", "moving_interface_moments", "rigid_intersection"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Small regression on synthetic rotations. It does no Atlas calculation.",
+      "classification_refs": ["https://github.com/Atlantispy/atlas/issues/123"],
+      "execution": {"stages":["unit tests"],"trigger":"Integration test discovery","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"unittest"},
+      "on_failure": "Fail on a different result or work count, a repeated conversion or a stored box accepted as exact.",
+      "affected_by": ["moving_face_moments._rotated", "differential_geometry._rotation_boxes", "BoundedLRUMemo"],
+      "evidence": ["tectonics/tests/integration/geometry/test_geometry_speed_equality.py#IntervalTables"]
+    },
+    {
       "id": "atlas.geometry.mesh-tile-splits",
       "module": "tectonics/tests/integration/test_exact_split.py",
       "entry_point": "SplitTests.test_tiles_equal_two_clips",

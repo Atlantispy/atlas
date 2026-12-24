@@ -653,11 +653,16 @@ def _interval_key(J):
 def _rotated(vector, omega, bounds, J, arena, *, exact=False):
     from . import differential_geometry as G
     posed = G._rotation_boxes(vector, omega, *bounds, POSE_LEVEL, arena)
-    columns = [[(J.I.point(lo)[0], J.I.point(hi)[1])] for lo, hi in posed]
-    if exact and any(c[0][0] != c[0][1] for c in columns):
-        return None
     local_hoist = ((type(J.I) is _Intervals or type(J.I) is _RationalIntervals)
                    and type(omega) is tuple and len(omega) == 3 and all(type(w) is Q for w in omega))
+    ikey = _interval_key(J) if local_hoist else None
+    key = (posed, omega, ORDER, ikey) if ikey is not None else None
+    entry = None if key is None else G._ROTATION_TABLE.get('b', key)
+    columns = entry or [[(J.I.point(lo)[0], J.I.point(hi)[1])] for lo, hi in posed]
+    if exact and any(c[0][0] != c[0][1] for c in columns):
+        return None
+    if entry is not None:
+        return entry
     if not local_hoist:
         for k in range(1, ORDER+1):
             previous = [c[-1] for c in columns]
@@ -668,12 +673,6 @@ def _rotated(vector, omega, bounds, J, arena, *, exact=False):
         return tuple(tuple(column) for column in columns)
     # D2 (16 Oct 2026): point() of these two algebras is a pure function of a Fraction,
     # so each omega component and each 1/k is converted once; the same mul/sub calls follow.
-    ikey = _interval_key(J)
-    key = (posed, omega, ORDER, ikey) if ikey is not None else None
-    if key is not None:
-        entry = G._ROTATION_TABLE.get('b', key)
-        if entry is not None:
-            return entry
     point, mul, sub = J.I.point, J.I.mul, J.I.sub
     rates = (point(omega[0]), point(omega[1]), point(omega[2]))
     for k in range(1, ORDER+1):

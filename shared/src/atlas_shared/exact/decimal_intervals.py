@@ -26,8 +26,8 @@ class DecimalIntervals:
 
     def point(self, q):
         q = Fraction(q)
-        return (self.lo.divide(Decimal(q.numerator), Decimal(q.denominator)),
-                self.hi.divide(Decimal(q.numerator), Decimal(q.denominator)))
+        n, d = Decimal(q.numerator), Decimal(q.denominator)
+        return self.lo.divide(n, d), self.hi.divide(n, d)
 
     def add(self, a, b):
         return self.lo.add(a[0], b[0]), self.hi.add(a[1], b[1])
