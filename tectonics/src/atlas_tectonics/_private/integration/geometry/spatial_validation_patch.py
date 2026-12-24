@@ -995,13 +995,28 @@ def _feed_key(digests, at, name):
         digest.update(b':')
 
 
-def transport_effort():
+def transport_effort(schema='atlas.spatial-implicit-transport.v1'):
     """A-15: the transport's counts of work leave result_id; all are top-level members."""
     from atlas_tectonics.regional.execution import RESULT_EFFORT
-    paths = RESULT_EFFORT['atlas.spatial-implicit-transport.v1']
+    paths = RESULT_EFFORT[schema]
     if any(len(path) != 1 for path in paths):
         raise ContractError('transport effort paths must be top-level members')
     return tuple(path[0] for path in paths)
+
+
+def _child_transport_effort(ref):
+    from atlas_tectonics.regional.execution import RESULT_EFFORT
+    try:
+        field = ref.field('schema')
+    except KeyError:
+        return transport_effort()
+    try:
+        if field.kind != 'scalar':
+            return transport_effort()
+        with field.scalar(max_owned_bytes=SMALL_BYTES) as owned:
+            return transport_effort(owned.value) if owned.value in RESULT_EFFORT else ()
+    finally:
+        field.close()
 
 
 def _tee_transport(child, exchange_digest, snapshot_digest):
@@ -1015,7 +1030,7 @@ def _tee_transport(child, exchange_digest, snapshot_digest):
     """
     from atlas_tectonics._private.codecs import record_tables as tables
     try:
-        effort = ('result_id', *transport_effort())
+        effort = ('result_id', *_child_transport_effort(child))
         names = child.keys(max_owned_bytes=tables.MAX_ROW_WORK_BYTES)
     except ContractError:
         return False
@@ -1165,7 +1180,7 @@ def snapshot(metadata, arrays, native):
         # bytes, already streamed once by exchange_identity.
         return SimpleNamespace(result_id=tee[1])
     digest = sha256(head[:-1]+b',"metadata":')
-    body = metadata.ref.without(('result_id', *transport_effort()))
+    body = metadata.ref.without(('result_id', *_child_transport_effort(metadata.ref)))
     try:
         with body.iter_json() as stream:
             for block in stream:

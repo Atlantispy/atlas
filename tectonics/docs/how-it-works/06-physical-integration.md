@@ -3063,9 +3063,26 @@ or transverse diffusion on an irregular mesh.
 
 The owner explicitly selects implicit first-order transport. The geometry
 producer establishes discrete geometric conservation before transport.
-The legacy wording in [snapshot metadata](../../src/atlas_tectonics/regional/collar3d.py#L582)
+The legacy wording in [snapshot metadata](../../src/atlas_tectonics/regional/collar3d.py#L583)
 is bound into result identity and remains for the next identity revision.
 Docstring changes can still affect source fingerprints.
+
+An opt-in Stage 1 `method='conservative-plm'` operator
+(`atlas.spatial-conservative-transport.v2`) is implemented in
+[spatial_transport.py](../../src/atlas_tectonics/integration/coupling/spatial_transport.py).
+It performs explicit conservative limited-slope FFSL-PLM reconstruction with
+distance-weighted constrained least-squares gradients, exact dyadic
+quantisation before recentering, eligible-only zero-sum recentering when
+`V_rem = 0`, donor-included specific bounds (including constant extensive
+fields), Option A `B - G` sign preservation, `B = 53` floor-down limiting,
+topological transit ordering (refusing cyclic transit outflow above start
+volume) and exact coplanar polygon containment for directed-moment face
+centres. `v1` remains the default in `spatial_owner.py` until Stage 2 wires
+exact face vertices/centres, plate displacements, the previous end mesh
+(including restart), a packed mesh reader and existing mesh identity. On an
+isolated 160- and 320-cell cosine-wave chain (measured on build r1, not
+repeated), the observed order was `1.7051` (`N=160 -> 320`, `L2 = 0.095%`).
+No coupled interval, timing, production or scientific acceptance claim follows.
 
 ### When physical ordering leaves a choice
 

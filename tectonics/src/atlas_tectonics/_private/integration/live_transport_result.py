@@ -68,7 +68,7 @@ def make_snapshot(metadata, arrays, budget, ordinary, check=None):
     if scope is None:
         return ordinary(metadata, arrays)
     # Step 8: the advance's own cancellation now reaches the metadata pack.
-    record = RecordCodec().pack_record(metadata, record_schema='atlas.spatial-implicit-transport.v1',
+    record = RecordCodec().pack_record(metadata, record_schema=metadata['schema'],
                                        scope=scope, check=check or (lambda: None))
     size = 16384+sum(1024+32*value.ndim for value in arrays.values())
     with scope.reserve(ChargeSpec('transport-result-arrays', size), required=True) as reservation:

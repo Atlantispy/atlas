@@ -704,7 +704,7 @@
     {
       "id": "atlas.transport.chain-accuracy",
       "module": "tectonics/tests/integration/test_spatial_transport_accuracy.py",
-      "entry_point": "measurements and Chain",
+      "entry_point": "measurements, Chain and Stage1PLM",
       "purpose": "Compare implicit transport with an independent recurrence, exact local accounts and continuous translation on a uniform chain.",
       "process": "Offline material transport comparison",
       "owner": "Atlas tectonics",

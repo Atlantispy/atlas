@@ -186,6 +186,898 @@ class Chain(unittest.TestCase):
                     self.assertAlmostEqual(row['fields']['step']['first'], .75, delta=1e-12)
 
 
+def _mesh_pt(coords):
+    return [_enc(Q(v)) for v in coords]
+
+
+def _make_mesh(cell_specs, face_pairs):
+    """Build an atlas.source-bound-exterior-thermal-mesh.v1 dict for tests."""
+    cells = []
+    for spec in cell_specs:
+        cid = spec['cell_id']
+        row = dict(
+            cell_id=cid,
+            logical_cell_id=spec.get('logical_cell_id', cid),
+            kind=spec.get('kind', 'exterior'),
+            volume_m3=_enc(Q(spec.get('volume_m3', 1))),
+            centroid_m=_mesh_pt(spec['centroid_m']),
+            faces=[],
+        )
+        if 'volume_centroid_m' in spec:
+            row['volume_centroid_m'] = _mesh_pt(spec['volume_centroid_m'])
+        if 'metric_point_kind' in spec:
+            row['metric_point_kind'] = spec['metric_point_kind']
+        cells.append(row)
+    by_id = {c['cell_id']: c for c in cells}
+    faces = []
+    for idx, (a, b) in enumerate(face_pairs):
+        fid = f'mesh-face-{idx}'
+        faces.append(dict(
+            face_id=fid,
+            owners=[a, b],
+            kind='interior',
+            centroid_m=_mesh_pt((0, 0, 0)),
+            area_vector_m2=_mesh_pt((1, 0, 0)),
+            vertices_m=[],
+        ))
+        by_id[a]['faces'].append([fid, 1])
+        by_id[b]['faces'].append([fid, -1])
+    return dict(schema='atlas.source-bound-exterior-thermal-mesh.v1', cells=cells, faces=faces)
+
+
+def _step_offset(values, n, target_pos):
+    for i, (a, b) in enumerate(zip(values, values[1:], strict=False)):
+        if a >= .5 >= b and a > b:
+            return (i + .5 + (a - .5) / (a - b)) / n - target_pos
+    return math.nan
+
+
+def _run_chain_plm(field_name, n, steps, nu, stop_steps=()):
+    """Fixed-geometry multi-step PLM run on a straight chain with constant inlet."""
+    budget = WorkBudget(256 << 20)
+    volume = Q(1, n**3)
+    h = Q(1, n)
+    q = volume * nu
+    ids = [str(i) for i in range(n)]
+    inlet_val = _INLET[field_name]
+    total_src = steps * q
+    # src holds fixed V_start=1, V_end=1-q and receives constant inlet_val*V_src each step.
+    cells = [dict(cell_id=k, kind='collar', index=i + 1,
+                  start_volume_m3=_enc(volume), end_volume_m3=_enc(volume))
+             for i, k in enumerate(ids)]
+    cells.append(dict(cell_id='src', kind='inventory', index=0,
+                      start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(1) - q)))
+    cells.append(dict(cell_id='snk', kind='inventory', index=n + 1,
+                      start_volume_m3=_enc(Q(0)), end_volume_m3=_enc(q)))
+    transfers = [
+        dict(face_id='in', donor='src', receiver=ids[0], volume_m3=_enc(q)),
+        dict(face_id='out', donor=ids[-1], receiver='snk', volume_m3=_enc(q)),
+    ]
+    tgeom = {}
+    mesh_cells = [dict(cell_id=k, kind='collar', volume_m3=volume,
+                       centroid_m=((Q(i) + Q(1, 2)) * h, Q(0), Q(0)))
+                  for i, k in enumerate(ids)]
+    mesh_faces = [(ids[i], ids[i + 1]) for i in range(n - 1)]
+    for i in range(n - 1):
+        fid = f'f-{i}'
+        xf = (Q(i + 1) * h, Q(0), Q(0))
+        transfers.append(dict(face_id=fid, donor=ids[i], receiver=ids[i + 1], volume_m3=_enc(q)))
+        tgeom[fid] = dict(
+            kind='collar_box',
+            uniform_normal_velocity=True,
+            face_centre_m=[_enc(c) for c in xf],
+            displacement_m=[_enc(nu * h), _enc(0), _enc(0)],
+            face_bounds_m=[[_enc(xf[0]), _enc(-h), _enc(-h)], [_enc(xf[0]), _enc(h), _enc(h)]],
+        )
+    graph = dict(cells=cells, transfers=transfers)
+    mesh = _make_mesh(mesh_cells, mesh_faces)
+    init_profile = _means(field_name, n)
+    cur = [Q(c) * volume for c in init_profile]
+    bound = {field_name: max(Q(1), total_src) / 10**9}
+    max_f_nb = max_f_db = max_s_nb = max_s_db = 0
+    max_f_bytes = 0
+    max_abs_signed = Q(0)
+    max_abs_sum = Q(0)
+    stops = {}
+    with PreparedSpatialTransport(
+        graph, budget=budget, method='conservative-plm',
+        start_mesh=mesh, transfer_geometry=tgeom,
+    ) as op:
+        for s in range(1, steps + 1):
+            old = {field_name: cur + [Q(inlet_val), Q(0)]}
+            res = op.advance(old, state_id=f's{s}', source_stage_id='flow',
+                             max_projection_errors=bound, nonnegative_fields=(field_name,))
+            rec = res.record()
+            fe = rec['field_errors'][field_name]
+            max_f_nb = max(max_f_nb, fe['max_transfer_bits'][0])
+            max_f_db = max(max_f_db, fe['max_transfer_bits'][1])
+            max_s_nb = max(max_s_nb, fe['max_stock_bits'][0])
+            max_s_db = max(max_s_db, fe['max_stock_bits'][1])
+            max_f_bytes = max(max_f_bytes, fe['encoded_transfer_bytes_est'])
+            max_abs_signed = max(max_abs_signed, abs(_q(fe['signed_total_projection'])))
+            max_abs_sum = max(max_abs_sum, _q(fe['sum_absolute_local_and_binary_residual']))
+            new_all = list(map(_q, rec['exact_stocks'][field_name]))
+            cur = new_all[:n]
+            if s in stop_steps or s == steps:
+                travel = s * nu / n
+                profile = [float(v / volume) for v in cur]
+                ref = _means(field_name, n, travel)
+                errs = [a - b for a, b in zip(profile, ref, strict=True)]
+                ref_norm = math.sqrt(math.fsum(r * r for r in ref))
+                l2_rel = math.sqrt(math.fsum(e * e for e in errs)) / ref_norm
+                span = max(ref) - min(ref)
+                linf_rel = max(map(abs, errs)) / span
+                swept = float(travel * n)
+                l1_swept = math.fsum(map(abs, errs)) / swept
+                overshoot = max(0., max(profile) - max(ref), min(ref) - min(profile))
+                exact_min = min(cur)
+                exact_max = max(cur)
+                stops[s] = dict(
+                    travel=float(travel),
+                    l2_rel=l2_rel,
+                    linf_rel=linf_rel,
+                    l1_over_swept=l1_swept,
+                    offset_over_travel=(_step_offset(profile, n, float(travel)) / float(travel)
+                                        if field_name == 'step' else None),
+                    width_10_90=_width(profile) if field_name == 'step' else None,
+                    overshoot=overshoot,
+                    exact_in_unit=exact_min >= 0 and exact_max <= volume,
+                    max_transfer_bits=[max_f_nb, max_f_db],
+                    max_stock_bits=[max_s_nb, max_s_db],
+                    max_encoded_transfer_bytes_est=max_f_bytes,
+                    max_abs_signed_residual=float(max_abs_signed),
+                    max_abs_sum_residual=float(max_abs_sum),
+                    peak_reserved_bytes=budget.peak_reserved_bytes,
+                )
+    return stops
+
+
+def _plm_chain_measurements():
+    """Manual long-chain PLM measurements (T1 cosine N=160/320, T3 sharp step N=320)."""
+    r160 = _run_chain_plm('cosine', 160, 1600, Q(1, 50))[1600]
+    r320 = _run_chain_plm('cosine', 320, 3200, Q(1, 50))[3200]
+    order = math.log2(r160['l2_rel'] / r320['l2_rel'])
+    print('T1_COSINE_160', json.dumps(r160), flush=True)
+    print('T1_COSINE_320', json.dumps(dict(r320, l2_order=order)), flush=True)
+    if not (r160['exact_in_unit'] and r320['exact_in_unit']):
+        raise AssertionError('cosine bell left exact unit interval')
+    if r160['overshoot'] != 0.0 or r320['overshoot'] != 0.0:
+        raise AssertionError('cosine bell overshot')
+    if r320['l2_rel'] > 0.0012 or r320['linf_rel'] > 0.0030:
+        raise AssertionError(f'cosine bell exceeded error limits: {r320}')
+    stops = _run_chain_plm('step', 320, 3200, Q(1, 50), stop_steps=(1600, 3200))
+    for label, step_no in (('L_trav_0.1', 1600), ('L_trav_0.2', 3200)):
+        row = stops[step_no]
+        print(f'T3_{label}', json.dumps(row), flush=True)
+        if row['overshoot'] != 0.0 or not row['exact_in_unit']:
+            raise AssertionError(f'sharp step failed bounds at {label}: {row}')
+
+
+class Stage1PLM(unittest.TestCase):
+    def test_t1_scalar_limiter(self):
+        with threadpool_limits(1):
+            # Exact (0, 1, 6) scalar limiter check at nu = 1/2, B = 53.
+            nu = Q(1, 2)
+            cells = [
+                dict(cell_id='0', kind='collar', index=1, start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(1))),
+                dict(cell_id='1', kind='collar', index=2, start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(1))),
+                dict(cell_id='2', kind='collar', index=3, start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(1))),
+                dict(cell_id='src', kind='inventory', index=0, start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(1, 2))),
+                dict(cell_id='snk', kind='inventory', index=4, start_volume_m3=_enc(Q(0)), end_volume_m3=_enc(Q(1, 2))),
+            ]
+            transfers = [
+                dict(face_id='in', donor='src', receiver='0', volume_m3=_enc(nu)),
+                dict(face_id='01', donor='0', receiver='1', volume_m3=_enc(nu)),
+                dict(face_id='12', donor='1', receiver='2', volume_m3=_enc(nu)),
+                dict(face_id='out', donor='2', receiver='snk', volume_m3=_enc(nu)),
+            ]
+            mesh = _make_mesh(
+                [dict(cell_id=str(i), kind='collar', volume_m3=Q(1), centroid_m=(Q(i), Q(0), Q(0))) for i in range(3)],
+                [('0', '1'), ('1', '2')],
+            )
+            tgeom = {
+                fid: dict(
+                    kind='collar_box', uniform_normal_velocity=True,
+                    face_centre_m=[_enc(Q(i) + Q(1, 2)), _enc(0), _enc(0)],
+                    displacement_m=[_enc(nu), _enc(0), _enc(0)],
+                    face_bounds_m=[[_enc(Q(i) + Q(1, 2)), _enc(-1), _enc(-1)], [_enc(Q(i) + Q(1, 2)), _enc(1), _enc(1)]],
+                )
+                for i, fid in enumerate(('01', '12'))
+            }
+            budget = WorkBudget(64 << 20)
+            with PreparedSpatialTransport(
+                dict(cells=cells, transfers=transfers), budget=budget,
+                method='conservative-plm', start_mesh=mesh, transfer_geometry=tgeom,
+            ) as op:
+                res = op.advance(
+                    {'c': [Q(0), Q(1), Q(6), Q(0), Q(0)]},
+                    state_id='lim', source_stage_id='flow',
+                    max_projection_errors={'c': Q(1, 10**12)}, nonnegative_fields=('c',),
+                )
+            rec = res.record()
+            self.assertEqual(rec['schema'], 'atlas.spatial-conservative-transport.v2')
+            self.assertEqual(rec['geometry_binding']['limiter_bits'], 53)
+            moved_12 = _q(rec['exact_face_transfers']['c'][2])
+            swept_c = moved_12 / nu
+            rem_c = (Q(1) - moved_12) / (Q(1) - nu)
+            theta_q = Q((1 << 54) - 1, 3 * (1 << 53))
+            self.assertNotEqual(theta_q, Q(2, 3))
+            self.assertEqual(Q(3) * theta_q, Q(2) - Q(1, 1 << 53))
+            self.assertEqual(swept_c, Q(3, 2) - Q(1, 1 << 55))
+            self.assertEqual(rem_c, Q(1, 2) + Q(1, 1 << 55))
+            self.assertEqual(float(swept_c), 1.5)
+            self.assertEqual(float(rem_c), 0.5)
+            print('T1_SCALAR_LIMITER', json.dumps(dict(
+                theta_num=str(theta_q.numerator), theta_den=str(theta_q.denominator),
+                swept_exact=str(swept_c), remainder_exact=str(rem_c),
+                swept_binary64=float(swept_c), remainder_binary64=float(rem_c),
+            )), flush=True)
+
+    def test_t2_three_sector_ring(self):
+        with threadpool_limits(1):
+            def run_ring(order_ids, reverse=False):
+                nu = Q(1, 2)
+                seq = (order_ids[0], order_ids[2], order_ids[1]) if reverse else tuple(order_ids)
+                cells = [dict(cell_id=k, kind='collar', index=i,
+                              start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(1)))
+                         for i, k in enumerate(order_ids)]
+                transfers = [
+                    dict(face_id=f'e{i}', donor=seq[i], receiver=seq[(i + 1) % 3], volume_m3=_enc(nu))
+                    for i in range(3)
+                ]
+                coords = {order_ids[0]: (Q(0), Q(0), Q(0)),
+                          order_ids[1]: (Q(1), Q(0), Q(0)),
+                          order_ids[2]: (Q(1, 2), Q(1), Q(0))}
+                mesh = _make_mesh(
+                    [dict(cell_id=k, kind='collar', volume_m3=Q(1), centroid_m=coords[k]) for k in order_ids],
+                    [(seq[i], seq[(i + 1) % 3]) for i in range(3)],
+                )
+                tgeom = {}
+                for i in range(3):
+                    a, b = coords[seq[i]], coords[seq[(i + 1) % 3]]
+                    mid = tuple((a[d] + b[d]) / 2 for d in range(3))
+                    tgeom[f'e{i}'] = dict(
+                        kind='collar_box', uniform_normal_velocity=True,
+                        face_centre_m=[_enc(c) for c in mid],
+                        displacement_m=[_enc((b[d] - a[d]) * nu) for d in range(3)],
+                        face_bounds_m=[[_enc(min(a[d], b[d])) for d in range(3)],
+                                       [_enc(max(a[d], b[d])) for d in range(3)]],
+                    )
+                budget = WorkBudget(64 << 20)
+                with PreparedSpatialTransport(
+                    dict(cells=cells, transfers=transfers), budget=budget,
+                    method='conservative-plm', start_mesh=mesh, transfer_geometry=tgeom,
+                ) as op:
+                    res = op.advance(
+                        {'c': [Q(1), Q(0), Q(0)]}, state_id='ring', source_stage_id='flow',
+                        max_projection_errors={'c': Q(1, 10**12)}, nonnegative_fields=('c',),
+                    )
+                rec = res.record()
+                arr = res.arrays()['stock:c']
+                at = {k: i for i, k in enumerate(rec['cell_ids'])}
+                return {label: (_q(rec['exact_stocks']['c'][at[k]]), float(arr[at[k]]))
+                        for label, k in zip(('A', 'B', 'C'), order_ids, strict=True)}
+
+            fwd = run_ring(('A', 'B', 'C'), reverse=False)
+            rev = run_ring(('A', 'B', 'C'), reverse=True)
+            ren = run_ring(('cell_2', 'cell_0', 'cell_1'), reverse=False)
+            self.assertEqual(fwd['C'], (Q(0), 0.0))
+            self.assertEqual(rev['B'], (Q(0), 0.0))
+            self.assertEqual(ren, fwd)
+            swapped = dict(A=rev['A'], B=rev['C'], C=rev['B'])
+            self.assertEqual(swapped, fwd)
+            self.assertEqual(fwd['A'], (Q(1, 2), 0.5))
+            self.assertEqual(fwd['B'], (Q(1, 2), 0.5))
+            print('T2_RING', json.dumps(dict(
+                fwd={k: [str(v[0]), v[1]] for k, v in fwd.items()},
+                rev={k: [str(v[0]), v[1]] for k, v in rev.items()},
+                renumbered_matches_fwd=(ren == fwd),
+                reversed_swapped_matches_fwd=(swapped == fwd),
+            )), flush=True)
+
+    def test_t4_mixture_option_a_vacuum_and_audit(self):
+        from atlas_tectonics.integration.geometry.dual_measures import B_NAME, policy_record, transport_audit
+        with threadpool_limits(1):
+            # Subcase A: feasible +d/-d (V_start=1, F1=1/4, F2=1/2, V_rem=1/4, c_i=1/2, [0,1], d1=+1/2, d2=-1/2).
+            # Plus non-binary64 exact initial data (1/3) on tracer, constant b=1 check, and vacuum donor/neighbour.
+            cells = [
+                dict(cell_id='n0', kind='collar', index=0, start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(3, 2))),
+                dict(cell_id='d1', kind='collar', index=1, start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(1, 4))),
+                dict(cell_id='n2', kind='collar', index=2, start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(5, 4))),
+                dict(cell_id='vac', kind='collar', index=3, start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(1, 2))),
+                dict(cell_id='vsnk', kind='collar', index=4, start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(3, 2))),
+            ]
+            transfers = [
+                dict(face_id='f1', donor='d1', receiver='n2', volume_m3=_enc(Q(1, 4))),
+                dict(face_id='f2', donor='d1', receiver='n0', volume_m3=_enc(Q(1, 2))),
+                dict(face_id='fv', donor='vac', receiver='vsnk', volume_m3=_enc(Q(1, 2))),
+            ]
+            mesh = _make_mesh(
+                [
+                    dict(cell_id='n0', kind='collar', volume_m3=Q(1), centroid_m=(Q(-1), Q(0), Q(0))),
+                    dict(cell_id='d1', kind='collar', volume_m3=Q(1), centroid_m=(Q(0), Q(0), Q(0))),
+                    dict(cell_id='n2', kind='collar', volume_m3=Q(1), centroid_m=(Q(1), Q(0), Q(0))),
+                    dict(cell_id='vac', kind='collar', volume_m3=Q(1), centroid_m=(Q(10), Q(0), Q(0))),
+                    dict(cell_id='vsnk', kind='collar', volume_m3=Q(1), centroid_m=(Q(11), Q(0), Q(0))),
+                ],
+                [('n0', 'd1'), ('d1', 'n2'), ('vac', 'vsnk')],
+            )
+            tgeom = {
+                'f1': dict(kind='collar_box', uniform_normal_velocity=True,
+                           face_centre_m=[_enc(1), _enc(0), _enc(0)],
+                           displacement_m=[_enc(0), _enc(0), _enc(0)],
+                           face_bounds_m=[[_enc(1), _enc(-1), _enc(-1)], [_enc(1), _enc(1), _enc(1)]]),
+                'f2': dict(kind='collar_box', uniform_normal_velocity=True,
+                           face_centre_m=[_enc(-1), _enc(0), _enc(0)],
+                           displacement_m=[_enc(0), _enc(0), _enc(0)],
+                           face_bounds_m=[[_enc(-1), _enc(-1), _enc(-1)], [_enc(-1), _enc(1), _enc(1)]]),
+                'fv': dict(kind='collar_box', uniform_normal_velocity=True,
+                           face_centre_m=[_enc(Q(21, 2)), _enc(0), _enc(0)],
+                           displacement_m=[_enc(0), _enc(0), _enc(0)],
+                           face_bounds_m=[[_enc(Q(21, 2)), _enc(-1), _enc(-1)], [_enc(Q(21, 2)), _enc(1), _enc(1)]]),
+            }
+            # Include another neighbour on vac with distinct b to prove Option A runs on vacuum donor (M_i=0).
+            mesh['cells'].append(dict(cell_id='vb', logical_cell_id='vb', kind='collar',
+                                      volume_m3=_enc(Q(1)), centroid_m=_mesh_pt((Q(9), Q(0), Q(0))), faces=[]))
+            cells.append(dict(cell_id='vb', kind='collar', index=5, start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(1))))
+            mesh['faces'].append(dict(face_id='mvb', owners=['vb', 'vac'], kind='interior',
+                                      centroid_m=_mesh_pt((0, 0, 0)), area_vector_m2=_mesh_pt((1, 0, 0)), vertices_m=[]))
+            # Coupled mixture: component_mass_kg:0..2, enthalpy_j, material_quadrature_m3, tracer:age.
+            # Notice on d1: M_0=0, M_1=1/2, M_2=1 -> c_m0 = 1/2 (d1=+1/2, d2=-1/2, c_rem=1 exact!).
+            stocks = {
+                'component_mass_kg:0': [Q(0), Q(1, 2), Q(1), Q(0), Q(2), Q(0)],
+                'component_mass_kg:1': [Q(1), Q(1, 2), Q(0), Q(0), Q(1), Q(0)],
+                'component_mass_kg:2': [Q(0), Q(0), Q(0), Q(0), Q(0), Q(0)],
+                'enthalpy_j': [Q(1, 3), Q(1, 2), Q(2, 3), Q(0), Q(3), Q(0)],
+                B_NAME: [Q(1), Q(1), Q(1), Q(1), Q(1), Q(1)],
+                'tracer:age': [Q(1, 3), Q(1, 2), Q(2, 3), Q(0), Q(3), Q(0)],
+            }
+            bounds = {k: Q(1, 10) for k in stocks}
+            budget = WorkBudget(64 << 20)
+            graph = dict(cells=cells, transfers=transfers)
+            with PreparedSpatialTransport(
+                graph, budget=budget, method='conservative-plm', start_mesh=mesh, transfer_geometry=tgeom,
+            ) as op:
+                res = op.advance(stocks, state_id='mix', source_stage_id='flow',
+                                 max_projection_errors=bounds, nonnegative_fields=tuple(stocks))
+            rec = res.record()
+            # Pre-rounding flux balance 0/1 and rounding-only accounts on every field.
+            at = {k: i for i, k in enumerate(rec['cell_ids'])}
+            for name in stocks:
+                old = list(map(_q, rec['exact_input_stocks'][name]))
+                new = list(map(_q, rec['exact_stocks'][name]))
+                mv = list(map(_q, rec['exact_face_transfers'][name]))
+                res_acc = list(map(_q, rec['exact_projection_accounts'][name]))
+                in_s = [Q(0)] * len(old)
+                out_s = [Q(0)] * len(old)
+                for fi, tr in enumerate(transfers):
+                    out_s[at[tr['donor']]] += mv[fi]
+                    in_s[at[tr['receiver']]] += mv[fi]
+                for i, c in enumerate(cells):
+                    new_exact = old[i] + in_s[i] - out_s[i]
+                    v_end = _q(c['end_volume_m3'])
+                    expected_new = v_end * Q(float(new_exact / v_end)) if v_end > 0 else Q(0)
+                    self.assertEqual(new[i], expected_new)
+                    self.assertEqual(res_acc[i], new_exact - new[i])
+            # Exact feasible +d/-d check on d1 for component_mass_kg:0: c_rem == 1!
+            f1_m0 = _q(rec['exact_face_transfers']['component_mass_kg:0'][0])
+            f2_m0 = _q(rec['exact_face_transfers']['component_mass_kg:0'][1])
+            d1_rem_c0 = (Q(1, 2) - f1_m0 - f2_m0) / Q(1, 4)
+            self.assertEqual(f1_m0 / Q(1, 4), Q(1))
+            self.assertEqual(f2_m0 / Q(1, 2), Q(0))
+            self.assertEqual(d1_rem_c0, Q(1))
+            # Pre-projection specific ratio bounds on d1 faces (exact mass total must stay nonnegative).
+            for fi in (0, 1):
+                m_sum = sum(_q(rec['exact_face_transfers'][f'component_mass_kg:{k}'][fi]) for k in range(3))
+                self.assertGreaterEqual(m_sum, Q(0))
+                if m_sum > 0:
+                    ratio = _q(rec['exact_face_transfers']['tracer:age'][fi]) / m_sum
+                    self.assertGreaterEqual(ratio, Q(1, 3))
+                    self.assertLessEqual(ratio, Q(2, 3))
+            # Constant extensive tracer and constant component with varying mass: lower margin 0 must force theta=0.
+            cm_cells = [
+                dict(cell_id='m_l', kind='collar', index=0, start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(1))),
+                dict(cell_id='m_m', kind='collar', index=1, start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(1, 2))),
+                dict(cell_id='m_r', kind='collar', index=2, start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(3, 2))),
+            ]
+            cm_transfers = [dict(face_id='cm_f', donor='m_m', receiver='m_r', volume_m3=_enc(Q(1, 2)))]
+            cm_mesh = _make_mesh(
+                [dict(cell_id='m_l', kind='collar', volume_m3=Q(1), centroid_m=(Q(-1), Q(0), Q(0))),
+                 dict(cell_id='m_m', kind='collar', volume_m3=Q(1), centroid_m=(Q(0), Q(0), Q(0))),
+                 dict(cell_id='m_r', kind='collar', volume_m3=Q(1), centroid_m=(Q(1), Q(0), Q(0)))],
+                [('m_l', 'm_m'), ('m_m', 'm_r')],
+            )
+            cm_tgeom = {
+                'cm_f': dict(kind='collar_box', uniform_normal_velocity=True,
+                             face_centre_m=[_enc(Q(1, 2)), _enc(0), _enc(0)],
+                             displacement_m=[_enc(Q(1, 2)), _enc(0), _enc(0)],
+                             face_bounds_m=[[_enc(Q(1, 2)), _enc(-1), _enc(-1)], [_enc(Q(1, 2)), _enc(1), _enc(1)]]),
+            }
+            cm_graph = dict(cells=cm_cells, transfers=cm_transfers)
+            cm_stocks = {
+                'component_mass_kg:0': [Q(1), Q(3), Q(5)],
+                'component_mass_kg:1': [Q(4), Q(3), Q(1)],
+                'tracer:const': [Q(1), Q(1), Q(1)],
+                B_NAME: [Q(1), Q(1), Q(1)],
+            }
+            with PreparedSpatialTransport(
+                cm_graph, budget=budget, method='conservative-plm', start_mesh=cm_mesh, transfer_geometry=cm_tgeom,
+            ) as cm_op:
+                cm_res = cm_op.advance(cm_stocks, state_id='cm_tr', source_stage_id='flow',
+                                       max_projection_errors={k: Q(1, 10**12) for k in cm_stocks},
+                                       nonnegative_fields=tuple(cm_stocks))
+                cm_rec = cm_res.record()
+                cm_c0 = _q(cm_rec['exact_face_transfers']['component_mass_kg:0'][0])
+                cm_c1 = _q(cm_rec['exact_face_transfers']['component_mass_kg:1'][0])
+                cm_tr = _q(cm_rec['exact_face_transfers']['tracer:const'][0])
+                self.assertEqual(cm_c0, Q(3, 2))
+                self.assertEqual(cm_c1, Q(3, 2))
+                self.assertEqual(cm_tr, Q(1, 2))
+                self.assertGreaterEqual(cm_tr / (cm_c0 + cm_c1), Q(1, 6))
+                cc_stocks = {
+                    'component_mass_kg:0': [Q(1), Q(1), Q(1)],
+                    'component_mass_kg:1': [Q(1), Q(3), Q(5)],
+                    'component_mass_kg:2': [Q(4), Q(3), Q(1)],
+                    B_NAME: [Q(1), Q(1), Q(1)],
+                }
+                cc_res = cm_op.advance(cc_stocks, state_id='cm_cc', source_stage_id='flow',
+                                       max_projection_errors={k: Q(1, 10**12) for k in cc_stocks},
+                                       nonnegative_fields=tuple(cc_stocks))
+                cc_rec = cc_res.record()
+                cc_m = [_q(cc_rec['exact_face_transfers'][f'component_mass_kg:{k}'][0]) for k in range(3)]
+                self.assertEqual(cc_m, [Q(1, 2), Q(3, 2), Q(3, 2)])
+                self.assertGreaterEqual(cc_m[0] / sum(cc_m), Q(1, 7))
+            # Constant b=1 must leave whole-vector zero_effective_correction < 1.0 and no_usable_slope == 0.
+            self.assertEqual(rec['zero_effective_correction_volume_share'][B_NAME], 1.0)
+            self.assertLess(rec['zero_effective_correction_volume_share_all_fields'], 1.0)
+            self.assertEqual(rec['first_order_fallback_transfers']['no_usable_slope'], 0)
+            self.assertEqual(rec['option_a_limited_cells']['total'], 0)
+            # Vacuum donor vac (M_i=0) emits zero mass and no 0/0.
+            self.assertEqual(_q(rec['exact_face_transfers']['component_mass_kg:0'][2]), Q(0))
+            self.assertEqual(_q(rec['exact_face_transfers']['component_mass_kg:1'][2]), Q(0))
+
+            # Subcase B: vacuum donor (M_i=0, V_start>0) with non-constant b around e_i=0 -> Option A MUST stay active!
+            vac_stocks = {
+                'component_mass_kg:0': [Q(0), Q(0), Q(0), Q(0), Q(0), Q(0)],
+                B_NAME: [Q(1), Q(1), Q(1), Q(1), Q(11, 10), Q(9, 10)],
+            }
+            with PreparedSpatialTransport(
+                graph, budget=budget, method='conservative-plm', start_mesh=mesh, transfer_geometry=tgeom,
+            ) as op:
+                vac_res = op.advance(vac_stocks, state_id='vac', source_stage_id='flow',
+                                     max_projection_errors={k: Q(1, 10) for k in vac_stocks},
+                                     nonnegative_fields=tuple(vac_stocks))
+            vac_rec = vac_res.record()
+            # vac has e_i=0 between vb (9/10) and vsnk (11/10): Option A keeps b_fv == 1/2 (not raised!).
+            self.assertEqual(_q(vac_rec['exact_face_transfers'][B_NAME][2]), Q(1, 2))
+            self.assertGreaterEqual(vac_rec['option_a_limited_cells']['e_zero'], 1)
+
+            # Subcase C: 4-ring rational b = [9/10, 1, 11/10, 1], F = 1/2 + actual dual_measures.transport_audit.
+            r_ids = ['r0', 'r1', 'r2', 'r3']
+            r_cells = [dict(cell_id=k, kind='collar', index=i,
+                            start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(1)))
+                       for i, k in enumerate(r_ids)]
+            r_coords = [(Q(0), Q(0), Q(0)), (Q(1), Q(0), Q(0)), (Q(1), Q(1), Q(0)), (Q(0), Q(1), Q(0))]
+            r_transfers = [dict(face_id=f'rf{i}', donor=r_ids[i], receiver=r_ids[(i + 1) % 4],
+                                volume_m3=_enc(Q(1, 2))) for i in range(4)]
+            r_mesh = _make_mesh(
+                [dict(cell_id=r_ids[i], kind='collar', volume_m3=Q(1), centroid_m=r_coords[i]) for i in range(4)],
+                [(r_ids[i], r_ids[(i + 1) % 4]) for i in range(4)],
+            )
+            r_tgeom = {}
+            for i in range(4):
+                a, b = r_coords[i], r_coords[(i + 1) % 4]
+                mid = tuple((a[d] + b[d]) / 2 for d in range(3))
+                r_tgeom[f'rf{i}'] = dict(
+                    kind='collar_box', uniform_normal_velocity=True,
+                    face_centre_m=[_enc(c) for c in mid],
+                    displacement_m=[_enc((b[d] - a[d]) * Q(1, 2)) for d in range(3)],
+                    face_bounds_m=[[_enc(min(a[d], b[d])) for d in range(3)],
+                                   [_enc(max(a[d], b[d])) for d in range(3)]],
+                )
+            r_graph = dict(cells=r_cells, transfers=r_transfers)
+            b_init = [Q(9, 10), Q(1), Q(11, 10), Q(1)]
+            with PreparedSpatialTransport(
+                r_graph, budget=budget, method='conservative-plm', start_mesh=r_mesh, transfer_geometry=r_tgeom,
+            ) as op:
+                r_res = op.advance({B_NAME: b_init}, state_id='r4', source_stage_id='flow',
+                                   max_projection_errors={B_NAME: Q(1, 10**12)}, nonnegative_fields=(B_NAME,))
+            r_rec = r_res.record()
+            # Pre-projection exact new_exact == (19/20, 19/20, 21/20, 21/20) -> exact L1 == 1/5!
+            mv_b = list(map(_q, r_rec['exact_face_transfers'][B_NAME]))
+            pre_b = [b_init[i] + mv_b[(i - 1) % 4] - mv_b[i] for i in range(4)]
+            self.assertEqual(pre_b, [Q(19, 20), Q(19, 20), Q(21, 20), Q(21, 20)])
+            self.assertEqual(sum(abs(x - Q(1)) for x in pre_b), Q(1, 5))
+            self.assertEqual(r_rec['option_a_limited_cells']['e_zero'], 2)
+            self.assertEqual(r_rec['option_a_limited_cells']['total'], 2)
+            # Actual dual_measures.py:97-139 audit passes post-projection.
+            policy = policy_record(dict(
+                initial_relative_error=Q(1, 2), max_initial_width_m3=Q(1),
+                max_relative_material_error=Q(1, 2), max_l1_material_error_m3=Q(1),
+                max_relative_rebase=Q(0), max_l1_rebase_m3=Q(0),
+            ))
+            prior_g = {k: Q(1) for k in r_ids}
+            audit = transport_audit(r_graph, r_rec, prior_g, policy, budget=budget)
+            end_l1 = _q(audit['end_l1_m3'])
+            inp_l1 = _q(audit['input_l1_m3'])
+            num_l1 = _q(audit['numerical_l1_m3'])
+            self.assertLessEqual(end_l1, inp_l1 + num_l1)
+            self.assertGreater(end_l1, Q(1, 5))
+            # v1 remains untouched.
+            with PreparedSpatialTransport(r_graph, budget=budget) as v1_op:
+                v1_res = v1_op.advance({B_NAME: b_init}, state_id='v1', source_stage_id='flow',
+                                       max_projection_errors={B_NAME: Q(1, 10**9)}, nonnegative_fields=(B_NAME,))
+            self.assertEqual(v1_res.record()['schema'], 'atlas.spatial-implicit-transport.v1')
+            print('T4_MIXTURE_OPTION_A', json.dumps(dict(
+                d1_rem_c0=str(d1_rem_c0),
+                const_tracer_flux_c0=str(cm_c0),
+                const_tracer_ratio=str(cm_tr / (cm_c0 + cm_c1)),
+                const_comp_ratio=str(cc_m[0] / sum(cc_m)),
+                vac_opt_a_e_zero=vac_rec['option_a_limited_cells']['e_zero'],
+                ring_pre_l1=str(Q(1, 5)),
+                ring_end_l1=float(end_l1),
+                ring_numerical_l1=float(num_l1),
+                ring_opt_a_cells=r_rec['option_a_limited_cells'],
+                ring_opt_a_share=r_rec['option_a_limited_volume_share'],
+                v1_schema=v1_res.record()['schema'],
+            )), flush=True)
+
+    def test_t5_cut_cell_patch_ports_moments_and_cycles(self):
+        with threadpool_limits(1):
+            budget = WorkBudget(64 << 20)
+            # A. Pure translation linear reproduction + 1 flowing / 1 non-flowing mesh neighbour + volume_centroid_m.
+            t_cells = [
+                dict(cell_id='left', kind='exterior', start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(1))),
+                dict(cell_id='mid', kind='exterior', start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(3, 4))),
+                dict(cell_id='right', kind='exterior', start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(1))),
+                dict(cell_id='sink', kind='inventory', start_volume_m3=_enc(Q(0)), end_volume_m3=_enc(Q(1, 4))),
+            ]
+            t_transfers = [
+                dict(face_id='mr', donor='mid', receiver='right', volume_m3=_enc(Q(1, 4))),
+                dict(face_id='rs', donor='right', receiver='sink', volume_m3=_enc(Q(1, 4))),
+            ]
+            t_mesh = _make_mesh(
+                [
+                    dict(cell_id='left', kind='exterior', volume_m3=Q(1), centroid_m=(Q(-1), Q(0), Q(0))),
+                    # Kernel-substituted centroid_m is deliberately wrong (99); volume_centroid_m is true (0).
+                    dict(cell_id='mid', kind='exterior', volume_m3=Q(1), centroid_m=(Q(99), Q(0), Q(0)),
+                         volume_centroid_m=(Q(0), Q(0), Q(0)), metric_point_kind='strict kernel point; not the volume centroid'),
+                    dict(cell_id='right', kind='exterior', volume_m3=Q(1), centroid_m=(Q(1), Q(0), Q(0))),
+                ],
+                [('left', 'mid'), ('mid', 'right')],
+            )
+            def quad_x(x_val):
+                return [_mesh_pt((x_val, Q(-1), Q(-1))), _mesh_pt((x_val, Q(1), Q(-1))),
+                        _mesh_pt((x_val, Q(1), Q(1))), _mesh_pt((x_val, Q(-1), Q(1)))]
+            t_tgeom = {
+                'mr': dict(
+                    kind='fixed_wall',
+                    u_n_enclosure=[_enc(1), _enc(1)],
+                    flux_denominator_enclosure=[_enc(1), _enc(1)],
+                    weighted_moment=[_enc(Q(1, 2)), _enc(0), _enc(0)],
+                    displacement_m=[_enc(Q(1, 4)), _enc(0), _enc(0)],
+                    face_vertices_m=quad_x(Q(1, 2)),
+                ),
+            }
+            with PreparedSpatialTransport(
+                dict(cells=t_cells, transfers=t_transfers), budget=budget,
+                method='conservative-plm', start_mesh=t_mesh, transfer_geometry=t_tgeom,
+            ) as op:
+                lin_res = op.advance({'c': [Q(0), Q(1), Q(2), Q(0)]}, state_id='lin', source_stage_id='flow',
+                                     max_projection_errors={'c': Q(1, 10**12)}, nonnegative_fields=('c',))
+                lin_id_1 = lin_res.result_id
+            lin_rec = lin_res.record()
+            # Linear c(x)=1+x at x_swept = 1/2 - 1/8 = 3/8 -> exact flux (1/4)*(11/8) = 11/32.
+            self.assertEqual(_q(lin_rec['exact_face_transfers']['c'][0]), Q(11, 32))
+            self.assertEqual(lin_rec['geometry_binding']['centre_kind_counts']['volume_centroid'], 1)
+            # Constant field & absent route.
+            with PreparedSpatialTransport(
+                dict(cells=t_cells[:3], transfers=[]), budget=budget,
+                method='conservative-plm', start_mesh=t_mesh, transfer_geometry={},
+            ) as op:
+                abs_res = op.advance({'c': [Q(3), Q(3), Q(3)]}, state_id='abs', source_stage_id='flow',
+                                     max_projection_errors={'c': Q(0)}, nonnegative_fields=('c',))
+            self.assertEqual(list(map(_q, abs_res.record()['exact_stocks']['c'])), [Q(3), Q(3), Q(3)])
+
+            # A2. Listed plate cell (identity_start_cells) beside an unlisted collar cell.
+            ic_cells = [
+                dict(cell_id='p0_next', kind='exterior', start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(1))),
+                dict(cell_id='col0', kind='collar', start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(3, 4))),
+                dict(cell_id='col1', kind='collar', start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(5, 4))),
+            ]
+            ic_graph = dict(
+                cells=ic_cells,
+                transfers=[dict(face_id='c01', donor='col0', receiver='col1', volume_m3=_enc(Q(1, 4)))],
+                identity_start_cells=[dict(parent_cell_id='p0', cell_id='p0_next')],
+            )
+            ic_mesh = _make_mesh(
+                [
+                    dict(cell_id='p0_mesh', logical_cell_id='p0', kind='exterior', centroid_m=(Q(0), Q(0), Q(0))),
+                    dict(cell_id='col0', logical_cell_id='col0', kind='collar', centroid_m=(Q(1), Q(0), Q(0))),
+                    dict(cell_id='col1', logical_cell_id='col1', kind='collar', centroid_m=(Q(2), Q(0), Q(0))),
+                ],
+                [('p0_mesh', 'col0'), ('col0', 'col1')],
+            )
+            ic_tgeom = {
+                'c01': dict(
+                    kind='collar_box', uniform_normal_velocity=True,
+                    face_centre_m=[_enc(Q(3, 2)), _enc(0), _enc(0)],
+                    displacement_m=[_enc(Q(1, 4)), _enc(0), _enc(0)],
+                    face_bounds_m=[[_enc(Q(3, 2)), _enc(-1), _enc(-1)], [_enc(Q(3, 2)), _enc(1), _enc(1)]],
+                ),
+            }
+            with PreparedSpatialTransport(
+                ic_graph, budget=budget, method='conservative-plm',
+                start_mesh=ic_mesh, transfer_geometry=ic_tgeom,
+            ) as ic_op:
+                p0_idx = ic_op._keys.index('p0_next')
+                col0_idx = ic_op._keys.index('col0')
+                self.assertIn(p0_idx, ic_op._plm['stencils'][col0_idx][0])
+                self.assertIn(col0_idx, ic_op._plm['stencils'][p0_idx][0])
+                ic_res = ic_op.advance({'c': [Q(0), Q(1), Q(2)]}, state_id='ic', source_stage_id='flow',
+                                       max_projection_errors={'c': Q(1, 10**12)}, nonnegative_fields=('c',))
+            ic_rec = ic_res.record()
+            self.assertEqual(ic_rec['first_order_fallback_transfers']['missing_start_centre'], 0)
+            self.assertEqual(_q(ic_rec['exact_face_transfers']['c'][0]), Q(11, 32))
+
+            # B. Moment checks: u_n=1+x accepted at 5/9 vs u_n=x fallback, non-positive denom,
+            #    out-of-face, off-plane triangle point, out-of-triangle in-plane point, and strict errors.
+            def moment_case(spec):
+                m_cells = [
+                    dict(cell_id='l', kind='exterior', start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(1))),
+                    dict(cell_id='c', kind='exterior', start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(3, 4))),
+                    dict(cell_id='r', kind='exterior', start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(5, 4))),
+                ]
+                m_mesh = _make_mesh(
+                    [dict(cell_id='l', kind='exterior', centroid_m=(Q(-1), Q(0), Q(0))),
+                     dict(cell_id='c', kind='exterior', centroid_m=(Q(0), Q(0), Q(0))),
+                     dict(cell_id='r', kind='exterior', centroid_m=(Q(1), Q(0), Q(0)))],
+                    [('l', 'c'), ('c', 'r')],
+                )
+                with PreparedSpatialTransport(
+                    dict(cells=m_cells, transfers=[dict(face_id='f', donor='c', receiver='r', volume_m3=_enc(Q(1, 4)))]),
+                    budget=budget, method='conservative-plm', start_mesh=m_mesh, transfer_geometry={'f': spec},
+                ) as op:
+                    r = op.advance({'c': [Q(0), Q(1), Q(2)]}, state_id='m', source_stage_id='flow',
+                                   max_projection_errors={'c': Q(1, 10**9)}, nonnegative_fields=('c',))
+                return r.record()
+
+            base_bounds = [[_enc(0), _enc(0), _enc(0)], [_enc(1), _enc(1), _enc(0)]]
+            base_quad = [_mesh_pt((0, 0, 0)), _mesh_pt((1, 0, 0)), _mesh_pt((1, 1, 0)), _mesh_pt((0, 1, 0))]
+            rec_1px = moment_case(dict(
+                kind='fixed_wall', u_n_enclosure=[_enc(1), _enc(2)],
+                flux_denominator_enclosure=[_enc(Q(3, 2)), _enc(Q(3, 2))],
+                weighted_moment=[_enc(Q(5, 6)), _enc(Q(3, 4)), _enc(0)],
+                displacement_m=[_enc(0), _enc(0), _enc(0)], face_vertices_m=base_quad,
+            ))
+            self.assertEqual(rec_1px['first_order_fallback_transfers']['no_directed_flux_moment'], 0)
+            # Linear c(x)=1+x at x_f=5/9 -> 1 + 5/9 = 14/9.
+            self.assertAlmostEqual(float(_q(rec_1px['exact_face_transfers']['c'][0]) / Q(1, 4)), 14.0 / 9.0, places=15)
+
+            rec_x = moment_case(dict(
+                kind='fixed_wall', u_n_enclosure=[_enc(0), _enc(1)],
+                flux_denominator_enclosure=[_enc(Q(1, 2)), _enc(Q(1, 2))],
+                weighted_moment=[_enc(Q(1, 3)), _enc(Q(1, 4)), _enc(0)],
+                displacement_m=[_enc(0), _enc(0), _enc(0)], face_vertices_m=base_quad,
+            ))
+            self.assertEqual(rec_x['first_order_fallback_transfers']['no_directed_flux_moment'], 1)
+            self.assertEqual(_q(rec_x['exact_face_transfers']['c'][0]), Q(1, 4))
+
+            rec_nonpos = moment_case(dict(
+                kind='fixed_wall', u_n_enclosure=[_enc(1), _enc(2)],
+                flux_denominator_enclosure=[_enc(0), _enc(Q(3, 2))],
+                weighted_moment=[_enc(Q(5, 6)), _enc(Q(3, 4)), _enc(0)],
+                displacement_m=[_enc(0), _enc(0), _enc(0)], face_vertices_m=base_quad,
+            ))
+            self.assertEqual(rec_nonpos['first_order_fallback_transfers']['no_directed_flux_moment'], 1)
+
+            rec_oof = moment_case(dict(
+                kind='fixed_wall', u_n_enclosure=[_enc(1), _enc(2)],
+                flux_denominator_enclosure=[_enc(Q(3, 2)), _enc(Q(3, 2))],
+                weighted_moment=[_enc(Q(15, 8)), _enc(Q(3, 4)), _enc(0)],
+                displacement_m=[_enc(0), _enc(0), _enc(0)], face_vertices_m=base_quad,
+            ))
+            self.assertEqual(rec_oof['first_order_fallback_transfers']['no_directed_flux_moment'], 1)
+
+            rec_off_plane = moment_case(dict(
+                kind='fixed_wall', u_n_enclosure=[_enc(1), _enc(1)],
+                flux_denominator_enclosure=[_enc(1), _enc(1)],
+                weighted_moment=[_enc(Q(1, 4)), _enc(Q(1, 4)), _enc(Q(1, 2))],
+                displacement_m=[_enc(0), _enc(0), _enc(0)],
+                face_vertices_m=[_mesh_pt((0, 0, 0)), _mesh_pt((1, 0, 1)), _mesh_pt((0, 1, 0))],
+                face_bounds_m=[[_enc(0), _enc(0), _enc(0)], [_enc(1), _enc(1), _enc(1)]],
+            ))
+            self.assertEqual(rec_off_plane['first_order_fallback_transfers']['no_directed_flux_moment'], 1)
+            self.assertEqual(_q(rec_off_plane['exact_face_transfers']['c'][0]), Q(1, 4))
+
+            rec_out_tri = moment_case(dict(
+                kind='fixed_wall', u_n_enclosure=[_enc(1), _enc(1)],
+                flux_denominator_enclosure=[_enc(1), _enc(1)],
+                weighted_moment=[_enc(Q(3, 4)), _enc(Q(3, 4)), _enc(0)],
+                displacement_m=[_enc(0), _enc(0), _enc(0)],
+                face_vertices_m=[_mesh_pt((0, 0, 0)), _mesh_pt((1, 0, 0)), _mesh_pt((0, 1, 0))],
+                face_bounds_m=base_bounds,
+            ))
+            self.assertEqual(rec_out_tri['first_order_fallback_transfers']['no_directed_flux_moment'], 1)
+            self.assertEqual(_q(rec_out_tri['exact_face_transfers']['c'][0]), Q(1, 4))
+
+            with self.assertRaises(TectonicsError):
+                moment_case(dict(
+                    kind='fixed_wall', u_n_enclosure=[_enc(2), _enc(1)],
+                    flux_denominator_enclosure=[_enc(1), _enc(1)],
+                    weighted_moment=[_enc(Q(1, 2)), _enc(Q(1, 2)), _enc(0)],
+                    displacement_m=[_enc(0), _enc(0), _enc(0)], face_vertices_m=base_quad,
+                ))
+            with self.assertRaises(TectonicsError):
+                moment_case(dict(
+                    kind='fixed_wall', u_n_enclosure=[_enc(1), _enc(1)],
+                    flux_denominator_enclosure=[_enc(1), _enc(1)],
+                    weighted_moment=[_enc(Q(1, 4)), _enc(Q(1, 4)), _enc(0)],
+                    displacement_m=[_enc(0), _enc(0), _enc(0)],
+                    face_vertices_m=[_mesh_pt((0, 0, 0)), _mesh_pt((1, 0, 0)),
+                                     _mesh_pt((0, 1, 0)), _mesh_pt((0, 0, 1))],
+                ))
+
+            # C. All 5 fallback reasons + V_end=0 + V_rem=0 with inflow (mixed + 1-eligible) +
+            #    inactive zero-volume node next to zero-start zero-outflow receiver +
+            #    positive-start nu=250 transit (excluded from S(i)) + algebraic port (V_start=V_end=0, V_out>0).
+            p_cells = [
+                dict(cell_id='n_left', kind='exterior', start_volume_m3=_enc(Q(250)), end_volume_m3=_enc(Q(0))),
+                dict(cell_id='mix_rem0', kind='exterior', start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(1))),
+                dict(cell_id='one_elig', kind='exterior', start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(0))),
+                dict(cell_id='empty_end0', kind='exterior', start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(0))),
+                dict(cell_id='res_pos', kind='inventory', start_volume_m3=_enc(Q(2)), end_volume_m3=_enc(Q(1))),
+                dict(cell_id='no_centre', kind='exterior', start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(1, 2))),
+                dict(cell_id='isolated', kind='exterior', start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(1, 2))),
+                dict(cell_id='inactive0', kind='exterior', start_volume_m3=_enc(Q(0)), end_volume_m3=_enc(Q(0))),
+                dict(cell_id='recv0', kind='exterior', start_volume_m3=_enc(Q(0)), end_volume_m3=_enc(Q(4))),
+                dict(cell_id='port0', kind='algebraic-port', start_volume_m3=_enc(Q(0)), end_volume_m3=_enc(Q(0))),
+                dict(cell_id='tr250', kind='exterior', start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(1))),
+                dict(cell_id='tr_snk', kind='exterior', start_volume_m3=_enc(Q(0)), end_volume_m3=_enc(Q(250))),
+            ]
+            p_transfers = [
+                dict(face_id='f_res_port', donor='res_pos', receiver='port0', volume_m3=_enc(Q(1))),
+                dict(face_id='f_port_recv', donor='port0', receiver='recv0', volume_m3=_enc(Q(1))),
+                dict(face_id='f_emp_mix', donor='empty_end0', receiver='mix_rem0', volume_m3=_enc(Q(1))),
+                dict(face_id='f_mix_mi', donor='mix_rem0', receiver='recv0', volume_m3=_enc(Q(1, 2))),
+                dict(face_id='f_mix_e1', donor='mix_rem0', receiver='recv0', volume_m3=_enc(Q(1, 4))),
+                dict(face_id='f_mix_e2', donor='mix_rem0', receiver='recv0', volume_m3=_enc(Q(1, 4))),
+                dict(face_id='f_one_elig', donor='one_elig', receiver='recv0', volume_m3=_enc(Q(1))),
+                dict(face_id='f_nocentre', donor='no_centre', receiver='recv0', volume_m3=_enc(Q(1, 2))),
+                dict(face_id='f_iso', donor='isolated', receiver='recv0', volume_m3=_enc(Q(1, 2))),
+                dict(face_id='f_in_tr', donor='n_left', receiver='tr250', volume_m3=_enc(Q(250))),
+                dict(face_id='f_out_tr', donor='tr250', receiver='tr_snk', volume_m3=_enc(Q(250))),
+            ]
+            # Verify GCL on p_cells / p_transfers:
+            bal = {c['cell_id']: _q(c['start_volume_m3']) - _q(c['end_volume_m3']) for c in p_cells}
+            for tr in p_transfers:
+                bal[tr['donor']] -= _q(tr['volume_m3'])
+                bal[tr['receiver']] += _q(tr['volume_m3'])
+            self.assertFalse(any(bal.values()), bal)
+            p_mesh = _make_mesh(
+                [
+                    dict(cell_id='n_left', kind='exterior', centroid_m=(Q(-1), Q(0), Q(0))),
+                    dict(cell_id='mix_rem0', kind='exterior', centroid_m=(Q(0), Q(0), Q(0))),
+                    dict(cell_id='one_elig', kind='exterior', centroid_m=(Q(1), Q(0), Q(0))),
+                    dict(cell_id='empty_end0', kind='exterior', centroid_m=(Q(2), Q(0), Q(0))),
+                    dict(cell_id='isolated', kind='exterior', centroid_m=(Q(50), Q(0), Q(0))),
+                    dict(cell_id='tr250', kind='exterior', centroid_m=(Q(-2), Q(0), Q(0))),
+                    dict(cell_id='inactive0', kind='exterior', centroid_m=(Q(100), Q(0), Q(0))),
+                    dict(cell_id='recv0', kind='exterior', centroid_m=(Q(101), Q(0), Q(0))),
+                ],
+                [('n_left', 'mix_rem0'), ('mix_rem0', 'one_elig'), ('one_elig', 'empty_end0'),
+                 ('n_left', 'tr250'), ('inactive0', 'recv0')],
+            )
+            p_tgeom = {
+                'f_mix_mi': dict(kind='moving_interface'),
+                'f_mix_e1': dict(kind='fixed_wall', u_n_enclosure=[_enc(1), _enc(1)],
+                                 flux_denominator_enclosure=[_enc(1), _enc(1)],
+                                 weighted_moment=[_enc(Q(1, 2)), _enc(0), _enc(0)],
+                                 displacement_m=[_enc(0), _enc(0), _enc(0)],
+                                 face_vertices_m=quad_x(Q(1, 2))),
+                'f_mix_e2': dict(kind='fixed_wall', u_n_enclosure=[_enc(1), _enc(1)],
+                                 flux_denominator_enclosure=[_enc(1), _enc(1)],
+                                 weighted_moment=[_enc(Q(-1, 2)), _enc(0), _enc(0)],
+                                 displacement_m=[_enc(0), _enc(0), _enc(0)],
+                                 face_vertices_m=quad_x(Q(-1, 2))),
+                'f_one_elig': dict(kind='fixed_wall', u_n_enclosure=[_enc(1), _enc(1)],
+                                   flux_denominator_enclosure=[_enc(1), _enc(1)],
+                                   weighted_moment=[_enc(Q(3, 2)), _enc(0), _enc(0)],
+                                   displacement_m=[_enc(0), _enc(0), _enc(0)],
+                                   face_vertices_m=quad_x(Q(3, 2))),
+                'f_emp_mix': dict(kind='fixed_wall', u_n_enclosure=[_enc(0), _enc(1)],
+                                  flux_denominator_enclosure=[_enc(1), _enc(1)],
+                                  weighted_moment=[_enc(2), _enc(0), _enc(0)],
+                                  displacement_m=[_enc(0), _enc(0), _enc(0)],
+                                  face_vertices_m=quad_x(Q(2))),
+            }
+            p_stocks = {
+                'c': [Q(250), Q(10), Q(2), Q(3), Q(14), Q(5), Q(7), Q(0), Q(0), Q(0), Q(100), Q(0)],
+            }
+            with PreparedSpatialTransport(
+                dict(cells=p_cells, transfers=p_transfers), budget=budget,
+                method='conservative-plm', start_mesh=p_mesh, transfer_geometry=p_tgeom,
+            ) as op:
+                # Verify S(n_left) excluded positive-start transit neighbour tr250.
+                nl_idx = op._keys.index('n_left')
+                tr_idx = op._keys.index('tr250')
+                self.assertNotIn(tr_idx, op._plm['stencils'][nl_idx][0])
+                p_res = op.advance(p_stocks, state_id='patch', source_stage_id='flow',
+                                   max_projection_errors={'c': Q(1, 10**6)}, nonnegative_fields=('c',))
+            p_rec = p_res.record()
+            fb = p_rec['first_order_fallback_transfers']
+            for reason in ('moving_interface', 'no_directed_flux_moment', 'missing_start_centre',
+                           'reservoir', 'no_usable_slope'):
+                self.assertGreaterEqual(fb[reason], 1, fb)
+            # Fallback face f_mix_mi stays strictly donor upwind (1/2 * 10 = 5), never contaminated by recentering.
+            self.assertEqual(_q(p_rec['exact_face_transfers']['c'][3]), Q(5))
+            # 1-eligible V_rem=0 cell one_elig sets correction 0 -> flux = 1 * 2 = 2.
+            self.assertEqual(_q(p_rec['exact_face_transfers']['c'][6]), Q(2))
+            # Algebraic port port0 emitted exact res_pos upwind (1 * 7 = 7) without evaluating old/V_start.
+            self.assertEqual(_q(p_rec['exact_face_transfers']['c'][0]), Q(7))
+            self.assertEqual(_q(p_rec['exact_face_transfers']['c'][1]), Q(7))
+            # Positive-start nu=250 transit tr250: avail_stock = 100 + 250*1 = 350, avail_vol = 251.
+            self.assertEqual(_q(p_rec['exact_face_transfers']['c'][10]), Q(250) * Q(350, 251))
+            # Inactive node emits nothing (0), zero-start receiver recv0 accumulates all inflows and rounds once.
+            pat = {k: i for i, k in enumerate(p_rec['cell_ids'])}
+            self.assertEqual(_q(p_rec['exact_stocks']['c'][pat['inactive0']]), Q(0))
+            self.assertGreater(_q(p_rec['exact_stocks']['c'][pat['recv0']]), Q(0))
+            self.assertIn('recv0', p_rec['cell_ids'])
+            self.assertEqual(len(p_rec['exact_projection_accounts']['c']), len(p_cells))
+            # Missing restart centre (start_mesh=None) triggers deterministic missing_start_centre fallback.
+            with PreparedSpatialTransport(
+                dict(cells=t_cells, transfers=t_transfers), budget=budget,
+                method='conservative-plm', start_mesh=None, transfer_geometry=t_tgeom,
+            ) as op_no_mesh:
+                nm_res = op_no_mesh.advance({'c': [Q(0), Q(1), Q(2), Q(0)]}, state_id='nm', source_stage_id='flow',
+                                            max_projection_errors={'c': Q(1, 10**12)}, nonnegative_fields=('c',))
+            nm_rec = nm_res.record()
+            self.assertTrue(nm_rec['geometry_binding']['start_centres_missing'])
+            self.assertGreaterEqual(nm_rec['first_order_fallback_transfers']['missing_start_centre'], 1)
+            self.assertNotEqual(nm_res.result_id, lin_id_1)
+            self.assertNotIn('separation_threshold', json.dumps(lin_rec['geometry_binding']).lower())
+
+            # D. Cyclic V_out > V_start with a downstream acyclic cell blocked by the cycle.
+            cyc_cells = [
+                dict(cell_id='cy_a', kind='exterior', start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(1))),
+                dict(cell_id='cy_b', kind='exterior', start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(0))),
+                dict(cell_id='blk_c', kind='exterior', start_volume_m3=_enc(Q(0)), end_volume_m3=_enc(Q(0))),
+                dict(cell_id='snk_d', kind='exterior', start_volume_m3=_enc(Q(0)), end_volume_m3=_enc(Q(1))),
+            ]
+            cyc_transfers = [
+                dict(face_id='ab', donor='cy_a', receiver='cy_b', volume_m3=_enc(Q(2))),
+                dict(face_id='ba', donor='cy_b', receiver='cy_a', volume_m3=_enc(Q(2))),
+                dict(face_id='bc', donor='cy_b', receiver='blk_c', volume_m3=_enc(Q(1))),
+                dict(face_id='cd', donor='blk_c', receiver='snk_d', volume_m3=_enc(Q(1))),
+            ]
+            with self.assertRaises(TectonicsError) as ctx:
+                PreparedSpatialTransport(
+                    dict(cells=cyc_cells, transfers=cyc_transfers), budget=budget, method='conservative-plm',
+                )
+            msg = str(ctx.exception)
+            self.assertIn("cycle_members=['cy_a', 'cy_b']", msg)
+            self.assertIn("blocked_cells=['blk_c']", msg)
+
+            # E. v1 restart fixture reads cleanly.
+            with PreparedSpatialTransport(dict(cells=t_cells, transfers=t_transfers), budget=budget) as v1_op:
+                v1_res = v1_op.advance({'c': [Q(0), Q(1), Q(2), Q(0)]}, state_id='v1r', source_stage_id='flow',
+                                       max_projection_errors={'c': Q(1, 10**9)}, nonnegative_fields=('c',))
+            self.assertEqual(v1_res.record()['schema'], 'atlas.spatial-implicit-transport.v1')
+            print('T5_PATCH', json.dumps(dict(
+                lin_flux_11_32=str(_q(lin_rec['exact_face_transfers']['c'][0])),
+                collar_flux_11_32=str(_q(ic_rec['exact_face_transfers']['c'][0])),
+                collar_missing_centres=ic_rec['first_order_fallback_transfers']['missing_start_centre'],
+                u_1px_flux=float(_q(rec_1px['exact_face_transfers']['c'][0]) / Q(1, 4)),
+                off_plane_fallback=rec_off_plane['first_order_fallback_transfers']['no_directed_flux_moment'],
+                out_tri_fallback=rec_out_tri['first_order_fallback_transfers']['no_directed_flux_moment'],
+                fallbacks=fb,
+                fallback_shares=p_rec['first_order_fallback_volume_share'],
+                zero_corr_share=p_rec['zero_effective_correction_volume_share'],
+                cycle_error=msg,
+                v1_restart_schema=v1_res.record()['schema'],
+            )), flush=True)
+
+
 def measurements(wide=False):
     for route in ('ordered', 'equivariant', 'finite'):
         yield 'routes', 16, 2, Q(1), route
@@ -201,10 +1093,14 @@ def measurements(wide=False):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--refine', action='store_true', help='Include 160 and 320 cells.')
+    parser.add_argument('--plm-chains', action='store_true', help='Run long PLM cosine and sharp-step chains.')
     args = parser.parse_args()
     passed = True
     prev = None
     with threadpool_limits(1):
+        if args.plm_chains:
+            _plm_chain_measurements()
+            raise SystemExit(0)
         for study, n, steps, nu, route in measurements(args.refine):
             start = perf_counter()
             try:

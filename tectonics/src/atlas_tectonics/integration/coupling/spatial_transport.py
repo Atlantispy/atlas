@@ -12,6 +12,7 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from fractions import Fraction as Q
 import hashlib
+import heapq
 import math
 import re
 import weakref
@@ -30,8 +31,8 @@ from atlas_tectonics.integration.heat.mimetic_heat import _enc, _q
 from atlas_tectonics.integration.coupling.regional_inventory import _width, _project
 from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
 from atlas_tectonics.regional.heat3d import _cancel
-from atlas_shared.execution.budgets import _GrowingLease, _preserve_workspace, _workspace
-from atlas_shared.exact.exact_arithmetic import tree_sum
+from atlas_shared.execution.budgets import _GrowingLease, _ResizableLease, _preserve_workspace, _workspace
+from atlas_shared.exact.exact_arithmetic import CarrySum, tree_sum
 from atlas_tectonics.integration.resources import _difference_bits
 from atlas_tectonics.integration.resources import _integer_storage
 from atlas_tectonics.integration.resources import _retain_result, canonical_json as _json
@@ -47,8 +48,243 @@ MAX_REFINEMENTS = 32
 # smallest positive normal double, applied before the binary projection to a
 # cell's concentration and, where it has an endpoint volume, to its stock.
 _FLOOR = Q(1, 2**1022)
+_SCHEMA_V1 = 'atlas.spatial-implicit-transport.v1'
+_SCHEMA_V2 = 'atlas.spatial-conservative-transport.v2'
+_METHODS = ('implicit-upwind', 'conservative-plm')
+_MESH_SCHEMA = 'atlas.source-bound-exterior-thermal-mesh.v1'
+_LIMITER_BITS = 53
+_FALLBACK_REASONS = ('moving_interface', 'no_directed_flux_moment', 'missing_start_centre',
+                     'reservoir', 'no_usable_slope')
+_RESERVOIR_KINDS = frozenset(('inventory', 'finite-inventory', 'finite-reservoir',
+                              'reservoir', 'algebraic-port'))
+_QUADRATURE_FIELD = 'material_quadrature_m3'
+_COMPONENT_PREFIX = 'component_mass_kg:'
 _lib = selected.library()
 _MPQ = None if _lib is None else _lib.mpq
+
+
+def _exact_scalar(value, exact):
+    kind = type(value)
+    if kind is bool:
+        raise TectonicsError('boolean is not a valid exact transport scalar')
+    if kind is exact:
+        return value
+    if kind is list and len(value) == 2 and type(value[0]) is str and type(value[1]) is str:
+        return _q(value, exact)
+    if kind is float and not math.isfinite(value):
+        raise TectonicsError('non-finite float in transport geometry')
+    try:
+        return exact(value)
+    except (ValueError, TypeError, OverflowError, ZeroDivisionError) as exc:
+        raise TectonicsError('invalid exact scalar in transport geometry') from exc
+
+
+def _vec3_exact(raw, exact):
+    if type(raw) not in (list, tuple) or len(raw) != 3:
+        raise TectonicsError('3-vector required in transport geometry')
+    return tuple(_exact_scalar(v, exact) for v in raw)
+
+
+def _normalise_spec(value):
+    kind = type(value)
+    if kind is dict:
+        return {str(k): _normalise_spec(v) for k, v in sorted(value.items(), key=lambda kv: str(kv[0]))}
+    if kind in (list, tuple):
+        return [_normalise_spec(v) for v in value]
+    if kind is Q or (_MPQ is not None and kind is _MPQ):
+        return _enc(value)
+    if kind is float:
+        if not math.isfinite(value):
+            raise TectonicsError('non-finite float in transfer geometry')
+        return value
+    return value
+
+
+def _point_in_face(point_q, spec, exact):
+    """Exact plane + polygon containment; bounds alone suffice only for collar_box."""
+    verts_raw = spec.get('face_vertices_m')
+    if verts_raw is not None:
+        if type(verts_raw) not in (list, tuple) or len(verts_raw) < 3:
+            raise TectonicsError('face_vertices_m must be a sequence of at least 3 points')
+        verts = [_vec3_exact(v, exact) for v in verts_raw]
+        bounds = spec.get('face_bounds_m')
+        if bounds is not None:
+            if type(bounds) not in (list, tuple) or len(bounds) != 2:
+                raise TectonicsError('face_bounds_m must be a [lo, hi] pair')
+            lo = _vec3_exact(bounds[0], exact)
+            hi = _vec3_exact(bounds[1], exact)
+            if any(b < a for a, b in zip(lo, hi, strict=True)):
+                raise TectonicsError('face_bounds_m lower bound exceeds upper bound')
+            if not all(a <= x <= b for a, x, b in zip(lo, point_q, hi, strict=True)):
+                return False
+        for axis in range(3):
+            coords = [v[axis] for v in verts]
+            if not (min(coords) <= point_q[axis] <= max(coords)):
+                return False
+        v0 = verts[0]
+        zero = exact(0)
+        normal = None
+        for idx in range(1, len(verts) - 1):
+            u = tuple(verts[idx][a] - v0[a] for a in range(3))
+            w = tuple(verts[idx + 1][a] - v0[a] for a in range(3))
+            cross = (u[1]*w[2] - u[2]*w[1], u[2]*w[0] - u[0]*w[2], u[0]*w[1] - u[1]*w[0])
+            if any(cross):
+                normal = cross
+                break
+        if normal is None:
+            return False
+        # Require exact coplanarity for every vertex and the candidate point.
+        for v in verts:
+            if (normal[0]*(v[0] - v0[0]) + normal[1]*(v[1] - v0[1]) + normal[2]*(v[2] - v0[2])) != zero:
+                raise TectonicsError('face_vertices_m must be coplanar')
+        if (normal[0]*(point_q[0] - v0[0]) + normal[1]*(point_q[1] - v0[1]) + normal[2]*(point_q[2] - v0[2])) != zero:
+            return False
+        drop = max(range(3), key=lambda a: abs(normal[a]))
+        a0, a1 = (a for a in range(3) if a != drop)
+        sign = 0
+        for idx, p in enumerate(verts):
+            q = verts[(idx + 1) % len(verts)]
+            cross2 = (q[a0] - p[a0])*(point_q[a1] - p[a1]) - (q[a1] - p[a1])*(point_q[a0] - p[a0])
+            if cross2 != zero:
+                cur = 1 if cross2 > zero else -1
+                if sign == 0:
+                    sign = cur
+                elif cur != sign:
+                    return False
+        return True
+    bounds = spec.get('face_bounds_m')
+    if bounds is None or spec.get('kind') != 'collar_box':
+        return False
+    if type(bounds) not in (list, tuple) or len(bounds) != 2:
+        raise TectonicsError('face_bounds_m must be a [lo, hi] pair')
+    lo = _vec3_exact(bounds[0], exact)
+    hi = _vec3_exact(bounds[1], exact)
+    if any(b < a for a, b in zip(lo, hi, strict=True)):
+        raise TectonicsError('face_bounds_m lower bound exceeds upper bound')
+    if not any(a == b for a, b in zip(lo, hi, strict=True)):
+        return False
+    return all(a <= x <= b for a, x, b in zip(lo, point_q, hi, strict=True))
+
+
+def _resolve_face_centre(spec, exact):
+    """Return (centre_float3, disp_float3, fallback_reason) with zero invented threshold.
+
+    Malformed internal face descriptions raise TectonicsError; fallback is used
+    only when the moment is missing, u_n includes zero (or non-positive lower
+    denominator), or the centre lies outside the face.
+    """
+    if spec is None:
+        return None, None, 'no_directed_flux_moment'
+    if type(spec) is not dict:
+        raise TectonicsError('transfer geometry entry must be a dict')
+    kind = spec.get('kind')
+    if kind == 'moving_interface':
+        return None, None, 'moving_interface'
+    disp_raw = spec.get('displacement_m')
+    if disp_raw is None:
+        return None, None, 'no_directed_flux_moment'
+    disp_q = _vec3_exact(disp_raw, exact)
+    disp = tuple(_project(v) for v in disp_q)
+    if kind == 'collar_box' and spec.get('uniform_normal_velocity') is True:
+        fc_raw = spec.get('face_centre_m')
+        if fc_raw is None:
+            return None, None, 'no_directed_flux_moment'
+        fc_q = _vec3_exact(fc_raw, exact)
+        if not _point_in_face(fc_q, spec, exact):
+            return None, None, 'no_directed_flux_moment'
+        return tuple(_project(v) for v in fc_q), disp, None
+    u_enc = spec.get('u_n_enclosure')
+    d_enc = spec.get('flux_denominator_enclosure')
+    moment_raw = spec.get('weighted_moment')
+    if u_enc is None or d_enc is None or moment_raw is None:
+        return None, None, 'no_directed_flux_moment'
+    if type(u_enc) not in (list, tuple) or len(u_enc) != 2:
+        raise TectonicsError('u_n_enclosure must be a [lo, hi] pair')
+    if type(d_enc) not in (list, tuple) or len(d_enc) != 2:
+        raise TectonicsError('flux_denominator_enclosure must be a [lo, hi] pair')
+    u_lo, u_hi = _exact_scalar(u_enc[0], exact), _exact_scalar(u_enc[1], exact)
+    d_lo, d_hi = _exact_scalar(d_enc[0], exact), _exact_scalar(d_enc[1], exact)
+    if u_hi < u_lo:
+        raise TectonicsError('u_n_enclosure lower bound exceeds upper bound')
+    if d_hi < d_lo:
+        raise TectonicsError('flux_denominator_enclosure lower bound exceeds upper bound')
+    if not (u_lo > 0 or u_hi < 0):
+        return None, None, 'no_directed_flux_moment'
+    u_sign = 1 if u_lo > 0 else -1
+    # Sign-definite u_n alone does not prove a positive lower area enclosure on a clipped face.
+    if not ((u_sign > 0 and d_lo > 0) or (u_sign < 0 and d_hi < 0)):
+        return None, None, 'no_directed_flux_moment'
+    if d_lo != d_hi:
+        return None, None, 'no_directed_flux_moment'
+    moment_q = _vec3_exact(moment_raw, exact)
+    centre_q = tuple(m / d_lo for m in moment_q)
+    if not _point_in_face(centre_q, spec, exact):
+        return None, None, 'no_directed_flux_moment'
+    return tuple(_project(v) for v in centre_q), disp, None
+
+
+def _read_start_mesh(start_mesh, geometry, keys, exact, cancel=None):
+    """Single read of start_mesh extracting both centres and zero-flow neighbours."""
+    # shortcut: record form only; add packed c.*/f.* reader when a caller passes packed mesh tables.
+    if type(start_mesh) is not dict or start_mesh.get('schema') != _MESH_SCHEMA:
+        raise TectonicsError('conservative-plm start_mesh requires schema ' + _MESH_SCHEMA)
+    mesh_id = hashlib.sha256(_json(start_mesh)).hexdigest()
+    parent_map = {}
+    identity_cells = geometry.get('identity_start_cells')
+    if identity_cells is not None:
+        for item in identity_cells:
+            _cancel(cancel)
+            parent_map[item['parent_cell_id']] = item['cell_id']
+    centres = [None] * len(keys)
+    kind_counts = dict(volume_centroid=0, surrogate_planar=0, box_centre=0)
+    mesh_to_graph = {}
+    for mc in start_mesh.get('cells', ()):
+        _cancel(cancel)
+        mc_id = mc['cell_id']
+        logical = mc.get('logical_cell_id')
+        if identity_cells is not None:
+            # Collar cells keep their names and are absent from identity_start_cells.
+            if logical is not None and logical in parent_map:
+                child_id = parent_map[logical]
+            elif mc_id in parent_map:
+                child_id = parent_map[mc_id]
+            else:
+                child_id = logical if (logical is not None and logical in keys) else mc_id
+            gi = keys.get(child_id)
+        else:
+            gi = keys.get(logical) if logical in keys else keys.get(mc_id)
+        if gi is None:
+            continue
+        mesh_to_graph[mc_id] = gi
+        if mc.get('volume_centroid_m') is not None:
+            centres[gi] = tuple(_project(v) for v in _vec3_exact(mc['volume_centroid_m'], exact))
+            kind_counts['volume_centroid'] += 1
+        elif mc.get('metric_point_kind') is None and mc.get('centroid_m') is not None:
+            centres[gi] = tuple(_project(v) for v in _vec3_exact(mc['centroid_m'], exact))
+            if mc.get('kind') == 'collar':
+                kind_counts['box_centre'] += 1
+            else:
+                kind_counts['surrogate_planar'] += 1
+    adj = [set() for _ in range(len(keys))]
+    for face in start_mesh.get('faces', ()):
+        _cancel(cancel)
+        owners = face.get('owners', ())
+        if len(owners) != 2:
+            continue
+        a, b = mesh_to_graph.get(owners[0]), mesh_to_graph.get(owners[1])
+        if a is not None and b is not None and a != b:
+            adj[a].add(b)
+            adj[b].add(a)
+    return mesh_id, tuple(centres), kind_counts, adj
+
+
+def _plm_geometry_capacity(start_mesh, transfer_geometry):
+    extra = 0
+    if start_mesh is not None:
+        extra += 4 * _width(start_mesh)
+    if transfer_geometry is not None:
+        extra += 4 * _width(transfer_geometry)
+    return extra
 
 
 
@@ -433,11 +669,19 @@ class PreparedSpatialTransport:
     the single solve passes.
     """
     def __init__(self, geometry, *, budget, max_iterations=1000,
-                 stock_keys=None, physical_surfaces=None):
+                 stock_keys=None, physical_surfaces=None, method='implicit-upwind',
+                 start_mesh=None, transfer_geometry=None, cancel=None):
+        if method not in _METHODS:
+            raise TectonicsError(f'unsupported spatial transport method: {method}')
+        if method == 'implicit-upwind' and (start_mesh is not None or transfer_geometry is not None):
+            raise TectonicsError('start_mesh and transfer_geometry apply only to conservative-plm')
+        _cancel(cancel)
         self._closed, self._active, self._guard = False, False, None
         self._budget, self._max_iterations = budget, max_iterations
+        self._method = method
+        self._plm = None
         # exact_gmp imports this module's workspace during ALE initialisation.
-        from atlas_tectonics.integration.coupling.spatial_ale import _physical_cell_keys, _physical_region_width
+        from atlas_tectonics.integration.coupling.spatial_ale import _physical_cell_keys, _physical_region_width, _tarjan_scc
         rows = geometry.get('cells'); faces = geometry.get('transfers')
         encode_geometry = (
             geometry if isinstance(LIVE_SPATIAL.reference(geometry), LIVE_SPATIAL.RecordRef)
@@ -450,8 +694,13 @@ class PreparedSpatialTransport:
         # enter the persistent graph or its existing encoded identity.
         ordering_bytes = 65536 + 1024 * (16 * len(rows) + 8 * len(faces))
         ordering_bytes += 8 * _width((stock_keys, physical_surfaces)) + 8 * _physical_region_width(geometry)
-        plan_bytes += 256 * len(rows)
-        plan_scratch += ordering_bytes
+        if method == 'conservative-plm':
+            plm_extra = _plm_geometry_capacity(start_mesh, transfer_geometry)
+            plan_bytes += 256 * len(rows) + 256 * len(faces) + plm_extra // 2
+            plan_scratch += ordering_bytes + plm_extra
+        else:
+            plan_bytes += 256 * len(rows)
+            plan_scratch += ordering_bytes
         self._guard = ExitStack()
         try:
             self._guard.enter_context(budget.reserve(encoded_bytes+plan_bytes,
@@ -471,18 +720,28 @@ class PreparedSpatialTransport:
                 floor_const = _FLOOR if exact is Q else exact(_FLOOR)
                 keys, start, end = {}, [], []
                 for row in rows:
+                    _cancel(cancel)
                     key = row.get('cell_id')
                     a, b = _q(row['start_volume_m3'], exact), _q(row['end_volume_m3'], exact)
                     keys[key] = len(keys); start.append(a); end.append(b)
                 nc = len(keys)
-                out = [zero]*nc
-                transfers = []
-                for row in faces:
-                    donor, receiver = row.get('donor'), row.get('receiver')
-                    volume = _q(row['volume_m3'], exact)
-                    i, j = keys[donor], keys[receiver]
-                    transfers.append((i, j, volume)); out[i] += volume
-                diagonal = tuple(b+f for b, f in zip(end, out))
+                if method == 'conservative-plm':
+                    transfers = []
+                    for row in faces:
+                        _cancel(cancel)
+                        transfers.append((keys[row.get('donor')], keys[row.get('receiver')],
+                                          _q(row['volume_m3'], exact)))
+                    out = ()
+                    diagonal = ()
+                else:
+                    out = [zero]*nc
+                    transfers = []
+                    for row in faces:
+                        donor, receiver = row.get('donor'), row.get('receiver')
+                        volume = _q(row['volume_m3'], exact)
+                        i, j = keys[donor], keys[receiver]
+                        transfers.append((i, j, volume)); out[i] += volume
+                    diagonal = tuple(b+f for b, f in zip(end, out))
                 surface_cache = dict(physical_surfaces or {})
                 physical, _ = _physical_cell_keys(geometry, stock_keys=stock_keys,
                     physical_surfaces=surface_cache, include_chart=False)
@@ -493,6 +752,7 @@ class PreparedSpatialTransport:
                 else:
                     counts = {}
                     for v in physical_values:
+                        _cancel(cancel)
                         counts[v] = counts.get(v, 0) + 1
                     if len(counts) == nc:
                         # All chart-free physical keys are distinct: skip secondary wrapper allocation.
@@ -502,6 +762,7 @@ class PreparedSpatialTransport:
                         inflows = {i: [] for i, v in enumerate(physical_values) if counts[v] > 1}
                         outflows = {i: [] for i in inflows}
                         for i, j, volume in transfers:
+                            _cancel(cancel)
                             if i in outflows:
                                 outflows[i].append(volume)
                             if j in inflows:
@@ -519,40 +780,251 @@ class PreparedSpatialTransport:
                     del counts
                 inverse = [None] * nc
                 for ordered, original in enumerate(order):
+                    _cancel(cancel)
                     inverse[original] = ordered
                 self._order, self._inverse = order, tuple(inverse)
-                # Solve for w=D*c. Column scaling avoids division by the potentially
-                # vanishing endpoint volume and needs no sparse direct factor.
-                # Round every original per-face coefficient before combining
-                # duplicates. COO->CSR is never allowed to choose their sum.
-                entries = {(i, i): _dyadic_integer(1.) for i in range(nc)}
-                for i, j, volume in transfers:
-                    pair = inverse[j], inverse[i]
-                    entries[pair] = entries.get(pair, 0) + _dyadic_integer(-_project(volume/diagonal[i]))
-                matrix_rows, matrix_cols, data = [], [], []
-                for (j, i), value in entries.items():
-                    matrix_rows.append(j); matrix_cols.append(i); data.append(_dyadic_float(value))
-                self._matrix = sparse.coo_matrix((data, (matrix_rows, matrix_cols)), shape=(nc, nc)).tocsr()
-                self._matrix.sum_duplicates()
                 self._keys, self._start, self._end = tuple(keys), tuple(start), tuple(end)
                 self._transfers, self._diagonal = tuple(transfers), diagonal
-                # D*c at which a cell's concentration c and endpoint stock
-                # V_end*c both reach the floor.
-                self._floor = tuple(floor_const*d/(min(b, one) or one) for d, b in zip(diagonal, end))
-                # Width of one exact residual evaluation: a share
-                # volume/diagonal for every transfer and a floor for every cell.
-                self._wide = sum(_width(v)+_width(diagonal[i]) for i, _, v in transfers)+_width(self._floor)
-                self._stats = dict(advances=0, krylov_iterations=0, matrix_builds=1)
+                if method == 'conservative-plm':
+                    self._matrix = None
+                    self._floor = ()
+                    self._wide = 0
+                    self._plm = self._build_plm(rows, faces, keys, start, end, transfers,
+                                                physical_values, inverse, start_mesh,
+                                                transfer_geometry, geometry, _tarjan_scc, exact, zero, cancel)
+                    self._stats = dict(advances=0, krylov_iterations=0, matrix_builds=0)
+                else:
+                    # Solve for w=D*c. Column scaling avoids division by the potentially
+                    # vanishing endpoint volume and needs no sparse direct factor.
+                    # Round every original per-face coefficient before combining
+                    # duplicates. COO->CSR is never allowed to choose their sum.
+                    entries = {(i, i): _dyadic_integer(1.) for i in range(nc)}
+                    for i, j, volume in transfers:
+                        pair = inverse[j], inverse[i]
+                        entries[pair] = entries.get(pair, 0) + _dyadic_integer(-_project(volume/diagonal[i]))
+                    matrix_rows, matrix_cols, data = [], [], []
+                    for (j, i), value in entries.items():
+                        matrix_rows.append(j); matrix_cols.append(i); data.append(_dyadic_float(value))
+                    self._matrix = sparse.coo_matrix((data, (matrix_rows, matrix_cols)), shape=(nc, nc)).tocsr()
+                    self._matrix.sum_duplicates()
+                    # D*c at which a cell's concentration c and endpoint stock
+                    # V_end*c both reach the floor.
+                    self._floor = tuple(floor_const*d/(min(b, one) or one) for d, b in zip(diagonal, end))
+                    # Width of one exact residual evaluation: a share
+                    # volume/diagonal for every transfer and a floor for every cell.
+                    self._wide = sum(_width(v)+_width(diagonal[i]) for i, _, v in transfers)+_width(self._floor)
+                    self._stats = dict(advances=0, krylov_iterations=0, matrix_builds=1)
+                    del matrix_rows, matrix_cols, data, entries
                 self._verify()
                 # Drop scratch containers before their construction lease.
                 del keys, start, end, out, transfers
-                del matrix_rows, matrix_cols, data, entries
                 del physical, physical_values, order, inverse, surface_cache
         except BaseException as error:
             # Locals still own plan arrays/bytes through the escaping frame.
             # Empty self's stack before close detaches its ordinary finalizer.
             _failure_owner = _preserve_workspace(error, self._guard)
             self.close(); raise
+
+    def _build_plm(self, rows, faces, keys, start, end, transfers, physical_values,
+                   inverse, start_mesh, transfer_geometry, geometry, tarjan_scc, exact, zero, cancel=None):
+        check = None if cancel is None else (lambda: _cancel(cancel))
+        nc = len(rows)
+        in_faces = [[] for _ in range(nc)]
+        out_faces = [[] for _ in range(nc)]
+        for fi, (i, j, vol) in enumerate(transfers):
+            _cancel(cancel)
+            out_faces[i].append(fi)
+            in_faces[j].append(fi)
+        # Canonical outgoing face order for deterministic recentering/summation.
+        for i in range(nc):
+            _cancel(cancel)
+            out_faces[i].sort(key=lambda fi: (inverse[transfers[fi][1]], transfers[fi][2], str(faces[fi].get('face_id', fi))))
+            in_faces[i].sort(key=lambda fi: (inverse[transfers[fi][0]], transfers[fi][2], str(faces[fi].get('face_id', fi))))
+        v_out = tuple(tree_sum(len(out_faces[i]), lambda k, fl=out_faces[i]: transfers[fl[k]][2], zero, check)
+                      for i in range(nc))
+        total_moved = tree_sum(len(transfers), lambda fi: transfers[fi][2], zero, check)
+        # Mandatory section 4.1 partition precedence BEFORE donor reconstruction and S(i).
+        groups = []
+        for i, row in enumerate(rows):
+            _cancel(cancel)
+            if v_out[i] > start[i]:
+                groups.append('transit')
+            elif start[i] == zero:
+                # Nodes that send nothing (inactive zero-volume and zero-start zero-outflow receivers).
+                groups.append('send_nothing')
+            elif row.get('kind') in _RESERVOIR_KINDS or str(row.get('cell_id', '')).startswith('finite-stock:'):
+                groups.append('reservoir')
+            else:
+                groups.append('active')
+        transit_nodes = [i for i in range(nc) if groups[i] == 'transit']
+        transit_set = set(transit_nodes)
+        t_adj = {u: [] for u in transit_nodes}
+        indeg = {u: 0 for u in transit_nodes}
+        for fi, (u, v, vol) in enumerate(transfers):
+            _cancel(cancel)
+            if vol > zero and u in transit_set and v in transit_set:
+                t_adj[u].append(v)
+                indeg[v] += 1
+        heap = [(inverse[u], u) for u in transit_nodes if indeg[u] == 0]
+        heapq.heapify(heap)
+        topo = []
+        while heap:
+            _cancel(cancel)
+            _, u = heapq.heappop(heap)
+            topo.append(u)
+            for v in t_adj[u]:
+                indeg[v] -= 1
+                if indeg[v] == 0:
+                    heapq.heappush(heap, (inverse[v], v))
+        if len(topo) < len(transit_nodes):
+            leftover = sorted((u for u in transit_nodes if indeg[u] > 0), key=lambda u: str(rows[u]['cell_id']))
+            loc = {u: idx for idx, u in enumerate(leftover)}
+            left_adj = [[loc[v] for v in t_adj[u] if v in loc] for u in leftover]
+            scc_ids = tarjan_scc(len(leftover), left_adj)
+            scc_sizes = {}
+            for sid in scc_ids:
+                scc_sizes[sid] = scc_sizes.get(sid, 0) + 1
+            cycle_members, blocked_cells = [], []
+            for idx, u in enumerate(leftover):
+                cid = str(rows[u]['cell_id'])
+                if scc_sizes[scc_ids[idx]] >= 2 or idx in left_adj[idx]:
+                    cycle_members.append(cid)
+                else:
+                    blocked_cells.append(cid)
+            raise TectonicsError(
+                'cyclic transit outflow exceeds start volume (no backward-Euler fallback): '
+                f'cycle_members={cycle_members}, blocked_cells={blocked_cells}')
+        if start_mesh is not None:
+            mesh_id, centres, kind_counts, raw_nbrs = _read_start_mesh(start_mesh, geometry, keys, exact, cancel)
+        else:
+            mesh_id = None
+            centres = (None,) * nc
+            kind_counts = dict(volume_centroid=0, surrogate_planar=0, box_centre=0)
+            raw_nbrs = [set() for _ in range(nc)]
+        transfer_geom_id = (
+            hashlib.sha256(_json(_normalise_spec(transfer_geometry))).hexdigest()
+            if transfer_geometry is not None else None
+        )
+        # Union positive-measure graph transfer endpoints directly into mesh adjacency.
+        for i, j, vol in transfers:
+            _cancel(cancel)
+            if vol > zero and i != j:
+                raw_nbrs[i].add(j)
+                raw_nbrs[j].add(i)
+        all_phys_distinct = all(v is not None for v in physical_values) and len(set(physical_values)) == nc
+        eps = float(np.finfo(float).eps)
+        stencils = [None] * nc
+        for i in range(nc):
+            _cancel(cancel)
+            if groups[i] != 'active' or centres[i] is None:
+                continue
+            xi = centres[i]
+            # Apply section 4.1 partition precedence when forming S(i): exclude transit, reservoir, send_nothing.
+            cand = [j for j in raw_nbrs[i] if j != i and groups[j] == 'active' and centres[j] is not None]
+            if all_phys_distinct:
+                cand.sort(key=lambda j: physical_values[j])
+            else:
+                cand.sort(key=lambda j: (
+                    centres[j][0] - xi[0], centres[j][1] - xi[1], centres[j][2] - xi[2],
+                    start[j], end[j],
+                ))
+            kept, dirs, dists = [], [], []
+            for j in cand:
+                xj = centres[j]
+                dx = (xj[0] - xi[0], xj[1] - xi[1], xj[2] - xi[2])
+                dist = math.sqrt(dx[0]*dx[0] + dx[1]*dx[1] + dx[2]*dx[2])
+                if dist > 0.:
+                    kept.append(j)
+                    dirs.append((dx[0]/dist, dx[1]/dist, dx[2]/dist))
+                    dists.append(dist)
+            if not kept:
+                stencils[i] = ((), None)
+                continue
+            mat = np.asarray(dirs, dtype=float)
+            u_mat, sing, vt_mat = np.linalg.svd(mat, full_matrices=False)
+            tol = max(mat.shape) * eps * (float(sing[0]) if sing.size else 0.)
+            rank = int(np.sum(sing > tol))
+            if rank == 0:
+                stencils[i] = (tuple(kept), None)
+            else:
+                dist_arr = np.asarray(dists, dtype=float)
+                # W_i @ (c_nbr - c_i) returns the distance-weighted (w=1/d^2) constrained LS gradient.
+                if rank == 1:
+                    v0 = vt_mat[0]
+                    mv = mat @ v0
+                    pinv_w = np.outer(v0, mv / float(mv @ mv)) / dist_arr[None, :]
+                else:
+                    inv_s = 1.0 / sing[:rank]
+                    pinv_w = (vt_mat[:rank].T * inv_s[None, :]) @ u_mat[:, :rank].T / dist_arr[None, :]
+                stencils[i] = (tuple(kept), pinv_w)
+        fallback_counts = {r: 0 for r in _FALLBACK_REASONS}
+        fallback_vols = {r: CarrySum(zero) for r in _FALLBACK_REASONS}
+        elig_by_cell = [() for _ in range(nc)]
+        face_offsets = {}
+        tgeom = transfer_geometry or {}
+        for i in range(nc):
+            _cancel(cancel)
+            flist = out_faces[i]
+            if not flist or groups[i] in ('send_nothing', 'transit'):
+                continue
+            donor_reason = None
+            if groups[i] == 'reservoir':
+                donor_reason = 'reservoir'
+            elif centres[i] is None:
+                donor_reason = 'missing_start_centre'
+            elif stencils[i] is None or stencils[i][1] is None:
+                donor_reason = 'no_usable_slope'
+            if donor_reason is not None:
+                for fi in flist:
+                    fallback_counts[donor_reason] += 1
+                    fallback_vols[donor_reason].add(transfers[fi][2])
+                continue
+            xi = centres[i]
+            elig = []
+            for fi in flist:
+                fid = faces[fi].get('face_id')
+                xf, disp, reason = _resolve_face_centre(tgeom.get(fid), exact)
+                if reason is not None:
+                    fallback_counts[reason] += 1
+                    fallback_vols[reason].add(transfers[fi][2])
+                else:
+                    unswept = (xf[0] - xi[0], xf[1] - xi[1], xf[2] - xi[2])
+                    swept = (unswept[0] - 0.5*disp[0], unswept[1] - 0.5*disp[1], unswept[2] - 0.5*disp[2])
+                    elig.append(fi)
+                    face_offsets[fi] = (swept, unswept)
+            elig_by_cell[i] = tuple(elig)
+        fb_shares = {
+            r: (float(fallback_vols[r].total() / total_moved) if total_moved > zero else 0.0)
+            for r in _FALLBACK_REASONS
+        }
+        binding = dict(
+            start_mesh_id=mesh_id,
+            start_centres_missing=mesh_id is None,
+            centre_extraction_rule='volume_centroid_m preferred over centroid_m; kernel-substituted centroid_m never used; collar uses box_centre',
+            centre_kind_counts=kind_counts,
+            directed_moment_rule='u_n face enclosure excludes zero, exact matching-sign denominator enclosure, and centre satisfies exact coplanar polygon containment (or axis-aligned collar_box bounds); no separation threshold',
+            reconstruction='distance-weighted constrained least-squares PLM (w=1/d^2, SVD rank with numpy eps*max(shape)*s0)',
+            half_displacement_rule='x_f - 0.5 * displacement_m (exact for pure translation; discrete midpoint approximation for finite rotation)',
+            limiter='shared exact mixture limiter with donor-included specific bounds, unswept-endpoint MC bounds, eligible-only V_rem=0 recentering, floor-down B=53',
+            limiter_bits=_LIMITER_BITS,
+            option_a=True,
+            inter_step_rounding='single per-cell binary64 end concentration (v1 rule); exact_projection_accounts retains rounding only',
+            transfer_geometry_id=transfer_geom_id,
+        )
+        return dict(
+            in_faces=tuple(tuple(x) for x in in_faces),
+            out_faces=tuple(tuple(x) for x in out_faces),
+            v_out=v_out,
+            total_moved=total_moved,
+            groups=tuple(groups),
+            topo=tuple(topo),
+            stencils=tuple(stencils),
+            elig_by_cell=tuple(elig_by_cell),
+            face_offsets=face_offsets,
+            fallback_counts=fallback_counts,
+            fallback_shares=fb_shares,
+            binding=binding,
+        )
 
     def _verify(self):
         if self._closed:
@@ -593,6 +1065,10 @@ class PreparedSpatialTransport:
         krylov_iterations counts every solve, kept or not.
         """
         nc = len(self._keys); nf = len(self._transfers)
+        if self._method == 'conservative-plm':
+            return self._advance_plm(stocks, state_id=state_id, source_stage_id=source_stage_id,
+                                     max_projection_errors=max_projection_errors,
+                                     nonnegative_fields=nonnegative_fields, cancel=cancel)
         size = _width(stocks)+_width(max_projection_errors)
         # Refinement holds exact residual arrays as wide as the plan's shares
         # and floors, with a few weights for every cell and transfer.
@@ -784,6 +1260,710 @@ class PreparedSpatialTransport:
             self._stats['advances'] += 1; self._stats['krylov_iterations'] += iterations[0]
             return result
 
+    def _advance_plm(self, stocks, *, state_id, source_stage_id, max_projection_errors,
+                     nonnegative_fields, cancel=None):
+        """Explicit conservative limited-slope FFSL-PLM operator (schema v2)."""
+        nc = len(self._keys)
+        nf = len(self._transfers)
+        plm = self._plm
+        exact = self._exact
+        zero = exact(0)
+        one = exact(1)
+        scale_b = 1 << _LIMITER_BITS
+        check = None if cancel is None else (lambda: _cancel(cancel))
+        size = _width(stocks) + _width(max_projection_errors)
+        allowance = 131072 + 24 * size + 512 * (nc + nf) * (len(stocks) + 2)
+        field_names = tuple(sorted(stocks))
+        comp_keys = tuple(k for k in field_names if k.startswith(_COMPONENT_PREFIX))
+        b_key = _QUADRATURE_FIELD if _QUADRATURE_FIELD in stocks else None
+        spec_keys = tuple(k for k in field_names if k != b_key) if comp_keys else ()
+        def _mul_bits(a, b):
+            return a[0] + b[0], a[1] + b[1]
+
+        def _div_bits(a, b):
+            return a[0] + b[1], max(1, a[1] + b[0])
+
+        def _weighted_sum_bits(indices, value_of):
+            prof = [1, 1, 0]
+            for fi in indices:
+                val = value_of(fi)
+                if val != zero:
+                    _add_profile(prof, _mul_bits(_exact_bits(transfers[fi][2]), _exact_bits(val)))
+            return _sum_profile_bits(prof)
+
+        float_bits = (1024, 1075)
+        with self._operation(cancel, allowance) as leases:
+            live_lease = leases.enter_context(_ResizableLease(self._budget, category='spatial-transport-step'))
+            flux_live_bytes = 0
+            exact_old, bounds = {}, {}
+            for name in field_names:
+                _cancel(cancel)
+                try:
+                    exact_old[name] = tuple(v if type(v) is exact else exact(v) for v in stocks[name])
+                    raw_bound = max_projection_errors[name]
+                    bounds[name] = raw_bound if type(raw_bound) is exact else exact(raw_bound)
+                except (ValueError, TypeError, OverflowError) as exc:
+                    raise TectonicsError('finite exact spatial stocks and absolute bounds required') from exc
+            transfers = self._transfers
+            out_faces = plm['out_faces']
+            in_faces = plm['in_faces']
+            elig_by_cell = plm['elig_by_cell']
+            face_offsets = plm['face_offsets']
+            stencils = plm['stencils']
+            groups = plm['groups']
+            v_out_all = plm['v_out']
+            total_moved = plm['total_moved']
+            # Pre-price conc before materialising so wide start denominators times many fields are reserved upfront.
+            start_bits = [
+                _exact_bits(self._start[i]) if (self._start[i] > zero and groups[i] != 'transit') else None
+                for i in range(nc)
+            ]
+            conc_est = 0
+            for name in field_names:
+                for i in range(nc):
+                    sb = start_bits[i]
+                    if sb is not None and exact_old[name][i] != zero:
+                        conc_est += 16 * _rational_storage(_div_bits(_exact_bits(exact_old[name][i]), sb))
+                    else:
+                        conc_est += 16 * _rational_storage((1, 1))
+            live_lease.resize(conc_est)
+            # Skip divisions on transit nodes (including positive-start transit cells).
+            conc = {
+                name: tuple(
+                    exact_old[name][i] / self._start[i]
+                    if (self._start[i] > zero and groups[i] != 'transit') else zero
+                    for i in range(nc)
+                )
+                for name in field_names
+            }
+            conc_live_bytes = sum(
+                16 * _rational_storage(_exact_bits(v))
+                for col in conc.values() for v in col
+            )
+            live_lease.resize(conc_live_bytes)
+            del start_bits
+            densities = {
+                name: {conc[name][i] for i in range(nc) if self._start[i] > zero and groups[i] != 'transit'}
+                for name in field_names
+            }
+            # Constant-field check per field; global fast path requires every cell (including transit) to match.
+            is_const = {name: len(densities[name]) == 1 for name in field_names}
+            all_const = bool(field_names) and all(is_const.values())
+            if all_const:
+                for name in field_names:
+                    c0 = next(iter(densities[name]))
+                    if any(exact_old[name][i] != c0 * self._start[i] for i in range(nc) if groups[i] == 'transit'):
+                        all_const = False
+                        break
+            # Keep B-G deviation reporting separate so positive-start transit nodes are still reported.
+            b_ne_g_cells = 0
+            max_abs_b_m1 = zero
+            if b_key is not None:
+                for i in range(nc):
+                    if self._start[i] > zero and exact_old[b_key][i] != self._start[i]:
+                        b_ne_g_cells += 1
+                        b_val = conc[b_key][i] if groups[i] != 'transit' else exact_old[b_key][i] / self._start[i]
+                        dev = abs(b_val - one)
+                        if dev > max_abs_b_m1:
+                            max_abs_b_m1 = dev
+            moved = {name: [zero] * nf for name in field_names}
+            zero_corr_vol = {name: CarrySum(zero) for name in field_names}
+            zero_corr_all = CarrySum(zero)
+            opt_a_cells = dict(e_zero=0, e_nonzero=0)
+            opt_a_vols = dict(e_zero=CarrySum(zero), e_nonzero=CarrySum(zero))
+            if all_const:
+                const_val = {name: next(iter(densities[name])) for name in field_names}
+                const_bits = {name: _exact_bits(const_val[name]) for name in field_names}
+                const_bytes = 0
+                for _, _, vol in transfers:
+                    _cancel(cancel)
+                    f_bits = _exact_bits(vol)
+                    for name in field_names:
+                        const_bytes += 16 * _rational_storage(_mul_bits(const_bits[name], f_bits))
+                live_lease.resize(conc_live_bytes + const_bytes)
+                for fi, (_, _, vol) in enumerate(transfers):
+                    _cancel(cancel)
+                    for name in field_names:
+                        val = vol * const_val[name]
+                        moved[name][fi] = val
+                        flux_live_bytes += 16 * _rational_storage(_exact_bits(val))
+                        zero_corr_vol[name].add(vol)
+                    zero_corr_all.add(vol)
+                del conc, densities, const_val
+                live_lease.resize(flux_live_bytes)
+            else:
+                # Pre-price and materialise mass_i/specific only for active eligible donor stencils.
+                donor_cells = (
+                    [i for i in range(nc) if out_faces[i] and groups[i] == 'active' and elig_by_cell[i]]
+                    if comp_keys else []
+                )
+                needed_spec_cells = set()
+                for i in donor_cells:
+                    needed_spec_cells.add(i)
+                    needed_spec_cells.update(stencils[i][0])
+                mass_i = {}
+                specific = {}
+                mass_live_bytes = 0
+                spec_live_bytes = 0
+                if needed_spec_cells:
+                    sorted_spec_cells = sorted(needed_spec_cells)
+                    mass_est = 0
+                    for j in sorted_spec_cells:
+                        m_prof = [1, 1, 0]
+                        for ck in comp_keys:
+                            val = exact_old[ck][j]
+                            if val != zero:
+                                _add_profile(m_prof, _exact_bits(val))
+                        mass_est += 16 * _rational_storage(_sum_profile_bits(m_prof))
+                    live_lease.resize(conc_live_bytes + mass_est)
+                    for j in sorted_spec_cells:
+                        _cancel(cancel)
+                        mass_i[j] = tree_sum(
+                            len(comp_keys), lambda m, j=j: exact_old[comp_keys[m]][j], zero, check,
+                        )
+                    mass_live_bytes = sum(16 * _rational_storage(_exact_bits(v)) for v in mass_i.values())
+                    active_spec_cells = set()
+                    for i in donor_cells:
+                        if mass_i[i] > zero:
+                            active_spec_cells.add(i)
+                            active_spec_cells.update(j for j in stencils[i][0] if mass_i[j] > zero)
+                    pos_spec_cells = sorted(active_spec_cells)
+                    if pos_spec_cells:
+                        mass_actual_bits = {j: _exact_bits(mass_i[j]) for j in pos_spec_cells}
+                        spec_est = 0
+                        for name in spec_keys:
+                            for j in pos_spec_cells:
+                                val = exact_old[name][j]
+                                if val != zero:
+                                    spec_est += 16 * _rational_storage(
+                                        _div_bits(_exact_bits(val), mass_actual_bits[j])
+                                    )
+                                else:
+                                    spec_est += 16 * _rational_storage((1, 1))
+                        live_lease.resize(conc_live_bytes + mass_live_bytes + spec_est)
+                        for name in spec_keys:
+                            _cancel(cancel)
+                            tbl = {}
+                            for j in pos_spec_cells:
+                                val = exact_old[name][j]
+                                tbl[j] = val / mass_i[j] if val != zero else zero
+                            specific[name] = tbl
+                        del tbl
+                        spec_live_bytes = sum(
+                            16 * _rational_storage(_exact_bits(v))
+                            for tbl in specific.values() for v in tbl.values()
+                        )
+                    live_lease.resize(conc_live_bytes + mass_live_bytes + spec_live_bytes)
+                base_live = conc_live_bytes + mass_live_bytes + spec_live_bytes
+                # 1-4. Non-transit donor reconstruction, quantise-first, recentering, shared limiting.
+                for i in range(nc):
+                    _cancel(cancel)
+                    flist = out_faces[i]
+                    if not flist or groups[i] in ('send_nothing', 'transit'):
+                        continue
+                    elig = elig_by_cell[i]
+                    if not elig:
+                        donor_add = 0
+                        for fi in flist:
+                            f_bits = _exact_bits(transfers[fi][2])
+                            for name in field_names:
+                                donor_add += 16 * _rational_storage(_mul_bits(_exact_bits(conc[name][i]), f_bits))
+                        live_lease.resize(base_live + flux_live_bytes + donor_add)
+                        for fi in flist:
+                            vol = transfers[fi][2]
+                            for name in field_names:
+                                val = vol * conc[name][i]
+                                moved[name][fi] = val
+                                flux_live_bytes += 16 * _rational_storage(_exact_bits(val))
+                                zero_corr_vol[name].add(vol)
+                            zero_corr_all.add(vol)
+                        live_lease.resize(base_live + flux_live_bytes)
+                        continue
+                    v_start = self._start[i]
+                    v_rem = v_start - v_out_all[i]
+                    nbrs, pinv_w = stencils[i]
+                    dc_scratch = 16 * len(field_names) * len(elig) * 2 * _rational_storage(float_bits)
+                    live_lease.resize(base_live + flux_live_bytes + dc_scratch)
+                    # Step 1 & 2: raw binary64 gradient/step-back, quantised FIRST to exact dyadic rationals.
+                    dc = {name: {} for name in field_names}
+                    dc_u = {name: {} for name in field_names}
+                    for name in field_names:
+                        if is_const[name]:
+                            for fi in elig:
+                                dc[name][fi] = zero
+                                dc_u[name][fi] = zero
+                            continue
+                        ci_f = _project(conc[name][i])
+                        diff = np.asarray([_project(conc[name][j]) - ci_f for j in nbrs], dtype=float)
+                        grad = pinv_w @ diff
+                        g0, g1, g2 = float(grad[0]), float(grad[1]), float(grad[2])
+                        for fi in elig:
+                            swept, unswept = face_offsets[fi]
+                            raw_s = g0 * swept[0] + g1 * swept[1] + g2 * swept[2]
+                            raw_u = g0 * unswept[0] + g1 * unswept[1] + g2 * unswept[2]
+                            dc[name][fi] = exact(float(raw_s))
+                            dc_u[name][fi] = exact(float(raw_u))
+                    dc_live_bytes = dc_scratch
+                    # Step 3: eligible-only zero-sum recentering when V_rem == 0.
+                    if v_rem == zero:
+                        if len(elig) == 1:
+                            only_f = elig[0]
+                            for name in field_names:
+                                dc[name][only_f] = zero
+                        else:
+                            dc_live_bytes = sum(
+                                16 * _rational_storage(_exact_bits(dc[name][fi]))
+                                + 16 * _rational_storage(_exact_bits(dc_u[name][fi]))
+                                for name in field_names for fi in elig
+                            )
+                            f_prof = [1, 1, 0]
+                            for fi in elig:
+                                _add_profile(f_prof, _exact_bits(transfers[fi][2]))
+                            f_elig_est = 16 * _rational_storage(_sum_profile_bits(f_prof))
+                            live_lease.resize(base_live + flux_live_bytes + dc_live_bytes + f_elig_est)
+                            f_elig = tree_sum(len(elig), lambda k, el=elig: transfers[el[k]][2], zero, check)
+                            f_elig_bits = _exact_bits(f_elig)
+                            f_elig_bytes = 16 * _rational_storage(f_elig_bits)
+                            for name in field_names:
+                                if is_const[name]:
+                                    continue
+                                old_name_bytes = sum(
+                                    16 * _rational_storage(_exact_bits(dc[name][fi])) for fi in elig
+                                )
+                                num_bits = _weighted_sum_bits(elig, lambda fi, nm=name: dc[nm][fi])
+                                dbar_bits = _div_bits(num_bits, f_elig_bits)
+                                new_name_bytes = sum(
+                                    16 * _rational_storage(_difference_bits(_exact_bits(dc[name][fi]), dbar_bits))
+                                    for fi in elig
+                                )
+                                dbar_scratch = 16 * (_rational_storage(num_bits) + _rational_storage(dbar_bits))
+                                live_lease.resize(
+                                    base_live + flux_live_bytes + dc_live_bytes
+                                    + f_elig_bytes + dbar_scratch + new_name_bytes
+                                )
+                                dbar = tree_sum(
+                                    len(elig),
+                                    lambda k, el=elig, nm=name: transfers[el[k]][2] * dc[nm][el[k]],
+                                    zero, check,
+                                ) / f_elig
+                                actual_new_name_bytes = 0
+                                for fi in elig:
+                                    val = dc[name][fi] - dbar
+                                    dc[name][fi] = val
+                                    actual_new_name_bytes += 16 * _rational_storage(_exact_bits(val))
+                                dc_live_bytes += actual_new_name_bytes - old_name_bytes
+                                del dbar
+                                live_lease.resize(base_live + flux_live_bytes + dc_live_bytes + f_elig_bytes)
+                            del f_elig
+                            live_lease.resize(base_live + flux_live_bytes + dc_live_bytes)
+                    # Dependent mass totals computed strictly AFTER step 3.
+                    if comp_keys:
+                        dm_est = 0
+                        for fi in elig:
+                            dm_prof = [1, 1, 0]
+                            for ck in comp_keys:
+                                val = dc[ck][fi]
+                                if val != zero:
+                                    _add_profile(dm_prof, _exact_bits(val))
+                            dm_est += 16 * _rational_storage(_sum_profile_bits(dm_prof))
+                        if v_rem > zero:
+                            for fi in elig:
+                                dmu_prof = [1, 1, 0]
+                                for ck in comp_keys:
+                                    val = dc_u[ck][fi]
+                                    if val != zero:
+                                        _add_profile(dmu_prof, _exact_bits(val))
+                                dm_est += 16 * _rational_storage(_sum_profile_bits(dmu_prof))
+                        live_lease.resize(base_live + flux_live_bytes + dc_live_bytes + dm_est)
+                        dm = {
+                            fi: tree_sum(len(comp_keys), lambda m, fi=fi: dc[comp_keys[m]][fi], zero)
+                            for fi in elig
+                        }
+                        dm_u = (
+                            {fi: tree_sum(len(comp_keys), lambda m, fi=fi: dc_u[comp_keys[m]][fi], zero)
+                             for fi in elig}
+                            if v_rem > zero else {}
+                        )
+                        dc_live_bytes += (
+                            sum(16 * _rational_storage(_exact_bits(v)) for v in dm.values())
+                            + sum(16 * _rational_storage(_exact_bits(v)) for v in dm_u.values())
+                        )
+                        live_lease.resize(base_live + flux_live_bytes + dc_live_bytes)
+                    # Step 4: exact shared theta_i in [0, 1] across constraints 1-6.
+                    rem_k = None
+                    rem_m = zero
+                    if v_rem > zero:
+                        rem_est = sum(
+                            16 * _rational_storage(_weighted_sum_bits(elig, lambda fi, nm=name: dc[nm][fi]))
+                            for name in field_names
+                        )
+                        live_lease.resize(base_live + flux_live_bytes + dc_live_bytes + rem_est)
+                        rem_k = {
+                            name: tree_sum(
+                                len(elig),
+                                lambda k, el=elig, nm=name: transfers[el[k]][2] * dc[nm][el[k]],
+                                zero, check,
+                            )
+                            for name in field_names
+                        }
+                        rem_live_bytes = sum(16 * _rational_storage(_exact_bits(v)) for v in rem_k.values())
+                        if comp_keys:
+                            rem_m_prof = [1, 1, 0]
+                            for ck in comp_keys:
+                                val = rem_k[ck]
+                                if val != zero:
+                                    _add_profile(rem_m_prof, _exact_bits(val))
+                            rem_m_est = 16 * _rational_storage(_sum_profile_bits(rem_m_prof))
+                            live_lease.resize(base_live + flux_live_bytes + dc_live_bytes + rem_live_bytes + rem_m_est)
+                            rem_m = tree_sum(len(comp_keys), lambda m: rem_k[comp_keys[m]], zero)
+                            rem_live_bytes += 16 * _rational_storage(_exact_bits(rem_m))
+                        dc_live_bytes += rem_live_bytes
+                        live_lease.resize(base_live + flux_live_bytes + dc_live_bytes)
+                    theta_no_a = one
+                    def tighten_no_a(margin, deriv):
+                        nonlocal theta_no_a
+                        if deriv < zero:
+                            cand = margin / (-deriv)
+                            if cand < theta_no_a:
+                                theta_no_a = cand
+                    stencil_all = (i, *nbrs)
+                    for name in field_names:
+                        if is_const[name]:
+                            continue
+                        ci = conc[name][i]
+                        vals = [conc[name][j] for j in stencil_all]
+                        c_lo, c_hi = min(vals), max(vals)
+                        del vals
+                        for fi in elig:
+                            d = dc[name][fi]
+                            tighten_no_a(ci - c_lo, d)
+                            tighten_no_a(c_hi - ci, -d)
+                            if v_rem > zero:
+                                du = abs(dc_u[name][fi])
+                                tighten_no_a(ci - c_lo, -du)
+                                tighten_no_a(c_hi - ci, -du)
+                        if v_rem > zero:
+                            rk = rem_k[name]
+                            tighten_no_a(v_rem * (ci - c_lo), -rk)
+                            tighten_no_a(v_rem * (c_hi - ci), rk)
+                    # Mass-specific bounds (3, 4, 5-specific): apply to every field including constant extensive fields.
+                    if comp_keys and mass_i[i] > zero:
+                        mi = mass_i[i] / v_start
+                        pos_nbrs = [j for j in stencil_all if mass_i[j] > zero]
+                        for name in spec_keys:
+                            ci = conc[name][i]
+                            svals = [specific[name][j] for j in pos_nbrs]
+                            s_lo, s_hi = min(svals), max(svals)
+                            del svals
+                            m_lo = ci - s_lo * mi
+                            m_hi = s_hi * mi - ci
+                            for fi in elig:
+                                df = dc[name][fi]
+                                dmf = dm[fi]
+                                tighten_no_a(m_lo, df - s_lo * dmf)
+                                tighten_no_a(m_hi, s_hi * dmf - df)
+                                if v_rem > zero:
+                                    duf = dc_u[name][fi]
+                                    dmuf = dm_u[fi]
+                                    d1 = duf - s_lo * dmuf
+                                    d2 = s_hi * dmuf - duf
+                                    tighten_no_a(m_lo, d1)
+                                    tighten_no_a(m_lo, -d1)
+                                    tighten_no_a(m_hi, d2)
+                                    tighten_no_a(m_hi, -d2)
+                            if v_rem > zero:
+                                rk = rem_k[name]
+                                tighten_no_a(v_rem * m_lo, -(rk - s_lo * rem_m))
+                                tighten_no_a(v_rem * m_hi, rk - s_hi * rem_m)
+                    # Constraint 6: Option A B-G sign preservation (active for V_start > 0 regardless of M_i).
+                    theta_a = one
+                    def tighten_a(margin, deriv):
+                        nonlocal theta_a
+                        if deriv < zero:
+                            cand = margin / (-deriv)
+                            if cand < theta_a:
+                                theta_a = cand
+                    e_i = zero
+                    if b_key is not None and not is_const[b_key]:
+                        e_i = conc[b_key][i] - one
+                        if e_i > zero:
+                            for fi in elig:
+                                tighten_a(e_i, dc[b_key][fi])
+                            if v_rem > zero:
+                                tighten_a(v_rem * e_i, -rem_k[b_key])
+                        elif e_i < zero:
+                            for fi in elig:
+                                tighten_a(-e_i, -dc[b_key][fi])
+                            if v_rem > zero:
+                                tighten_a(v_rem * (-e_i), rem_k[b_key])
+                        else:
+                            for fi in elig:
+                                db = dc[b_key][fi]
+                                tighten_a(zero, db)
+                                tighten_a(zero, -db)
+                            if v_rem > zero:
+                                rb = rem_k[b_key]
+                                tighten_a(zero, -rb)
+                                tighten_a(zero, rb)
+                    if theta_a < theta_no_a:
+                        bucket = 'e_zero' if e_i == zero else 'e_nonzero'
+                        opt_a_cells[bucket] += 1
+                        opt_a_vols[bucket].add(v_out_all[i])
+                    theta_star = theta_a if theta_a < theta_no_a else theta_no_a
+                    theta_num = (theta_star.numerator * scale_b) // theta_star.denominator
+                    theta = exact(theta_num, scale_b)
+                    elig_set = set(elig)
+                    th_bits = _exact_bits(theta)
+                    donor_add = 0
+                    for fi in flist:
+                        f_bits = _exact_bits(transfers[fi][2])
+                        if fi not in elig_set:
+                            for name in field_names:
+                                donor_add += 16 * _rational_storage(_mul_bits(_exact_bits(conc[name][i]), f_bits))
+                        else:
+                            for name in field_names:
+                                corr_bits = _mul_bits(th_bits, _exact_bits(dc[name][fi]))
+                                sum_bits = _difference_bits(_exact_bits(conc[name][i]), corr_bits)
+                                donor_add += 16 * _rational_storage(_mul_bits(f_bits, sum_bits))
+                    live_lease.resize(base_live + flux_live_bytes + dc_live_bytes + donor_add)
+                    for fi in flist:
+                        vol = transfers[fi][2]
+                        if fi not in elig_set:
+                            for name in field_names:
+                                val = vol * conc[name][i]
+                                moved[name][fi] = val
+                                flux_live_bytes += 16 * _rational_storage(_exact_bits(val))
+                                zero_corr_vol[name].add(vol)
+                            zero_corr_all.add(vol)
+                            continue
+                        all_zero_f = True
+                        for name in field_names:
+                            corr = theta * dc[name][fi]
+                            val = vol * (conc[name][i] + corr)
+                            moved[name][fi] = val
+                            flux_live_bytes += 16 * _rational_storage(_exact_bits(val))
+                            if corr == zero:
+                                zero_corr_vol[name].add(vol)
+                            else:
+                                all_zero_f = False
+                        if all_zero_f:
+                            zero_corr_all.add(vol)
+                    del dc, dc_u, rem_k, rem_m
+                    if comp_keys:
+                        del dm, dm_u
+                    live_lease.resize(base_live + flux_live_bytes)
+                del mass_i, specific, conc, densities
+                live_lease.resize(flux_live_bytes)
+                # Topological transit pass (V_out > V_start, including zero-start algebraic ports).
+                for u in plm['topo']:
+                    _cancel(cancel)
+                    in_f = in_faces[u]
+                    out_f = out_faces[u]
+                    vol_prof = [1, 1, 0]
+                    if self._start[u] > zero:
+                        _add_profile(vol_prof, _exact_bits(self._start[u]))
+                    for fi in in_f:
+                        _add_profile(vol_prof, _exact_bits(transfers[fi][2]))
+                    vol_scratch = 16 * _rational_storage(_sum_profile_bits(vol_prof))
+                    live_lease.resize(flux_live_bytes + vol_scratch)
+                    avail_vol = tree_sum(
+                        1 + len(in_f),
+                        lambda k, u=u, inf=in_f: self._start[u] if k == 0 else transfers[inf[k - 1]][2],
+                        zero, check,
+                    )
+                    if avail_vol <= zero:
+                        raise TectonicsError('transit cell has non-positive available volume')
+                    actual_vol_bits = _exact_bits(avail_vol)
+                    vol_scratch = 16 * _rational_storage(actual_vol_bits)
+                    fan_f_bits = [_exact_bits(transfers[fi][2]) for fi in out_f]
+                    for name in field_names:
+                        st_prof = [1, 1, 0]
+                        if exact_old[name][u] != zero:
+                            _add_profile(st_prof, _exact_bits(exact_old[name][u]))
+                        for fi in in_f:
+                            _add_profile(st_prof, _exact_bits(moved[name][fi]))
+                        st_bits = _sum_profile_bits(st_prof)
+                        ctr_bits = _div_bits(st_bits, actual_vol_bits)
+                        fan_add = sum(16 * _rational_storage(_mul_bits(fb, ctr_bits)) for fb in fan_f_bits)
+                        field_scratch = vol_scratch + 16 * (_rational_storage(st_bits) + _rational_storage(ctr_bits))
+                        live_lease.resize(flux_live_bytes + field_scratch + fan_add)
+                        avail_stock = tree_sum(
+                            1 + len(in_f),
+                            lambda k, u=u, inf=in_f, nm=name: exact_old[nm][u] if k == 0 else moved[nm][inf[k - 1]],
+                            zero, check,
+                        )
+                        c_tr = avail_stock / avail_vol
+                        for fi in out_f:
+                            val = transfers[fi][2] * c_tr
+                            moved[name][fi] = val
+                            flux_live_bytes += 16 * _rational_storage(_exact_bits(val))
+                            zero_corr_vol[name].add(transfers[fi][2])
+                        del avail_stock, c_tr
+                        live_lease.resize(flux_live_bytes + vol_scratch)
+                    for fi in out_f:
+                        zero_corr_all.add(transfers[fi][2])
+                    del avail_vol
+                    live_lease.resize(flux_live_bytes)
+            # Step 5: exact flux balance + single per-cell binary64 end-concentration rounding (v1 rule).
+            exact_new, exact_faces, exact_residual, binary_residual, projected = {}, {}, {}, {}, {}
+            field_errors = {}
+            results_bytes = 0
+            meta_enc_pre = 0
+            for name in field_names:
+                _cancel(cancel)
+                old = exact_old[name]
+                mv = moved[name]
+                new_list, res_list, c_end_list = [], [], []
+                max_f_nb = max_f_db = 1
+                max_s_nb = max_s_db = 1
+                total_f_bytes = 0
+                mv_bytes_name = 0
+                for val in mv:
+                    bits = _exact_bits(val)
+                    nb, db = bits
+                    if nb > max_f_nb:
+                        max_f_nb = nb
+                    if db > max_f_db:
+                        max_f_db = db
+                    total_f_bytes += _rational_encoding_storage(bits)
+                    mv_bytes_name += 16 * _rational_storage(bits)
+                est_field_bytes = 0
+                for i in range(nc):
+                    in_prof = [1, 1, 0]
+                    for fi in in_faces[i]:
+                        _add_profile(in_prof, _exact_bits(mv[fi]))
+                    out_prof = [1, 1, 0]
+                    for fi in out_faces[i]:
+                        _add_profile(out_prof, _exact_bits(mv[fi]))
+                    ne_bits = _difference_bits(
+                        _difference_bits(_exact_bits(old[i]), _sum_profile_bits(in_prof)),
+                        _sum_profile_bits(out_prof),
+                    )
+                    ni_bits = _mul_bits(_exact_bits(self._end[i]), float_bits) if self._end[i] > zero else (1, 1)
+                    res_bits = _difference_bits(ne_bits, ni_bits)
+                    proj_bits = _difference_bits(ni_bits, float_bits)
+                    est_field_bytes += 16 * (
+                        _rational_storage(ne_bits) + _rational_storage(ni_bits)
+                        + _rational_storage(res_bits) + _rational_storage(proj_bits)
+                    )
+                live_lease.resize(flux_live_bytes + results_bytes + est_field_bytes)
+                for i in range(nc):
+                    in_f = in_faces[i]
+                    out_f = out_faces[i]
+                    in_sum = tree_sum(len(in_f), lambda k, inf=in_f: mv[inf[k]], zero, check)
+                    out_sum = tree_sum(len(out_f), lambda k, outf=out_f: mv[outf[k]], zero, check)
+                    new_exact = (old[i] + in_sum) - out_sum
+                    v_end = self._end[i]
+                    if v_end > zero:
+                        c_end = exact(_project(new_exact / v_end))
+                        new_i = v_end * c_end
+                    else:
+                        c_end = zero
+                        new_i = zero
+                    nb, db = _exact_bits(new_i)
+                    if nb > max_s_nb:
+                        max_s_nb = nb
+                    if db > max_s_db:
+                        max_s_db = db
+                    new_list.append(new_i)
+                    res_list.append(new_exact - new_i)
+                    c_end_list.append(c_end)
+                new = tuple(new_list)
+                moved_t = tuple(mv)
+                residual = tuple(res_list)
+                binary = np.asarray(list(map(_project, new)))
+                projection = tuple(v - exact(float(f)) for v, f in zip(new, binary, strict=True))
+                error = (tree_sum(nc, lambda i, r=residual: abs(r[i]), zero, check)
+                         + tree_sum(nc, lambda i, p=projection: abs(p[i]), zero, check))
+                if error > bounds[name]:
+                    raise TectonicsError(f'{name} exact local projection residual exceeds declared bound')
+                exact_new[name], exact_faces[name], exact_residual[name] = new, moved_t, residual
+                binary_residual[name] = projection
+                # Account cumulatively across all simultaneously retained fields (matching v1:1187).
+                flux_live_bytes = max(0, flux_live_bytes - mv_bytes_name)
+                results_bytes += 16 * sum(map(_width, (old, new, moved_t, residual, projection)))
+                live_lease.resize(flux_live_bytes + results_bytes)
+                meta_enc_pre += 4 * total_f_bytes
+                for vec in (old, new, residual, projection):
+                    meta_enc_pre += sum(4 * _rational_encoding_storage(_exact_bits(v)) for v in vec)
+                field_errors[name] = dict(
+                    sum_absolute_local_and_binary_residual=_enc(error),
+                    allowed=_enc(bounds[name]),
+                    signed_total_projection=_enc(tree_sum(nc, residual.__getitem__, zero, check)),
+                    max_transfer_bits=[max_f_nb, max_f_db],
+                    max_stock_bits=[max_s_nb, max_s_db],
+                    encoded_transfer_bytes_est=total_f_bytes,
+                )
+                projected['stock:' + name] = binary
+                projected['density:' + name] = np.asarray(list(map(_project, c_end_list)))
+            zero_share = {
+                name: (float(zero_corr_vol[name].total() / total_moved) if total_moved > zero else 0.0)
+                for name in field_names
+            }
+            zero_all_share = float(zero_corr_all.total() / total_moved) if total_moved > zero else 0.0
+            opt_a_e0_vol = opt_a_vols['e_zero'].total()
+            opt_a_en_vol = opt_a_vols['e_nonzero'].total()
+            pre_meta_bytes = (
+                65536
+                + 3 * (meta_enc_pre + _width(plm['binding']) + _width(list(self._keys)) + _width(field_errors))
+            )
+            live_lease.resize(results_bytes + pre_meta_bytes)
+            metadata = dict(
+                schema=_SCHEMA_V2,
+                geometry_id=self.geometry_id,
+                state_id=state_id,
+                source_stage_id=source_stage_id,
+                cell_ids=list(self._keys),
+                method='explicit conservative limited-slope FFSL-PLM (B=53, Option A, single end-concentration rounding)',
+                geometry_binding=plm['binding'],
+                exact_input_stocks={k: list(map(_enc, v)) for k, v in exact_old.items()},
+                exact_stocks={k: list(map(_enc, v)) for k, v in exact_new.items()},
+                exact_face_transfers={k: list(map(_enc, v)) for k, v in exact_faces.items()},
+                exact_projection_accounts={k: list(map(_enc, v)) for k, v in exact_residual.items()},
+                binary_stock_projection_accounts={k: list(map(_enc, v)) for k, v in binary_residual.items()},
+                field_errors=field_errors,
+                nonnegative_fields=sorted(nonnegative_fields),
+                first_order_fallback_transfers=dict(plm['fallback_counts']),
+                first_order_fallback_volume_share=dict(plm['fallback_shares']),
+                zero_effective_correction_volume_share=zero_share,
+                zero_effective_correction_volume_share_all_fields=zero_all_share,
+                option_a_limited_cells=dict(
+                    e_zero=opt_a_cells['e_zero'],
+                    e_nonzero=opt_a_cells['e_nonzero'],
+                    total=opt_a_cells['e_zero'] + opt_a_cells['e_nonzero'],
+                ),
+                option_a_limited_volume_share=dict(
+                    e_zero=float(opt_a_e0_vol / total_moved) if total_moved > zero else 0.0,
+                    e_nonzero=float(opt_a_en_vol / total_moved) if total_moved > zero else 0.0,
+                    total=float((opt_a_e0_vol + opt_a_en_vol) / total_moved) if total_moved > zero else 0.0,
+                ),
+                b_ne_g_cells=b_ne_g_cells,
+                max_abs_b_minus_1=float(max_abs_b_m1),
+                numerical_contract='projection accounts are signed numerical errors, never physical sources',
+                accuracy='first-order fallback where directed moment, centre or slope unavailable; FFSL-PLM limited-slope otherwise',
+            )
+            enc_est = 8192 + 3 * _width(metadata)
+            if results_bytes + enc_est > live_lease.count:
+                live_lease.resize(results_bytes + enc_est)
+            if LIVE_SPATIAL.EARLY_RELEASE:
+                del exact_old, exact_new, exact_faces, exact_residual, binary_residual, moved
+                live_lease.resize(enc_est)
+            snapshot = LIVE_TRANSPORT.make_snapshot(
+                metadata, projected, self._budget, RegionalMechanicalSnapshot,
+                check=lambda: _cancel(cancel),
+            )
+            result = object.__new__(SpatialTransportResult)
+            object.__setattr__(result, '_snapshot', snapshot)
+            object.__setattr__(result, '_budget', self._budget)
+            LIVE_TRANSPORT.retain(
+                result, enc_est + sum(a.nbytes for a in projected.values()),
+                self._budget, _retain,
+            )
+            self._verify()
+            _cancel(cancel)
+            self._stats['advances'] += 1
+            return result
+
     def statistics(self):
         return dict(self._stats)
 
@@ -793,7 +1973,7 @@ class PreparedSpatialTransport:
             self._matrix = None
             # Closed plans retain identity/statistics, not uncharged bulk data.
             for name in ('_encoded', '_keys', '_start', '_end', '_transfers', '_diagonal', '_floor',
-                         '_order', '_inverse'):
+                         '_order', '_inverse', '_plm'):
                 setattr(self, name, None)
             if self._guard is not None:
                 self._guard.__exit__(None, None, None); self._guard = None

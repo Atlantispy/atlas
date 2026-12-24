@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev659 - 2026-12-24
+
+- Added the opt-in Stage 1 `method='conservative-plm'` operator (`atlas.spatial-conservative-transport.v2`) to `PreparedSpatialTransport` ([#138](https://github.com/Atlantispy/atlas/issues/138)). It implements explicit conservative limited-slope FFSL-PLM reconstruction with distance-weighted least-squares gradients, exact dyadic quantisation, eligible-only zero-sum recentering when `V_rem = 0`, donor-included specific bounds (including constant extensive fields), Option A `B - G` sign preservation, `B = 53` floor-down limiting, topological transit ordering (refusing cyclic transit outflow above start volume), and exact coplanar polygon containment for directed-moment face centres.
+- `spatial_owner.py` still defaults to `implicit-upwind` (`v1`), whose calculation, matrix build and result path are unchanged. `v1` stays the default until Stage 2 wires exact face vertices/centres, plate displacements, previous end mesh (including restart), packed mesh reading and existing mesh identity.
+- Pre-materialisation memory sizing skips `mass_i` and `specific` on the `all_const` fast path and when no active donor has eligible transfers, pre-prices `mass_i`/`specific` (using `_add_profile`/`_sum_profile_bits`/`_div_bits`/`_rational_storage`) before allocation on the non-`all_const` path, and pre-prices `f_elig`, weighted-mean recentering (`dbar`), recentered `dc`, and dependent mass totals `dm`/`dm_u` on `live_lease` before expansion.
+- In isolated Stage 1 chain measurements (`T1`, prior `r1` ladder), the `N=160 -> 320` observed order was `1.7051` (`L2 = 0.095%`). No coupled interval, timing, scale, production or scientific acceptance is claimed; `#138` stays open for Stage 2 live wiring. `atlas-shared` remains at `0.1.53`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev658 - 2026-12-24
 
 - Removed several fixed size limits on saving and reopening a mesh or plate layout ([#141](https://github.com/Atlantispy/atlas/issues/141)): 1,000,000 cells, faces, supports, list items or shared values, 4,000,000 links in a plate layout, and 128 MiB of supports saved with the mesh itself. Two separate 1 GiB limits are gone too, one on the estimated length of the mesh as text and one on its packed columns.

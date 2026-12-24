@@ -29,6 +29,7 @@ from atlas_tectonics._validation import effort_paths as _paths, without_effort a
 # metadata keeps them. Every maker of result_id takes its metadata through identity_metadata.
 RESULT_EFFORT = {
     'atlas.spatial-implicit-transport.v1': _paths('krylov_iterations', 'field_errors'),
+    'atlas.spatial-conservative-transport.v2': _paths('field_errors'),
     'atlas.mimetic-heat-advance.v1': _paths('cg_iterations', 'arithmetic.nonlinear.picard', 'arithmetic.nonlinear.newton',
         'arithmetic.nonlinear.newton_rejected', 'arithmetic.nonlinear.eliminations', 'arithmetic.nonlinear.krylov',
         'arithmetic.nonlinear.refinements', 'arithmetic.nonlinear.residual_history_decimal',

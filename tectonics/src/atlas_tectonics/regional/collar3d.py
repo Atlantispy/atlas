@@ -575,11 +575,16 @@ class PreparedRegionalCollar3D:
                     fields = {'component_mass_kg': np.stack([arrays.pop(f'component_mass_kg:{i}')
                                                             for i in range(len(self._native._composition))])}
                     fields.update(arrays)
+                    accuracy = (
+                        'first-order fallback where directed moment, centre or slope unavailable; FFSL-PLM limited-slope otherwise'
+                        if data.get('schema') == 'atlas.spatial-conservative-transport.v2'
+                        else 'explicit first-order backward-Euler upwind; not donor/MUSCL fallback'
+                    )
                     metadata = dict(schema='atlas.regional-collar-spatial-transport.v1',
                         plan_id=self.plan_id, source_flow_stage_id=source.result_id, graph_id=graph.geometry_id,
                         spatial_result_id=result.result_id, spatial_parent_state_id=data['state_id'],
                         parent_state_id=source.parent_state_id, duration_s=source.duration_s,
-                        method=method, accuracy='explicit first-order backward-Euler upwind; not donor/MUSCL fallback',
+                        method=method, accuracy=accuracy,
                         cell_indices=list(indices), exact_accounts='retained on the issued global SpatialTransportResult')
                     if finite_proposal is not None:
                         metadata.update(finite_proposal_id=finite_proposal.proposal_id, augmented_graph_id=geometry_id)
