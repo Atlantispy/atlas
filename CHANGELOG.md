@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev652 - 2026-12-24
+
+- When a moving-plate interval's bounds are held as saved bytes and can be read selectively, building its closed graph no longer decodes the table of surface measurements (`physical_measure_receipts`) or encodes it again ([#141](https://github.com/Atlantispy/atlas/issues/141)). The table's bytes are copied straight into the graph. Otherwise the whole record is still read, and a separate identity check may still decode it. In the last saved two-interval run, the table was 376 MB of the 410 MB record in interval 2.
+- On this route the step should reserve much less memory. By calculation, reading that record drops from 9.3 GB to about 0.6 GB. The time and memory saved have not been measured in a run.
+- If the geometry can't be closed, the replay file still contains the full table. If the shared memory budget refuses the space needed to build that replay, it is left out with a note and the original error is still raised. This doesn't cover a failure while writing the file.
+- The calculation and file format are unchanged. In a small test, both routes gave the same graph bytes.
+- `atlas-shared` remains at `0.1.53`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev651 - 2026-12-24
 
 - Saving a compact record no longer stops at 16,000,000 links between its parts ([#141](https://github.com/Atlantispy/atlas/issues/141)). The largest record in the last saved two-interval run had 5.8 million, 4.9 times as many as one interval earlier.

@@ -6281,7 +6281,8 @@ def _circulation_failure(bounds_id, record, stock_record, start_volumes_m3, geom
     """
     return dict(schema='atlas.differential-circulation-failure.v1',
         scope='reproducer operands only, never an issued graph or acceptance',
-        bounds_id=bounds_id, bounds=LIVE_SPATIAL.reference(record), finite_stock_state=stock_record,
+        bounds_id=bounds_id, bounds=LIVE_SPATIAL.materialize_receipts_record(LIVE_SPATIAL.reference(record)),
+        finite_stock_state=stock_record,
         start_volumes_m3={key: _qtext(Q(value)) for key, value in start_volumes_m3.items()},
         geometry_volume_errors={key: list(map(_qtext, map(W._q, pair)))
                                 for key, pair in geometry_volume_errors.items()},
@@ -6302,17 +6303,24 @@ def close_differential_ale(bounds, start_volumes_m3, finite_stock_state, *, budg
     """
     from atlas_tectonics.integration.coupling import spatial_ale as A
     with LIVE_SPATIAL.record_access(bounds) as record:
-        with LIVE_SPATIAL.workspace(budget, 65536+4*LIVE_SPATIAL.holder_bytes(bounds)+4*len(finite_stock_state._encoded)):
+        receipts = record.get('physical_measure_receipts') if type(record) is dict else None
+        borrowed = len(receipts.view) if type(receipts) is LIVE_SPATIAL.ReceiptSpan else 0
+        with LIVE_SPATIAL.workspace(budget, 65536+4*(LIVE_SPATIAL.holder_bytes(bounds)-borrowed)
+                                    +4*len(finite_stock_state._encoded)):
             try:
                 result = _close_differential_record(record, start_volumes_m3, finite_stock_state.record(), budget,
                     geometry_volume_errors=geometry_volume_errors, material_quadrature_m3=material_quadrature_m3,
                     physical_surfaces=getattr(bounds, '_physical_surfaces', None))
             except A.GCLInfeasible as error:
-                error.circulation_failure = _circulation_failure(bounds.bounds_id, record,
-                    finite_stock_state.record(), start_volumes_m3, geometry_volume_errors, error)
-                if material_quadrature_m3 is not None:
-                    error.circulation_failure['material_quadrature_m3'] = {
-                        key: _qtext(Q(value)) for key, value in material_quadrature_m3.items()}
+                try:
+                    failure = _circulation_failure(bounds.bounds_id, record,
+                        finite_stock_state.record(), start_volumes_m3, geometry_volume_errors, error)
+                    if material_quadrature_m3 is not None:
+                        failure['material_quadrature_m3'] = {
+                            key: _qtext(Q(value)) for key, value in material_quadrature_m3.items()}
+                    error.circulation_failure = failure
+                except MemoryLimitError:
+                    error.add_note('circulation replay omitted: shared memory budget exhausted')
                 raise
             result['bounds_id'] = bounds.bounds_id
             issued_graph = A._issue(A.SpatialALEGraph, result, budget,

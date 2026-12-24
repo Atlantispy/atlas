@@ -25,7 +25,6 @@ from atlas_tectonics.integration.geometry import volume as V
 from atlas_tectonics.integration.geometry import volume_bounds as B
 from . import exterior_mesh as E
 from atlas_tectonics.integration.geometry import wall_measures as W
-from atlas_tectonics.integration.resources import canonical_json
 
 
 class NonUniqueFallbackCirculation(V.VolumeError):
@@ -70,7 +69,8 @@ def _attach_surfaces(result, budget, physical_surfaces):
 
 
 def _legacy_issue(cls, record, budget):
-    return _hold(cls, canonical_json(record), budget)
+    with LIVE_SPATIAL.encoded_record(record, budget) as encoded:
+        return _hold(cls, encoded, budget)
 
 
 def _hold(cls, encoded, budget):

@@ -444,7 +444,9 @@ class PreparedSpatialOwner:
 
     def close_graph(self, state, source, bounds):
         """Close actual interval geometry using carried volumes, not a reseed."""
-        with LIVE_SPATIAL.record_access(bounds, scope=getattr(self, '_record_scope', None)) as b:
+        # The closure only passes the receipts through, so they stay the bytes they are.
+        with (LIVE_SPATIAL.shared_read(bounds),
+              LIVE_SPATIAL.record_access(bounds, scope=getattr(self, '_record_scope', None)) as b):
             r = self._bound(state)
             carried = _carried_start_cells(r, b)
             starts = {key: _q(row['volume_m3']) for key, row in carried.items()}

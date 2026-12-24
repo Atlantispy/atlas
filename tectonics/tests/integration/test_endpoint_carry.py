@@ -3,6 +3,7 @@ from concurrent.futures import CancelledError
 from copy import deepcopy
 from fractions import Fraction as Q
 import gc
+import json
 import os
 from pathlib import Path
 import sys
@@ -13,7 +14,10 @@ import unittest
 from unittest.mock import patch
 
 from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError, _drop_preserved_workspaces
+from atlas_tectonics._private.integration.geometry import live_spatial_patch as LIVE_SPATIAL
 from atlas_tectonics.integration import endpoint_checkpoints as EC
+from atlas_tectonics.integration.coupling import spatial_ale as SA
+from atlas_tectonics.integration.coupling.spatial_owner import PreparedSpatialOwner
 from atlas_tectonics.integration.geometry import differential_ale as ALE
 from atlas_tectonics.integration.geometry import differential_geometry as D
 from atlas_tectonics.integration.parallel import profile as PF
@@ -87,6 +91,15 @@ def _snap_depth(constraint):
     return depth
 
 
+def _close_graph(bounds, budget):
+    """The owner's closure over one carried cell and no finite stock."""
+    stock = NS(record=lambda: dict(stocks=[], state_id=_ident('state'), owner_id=_ident('owner')), _encoded=b'')
+    carried = dict(cell_id=_ident('ext0'), volume_m3=_qenc(Q(1, 3)), geometry_volume_error_m3=[_qenc(-1), _qenc(1)])
+    owner = NS(_bound=lambda _: dict(cells=[carried], finite_stock_state=None), _measure_policy=None,
+               _finite=NS(restore=lambda _: stock), _budget=budget)
+    return PreparedSpatialOwner.close_graph(owner, None, None, bounds)
+
+
 def _closed(record, budget):
     volume = {_ident('ext1'): Q(1, 3)}
     return D._close_dual_differential_record(record, volume, volume,
@@ -109,6 +122,37 @@ class EndpointCarry(unittest.TestCase):
     def store(self):
         context = NS(identity='a'*64, backend='serial', _runtime={'versions': {}, 'binaries': {}})
         return EC.EndpointCheckpoints(self.root, context=context, budget=self.budget)
+
+    def test_closure_leaves_the_receipts_undecoded_and_keeps_its_refusal(self):
+        budget = self.budget
+        record = _bounds(self.funding, self.new, budget).record()
+        record['identity_start_cells'] = [dict(parent_cell_id=_ident('ext0'), cell_id=_ident('ext1'))]
+        receipts = record['physical_measure_receipts']
+        self.assertTrue(receipts)
+        bounds = SA._issue(SA.SpatialALEBounds, record, budget)
+        start = budget.reserved_bytes
+        with LIVE_SPATIAL.record_access(bounds):
+            whole = _close_graph(bounds, budget)
+        span = LIVE_SPATIAL.ReceiptSpan
+        with patch.object(span, 'materialize', side_effect=AssertionError('receipts decoded')):
+            borrowed = _close_graph(bounds, budget)
+        self.assertEqual(borrowed._json, whole._json)
+        del whole, borrowed
+        self.assertEqual(budget.reserved_bytes, start)
+        cell = next(row for row in record['cells'] if row['cell_id'] == _ident('ext1'))
+        cell['end_volume_bounds_m3'] = [_qenc(5), _qenc(6)]    # no face can bring this in
+        bounds = SA._issue(SA.SpatialALEBounds, record, budget)
+        with self.assertRaises(SA.GCLInfeasible) as caught:
+            _close_graph(bounds, budget)
+        failure = json.loads(json.dumps(caught.exception.circulation_failure, allow_nan=False))
+        self.assertEqual(failure['bounds']['physical_measure_receipts'], receipts)
+        cut = failure['cut_cell_ids']
+        with patch.object(span, 'materialize', side_effect=MemoryLimitError('denied')), \
+                self.assertRaises(SA.GCLInfeasible) as denied:
+            _close_graph(bounds, budget)
+        self.assertEqual(list(denied.exception.cut_cell_ids), cut)
+        self.assertFalse(hasattr(denied.exception, 'circulation_failure'))
+        self.assertIn('circulation replay omitted', denied.exception.__notes__[-1])
 
     def test_reopened_router(self):
         budget = self.budget

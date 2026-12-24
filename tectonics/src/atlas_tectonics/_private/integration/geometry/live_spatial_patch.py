@@ -11,7 +11,7 @@ import numpy as np
 
 from atlas_tectonics._private.codecs.compact_contracts import ContractError
 from atlas_tectonics._private.codecs.content_cache import ChargeSpec
-from atlas_tectonics.integration.resources import _close_consumed_stack, json_sha256
+from atlas_tectonics.integration.resources import _close_consumed_stack, canonical_json, json_sha256
 
 
 input_stack = _close_consumed_stack
@@ -589,6 +589,22 @@ def materialize_receipts_record(graph):
     if type(receipts) is ReceiptSpan:
         return dict(graph, physical_measure_receipts=receipts.materialize())
     return graph
+
+
+@contextmanager
+def encoded_record(record, budget):
+    """Lend canonical_json(record), copying receipts borrowed by ``shared_read`` as the canonical bytes they are."""
+    name = 'physical_measure_receipts'
+    receipts = record.get(name)
+    if type(receipts) is not ReceiptSpan:
+        yield canonical_json(record)
+        return
+    # An issued record always has members that sort on both sides of its receipts.
+    before = canonical_json({key: value for key, value in record.items() if key < name})
+    after = canonical_json({key: value for key, value in record.items() if key > name})
+    with workspace(budget, 65536 + 2*(len(before) + len(after)) + len(receipts.view)):
+        yield b''.join((memoryview(before)[:-1], b',"physical_measure_receipts":', receipts.view,
+                        b',', memoryview(after)[1:]))
 
 
 @contextmanager
