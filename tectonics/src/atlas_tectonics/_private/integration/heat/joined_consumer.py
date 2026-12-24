@@ -33,6 +33,7 @@ from atlas_tectonics._private.integration.heat import heat_ledger_issuer_patch a
 from atlas_tectonics._private.integration.heat import heat_cold_patch as HEAT_COLD
 from atlas_tectonics._private.integration.geometry import exchange_record_patch as EXCHANGE_RECORD
 from atlas_tectonics._private.integration.heat import indexed_runtime as INDEXED
+from atlas_shared.execution import profiling as TIMING
 from atlas_shared.execution.budgets import MemoryLimitError
 
 R = I.RESOURCES
@@ -110,6 +111,7 @@ def forward(owner, step, mesh, *, boundary, absolute_residual_target, execution,
     HEAT_LEDGER.require_candidate(store, owner, cancel=cancel)
     call = I.bind_owner_call(owner, step, mesh, boundary=boundary,
         absolute_residual_target=absolute_residual_target, execution=execution, cancel=cancel, coarse_policy=coarse_policy)
+    TIMING.checkpoint('heat-owner-call-bound')
     result = I.advance(call, cancel=cancel)
     receipt = CAS.save(store, result, call, cancel=cancel)
     with HEAT_COLD.ledger_access(result._snapshot, budget=call._budget, cancel=cancel, resources=R) as decoded:

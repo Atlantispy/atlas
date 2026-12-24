@@ -109,7 +109,7 @@ must be released before either transfer. Closing provides no durability guarante
 
 [`profiling.py`](../src/atlas_shared/execution/profiling.py) and [`profile_reports.py`](../src/atlas_shared/execution/profile_reports.py)
 
-- `collect`, `checkpoint`, `inclusive_timing`, `Recorder`: opt-in stage timing at existing checkpoints.
+- `collect`, `checkpoint`, `inclusive_timing`, `Recorder`: opt-in stage timing at existing checkpoints. The default recorder samples memory, reservations and Python's allocated blocks at session start, at each checkpoint and at session end. The last is a number of blocks, not bytes, and is null if it can't be read.
 - `current`, `Recorder.channel`, `Recorder.text`: many small rows from one caller, kept in memory and written with the next checkpoint. The last sixteenth of the file is left to checkpoints; rows that no longer fit are dropped and counted in `dropped_rows`. A text's number is never used again, and a text can get a second number once many have been given. Full garbage collections are recorded as `pause` rows.
 - `start_stacks`, `profile_selection`, `profile_command`, `profile_tool`: the optional stack sampler.
 - `report`: read a saved capture through one view of `profile_reports` (`active`, `check_share`, `callers`, `rows`).

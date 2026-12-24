@@ -133,11 +133,16 @@ class Recorder:
             self.process = psutil.Process()
         info = self.process.memory_info()
         budget = self.budget()
+        try:
+            blocks = sys.getallocatedblocks()    # CPython only
+        except Exception:
+            blocks = None
         return dict(parent_rss_bytes=info.rss,
             parent_private_bytes=getattr(info, 'private', None),
             parent_os_peak_working_set_bytes=getattr(info, 'peak_wset', None),
             parent_os_peak_pagefile_bytes=getattr(info, 'peak_pagefile', None),
-            logical_reserved_bytes=None if budget is None else budget.reserved_bytes)
+            logical_reserved_bytes=None if budget is None else budget.reserved_bytes,
+            python_allocated_blocks=blocks)
 
     def channel(self):
         """``write(kind, *values)``, whose rows all carry one number of their own."""
@@ -242,7 +247,7 @@ class Recorder:
             try:
                 memory = self._memory()
                 if memory is not None:
-                    if (type(memory) is not dict or len(memory) > 5 or
+                    if (type(memory) is not dict or
                             any(v is not None and (type(v) is not int or v < 0) for v in memory.values())):
                         raise ValueError('invalid memory observation')
                     row['memory'] = memory

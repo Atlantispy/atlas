@@ -245,6 +245,27 @@ class WorkerPieceTimes(unittest.TestCase):
 
 
 class RecorderLimits(unittest.TestCase):
+    def test_the_block_count_joins_the_memory_reading_and_never_costs_the_rest_of_it(self):
+        kept = {'parent_rss_bytes', 'parent_private_bytes', 'parent_os_peak_working_set_bytes',
+                'parent_os_peak_pagefile_bytes', 'logical_reserved_bytes'}
+        record = {}
+        with tempfile.TemporaryDirectory() as folder:
+            recorder = profiling.Recorder(folder, record)
+            with patch.object(sys, 'getallocatedblocks', None):
+                recorder.checkpoint('missing')
+            with patch.object(sys, 'getallocatedblocks', side_effect=RuntimeError):
+                recorder.close('ok')
+            _, lines, _, _ = _read(recorder)
+        self.assertEqual([line['event'] for line in lines], ['session_start', 'checkpoint', 'session_end'])
+        self.assertNotIn('memory_error', record['dev_stage_timing'])
+        self.assertEqual(record['dev_stage_timing']['status'], 'CLOSED')
+        for line in lines:
+            self.assertEqual(set(line['memory']), kept | {'python_allocated_blocks'})
+            self.assertGreater(line['memory']['parent_rss_bytes'], 0)
+        counts = [line['memory']['python_allocated_blocks'] for line in lines]
+        self.assertIs(type(counts[0]), int)
+        self.assertEqual(counts[1:], [None, None])
+
     def test_rows_stop_before_the_file_is_full_and_the_drops_are_counted(self):
         callbacks = list(gc.callbacks)
         with tempfile.TemporaryDirectory() as folder:

@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev650 - 2026-12-24
+
+- When stage timing is on, the recorder now also saves how many memory blocks Python has allocated ([#139](https://github.com/Atlantispy/atlas/issues/139)). A new checkpoint, `heat-owner-call-bound`, falls between preparing the heat call and starting it.
+- These readings should help narrow down why a recorded run held about 2 GiB after its second interval. They can't settle it alone. The count is a number of blocks, not bytes, and doesn't include memory that libraries such as NumPy allocate for themselves.
+- If the count can't be read, it is left empty and the other memory readings are kept.
+- The calculation and memory policy are unchanged. The cost of the extra recording has not been measured, and no run has used the new readings yet.
+- `atlas-shared` is now `0.1.53`. The package versions change W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev649 - 2026-12-23
 
 - The heat solver no longer stops when its matrix is on disk and one block needs more than 16 MiB ([#139](https://github.com/Atlantispy/atlas/issues/139)). The in-memory route had no such limit. By calculation, two neighbouring cells sharing 100 faces reached the limit at about 580 different faces. No saved world has been checked for cells that large.
