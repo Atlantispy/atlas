@@ -16,7 +16,10 @@ import math
 import threading
 import weakref
 
+from atlas_shared.exact.accounting import rational_bits as _rational_bits, work_bytes as _work_bytes
+from atlas_shared.exact.exact_arithmetic import reduced_fraction as _reduced_fraction
 from atlas_shared.execution import save_points
+from atlas_tectonics._exact_runtime import selected as _exact_backend
 
 from . import volume as V
 from . import volume_overlap as O
@@ -106,6 +109,46 @@ def _rotated_normal(normal, omega, t0, t1, level, arena):
     Increasing arithmetic precision is an algorithm policy, never acceptance.
     """
     middle, half = (t0+t1)/2, (t1-t0)/2
+    exact_scale = (type(middle) is Q and type(normal) is tuple and len(normal) == 3
+                   and type(omega) is tuple and len(omega) == 3
+                   and all(type(q) in (int, Q) for q in (*normal, *omega)))
+    library = _exact_backend.library()
+    if library is not None and exact_scale and type(half) is Q and type(level) is int and level >= 0:
+        mpq, numer, denom = library.mpq, library.numer, library.denom
+        wq = tuple(mpq(q) for q in omega)
+        nq = tuple(mpq(q) for q in normal)
+        deriv = O._cross(wq, nq)
+        if not any(deriv):
+            return normal, Q(0)
+        norm_a = max(abs(wq[1])+abs(wq[2]), abs(wq[0])+abs(wq[2]), abs(wq[0])+abs(wq[1]))
+        norm_n = max(map(abs, normal))
+        mq, hq, major = mpq(middle), mpq(half), mpq(norm_n)
+        x = abs(mq)*norm_a
+        target = major/mpq(1 << (32+2*level))
+        fixed_bits = sum(_rational_bits(v) for v in (*omega, middle))
+        bits = fixed_bits+sum(_rational_bits(v) for v in (*normal, norm_n))
+        total, term, order = nq, nq, 0
+        budget = V.select_budget(arena.resource)
+        while True:
+            next_major = major*x/(order+1)
+            ratio = x/(order+2)
+            if ratio < 1:
+                tail = next_major/(1-ratio)
+                if tail <= target:
+                    break
+            arena.work(64)
+            with budget.reserve(_work_bytes(bits, 8), category='i03-physical-volume'):
+                scale = mq/(order+1)
+                d = O._cross(wq, term)
+                term = (scale*d[0], scale*d[1], scale*d[2])
+                total = (total[0]+term[0], total[1]+term[1], total[2]+term[2])
+                major = next_major
+                bits = fixed_bits+sum(max(1, numer(v).bit_length()+denom(v).bit_length()) for v in (*term, major))
+            order += 1
+        error = _reduced_fraction(3*tail+hq*(abs(deriv[0])+abs(deriv[1])+abs(deriv[2])))
+        if order == 0:
+            return tuple(normal), error
+        return (_reduced_fraction(total[0]), _reduced_fraction(total[1]), _reduced_fraction(total[2])), error
     derivative = O._cross(omega, normal)
     if not any(derivative):
         return normal, Q(0)
@@ -115,9 +158,6 @@ def _rotated_normal(normal, omega, t0, t1, level, arena):
     x = abs(middle)*norm_a
     target = norm_n/Q(2**(32+2*level))
     total, term, major, order = list(normal), normal, norm_n, 0
-    exact_scale = (type(middle) is Q and type(normal) is tuple and len(normal) == 3
-                   and type(omega) is tuple and len(omega) == 3
-                   and all(type(q) in (int, Q) for q in (*normal, *omega)))
     while True:
         next_major = major*x/(order+1)
         ratio = x/(order+2)

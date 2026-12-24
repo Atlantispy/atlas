@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev689 - 2026-12-24
+
+- In `wall_measures._rotated_normal`, the exact Taylor rotation loop now runs on `gmpy2.mpq` via `atlas_tectonics._exact_runtime.selected()` when the GMP backend is resident, `normal` and `omega` are 3-tuples of strict `int` or `Fraction` values, `middle` and `half` are strict `Fraction` values, and `level` is a non-negative `int` (excluding `bool` and subclasses). Zero-derivative early return runs in `mpq`, `order == 0` preserves original `int` versus `Fraction` bit widths and element types, `order >= 1` matches `rational_bits(Fraction)` via `numer`/`denom` bit lengths without Python `int` allocation, `O._cross` runs natively on `mpq`, `arena.work(64)` and `budget.reserve(_work_bytes(bits, 8), category='i03-physical-volume')` keep exact parity and refusal cleanup, and returned values convert back through `reduced_fraction`. The existing `Fraction` path remains intact for `ATLAS_EXACT_ARITHMETIC=python` and all fallback inputs.
+- In one A-then-B pair on 729 saved end volumes (`112` supports), CPU time was `2.703 -> 2.438 s` (`-0.265 s`) and elapsed time was `2.702 -> 2.426 s` (`-0.276 s`). That single-pair difference includes run-to-run variation and exceeds the function's `6.3%` share in the `dev682` end-volume profile, so `9.8%` is not claimed as the stable saving.
+- Output and accounting matched exactly: `results_sha256` `448135c14415021b960fe2e9992aebab2b6709b36150a4ad57540ae0b670de4e`, `certificates_sha256` `60a36485ec84156a229df06e39852eb6b618c2965fc82ac381ff6e08fec6cdc3`, `work_units` `5,824,192`, `peak_reserved_bytes` `5,295,423` B, `refusals` = `0`, `most_left_reserved_bytes` = `0`, and sampled guard peaks `135.6 -> 135.6 MB` (`129.4 -> 129.3 MiB`). A private standalone parity and refusal probe passed `5/5`, and existing pose unit tests (`test_pose_rounding_width`, `test_pose_history_memo`) passed `12/12`.
+- Nothing is claimed for compiled walls (which do not call `_rotated_normal`) or contacts (not run), and no whole-interval saving is claimed. `scientific_acceptance` and `production_acceptance` remain `false`, and M7 (`#76`, `#88`) remains open.
+- `atlas-shared` remains at `0.1.56`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev688 - 2026-12-24
 
 - To integrate over a disc, the compiled wall and contact routes move each polygon corner that lies outside the disc onto its circle. Two edges meet at every corner, so each one was moved twice with the same result. `_fast_disk_first_moments` now keeps the first result until that disc is finished.

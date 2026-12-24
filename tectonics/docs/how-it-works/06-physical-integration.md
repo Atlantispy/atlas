@@ -3510,6 +3510,22 @@ exactly, with CPU time `3.188 -> 2.625 s` (-17.7%) and elapsed time
 (`129.0 -> 128.8 MiB`); no repeatability, per-request work, or whole-interval
 saving is claimed.
 
+On the exact pose-rotation path (`wall_measures._rotated_normal`), the Taylor
+loop evaluates in `gmpy2.mpq` via `_exact_runtime.selected()` when the GMP
+backend is resident, `normal` and `omega` are 3-tuples of strict `int` or
+`Fraction` values, `middle` and `half` are strict `Fraction` values, and
+`level` is a non-negative `int` (leaving the `Fraction` fallback intact for
+`ATLAS_EXACT_ARITHMETIC=python` and all other inputs). Zero-derivative early
+returns, `order == 0` `int` versus `Fraction` bit-width accounting and element
+types, `arena.work(64)`, and `i03-physical-volume` budget leases stay exact,
+and nonzero outputs convert back through `reduced_fraction`. In one A-then-B
+pair on 729 saved end volumes (`112` supports), digests, work, and booked
+memory matched exactly (`2.703 -> 2.438 s` CPU, `2.702 -> 2.426 s` elapsed);
+because that single-pair difference includes run-to-run variation and exceeds
+the function's `6.3%` share in the `dev682` end-volume profile, `9.8%` is not
+claimed as the stable saving, and nothing is claimed for compiled walls (which
+do not call `_rotated_normal`), contacts (not run), or whole intervals.
+
 ### Refine only the geometric bounds that need it
 
 [Plan19](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan19/README.md) uses tighter bounds and an
