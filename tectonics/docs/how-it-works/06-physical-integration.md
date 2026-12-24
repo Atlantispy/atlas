@@ -3526,6 +3526,25 @@ the function's `6.3%` share in the `dev682` end-volume profile, `9.8%` is not
 claimed as the stable saving, and nothing is claimed for compiled walls (which
 do not call `_rotated_normal`), contacts (not run), or whole intervals.
 
+In `differential_geometry.py`, `_corotating_plane_pair_zero_volume` and
+`_common_ray_cone_zero_volume` run collinearity tests, cross products, dot
+bounds, and determinant bounds on cleared integers via `exterior_mesh._cleared`
+and reduce to rationals only when producing outputs.
+`_common_ray_cone_zero_volume` reuses read-only `shared.planes` decoded keys
+supplied by `_component_zero_proofs` and memoizes `canonical` prior-phase sums
+(`prior_theta`), cleared interval boxes (`int_boxes`), and `edge_normals`,
+while `_corotating_plane_pair_zero_volume` caches cleared entry crosses
+(`crosses`). On `729` saved end volumes (`112` supports) in one A-then-B pair
+on `dev686`, digests, aggregate work (`5,824,192`), and booked peak
+(`5,295,423 B`) matched (`3.453 -> 2.297 s` CPU, `3.474 -> 2.310 s` elapsed),
+with sampled guard peaks `134.4 -> 135.1 MB` (`128.2 -> 128.8 MiB`). Because
+the baseline pass was unusually slow compared with `2.625-2.703 s` earlier and
+the two functions were `179/1,119` (`16%`, `~0.43 s`) of the `dev682` end-volume
+profile, `33%` is not claimed as the stable saving; `crosses`, `int_boxes`,
+`edge_normals`, and `prior_theta` remain unbooked, aggregate work does not
+prove per-request equality, and composition with `dev689` `_rotated_normal` or
+whole intervals was not measured.
+
 ### Refine only the geometric bounds that need it
 
 [Plan19](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan19/README.md) uses tighter bounds and an

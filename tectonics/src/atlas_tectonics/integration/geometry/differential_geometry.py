@@ -6382,6 +6382,16 @@ remain rational. This does not rely on approximate orthogonality.
         for j in range(3))
 
 
+def _collinear_int(a, b):
+    return a[1]*b[2] == a[2]*b[1] and a[2]*b[0] == a[0]*b[2] and a[0]*b[1] == a[1]*b[0]
+
+
+def _clear_int_box(box):
+    from atlas_tectonics.integration.coupling.exterior_mesh import _cleared
+    vals, d = _cleared((box[0][0], box[0][1], box[1][0], box[1][1], box[2][0], box[2][1]))
+    return ((vals[0], vals[1]), (vals[2], vals[3]), (vals[4], vals[5])), d
+
+
 def _corotating_plane_pair_zero_volume(cell, literals, constraints, arena, *, _query=None):
     """Exact axial positive combination of two co-rotating halfspaces.
 
@@ -6405,7 +6415,9 @@ def _corotating_plane_pair_zero_volume(cell, literals, constraints, arena, *, _q
         if _query is not None:
             _query.impossible_pair_families |= 1
         return None
+    from atlas_tectonics.integration.coupling.exterior_mesh import _cleared
     entries = []
+    group_ids = {}
     for name, sign in literals:
         if sign not in (-1, 1):
             continue
@@ -6413,21 +6425,36 @@ def _corotating_plane_pair_zero_volume(cell, literals, constraints, arena, *, _q
         if path is not None:
             normal, theta, omega = path
             axis = next((v for v in (omega, theta) if any(v)), None)
-            if axis is not None and not any(O._cross(theta, omega)):
-                entries.append((name, sign, tuple(sign*q for q in normal), theta, omega, axis))
-    for i, (name1, sign1, first, theta, omega, axis) in enumerate(entries):
-        for name2, sign2, second, theta2, omega2, _ in entries[i+1:]:
-            if (theta, omega) != (theta2, omega2):
+            if axis is not None and _collinear_int(_cleared(theta)[0], _cleared(omega)[0]):
+                gid = group_ids.setdefault((theta, omega), len(group_ids))
+                entries.append((name, sign, tuple(sign*q for q in normal), theta, omega, axis, gid))
+    crosses = [None]*len(entries)
+    for i, (name1, sign1, first, theta, omega, axis, gid) in enumerate(entries):
+        for idx2 in range(i+1, len(entries)):
+            name2, sign2, second, _, _, _, gid2 = entries[idx2]
+            if gid != gid2:
                 continue
             with V._work((*first, *second, *theta, *omega, *axis), arena.resource, convert_values=False):
                 arena.work(128)
-                u, v = O._cross(axis, first), O._cross(axis, second)
-                j = next((j for j in range(3) if u[j]*v[j] < 0), None)
+                c1 = crosses[i]
+                if c1 is None:
+                    ai, da = _cleared(axis)
+                    fi, d1 = _cleared(first)
+                    c1 = crosses[i] = (ai, da, d1, O._cross(ai, fi))
+                c2 = crosses[idx2]
+                if c2 is None:
+                    si, d2 = _cleared(second)
+                    c2 = crosses[idx2] = (c1[0], c1[1], d2, O._cross(c1[0], si))
+                _, da, d1, ui = c1
+                _, _, d2, vi = c2
+                j = next((j for j in range(3) if (ui[j] < 0 < vi[j]) or (vi[j] < 0 < ui[j])), None)
                 if j is None:
                     continue
-                alpha, beta = abs(v[j]), abs(u[j])
-                if any(alpha*x+beta*y for x, y in zip(u, v)):
+                au, bu = abs(vi[j]), abs(ui[j])
+                if ((j != 0 and au*ui[0]+bu*vi[0]) or (j != 1 and au*ui[1]+bu*vi[1]) or
+                        (j != 2 and au*ui[2]+bu*vi[2])):
                     continue
+                alpha, beta = Q(au, da*d2), Q(bu, da*d1)
                 inward = tuple(alpha*x+beta*y for x, y in zip(first, second))
                 if not any(inward):
                     continue
@@ -6524,8 +6551,19 @@ def _coaxial_edge_pair_zero_volume(cell, literals, constraints, a, b, level, are
     return None
 
 
-def _constraint_edge_ray_paths(constraint):
+def _constraint_edge_ray_paths(constraint, *, decoded_key=None):
     """Exact ray paths underlying a homogeneous edge, including snapshots."""
+    if decoded_key is not None:
+        kind = decoded_key[0]
+        if kind == 3:
+            return decoded_key[1]
+        if kind == 2:
+            paths = _constraint_edge_ray_paths(None, decoded_key=decoded_key[3])
+            if paths is not None:
+                offset, omega = decoded_key[1], decoded_key[2]
+                return tuple((direction, omega, (*prior, (old_omega, offset)))
+                             for direction, old_omega, prior in paths)
+        return None
     if constraint['kind'] == 'moving-ray-edge':
         return tuple((_load_vec(ray['direction']), _load_vec(ray['angular_velocity_rad_s']),
                       _history(ray.get('prior_rotations', ()))) for ray in constraint['rays'])
@@ -6541,7 +6579,7 @@ def _constraint_edge_ray_paths(constraint):
     return None
 
 
-def _common_ray_cone_zero_volume(literals, constraints, a, b, level, arena, *, cell=None):
+def _common_ray_cone_zero_volume(literals, constraints, a, b, level, arena, *, cell=None, _shared=None):
     """Prove zero 3-D contact using literal edges or two separated ray cones.
 
     All THREE literal-directed cyclic edges and a strictly positive
@@ -6565,9 +6603,12 @@ def _common_ray_cone_zero_volume(literals, constraints, a, b, level, arena, *, c
     whose minimum over the voxel is nonnegative. No shared ray is required.
     This says nothing about wall area/flux or rigid-plane identity.
     """
+    shared_planes = _shared.planes if _shared is not None else None
     entries = []
     for name, sign in literals:
-        paths = _constraint_edge_ray_paths(constraints[name])
+        plane = shared_planes.get(name) if shared_planes is not None else None
+        paths = (_constraint_edge_ray_paths(constraints[name]) if plane is None
+                 else _constraint_edge_ray_paths(None, decoded_key=plane[0]))
         if paths is not None and len(paths) == 2 and sign in (-1, 1):
             entries.append((name, sign, paths))
     if len(entries) < (3 if cell is not None else 4):
@@ -6577,17 +6618,40 @@ def _common_ray_cone_zero_volume(literals, constraints, a, b, level, arena, *, c
     axis = next((w for w in rotations if any(w)), None)
     if axis is None:
         return None
+    from atlas_tectonics.integration.coupling.exterior_mesh import _cleared
+    zero_vec = (Q(0), Q(0), Q(0))
     operands = (a, b, *(cell._geometry() if cell is not None else ()), *(q for direction, omega, prior in paths for q in
         (*direction, *omega, *(x for w, dt in prior for x in (*w, dt)))))
     with V._work(operands, arena.resource, convert_values=False):
         arena.work(128+64*len(paths))
-        if any(any(O._cross(axis, w)) for w in rotations):
-            return None
+        axis_i, axis_d = _cleared(axis)
+        seen = {axis, zero_vec}
+        for w in rotations:
+            if w in seen:
+                continue
+            if not _collinear_int(axis_i, _cleared(w)[0]):
+                return None
+            seen.add(w)
         # Only the exact coaxial premise permits ordered history to become
         # one phase vector. Equal keys now mean equal rays for every t.
+        prior_theta = {}
         def canonical(path):
             direction, omega, prior = path
-            theta = tuple(sum((w[j]*dt for w, dt in prior), Q(0)) for j in range(3))
+            theta = prior_theta.get(prior)
+            if theta is None:
+                if not prior:
+                    theta = zero_vec
+                elif len(prior) == 1:
+                    w, dt = prior[0]
+                    theta = (w[0]*dt, w[1]*dt, w[2]*dt)
+                else:
+                    tx = ty = tz = Q(0)
+                    for w, dt in prior:
+                        tx += w[0]*dt
+                        ty += w[1]*dt
+                        tz += w[2]*dt
+                    theta = (tx, ty, tz)
+                prior_theta[prior] = theta
             return direction, omega, theta
         keys, ids, edges, adjacency = [], {}, {}, {}
         for name, sign, pair in entries:
@@ -6609,18 +6673,24 @@ def _common_ray_cone_zero_volume(literals, constraints, a, b, level, arena, *, c
                     if i < j and i < k and i in adjacency.get(k, ()):
                         triangles.append((i, j, k))
         boxes = {}
+        int_boxes = {}
         def box(i):
             if i not in boxes:
                 direction, omega, theta = keys[i]
                 prior = ((theta, Q(1)),) if any(theta) else ()
                 boxes[i] = _ray_box(direction, omega, a, b, level, arena, prior)[2]
             return boxes[i]
+        def int_box(i):
+            entry = int_boxes.get(i)
+            if entry is None:
+                entry = int_boxes[i] = _clear_int_box(box(i))
+            return entry
         determinants = {}
         def determinant(t):
             if t not in determinants:
                 # Preserve original ordered pose/cache/validation calls even
                 # when their interval coordinates are not needed below.
-                first, second, third = box(t[0]), box(t[1]), box(t[2])
+                box(t[0]), box(t[1]), box(t[2])
                 if (keys[t[0]][1] == keys[t[1]][1] == keys[t[2]][1] and
                         keys[t[0]][2] == keys[t[1]][2] == keys[t[2]][2]):
                     # All histories were proved coaxial before canonical keys.
@@ -6628,14 +6698,17 @@ def _common_ray_cone_zero_volume(literals, constraints, a, b, level, arena, *, c
                     # det(Ru,Rv,Rw)=det(R)*det(u,v,w)=det(u,v,w), for every t.
                     # This encloses TRUE rays, not the approximate posed vectors.
                     value = O._dot(keys[t[0]][0], O._cross(keys[t[1]][0], keys[t[2]][0]))
-                    determinants[t] = (value, value)
+                    determinants[t] = (value.numerator, value.numerator, value.denominator)
                 else:
-                    determinants[t] = _dot_bounds(first, _cross_bounds(second, third))
+                    first, second, third = int_box(t[0]), int_box(t[1]), int_box(t[2])
+                    lo, hi = _dot_bounds(first[0], _cross_bounds(second[0], third[0]))
+                    determinants[t] = (lo, hi, first[1]*second[1]*third[1])
                 arena.work(256)
             return determinants[t]
         # An edge is an ACTUAL active positive halfspace, already oriented
         # by its literal sign. Exact path matching, never a fitted pose,
         # makes each shared generator dot product identically zero.
+        edge_normals = {}
         for triangle in triangles:
             for edge, literal in edges.items():
                 arena.work(32)
@@ -6653,9 +6726,13 @@ def _common_ray_cone_zero_volume(literals, constraints, a, b, level, arena, *, c
                         (edge[0] == triangle[1] and edge[1] == triangle[2]) or
                         (edge[0] == triangle[2] and edge[1] == triangle[0])):
                     continue
-                normal = _cross_bounds(box(edge[0]), box(edge[1]))
-                dots = tuple((Q(0), Q(0)) if i in shared else _dot_bounds(normal, box(i))
-                             for i in triangle)
+                normal = edge_normals.get(edge)
+                if normal is None:
+                    b0, b1 = int_box(edge[0]), int_box(edge[1])
+                    normal = edge_normals[edge] = (_cross_bounds(b0[0], b1[0]), b0[1]*b1[1])
+                nb, nd = normal
+                dots = tuple((0, 0, 1) if i in shared else (*_dot_bounds(nb, bi[0]), nd*bi[1])
+                             for i in triangle for bi in ((None,) if i in shared else (int_box(i),)))
                 arena.work(128*(3-len(shared)))
                 if all(dots[j][1] < 0 for j, i in enumerate(triangle) if i not in shared):
                     # A positive triangle has three independent generators;
@@ -6665,9 +6742,10 @@ def _common_ray_cone_zero_volume(literals, constraints, a, b, level, arena, *, c
                         triangle_literals=[list(edges[triangle[i], triangle[(i+1) % 3]]) for i in range(3)],
                         separator_literal=list(literal),
                         structural_zero_generator_indices=[j for j, i in enumerate(triangle) if i in shared],
-                        determinant_bounds=list(map(_qtext, orientation)),
-                        separator_dot_bounds=[list(map(_qtext, row)) for row in dots])
-        axis_box = tuple((q, q) for q in axis)
+                        determinant_bounds=[_qtext(Q(orientation[0], orientation[2])),
+                                            _qtext(Q(orientation[1], orientation[2]))],
+                        separator_dot_bounds=[[_qtext(Q(lo, d)), _qtext(Q(hi, d))] for lo, hi, d in dots])
+        axis_box = tuple((q, q) for q in axis_i)
         for at, first in enumerate(triangles):
             for second in triangles[at+1:]:
                 arena.work(32)
@@ -6677,13 +6755,16 @@ def _common_ray_cone_zero_volume(literals, constraints, a, b, level, arena, *, c
                 common = next(iter(shared))
                 # Coaxial paths preserve an axial ray: its meridian normal
                 # is identically zero and cannot separate positive cones.
-                if not any(O._cross(axis, keys[common][0])):
+                if _collinear_int(axis_i, _cleared(keys[common][0])[0]):
                     continue
                 orientation = tuple(determinant(t) for t in (first, second))
                 if any(bounds[0] <= 0 for bounds in orientation):
                     continue
-                normal = _cross_bounds(axis_box, box(common))
-                dots = tuple(tuple(_dot_bounds(normal, box(i)) for i in t if i != common)
+                cb = int_box(common)
+                normal = _cross_bounds(axis_box, cb[0])
+                nd = axis_d*cb[1]
+                dots = tuple(tuple((*_dot_bounds(normal, bi[0]), nd*bi[1])
+                                   for i in t if i != common for bi in (int_box(i),))
                              for t in (first, second))
                 sides = tuple(-1 if all(v[1] < 0 for v in row) else
                               1 if all(v[0] > 0 for v in row) else 0 for row in dots)
@@ -6696,8 +6777,8 @@ def _common_ray_cone_zero_volume(literals, constraints, a, b, level, arena, *, c
                         common_ray_direction=_store_vec(keys[common][0]),
                         common_ray_angular_velocity=_store_vec(keys[common][1]),
                         common_ray_prior_phase=_store_vec(keys[common][2]),
-                        determinant_bounds=[list(map(_qtext, row)) for row in orientation],
-                        separator_dot_bounds=[[list(map(_qtext, v)) for v in row] for row in dots])
+                        determinant_bounds=[[_qtext(Q(lo, d)), _qtext(Q(hi, d))] for lo, hi, d in orientation],
+                        separator_dot_bounds=[[[_qtext(Q(lo, d)), _qtext(Q(hi, d))] for lo, hi, d in row] for row in dots])
         # Distinct histories can move along the same invariant plane without
         # sharing a ray PATH. No approximate equality of normals or endpoints
         # is needed: all ordered rotations were proved coaxial above, hence
@@ -6721,7 +6802,7 @@ def _common_ray_cone_zero_volume(literals, constraints, a, b, level, arena, *, c
                     triangle_literals=[[list(edges[t[i], t[(i+1) % 3]]) for i in range(3)]
                                        for t in (first, second)],
                     rotation_axis=_store_vec(axis),
-                    determinant_bounds=[list(map(_qtext, row)) for row in orientation],
+                    determinant_bounds=[[_qtext(Q(lo, d)), _qtext(Q(hi, d))] for lo, hi, d in orientation],
                     invariant_axis_projections=[list(map(_qtext, (projections[i] for i in t)))
                                                 for t in (first, second)],
                     scope='zero volume only; no face-area, flux or material-debit claim')
@@ -6753,7 +6834,8 @@ def _common_ray_cone_zero_volume(literals, constraints, a, b, level, arena, *, c
                         return dict(kind='exact-cone-voxel-zero-volume',
                             triangle_literals=[list(edges[triangle[i], triangle[(i+1) % 3]]) for i in range(3)],
                             separator_normal=_store_vec(normal), voxel_minimum=_qtext(minimum),
-                            determinant_bounds=list(map(_qtext, orientation)),
+                            determinant_bounds=[_qtext(Q(orientation[0], orientation[2])),
+                                                _qtext(Q(orientation[1], orientation[2]))],
                             separator_dot_bounds=[list(map(_qtext, pair)) for pair in dots],
                             scope='zero volume only; no face-area, flux or material-debit claim')
     return None
@@ -6960,7 +7042,7 @@ def _component_zero_proofs(cell, literals, constraints, time, level, arena, deta
     cone_bit = 1 << level if _cone_query is not None and 0 <= level < 64 else 0
     zero_certificate = None
     if not contained and (not cone_bit or not (_cone_query.declined_cone_levels & cone_bit)):
-        zero_certificate = _common_ray_cone_zero_volume(literals, constraints, time, time, level, arena)
+        zero_certificate = _common_ray_cone_zero_volume(literals, constraints, time, time, level, arena, _shared=shared)
         if zero_certificate is None and cone_bit:
             # Bounded integer bookkeeping only; no geometric arithmetic or
             # expandable level collection is performed by a reuse hit.
