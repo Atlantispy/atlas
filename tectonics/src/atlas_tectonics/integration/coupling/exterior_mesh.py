@@ -488,20 +488,7 @@ def _candidate_pairs(entries, arena, keep=None):
     return sorted(pairs)
 
 
-def _cleared(values, gmp=None):
-    """The same exact rationals as integers over one positive denominator (native integers for gmp)."""
-    if gmp is not None:
-        if len(values) == 3:
-            v0, v1, v2 = values
-            denom, numer = gmp.denom, gmp.numer
-            d0, d1, d2 = denom(v0), denom(v1), denom(v2)
-            scale = gmp.lcm(d0, d1, d2)
-            return (numer(v0)*(scale//d0), numer(v1)*(scale//d1), numer(v2)*(scale//d2)), scale
-        denominators = tuple(map(gmp.denom, values))
-        scale = gmp.lcm(*denominators)
-        return tuple(gmp.numer(q)*(scale//d) for q, d in zip(values, denominators, strict=True)), scale
-    scale = math.lcm(*(q.denominator for q in values))
-    return tuple(q.numerator*(scale//q.denominator) for q in values), scale
+_cleared = W._cleared
 
 
 def _signed_face(face, sign, centre, centre_scale, *, exact=None, gmp=None):

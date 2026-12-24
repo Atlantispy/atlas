@@ -82,6 +82,22 @@ def _decode_mpq(pair, mpq):
     return mpq(int(pair[0], 16), int(pair[1], 16))
 
 
+def _cleared(values, gmp=None):
+    """The same exact rationals as integers over one positive denominator (native integers for gmp)."""
+    if gmp is not None:
+        if len(values) == 3:
+            v0, v1, v2 = values
+            denom, numer = gmp.denom, gmp.numer
+            d0, d1, d2 = denom(v0), denom(v1), denom(v2)
+            scale = gmp.lcm(d0, d1, d2)
+            return (numer(v0)*(scale//d0), numer(v1)*(scale//d1), numer(v2)*(scale//d2)), scale
+        denominators = tuple(map(gmp.denom, values))
+        scale = gmp.lcm(*denominators)
+        return tuple(gmp.numer(q)*(scale//d) for q, d in zip(values, denominators, strict=True)), scale
+    scale = math.lcm(*(q.denominator for q in values))
+    return tuple(q.numerator*(scale//q.denominator) for q in values), scale
+
+
 def _quantum(width, max_leaves):
     """Outward precision allocation: total added width <= requested width/2."""
     if not width:

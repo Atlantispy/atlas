@@ -3,6 +3,15 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev691 - 2026-12-24
+
+- To enclose a turning direction over a time range, `_wp23_rotation_compute` adds up a series of terms. It used to reduce every fraction in every term. It now finds the number of terms first, builds them as whole numbers over shared denominators, and reduces once at the end. The enclosures and work counts are the same. This is the route with GMP. The route without it is unchanged.
+- A private comparison of 1,792 cases with the old function gave equal enclosures and work. Eight existing rotation and table tests passed. A saved IV2 sample (5,058 walls of 112 sampled supports) gave the accepted answers and work counts, the same highest booking as `dev688` (2,195,867,408 bytes), and nothing left booked.
+- On the 7,399 rotation calculations kept from that sample, the function's CPU time fell from 1.500 to 0.812 s (single-threaded, best of three). This was measured before the booking formula below was made smaller, with the same arithmetic. No saving over the whole wall sample was shown: two passes of the same code differed by about as much as the expected saving. Contacts use the same function, but saved contacts weren't run.
+- Temporary memory is now booked once per calculation, from a proved limit on the size of every term. As before, the booking doesn't cover every temporary number of the final bounds. One made-up case, which mixes very long and very short numbers, booked 12.089 times as much as before. A budget close to its limit could therefore refuse a calculation that used to pass, or pass one that used to be refused. A memory refusal now comes after the search for the number of terms, so it reports more work done.
+- `_cleared` moved unchanged from `coupling/exterior_mesh.py` to `geometry/wall_measures.py`. The old import still works.
+- `atlas-shared` remains at `0.1.56`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev690 - 2026-12-24
 
 - In `differential_geometry.py`, `_corotating_plane_pair_zero_volume` and `_common_ray_cone_zero_volume` (with local helpers `_collinear_int` and `_clear_int_box`, and optional `decoded_key` on `_constraint_edge_ray_paths`) reuse `exterior_mesh._cleared` via local imports to run collinearity checks, cross products, dot bounds, and determinant bounds on cleared integers with one rational reduction on output. `_common_ray_cone_zero_volume` also reuses read-only `_shared.planes` decoded keys when supplied by `_component_zero_proofs`, caches entry crosses in `_corotating_plane_pair_zero_volume`, and memoizes `prior_theta` (in `canonical`), `int_boxes`, and `edge_normals`.

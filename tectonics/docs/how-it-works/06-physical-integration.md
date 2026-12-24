@@ -3328,7 +3328,10 @@ results can also be shared by the jobs of one worker process: exact rotations
 replay their work charges on a hit, and jet columns built on them are reused for
 the two interval classes whose point and product read no budget. The lookup comes
 before the exact rotation is converted to decimal bounds, so a stored result
-costs no conversion. A conversion rounds the lower end only down and the upper
+costs no conversion. With GMP, the rotation series finds its number of terms first, then
+builds them as whole numbers over shared denominators and reduces once at the end. Its
+temporary memory is booked once, from a proved limit on the size of every term.
+A conversion rounds the lower end only down and the upper
 end only up. At the precision used for moving walls, each new rotated range is also
 rounded outward to a short binary fraction. Each end moves by less than `2^-64` of the
 error the rotation series already allows on that side. The length of the numbers then

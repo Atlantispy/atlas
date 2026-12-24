@@ -1397,10 +1397,6 @@ _ROTATION_TABLE = BoundedLRUMemo(
 )
 
 
-def _wp23_bits(value):
-    return max(1, int(value.numerator).bit_length()+int(value.denominator).bit_length())
-
-
 def _wp23_scale(interval, factor):
     # interval is ordered (lo <= hi), so the factor's sign orders the products.
     if factor >= 0:
@@ -1417,48 +1413,25 @@ def _wp23_cross_fixed(fixed, box):
     return tuple(out)
 
 
-def _wp23_basis(degree, a, b):
-    """_wp23_bernstein's shared values for one degree and interval, a <= b (mpq).
-
-    Off a single point t = step*x, so [a,b] becomes the whole numbers start..start+span.
-    """
-    if a == b:
-        return tuple(a**k for k in range(degree+1))
+def _wp23_grid(degree, a, b):
+    """The whole-number grid t = step*x that takes [a,b], a < b (mpq), to start..start+span."""
     width = b-a
     ratio = a/width
     start, span = ratio.numerator, ratio.denominator
-    step = width/span
     choose = tuple(math.comb(degree, k) for k in range(degree+1))
     common = math.lcm(*choose)
-    return (tuple(step**k for k in range(degree+1)), start,
-            tuple(span**k*(common//choose[k]) for k in range(degree+1)), common)
+    return width/span, start, tuple(span**k*(common//choose[k]) for k in range(degree+1)), common
 
 
-def _wp23_bernstein(coefficients, a, b, basis=None):
-    """_bernstein_range_fraction's exact arithmetic on mpq values (mpq in, mpq out).
-
-    Whole numbers over one denominator, reduced once at the end: reducing every sum cost most of the time.
-    """
-    degree = len(coefficients)-1
-    if basis is None:
-        basis = _wp23_basis(degree, a, b)
-    if a == b:
-        low = high = type(a)(0)
-        for k in range(degree+1):
-            p = _wp23_scale(coefficients[k], basis[k])
-            low += p[0]; high += p[1]
-        return low, high
-    powers, start, scales, common = basis
-    pairs = [(lo*power, hi*power) for (lo, hi), power in zip(coefficients, powers)]     # every step is positive
-    whole = _exact_backend.library().lcm(*(q.denominator for pair in pairs for q in pair))
-    lows = [lo.numerator*(whole//lo.denominator) for lo, _ in pairs]
-    highs = [hi.numerator*(whole//hi.denominator) for _, hi in pairs]
+def _wp23_extremes(lows, highs, start, scales):
+    """The least and greatest Bernstein coefficients on _wp23_grid, over its common factor. Changes both lists."""
+    degree = len(lows)-1
     if start:       # the powers of x-start; a negative start swaps the ends at each step
         below, above = (lows, highs) if start > 0 else (highs, lows)
         for j in range(degree):
             for k in range(degree-1, j-1, -1):
                 lows[k], highs[k] = lows[k]+start*below[k+1], highs[k]+start*above[k+1]
-    ends, common = [], whole*common
+    ends = []
     for values, pick in ((lows, min), (highs, max)):
         values = [value*scale for value, scale in zip(values, scales)]
         best = values[0]
@@ -1466,8 +1439,28 @@ def _wp23_bernstein(coefficients, a, b, basis=None):
             for k in range(j):
                 values[k] += values[k+1]
             best = pick(best, values[0])
-        ends.append(type(a)(best, common))
-    return tuple(ends)
+        ends.append(best)
+    return ends
+
+
+def _wp23_bernstein(coefficients, a, b):
+    """_bernstein_range_fraction's exact arithmetic on mpq values (mpq in, mpq out).
+
+    Whole numbers over one denominator, reduced once at the end: reducing every sum cost most of the time.
+    """
+    degree = len(coefficients)-1
+    if a == b:
+        low = high = type(a)(0)
+        for k in range(degree+1):
+            p = _wp23_scale(coefficients[k], a**k)
+            low += p[0]; high += p[1]
+        return low, high
+    step, start, scales, common = _wp23_grid(degree, a, b)
+    powers = (step**k for k in range(degree+1))     # all positive
+    pairs = [(lo*power, hi*power) for (lo, hi), power in zip(coefficients, powers, strict=True)]
+    whole = _exact_backend.library().lcm(*(q.denominator for pair in pairs for q in pair))
+    ends = _wp23_extremes(*([q.numerator*(whole//q.denominator) for q in side] for side in zip(*pairs)), start, scales)
+    return tuple(type(a)(end, whole*common) for end in ends)
 
 
 def _bernstein_range(coefficients, a, b):
@@ -1482,65 +1475,83 @@ def _bernstein_range(coefficients, a, b):
     return _wp23_fraction(low), _wp23_fraction(high)
 
 
-def _wp23_rotation_compute(vector, omega, a, b, level, arena, charges, mpq, reserves=None):
-    """_rotation_boxes_fraction on mpq values; records each arena.work charge."""
+def _wp23_rotation_compute(vector, omega, a, b, level, arena, library):
+    """_rotation_boxes_fraction in whole numbers: the same enclosure, then its work and its one temporary booking.
+
+    Term k is a whole-number box over box_den*spin_den**k*k!, so no step reduces a fraction. The scalar majorant
+    gives the order first, and with it a bound on every term's size for the booking. As before, the booking covers
+    the inputs, the tail and the terms, not each temporary number of the Bernstein step.
+    """
     if not any(omega) or a == b == 0:
-        return vector
-    w = tuple(mpq(q) for q in omega)
-    box = tuple((mpq(lo), mpq(hi)) for lo, hi in vector)
-    first = _wp23_cross_fixed(w, box)
-    second = _wp23_cross_fixed(w, first)
-    inactive = tuple(first[j][0] == first[j][1] == second[j][0] == second[j][1] == 0 for j in range(3))
+        return vector, 0, 0
+    mpq = library.mpq
+    spin, spin_den = W._cleared(omega, library)
+    ends, box_den = W._cleared([q for pair in vector for q in pair], library)
+    box = tuple(zip(ends[::2], ends[1::2], strict=True))
+    first = _wp23_cross_fixed(spin, box)
+    second = _wp23_cross_fixed(spin, first)
+    inactive = tuple(not any((*first[j], *second[j])) for j in range(3))
     if all(inactive):
-        return vector
-    norm = max(max(abs(lo), abs(hi)) for lo, hi in box)
-    matrix_norm = max(abs(w[1])+abs(w[2]), abs(w[0])+abs(w[2]), abs(w[0])+abs(w[1]))
-    qa, qb = mpq(a), mpq(b)
-    time = max(abs(qa), abs(qb))
-    target = norm/mpq(2**(32+2*level))
-    terms, term, major, order = [box], box, norm, 0
-    budget = V.select_budget(arena.resource)
-    # The bits of the fixed operands and of earlier terms are kept between reservations.
-    fixed_bits = sum(_wp23_bits(q) for q in (*w, qa, qb))
-    term_bits = 0
-    while True:
-        following = major*matrix_norm/(order+1)
-        ratio = time*matrix_norm/(order+2)
-        if ratio < 1 and following*time**(order+1)/(1-ratio) <= target:
-            tail = following/(1-ratio)
-            break
-        charges.append(128+32*order)
-        arena.work(128+32*order)
-        latest = sum(_wp23_bits(q) for pair in term for q in pair)
-        term_bits += latest
-        reserve_size = _wp23_work_bytes(fixed_bits+_wp23_bits(major)+latest, 12)
-        if reserves is not None:
-            reserves.append(reserve_size)
-        with budget.reserve(reserve_size, category='i03-physical-volume'):
-            # Orders 0 and 1 are the cross products already taken for the inactive test.
-            term = tuple((lo/(order+1), hi/(order+1)) for lo, hi in (
-                first if order == 0 else second if order == 1 else _wp23_cross_fixed(w, term)))
-            terms.append(term)
-            major = following
-            order += 1
-    charges.append(128*len(terms)**2)
-    arena.work(128*len(terms)**2)
-    zero = mpq(0)
-    term_bits += sum(_wp23_bits(q) for pair in term for q in pair)
-    reserve_size = _wp23_work_bytes(fixed_bits+_wp23_bits(tail)+term_bits, 6+6*len(terms))
-    if reserves is not None:
-        reserves.append(reserve_size)
-    with budget.reserve(reserve_size, category='i03-physical-volume'):
+        return vector, 0, 0
+    largest, x, y, z = max(map(abs, ends)), *map(abs, spin)
+    spread = max(y+z, x+z, x+y)
+    norm, time = mpq(largest, box_den), mpq(max(abs(a), abs(b)))
+    growth = time*mpq(spread, spin_den)
+    # major is norm*growth**(order+1)/(order+1)!, the first omitted term at the largest |t|.
+    target, major, order = norm/2**(32+2*level), norm*growth, 0
+    while growth >= order+2 or major/(1-growth/(order+2)) > target:
+        arena.work(128+32*order)    # before each longer number, so that a work limit stops a long search
+        order += 1
+        major *= growth/(order+1)
+    reach = major/(1-growth/(order+2))      # the whole tail there
+    last = 128*(order+1)**2
+    arena.work(last)
+    # No whole number in term k exceeds largest*spread**k, and the terms share their denominators.
+    size = _wp23_work_bytes(sum(q.numerator.bit_length()+q.denominator.bit_length() for q in (*omega, a, b, reach))
+                            + box_den.bit_length()+spin_den.bit_length()
+                            + 3*(order+1)*(2*largest.bit_length()+order*spread.bit_length()), 6*order+12)
+    with V.select_budget(arena.resource).reserve(size, category='i03-physical-volume'):
+        terms = [box, first, second][:order+1]
+        while len(terms) <= order:
+            terms.append(_wp23_cross_fixed(spin, terms[-1]))
+        point = a == b
+        if point:
+            step = mpq(a)
+        else:
+            step, start, scales, common = _wp23_grid(order+1, mpq(a), mpq(b))
+        # In powers of t/step, term k is its whole numbers times factors[k], over den.
+        turn = step/spin_den
+        up, down = turn.numerator, turn.denominator
+        factors, scale = [], 1
+        for k in range(order, -1, -1):
+            factors.append(up**k*scale)
+            scale *= down*max(k, 1)
+        den = box_den*scale//down
+        tail = reach*(abs(step)/time)**(order+1)
+        whole = library.lcm(den, tail.denominator)
+        factors = [factor*(whole//den) for factor in reversed(factors)]
+        tail = tail.numerator*(whole//tail.denominator)
+        quantum = W._quantum(_wp23_fraction(norm), 1 << 350) if level == 128 else None      # _short_box's grid
         out = []
-        basis = _wp23_basis(len(terms), qa, qb)
         for j in range(3):
-            if inactive[j] and all(t[j][0] == t[j][1] == 0 for t in terms[3:]):
-                out.append(vector[j])    # every term past the box is zero: the polynomial is the box itself
-                continue
-            coefficients = tuple(t[j] for t in terms)+(((zero, zero) if inactive[j] else (-tail, tail)),)
-            low, high = _wp23_bernstein(coefficients, qa, qb, basis)
-            out.append((_wp23_fraction(low), _wp23_fraction(high)))
-        return _short_box(tuple(out), norm, level)
+            if inactive[j] and not any(q for term in terms[3:] for q in term[j]):
+                low, high, over = *box[j], box_den     # every term past the box is zero: the polynomial is the box itself
+            else:
+                pairs = [_wp23_scale(term[j], factor) for term, factor in zip(terms, factors, strict=True)]
+                pairs.append((0, 0) if inactive[j] else (-tail, tail))
+                lows, highs = map(list, zip(*pairs, strict=True))
+                if point:
+                    low, high, over = sum(lows), sum(highs), whole
+                else:
+                    (low, high), over = _wp23_extremes(lows, highs, start, scales), whole*common
+            if quantum is None or low == high:
+                pair = mpq(low, over), mpq(high, over)
+            else:       # rounded outward without reducing the long fraction first
+                over *= quantum.numerator
+                pair = tuple(mpq(q*quantum.numerator, quantum.denominator) for q in (
+                    low*quantum.denominator//over, -(-high*quantum.denominator//over)))
+            out.append(tuple(map(_wp23_fraction, pair)))
+    return tuple(out), 128*order+16*order*(order-1)+last, size
 
 
 def _rotation_boxes(vector, omega, a, b, level, arena):
@@ -1568,10 +1579,8 @@ def _rotation_boxes(vector, omega, a, b, level, arena):
             return result
     entry = _ROTATION_TABLE.get('a', key)
     if entry is None:
-        charges, reserves = [], []
-        result = _wp23_rotation_compute(vector, omega, a, b, level, arena, charges, library.mpq, reserves)
-        # A hit charges the work at once, then books the largest temporary step: the same units, and never a lower peak.
-        entry = (result, (sum(charges),), max(reserves)) if charges else (result, (), 0)
+        result, work, size = _wp23_rotation_compute(vector, omega, a, b, level, arena, library)
+        entry = result, (work,) if work else (), size
         _ROTATION_TABLE.put('a', key, entry)
     else:
         _replay(arena, entry[1])
