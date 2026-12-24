@@ -3,6 +3,21 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev700 - 2026-12-24
+
+### Bugfixes
+
+- Plate-boundary belts now use a temperature that changes evenly with depth inside each rock layer. They used one temperature per layer, which put strength up to 3.9% off the declared linear geotherm on 14 sampled continental columns at fixed slip. Depth order 16 now keeps all 14 within 0.1% (0.029% at worst); order 8 doesn't (0.125%). **Ocean columns still miss 0.1%:** on 4 sampled columns the worst error fell from 13.0% to 1.5%, at either order. The coupled result hasn't been measured against 0.1% (#138).
+- **Belt results change.** The coupled route is now `d1d2_endpoint_fixed_point_v2`. Saved histories with belts still open and continue. Their earlier belt intervals are kept as saved and labelled "recorded, not replayed", because this version can't reproduce them. In a check, a saved interval from dev698 took a new interval and reopened, and its saved record didn't change (#138).
+
+### Documentation
+
+- The guide and port record no longer say that replaying a saved history compares every part of each record. It compares the state at the end of the interval.
+
+### Tests
+
+- Removed an expected-failure test for a prediction that was withdrawn as a mistake: that doubling the torque raises the plastic share of a belt's work. It now rises on that fixture (0.621 to 0.694), but it isn't a requirement. The causal-start record keeps both sets of figures (#138).
+
 ## 0.1.0.dev699 - 2026-12-24
 
 ### Bugfixes
