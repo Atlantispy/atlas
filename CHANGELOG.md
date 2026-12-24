@@ -3,6 +3,16 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev697 - 2026-12-24
+
+### Features
+
+- The regional 3-D multigrid solver now accepts the enriched pressure space. Name `method='multigrid'` with `pressure_space='q1-p0'` to use it. Automatic selection still picks GMRES for that space, and `q1` results are unchanged. With 16 cells a side, the multigrid answer differs from the saved GMRES answer by up to 1.3e-8 in gross force, gross torque and divergence, which misses that comparison's 1e-9 limit. A separate correction of the same discrete equations moves the multigrid answer by at most 4.6e-13 (#138).
+
+### Tests
+
+- The quick checks now run the 20 endpoint carry tests in a seeded interpreter. They were being skipped without one.
+
 ## 0.1.0.dev696 - 2026-12-24
 
 ### Optimisations
