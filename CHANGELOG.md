@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev684 - 2026-12-24
+
+- To cut the shape of a moving plate wall, Atlas checks which side of a line each corner is on. It used to work out all 13 terms of a series for each corner, although the side needs only the first two. The compiled wall route now works out those two, and fills in the rest only when a later step reads them. It also valued the last corner of each shape twice. It now does so once, unless valuing it used the shared-rotation helper, which counts work every time and can give a different second value.
+- In a saved IV2 sample (5,058 walls of 112 sampled supports) under single-threaded settings, every answer and work count was the same. CPU time fell from 14.625 to 13.047 s (10.8%) in one run of each on `dev682`, old version first. The same old code took 15.562 s in another run, so the time is only a rough guide. Highest sampled memory was 328 MB before and 341 MB after. No whole-interval saving is claimed.
+- If a term that nothing reads is too large to store, the old route stopped with an error. The new one doesn't work that term out, so it can finish. The switch back to the full route when one of the first two terms is out of range wasn't exercised.
+- `atlas-shared` remains at `0.1.56`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev683 - 2026-12-24
 
 - In the GMP polygon-clipping chain (`exact_gmp._Chain2`), `clip` now clears each cutting line from `Fraction` numerator/denominator pairs onto `mpz` coefficients over a common positive denominator once per clip, evaluates vertex signs as integer numerators and denominators with `has_neg`/`has_pos` flags (preserving the all-zero keeps-polygon convention), replaces `sp*sq < 0` with explicit opposite-sign checks, builds crossing fractions directly as `mpq(na*db, na*db - nb*da)`, unrolls the vertex interpolation tuple, and updates the refusal cleanup `del` list for every new native intermediate. `integral` accumulates unscaled triangle terms and divides by `6` once outside the loop. The `_Chain2` docstring now says it gives the reference body's values; `_work()`, `_retain()`, `width_cache`, `_Res` identity on no-op clips, vertex order and deduplication stay unchanged.

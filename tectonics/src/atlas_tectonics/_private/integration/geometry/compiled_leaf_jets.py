@@ -1953,7 +1953,14 @@ def _fast_clip(
     classification=None,
     intersection=None,
     origin_crossing=None,
+    lazy_orders=False,
 ):
+    """Clip poly by line.
+
+    With lazy_orders, a vertex's line value holds orders 0 and 1 only until something reads the rest, since a side needs
+    no more; guard also gets complete(value, index), which fills them in place. The closing vertex is evaluated once,
+    unless guard adds its index to repeat, its last argument, because another call charges work or gives another value.
+    """
     n_poly = len(poly)
     if not n_poly:
         return ()
@@ -1988,6 +1995,30 @@ def _fast_clip(
         j_add(p0, p1, out=s)
         return j_add(s, l2)
 
+    pending = set()         # vertices whose current value still lacks orders 2 and up
+    repeat = set()
+    if lazy_orders:
+        mul, add, ws, iws = backend._njit_jet_mul, backend._njit_jet_add, backend.ws, backend.iws
+        h0, h1, h2, u0, u1 = l0[:2], l1[:2], l2[:2], t0[:2], t1[:2]
+
+    def leading(pt):
+        out = fast_empty_jet()
+        if (mul(h0, pt[0][:2], u0, ws, iws) or mul(h1, pt[1][:2], u1, ws, iws) or add(u0, u1, u0, ws)
+                or add(u0, h2, out[:2], ws)):
+            return None     # outside the limb range: the full route has its own decimal fallback
+        return out
+
+    def complete(v, index):
+        if index in pending:
+            pending.discard(index)
+            v[1:] = eval_line(poly[index])[1:]
+
+    def zero(v, index):
+        if not is_zero(v[:2]):
+            return False
+        complete(v, index)
+        return is_zero(v)
+
     def value(point, index):
         p2 = point[2]
         if identity in p2:
@@ -1997,9 +2028,13 @@ def _fast_clip(
             if proved:
                 result = new_owning_jet()
             else:
-                result = eval_line(point)
+                result = leading(point) if lazy_orders else None
+                if result is None:
+                    result = eval_line(point)
+                else:
+                    pending.add(index)
         if guard is not None:
-            result = guard(identity, index, n_poly, result, p2)
+            result = guard(identity, index, n_poly, result, p2, *((complete, repeat) if lazy_orders else ()))
         return result, proved
 
     def inside(v, index):
@@ -2016,19 +2051,22 @@ def _fast_clip(
 
     out = []
     previous = poly[-1]
-    old, _ = value(previous, n_poly - 1)
-    old_inside = inside(old, n_poly - 1)
-    tag_last = False
     last_idx = n_poly - 1
+    closing = value(previous, last_idx)
+    old = closing[0]
+    old_inside = inside(old, last_idx)
+    if not lazy_orders or last_idx in repeat:
+        closing = None
+    tag_last = False
     orig_tok = T._PHYSICAL_ORIGIN
 
     for index, point in enumerate(poly):
         p2 = point[2]
-        current, proved = value(point, index)
+        current, proved = closing if closing is not None and index == last_idx else value(point, index)
         current_inside = inside(current, index)
         skip_on_cut = False
         if current_inside != old_inside:
-            on_cut = previous if is_zero(old) else (point if is_zero(current) else None)
+            on_cut = previous if zero(old, index - 1 if index else last_idx) else (point if zero(current, index) else None)
             if on_cut is point and current_inside:
                 skip_on_cut = True
             elif on_cut is previous and old_inside:
@@ -2061,6 +2099,8 @@ def _fast_clip(
                 if crossing is None and intersection is not None:
                     crossing = intersection(line, active)
                 if crossing is None:
+                    complete(old, index - 1 if index else last_idx)
+                    complete(current, index)
                     fraction = j_div(old, j_sub(old, current))
                     crossing = (
                         j_add(previous[0], j_mul(fraction, j_sub(point[0], previous[0]))),
@@ -3794,16 +3834,18 @@ def make_face_leaf_evaluator(
         def classify(identity, index, count):
             return open_signs.get((identity, index, count))
 
-        def guard(identity, index, count, value, active):
+        def guard(identity, index, count, value, active, complete, repeat):
             key = identity, index, count
             if _strict_straddle(value[0]) and identity in signs:
                 correlated = fixed_corner(identity, active, jet_ops)
                 if correlated is None and (not offset_face or radius is None):
+                    repeat.add(index)           # shared_rotation charges its work on every call
                     corr_dec = shared_rotation(identity, active, bounds, J)
                     if corr_dec is not None:
                         correlated = be.require_jet_arr(corr_dec)
                 if correlated is not None:
                     correlated = be.jet_scale_q(correlated, signs[identity])
+                    complete(value, index)
                     value = be.jet_intersect(value, correlated)
             if radius is None:
                 ref_iv = np.empty((2, R), dtype=np.int64)
@@ -3835,6 +3877,7 @@ def make_face_leaf_evaluator(
                             coefficients = derivatives[0]
                             if coefficients is not None:
                                 signed = tuple(signs[identity] * q for q in coefficients)
+                                complete(value, index)
                                 departure, open_sign = T._endpoint_departure(signed, be.arr_to_jet(value), bounds[1], J)
                                 if departure is not None:
                                     if not _LIMBS.pair_to_arr(departure, _g_tmp):
@@ -3851,10 +3894,12 @@ def make_face_leaf_evaluator(
                 if (attempt or not offset_face or not _strict_straddle(_g_pair) or key in open_signs
                         or identity not in signs):
                     break
+                repeat.add(index)
                 corr_dec = shared_rotation(identity, active, bounds, J)
                 if corr_dec is None:
                     break
                 corr_arr = be.jet_scale_q(be.require_jet_arr(corr_dec), signs[identity])
+                complete(value, index)
                 value = be.jet_intersect(value, corr_arr)
             if event_hint is not None and _strict_straddle(_g_pair) and key not in open_signs:
                 event_hint[0] = T._time_event_split(
@@ -3874,7 +3919,7 @@ def make_face_leaf_evaluator(
                 be, polygon, line, name,
                 incidence=contains, guard=guard, classification=classify,
                 intersection=lambda cut, active, name=name: intersection(cut, active, name),
-                origin_crossing=origin_crossing,
+                origin_crossing=origin_crossing, lazy_orders=True,
             )
             if not polygon:
                 return (be._zero_jet, be._zero_jet)
@@ -3884,7 +3929,7 @@ def make_face_leaf_evaluator(
                 be, polygon, line, velocity_name,
                 incidence=contains, guard=guard, classification=classify,
                 intersection=lambda cut, active, velocity_name=velocity_name: intersection(cut, active, velocity_name),
-                origin_crossing=origin_crossing,
+                origin_crossing=origin_crossing, lazy_orders=True,
             )
             if radial_cut:
                 centred = tuple(

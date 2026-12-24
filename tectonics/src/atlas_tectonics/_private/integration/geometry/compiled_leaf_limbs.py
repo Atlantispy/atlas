@@ -841,13 +841,13 @@ def sub_interval(a, b, out, ws):
 
 @njit(cache=True)
 def _classes(a, live, pt, cl, wa, wb):
-    for k in range(N1):
+    for k in range(len(a)):
         live[k], pt[k], cl[k] = _classify_ends(a[k, 0], a[k, 1], wa, wb)
 
 
 @njit(cache=True)
 def _jet_is_zero(a):
-    for k in range(N1):
+    for k in range(len(a)):
         if not _iszero(a[k, 0]) or not _iszero(a[k, 1]):
             return False
     return True
@@ -855,7 +855,7 @@ def _jet_is_zero(a):
 
 @njit(cache=True)
 def _zero_jet(out):
-    for k in range(N1):
+    for k in range(len(out)):
         for e in range(2):
             for i in range(R):
                 out[k, e, i] = 0
@@ -863,7 +863,7 @@ def _zero_jet(out):
 
 @njit(cache=True)
 def _copy_jet(dst, src):
-    for k in range(N1):
+    for k in range(len(src)):
         for e in range(2):
             for i in range(R):
                 dst[k, e, i] = src[k, e, i]
@@ -871,7 +871,11 @@ def _copy_jet(dst, src):
 
 @njit(cache=True)
 def jet_mul(a, b, out, ws, iws):
-    """Tuned out[:] = _gpy_mul(J, a, b) for plain Decimal jets; returns status."""
+    """Tuned out[:] = _gpy_mul(J, a, b) for plain Decimal jets; returns status.
+
+    Slices such as a[:2] give the same leading orders: an order reads no higher one.
+    """
+    n = len(out)
     c, t, wa, wb = ws[0], ws[1], ws[2], ws[3]
     p0, p1, tmp = ws[4, :R], ws[5, :R], ws[6, :R]
     la, pa, ca, lb, pb, cb = iws[0], iws[1], iws[2], iws[3], iws[4], iws[5]
@@ -880,7 +884,7 @@ def jet_mul(a, b, out, ws, iws):
     _classes(b, lb, pb, cb, wa, wb)
     nla = 0
     nlb = 0
-    for k in range(N1):
+    for k in range(n):
         if la[k]:
             la_idx[nla] = k
             nla += 1
@@ -896,7 +900,7 @@ def jet_mul(a, b, out, ws, iws):
             for e in range(2):
                 for r in range(R):
                     out[k, e, r] = 0
-        for k in range(fa, N1):
+        for k in range(fa, n):
             j = k - fa
             if lb[j]:
                 s = _product(a[fa], pa[fa], ca[fa], b[j], pb[j], cb[j], p0, p1, tmp, c, wa, wb)
@@ -919,7 +923,7 @@ def jet_mul(a, b, out, ws, iws):
             for e in range(2):
                 for r in range(R):
                     out[k, e, r] = 0
-        for k in range(fb, N1):
+        for k in range(fb, n):
             i = k - fb
             if la[i]:
                 s = _product(a[i], pa[i], ca[i], b[fb], pb[fb], cb[fb], p0, p1, tmp, c, wa, wb)
@@ -936,8 +940,8 @@ def jet_mul(a, b, out, ws, iws):
                     for r in range(R):
                         out[k, e, r] = 0
         return OK
-    if nla == N1 and nlb == N1:
-        for k in range(N1):
+    if nla == n and nlb == n:
+        for k in range(n):
             s = _product(a[0], pa[0], ca[0], b[k], pb[k], cb[k], p0, p1, tmp, c, wa, wb)
             if s:
                 return s
@@ -960,7 +964,7 @@ def jet_mul(a, b, out, ws, iws):
                     return s
         return OK
     use_a = nla <= nlb
-    for k in range(N1):
+    for k in range(n):
         live = False
         if use_a:
             for idx in range(nla):
@@ -1084,7 +1088,7 @@ def jet_add(a, b, out, ws):
         return OK
     c, t = ws[0], ws[1]
     p0, p1 = ws[4, :R], ws[5, :R]
-    for k in range(N1):
+    for k in range(len(out)):
         s = add(a[k, 0], b[k, 0], True, p0, c, t)
         if s:
             return s

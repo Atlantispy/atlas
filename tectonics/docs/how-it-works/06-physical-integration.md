@@ -3458,6 +3458,13 @@ installed cache generation in load-only mode without warming a new cache; if the
 cache is absent, incomplete, or fails installation, the worker clears
 `_compiled_leaf_factory` and falls back to pure `Decimal`.
 
+When this route cuts a wall shape, it first works out only orders 0 and 1 of each
+corner's series, because those settle which side of the line the corner is on. It
+fills in the higher orders only when a later step reads them, such as finding a
+crossing point. It values the last corner of each shape once, unless that used the
+shared-rotation helper. The helper counts work on every call, and a second call can
+give a wider value, so that corner is valued again.
+
 On the GMP wall-leaf clipping path (`exact_gmp._Chain2`), `clip` clears the
 cutting line once from `Fraction` numerators and denominators onto `mpz`
 coefficients over their least common positive denominator, evaluates each
