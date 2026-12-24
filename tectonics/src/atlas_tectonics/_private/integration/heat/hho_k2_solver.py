@@ -282,7 +282,7 @@ class _WindowedCSC:
 
 class _BlockTpl:
     __slots__ = ("deg", "W", "E", "L", "free", "inner", "outer", "first", "e_pos",
-                 "fixed_cols", "vary_cols", "local_n", "l_len", "e_len", "w_len")
+                 "local_n", "l_len", "e_len", "w_len")
 
     def __init__(self, interior, mask_local, first_local):
         deg = len(interior)
@@ -302,9 +302,6 @@ class _BlockTpl:
         self.W, self.E, self.L = W, E, L
         self.free, self.inner, self.outer = free, inner, outer
         self.first = first
-        # Recovery never changes the non-mean modes of neighbour and wall faces; every other column can change.
-        self.fixed_cols = _ro((10 + modes(ew_pos)).reshape(-1, 6)[:, 1:].ravel().astype(idx_dtype, copy=False))
-        self.vary_cols = _ro(np.delete(np.arange(10 + 6 * deg, dtype=idx_dtype), self.fixed_cols))
         self.e_pos = _ro(((E[::6] - 10) // 6).astype(np.int32, copy=False))
         self.local_n = 10 + 6 * deg
         self.l_len = len(L)
@@ -313,14 +310,14 @@ class _BlockTpl:
 
     @staticmethod
     def price(interior, fixed):
-        # Ten owning arrays, slots, scalar fields and tuple entry.
+        # Eight owning arrays, slots, scalar fields and tuple entry.
         deg = len(interior)
         e = int(np.count_nonzero(interior))
         w = int(np.count_nonzero(fixed))
         width = 4 if 10 + 6*deg <= _INDEX32_MAX else 8
         local = 10 + 6*(deg-e-w)
         indices = 6*w + 6*e + local + (local+6*e) + (local-1+e+w) + 5*e
-        return 1792 + width*(indices + 10 + 6*deg) + deg + 4*e
+        return 1536 + width*indices + deg + 4*e
 
 
 class _BlockView:
@@ -719,126 +716,106 @@ def _compile_action():
     def _tail(kh, kl, uh, ul, product):
         return ((kh*uh - product) + kh*ul + kl*uh) + kl*ul
 
+    @njit(fastmath=False, cache=False)
+    def _fold(x, n, err):
+        # Pairwise two_sum leaves at most four values in x and each rounding error in err. Returns both counts.
+        m = 0
+        while n > 4:
+            half = n >> 1
+            a, b, e = x[:half], x[n-half:n], err[m:m+half]
+            for j in range(half):
+                hi = a[j] + b[j]
+                v = hi - a[j]
+                e[j] = (a[j] - (hi - v)) + (b[j] - v)
+                a[j] = hi
+            m += half
+            n -= half
+        return n, m
+
+    @njit(fastmath=False, cache=False)
+    def _words(partials, n, shift, spare):
+        spare[:n] = partials[:n]
+        n = _fsum_add(spare, n, shift)
+        if n < 0:
+            return False, 0., 0.
+        h = _fsum_round(spare, n)
+        n = _fsum_add(spare, n, -h)
+        return n >= 0, h, _fsum_round(spare, n)
+
+    @njit(fastmath=False, cache=False)
+    def _row(row, split, work, partials, spare):
+        # The two words of the row's exact sum. Each _fold leaves errors about 2**-53 as large. Stop when none are left,
+        # or when twice their total size cannot change either word. Rounding is monotonic, so equal words at both ends
+        # of that bound are the answer.
+        width = len(row)
+        x, err = work[0], work[1]
+        for word in range(2):
+            value, high, low = split[3*word], split[3*word+1], split[3*word+2]
+            p, tail = x[2*word*width:(2*word+1)*width], x[(2*word+1)*width:(2*word+2)*width]
+            for j in range(width):
+                k = row[j]
+                a = SPLIT * k
+                kh = a - (a - k)
+                product = k * value[j]
+                p[j] = product
+                tail[j] = _tail(kh, k - kh, high[j], low[j], product)
+        n, size, level = 0, 4*width, 0
+        while True:
+            kept, size = _fold(x, size, err)
+            for j in range(kept):
+                n = _fsum_add(partials, n, x[j])
+                if n < 0:
+                    return False, 0., 0.
+            x, err = err, x
+            level += 1
+            if size == 0:
+                return _words(partials, n, 0., spare)
+            if level < 3:    # still too large to settle the second word
+                continue
+            for j in range(size):
+                err[j] = abs(x[j])
+            m = size
+            while m > 1:
+                half = m >> 1
+                a, b = err[:half], err[m-half:m]
+                for j in range(half):
+                    a[j] += b[j]
+                m -= half
+            bound = 2. * err[0]
+            words = _words(partials, n, bound, spare)
+            if words == _words(partials, n, -bound, spare):
+                return words
+
     @njit(nogil=True, fastmath=False, cache=False)
     def _apply(K, u, out):
         rows, width = K.shape
-        split = np.empty((width, 4))
+        split = np.empty((6, width))    # value, high and low part of each word
+        large = 0    # operands above 2**480 could overflow and go back to NumPy
         for j in range(width):
             for word in range(2):
                 value = u[j, word]
                 c = SPLIT * value
-                if not math.isfinite(c):
-                    return 1
                 high = c - (c - value)
-                split[j, 2*word] = high
-                split[j, 2*word+1] = value - high
-        partials = np.empty(128)
-        rest = np.empty((3, width))
+                split[3*word, j] = value
+                split[3*word+1, j] = high
+                split[3*word+2, j] = value - high
+                large |= not abs(value) <= 2.**480
+        partials, spare = np.empty(128), np.empty(128)
+        work = np.empty((2, 4*width))
         for i in range(rows):
-            n = 0
+            row = K[i]
             for j in range(width):
-                k = K[i, j]
-                a = SPLIT * k
-                if not math.isfinite(a):
-                    return 1
-                kh = a - (a - k)
-                kl = k - kh
-                p = k * u[j, 0]
-                n = _fsum_add(partials, n, p)
-                if n < 0:
-                    return 1
-                q = k * u[j, 1]
-                rest[0, j] = _tail(kh, kl, split[j, 0], split[j, 1], p)
-                rest[1, j] = q
-                rest[2, j] = _tail(kh, kl, split[j, 2], split[j, 3], q)
-            # Interleaving words can conceal overflow of the first block.
-            for block in range(3):
-                for j in range(width):
-                    n = _fsum_add(partials, n, rest[block, j])
-                    if n < 0:
-                        return 1
-            h = _fsum_round(partials, n)
-            n = _fsum_add(partials, n, -h)
-            if n < 0:
+                large |= not abs(row[j]) <= 2.**480
+            if large:
                 return 1
-            out[i, 0] = h
-            out[i, 1] = _fsum_round(partials, n)
-        return 0
+            done, out[i, 0], out[i, 1] = _row(row, split, work, partials, spare)
+            if not done:
+                return 1
+        return large
 
     source = types.Array(types.float64, 2, 'C', readonly=True)
     _apply.compile((source, source, types.float64[:, ::1]))
     _apply.disable_compile()
-
-    def _build_seeded():
-        @njit(nogil=True, fastmath=False, cache=False)
-        def _seeded(K, u, seeds, count, mass, out):
-            # _apply over some of each row's columns, continuing the exact partial sums saved for that row.
-            # With no out rows the sums are saved, not rounded. Status 1 returns the whole pass to action().
-            rows, width = K.shape
-            split = np.empty((width, 4))
-            for j in range(width):
-                for word in range(2):
-                    value = u[j, word]
-                    c = SPLIT * value
-                    if not math.isfinite(c):
-                        return 1
-                    high = c - (c - value)
-                    split[j, 2*word] = high
-                    split[j, 2*word+1] = value - high
-            partials = np.empty(128)
-            rest = np.empty((3, width))
-            for i in range(rows):
-                n = count[i]
-                for j in range(n):
-                    partials[j] = seeds[i, j]
-                total = mass[i]
-                for j in range(width):
-                    k = K[i, j]
-                    a = SPLIT * k
-                    if not math.isfinite(a):
-                        return 1
-                    kh = a - (a - k)
-                    kl = k - kh
-                    p = k * u[j, 0]
-                    n = _fsum_add(partials, n, p)
-                    if n < 0:
-                        return 1
-                    q = k * u[j, 1]
-                    rest[0, j] = _tail(kh, kl, split[j, 0], split[j, 1], p)
-                    rest[1, j] = q
-                    rest[2, j] = _tail(kh, kl, split[j, 2], split[j, 3], q)
-                    total += abs(p) + abs(rest[0, j]) + abs(q) + abs(rest[2, j])
-                # Terms are not added in _apply's order, so no order may overflow.
-                if not total < 2.**1000:
-                    return 1
-                for block in range(3):
-                    for j in range(width):
-                        n = _fsum_add(partials, n, rest[block, j])
-                        if n < 0:
-                            return 1
-                if len(out) == 0:
-                    if n > seeds.shape[1]:
-                        return 1
-                    for j in range(n):
-                        seeds[i, j] = partials[j]
-                    count[i] = n
-                    mass[i] = total
-                else:
-                    h = _fsum_round(partials, n)
-                    n = _fsum_add(partials, n, -h)
-                    if n < 0:
-                        return 1
-                    out[i, 0] = h
-                    out[i, 1] = _fsum_round(partials, n)
-            return 0
-
-        _seeded.compile((source, source, types.float64[:, ::1], types.int64[::1], types.float64[::1],
-                         types.float64[:, ::1]))
-        _seeded.disable_compile()
-        return _seeded
-
-    global _compiled_seeded_action
-    _compiled_seeded_action = L2._compile_route(_build_seeded)[0]
     return _apply
 
 
@@ -908,7 +885,6 @@ def _compile_schur_acc():
     return accumulate
 
 
-_compiled_seeded_action = None
 _compiled_action, _ACTION_ROUTE = L2._compile_route(_compile_action)
 _compiled_schur_acc, _SCHUR_ROUTE = L2._compile_route(_compile_schur_acc)
 _PRECONDITION_CHUNK = 512
@@ -1977,31 +1953,14 @@ def _recover(b, xe, job, i, cancel, K, border, m, cd, d, ff, fixed):
     del HL
     np.abs(den,out=den)
     den[:10,:10] += cd*np.outer(abs(m),abs(m))
+    rows_K = K[b.inner]
     counts = getattr(job, '_action_counts', None)
-    rows_K = seeds = None
-    if (_compiled_seeded_action is not None and len(b.fixed_cols) and _action_operand(K) and
-            _compiled_errstate_ok()):
-        rows = b.inner[:, None]
-        seeds = np.empty((len(rows), 48)), np.zeros(len(rows), np.int64), np.zeros(len(rows))
-        if _compiled_seeded_action(K[rows, b.fixed_cols], full[b.fixed_cols], *seeds, np.empty((0, 2))):
-            seeds = None
-        else:
-            K_vary, inner_y = K[rows, b.vary_cols], np.empty((len(rows), 2))
     y = np.zeros_like(full)
     m_col, scalar = m[:, None], np.empty((1, 2))
     prev_bw=math.inf
     for t in range(13):
         v = centre(full)
-        if seeds is not None and _compiled_seeded_action(K_vary, v[b.vary_cols], *seeds, inner_y):
-            seeds = K_vary = None  # this pass and the rest go through action(), which keeps the counts
-        if seeds is None:
-            if rows_K is None:
-                rows_K = K[b.inner]
-            y[b.inner] = action(rows_K,v,_counts=counts and counts['inner'])
-        else:
-            y[b.inner] = inner_y
-            if counts is not None:
-                counts['inner']['compiled_calls'] += 1
+        y[b.inner] = action(rows_K,v,_counts=counts and counts['inner'])
         y[0] = anchor(y[10::6])
         mean = action(m[None,:],full[:10],_counts=counts and counts['mean'])
         scalar[0] = _scalar_term(cd, mean, job.off[i])
@@ -2015,7 +1974,6 @@ def _recover(b, xe, job, i, cancel, K, border, m, cd, d, ff, fixed):
         _check(cancel)
         dx = _local(d,ff,res[:,0])
         full[L,0],full[L,1] = dd_add(full[L,0],full[L,1],dx)
-    seeds = K_vary = None
     if not bw<=1e-30: raise Refused(('local_dd_bw',i,bw))
     if len(b.outer):
         y[b.outer] = action(K[b.outer],v,_counts=counts and counts['outer'])

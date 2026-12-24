@@ -3,10 +3,18 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev675 - 2026-12-24
+
+- While solving for heat, Atlas checks its answer with sums that must be exact to two working values per row. It used to add the terms one at a time. It now adds them in vectorised passes that keep every rounding error for the next pass, and stops once the errors left cannot change either value.
+- Each pass now adds whole rows again. The second compiled kernel from dev395, which saved the unchanging sums of each cell between passes, is removed. The timing below covers both changes together.
+- On one saved IV2 heat load and mesh (1,224 cells) on one core, the solve took 27.351 s before and 9.604 s after (64.9% less). CPU time fell from 26.938 to 9.500 s. Transfers, temperatures, the five residual measures and the number of passes were the same bit for bit. This was one run with the old solver first. Building the matrices is not included, and no whole-interval saving is claimed.
+- Values above 2^480, infinities and NaN go to the existing NumPy and `math.fsum` calculation, so results and errors for them are unchanged.
+- `atlas-shared` remains at `0.1.53`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev674 - 2026-12-24
 
 - `_panel_data` and `_Basis.quadrature` in `hho_k2_closure.py` now reuse shared fan vertices across consecutive triangles in a panel fan using private `corner()` and `pair()` helpers with object-identity (`is`) checks, zero dicts or hashing, and constant scratch within one fan. The `quadrature` helper keeps the same identity reuse pattern as `_panel_data` on the converted vertex triples.
-- On the saved `be54` IV2 mesh (`conductivity=0.1`, single-core pinned, `dev672` vs `r2`), converted vertex triples across `30,996` successful panels fell from `183,534` to `123,170` (`-60,364`, `-32.89%`; failed attempts excluded from conversion counts). All `5` assembly digests matched bit for bit (`K_store` populated prefix `120,997,556` words, `cells`, `incidence`, `walls`, `overall`).
+- On the saved `be54` IV2 mesh (`conductivity=0.1`, single-core pinned, `dev672` against this version), converted vertex triples across `30,996` successful panels fell from `183,534` to `123,170` (`-60,364`, `-32.89%`; failed attempts excluded from conversion counts). All `5` assembly digests matched bit for bit (`K_store` populated prefix `120,997,556` words, `cells`, `incidence`, `walls`, `overall`).
 - `WorkBudget` ended at `0` bytes reserved in both arms, with identical peak booked memory (`8,614,197,688` B). Watchdog finished `OK` (`max_tree_rss=3,080,671,232` B, `min_free_ram=5,720,207,360` B).
 - `_panel_data` wall time moved from `2.920` to `2.617 s` (`-0.302 s`, `-10.4%`, including failed attempts, single fixed `[A, B]` pass with counting and timing wrapper); `quadrature` was not timed separately. Net assembly wall time (`60.841` to `58.589 s`) includes wrapper instrumentation and most of that gap lies outside the panel timer, so no causal assembly or whole-interval speedup is claimed.
 - The dropped-middle-triangle branch is covered by the hexagon unit test (`test_fan_vertex_reuse_matches_uncached`, all four `(hp, interval)` combinations); `panel_dropped_mid_breaks` was `0` on `be54`.

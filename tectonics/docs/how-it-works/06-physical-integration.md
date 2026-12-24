@@ -2000,12 +2000,14 @@ the solver's working vectors, if any, were held in memory or on disk.
    next pass. Failure to reach a backward error of at most `1e-11` within
    four passes and 300 iterations in total stops that face solve.
    Refinement checks the recovered equations and paired fluxes. During local
-   recovery, each unknown has a high word and a low correction. A compiled
-   loop reads each matrix row once. It sums products and their rounding errors
-   for the high word, then for the low word, in that order. It rounds the
-   sum, subtracts that value from the unrounded expansion and rounds the
-   remainder. This preserves the two `math.fsum` steps without building
-   four product matrices. If compilation is unavailable, an operand or
+   recovery, each unknown has a high word and a low correction. For each
+   matrix row, compiled code forms the products and their rounding errors for
+   both words and adds them all in pairs, keeping the rounding error of every
+   addition. It then adds those errors in the same way. After three or more
+   passes, it stops once the total size of the errors left cannot change the
+   rounded sum or the rounded remainder. These are the values that the two
+   `math.fsum` steps give, without building four product matrices. If
+   compilation is unavailable, an operand or
    error mode is unsupported, or arithmetic exceeds the compiled path's
    limits, the original calculation handles the whole call. Each interior
    transfer is a single energy in joules, positive out of the first owner.

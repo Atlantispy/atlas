@@ -859,62 +859,30 @@ class DirectHeat(unittest.TestCase):
                         self.assertEqual(counts['fallback_calls'], 1)
                         self.assertEqual(counts['status_fallbacks'], int(under == 'ignore'))
 
-    def test_seeded_action_keeps_the_action_bits(self):
-        seeded = core._compiled_seeded_action
-        if seeded is None:
-            self.skipTest('reference route')
-
-        def halves(K, u, fixed, slots=48):
-            vary = np.setdiff1d(np.arange(K.shape[1]), fixed)
-            seeds = np.empty((len(K), slots)), np.zeros(len(K), np.int64), np.zeros(len(K))
-            out = np.empty((len(K), 2))
-            part = np.ascontiguousarray
-            return (seeded(part(K[:, fixed]), u[fixed], *seeds, np.empty((0, 2))) or
-                    seeded(part(K[:, vary]), u[vary], *seeds, out)), out
-
+    def test_action_keeps_the_exact_words_of_hard_rows(self):
         rng = np.random.default_rng(19)
+        counts = dict(compiled_calls=0, fallback_calls=0, status_fallbacks=0)
         with np.errstate(under='ignore'):
             for trial in range(60):
-                rows, cols = rng.integers(1, 6), rng.integers(3, 60)
+                rows, cols = rng.integers(5, 9), rng.integers(4, 60)
                 K = rng.normal(size=(rows, cols))*np.exp(rng.uniform(-30, 30, (rows, cols)))
                 u = rng.normal(size=(cols, 2))*np.exp(rng.uniform(-30, 30, (cols, 1)))
                 u[:, 1] *= 2.**-53
                 # A tie decided by a later low word, exact cancellation, signed zeros and a subnormal.
-                K[0, :3], u[:3] = 1., ((1., 0.), (2.**-53, (-1)**trial*2.**-106), (-0., 5e-324))
-                K[-1, 1:3], u[1:3, 0] = (2.**300, -2.**300), u[1, 0]
-                status, out = halves(K, u, np.flatnonzero(rng.random(cols) < .6))
-                self.assertEqual(status, 0)
-                np.testing.assert_array_equal(out.view(np.uint64), core.action(K, u).view(np.uint64))
-            # Sums that could overflow in some order, and a saved sum longer than its row, are handed back.
-            v = 2.**511
-            self.assertEqual(halves(np.full((1, 2), 2.**512), np.array([[v, -v], [v, -v]]), [1])[0], 1)
-            wide = np.array([[1., 0.], [2.**-200, 0.], [2.**-400, 0.]])
-            self.assertEqual(halves(np.ones((1, 3)), wide, [0, 1], slots=1)[0], 1)
-            self.assertEqual(halves(np.ones((1, 3)), wide, [0, 1], slots=2)[0], 0)
-
-        # A whole solve: every recovery pass seeded, none, and some handed back part way, agree to the bit.
-        grid = _sheared_grid(2, indexed=True)
-        calls = []
-
-        def some(K, u, seeds, count, mass, out):
-            calls.append(len(out))
-            return 1 if len(calls) % 3 == 0 else seeded(K, u, seeds, count, mass, out)
-
-        outcomes = []
-        for route in (seeded, None, some):
-            budget = WorkBudget(1 << 28)
-            geo = MH.MimeticGeometry(grid, budget=budget)
-            entry = budget.reserved_bytes
-            with patch.object(core, '_compiled_seeded_action', route), core.assemble(geo, 1., budget=budget) as a:
-                wall = {a.face_ids[j]: 300.+j for j in a.walls}
-                with core.prepare(a, [1.]*8, DT, _kinds(wall)) as p:
-                    with core.solve(p, [300.+7*j for j in range(8)], [0.]*8, wall) as result:
-                        outcomes.append((result.F.tobytes(), result.linear_T.tobytes(), result.local_dd_bw,
-                                         result.k_used, result._action_counts))
-            self.assertEqual(budget.reserved_bytes, entry)
-        self.assertEqual(outcomes[0], outcomes[1])
-        self.assertEqual(outcomes[0], outcomes[2])
-        self.assertGreater(sum(map(bool, calls)), calls.count(0))
+                K[0], K[0, :3], K[1, [0, 3]] = 0., 1., (2.**300, -2.**300)
+                u[:4] = (1., 0.), (2.**-53, (-1)**trial*2.**-106), (-0., 5e-324), (1., 0.)
+                # The third row sums to exactly zero, later rows partly cancel and the last leaves a tiny remainder.
+                back = rng.integers(0, 2, (rows, cols))
+                back[:2], back[2] = 0, 1
+                back[-1] = 1
+                K = np.c_[K, -K*back]
+                K[-1, 0] *= 1+2.**-52
+                order = rng.permutation(2*cols)
+                K, u = np.ascontiguousarray(K[:, order]), np.r_[u, u][order]
+                np.testing.assert_array_equal(core.action(K, u, _counts=counts).view(np.uint64),
+                                              core.dd_rows(*core.prod(K, u)).view(np.uint64))
+        # The reference answers only when no compiled action was built.
+        self.assertEqual(counts['compiled_calls'], 60 if core._compiled_action else 0)
 
     def test_schur_back_chunks(self):
         from contextlib import ExitStack

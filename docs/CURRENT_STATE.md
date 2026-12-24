@@ -1,6 +1,6 @@
 # Atlas: current development state
 
-**Source baseline** — `remake` on 24 December 2026, tectonics `0.1.0.dev674` and `atlas-shared` `0.1.53`.
+**Source baseline** — `remake` on 24 December 2026, tectonics `0.1.0.dev675` and `atlas-shared` `0.1.53`.
 
 GMP workers now compute piece volumes, first moments and projected faces for aggregate thermal meshes. With six workers, replaying saved IV2 supports through aggregation took 22.4% less wall time than in dev612. Total processor time stayed roughly flat. Peak logical bookings and sampled reply file sizes grew. The [comparison](../CHANGELOG.md#010dev614---2026-12-23) excludes cold setup, collars, face classification and packaging.
 
@@ -11,6 +11,8 @@ Heat geometry read from a compact mesh now computes cell-to-face distances in wh
 Ordered geometric closure now minimises undecided zero-lower-bound end volumes as a secondary preference and resolves ties on the optimal face by exact lexicographic minimax sharing; transport strips retrieval `chart` keys before sorting and uses volume-based tie-breaking only on collisions ([#131](https://github.com/Atlantispy/atlas/issues/131)). The unique unordered fallback ([#88](https://github.com/Atlantispy/atlas/issues/88)) stays unchanged. Timing for the new step was not measured; see the [changelog entry](../CHANGELOG.md#010dev637---2026-12-23).
 
 Before clipping two mesh faces exactly, assembly now uses floating-point bounds to rule out pairs that share no area. On 600 saved IV2 supports, assembly took 36.5% less time than in dev618. The [comparison](../CHANGELOG.md#010dev620---2026-12-23) gives no interval time.
+
+The heat solver now adds each row of its exact residuals in vectorised passes. One saved IV2 heat solve took 64.9% less time than with the dev673 solver on one core, with the same result bits. The [comparison](../CHANGELOG.md#010dev675---2026-12-24) gives no interval time.
 
 The compiled last step of high-precision heat cells computes half of the symmetric stiffness matrix and copies it across. Building 40 saved IV2 cells took 29.1% less time than in dev613 on one core and 11.3% less with six threads. The [comparison](../CHANGELOG.md#010dev615---2026-12-23) gives no interval time.
 
