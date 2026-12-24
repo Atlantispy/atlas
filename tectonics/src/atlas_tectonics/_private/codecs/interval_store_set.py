@@ -15,6 +15,7 @@ import math
 import os
 from pathlib import Path
 import re
+import shutil
 import sqlite3
 import stat
 import sys
@@ -885,7 +886,7 @@ class IntervalStoreSet:
                           dependencies=(handle,))
 
     @_serial
-    def begin_interval(self, parent, *, producer_identity, runtime_identity, cancel=None):
+    def begin_interval(self, parent, *, producer_identity, runtime_identity, cancel=None, query_quota_bytes=None):
         check_cancel(cancel)
         if len(self._handles) == MAX_OPEN_FILES:
             for interval, owner in list(self._handles.items()):
@@ -899,7 +900,8 @@ class IntervalStoreSet:
                 break
             else:
                 raise ContractError('all eight native handles are pinned')
-        candidate = UnlistedCandidate(self, producer_identity, runtime_identity, cancel=cancel)
+        candidate = UnlistedCandidate(self, producer_identity, runtime_identity, cancel=cancel,
+                                      query_quota_bytes=query_quota_bytes)
         self._candidate = candidate
         return candidate
 
@@ -1184,7 +1186,7 @@ class IntervalStoreSet:
 class UnlistedCandidate:
     """One unlisted writer. The sole final seal write is followed by read-only mode."""
 
-    def __init__(self, stores, producer_identity, runtime_identity, *, cancel=None):
+    def __init__(self, stores, producer_identity, runtime_identity, *, cancel=None, query_quota_bytes=None):
         _sha(producer_identity, 'producer identity')
         _sha(runtime_identity, 'runtime identity')
         self.stores, self.scope, self.workflow_id = stores, stores.scope, stores.workflow_id
@@ -1219,7 +1221,12 @@ class UnlistedCandidate:
             self._db.execute('PRAGMA trusted_schema=OFF')
             self._db.execute(f'PRAGMA cache_size=-{LIMITS.sqlite_cache_bytes // 1024}')
             page = self._db.execute('PRAGMA page_size').fetchone()[0]
-            self._db.execute(f'PRAGMA max_page_count={LIMITS.max_store_bytes // page}')
+            self._max_bytes = LIMITS.max_store_bytes
+            if query_quota_bytes is not None:
+                # Past the usual size, grow only into disk the start check doesn't set aside.
+                self._max_bytes = max(self._max_bytes, shutil.disk_usage(self.path.parent).free
+                    - LIMITS.max_store_bytes - LIMITS.max_staging_bytes - query_quota_bytes)
+            self._db.execute(f'PRAGMA max_page_count={self._max_bytes // page}')
             self._db.execute('BEGIN IMMEDIATE')
             for ddl in native._DDL.values():
                 self._db.execute(ddl)
@@ -1462,7 +1469,7 @@ class UnlistedCandidate:
             try:
                 final.execute('PRAGMA synchronous=FULL')
                 page = final.execute('PRAGMA page_size').fetchone()[0]
-                final.execute(f'PRAGMA max_page_count={LIMITS.max_store_bytes // page}')
+                final.execute(f'PRAGMA max_page_count={self._max_bytes // page}')
                 final.execute('BEGIN IMMEDIATE')
                 final.execute('INSERT INTO snapshots VALUES(?,?,?)', (key, body, digest(body)))
                 check_cancel(cancel)

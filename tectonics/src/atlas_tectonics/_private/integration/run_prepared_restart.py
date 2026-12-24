@@ -462,7 +462,7 @@ def storage_point(record, label, *, checkpoint, query_directory=None, output=Non
 
 @contextmanager
 def publish_and_reopen(store, base, *, budget, check, phase, prepare_next=False,
-                       producer_identity=None, runtime_identity=None):
+                       producer_identity=None, runtime_identity=None, query_quota_bytes=None):
     """Real publication + cold reopen, reusable by the explicitly synthetic test.
 
     Both called issuers reject dicts and preserve original immutable history.
@@ -479,7 +479,8 @@ def publish_and_reopen(store, base, *, budget, check, phase, prepare_next=False,
     if compact:
         store.seal_and_promote(before['head'])
         if prepare_next:
-            store.start_next_interval(producer_identity=producer_identity, runtime_identity=runtime_identity)
+            store.start_next_interval(producer_identity=producer_identity, runtime_identity=runtime_identity,
+                                      query_quota_bytes=query_quota_bytes)
     phase('cold-reopen-migrated-root')
     token = store.change_token()
     with CollarWorkflow.open_migrated(store, workflow_id, base, budget=budget) as workflow:
@@ -912,7 +913,8 @@ def run_prepared_restart(profile, *, sources, guard, record, save, stop_before_a
                 # Compact conversion publishes only into this exclusive output.
                 current_store = (compact_module.CompactRestartStore.create_migration(destination,
                     workflow_id=admission.record()['source']['workflow_id'], scope=scope,
-                    producer_identity=profile.sha256, runtime_identity=execution.provenance['execution_identity'])
+                    producer_identity=profile.sha256, runtime_identity=execution.provenance['execution_identity'],
+                    query_quota_bytes=query_limits['max_store_bytes'])
                     if compact else ArrayStore(destination, limits, compression, budget=budget))
                 with current_store as store:
                     guard.phase('transfer-authenticated-endpoint-to-current-owners')
@@ -938,7 +940,8 @@ def run_prepared_restart(profile, *, sources, guard, record, save, stop_before_a
                         profiling.checkpoint('frozen-initial-workload-authenticated')
                         publication = dict(prepare_next=not stop_before_advance,
                             producer_identity=profile.sha256,
-                            runtime_identity=execution.provenance['execution_identity']) if compact else {}
+                            runtime_identity=execution.provenance['execution_identity'],
+                            query_quota_bytes=query_limits['max_store_bytes']) if compact else {}
                         with publish_and_reopen(store, base, budget=budget, check=check, phase=guard.phase,
                                                 **publication) as workflow:
                             profiling.checkpoint('root-published-and-reopened')

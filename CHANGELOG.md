@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev661 - 2026-12-24
+
+- An interval's saved file can now grow past 4 GiB when the disk has room ([#141](https://github.com/Atlantispy/atlas/issues/141)). Growth past 4 GiB leaves free the space the chain's start check asks for: one more 4 GiB file, 1 GiB for staging and the query store's quota. The limit is worked out once, from the free space when the file is created, and also applies while the file is sealed.
+- 4 GiB is still always allowed, so a nearly full disk behaves as before. Free space is not reserved, and other programs can still use it.
+- The profile's store limit and the size reported in run records stay at 4 GiB. They describe the size always allowed, not the largest a file can reach.
+- The test uses tiny files. No file over 4 GiB has been written, and #141 stays open.
+- File formats and contents are unchanged. `atlas-shared` remains at `0.1.53`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev660 - 2026-12-24
 
 - Removed the fixed limit of 4,000,000 parts in one saved record ([#141](https://github.com/Atlantispy/atlas/issues/141)). The limit is now the file format's own 4,294,967,295. The run's memory budget still covers a record while it is built, and refuses one that doesn't fit.

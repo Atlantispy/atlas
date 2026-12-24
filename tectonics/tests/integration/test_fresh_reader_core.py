@@ -40,10 +40,10 @@ class FreshReaderTests(unittest.TestCase):
             directory.mkdir()
             path = directory/F.CATALOG
             with _scope() as scope, compact_restart_store.CompactRestartStore.create_migration(
-                    path, scope=scope, workflow_id=_WORKFLOW, **_IDS) as store:
+                    path, scope=scope, workflow_id=_WORKFLOW, query_quota_bytes=0, **_IDS) as store:
                 store.put('4'*64, {'x': np.ones(1)}, {})
                 root = store.seal_and_promote('4'*64)
-                store.start_next_interval(**_IDS)
+                store.start_next_interval(query_quota_bytes=0, **_IDS)
                 store.put('5'*64, {'x': np.zeros(1)}, {})
                 heads = []
                 sealed = store.seal_pending('5'*64, record_head=heads.append)

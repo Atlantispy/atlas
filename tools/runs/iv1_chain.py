@@ -310,8 +310,8 @@ Fast-loop r2 = r1 (770218b2, reviewed) + W4 and review C1, driver only:
          reuses nothing.
 
 Fast-loop r1 (W1+W2), driver only:
-  F5/F6  before the first launch: disk headroom as run_fresh_interval.py:1122 demands, run B's one heat pool
-         setting by the launch rule (r38; check_pool), and each remaining producer entry called without --launch
+  F5/F6  before the first launch: disk headroom for one usual-size store, staging and the query quota, run B's
+         one heat pool setting by the launch rule (r38; check_pool), and each remaining producer entry called without --launch
          (it builds and verifies its command, then returns: run_fresh_interval.py:1549-1552).
   R2     after each step's acceptance: the store, attempt and query trees' digests, members in <step>.checkpoint.json.
          The checkpoint is the journaled mark that a step passed.
@@ -1161,7 +1161,7 @@ def identity_check(config, environment):
 
 
 def store_limits(config, environment):
-    """F5: the compact store limits the producer's disk headroom check adds (run_fresh_interval.py:1122)."""
+    """F5: the compact store limits the disk headroom check adds."""
     done = run_child([config['python'], '-B', '-c', LIMITS_PROBE,
                       *selected_pythonpath_roots(config['package']['root'])], env=environment,
                           cwd=config['interpreter']['root'], capture_output=True, text=True, timeout=120)
@@ -3476,7 +3476,7 @@ class Chain:
             require(type(quota) is int and quota > 0, 'profile completed_query_limits lacks max_store_bytes')
             need = limits['max_store_bytes'] + limits['max_staging_bytes'] + quota
             free = shutil.disk_usage(self.store.parent).free
-            require(free >= need, f'disk headroom {free} B < {need} B that each producer demands')
+            require(free >= need, f'disk headroom {free} B < {need} B set aside for each producer')
             record['disk'] = {'free_bytes': free, 'needed_bytes': need}
         if any(stage_mode(mode) == 'interval' for mode in modes):          # r21: any interval producer still to run
             record['issue'] = self.check_provider_issue()

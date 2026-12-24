@@ -150,12 +150,13 @@ class CompactRestartStore:
 
     @classmethod
     def create_migration(cls, catalog_path, *, workflow_id, scope,
-                         producer_identity, runtime_identity, cancel=None):
+                         producer_identity, runtime_identity, cancel=None, query_quota_bytes=None):
         stores = IntervalStoreSet.create_migration(catalog_path, workflow_id=workflow_id,
                                                    scope=scope, cancel=cancel)
         try:
             candidate = stores.begin_interval(None, producer_identity=producer_identity,
-                                               runtime_identity=runtime_identity, cancel=cancel)
+                                               runtime_identity=runtime_identity, cancel=cancel,
+                                               query_quota_bytes=query_quota_bytes)
             return cls(candidate, scope=scope, owns_resolver=True)
         except BaseException:
             stores.close()
@@ -197,7 +198,7 @@ class CompactRestartStore:
             raise
 
     def start_next_interval(self, *, producer_identity, runtime_identity, cancel=None,
-                            resume_after_failure=None):
+                            resume_after_failure=None, query_quota_bytes=None):
         """Switch this stable resolver only at a quiescent native boundary.
 
         Candidate-created compact views retain this facade and resolve their
@@ -209,7 +210,8 @@ class CompactRestartStore:
             self._live()
             self._resume_quarantine(resume_after_failure, cancel)
             candidate = self.store_set.begin_interval(self.store_set.head,
-                producer_identity=producer_identity, runtime_identity=runtime_identity, cancel=cancel)
+                producer_identity=producer_identity, runtime_identity=runtime_identity, cancel=cancel,
+                query_quota_bytes=query_quota_bytes)
             self.resolver = self.candidate = candidate
             self.readonly = self._historical_readonly = False
             return self

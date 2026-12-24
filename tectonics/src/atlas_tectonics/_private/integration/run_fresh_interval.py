@@ -989,7 +989,7 @@ def run_fresh_interval(profile, *, sources, guard, record, save, mode, stop_befo
             def open_store(workflow_id):
                 record['workflow_id'] = workflow_id
                 with CRS.CompactRestartStore.create_migration(catalog, workflow_id=workflow_id, scope=scope,
-                                                              **identities) as store:
+                        query_quota_bytes=limits['max_store_bytes'], **identities) as store:
                     _store_configuration(store)
                     yield store
 
@@ -1128,7 +1128,7 @@ def _advance(*, record, save, guard, store, m, FRESH, PRESEAL, sources, root_run
             inherited_witness_refinements=1, qualification_grid_split='-33/8',
             graph_id='not yet issued', scientifically_certified=False)
         save()
-    store.start_next_interval(**identities)
+    store.start_next_interval(query_quota_bytes=limits['max_store_bytes'], **identities)
     profiling.checkpoint('parent-store-next-interval-begun')
 
     def query_checkpoints(execution):
