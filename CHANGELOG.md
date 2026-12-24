@@ -7,7 +7,7 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 
 ### Fixed
 
-- **Leaving out sideways heat (`Conduction('omit')`) no longer has a size limit.** Atlas refused more than 256 layer cells or 1,024 contacts, limits copied from a small control tool. It now books the memory that the check needs, so a run very close to its memory budget can be refused, and so can opening an old history with a very small budget. Use a larger budget then. Results and accepted declarations don't change. A bad declaration is now refused after the vertical heat step, and a number with a huge exponent is refused before it is expanded.
+- **Leaving out sideways heat (`Conduction('omit')`) no longer has a limit on cells or contacts.** Atlas refused more than 256 layer cells or 1,024 contacts, limits copied from a small control tool. It now books the memory that the check needs, so a run very close to its memory budget can be refused, and so can opening an old history with a very small budget. Use a larger budget then. A very large step can still be too big to save, because a store limits each step's metadata (1 MiB by default). Results and accepted declarations don't change. A bad declaration is now refused after the vertical heat step, and a number with a huge exponent is refused before it is expanded.
 
 ## 0.1.0.dev708 - 2026-12-24
 

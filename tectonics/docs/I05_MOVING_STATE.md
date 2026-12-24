@@ -188,7 +188,8 @@ The lateral mode is declared by the caller (`Conduction`), never switched automa
   overlap in depth (beyond I03's relative tolerance) in two pieces of faces sharing an edge, or in two pieces of one
   face. None may be missing and none invented.
 - **Size.** There is no fixed limit on cells or contacts. The whole check runs once, after the vertical conduction, and
-  its memory is booked first on the step's budget, from the counts and the declaration's text. Code that calls
+  its memory is booked first on the step's budget, from the counts and the declaration's text. The admitted contact
+  list, and decoding the declaration for the step's identity, are not in that booking. Code that calls
   `LateralNetwork` or `lateral_admission` directly books nothing. A number with more than 4,096 bits is still refused.
 
 **Refuted envelopes** (review heat-1). The state's temperatures at the window's start, and the column-only temperatures

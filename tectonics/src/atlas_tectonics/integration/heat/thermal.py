@@ -77,9 +77,11 @@ class LateralNetwork:
     contacts: tuple
 
     def __init__(self, capacities_j_k, contacts, *, assumptions):
-        if not capacities_j_k:
+        if type(capacities_j_k) is not list or not capacities_j_k:
             raise LateralRefused('a bounded nonempty capacity list is required')
         capacities = tuple(_rational(c, 'heat capacity', positive=True) for c in capacities_j_k)
+        if type(contacts) is not list:
+            raise LateralRefused('bounded contact list required')
         prepared = []
         for item in contacts:
             i, j = item['left'], item['right']
