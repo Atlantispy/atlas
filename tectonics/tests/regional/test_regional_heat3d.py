@@ -85,6 +85,15 @@ class RegionalHeat3DTests(unittest.TestCase):
         self.assert_controls(result)
         assert_allclose(result.array('temperature_k'), exact, atol=1e-11, rtol=2e-14)
 
+    def test_more_than_64_cells_follow_the_exact_discrete_decay(self):
+        cells, lengths, capacity, conductivity, duration = (65, 2, 2), (65., 2., 2.), 3., 6., 200.
+        mode = np.cos(np.pi*(np.indices(cells)[0]+.5)/65)           # insulated eigenmode; unit cells
+        decay = 1/(1+duration*conductivity/capacity*(2-2*np.cos(np.pi/65)))
+        with PreparedRegionalHeat3D(cells, lengths, capacity, conductivity) as plan:
+            result = advance(plan, capacity*(1000.+10.*mode), duration=duration)
+        self.assert_controls(result)
+        assert_allclose(result.array('temperature_k'), 1000.+10.*decay*mode, rtol=0., atol=1e-9)
+
     def test_uniform_volumetric_source_has_exact_independent_increment(self):
         cells, lengths, capacity, duration, source = (3, 2, 4), (6., 2., 4.), 6., .125, 12.
         volume = math.prod(lengths)/math.prod(cells)
@@ -236,7 +245,7 @@ class RegionalHeat3DTests(unittest.TestCase):
         with self.assertRaises(TectonicsError):
             PreparedRegionalHeat3D((2, 2, 2), (1e200, 1e200, 1e200), 2., 3., budget=budget)
         self.assertEqual(budget.reserved_bytes, 0)
-        for cells, capacity, conductivity in (((65, 2, 2), 2., 3.), ((True, 2, 2), 2., 3.)):
+        for cells, capacity, conductivity in (((0, 2, 2), 2., 3.), ((True, 2, 2), 2., 3.)):
             with self.assertRaises(TectonicsError):
                 PreparedRegionalHeat3D(cells, (1., 1., 1.), capacity, conductivity, budget=budget)
         self.assertEqual(budget.reserved_bytes, 0)

@@ -101,7 +101,7 @@ def _from_state(owner, state, *, budget=None):
     # Aligning dyadic operands with opposite exponent extremes can double the
     # largest width (a huge integer plus a tiny fraction). Include that before
     # the component ratio and residual subtractions; the 64 carry bits cover
-    # 27 quadrature terms, <=16 components and <=24^3 cells. Per-cell component
+    # 27 quadrature terms, <=16 components and any cell count. Per-cell component
     # sums share one mass denominator; no unrelated cross-cell ratios are added.
     bits = (4*widths[0]+2*(max(widths[1:4])+widths[4]+widths[5]+_width(float(dt)))+
             2*max(widths[6:])+64)

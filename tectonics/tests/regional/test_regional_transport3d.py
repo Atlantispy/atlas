@@ -208,6 +208,19 @@ class RegionalTransport3DTests(unittest.TestCase):
         build.assert_not_called()
         self.assertEqual((budget.reserved_bytes, budget.peak_reserved_bytes), (0, 0))
 
+    def test_an_axis_above_24_cells_reserves_dense_factors(self):
+        def plan(cells, budget=None):
+            return transport.PreparedRegionalTransport3D(cells, (1., 1., 1.), divergence_rtol=1e-10,
+                max_velocity_correction_m_s=2., max_relative_correction=2., budget=budget)
+        self.assertEqual(transport._projection_bytes((24, 24, 24)), 256_900_096)    # unchanged
+        budget = WorkBudget(20_970_480)         # what the smaller envelope would reserve
+        with mock.patch.object(transport.sparse, 'csr_matrix', side_effect=AssertionError('allocated')), \
+                self.assertRaises(MemoryLimitError):
+            plan((4, 64, 4), budget)
+        self.assertEqual((budget.reserved_bytes, budget.peak_reserved_bytes), (0, 0))
+        with self.assertRaisesRegex(TectonicsError, 'at least 2'):
+            plan((1, 2, 2))
+
     def test_invalid_support_and_policy(self):
         for invalid in (float('nan'),):
             with self.subTest(invalid=invalid), self.assertRaises(TectonicsError):

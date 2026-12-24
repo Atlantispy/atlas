@@ -49,6 +49,25 @@ class RegionalEvolution3DTests(unittest.TestCase):
                 assert_allclose(result.state.array('tracer:formation'), 7*.125, atol=2e-11)
                 assert_allclose(result.mechanics.array('velocity_m_s'), velocity, atol=2e-10)
 
+    def test_more_than_24_cells_couple_flow_transport_and_heat(self):
+        cells = (2, 25, 2)
+        with prepare(cells=cells) as plan:
+            C = .1+.4*np.indices(cells)[1]/24
+            state = initial(plan, C=C, histories={'formation': 0.})
+            nodes = np.indices(tuple(2*n+1 for n in cells)).reshape(3, -1).T
+            velocity = np.zeros((len(nodes), 3)); velocity[:, 1] = .2*nodes[:, 2]/4     # u_y = 0.2 z
+            result = advance(plan, state, .1, velocity_m_s=velocity, heat_source_w_m3=2.,
+                boundary_stocks=full_stocks(plan, C=.1))
+            self.assertEqual(result.mechanics.descriptor()['plan']['method'], 'gmres')
+        assert_allclose(result.mechanics.array('velocity_m_s'), velocity, atol=1e-8)
+        # Donor cells: the mean speeds .05 and .15 cross .125 and .375 of a cell.
+        upstream = np.concatenate((np.full((2, 1, 2), .1), C[:, :-1]), axis=1)
+        expected = C-np.array([.125, .375])*(C-upstream)
+        assert_allclose(result.state.array('component_mass_kg'), np.stack((1-expected, expected))*.01, atol=1e-9)
+        # .01 m3 enters at 1.5 K and leaves at 1.7 K, after the source has added .2 J.
+        self.assertAlmostEqual(result.descriptor()['volume_source_energy_j'], .2)
+        self.assertAlmostEqual(result.state.array('enthalpy_j').sum(), 1.5+.2+.01*(1.5-1.7), delta=1e-9)
+
     def test_thermal_change_alters_viscosity_and_force_driven_motion(self):
         profile = RheologyProfile('thermal-control', 'tosi-linear', 'declared-analytic',
             (('contrast_T', 10.), ('contrast_z', 1.)))

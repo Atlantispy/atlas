@@ -55,8 +55,8 @@ def _sum(values, label):
 class PreparedRegionalHeat3D:
     """One-owner prepared diffusion plan with one reusable sparse LU factor.
 
-    Arrays have shape ``(nx, ny, nz)``. Counts are positive integers, at most 64
-    on each axis; the common WorkBudget must also admit assembly/work storage
+    Arrays have shape ``(nx, ny, nz)``. Counts are positive integers with no
+    fixed upper limit; the common WorkBudget must admit assembly/work storage
     and a conservative dense upper envelope for the sparse factors BEFORE any
     grid allocation. The allowance is accounting, not an OS RSS guarantee.
 
@@ -74,8 +74,8 @@ class PreparedRegionalHeat3D:
     def __init__(self, cells, lengths_m, heat_capacity_j_m3_k,
                  conductivity_w_m_k, *, budget=None):
         if (type(cells) not in (tuple, list) or len(cells) != 3
-                or any(type(n) is not int or not 1 <= n <= 64 for n in cells)):
-            raise TectonicsError('3D heat grid needs three integer cell counts from 1 to 64')
+                or any(type(n) is not int or n < 1 for n in cells)):
+            raise TectonicsError('3D heat grid needs three integer cell counts of at least 1')
         lengths = tuple(scalar(v, 'length', positive=True) for v in lengths_m)
         capacity = scalar(heat_capacity_j_m3_k, 'volumetric heat capacity', positive=True)
         conductivity = scalar(conductivity_w_m_k, 'conductivity', positive=True)

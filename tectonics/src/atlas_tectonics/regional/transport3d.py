@@ -64,8 +64,10 @@ def _sum(a):
 def _projection_bytes(cells, *, factor_nnz=None):
     """Projection construction and native LU allowance, before/after factoring.
 
-    Keep the existing bounded-grid fill envelope (8192 bytes per cell at
-    12 bytes per sparse entry), but charge native values/indices and growth
+    Up to 24 cells along every axis, keep the existing fill envelope (8192 bytes
+    per cell at 12 bytes per sparse entry). The saved peaks behind it stop there,
+    so a longer axis is charged for completely dense factors. That is a change of
+    allowance, not a limit on the grid. Charge native values/indices and growth
     storage at 24 bytes per entry. SuperLU also starts with fill 30 of the
     input pattern, even when the final factor is much smaller. The pinned
     corner removes its diagonal and three symmetric neighbour pairs.
@@ -75,8 +77,9 @@ def _projection_bytes(cells, *, factor_nnz=None):
     nc = math.prod(cells); n = nc-1
     faces = sum((cells[a]-1)*math.prod(cells[b] for b in range(3) if b != a) for a in range(3))
     input_nnz = nc+2*faces-7
-    entries = min(n*(n+1), 8192*nc//12) if factor_nnz is None else factor_nnz
-    native = max(720*input_nnz, 24*entries)+1024*n
+    if factor_nnz is None:
+        factor_nnz = n*(n+1) if max(cells) > 24 else min(n*(n+1), 8192*nc//12)
+    native = max(720*input_nnz, 24*factor_nnz)+1024*n
     return 2*1024**2+1024*nc+native
 
 
@@ -147,8 +150,8 @@ class PreparedRegionalTransport3D:
                  max_velocity_correction_m_s, max_relative_correction,
                  budget=None, cancel=None, transport_method='donor-cell'):
         self.transport_method = transport_method
-        if type(cells) not in (tuple, list) or len(cells) != 3 or any(type(n) is not int or not 2 <= n <= 24 for n in cells):
-            raise TectonicsError('three integer cell counts in [2,24] required')
+        if type(cells) not in (tuple, list) or len(cells) != 3 or any(type(n) is not int or n < 2 for n in cells):
+            raise TectonicsError('three integer cell counts of at least 2 required')
         self.cells = tuple(cells)
         self.lengths_m = tuple(scalar(x, 'length', positive=True) for x in lengths_m)
         self.divergence_rtol = scalar(divergence_rtol, 'divergence tolerance', positive=True)

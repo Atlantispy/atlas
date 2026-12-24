@@ -224,9 +224,15 @@ a 24x24x24 transport plan's retained memory from about 219 MB to 113 MB, but its
 Transport now reserves `2 MiB + 1024*cells` for retained geometry and assembly
 temporaries, plus `max(720*input_nnz, 24*factor_entries) + 1024*N` for the native
 factor, where `N = cells-1`. Its pinned-corner seven-point Laplacian has exactly
-`cells + 2*interior_faces - 7` input entries. The existing empirical fill envelope
-of `8192*cells/12` entries is retained, capped by dense triangular storage, but
-charged at 24 bytes per entry to allow native values, indices and growth storage.
+`cells + 2*interior_faces - 7` input entries. Up to 24 cells along every
+axis, the existing empirical fill envelope of `8192*cells/12` entries is
+retained, capped by dense triangular storage. Its saved measurements stop at
+24x24x24, so a grid with a longer axis reserves completely dense factors,
+`N*(N+1)` entries, as the heat route does for every grid. Entries are charged at
+24 bytes to allow native values, indices and growth storage. Neither route has
+a fixed upper cell count, and neither checks factor fill against 32-bit indices.
+Dense reservations suit long narrow boxes: transport and heat take about 0.6 GiB
+each at 8x80x8, but about 24 GiB each at 32x32x32.
 After factoring, the same formula uses the actual stored-entry count and refuses
 an overrun without exporting L/U. The new 24x24x24 preparation reservation is
 256,900,096 bytes (about 245 MiB), above the saved 139 MB peak. Subsequent face
@@ -242,7 +248,7 @@ about 137 MiB with all faces velocity-prescribed and 236 MiB with free-slip side
 and base under an open top; every direct 5x5x5 box is refused at the default
 budget (even the closed box needs about 301 MiB). Small direct-oracle tests that
 need these larger reservations use an explicit 512 MiB budget, not a raised
-production default. The 24x24x24 interface limit would need about 6.9 GB (6.4 GiB)
+production default. A 24x24x24 box would need about 6.9 GB (6.4 GiB)
 for assembly alone. Larger grids need an explicitly larger budget and machine;
 nothing is subdivided or coarsened automatically. The connected evolution
 fixture is 3x3x3. These figures describe the assembled `gmres`/`direct` routes;

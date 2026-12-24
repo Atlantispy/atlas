@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev667 - 2026-12-24
+
+- Regional runs that couple flow, material transport and heat are no longer limited to 24 cells in each direction ([#138](https://github.com/Atlantispy/atlas/issues/138)). The transport step's limit of 24 and the heat step's limit of 64 are gone, and the memory budget now decides.
+- Above 24 cells in any direction, the transport step reserves enough memory for the worst case, as the heat step already did. Smaller grids reserve the same memory as before.
+- Long, narrow boxes stay affordable. Large cubes need far more memory: about 24 GiB for each of the two steps at 32 x 32 x 32 cells.
+- Checked on one coupled 2 x 25 x 2 step and one 65 x 2 x 2 heat step, both against exact answers. Accuracy on larger grids has not been checked, so #138 stays open.
+- `atlas-shared` remains at `0.1.53`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev666 - 2026-12-24
 
 - The 3D regional flow solver no longer limits a box to 24 cells in each direction ([#138](https://github.com/Atlantispy/atlas/issues/138)). The memory budget now decides. Each direction still needs at least 2 cells, and a grid is refused if the solver's velocity or divergence matrix would outgrow 32-bit indices.
