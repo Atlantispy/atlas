@@ -469,6 +469,30 @@ class ReadOnlyNative:
         self._check_identity()
         return True
 
+    def saved_ids(self, *, cancel=None):
+        """This file's chunk and snapshot ids as sorted 32-byte arrays, owned; None when memory for them is declined."""
+        self._check_identity()
+        counts = {table: self._db.execute(f'SELECT count(*) FROM {table}').fetchone()[0]
+                  for table in ('chunks', 'snapshots')}
+        reservation = self.scope.reserve(ChargeSpec('interval-saved-ids', 32 * sum(counts.values())),
+                                         required=False, cancel=cancel)
+        if reservation is None:
+            return None
+        with reservation, self.scope.run_budget.try_reserve(1 << 20, category='interval-saved-ids') as funded:
+            if not funded:
+                return None
+            tables = {}
+            for table, count in counts.items():
+                ids, at = np.empty(count, 'S32'), 0
+                rows = self._db.execute(f'SELECT id FROM {table} ORDER BY id')
+                while part := rows.fetchmany(2048):
+                    check_cancel(cancel)
+                    ids[at:at + len(part)] = np.frombuffer(bytes.fromhex(''.join(key for key, in part)), 'S32')
+                    at += len(part)
+                tables[table] = ids
+            self._check_identity()
+            return reservation.commit(tables)
+
     def chunk(self, key, descriptor, *, batched=False, typed=None):
         """One authenticated payload chunk (stored checksum and typed content
         hash verified on every read). Identity checks as in manifest()."""
@@ -1196,6 +1220,7 @@ class UnlistedCandidate:
         self.path = relative_file(stores.catalog_path.parent, f'interval-{self.interval:04d}.sqlite')
         self._state, self._closed, self._failed = 'WRITING', False, False
         self._references = set()
+        self._saved_ids = {}  # by earlier interval: its owned id lists, or None when declined
         self._lock = threading.RLock()
         self._sealed = None
         self._reader = None
@@ -1284,38 +1309,48 @@ class UnlistedCandidate:
         _sha(snapshot_key, 'snapshot identity')
         if self._db.execute('SELECT 1 FROM snapshots WHERE id=?', (snapshot_key,)).fetchone():
             return SnapshotLocator(self.workflow_id, self.interval, snapshot_key)
-        for owner in self._ancestors():
-            handle = self.stores._handle(owner, cancel=cancel, validate=False)
+
+        def holds(reader):
             try:
-                handle.value.manifest(snapshot_key)
+                reader.manifest(snapshot_key)
             except KeyError:
-                continue
-            self._reference(owner)
-            return SnapshotLocator(self.workflow_id, owner, snapshot_key)
-        return None
+                return False
+            return True
+        owner = self._earliest_holder('snapshots', snapshot_key, holds, cancel)
+        return None if owner is None else SnapshotLocator(self.workflow_id, owner, snapshot_key)
 
-    @_serial
-    def find_chunk(self, chunk_id, descriptor, *, cancel=None):
-        self._writing(cancel)
-        typed_descriptor(descriptor)
-        _sha(chunk_id, 'chunk identity')
-        owner = self._find_chunk_location(chunk_id, descriptor, cancel=cancel)
-        if owner is not None:
-            with self.resolve_chunk(owner, chunk_id, descriptor, cancel=cancel):
-                pass
-        return owner
+    def _earliest_holder(self, table, key, holds, cancel):
+        """Earliest sealed interval that saved this id, now referenced; None when it is new.
 
-    def _find_chunk_location(self, chunk_id, descriptor, *, cancel=None):
-        # Current candidate first, then deterministic earliest sealed ancestor.
-        # Location is only a hint; both callers authenticate decoded bytes once.
-        if self._db.execute('SELECT 1 FROM chunks WHERE id=?', (chunk_id,)).fetchone():
-            return self.interval
+        Only a few files stay open, so asking each file about each id would reopen them all every time. Each file's
+        ids are listed once per candidate instead; ``holds`` asks a file whose list was declined.
+        """
+        # An array, not a scalar: NumPy drops trailing zero bytes from a scalar, and it would then match nothing.
+        wanted = np.array([bytes.fromhex(key)], 'S32')
         for owner in self._ancestors():
-            handle = self.stores._handle(owner, cancel=cancel, validate=False)
-            if handle.value.contains_chunk(chunk_id, descriptor):
+            check_cancel(cancel)
+            if owner not in self._saved_ids:
+                handle = self.stores._handle(owner, cancel=cancel, validate=False)
+                self._saved_ids[owner] = handle.value.saved_ids(cancel=cancel)
+            listed = self._saved_ids[owner]
+            if listed is None:
+                found = holds(self.stores._handle(owner, cancel=cancel, validate=False).value)
+            else:
+                ids = listed.value[table]
+                at = ids.searchsorted(wanted)[0]
+                found = (ids[at:at + 1] == wanted).any()
+            if found:
                 self._reference(owner)
                 return owner
         return None
+
+    def _find_chunk_location(self, chunk_id, descriptor, *, cancel=None):
+        # Current candidate first, then deterministic earliest sealed ancestor.
+        # Location is only a hint; whoever reads the block authenticates its decoded bytes.
+        if self._db.execute('SELECT 1 FROM chunks WHERE id=?', (chunk_id,)).fetchone():
+            return self.interval
+        return self._earliest_holder('chunks', chunk_id,
+                                     lambda reader: reader.contains_chunk(chunk_id, descriptor), cancel)
 
     @_serial
     def put_chunk(self, descriptor, raw, *, cancel=None):
@@ -1510,5 +1545,9 @@ class UnlistedCandidate:
         if self._state == 'WRITING':
             self._db.close()
         self._references.clear()
+        for listed in self._saved_ids.values():
+            if listed is not None:
+                listed.close()
+        self._saved_ids.clear()
         self._owner.close()
         self._closed = True

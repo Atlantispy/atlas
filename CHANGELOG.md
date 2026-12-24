@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev703 - 2026-12-24
+
+### Performance
+
+- Saving no longer slows down as sharply from the ninth interval on. At most eight earlier files stay open, so each new block used to reopen every earlier file. The writer now lists each earlier file's block ids once per interval. In a check with small test files, adding 50 blocks at interval 20 took 0.045 s instead of 1.57 s, and opened 19 files instead of 999. Over 12 intervals of the same calls, dev702 and this version wrote identical files and catalogues. No real run has been timed. How saves are read doesn't change (#144).
+- **The lists use some of the run's memory budget until the interval is saved:** about 130 KB for each earlier file of the size seen so far, so about 20 MB after 150 intervals, and never more than the existing 256 MiB allowance. If there's no room for a list, that file is searched the old way. A run already very close to its budget could be stopped by them.
+- Removed `UnlistedCandidate.find_chunk`, which nothing called.
+
 ## 0.1.0.dev702 - 2026-12-24
 
 ### Bugfixes
