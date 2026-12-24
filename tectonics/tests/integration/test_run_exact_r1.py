@@ -11,13 +11,14 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from atlas_shared.execution.budgets import WorkBudget
+from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 from atlas_tectonics._private.codecs import record_tables as T
 from atlas_tectonics._private.codecs.compact_contracts import ContractError
 from atlas_tectonics._private.codecs.content_cache import create_retained_scope
 from atlas_tectonics._private.codecs.interval_store_set import IntervalStoreSet
 from atlas_tectonics._private.codecs.record_tables import RecordCodec, canonical
 from atlas_tectonics._private.codecs.record_views import stream_digest
+from atlas_tectonics._private.integration.geometry import live_finite_patch as LF
 from atlas_tectonics._private.integration.geometry import spatial_record_recipes as RECIPES
 from atlas_tectonics._private.integration.geometry import spatial_records_patch as SR
 from atlas_tectonics._private.integration import width_gate as WG
@@ -60,9 +61,24 @@ class RecordLimitTests(unittest.TestCase):
                         self.assertRaisesRegex(ContractError, 'count exceeds bound'):
                     pack()
 
-    def test_the_row_limit_does_not_bound_the_whole_record(self):
-        with patch.object(T, 'MAX_ROW_WORK_BYTES', 3*T.CHUNK):
-            self._reads_back(self._python)
+    def test_a_large_field_is_limited_by_the_run_budget_alone(self):
+        """500,000 numbers book about 70 MB and 15,000 long keys about 34 MB, past the old 64 and 32 MiB caps (#141)."""
+        value = {'cells': list(range(500_000)), 'measures': {f'{i:064x}': i for i in range(15_000)}, 'other': [1, 2]}
+        budget = WorkBudget(1 << 30)
+        scope = create_retained_scope(budget, process_epoch='record-limits-large')
+        record = RecordCodec().pack_record(value, record_schema='test.limits', scope=scope, check=lambda: None)
+        root = record.root()
+        copied = LF.clone_mutable(root, ('cells', 'measures'), budget=budget)
+        self.assertEqual((copied['cells'], copied['measures']), (value['cells'], value['measures']))
+        copied['other'].close()
+        del copied
+        gc.collect()
+        with budget.reserve(budget.available_bytes-(48 << 20), category='test-other-work'), \
+                self.assertRaises(MemoryLimitError):
+            LF.clone_mutable(root, ('cells', 'measures'), budget=budget)
+        root.close()
+        record.close()
+        scope.close()
 
 
 class RecipeIdentityTests(unittest.TestCase):

@@ -75,7 +75,6 @@ ATTACHMENT_BAND_RAD = 64*float(np.finfo(float).eps)
 COPY_ROUNDING = 4*float(np.finfo(float).eps)
 AREA_CLOSURE_SR = _AREA_TOLERANCE_SR    # the atlas's own absolute area closure (2e-11 sr)
 CHART_MIN_COSINE = 1e-3                 # SphericalChart's own default conditioning limit
-MAX_RECORD = _state.MAX_METADATA
 AREA, MASS, VOLUME, ENTHALPY = 'area_m2', 'mass_kg', 'volume_m3', 'enthalpy_j'
 # Catalogue names of the quantities this module owns (declared once in integration_state.CATALOGUE).
 QUANTITIES = ('sphere.vertex_direction', 'sphere.face_plate', 'sphere.face_area_m2', 'sphere.boundaries',
@@ -1106,7 +1105,7 @@ def _network(sphere, vertices, faces, plates, boundaries, epoch_id, time_s, step
             junctions=[_junction_record(junction) for junction in junctions],
             lineage=_lineage_record(lineage),
             arrays=[dict(name=name, dtype=array.dtype.str, shape=list(array.shape)) for name, array in packed]),
-            'network record', _json, SphereError, MAX_RECORD, ': record exceeds the bounded envelope')
+            'network record', _json, SphereError)
         _check_cancel(cancel)
         return _state._issue(SphereNetwork, sphere=sphere, atlas=atlas, epoch_id=epoch_id, time_s=now, step=step,
                              reference_time_s=reference, plates=plates, boundaries=boundaries, junctions=junctions,
@@ -1511,7 +1510,7 @@ def _material(network, phases, basis, cohorts, exteriors, link, face, cohort, st
             exteriors=[list(pair) for pair in exteriors], stock_link=link, exact=exact,
             counts=dict(pieces=count, cohorts=len(cohorts)),
             arrays=[dict(name=name, dtype=array.dtype.str, shape=list(array.shape)) for name, array in packed]),
-            'material record', _json, SphereError, MAX_RECORD, ': record exceeds the bounded envelope')
+            'material record', _json, SphereError)
         return _state._issue(SphereMaterial, phases=phases, enthalpy_basis=basis, columns=columns, cohorts=cohorts,
                              exteriors=exteriors, stock_link=None if link is None else MappingProxyType(dict(link)),
                              material_id=_identity(record, packed), support=support,
@@ -1746,7 +1745,7 @@ def _sphere(network, material, parent, root, issuer, declared=False):
         clock=dict(epoch_id=network.epoch_id, time_unit='SI seconds forward from the named epoch',
                    time_s=network.time_s, step=network.step),
         frame=dict(frame_id=network.sphere.frame_id, radius_m=network.sphere.radius_m),
-        lineage=dict(parent_state_id=parent, initial_state_id=root)), 'sphere state', _json, SphereError, MAX_RECORD, ': record exceeds the bounded envelope')
+        lineage=dict(parent_state_id=parent, initial_state_id=root)), 'sphere state', _json, SphereError)
     return _state._issue(SphereState, network=network, material=material, parent_state_id=parent,
                          initial_state_id=root, state_id=hashlib.sha256(record).hexdigest(), _record=record,
                          _issuer=issuer)

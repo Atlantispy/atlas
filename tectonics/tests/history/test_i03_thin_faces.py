@@ -243,7 +243,7 @@ class BoundSizeTests(unittest.TestCase):
         motion = T.Motion(step, step+1, {p: F.IDENTITY for p in 'ABC'}, mesh=mesh)
         moved = T._issued(network, T._moved(network, motion, None), (step+1)*MYR, step+1, T._limits(None), None, None)
         endpoint = T._meshed(moved, mesh, T._limits(None), None, None)
-        rows = T._mesh_rows(moved, endpoint, None)
+        rows = T._mesh_rows(moved, endpoint, None, lease=self.enterContext(T._ResizableLease(T.select_budget(None))))
         keep = [i for i, (d, r) in enumerate(zip(rows.donor, rows.receiver, strict=True))
                 if not (network.face_ids[d] == neighbour.face_id and endpoint.face_ids[r] == 'merged')]
         self.assertEqual(len(keep), len(rows.donor)-1)

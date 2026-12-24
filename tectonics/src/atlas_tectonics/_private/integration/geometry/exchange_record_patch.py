@@ -34,7 +34,6 @@ from atlas_tectonics._private.integration.geometry.spatial_record_recipes import
 BODY_SCHEMA = 'atlas.spatial-exchange-body.v1'
 EXCHANGE_ROW_EXCLUDED = frozenset(('spatial_graph', 'transport', 'joined_heat'))
 MAX_TAIL_BYTES = T.CHUNK
-MAX_HEADER_BYTES = 4 << 20
 HEADER_FIELDS = ('result_id', 'state_id', 'schema', 'owner_id', 'parent_state_id',
     'collar_state_id', 'source_flow_stage_id', 'source_audit_id', 'spatial_graph_id',
     'global_transport_id', 'joined_heat_id', 'heat_boundary_account',
@@ -482,7 +481,7 @@ def record(holder, ordinary_hash):
 
 
 def header(holder, *, fields=HEADER_FIELDS):
-    """A paid bounded metadata export; large children cannot sneak through."""
+    """A paid export of the metadata fields only."""
     full = LogicalExchange.from_body(holder._record, state_id=holder.state.state_id,
                                      result_id=holder._result_id)
     for name in fields:
@@ -490,8 +489,7 @@ def header(holder, *, fields=HEADER_FIELDS):
         child.close()
     selected = full.select(fields)
     try:
-        held = selected.export(max_logical_bytes=MAX_HEADER_BYTES,
-                               max_owned_bytes=MAX_HEADER_BYTES)
+        held = selected.export()
     except BaseException:
         raise
     else:

@@ -20,17 +20,13 @@ from atlas_tectonics._private.codecs.record_views import RecordRef
 from atlas_tectonics._private.codecs import record_views as _RV
 from atlas_shared.execution.budgets import MemoryLimitError
 
-SMALL_BYTES = 4 << 20
-ROW_BYTES = 4 << 20
-TRANSPORT_BYTES = 32 << 20
 _GRAPH_FIELDS = frozenset(('graph', 'spatial_graph', 'finite_proposal', 'joined_heat_plan'))
 
 # Streamed exact containers (r2). Objects named here, when their canonical
 # logical width exceeds LAZY_MIN_BYTES, are never exported whole: the native
 # equations read scalars, bounded small fields, single vector elements and
 # one bounded vector at a time. Smaller objects keep the exact r1 whole export.
-# None of these widens an export cap: every decode stays within SMALL_BYTES or
-# ROW_BYTES, and TRANSPORT_BYTES remains the cap of the whole-export route.
+# Every decode is booked on the run's budget before it is allocated.
 _LAZY_FIELDS = frozenset(('transport', 'dual_measure_audit', 'stocks'))
 LAZY_MIN_BYTES = 65536
 VECTOR_MIN_BYTES = 4096
@@ -104,11 +100,10 @@ class _Object:
         if (type(self) is _Object and key in _LAZY_FIELDS and kind == 'object' and
                 child._logical_length() > LAZY_MIN_BYTES):
             return _Lazy(child, self.stack)
-        return self._export(child, TRANSPORT_BYTES if key == 'transport' else SMALL_BYTES)
+        return self._export(child)
 
-    def _export(self, child, limit):
-        owned = (child.scalar(max_owned_bytes=limit) if child.kind == 'scalar'
-                 else child.export(max_logical_bytes=limit, max_owned_bytes=limit))
+    def _export(self, child):
+        owned = child.scalar() if child.kind == 'scalar' else child.export()
         self.stack.enter_context(owned)
         return owned.value
 
@@ -128,13 +123,12 @@ class _Rows:
         return self.ref.size
 
     def __iter__(self):
-        with self.ref.iter_rows(max_rows=1, max_owned_bytes=ROW_BYTES) as stream:
+        with self.ref.iter_rows(max_rows=1) as stream:
             for block in stream:
                 with block:
                     row = block.value[0]
                     try:
-                        decoded = row.export(max_logical_bytes=ROW_BYTES,
-                                             max_owned_bytes=ROW_BYTES)
+                        decoded = row.export()
                         # A caller's loop variable (including a failed
                         # traceback) owns the decoded row beyond generator
                         # resumption. Never credit that backing at yield end.
@@ -179,7 +173,7 @@ class _Lazy(_Object):
         # (_q) require as plain lists, so they are always exported.
         if kind == 'array' and child.size > 2 and child._logical_length() > VECTOR_MIN_BYTES:
             return _Vector(child)
-        return self._export(child, SMALL_BYTES)
+        return self._export(child)
 
     def __len__(self):
         return self.ref.size
@@ -189,7 +183,7 @@ class _Lazy(_Object):
 
     def _key_names(self):
         if self._names is None:
-            owned = self.ref.keys(max_owned_bytes=SMALL_BYTES)
+            owned = self.ref.keys()
             self.stack.enter_context(owned)
             self._names = owned.value
         return self._names
@@ -240,9 +234,8 @@ class _Lazy(_Object):
 class _Vector:
     """Streamed exact array (r2): len, single-element reads, bounded iteration.
 
-    An element read decodes one element under ROW_BYTES; iteration decodes the
-    whole vector once under SMALL_BYTES (above VECTOR_WHOLE_BYTES logical
-    bytes it reads element by element). Decoded values are plain JSON values;
+    An element read decodes one element; iteration decodes the whole vector
+    once (above VECTOR_WHOLE_BYTES logical bytes it reads element by element). Decoded values are plain JSON values;
     values a native equation keeps belong to that equation's own workspace.
     """
     __hash__ = None
@@ -260,8 +253,7 @@ class _Vector:
             raise IndexError('list index out of range')
         child = self.ref.at(position)
         try:
-            owned = (child.scalar(max_owned_bytes=ROW_BYTES) if child.kind == 'scalar'
-                     else child.export(max_logical_bytes=ROW_BYTES, max_owned_bytes=ROW_BYTES))
+            owned = child.scalar() if child.kind == 'scalar' else child.export()
         finally:
             child.close()
         value = owned.value
@@ -273,7 +265,7 @@ class _Vector:
             for position in range(self.ref.size):
                 yield self[position]
             return
-        owned = self.ref.export(max_logical_bytes=SMALL_BYTES, max_owned_bytes=SMALL_BYTES)
+        owned = self.ref.export()
         try:
             yield from owned.value
         finally:
@@ -340,8 +332,7 @@ def _value_end(text, start):
 def _object_entries(ref):
     """Decoded (key, value) entries of a canonical object, one at a time.
 
-    The text buffer holds at most one entry plus one stream chunk and refuses
-    an entry wider than ROW_BYTES. Buffer and entry decode are charged to the
+    The text buffer holds at most one entry plus one stream chunk. Buffer and entry decode are charged to the
     run budget before allocation; an entry's charge is held while it is
     yielded and released when the consumer advances.
     """
@@ -358,8 +349,6 @@ def _object_entries(ref):
             for block in blocks:
                 with block:
                     rest = text[at:]
-                    if len(rest) > ROW_BYTES:
-                        raise ContractError('streamed object entry exceeds row bound')
                     scratch = None
                     scratch = Scratch(budget, 4096+2*(len(rest)+len(block.value)))
                     text, at = rest+block.value.decode('ascii'), 0
@@ -456,8 +445,7 @@ _MISSING = object()
 
 def _key_value(field):
     """The exact decoded key: a scalar, or a container that the index then refuses."""
-    owned = (field.scalar(max_owned_bytes=SMALL_BYTES) if field.kind == 'scalar' else
-             field.export(max_logical_bytes=SMALL_BYTES, max_owned_bytes=SMALL_BYTES))
+    owned = field.scalar() if field.kind == 'scalar' else field.export()
     with owned:
         return owned.value
 
@@ -473,58 +461,10 @@ _ROW_FIELDS = frozenset(('volume_m3', 'geometry_volume_error_m3'))
 
 
 def _field_value(field):
-    """One field's exact decoded value, or _MISSING when the whole row must answer.
-
-    Called only for an admitted row. A container field is exported under the
-    row's bounds: its stats and largest scalar are at most the whole row's, so
-    its export refuses only where the whole row's would. scalar() books the
-    pack-time charge of a text or hex scalar (4096 + 16 bytes a character),
-    above the export's model, so when it refuses the whole row answers (r2);
-    a budget refusal is answered by the whole row in _LazyRow._field (r3),
-    after a collection (r4).
-    """
-    if field.kind == 'scalar':
-        try:
-            owned = field.scalar(max_owned_bytes=ROW_BYTES)
-        except ContractError:
-            return _MISSING
-    else:
-        owned = field.export(max_logical_bytes=ROW_BYTES, max_owned_bytes=ROW_BYTES)
+    """One field's exact decoded value; _LazyRow._field answers a budget refusal with the whole row (r3)."""
+    owned = field.scalar() if field.kind == 'scalar' else field.export()
     with owned:
         return owned.value
-
-
-def _admits(cells, at, bound):
-    """Whether row ``at`` passes the whole-row export's refusals before decode (S3 r2).
-
-    record_views._export_ref at max_logical_bytes = max_owned_bytes = bound,
-    without its decode: the logical width, then the same funded decoded-object
-    stats walk (small or large route, with its cap refusal), then the charge
-    that export books. A failed walk retains its booking with its traceback,
-    just as export does; successful walks release it before field export.
-    """
-    with cells.at(at) as ref:
-        length = ref._logical_length()
-        if length > bound:
-            return False
-        scratch = _RV.T.Scratch(ref.scope.run_budget, 65536+256*256+_RV.T.MAX_DEPTH*1024)
-        small = type(ref) in (RecordRef, _RV.LogicalRecord, _RV.LogicalExchange) and length <= 32768
-        access = ref._view._access() if small else None
-        refused = False
-        try:
-            with ref._view._read_batch():
-                decoded, scalar = (_RV._node_stats(ref._view, ref.index, bound, {}, access=access) if small else
-                                   _RV._decoded_stats(ref, bound, {}))
-        except ContractError:
-            refused = True
-        if refused:
-            # Collect unreachable failure frames while their workspace is still
-            # funded. Return releases scratch only if no traceback retains it.
-            gc.collect()
-            return False
-        del scratch
-    charge = 65536+decoded+_RV._SCALAR_DECODE_FACTOR*scalar+min(4*scalar, _RV._SCALAR_DECODE_BLOCK)
-    return charge+_RV.OWNER_BYTES <= bound
 
 
 class _LazyRow(Mapping):
@@ -533,12 +473,9 @@ class _LazyRow(Mapping):
     row['volume_m3'] and row['geometry_volume_error_m3'] export that field
     alone, and row['exact'][name] exports exact.<name> alone. Each returns the
     value the whole-row export holds there (the same canonical bytes through
-    the same JSON decode). Single fields answer only while every row of the
-    mapping passes the whole-row export's own refusals (r2:
-    _StartRows._fields_admitted); otherwise, and when a field is absent, exact
-    is not an object, a scalar's own charge refuses or any budget of the field
-    path refuses (r3), the whole row answers, so the value or error is the whole
-    row's. A single field therefore answers wherever the whole row answers, with
+    the same JSON decode). When a field is absent, exact is not an object or
+    any budget of the field path refuses (r3), the whole row answers, so the
+    value or error is the whole row's. A single field therefore answers wherever the whole row answers, with
     the same value. It may answer where only the whole row's own work refuses:
     its larger booking, or decoding a field this read does not touch (the packer
     refuses such values, and issue and restore export whole rows first). Every
@@ -561,8 +498,7 @@ class _LazyRow(Mapping):
     def _field(self, name, inner=None):
         """row[name], or row[name][inner], from that field alone; _MISSING if the whole row must answer.
 
-        r3: a budget refusal anywhere on this path (the admission walk, the key
-        search's scratch, the holders, the field's own charge or export) is
+        r3: a budget refusal anywhere on this path (the key search's scratch, the holders, the field's own charge or export) is
         answered by the whole row. r4: the with blocks release their bookings,
         but on a sealed segment a failed chunk read keeps its leases on the
         error, in a reference cycle (integration_spatial_transport._workspace),
@@ -571,8 +507,6 @@ class _LazyRow(Mapping):
         (CompactRecord._validate's pattern). Only a budget refusal pays for it.
         """
         try:
-            if not self._start._fields_admitted():
-                return _MISSING
             with self._start._cells.at(self._at) as row, ExitStack() as stack:
                 try:
                     field = stack.enter_context(row.field(name))
@@ -682,14 +616,13 @@ class _StartRows(Mapping):
 
     Keys keep the native comprehension's order and duplicate rule (a key keeps
     its first position and the last row wins). A row is exported with _Rows's
-    bounded row export only when its value is read, and released when its
+    row export only when its value is read, and released when its
     reader drops it; membership, length and key iteration never decode a row.
     S3: an item read returns a _LazyRow, which exports only the fields read;
-    get() returns the whole row as before. r2: single fields answer only when
-    _fields_admitted() (a cached bound and flag, within the fixed index charge).
+    get() returns the whole row as before.
     Only the index is held, booked on the retained scope before it is built.
     """
-    __slots__ = ('_admitted', '_cells', '_index', '_owned')
+    __slots__ = ('_cells', '_index', '_owned')
 
     def __init__(self, cells):
         from atlas_tectonics._private.codecs.content_cache import ChargeSpec
@@ -705,24 +638,11 @@ class _StartRows(Mapping):
             with cells.at(at) as row, row.field('cell_id') as field:
                 index[_key_value(field)] = at
         self._cells, self._index = cells, index
-        self._admitted = None
 
     def _row(self, at):
         with self._cells.at(at) as row:
-            decoded = row.export(max_logical_bytes=ROW_BYTES, max_owned_bytes=ROW_BYTES)
+            decoded = row.export()
         return _OwnedRow(decoded.value, decoded)
-
-    def _fields_admitted(self):
-        """Whether every indexed row passes the whole-row export's refusals at ROW_BYTES (S3 r2).
-
-        Single-field reads answer only then. One row whose whole export would
-        refuse sends every read of this mapping to its whole row, which refuses
-        or answers exactly as before S3. Checked once per bound, at the first
-        single-field read: one stats walk a row, no decode.
-        """
-        if self._admitted is None or self._admitted[0] != ROW_BYTES:
-            self._admitted = (ROW_BYTES, all(_admits(self._cells, at, ROW_BYTES) for at in self._index.values()))
-        return self._admitted[1]
 
     def __getitem__(self, key):
         return _LazyRow(self, self._index[key])
@@ -859,8 +779,7 @@ def transport_access(graph, result):
         elif isinstance(ref, RecordRef) and ref.kind == 'object' and ref._logical_length() > LAZY_MIN_BYTES:
             result = _Lazy(ref, stack)
         elif isinstance(ref, RecordRef):
-            owned = stack.enter_context(ref.export(max_logical_bytes=TRANSPORT_BYTES,
-                                                   max_owned_bytes=TRANSPORT_BYTES))
+            owned = stack.enter_context(ref.export())
             result = owned.value
         graph = stack.enter_context(access(graph))
         yield graph, result
@@ -1013,7 +932,7 @@ def _child_transport_effort(ref):
     try:
         if field.kind != 'scalar':
             return transport_effort()
-        with field.scalar(max_owned_bytes=SMALL_BYTES) as owned:
+        with field.scalar() as owned:
             return transport_effort(owned.value) if owned.value in RESULT_EFFORT else ()
     finally:
         field.close()
@@ -1024,17 +943,10 @@ def _tee_transport(child, exchange_digest, snapshot_digest):
 
     The exchange digest receives every member; the snapshot digest receives
     the transport without result_id, exactly as ref.without(('result_id',))
-    streams it ('{' + sorted members + '}'). Returns False, having fed
-    nothing, if the key inventory is refused (the caller then streams the
-    transport whole, as the unchanged route does).
+    streams it ('{' + sorted members + '}').
     """
-    from atlas_tectonics._private.codecs import record_tables as tables
-    try:
-        effort = ('result_id', *_child_transport_effort(child))
-        names = child.keys(max_owned_bytes=tables.MAX_ROW_WORK_BYTES)
-    except ContractError:
-        return False
-    with names:
+    effort = ('result_id', *_child_transport_effort(child))
+    with child.keys() as names:
         exchange_digest.update(b'{')
         snapshot_digest.update(b'{')
         kept = 0
@@ -1050,7 +962,6 @@ def _tee_transport(child, exchange_digest, snapshot_digest):
                 _feed(targets, member)
         exchange_digest.update(b'}')
         snapshot_digest.update(b'}')
-    return True
 
 
 def exchange_identity(value, state_id, ordinary_hash, audit_arrays=None):
@@ -1075,15 +986,14 @@ def exchange_identity(value, state_id, ordinary_hash, audit_arrays=None):
         else:
             snapshot_digest = sha256(head[:-1]+b',"metadata":')
             teed = False
-            with body.keys(max_owned_bytes=tables.MAX_ROW_WORK_BYTES) as names:
+            with body.keys() as names:
                 digest.update(b'{')
                 for at, name in enumerate(names.value):
                     _feed_key((digest,), at, name)
                     with body.field(name) as child:
                         if name == 'transport' and child.kind == 'object':
-                            teed = _tee_transport(child, digest, snapshot_digest)
-                            if not teed:
-                                _feed((digest,), child)
+                            _tee_transport(child, digest, snapshot_digest)
+                            teed = True
                         else:
                             _feed((digest,), child)
                 digest.update(b'}')
@@ -1210,7 +1120,7 @@ def field_equals(value, key, expected):
     try:
         if child.kind != 'scalar':
             return False  # A decoded container never equals a scalar.
-        owned = child.scalar(max_owned_bytes=SMALL_BYTES)
+        owned = child.scalar()
     finally:
         child.close()
     try:

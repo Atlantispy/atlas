@@ -21,7 +21,6 @@ from atlas_tectonics._private.codecs import mesh_tables as M
 from atlas_tectonics._private.codecs.partition_tables import CompactPartition
 
 
-MAX_HEADER_BYTES = 16 << 20
 
 
 def _is_v2(view):
@@ -40,50 +39,36 @@ def compact_view(partition):
     return view
 
 
-def _size(view, ref, ceiling=sys.maxsize):
+def _size(view, ref):
     from atlas_tectonics._private.codecs.record_views import RecordRef
     if isinstance(ref, RecordRef):
-        total = ref._logical_length() if type(ref) is RecordRef else ref.identity().canonical_bytes
-        if total > ceiling:
-            raise _native().V.VolumeError('selected native partition operand exceeds explicit byte bound')
-        return total
-    total = 0
-    for chunk in view.iter_legacy_json(ref):
-        total += len(chunk)
-        if total > ceiling:
-            raise _native().V.VolumeError('selected native partition operand exceeds explicit byte bound')
-    return total
+        return ref._logical_length() if type(ref) is RecordRef else ref.identity().canonical_bytes
+    return sum(map(len, view.iter_legacy_json(ref)))
 
 
 def _view_fields(view, ref, fields):
     from atlas_tectonics._private.codecs.record_views import RecordRef
     if isinstance(ref, RecordRef):
         allocation = M._Allocation(ref.scope.run_budget, 4096+512*len(fields))
-        result, owners, total = {}, [], 0
+        result, owners = {}, []
         for name in fields:
             try:
                 child = ref.field(name)
             except KeyError:
                 continue
             try:
-                total += _size(view, child, MAX_HEADER_BYTES)
-                if total > MAX_HEADER_BYTES:
-                    raise _native().V.VolumeError('selected partition header exceeds explicit byte bound')
-                owner = child.export(max_logical_bytes=MAX_HEADER_BYTES, max_owned_bytes=256 << 20)
+                owner = child.export()
                 owners.append(owner); result[name] = owner.value
             finally:
                 child.close()
         return M.OwnedRow(result, (allocation, tuple(owners), view))
     names = ref.row()
     allocation = M._Allocation(view.budget, 4096+512*len(fields))
-    result, owners, total = {}, [], 0
+    result, owners = {}, []
     for name in fields:
         if name not in names.value:
             continue
         child = names.value[name]
-        total += _size(view, child, MAX_HEADER_BYTES)
-        if total > MAX_HEADER_BYTES:
-            raise _native().V.VolumeError('selected partition header exceeds explicit byte bound')
         owner = child.scalar() if child.kind not in ('object', 'list') else view.legacy_record(child)
         owners.append(owner)
         result[name] = owner.value
@@ -118,7 +103,6 @@ def partition_rows(partition, field, *, fields=None):
             for i in range(rows.size):
                 with rows.at(i) as row:
                     if fields is None:
-                        _size(view, row, MAX_HEADER_BYTES)
                         yield view.legacy_record(row)
                     else:
                         yield _view_fields(view, row, fields)
@@ -127,7 +111,6 @@ def partition_rows(partition, field, *, fields=None):
     for i in range(rows.size):
         row = rows.at(i)
         if fields is None:
-            _size(view, row, MAX_HEADER_BYTES)
             yield view.legacy_record(row)
         else:
             yield _view_fields(view, row, fields)
@@ -436,14 +419,13 @@ def v2_mesh_inventory(view, fields, foreign):
                         return None
                     for k in range(rows.size):
                         with rows.at(k) as row, row.field('logical_cell_id') as cell:
-                            _size(view, cell, MAX_HEADER_BYTES)
                             with cell.scalar(max_owned_bytes=sys.maxsize) as owned:
                                 ids.append(owned.value)
     return ids
 
 
 def _memory_inventory(view, fields, foreign):
-    """v2_mesh_inventory read straight from in-memory columns, with its byte bounds and their errors."""
+    """v2_mesh_inventory read straight from in-memory columns."""
     ids = []
     decoder = MemoryDecoder(view, view.budget)
     T = decoder.T
@@ -457,15 +439,9 @@ def _memory_inventory(view, fields, foreign):
                 keys = decoder._shape(decoder.shapes[node])[0]
                 at = decoder.offsets[node]
                 child = {key: decoder.edges[at+i] for i, key in enumerate(keys)}
-                head, total = {}, 0
+                head = {}
                 for name in fields:
                     if name in child:
-                        size = decoder.lengths[child[name]]
-                        if size > MAX_HEADER_BYTES:
-                            raise _native().V.VolumeError('selected native partition operand exceeds explicit byte bound')
-                        total += size
-                        if total > MAX_HEADER_BYTES:   # _view_fields bounds the selected fields together
-                            raise _native().V.VolumeError('selected partition header exceeds explicit byte bound')
                         head[name] = decoder.decode(child[name])
                 if 'components' not in child or decoder.kinds[child['components']] != T.ARRAY:
                     return None
@@ -480,8 +456,6 @@ def _memory_inventory(view, fields, foreign):
                     if 'logical_cell_id' not in names:
                         return None
                     cell = decoder.edges[decoder.offsets[row]+names.index('logical_cell_id')]
-                    if decoder.lengths[cell] > MAX_HEADER_BYTES:
-                        raise _native().V.VolumeError('selected native partition operand exceeds explicit byte bound')
                     ids.append(decoder.decode(cell))
     finally:
         decoder.close()

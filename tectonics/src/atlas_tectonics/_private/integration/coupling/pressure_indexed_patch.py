@@ -302,16 +302,16 @@ def _exterior_index(view, budget):
 
 def _cell_ids(cells):
     """Each state cell's id without exporting its row."""
-    from atlas_tectonics._private.integration.geometry.spatial_indexed_patch import CELL_ROW_BYTES, is_compact_cells
+    from atlas_tectonics._private.integration.geometry.spatial_indexed_patch import is_compact_cells
     if not is_compact_cells(cells):
         for row in cells:
             yield row['cell_id']
         return
-    with cells.iter_rows(max_rows=1, max_owned_bytes=CELL_ROW_BYTES) as blocks:
+    with cells.iter_rows(max_rows=1) as blocks:
         for block in blocks:
             with block:
                 for row in block.value:
-                    with row, row.field('cell_id') as ref, ref.scalar(max_owned_bytes=CELL_ROW_BYTES) as owned:
+                    with row, row.field('cell_id') as ref, ref.scalar() as owned:
                         cell_id = owned.value
                     yield cell_id
 

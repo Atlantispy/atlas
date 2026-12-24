@@ -452,7 +452,7 @@ def _restore(store, receipt, owner, parent_spatial_state, parent_collar_state, s
         # Last use of the decoded context and heat views and of their codec scope.
         del current, thermal, transported, meta, origin
         if cold:
-            encoded_plan = _HC.owned_plan_bytes(plan, work, budget, cancel, R, I._json)
+            encoded_plan = _HC.owned_plan_bytes(plan, work, budget, cancel, R)
         views.__exit__(None, None, None)
         result = object.__new__(binding_type)
         context = (owner, parent_spatial_state, parent_collar_state, spatial_state, collar_state,

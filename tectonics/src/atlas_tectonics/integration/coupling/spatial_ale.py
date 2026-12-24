@@ -569,7 +569,6 @@ def _physical_region_width(record):
 
 def _physical_region_keys(record, arena):
     from atlas_tectonics._private.codecs.record_views import RecordRef
-    from atlas_tectonics._private.integration.geometry.spatial_validation_patch import SMALL_BYTES
     result = {}
     def add(row):
         if not hasattr(row, 'get'):
@@ -594,8 +593,7 @@ def _physical_region_keys(record, arena):
     with _physical_member(record, 'physical_regions') as regions:
         if isinstance(regions, RecordRef):
             for index in range(regions.size):
-                with regions.at(index) as member, member.export(
-                        max_logical_bytes=SMALL_BYTES, max_owned_bytes=SMALL_BYTES) as owned:
+                with regions.at(index) as member, member.export() as owned:
                     add(owned.value)
         elif type(regions) in (list, tuple):
             for row in regions:
@@ -617,7 +615,6 @@ def _read_surface_key(record, face):
     if type(certificate) is not str:
         return None
     from atlas_tectonics._private.codecs.record_views import RecordRef
-    from atlas_tectonics._private.integration.geometry.spatial_validation_patch import SMALL_BYTES
     names = ('origin_m', 'tangent_u', 'tangent_v', 'coordinate_bounds_m')
 
     def native_surface(table):
@@ -627,8 +624,7 @@ def _read_surface_key(record, face):
             with table.field(certificate) as receipt, receipt.field('face') as surface:
                 values = []
                 for name in names:
-                    with surface.field(name) as member, member.export(
-                            max_logical_bytes=SMALL_BYTES, max_owned_bytes=SMALL_BYTES) as owned:
+                    with surface.field(name) as member, member.export() as owned:
                         values.append(_physical_value(owned.value))
                 return (0, tuple(values)) if all(v is not None for v in values) else None
         except KeyError:
@@ -1266,12 +1262,11 @@ def _physical_cell_keys(record, *, stock_keys=None, physical_surfaces=None, aren
     moving segment; absence supplies neither symmetry nor a new refusal.
     """
     from atlas_tectonics._private.codecs.record_views import RecordRef
-    from atlas_tectonics._private.integration.geometry.spatial_validation_patch import SMALL_BYTES
     rows = record['cells']
     regions = _physical_region_keys(record, arena)
     with _physical_member(record, 'physical_geometry_family') as family:
         if isinstance(family, RecordRef):
-            with family.scalar(max_owned_bytes=SMALL_BYTES) as owned:
+            with family.scalar() as owned:
                 differential = owned.value == 'differential-plate-component-partition-v1'
         else:
             differential = family == 'differential-plate-component-partition-v1'

@@ -13,7 +13,7 @@ import json
 from atlas_tectonics._private.codecs.compact_contracts import ContractError, SegmentRef
 from atlas_tectonics._private.codecs.content_cache import ChargeSpec
 from atlas_tectonics._private.codecs.record_tables import RecordCodec, SCHEMA as CODEC_SCHEMA, canonical, Scratch
-from atlas_tectonics._private.codecs.record_views import (CompactRecord, RecordRef, LogicalExchange, OWNER_BYTES, _metadata as codec_metadata,
+from atlas_tectonics._private.codecs.record_views import (CompactRecord, RecordRef, LogicalExchange, _metadata as codec_metadata,
                           _owned)
 from atlas_tectonics._private.codecs.segment_store import SegmentBackend
 from atlas_tectonics._private.integration.geometry import spatial_record_recipes as RECIPES
@@ -23,9 +23,6 @@ from atlas_tectonics.integration.resources import require as _require
 
 BUNDLE_SCHEMA = 'atlas.spatial-record-bundle.v1'
 REFERENCE_SCHEMA = 'atlas.spatial-record-ref.v1'
-EXPORT_LOGICAL_BYTES = 32 << 20
-EXPORT_OWNED_BYTES = 256 << 20
-SMALL_LOGICAL_BYTES = 4 << 20
 STATE_NAMES = ('schema', 'state_id', 'owner_id', 'funding_id', 'time_s', 'intervals',
                'parent_state_id', 'collar_state_id', 'support_id', 'trajectory_id',
                'grid_id', 'thermal_mesh_id')
@@ -71,18 +68,14 @@ def publish_records(store, rows, *, budget, source_producer, scope=None, cancel=
     check = lambda: _check(cancel)
     producer = _producer(source_producer)
     planner = RECIPES.Planner(scope)
-    plain, planned, plain_borrowed = {}, {}, 0
+    plain, planned = {}, {}
     for kind in sorted(rows):
         if RECIPES.needs_recipe(rows[kind]):
             planned[kind] = planner._plan(rows[kind])
         else:
             plain[kind] = rows[kind]
-            plain_borrowed += RECIPES.borrowed_bytes(rows[kind])
     recipes = {kind: planner.resolve(tree) for kind, tree in planned.items()}
-    # Small borrowed rows still share one bundle with the natives; together
-    # with recipe fragments they stay inside one bounded builder import.
-    _require(plain_borrowed+planner.imported_bytes <= RECIPES.MAX_IMPORT_BYTES,
-            'borrowed bundle imports exceed their bound', ContractError)
+    # Small borrowed rows still share one bundle with the natives.
     bundle_rows = dict(plain)
     if planner.fragments:
         bundle_rows[RECIPES.FRAGMENTS] = planner.fragments
@@ -316,36 +309,22 @@ def _decode_charge(raw):
 
 
 def _export_once(child, descriptor, check):
-    """Stream once: exact identity and the decode of those same bytes (M17).
+    """Stream the record once into a paid buffer and decode those bytes (M17).
 
-    Replaces child.identity() plus a structural export (two traversals of the
-    compact DAG, the second through per-node paid references) with one stream
-    into a paid buffer. The bytes are compared with the authenticated
-    descriptor (length and SHA-256) before json.loads decodes them, so the
-    returned value is exactly the authenticated logical record. A record whose
-    decode bound does not fit the unchanged owned export bound takes the
-    previous structural export, which keeps its own admission and refusal.
+    A structural export would walk the compact DAG through per-node paid references.
     """
     size = descriptor['bytes']
-    buffered = size <= EXPORT_LOGICAL_BYTES
-    scratch = Scratch(child.scope.run_budget, 65536+(size if buffered else 0))
-    raw = bytearray(size if buffered else 0)
-    digest, length = sha256(), 0
+    scratch = Scratch(child.scope.run_budget, 65536+size)
+    raw = bytearray(size)
+    length = 0
     with child.iter_json() as stream:
         for block in stream:
             with block:
                 check()
                 part = block.value
-                digest.update(part)
-                stop = length+len(part)
-                if buffered and stop <= size:
-                    raw[length:stop] = part
-                length = stop
-    _require(buffered, 'logical export bound exceeded', ContractError)
+                raw[length:length+len(part)] = part
+                length += len(part)
     charge = _decode_charge(raw)
-    if charge+OWNER_BYTES > EXPORT_OWNED_BYTES:
-        del raw, scratch
-        return child.export(max_logical_bytes=EXPORT_LOGICAL_BYTES, max_owned_bytes=EXPORT_OWNED_BYTES)
     owned = _owned(child.scope, charge, lambda data=raw: json.loads(data), 'record-export')
     del raw, scratch
     return owned
@@ -375,8 +354,7 @@ def _owned_header(value, budget):
 def _header(value, names):
     if isinstance(value, RecordRef):
         with value.select(names) as selected:
-            held = selected.export(max_logical_bytes=SMALL_LOGICAL_BYTES,
-                                   max_owned_bytes=SMALL_LOGICAL_BYTES-65536)
+            held = selected.export()
         overhead = value.scope.reserve(ChargeSpec('compact-record-header', 65536), required=True).commit(None)
         return _OwnedDict(held.value, [held, overhead])
     return {name: value[name] for name in names}
@@ -454,8 +432,7 @@ def restore_records(cls, state_header, exchange_header, arrays, budget, *, store
                       prove=proving() or WG.active(store) is not None) as opened:    # unit A's width feed
         state_ref = opened['state']
         selected = state_ref.without(('cells',))
-        metadata = selected.export(max_logical_bytes=SMALL_LOGICAL_BYTES,
-                                   max_owned_bytes=SMALL_LOGICAL_BYTES)
+        metadata = selected.export()
         selected.close()
         cells = state_ref.field('cells')
         state = _OwnedDict(dict(metadata.value, cells=cells, thermal_mesh=mesh), [metadata])

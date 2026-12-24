@@ -347,7 +347,7 @@ class _Columns:
         self.ref, self.stack, self.cache, self.columns = ref, stack, {}, {}
 
     def __iter__(self):
-        with self.ref.keys(max_owned_bytes=65536) as names:
+        with self.ref.keys() as names:
             yield from names.value
 
     def __len__(self):
@@ -360,7 +360,7 @@ class _Columns:
             self.columns[name] = column
             child = self.ref.field(name)
             column.callback(child.close)
-            owned = child.export(max_logical_bytes=4 << 20, max_owned_bytes=4 << 20)
+            owned = child.export()
             column.enter_context(owned)
             self.cache[name] = owned.value
         return self.cache[name]
@@ -781,8 +781,8 @@ def remaining(value, excluded):
     ref = reference(value)
     if not isinstance(ref, RecordRef):
         return {key: child for key, child in value.items() if key not in excluded}
-    # This is only the bounded top-level field list, never history or payload.
-    with ref.keys(max_owned_bytes=65536) as keys:
+    # This is only the top-level field list, never history or payload.
+    with ref.keys() as keys:
         return {key: ref.field(key) for key in keys.value if key not in excluded}
 
 

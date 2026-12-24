@@ -488,7 +488,6 @@ def _parse_and_pack_step(
     wt_root_tok, wt_count, wt_ints, wt_max_n, wt_max_d, wt_node_is_hex, wt_node_hex_bits,
     k_null, k_bool, k_int, k_text, k_ident, k_hex, k_array, k_object, k_rat,
     max_items, max_depth, max_tok_bytes, max_int_bytes, chunk_bytes,
-    max_row_work, obj_row_base, arr_row_base,
 ):
     n_total = np.int64(raw.shape[0])
     pos = cursor[0]
@@ -512,8 +511,6 @@ def _parse_and_pack_step(
                 top = sp - 1
                 if st_cnt[top] != 0:
                     return -11, pos
-                if obj_row_base > max_row_work:
-                    return -30, pos
                 if top > 0 and st_cstart[top] >= scratch_ch.shape[0]:
                     cursor[0], cursor[1], cursor[2], cursor[3], cursor[4], cursor[5] = pos, sp, ks_used, cs_used, phase, next_check
                     return RC_GROW_SCRATCH_CH, 0
@@ -592,8 +589,6 @@ def _parse_and_pack_step(
                 return RC_GROW_SCRATCH_KEYS, 0
             if st_cnt[sp - 1] + 1 > max_items:
                 return -19, pos
-            if obj_row_base + 16 * (st_cnt[sp - 1] + 1) > max_row_work:
-                return -30, pos
             scratch_keys[ks_used] = np.uint32(tok_id)
             ks_used += 1
             if p >= n_total or raw[p] != 58:
@@ -637,8 +632,6 @@ def _parse_and_pack_step(
             ln = (pos + 1) - st_start_pos[top]
 
             if fk == k_object:
-                if obj_row_base + 16 * cnt > max_row_work:
-                    return -30, pos
                 sid, rc = _intern_shape(
                     scratch_keys, kstart, cnt,
                     shp_fps, shp_idx, shp_mask, shp_shift, shp_limit,
@@ -664,8 +657,6 @@ def _parse_and_pack_step(
                 if sp == 1:
                     cursor[9] = 0
             else:
-                if arr_row_base + 4 * cnt > max_row_work:
-                    return -31, pos
                 is_rat_dag = False
                 c0 = np.int64(0)
                 c1 = np.int64(0)
@@ -754,8 +745,6 @@ def _parse_and_pack_step(
             if sp >= max_depth:
                 return -21, pos
             if pos + 1 < n_total and raw[pos + 1] == 125:
-                if obj_row_base > max_row_work:
-                    return -30, pos
                 if sp > 0 and cs_used >= scratch_ch.shape[0]:
                     cursor[0], cursor[1], cursor[2], cursor[3], cursor[4], cursor[5] = pos, sp, ks_used, cs_used, phase, next_check
                     return RC_GROW_SCRATCH_CH, 0
@@ -805,8 +794,6 @@ def _parse_and_pack_step(
             if sp >= max_depth:
                 return -22, pos
             if pos + 1 < n_total and raw[pos + 1] == 93:
-                if arr_row_base > max_row_work:
-                    return -31, pos
                 if sp > 0 and cs_used >= scratch_ch.shape[0]:
                     cursor[0], cursor[1], cursor[2], cursor[3], cursor[4], cursor[5] = pos, sp, ks_used, cs_used, phase, next_check
                     return RC_GROW_SCRATCH_CH, 0
@@ -1410,8 +1397,6 @@ def _scan_and_prepare(value: Any, check: Any, depth: int = 0) -> tuple[int, int,
             cnt = len(cur_val)
             if cnt > T.MAX_ITEMS:
                 raise ContractError('container count exceeds bound')
-            if 3 * T._ARRAY_OBJECT + T._BYTES_OBJECT + 512 + 16 * cnt > T.MAX_ROW_WORK_BYTES:
-                raise ContractError('record row workspace exceeds fixed 32 MiB import bound')
             ub_bytes += 2 + 2 * cnt
             rat_copy_ub += cnt * 32 + 256
             if cnt > 0:
@@ -1422,8 +1407,6 @@ def _scan_and_prepare(value: Any, check: Any, depth: int = 0) -> tuple[int, int,
             cnt = len(cur_val)
             if cnt > T.MAX_ITEMS:
                 raise ContractError('container count exceeds bound')
-            if T._ARRAY_OBJECT + 256 + 4 * cnt > T.MAX_ROW_WORK_BYTES:
-                raise ContractError('record row workspace exceeds fixed 32 MiB import bound')
             ub_bytes += 2 + cnt
             rat_copy_ub += cnt * 8 + 128
             if cnt > 0:
@@ -1560,10 +1543,7 @@ class _CompiledPackState:
         self.max_depth = T.MAX_DEPTH
         self.max_tok_bytes = T.MAX_TOKEN_BYTES
         self.max_int_bytes = T.MAX_INTEGER_BYTES
-        self.max_row_work = T.MAX_ROW_WORK_BYTES
         self.chunk_bytes = T.CHUNK
-        self.obj_row_base = 3 * T._ARRAY_OBJECT + T._BYTES_OBJECT + 512
-        self.arr_row_base = T._ARRAY_OBJECT + 256
 
         self.work_budget = WorkBudget(scope.run_budget.max_bytes, parent=scope.run_budget)
         self.ba = _BudgetArrays(self.work_budget)
@@ -1759,8 +1739,6 @@ class _CompiledPackState:
             raise ContractError(f'record nesting exceeds bound (at byte {aux})')
         elif rc in (-19, -32):
             raise ContractError(f'container/record count exceeds bound (at byte {aux})')
-        elif rc in (-30, -31):
-            raise ContractError('record row workspace exceeds fixed 32 MiB import bound')
         elif rc == -34:
             raise ContractError('integer exceeds bound')
         elif rc < 0:
@@ -1891,7 +1869,6 @@ class _CompiledPackState:
                     T.NULL, T.BOOL, T.INTEGER, T.TEXT, T.IDENT, T.HEX, T.ARRAY, T.OBJECT, T.RATIONAL,
                     self.max_items, max_depth, self.max_tok_bytes,
                     self.max_int_bytes, self.chunk_bytes,
-                    self.max_row_work, self.obj_row_base, self.arr_row_base,
                 )
                 if rc == RC_DONE:
                     break
@@ -2063,8 +2040,6 @@ class _CompiledPackState:
     def intern_object_tokens(self, token_ids: list[int], child_ids: list[int]) -> int:
         count = len(token_ids)
         T.require(count <= self.max_items, 'container count exceeds bound')
-        T.require(self.obj_row_base + 16 * count <= self.max_row_work,
-                  'record row workspace exceeds fixed 32 MiB import bound')
         while count > self.scratch_keys.shape[0]:
             self._handle_rc(RC_GROW_SCRATCH_KEYS, count)
         while count > self.scratch_ch.shape[0]:
@@ -2115,8 +2090,6 @@ class _CompiledPackState:
     def intern_array(self, child_ids: list[int]) -> int:
         count = len(child_ids)
         T.require(count <= self.max_items, 'container count exceeds bound')
-        T.require(self.arr_row_base + 4 * count <= self.max_row_work,
-                  'record row workspace exceeds fixed 32 MiB import bound')
         while count > self.scratch_ch.shape[0]:
             self._handle_rc(RC_GROW_SCRATCH_CH, count)
         if count:

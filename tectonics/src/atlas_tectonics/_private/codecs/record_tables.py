@@ -56,13 +56,10 @@ PROFILE = 'atlas.legacy-json.v1'
 #   objects while resizing.
 # - Edges have no count limit: offsets are 64-bit, this builder spills them and
 #   the compiled one books them.
-# - MAX_ROW_WORK_BYTES bounds one row's scratch, not a record: objects stop at
-#   2,097,102 keys (16 B per key + 785), arrays at 4,194,294 items here (8 B per
-#   item) and 8,388,524 in the compiled builder (4 B per item).
+# - One row's scratch has no limit of its own: it is booked before allocation too.
 MAX_DEPTH = 128
 MAX_INTEGER_BYTES = 1 << 20
 MAX_TOKEN_BYTES = 256 << 20
-MAX_ROW_WORK_BYTES = 32 << 20
 CHUNK = 65536
 NULL, BOOL, INTEGER, FLOAT, TEXT, IDENT, HEX, ARRAY, OBJECT, RATIONAL = range(10)
 _HEX = re.compile(r'-?0x(?:0|[1-9a-f][0-9a-f]*)\Z')
@@ -936,7 +933,6 @@ class _Builder:
 
     def _row(self, size):
         """Transient row workspace: paid before allocation, returned by the caller."""
-        require(size <= MAX_ROW_WORK_BYTES, 'record row workspace exceeds fixed 32 MiB import bound')
         self.live.take(size)
         return size
 
@@ -1469,7 +1465,7 @@ class _Builder:
                 return self._import(value._view, value.index, depth)
             ref_kind = value.kind
             if ref_kind == 'scalar':
-                with value.scalar(max_owned_bytes=MAX_ROW_WORK_BYTES) as scalar:
+                with value.scalar() as scalar:
                     return self._add(scalar.value, depth)
         start = self.length
         if value is None:
@@ -1517,7 +1513,7 @@ class _Builder:
             object_kind = ref_kind == 'object' if is_ref else type(value) is dict
             if object_kind:
                 if is_ref:
-                    keys_owner = value.keys(max_owned_bytes=MAX_ROW_WORK_BYTES)
+                    keys_owner = value.keys()
                     keys = keys_owner.value
                     try:
                         return self._object(keys, lambda i, key: self._ref_field(value, key, depth), start)

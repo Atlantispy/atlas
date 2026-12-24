@@ -46,10 +46,8 @@ REF_V2 = 'atlas.spatial-record-ref.v2'
 DIRECT_SCHEMA = 'atlas.spatial-record-direct.v1'
 ROW_SCHEMA = 'atlas.spatial-record-row.v1'
 SMALL_IMPORT_BYTES = 4 << 20
-MAX_IMPORT_BYTES = 32 << 20
 MAX_RECIPE_DEPTH = 32
 MAX_RECIPE_NODES = 1024
-MAX_DESCRIPTOR_BYTES = 32 << 10
 MAX_SEGMENTS = 64
 MAX_FRAGMENTS = 1024
 # One bundle key holds every native fragment as a list, so the bundle's own
@@ -110,7 +108,6 @@ class Planner:
         self.direct = []
         self.keep = []
         self.nodes = 0
-        self.imported_bytes = 0
 
     def close(self):
         """Release field borrows taken while planning (fragments are dropped)."""
@@ -120,7 +117,6 @@ class Planner:
         self.fragments = []
 
     def _fragment(self, value):
-        self.imported_bytes += borrowed_bytes(value)
         self.fragments.append(value)
         return ('fragment', len(self.fragments)-1)
 
@@ -152,7 +148,7 @@ class Planner:
         if isinstance(value, RecordRef):
             _leaf(value)
             if needed is not None and value.kind == 'object':
-                with value.keys(max_owned_bytes=MAX_DESCRIPTOR_BYTES) as names:
+                with value.keys() as names:
                     all_keys = names.value
                 if set(needed) != set(all_keys):
                     # Select the needed fields one by one; the rest stays out.

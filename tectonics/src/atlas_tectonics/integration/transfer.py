@@ -68,6 +68,7 @@ from atlas_tectonics.integration.geometry.sphere import (ATTACHMENT_BAND_RAD, RE
 from atlas_tectonics.kinematics import Rotation, _restore_rotation
 from atlas_tectonics.materials.materials import _json, _name
 from atlas_tectonics.integration.resources import select_budget
+from atlas_shared.execution.budgets import _ResizableLease
 from atlas_tectonics.planet.spherical_atlas import _capture_directions
 from atlas_tectonics.planet.spherical_geometry import SphericalChart, _dot3, _dots3, _norm3, _ring_area
 from atlas_tectonics.integration.geometry.volume import _cross as _cross
@@ -82,7 +83,7 @@ MODE = 'prescribed_history_v1'
 ALGEBRA_RELATIVE = _paths.ALGEBRA_RELATIVE
 LOCKED = 'locked'
 ROW_ARRAYS = ('donor', 'receiver', 'party', 'area_m2')
-MAX_ROWS = 1 << 20
+ROW_BYTES, PAIR_BYTES = 256, 512    # booked for each overlap row, and for each candidate pair of a mesh change
 
 
 # Refusal codes of the transport port (docs/I03_SPHERICAL_NETWORK.md, "Transport port").
@@ -1871,12 +1872,13 @@ class _Rows:
         return arrays
 
 
-def _motion_rows(network, endpoint, moved, cancel, budget=None, *, sweep_areas=None, transient_cache=None):
+def _motion_rows(network, endpoint, moved, cancel, budget=None, *, lease, sweep_areas=None, transient_cache=None):
     """Measure the rows of one motion: births, consumption and the subducting faces' own overlaps.
 
     A face that only rode with its plate has no row: it maps to itself. Each subducting face that ends at a moved
     trench is intersected with the endpoint faces of its own plate and with the segments the trench swept, all in
-    that plate's reference frame, where its interior vertices have not moved at all.
+    that plate's reference frame, where its interior vertices have not moved at all. ``lease`` is the caller's booking:
+    it grows to the most rows each face can add before they are measured, and stays while the caller keeps the rows.
     """
     sphere = network.sphere
     old = {name: i for i, name in enumerate(network.face_ids)}
@@ -1884,6 +1886,7 @@ def _motion_rows(network, endpoint, moved, cancel, budget=None, *, sweep_areas=N
     before, after = _shapes_of(network, sweep_areas), _shapes_of(endpoint, sweep_areas)
     parties, donor, receiver, party, area = {}, [], [], [], []
     areas = endpoint.face_area_m2
+    lease.resize(ROW_BYTES*len(moved.strips))
     for face_id, boundary_id, side in moved.strips:
         donor.append(-1)
         receiver.append(new[face_id])
@@ -1898,6 +1901,7 @@ def _motion_rows(network, endpoint, moved, cancel, budget=None, *, sweep_areas=N
         quads = [(boundary_id, ring, _cap([ring])) for boundary_id, owner, ring in moved.swept if owner == plate]
         for face_id in ids:
             _check_cancel(cancel)
+            lease.resize(ROW_BYTES*(len(area)+len(ids)+len(quads)))
             rings = before.rings(old[face_id])
             centre, radius = _cap(rings)
             for other in ids:
@@ -1921,8 +1925,6 @@ def _motion_rows(network, endpoint, moved, cancel, budget=None, *, sweep_areas=N
                 receiver.append(-1)
                 party.append(parties.setdefault('trench|'+boundary_id, len(parties)))
                 area.append(math.fsum(values))
-            if len(area) > MAX_ROWS:
-                raise TransferRefused('the overlap map exceeds its row limit; move a shorter interval')
     transient_measures = _transient_measures(moved, sphere, transient_cache)
     transient = tuple((parties.setdefault(birth, len(parties)), parties.setdefault(sink, len(parties)), value)
                       for (birth, sink), value in sorted(transient_measures.items()))
@@ -1945,6 +1947,7 @@ def _motion_rows(network, endpoint, moved, cancel, budget=None, *, sweep_areas=N
             if not sweeps:
                 continue
             sweep_caps = [_cap([ring]) for ring in sweeps]
+            lease.resize(ROW_BYTES*(len(area)+len(ids)))
             for face_id in ids:
                 _check_cancel(cancel)
                 rings = before.rings(old[face_id])
@@ -1955,8 +1958,6 @@ def _motion_rows(network, endpoint, moved, cancel, budget=None, *, sweep_areas=N
                     receiver.append(-1)
                     party.append(party_index)
                     area.append(value)
-                    if len(area)+len(transient) > MAX_ROWS:
-                        raise TransferRefused('the overlap map exceeds its row limit; move a shorter interval')
     return _Rows(tuple(donor), tuple(receiver), tuple(party), tuple(area), tuple(parties), transient)
 
 
@@ -2119,7 +2120,7 @@ def _closed(total, expected, label, bound=0.):
 
 def _well_formed(rows, donors, receivers):
     if (len({len(rows.donor), len(rows.receiver), len(rows.party), len(rows.area_m2)}) != 1
-            or len(rows.area_m2) > MAX_ROWS or any(not (math.isfinite(a) and a > 0) for a in rows.area_m2)
+            or any(not (math.isfinite(a) and a > 0) for a in rows.area_m2)
             or any(not -1 <= d < donors for d in rows.donor) or any(not -1 <= r < receivers for r in rows.receiver)
             or any(not -1 <= p < len(rows.parties) for p in rows.party)
             or len(set(zip(rows.donor, rows.receiver, rows.party))) != len(rows.area_m2)):
@@ -2219,7 +2220,7 @@ def _mesh_cap_box(centre, radius):
     return shapely.box(centre[0]-width, centre[1]-width, centre[0]+width, centre[1]+width)
 
 
-def _mesh_pairs(parent, endpoint, donors, receivers, before, caps, mine, indexed, cancel):
+def _mesh_pairs(parent, endpoint, donors, receivers, before, caps, mine, indexed, cancel, lease):
     """Select pairs in the original face order, releasing index storage before clipping."""
     by_plate, indexes = {}, {}
     if indexed:
@@ -2239,9 +2240,10 @@ def _mesh_pairs(parent, endpoint, donors, receivers, before, caps, mine, indexed
                     broad.append(j)
             if local:
                 indexes[plate] = local, broad, shapely.STRtree(boxes)
-    pairs = []
+    pairs, held = [], lease.count
     for i in donors:
         _check_cancel(cancel)
+        lease.resize(held+PAIR_BYTES*(len(pairs)+len(receivers)))     # no face has more candidates
         mine[i] = before.rings(i)
         centre, radius = _cap(mine[i])
         plate = parent.atlas.patches[i].plate_id
@@ -2254,17 +2256,19 @@ def _mesh_pairs(parent, endpoint, donors, receivers, before, caps, mine, indexed
         else:
             candidates = (j for j in receivers if endpoint.atlas.patches[j].plate_id == plate)
         pairs.extend((i, j) for j in candidates if float(_angle(centre, caps[j][0])) <= radius+caps[j][1])
+    lease.resize(held+PAIR_BYTES*len(pairs))
     return pairs
 
 
-def _mesh_rows(parent, endpoint, cancel, *, budget=None, change=None, measured_inner=None):
+def _mesh_rows(parent, endpoint, cancel, *, lease, budget=None, change=None, measured_inner=None):
     """Measure the rows of a mesh change: every changed parent face against the new faces of its plate.
 
     Where one face lies wholly within the other, decided exactly (_nested), the row is the inner face's own measured
     area and nothing is clipped: the inner face has no other row. A renamed face, and a thin face merged into or split
     from a compact one, therefore close. A closure whose outer face is itself thin still carries that face's evaluation
     error: it is held to the relative tolerance, or, when every row is a whole face, to the C7 bound
-    (_whole_face_bounds). Every other pair is clipped (_overlap_sr).
+    (_whole_face_bounds). Every other pair is clipped (_overlap_sr). ``lease`` is the caller's booking: it grows with
+    the candidate pairs, which bound the rows, and stays while the caller keeps the rows.
     """
     sphere = parent.sphere
     before, after, donors, receivers = _mesh_change(parent, endpoint, change)
@@ -2273,9 +2277,9 @@ def _mesh_rows(parent, endpoint, cancel, *, budget=None, change=None, measured_i
     mine = {}
     if len(donors) > 1 and len(receivers) > 1:
         with select_budget(budget).try_reserve(1536*len(receivers)+16384, category='i03-mesh-cap-index') as indexed:
-            pairs = _mesh_pairs(parent, endpoint, donors, receivers, before, caps, mine, indexed, cancel)
+            pairs = _mesh_pairs(parent, endpoint, donors, receivers, before, caps, mine, indexed, cancel, lease)
     else:
-        pairs = _mesh_pairs(parent, endpoint, donors, receivers, before, caps, mine, False, cancel)
+        pairs = _mesh_pairs(parent, endpoint, donors, receivers, before, caps, mine, False, cancel, lease)
     rows, whole = {}, {}
     for pair in pairs:
         i, j = pair
@@ -2297,8 +2301,6 @@ def _mesh_rows(parent, endpoint, cancel, *, budget=None, change=None, measured_i
         value = _metres(_overlap_sr(mine[i], rings[j], sphere, budget=budget), sphere)
         if value > 0:
             rows[pair] = value
-        if len(rows) > MAX_ROWS:
-            raise TransferRefused('the overlap map exceeds its row limit; change the mesh in smaller parts')
     keys = sorted(rows)
     if measured_inner is not None:
         # Only emitted pairs need evidence beyond the measurement pass.
@@ -2535,7 +2537,7 @@ def _birth_totals(material, supply, area):
     return totals
 
 
-def _transferred(network, material, endpoint, rows, supplies, sinks, interval, stored_births=None, *, budget=None,
+def _transferred(network, material, endpoint, rows, supplies, sinks, interval, stored_births=None, *, lease, budget=None,
                  bounds=None, sweeps=(), routes=None, patch_routes=None, cancel=None, geometry=None,
                  weighted_accuracy=None, change=None, audited_totals=None):
     """Apply overlap rows to the parent's material in exact arithmetic.
@@ -2565,7 +2567,7 @@ def _transferred(network, material, endpoint, rows, supplies, sinks, interval, s
     support = _support.required(material)
     precise = _support.motion_geometry(network, endpoint, geometry, cancel=cancel) if geometry is not None else None
     original_rows = rows
-    rows = _support.completed_rows(network, endpoint, rows, sweeps=sweeps, budget=budget, cancel=cancel,
+    rows = _support.completed_rows(network, endpoint, rows, lease=lease, sweeps=sweeps, budget=budget, cancel=cancel,
                                    precise=precise, change=change)
     exteriors, link = dict(material.exteriors), material.stock_link
     old_ids, new_index = network.face_ids, {name: i for i, name in enumerate(endpoint.face_ids)}
@@ -3007,7 +3009,7 @@ def _before_events(moved, faces, mesh_rows):
     return tuple(out)
 
 
-def _stepped(state, motion, end_time_s, prepared, limits, budget, cancel, stored=None):
+def _stepped(state, motion, end_time_s, prepared, limits, budget, cancel, stored=None, *, lease):
     """Compute one step from a verified parent state, or re-apply the ``stored`` rows of one read from a store."""
     network, material = state.network, state.material
     end = scalar(end_time_s, 'interval end time')
@@ -3051,14 +3053,14 @@ def _stepped(state, motion, end_time_s, prepared, limits, budget, cancel, stored
                                       STALE_GEOMETRY)
             rows, mesh_rows = prepared._motion, prepared._mesh
         else:
-            rows = _motion_rows(network, moved, geometry, cancel, budget, sweep_areas=sweep_areas,
+            rows = _motion_rows(network, moved, geometry, cancel, budget, lease=lease, sweep_areas=sweep_areas,
                                 transient_cache=transient_cache)
             mesh_rows = None
     measured_inner = None
     try:
         if fresh and motion.mesh is not None:
             measured_inner = []
-            mesh_rows = _mesh_rows(moved, endpoint, cancel, budget=budget, change=mesh_change,
+            mesh_rows = _mesh_rows(moved, endpoint, cancel, lease=lease, budget=budget, change=mesh_change,
                                    measured_inner=measured_inner)
         audited_totals = _audited(network, moved, geometry, rows, sweep_areas=sweep_areas,
                                   transient_cache=transient_cache)
@@ -3075,14 +3077,14 @@ def _stepped(state, motion, end_time_s, prepared, limits, budget, cancel, stored
     motion_routes, mesh_routes = [], []
     patch_motion, patch_mesh, weighted_accuracy = [], [], {}
     result, transfers, born, returned = _transferred(network, material, moved, rows, supplies, sinks, interval,
-                                                     births, budget=budget, sweeps=geometry.swept,
+                                                     births, lease=lease, budget=budget, sweeps=geometry.swept,
                                                      routes=motion_routes, patch_routes=patch_motion, cancel=cancel,
                                                      geometry=geometry, weighted_accuracy=weighted_accuracy,
                                                      audited_totals=audited_totals)
     motion_material = result
     if mesh_rows is not None:
         bounds = mesh_bounds
-        result, _, _, _ = _transferred(moved, result, endpoint, mesh_rows, {}, {}, interval, budget=budget,
+        result, _, _, _ = _transferred(moved, result, endpoint, mesh_rows, {}, {}, interval, lease=lease, budget=budget,
                                        bounds=bounds, routes=mesh_routes, patch_routes=patch_mesh, cancel=cancel,
                                        change=mesh_change)
     mesh_change = None
@@ -3160,7 +3162,7 @@ def _stepped(state, motion, end_time_s, prepared, limits, budget, cancel, stored
         record['events'] = record['motion']['events']
     if motion.regional_returns:
         record['regional_returns'] = [item.extract_id for item in motion.regional_returns]
-    record = bounded_record(record, 'step record', _json, TransferRefused, _sphere.MAX_RECORD, ': record exceeds the bounded envelope')
+    record = bounded_record(record, 'step record', _json, TransferRefused)
     return _state._issue(Step, parent_state_id=state.state_id, state=successor, motion=motion, map=overlap,
                          stock_transfers=transfers, _record=record, _lineage=lineage,
                          _material_routes=(tuple(motion_routes), tuple(mesh_routes)),
@@ -3184,8 +3186,9 @@ def advance(state, motion, *, end_time_s, prepared=None, limits=None, budget=Non
         raise TransferRefused(str(exc)) from exc
     from . import support as _support
     with (select_budget(budget).reserve(_step_workspace(state.network, motion), category='i03-sphere-step'),
-          _support.geometry_workspace(budget, support=state.material.support)):
-        return _stepped(state, motion, end_time_s, prepared, limits, budget, cancel)
+          _support.geometry_workspace(budget, support=state.material.support),
+          _ResizableLease(select_budget(budget), category='i03-overlap-rows') as lease):
+        return _stepped(state, motion, end_time_s, prepared, limits, budget, cancel, lease=lease)
 
 
 def _step_workspace(network, motion):
@@ -3318,8 +3321,9 @@ def _restored_step(parent, metadata, arrays, *, budget=None):
     try:
         from . import support as _support
         with (select_budget(budget).reserve(_step_workspace(parent.network, motion), category='i03-sphere-step'),
-              _support.geometry_workspace(budget, support=parent.material.support)):
-            step = _stepped(parent, motion, record['interval']['end_s'], None, None, budget, None, stored)
+              _support.geometry_workspace(budget, support=parent.material.support),
+              _ResizableLease(select_budget(budget), category='i03-overlap-rows') as lease):
+            step = _stepped(parent, motion, record['interval']['end_s'], None, None, budget, None, stored, lease=lease)
     except ExchangeRefused as exc:
         raise LedgerError('the stored step no longer applies to its parent: '+str(exc)) from exc
     if _json(step.record()) != _json(dict(record)):

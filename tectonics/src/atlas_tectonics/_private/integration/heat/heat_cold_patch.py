@@ -6,6 +6,7 @@ failed frames; successful readers release the index and their bounded fields.
 """
 from contextlib import ExitStack, contextmanager, nullcontext
 from hashlib import sha256
+import json
 from types import SimpleNamespace
 
 from atlas_tectonics._private.codecs import record_tables as _T
@@ -13,12 +14,10 @@ from atlas_tectonics._private.codecs.record_views import RecordRef, _owned
 from atlas_tectonics._private.integration.geometry import spatial_validation_patch as V
 from atlas_tectonics._private.integration.heat import projection_numerics as PN
 
-ROW_BYTES = 4 << 20
 # Explicit scalar streaming route for exact rational rows (plan WP2: "an
 # oversized row uses an explicit field/scalar streaming route"). Each pair
 # member is one canonical hex spelling of at most the fixed 1 MiB binary
-# magnitude: sign, '0x', two digits per byte and both JSON quotes. ROW_BYTES
-# still bounds every other row and field.
+# magnitude: sign, '0x', two digits per byte and both JSON quotes.
 # Retained per decoded pair beyond the scope's 4 KiB owner charge: the list,
 # two ASCII str headers and the owner bookkeeping (measured about 6.2 KiB in
 # all with tracemalloc); the characters are added from the widths.
@@ -77,8 +76,8 @@ def _hex_text(view, node, length, check):
 def rational_row(ref, check):
     """Owned [numerator, denominator] spellings of an exact RATIONAL node.
 
-    Returns None for every other row shape, which keeps the ROW_BYTES export
-    route. Bounds come from the authenticated per-scalar widths, each checked
+    Returns None for every other row shape, which keeps the whole-row
+    export route. Bounds come from the authenticated per-scalar widths, each checked
     against the 1 MiB magnitude ceiling before any allocation. The owner books
     the retained strings; the decode buffer and chunk work are a transient
     scratch released once both spellings exist.
@@ -109,8 +108,8 @@ def _bounded_row(row, check):
     owned = rational_row(row, check)
     if owned is not None:
         return owned
-    return (row.scalar(max_owned_bytes=ROW_BYTES) if row.kind == 'scalar' else
-            row.export(max_logical_bytes=ROW_BYTES, max_owned_bytes=ROW_BYTES))
+    return (row.scalar() if row.kind == 'scalar' else
+            row.export())
 
 
 class _LedgerArray:
@@ -168,7 +167,7 @@ class _LedgerObject:
             return default
 
     def __iter__(self):
-        with self.ref.keys(max_owned_bytes=ROW_BYTES) as keys:
+        with self.ref.keys() as keys:
             yield from keys.value
 
     def __eq__(self, other):
@@ -274,16 +273,23 @@ def native_plan(value, stack):
     ref = V._reference(value)
     if not isinstance(ref, RecordRef):
         return value
-    return stack.enter_context(ref.export(max_logical_bytes=ROW_BYTES, max_owned_bytes=ROW_BYTES)).value
+    return stack.enter_context(ref.export()).value
 
 
-def owned_plan_bytes(plan, work, budget, cancel, resources, encode):
-    # This bounded retained copy outlives the validation export which supplied
-    # it. Keep its booking on the returned binding's existing workspace.
-    work.stack.enter_context(budget.reserve(ROW_BYTES+65536, category='private-cold-retained-plan'))
+def owned_plan_bytes(plan, work, budget, cancel, resources):
+    # This retained copy outlives the validation export which supplied it. Keep
+    # its booking on the returned binding's existing workspace. Its length is
+    # counted first, so both copies are booked before either is made.
+    encoder = json.JSONEncoder(sort_keys=True, separators=(',', ':'), allow_nan=False)
     with resources.codec_for_value(plan, budget=budget, cancel=cancel):
-        encoded = encode(plan)
-    return encoded
+        size = sum(len(text) for text in encoder.iterencode(plan))
+        work.stack.enter_context(budget.reserve(size+65536, category='private-cold-retained-plan'))
+        with budget.reserve(size+4096, category='private-cold-plan-encode'):
+            encoded, at = bytearray(size), 0
+            for text in encoder.iterencode(plan):
+                encoded[at:at+len(text)] = text.encode('ascii')
+                at += len(text)
+            return bytes(encoded)
 
 
 class _CellLookup:
@@ -303,7 +309,7 @@ class _CellLookup:
 
     def __getitem__(self, key):
         with self.ref.at(self.owner.value[key]) as row:
-            owned = row.export(max_logical_bytes=ROW_BYTES, max_owned_bytes=ROW_BYTES)
+            owned = row.export()
             return V._OwnedRow(owned.value, owned)
 
 

@@ -1668,7 +1668,7 @@ class CompactRecord:
             return _export_ref(ref, max_logical_bytes=max_logical_bytes,
                                max_owned_bytes=max_owned_bytes)
 
-    def export(self, *, max_logical_bytes, max_owned_bytes):
+    def export(self, *, max_logical_bytes=sys.maxsize, max_owned_bytes=sys.maxsize):
         return self._export(self._root, max_logical_bytes=max_logical_bytes, max_owned_bytes=max_owned_bytes)
 
     def metadata_bytes(self):
@@ -1922,7 +1922,7 @@ class RecordRef:
         self._live()
         return self._view._v('node.length', self.index)
 
-    def keys(self, *, max_owned_bytes=4 << 20):
+    def keys(self, *, max_owned_bytes=sys.maxsize):
         """Explicit paid object-key inventory, never a Mapping protocol."""
         self._live()
         with self._view._read_batch():
@@ -1939,7 +1939,7 @@ class RecordRef:
                              if self._fields is None or view._token(view._v('shape.key', at)) in self._fields)
             return _owned(self.scope, charge, decode, 'record-keys', dependencies=(self._owner,))
 
-    def get(self, name, default=None, *, max_owned_bytes=4 << 20):
+    def get(self, name, default=None, *, max_owned_bytes=sys.maxsize):
         """Owned scalar or explicit child reference; containers never expand."""
         try:
             child = self.field(name)
@@ -2016,7 +2016,7 @@ class RecordRef:
     def at(self, index):
         return RecordRef(self._view, self._view._child(self.index, index), parent_owner=self._owner)
 
-    def scalar(self, *, max_owned_bytes):
+    def scalar(self, *, max_owned_bytes=sys.maxsize):
         self._live()
         with self._view._read_batch():
             return self._scalar_batch(max_owned_bytes=max_owned_bytes)
@@ -2026,7 +2026,7 @@ class RecordRef:
         T.require(charge+OWNER_BYTES <= max_owned_bytes, 'scalar allocation bound exceeded before decode')
         return _owned(self.scope, charge, lambda: json.loads(b''.join(self._view._parts(self.index))), 'record-scalar')
 
-    def iter_rows(self, *, max_rows, max_owned_bytes, fields=None):
+    def iter_rows(self, *, max_rows, max_owned_bytes=sys.maxsize, fields=None):
         selection = None
         if fields is not None:
             field_charge = 4096+128*len(fields)+sum(16*len(f) for f in fields)
@@ -2106,7 +2106,7 @@ class RecordRef:
         self._live()
         return self._view._stream(self.index, max_chunk_bytes, parent_owner=self._owner)
 
-    def export(self, *, max_logical_bytes, max_owned_bytes):
+    def export(self, *, max_logical_bytes=sys.maxsize, max_owned_bytes=sys.maxsize):
         self._live()
         return _export_ref(self, max_logical_bytes=max_logical_bytes, max_owned_bytes=max_owned_bytes)
 
@@ -2270,8 +2270,8 @@ class _ObjectRecordRef(LogicalExchange):
     _projected_seals: dict[frozenset[str], tuple[LogicalIdentity, object]] | None
 
     def __init__(self, base, *, fields=None, without=(), overlay=None, overrides=None):
-        with base.keys(max_owned_bytes=T.MAX_ROW_WORK_BYTES) as base_keys:
-            extra = None if overlay is None else overlay.keys(max_owned_bytes=T.MAX_ROW_WORK_BYTES)
+        with base.keys() as base_keys:
+            extra = None if overlay is None else overlay.keys()
             try:
                 overlay_keys = tuple(overrides) if overrides is not None else (() if extra is None else extra.value)
                 charge = (8192+256*(len(base_keys.value)+len(overlay_keys))+
@@ -2324,7 +2324,7 @@ class _ObjectRecordRef(LogicalExchange):
         self._live()
         return self._owner.value[4]
 
-    def keys(self, *, max_owned_bytes=4 << 20):
+    def keys(self, *, max_owned_bytes=sys.maxsize):
         self._live()
         names = self._owner.value[2]
         charge = 4096+128*len(names)+32*sum(map(len, names))
@@ -2357,7 +2357,7 @@ class _ObjectRecordRef(LogicalExchange):
             del buffer, memos, scratch
         return OwnedStream(generate(), owners=(anchor._owner,), scope=self.scope)
 
-    def export(self, *, max_logical_bytes, max_owned_bytes):
+    def export(self, *, max_logical_bytes=sys.maxsize, max_owned_bytes=sys.maxsize):
         return _export_ref(self, max_logical_bytes=max_logical_bytes, max_owned_bytes=max_owned_bytes)
 
 
@@ -2372,13 +2372,12 @@ def _decoded_stats(ref, cap, memo):
     ordinary = type(ref) in (RecordRef, LogicalRecord, LogicalExchange)
     if ordinary and ref._fields is None:
         # R1: an ordinary reference's subtree is the column walk _node_stats
-        # (equal (cost, maximum) and cap refusal), with the key inventory
-        # bound this walk applies through RecordRef.keys() at every object.
+        # (equal (cost, maximum) and cap refusal).
         nodes = memo.get(('nodes', id(ref._view)))
         if nodes is None:
             nodes = memo[('nodes', id(ref._view))] = {}
         with ref._view._read_batch():
-            return _node_stats(ref._view, ref.index, cap, nodes, keys_bound=T.MAX_ROW_WORK_BYTES)
+            return _node_stats(ref._view, ref.index, cap, nodes)
     key = ((id(ref._view), ref.index) if ordinary else
            (ref._owner.allocation_id, ref.index, ref.kind, ref._logical_length()))
     if key in memo:
@@ -2405,7 +2404,7 @@ def _decoded_stats(ref, cap, memo):
         # Includes container growth and a native row's one shallow dict copy.
         cost = 512+128*count if kind == 'object' else 64+8*count
         if kind == 'object':
-            with ref.keys(max_owned_bytes=T.MAX_ROW_WORK_BYTES) as names:
+            with ref.keys() as names:
                 for name in names.value:
                     key_bytes = sum(len(part) for part in T.string_parts(name))
                     cost += 128+4*key_bytes
@@ -2429,7 +2428,7 @@ def _decoded_stats(ref, cap, memo):
     return result
 
 
-def _node_stats(view, node, cap, memo, *, keys_bound=None, access=None):
+def _node_stats(view, node, cap, memo, *, access=None):
     """_decoded_stats of an ordinary RecordRef(view, node), read from the columns.
 
     Same (cost, maximum) and the same cap refusal. A validated record holds
@@ -2440,8 +2439,7 @@ def _node_stats(view, node, cap, memo, *, keys_bound=None, access=None):
 
     R1: the same walk over exact column views with an explicit stack (same
     visiting order, memo insertions, sums and cap checks; no generator,
-    wrapper or recursion per node). ``keys_bound`` (large route) adds, at
-    every object, the key inventory bound RecordRef.keys() applies there.
+    wrapper or recursion per node).
     """
     column = (view._access() if access is None else access).column
     kinds, payloads, lengths = column('node.kind'), column('node.payload'), column('node.length')
@@ -2527,7 +2525,7 @@ class _Decode:
     """_decode_ref of an ordinary RecordRef(view, node), read from the columns (R1).
 
     The same values (types, key order: shape order is the sorted canonical key
-    order RecordRef.keys()/field() follow) and the same key inventory bound.
+    order RecordRef.keys()/field() follow).
     A subtree of at most _DECODE_SUBTREE canonical bytes is one C JSON decode
     of its exact canonical bytes, which is the value the per-node route builds
     from the same bytes; larger scalars keep the per-scalar join and decode.
@@ -2556,14 +2554,8 @@ class _Decode:
                 return json.loads(out)
         kind = self.kinds[node]
         if kind == T.OBJECT:
-            shape = self.shapes[node]
-            start, stop = self.shape_offsets[shape], self.shape_offsets[shape+1]
+            start = self.shape_offsets[self.shapes[node]]
             token_offsets, shape_keys = self.token_offsets, self.shape_keys
-            charge = 4096+128*(stop-start)
-            for at in range(start, stop):
-                token = shape_keys[at]
-                charge += 32*(token_offsets[token+1]-token_offsets[token])
-            T.require(charge+OWNER_BYTES <= T.MAX_ROW_WORK_BYTES, 'object keys exceed owned byte bound')
             edge = self.node_offsets[node]
             result = {}
             for i in range(self.node_offsets[node+1]-edge):
@@ -2601,12 +2593,12 @@ def _decode_ref(ref):
     with ref._view._read_batch():
         if ref.kind == 'scalar':
             if type(ref) not in (RecordRef, LogicalRecord, LogicalExchange):
-                with ref.scalar(max_owned_bytes=T.MAX_ROW_WORK_BYTES) as scalar:
+                with ref.scalar() as scalar:
                     return scalar.value
             return json.loads(b''.join(ref._view._parts(ref.index)))
         if ref.kind == 'object':
             result = {}
-            with ref.keys(max_owned_bytes=T.MAX_ROW_WORK_BYTES) as names:
+            with ref.keys() as names:
                 for name in names.value:
                     with ref.field(name) as child:
                         result[name] = _decode_ref(child)
@@ -2743,7 +2735,7 @@ def _feed_object_members(ref, check):
         with ref._view._read_batch(), closing(_packed_feed_members(ref, check)) as members:
             yield members
     else:
-        with ref.keys(max_owned_bytes=T.MAX_ROW_WORK_BYTES) as names:
+        with ref.keys() as names:
             yield ((name, None, None) for name in names.value)
 
 

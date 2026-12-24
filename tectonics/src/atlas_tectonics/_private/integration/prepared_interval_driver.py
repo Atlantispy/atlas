@@ -173,8 +173,6 @@ class P26ReceivingCapture:
         # create an unowned full copy retained by the caller's run record.
         native_raw = faces._json
         native_id = hashlib.sha256(native_raw).hexdigest()
-        cls._require(len(native_raw) <= min(limits['max_store_bytes'], 64 << 20),
-                     'native measure exceeds selected store or 64MiB structured receiving limit')
         budget = faces._resource
         output=Path(output_directory)
         cls._ordinary(output,directory=True)

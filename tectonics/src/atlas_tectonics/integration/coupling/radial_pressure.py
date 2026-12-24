@@ -261,7 +261,7 @@ def radial_pressure_trace(moving, sphere, support, header, datum, *, budget=None
 def _assemble(moving, sphere, support, header, datum, records, patches, resource):
     lookup = {p.patch_id: p for p in patches}
     points = tuple(key for pair in support.patch_ids for key in pair)
-    if len(points) != 2*support.edges or not 0 < len(points) <= P.MAX_POINTS or any(p not in lookup for p in points):
+    if len(points) != 2*support.edges or not points or any(p not in lookup for p in points):
         _refuse('every trace side must name an actual patch', 'patch_ids', P.INCOMPATIBLE_SUPPORT)
     fields, heat = dict(moving._physical_columns), dict(moving._patch_heat)
     count = sum(len(records[lookup[p].cohort_id].sublayers)+1 for p in points)

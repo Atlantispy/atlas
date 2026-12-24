@@ -6,6 +6,7 @@ whole-record decode, parent-pool seeding or locality permutation is implied.
 """
 from hashlib import sha256
 import json
+import sys
 from types import MappingProxyType
 
 from atlas_tectonics._private.codecs.compact_contracts import ContractError, LogicalIdentity
@@ -15,7 +16,6 @@ from atlas_tectonics._private.codecs.record_views import RecordRef, _OptionalScr
 
 DESCRIPTOR = 'atlas.differential-partition-descriptor.v1'
 PROFILE = 'atlas.compact-partition.v2'
-MAX_HEADER_BYTES = 16 << 20
 _SCALAR_KINDS = frozenset((T.NULL, T.BOOL, T.INTEGER, T.FLOAT, T.TEXT, T.IDENT, T.HEX))
 
 
@@ -675,9 +675,9 @@ class PartitionV2:
     def iter_json(self, *, max_chunk_bytes=T.CHUNK):
         return self._record.iter_json(max_chunk_bytes=max_chunk_bytes)
 
-    def legacy_record(self, ref=None, *, max_logical_bytes=MAX_HEADER_BYTES,
-                      max_owned_bytes=256 << 20):
-        """Explicit, bounded native compatibility export; never a normal read."""
+    def legacy_record(self, ref=None, *, max_logical_bytes=sys.maxsize,
+                      max_owned_bytes=sys.maxsize):
+        """Explicit native compatibility export; never a normal read."""
         target = self.root() if ref is None else ref
         try:
             return target.export(max_logical_bytes=max_logical_bytes,

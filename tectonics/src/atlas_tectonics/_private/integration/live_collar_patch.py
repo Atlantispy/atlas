@@ -16,7 +16,7 @@ class _Rows(V._Rows):
         if index < 0:
             index += len(self)
         with self.ref.at(index) as child:
-            owned = child.export(max_logical_bytes=V.ROW_BYTES, max_owned_bytes=V.ROW_BYTES)
+            owned = child.export()
         return V._OwnedRow(owned.value, owned)
 
 

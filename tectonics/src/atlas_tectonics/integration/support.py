@@ -33,7 +33,6 @@ from atlas_shared.execution.budgets import MemoryLimitError
 SCHEMA = 'atlas.i03-material-support.v1'
 DENSITY_SCHEMA = 'atlas.i03-material-support.v2'
 BUDGET_SCHEMA = 'atlas.i03-material-support.v3'
-MAX_CELLS = 1 << 20
 LEGACY_COORDINATE_BITS = 4096
 _ARENA = ContextVar('i03_exact_geometry_arena', default=None)
 _CLIPPING_BUDGET: ContextVar[WorkBudget | None] = ContextVar('i03_clipping_budget', default=None)
@@ -61,8 +60,6 @@ class _GeometryArena:
         old = self.cells.get(cell)
         if old is not None:
             return old
-        if len(self.cells) >= MAX_CELLS:
-            raise SupportError('exact geometry operation exceeds the cell work limit; no cells are culled')
         if not borrowed:
             # Generated cells fund their tuples and integer storage here.
             count = 256 + sum(128 + sum(64 + (abs(v).bit_length()+7)//8 for v in p) for p in cell)
@@ -395,8 +392,6 @@ def disjoint_union(cells, *, cancel=None):
         _tools()._check_cancel(cancel)
         overlapping = tuple(old for old in out if intersect_cell(cell, old))
         out.extend(difference((cell,), overlapping) if overlapping else (cell,))
-        if len(out) > MAX_CELLS:
-            raise SupportError('exact local material union exceeds the existing cell limit')
     return tuple(out)
 
 
@@ -854,8 +849,6 @@ def checked(support, *, known=None, _family_coverage=None):
     known: a transfer step's map of patches it carried or cut; made by integration_transfer._transferred.
     """
     T = _tools()
-    if sum(len(p.cells) for p in support.patches) > MAX_CELLS:
-        raise SupportError('material support exceeds the explicit cell resource limit; no cells are culled')
     for patch in support.patches:
         key = patch.face_id, patch.cohort_id
         for value in patch.stock:
@@ -881,7 +874,7 @@ def restore(record, *, budget=None):
     """Charge encoded input before integer conversion; never infer geometry."""
     # Four bits per hexadecimal character, less for decimal, with the existing
     # eight-bytes-per-bit payload allowance. Scan lengths before int() or copies.
-    pending, encoded, cells = [iter((record,))], 65536, 0
+    pending, encoded = [iter((record,))], 65536
     current = _ARENA.get()
     selected = current.budget if current is not None and budget is None else select_budget(budget)
     while pending:
@@ -897,8 +890,7 @@ def restore(record, *, budget=None):
         elif isinstance(item, (list, tuple)):
             encoded += 128+64*len(item)
             pending.append(iter(item))
-            cells += 1
-        if encoded > selected.available_bytes or cells > 8*MAX_CELLS:
+        if encoded > selected.available_bytes:
             raise MemoryLimitError('encoded exact material exceeds its caller workspace budget')
     with selected.reserve(encoded, category='i03-exact-restore'), geometry_workspace(budget):
         return _restore(record)
@@ -957,12 +949,13 @@ def reconcile(patches, keys, stock, *, signed=False):
     return Support(tuple(sorted(out, key=lambda p: (p.face_id, p.cohort_id, p.patch_id))))
 
 
-def completed_rows(network, endpoint, rows, *, sweeps=(), budget=None, cancel=None, precise=None, change=None):
+def completed_rows(network, endpoint, rows, *, lease, sweeps=(), budget=None, cancel=None, precise=None, change=None):
     """Complete exact positive candidates omitted by the projected evidence map.
 
     This transient map is recomputed on replay; it does not replace the stored
     authenticated measurement. Cap padding only broadens candidate selection,
     using the existing atlas-index 256-epsilon rule; exact clipping decides zero.
+    ``lease`` is the step's row booking: it grows with the completed rows and keeps them.
     """
     from scipy.spatial import cKDTree
     T = _tools()
@@ -1014,6 +1007,9 @@ def completed_rows(network, endpoint, rows, *, sweeps=(), budget=None, cancel=No
             centres = np.asarray([data[i][3] for i in indices])
             trees.setdefault(plate, []).append((cKDTree(centres, copy_data=True), tuple(indices),
                                                 max(data[i][4] for i in indices)))
+        held = lease.count
+        booked = held+T.ROW_BYTES*len(rows.donor)     # the set below, then the completed map's copy of these rows
+        lease.resize(booked)
         existing = {(source, target, None if party < 0 else rows.parties[party])
                     for source, target, party in zip(rows.donor, rows.receiver, rows.party) if source >= 0}
         cell_cache, added = {}, {}
@@ -1048,10 +1044,11 @@ def completed_rows(network, endpoint, rows, *, sweeps=(), budget=None, cancel=No
                             cell_cache[index] = cells_of_rings(other_rings)
                     common = intersection(own, cell_cache[index])
                     if common:
+                        if key not in added:
+                            lease.resize(booked+T.PAIR_BYTES*(len(added)+1))
                         added.setdefault(key, []).extend(common)
-                    if len(existing)+len(added) > T.MAX_ROWS:
-                        raise SupportError('exact material candidates exceed the existing row limit')
         if not added:
+            lease.resize(held)
             return rows
         donor, receiver, party, area, parties = (list(rows.donor), list(rows.receiver), list(rows.party),
                                                 list(rows.area_m2), list(rows.parties))

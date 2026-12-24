@@ -644,7 +644,7 @@ def _issued(sphere, cohorts, heat, initial, supplied, rounding, allowance, refer
         described['physical_columns'] = dict(representation='retained physical h and exact areal sensible heat',
             historical_reconstruction=False, account=physical_account, patches=len(physical_rows),
             rational_codec=_patch_heat.RATIONAL_CODEC)
-    record = bounded_record(described, 'moving state record', _material_json, _sphere.SphereError, _sphere.MAX_RECORD, ': record exceeds the bounded envelope')
+    record = bounded_record(described, 'moving state record', _material_json, _sphere.SphereError)
     return _state._issue(MovingState, state_id=sphere.state_id, network_id=network.network_id,
                          material_id=material.material_id, time_s=network.time_s, step=network.step,
                          declared_step=declared_step,

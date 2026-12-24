@@ -6,6 +6,7 @@ explicit bounded access. A snapshot is detached data, never native admission.
 """
 from hashlib import sha256
 import json
+import sys
 from contextlib import nullcontext
 
 import numpy as np
@@ -57,7 +58,7 @@ class _MeshIds(RecordRef):
         result.index = self._view._child(self.index, 0)
         return result
 
-    def scalar(self, *, max_owned_bytes):
+    def scalar(self, *, max_owned_bytes=sys.maxsize):
         self._live()
         self.mesh.identity()
         # The ID is a newly decoded immutable string, like RecordRef.scalar.
@@ -65,7 +66,7 @@ class _MeshIds(RecordRef):
         return _owned(self.scope, 8192, lambda: getattr(self.mesh, self.mesh_kind+'_id')(self.position),
                       'heat-mesh-id-scalar')
 
-    def iter_rows(self, *, max_rows, max_owned_bytes, fields=None):
+    def iter_rows(self, *, max_rows, max_owned_bytes=sys.maxsize, fields=None):
         anchor = self.borrow()
         count = min(max_rows, (max_owned_bytes-8192)//8192)
         def rows():
@@ -293,7 +294,7 @@ class CompactHeatSnapshot:
                 return np.frombuffer(raw, dtype=np.float64).reshape(shape)
         raise ContractError('unknown compact heat field')
 
-    def field(self, name, *, max_logical_bytes=4 << 20, max_owned_bytes=4 << 20):
+    def field(self, name, *, max_logical_bytes=sys.maxsize, max_owned_bytes=sys.maxsize):
         with self.ledger as root, root.field(name) as child:
             return child.export(max_logical_bytes=max_logical_bytes, max_owned_bytes=max_owned_bytes)
 

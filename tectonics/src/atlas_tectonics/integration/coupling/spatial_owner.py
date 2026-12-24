@@ -226,7 +226,6 @@ _PLM_FACE_NAMES = ('origin_m', 'tangent_u', 'tangent_v', 'outward_normal', 'coor
 
 def _read_receipt(record, certificate, names, face_names):
     from atlas_tectonics._private.codecs.record_views import RecordRef
-    from atlas_tectonics._private.integration.geometry.spatial_validation_patch import SMALL_BYTES
 
     def native_receipt(table):
         try:
@@ -236,22 +235,19 @@ def _read_receipt(record, certificate, names, face_names):
                         return {'has_normal_polynomial': True}
                 except KeyError:
                     pass
-                with receipt.field('kind') as member, member.export(
-                        max_logical_bytes=SMALL_BYTES, max_owned_bytes=SMALL_BYTES) as owned:
+                with receipt.field('kind') as member, member.export() as owned:
                     kind = owned.value
                 if kind != 'component-fixed-voxel-face':
                     return {'kind': kind}
                 out = {'kind': kind}
                 for name in names:
-                    with receipt.field(name) as member, member.export(
-                            max_logical_bytes=SMALL_BYTES, max_owned_bytes=SMALL_BYTES) as owned:
+                    with receipt.field(name) as member, member.export() as owned:
                         out[name] = owned.value
                 if face_names:
                     with receipt.field('face') as face_ref:
                         face_out = {}
                         for fn in face_names:
-                            with face_ref.field(fn) as member, member.export(
-                                    max_logical_bytes=SMALL_BYTES, max_owned_bytes=SMALL_BYTES) as owned:
+                            with face_ref.field(fn) as member, member.export() as owned:
                                 face_out[fn] = owned.value
                         out['face'] = face_out
                 return out

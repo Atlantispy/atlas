@@ -16,7 +16,6 @@ import numpy as np
 
 SCHEMA = 'atlas.compact-spatial-state.r1'
 REFERENCE_SCHEMA = 'atlas.compact-mesh-store.v2'  # compact_store.SCHEMA (packed support blobs)
-CELL_ROW_BYTES = 4 << 20
 
 
 class IndexedSpatialRefused(ValueError, AtlasError):
@@ -49,12 +48,11 @@ def iter_state_cells(value, budget):
         return
     from atlas_tectonics._private.integration import native_transfer as N
     cells = value
-    with cells.iter_rows(max_rows=1, max_owned_bytes=CELL_ROW_BYTES) as blocks:
+    with cells.iter_rows(max_rows=1) as blocks:
         for block in blocks:
             with block:
                 for row in block.value:
-                    held = row.export(max_logical_bytes=CELL_ROW_BYTES,
-                                      max_owned_bytes=CELL_ROW_BYTES)
+                    held = row.export()
                     # The wrapper keeps the decoded row's owner even if a native
                     # caller retains the last row or an exceptional traceback.
                     allocation = N._Allocation(budget, 4096+128*len(held.value),

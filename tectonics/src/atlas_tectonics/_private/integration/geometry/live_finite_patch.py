@@ -10,8 +10,6 @@ from atlas_tectonics._private.codecs.record_tables import RecordCodec, Scratch
 from atlas_tectonics._private.codecs.record_views import RecordRef, _ObjectRecordRef
 from atlas_tectonics._private.integration.geometry import live_spatial_patch as L
 
-MAX_MUTABLE_BYTES = 64 << 20
-
 
 class MutableRecord(dict):
     def __init__(self, value, owners, budget):
@@ -32,15 +30,14 @@ def clone_mutable(value, fields, *, budget):
     ref = L.reference(value)
     if not isinstance(ref, RecordRef):
         return _detached(value, fields)
-    with ref.keys(max_owned_bytes=65536) as keys:
+    with ref.keys() as keys:
         names = keys.value
         owners = [Scratch(budget, 65536+512*len(names))]
         result = {}
         for name in names:
             child = ref.field(name)
             if name in fields:
-                held = child.export(max_logical_bytes=MAX_MUTABLE_BYTES,
-                                    max_owned_bytes=MAX_MUTABLE_BYTES)
+                held = child.export()
                 owners.append(held)
                 result[name] = held.value
                 child.close()
@@ -128,7 +125,7 @@ def stocks(proposal, decode):
     if not LIVE_COMPOSITE.is_compact(data):
         return _decode_stocks(json.loads(data)['stocks'], decode)
     with data.root().field('stocks') as ref:
-        held = ref.export(max_logical_bytes=MAX_MUTABLE_BYTES, max_owned_bytes=MAX_MUTABLE_BYTES)
+        held = ref.export()
     # The caller receives an owned dictionary: converted exact arithmetic and
     # its input export stay funded for the actual result lifetime.
     owner = Scratch(proposal._owner._budget, 65536+16*len(json.dumps(held.value)))

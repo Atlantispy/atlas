@@ -1821,7 +1821,7 @@ def _starting_family(request, budget):
         edge_constructions=tuple(e['construction'] for e in edges), boundary_ids=boundary_ids,
         edge_kinds=kinds, edge_subducting=subducting, slabs=tuple(slabs), geometry_id='', _edges=edges,
         _outlines=outlines)
-    object.__setattr__(geometry, 'geometry_id', S._identity(bounded_record(geometry.record(), 'family geometry', _material_json, S.SphereError, S.MAX_RECORD, ': record exceeds the bounded envelope'),
+    object.__setattr__(geometry, 'geometry_id', S._identity(bounded_record(geometry.record(), 'family geometry', _material_json, S.SphereError),
                                                             geometry.arrays()))
 
     # Sampling: the I03 network of level L, its material pieces and the declared initial state.
@@ -1941,10 +1941,10 @@ def _starting_family(request, budget):
     record = bounded_record(dict(schema=schema, status=STATUS, request=request.record(), geometry=geometry.record(),
                                columns=record_columns, network_id=network.network_id,
                                material_id=material.material_id, state_id=state.state_id, report=report),
-                          'family record', _material_json, S.SphereError, S.MAX_RECORD, ': record exceeds the bounded envelope')
+                          'family record', _material_json, S.SphereError)
     return _state._issue(StartingFamily, request=request, geometry=geometry, columns=MappingProxyType(columns),
                          network=network, material=material, state=state, family_id=S._identity(record, arrays),
-                         _report=bounded_record(report, 'family report', _material_json, S.SphereError, S.MAX_RECORD, ': record exceeds the bounded envelope'))
+                         _report=bounded_record(report, 'family report', _material_json, S.SphereError))
 
 
 # ----------------------------------------------------------------------------- P1: family columns at the trace
