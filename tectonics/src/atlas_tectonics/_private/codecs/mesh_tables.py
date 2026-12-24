@@ -30,8 +30,6 @@ SCHEMA = 'atlas.compact-exterior-mesh.v1'
 LEGACY = 'atlas.source-bound-exterior-thermal-mesh.v1'
 METHOD = 'continuous-cartesian-quadratic-interpolant-exact-mortar-v1'
 NULL = (1 << 64)-1
-MAX_ITEMS = 1_000_000
-MAX_BYTES = 1 << 30
 MAX_SUPPORT_BYTES = 128 << 20
 MAX_INTEGER_BYTES = 1 << 20
 MAX_HEADER_BYTES = 2 << 20
@@ -104,7 +102,6 @@ def _width(value, depth=0, top=None):
     elif type(value) is float:
         result = 32
     elif type(value) is list:
-        require(len(value) <= MAX_ITEMS, 'list exceeds bound')
         if top is None:
             return 2+sum(1+_width(v, depth+1) for v in value)
         total, previous = 2, 0
@@ -118,7 +115,7 @@ def _width(value, depth=0, top=None):
                 previous = current
         return total
     elif type(value) is dict:
-        require(len(value) <= MAX_ITEMS and all(type(k) is str for k in value), 'JSON object required')
+        require(all(type(k) is str for k in value), 'JSON object required')
         return 2+sum(2+_width(k, depth+1, top)+_width(v, depth+1, top) for k, v in value.items())
     else:
         raise MeshTablesRefused('unsupported record value; no implicit conversion')
@@ -274,10 +271,9 @@ def _budget(budget):
 
 def _freeze(arrays, metadata, budget, *, owner=None, return_metadata=False):
     """Freeze the arrays, optionally returning the metadata sized for a new owner."""
-    size = sum(a.nbytes for a in arrays.values())
-    require(size <= MAX_BYTES, 'compact arrays exceed byte bound')
     metadata_bytes = None
     if owner is None:
+        size = sum(a.nbytes for a in arrays.values())
         metadata_bytes = canonical(metadata)
         metadata_size = len(metadata_bytes)
         if not return_metadata:
@@ -302,7 +298,6 @@ class _Pools:
     @staticmethod
     def _index(mapping, values, value):
         if value not in mapping:
-            require(len(values) < MAX_ITEMS, 'shared pool exceeds bound')
             mapping[value] = len(values)
             values.append(value)
         return mapping[value]
@@ -746,8 +741,7 @@ def pack_mesh(record, *, support_writer, budget, check=lambda: None, _defer_free
     """
     _budget(budget)
     cells, faces, supports = record['cells'], record['faces'], record['support_tables']
-    require(type(cells) is list and type(faces) is list and 0 < len(cells) <= MAX_ITEMS and
-            0 < len(faces) <= MAX_ITEMS, 'bounded nonempty cells/faces required')
+    require(type(cells) is list and type(faces) is list and cells and faces, 'nonempty cells/faces required')
     header = {k: v for k, v in record.items() if k not in SPECIAL}
     require(_width(header) <= MAX_HEADER_BYTES, 'small mesh header exceeds bound')
     longest = [0, 0, 0]
@@ -755,10 +749,9 @@ def pack_mesh(record, *, support_writer, budget, check=lambda: None, _defer_free
         _width(record[field], 0, longest) for field in ('grid_lines', 'thermal_shared_lines',
             'required_thermal_boundary_faces') if field in record)
     support_count = sum(len(table) for table in supports.values())
-    require(support_count <= MAX_ITEMS, 'support inventory exceeds bound')
     largest_support = max((_largest_support(name, v) for name, table in supports.items()
                            for v in table.values()), default=0)
-    require(width <= MAX_BYTES and largest_support <= MAX_SUPPORT_BYTES, 'mesh import exceeds bounded size')
+    require(largest_support <= MAX_SUPPORT_BYTES, 'mesh support exceeds bounded size')
     # Support values stay caller-owned and only one is encoded at a time. The
     # sorted inventory, shared IDs, content hashes and numeric column builders
     # nevertheless grow with every support entry, not its largest blob.
@@ -922,7 +915,6 @@ class CompactMesh:
     def __init__(self, metadata, arrays, *, support_reader, expected_geometry_id, budget, check=lambda: None,
                  scope=None, dependencies=(), _precomputed_stream=None):
         _budget(budget)
-        require(sum(a.nbytes for a in arrays.values()) <= MAX_BYTES, 'compact arrays exceed byte bound')
         scratch = _Allocation(budget, 12*_width(metadata)+sum(a.nbytes for a in arrays.values())+65536)
         self._metadata = canonical(metadata)
         self._budget, self._reader, self._check = budget, support_reader, check

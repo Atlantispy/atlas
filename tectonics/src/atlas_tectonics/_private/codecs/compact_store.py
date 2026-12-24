@@ -347,7 +347,7 @@ class CompactMeshStoreV3:
 
     def publish(self, view, *, producer, cancel=None):
         from atlas_tectonics._private.codecs.content_cache import ChargeSpec
-        from atlas_tectonics._private.codecs.mesh_tables import TABLES, canonical, require
+        from atlas_tectonics._private.codecs.mesh_tables import TABLES, canonical
         from atlas_tectonics._private.codecs.segment_store import SegmentBackend
         _cancel(cancel)
         identity = view.identity()
@@ -356,27 +356,30 @@ class CompactMeshStoreV3:
         with_view = view.storage_payload()
         codec, arrays = with_view.value
         header_support_ids = codec['header'].pop('support_ids', None)
-        static_rows, static_bytes = [], 0
+        static_count = static_bytes = 0
         # Only static supports are copied below; differential support bodies stay partition-owned.
         for index in range(len(arrays['s.id'])):
             _cancel(cancel)
             if TABLES[int(arrays['s.table'][index])] != 'differential_supports':
-                size = int(arrays['s.size'][index])
-                static_rows.append((index, int(arrays['s.blob'][index]), size, static_bytes))
-                static_bytes += size
-        require(static_bytes <= 128 << 20, 'static mesh table exceeds explicit array bound')
+                static_count += 1
+                static_bytes += int(arrays['s.size'][index])
         # Only static supports are copied. No per-differential snapshot or blob
         # array is requested, even transiently, by this v3 route.
-        with self.scope.reserve(ChargeSpec('mesh-static-tables', static_bytes+128*len(static_rows)+65536)) as reservation:
-            data = bytearray(static_bytes)
-            for index, _, size, start in static_rows:
+        with self.scope.reserve(ChargeSpec('mesh-static-tables', static_bytes+32*static_count+65536)) as reservation:
+            data, static_index = bytearray(static_bytes), np.empty((static_count, 4), dtype='<u8')
+            row = start = 0
+            for index in range(len(arrays['s.id'])):
                 _cancel(cancel)
-                raw, owner = view._support_raw(index)
-                data[start:start+size] = raw
-                del raw, owner
+                if TABLES[int(arrays['s.table'][index])] != 'differential_supports':
+                    size = int(arrays['s.size'][index])
+                    static_index[row] = index, int(arrays['s.blob'][index]), size, start
+                    raw, owner = view._support_raw(index)
+                    data[start:start+size] = raw
+                    row, start = row+1, start+size
+                    del raw, owner
             static_owner = reservation.commit(data)
         payload = {name: array for name, array in arrays.items() if name not in ('s.blob', 's.size')}
-        payload['static.index'] = np.array(static_rows, dtype='<u8').reshape(-1, 4)
+        payload['static.index'] = static_index
         payload['static.bytes'] = np.frombuffer(static_owner.value, dtype='u1')
         if header_support_ids is not None:
             payload['header.support_ids'] = np.frombuffer(

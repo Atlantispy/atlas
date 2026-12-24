@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev658 - 2026-12-24
+
+- Removed several fixed size limits on saving and reopening a mesh or plate layout ([#141](https://github.com/Atlantispy/atlas/issues/141)): 1,000,000 cells, faces, supports, list items or shared values, 4,000,000 links in a plate layout, and 128 MiB of supports saved with the mesh itself. Two separate 1 GiB limits are gone too, one on the estimated length of the mesh as text and one on its packed columns.
+- The run's own memory budget still covers the packed columns and the working space used to build them. When the mesh is saved, a list of its supports used to grow before its memory was booked. That list is gone, and its table is now booked together with the data before either is made.
+- Saving a plate layout no longer walks the whole layout once just to measure it. No time saving has been measured.
+- Other limits stay, including 128 MiB for one support, 4,000,000 nodes for one record and 4 GiB for each interval's store. No world large enough to reach the removed limits has been run, and #141 stays open.
+- File formats and contents are unchanged. `atlas-shared` remains at `0.1.53`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev657 - 2026-12-24
 
 - The heat solver no longer stops with `nonpositive star height` on bent cells whose saved mesh point sees every face ([#138](https://github.com/Atlantispy/atlas/issues/138)). It used to stop when a cell's centre of volume lay on or behind one of its faces. It now measures that cell's face distances from the point the mesh already saves for this purpose.

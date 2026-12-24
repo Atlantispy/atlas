@@ -32,8 +32,6 @@ from atlas_tectonics.integration.resources import _arena_init, is_sha256
 SCHEMA = 'atlas.compact-differential-partition.v1'
 PARTITION = 'atlas.differential-partition.v1'
 SUPPORT = 'atlas.differential-physical-support.v1'
-MAX_NODES = M.MAX_ITEMS
-MAX_EDGES = 4*M.MAX_ITEMS
 MAX_DEPTH = 128
 MAX_STRING_BYTES = 1 << 16
 NULL, BOOL, INTEGER, FLOAT, TEXT, IDENT, RATIONAL, LIST, OBJECT = range(9)
@@ -193,7 +191,6 @@ class _Builder:
     def finish(self):
         count = len(self.nodes)
         edges = sum(len(row[2]) for row in self.nodes)
-        require(edges <= MAX_EDGES, 'partition edge count exceeds bound')
         self.arena.hold(128*count+32*edges+sum(map(len, self.string_values))+65536)
         kind, payload, offsets, children, keys = [], [], [0], [], []
         for k, p, rows in self.nodes:
@@ -221,8 +218,6 @@ def pack_partition(body, supports, *, expected_partition_id, budget, check=lambd
     This import does not issue a native partition or certify physical geometry.
     """
     M._budget(budget)
-    width = M._width(body)
-    require(width <= M.MAX_BYTES, 'partition body exceeds import bound')
     scratch = M._Allocation(budget, 65536+8*max((M._width(k) for k in body), default=0))
     builder = _Builder(budget, check)
     body_node = builder.add(body)

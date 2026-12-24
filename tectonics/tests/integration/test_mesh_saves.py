@@ -381,11 +381,15 @@ class CompactMeshRawSupportReads(unittest.TestCase):
             self.assertEqual((held.value, hits), (tables[table][sid], [1, 1]))
             held = None
             if scoped:
-                static = b''.join(blobs[view.ident(int(arrays['s.blob'][i]))] for i in range(len(arrays['s.id']))
-                    if M.TABLES[int(arrays['s.table'][i])] != 'differential_supports')
+                static, index = b'', []
+                for i in range(len(arrays['s.id'])):
+                    if M.TABLES[int(arrays['s.table'][i])] != 'differential_supports':
+                        blob = blobs[view.ident(int(arrays['s.blob'][i]))]
+                        index.append([i, int(arrays['s.blob'][i]), len(blob), len(static)])
+                        static += blob
                 seen, before_pub = {}, scope.stats().live_bytes
                 def pub(*_, **k):
-                    seen['s'] = next(bytes(x.array) for x in k['arrays']() if x.info.name == 'static.bytes')
+                    seen.update({x.info.name: x.array.copy() for x in k['arrays']() if x.info.name.startswith('static.')})
                     return 'ref'
                 with mock.patch('atlas_tectonics._private.codecs.segment_store.SegmentBackend') as bk, \
                         self._watch(M, sset) as hits:
@@ -394,8 +398,9 @@ class CompactMeshRawSupportReads(unittest.TestCase):
                     ref = CS.CompactMeshStoreV3(None, scope=scope, support_source=src).publish(
                         view, producer='0' * 64)
                 self.assertTrue(static)
-                self.assertEqual((ref, seen['s'], hits, scope.stats().live_bytes),
+                self.assertEqual((ref, bytes(seen['static.bytes']), hits, scope.stats().live_bytes),
                                  ('ref', static, [0, 0], before_pub))
+                self.assertEqual((seen['static.index'].tolist(), seen['static.index'].dtype.str), (index, '<u8'))
         finally:
             for active in (gen, bgen):
                 if active is not None:

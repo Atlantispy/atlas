@@ -1710,6 +1710,29 @@
       "evidence": ["tectonics/tests/integration/test_mesh_saves.py"]
     },
     {
+      "id": "atlas.restart.compact-mesh-raw-supports",
+      "purpose": "Compare the support index and bytes written for a compact mesh with rows built from the source supports, and check that byte-only reads never decode a support and release their memory. A stand-in replaces the segment store, so reopening is not covered.",
+      "module": "tectonics/tests/integration/test_mesh_saves.py",
+      "entry_point": "python -B -m unittest tectonics.tests.integration.test_mesh_saves.CompactMeshRawSupportReads.test_byte_only_paths_and_lifetime -v",
+      "process": "Compact mesh persistence regression tests",
+      "owner": "Atlas restart and chain driver",
+      "consumers": ["CompactMeshStoreV3.publish", "CompactMesh.support_blobs"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "This unit test compares the written table with an independent reconstruction.",
+      "classification_refs": ["docs/SHARED_ENGINEERING.md", "docs/CODING_SAFETY.md#5-source-only-check-and-change-procedure"],
+      "execution": {
+        "stages": ["unit tests"],
+        "trigger": "When the mesh saves tests run",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "actual_enabled": "ON_WHEN_INVOKED",
+        "control": "Python unittest"
+      },
+      "on_failure": "Fail the test and inspect the static support order, offsets and memory ownership.",
+      "affected_by": ["tectonics/src/atlas_tectonics/_private/codecs/compact_store.py", "tectonics/src/atlas_tectonics/_private/codecs/mesh_tables.py"],
+      "evidence": ["tectonics/tests/integration/test_mesh_saves.py"]
+    },
+    {
       "id": "atlas.heat.trusted-indexed-metric-pairs",
       "purpose": "Compare exact cell and face metrics with CompactMesh.rational on published and paged views, including unreduced pairs and release of borrows and budget.",
       "module": "tectonics/tests/integration/test_mesh_saves.py",
