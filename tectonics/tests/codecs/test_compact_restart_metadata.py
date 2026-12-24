@@ -18,8 +18,8 @@ from unittest.mock import patch
 import numpy as np
 
 from atlas_tectonics.codecs import storage as N
-from atlas_shared.execution.budgets import WorkBudget
-from atlas_tectonics._private.codecs import compact_restart_store as CRS
+from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
+from atlas_tectonics._private.codecs import compact_restart_store as CRS, interval_store_set as IS
 from atlas_tectonics._private.codecs.content_cache import create_retained_scope
 
 
@@ -140,7 +140,10 @@ class EarlierBlockTests(unittest.TestCase):
                 if declined[-1]:
                     return nullcontext(False)
             return admit(budget, count, category=category)
-        # Two bookings a file (ids, reading space), then two for the merged list.
+
+        def listed_bytes(budget):
+            return budget.statistics()['categories'].get('interval-saved-ids', 0)
+        # Two bookings a file (reading space, ids), then two for the merged list.
         for name, refuse in (('merged', lambda n: False), ('own lists', lambda n: n >= 4),
                              ('first file asked', lambda n: n == 0), ('all asked', lambda n: True)):
             budget = WorkBudget(768 << 20)
@@ -154,16 +157,32 @@ class EarlierBlockTests(unittest.TestCase):
                     if interval:
                         later = store.begin_interval(**run)
                     candidate = later.candidate
+                    if interval < 2:        # the same record saved twice: the earlier one counts
+                        candidate.put_manifest(key('twice'), {'at': 0})
+                    else:                   # a listing that fails partway leaves nothing booked, and is made again
+                        read, seen = IS.ReadOnlyNative.saved_ids, []
+
+                        def fail(reader, *args, **options):
+                            seen.append(reader)
+                            if len(seen) == 2:
+                                raise MemoryLimitError('second file')
+                            return read(reader, *args, **options)
+
+                        with patch.object(IS.ReadOnlyNative, 'saved_ids', fail), self.assertRaises(MemoryLimitError):
+                            candidate.find_manifest(key('twice'))
+                        self.assertEqual(listed_bytes(budget), 0)
                     with patch.object(WorkBudget, 'try_reserve', reserve if interval == 2 else admit):
                         # One new block an interval; every earlier one is offered again and found where it was first saved.
                         owners = [candidate.put_chunk(block, bytes([i]) * 64)[0] for i in range(interval + 1)]
                         self.assertEqual(owners, list(range(interval + 1)))
                         if interval == 2:
-                            found = [candidate.find_manifest(key('record%d' % i)) for i in range(4)]
-                            self.assertEqual([f and f.interval for f in found], [0, 1, None, None])
+                            found = [candidate.find_manifest(key(name)) for name in ('record0', 'record1', 'twice', 'new')]
+                            self.assertEqual([f and f.interval for f in found], [0, 1, 0, None])
                             self.assertEqual(candidate._index is not None, name == 'merged')
                         later.put(key('record%d' % interval), {'values': np.arange(9 + interval)}, {'at': interval})
-                    later.seal_and_promote(key('record%d' % interval))
+                    entry = later.seal_and_promote(key('record%d' % interval))
+                    self.assertEqual(set(entry.reference_intervals()), set(range(interval)))
+                    self.assertEqual(listed_bytes(budget), 0)
                     if interval:
                         later.close()
                 self.assertTrue(declined)

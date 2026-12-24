@@ -28,7 +28,7 @@ from typing import cast
 import numpy as np
 
 from atlas_tectonics.codecs import storage as native
-from atlas_shared.execution.budgets import _workspace
+from atlas_shared.execution.budgets import WorkBudget, _workspace
 from atlas_tectonics._private.codecs.compact_contracts import (ContractError, MAX_OPEN_FILES, NATIVE_CHUNK_BYTES,
                                SEGMENT_MANIFEST_BYTES,
                                SnapshotLocator, _sha)
@@ -468,16 +468,14 @@ class ReadOnlyNative:
         self._check_identity()
         return True
 
-    def saved_ids(self, held, *, cancel=None):
+    def saved_ids(self, budget, held, *, cancel=None):
         """This file's chunk and snapshot ids as sorted 32-byte arrays, booked in ``held``; None when memory is declined."""
         self._check_identity()
         counts = {table: self._db.execute(f'SELECT count(*) FROM {table}').fetchone()[0]
                   for table in ('chunks', 'snapshots')}
-        budget = self.scope.run_budget
-        if not held.enter_context(budget.try_reserve(32 * sum(counts.values()), category='interval-saved-ids')):
-            return None
         with budget.try_reserve(1 << 20, category='interval-saved-ids') as funded:
-            if not funded:
+            if not funded or not held.enter_context(budget.try_reserve(32 * sum(counts.values()),
+                                                                       category='interval-saved-ids')):
                 return None
             tables = {}
             for table, count in counts.items():
@@ -1326,8 +1324,8 @@ class UnlistedCandidate:
         """
         # An array, not a scalar: NumPy drops trailing zero bytes from a scalar, and it would then match nothing.
         wanted = np.array([bytes.fromhex(key)], 'S32')
-        if self._index is None and not self._saved_ids:
-            self._index = self._merged_ids(cancel)
+        if self.interval and self._index is None and not self._saved_ids:
+            self._list_ids(cancel)
         if self._index is not None:
             ids, owners = self._index[table]
             at = ids.searchsorted(wanted)[0]
@@ -1349,28 +1347,32 @@ class UnlistedCandidate:
                 return owner
         return None
 
-    def _merged_ids(self, cancel):
+    def _list_ids(self, cancel):
         """List every earlier file, then merge the lists: per table, all ids sorted, with the interval each came from,
-        earliest first. None when there is no earlier file or memory is declined."""
-        lists = [self.stores._handle(owner, cancel=cancel, validate=False).value.saved_ids(self._held, cancel=cancel)
-                 for owner in self._ancestors()]
-        self._saved_ids = lists
-        if not lists or None in lists:
-            return None
-        size, budget, index = sum(len(ids) for listed in lists for ids in listed.values()), self.scope.run_budget, {}
-        with ExitStack() as held, budget.try_reserve(48 * size, category='interval-saved-ids') as funded:
-            if not funded or not held.enter_context(budget.try_reserve(36 * size, category='interval-saved-ids')):
-                return None
-            for table in ('chunks', 'snapshots'):
-                part = [listed[table] for listed in lists]
-                ids = np.concatenate(part)
-                order = ids.argsort(kind='stable')
-                owners = np.repeat(np.arange(len(part), dtype=np.int32), [len(own) for own in part])
-                index[table] = ids[order], owners[order]
-            held, self._held = self._held, held.pop_all()
-        self._saved_ids = []
-        held.close()
-        return index
+        earliest first. The lists are kept instead when memory for merging them is declined."""
+        run = self.scope.run_budget
+        free = run.max_bytes - run.reserved_bytes       # the save itself needs about 28 MB: open files, encoding
+        budget = WorkBudget(max(0, min(free // 2, free - (40 << 20))), parent=run)
+        with ExitStack() as held:
+            lists = [self.stores._handle(owner, cancel=cancel, validate=False).value.saved_ids(budget, held, cancel=cancel)
+                     for owner in self._ancestors()]
+            if None not in lists:
+                size, index = sum(len(ids) for listed in lists for ids in listed.values()), {}
+                with ExitStack() as merged, budget.try_reserve(48 * size, category='interval-saved-ids') as funded:
+                    if funded and merged.enter_context(budget.try_reserve(36 * size, category='interval-saved-ids')):
+                        for table in ('chunks', 'snapshots'):
+                            part = [listed[table] for listed in lists]
+                            ids = np.concatenate(part)
+                            order = ids.argsort(kind='stable')
+                            owners = np.repeat(np.arange(len(part), dtype=np.int32), [len(own) for own in part])
+                            index[table] = ids[order], owners[order]
+                        self._index, self._held = index, merged.pop_all()
+                        return
+            self._saved_ids, self._held = lists, held.pop_all()
+
+    def _drop_ids(self):
+        self._index, self._saved_ids = None, []
+        self._held.close()
 
     def _find_chunk_location(self, chunk_id, descriptor, *, cancel=None):
         # Current candidate first, then deterministic earliest sealed ancestor.
@@ -1505,6 +1507,7 @@ class UnlistedCandidate:
         self._db.execute('COMMIT')
         self._db.close()
         self._state = 'QUIESCED'
+        self._drop_ids()        # nothing is looked up again, and the save still needs memory
         _sidecars_absent(self.path)
         if self.stores.crash_hook:
             self.stores.crash_hook('candidate_quiesced')
@@ -1571,7 +1574,6 @@ class UnlistedCandidate:
         if self._state == 'WRITING':
             self._db.close()
         self._references.clear()
-        self._index, self._saved_ids = None, []
-        self._held.close()
+        self._drop_ids()
         self._owner.close()
         self._closed = True
