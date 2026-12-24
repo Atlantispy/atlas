@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev694 - 2026-12-24
+
+### Documentation
+
+- Explain how Atlas represents moving plate boundaries and chooses between possible material transfers.
+- Describe the geometry and heat calculations and their memory and storage limits.
+- Compare experimental timings for two regional intervals on dev620 and dev693.
+
 ## 0.1.0.dev693 - 2026-12-24
 
 - Across `differential_geometry.py`, `moving_interface_moments.py`, and `moving_face_moments.py`, moving-interface integration now reuses already-decoded ray tuples (`_decoded_rays`), decoded constraint keys (`decoded_key`), and call-local `rigid_path` memoization (including `None` hits) instead of re-decoding the same records during setup. `enclose_component_interface` retains `omegas` and `histories` alongside `directions` and passes `_decoded_rays` into `moving_interface_moments.integrate`. `integrate` keeps call-local `decoded_by_id` and `rigid_paths` dicts, supplies `rigid_path` to `_physical_plane_key` and the `axial_planes` loop, records decoded voxel tuples and duplicated 2-ray cone entries (preserving `_constraint_key` shape and `V._work` reservations, with `rigid_paths[id(cone)] = None`), and forwards `decoded_key` and `rigid_path` to `_shared_ray_paths` and `_invariant_edge_plane`. `_shared_ray_paths` memoizes `rays()` by `id(constraint)` within the call and reuses `decoded_key` for `fixed-plane` entries. No persistent cache, budget change, or work-unit change is introduced.

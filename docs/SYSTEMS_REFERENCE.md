@@ -47,7 +47,15 @@ The physical Q2 boundary projection solves each velocity component separately. T
 
 For regional dry strength, the normalisation scale includes the magnitude of effective pressure. This matters under tension even when deviatoric stress vanishes. At a discontinuity the selected endpoint and its adjacent cell must agree on ownership. Missing point owners and unsupported endpoint choices raise `MotionReductionError`. See the [regional corrections](../CHANGELOG.md#010dev516---2026-12-20).
 
+**Partitioned boundary trace.** A common power-of-two scaling of the three velocity components' mass equations improves conditioning at planetary dimensions. Compare the integrated squared trace error with integrated squared rigid velocity on the same faces in the same frame. The Earth-sized example gave a ratio of 0.038 at both one second and one million years. This corresponds to a norm ratio of about 0.195. Neither number measures the error in the whole flow. A vanishing denominator gives no relative scale. Atlas reports the error and reaction work and enforces physical budgets when supplied. The [linear boundary strip](../CHANGELOG.md#010dev655---2026-12-24) remains a standalone experiment. Only the aligned symmetric strip was tested through both bulk solves.
+
 ## Motion and transfer
+
+### Choosing a transfer and its contents
+
+1. **Initialise.** New worlds use a 0.01% regional starting-volume limit. If that suffices for the aggregate budget it can apply independently of the region count. Otherwise the aggregate allowance is divided equally. The initial volumes affect mass and heat allocations. Saved worlds retain their original setting. See [initial measurement](../CHANGELOG.md#010dev647---2026-12-23).
+2. **Resolve ambiguity.** In the physically ordered closure, the preferred-start L1 objective takes priority. With preferred starts, costs of ±3 for start deviations and +1 for undecided ends favour zero for feasible unresolved end volumes. Exact lexicographic Chebyshev minimax sharing then resolves ties relative to admissible ranges on the optimal face. This selects a flow without establishing physical uniqueness. Transport ordering omits retrieval chart labels, compares start and end amounts and sorted inflows and outflows on collisions, and retains the equivariant solver for unresolved ties. See [closure and ordering](../CHANGELOG.md#010dev637---2026-12-23).
+3. **Transport.** The default is `implicit-upwind` (v1). The opt-in `conservative-plm` operator (v2) reconstructs gradients by distance-weighted least squares and limits the outgoing specific quantities using donor-inclusive bounds. It recentres eligible increments to sum to zero when the donor empties. Cyclic transit with outflow exceeding starting volume can be refused. The live adapter reads compact start geometry and integrates annular moments at the midpoint using 80-digit Decimal arithmetic. The midpoint approximation can miss purely tangential motion. Extra arithmetic precision cannot correct that sampling error. See the [operator](../CHANGELOG.md#010dev659---2026-12-24) and [first-interval wiring](../CHANGELOG.md#010dev663---2026-12-24). No live accuracy or throughput gain is established for this option.
 
 The [moving-state method](../tectonics/docs/I05_MOVING_STATE.md) separates transport of history from updates to properties. For a control face with velocity w, oriented normal n and material velocity v, let `u = (v−w)·n`. The two volume streams are the integrals of `max(u,0)` and `max(−u,0)` over the physical face and time. The net outward volume is their difference. Each donor's composition and density determine material transfer. In the limiting case of material moving exactly with the face, this relative flux vanishes.
 
@@ -82,6 +90,8 @@ Here ALE means arbitrary Lagrangian–Eulerian. Material can move relative to th
 
 ### Building the thermal mesh
 
+At the inner sphere a fragment below the threshold for a separate cell can still occupy space between a flat facet and the sphere. The mesh builder adds grid lines until the facets meet the sphere. Each of the two reproducing shells needed one extra line. The [saved-mesh trial](../CHANGELOG.md#010dev634---2026-12-23) measured 13.4 seconds for the additional pass on 4,446 supports. A separate change uses the mesh metric point to measure bent heat cells. Improving the distance used in reconstruction does not by itself establish flux convergence.
+
 1. Refine the witness grid first. In the second pass, [support workers](../tectonics/src/atlas_tectonics/integration/geometry/support_cells_parallel.py) can start with 64 eligible supports waiting. The parent handles supports without booked volume, fills missing replies locally and consumes pieces in support order. A wholly unbooked support needs no pose constraints.
 2. Reject tile blocks outside the radial layer. A split can produce both halves in one pass or cut only the half that can reach the layer. For aggregate GMP meshes, workers calculate the exact volume and first moments together and return projected face data. The volume predicate keeps its work charge even when the calculated volume serves both purposes.
 3. Workers close before face matching. [Assembly](../tectonics/src/atlas_tectonics/integration/coupling/exterior_mesh.py) can skip internal faces, avoid clipping exact twins and remember disjoint polygon pairs within a plane. Floating-point bounds rule out most pairs that share no area, so the exact clip runs only for the rest. Aggregation consumes retained exact piece and face metrics before releasing them.
@@ -93,6 +103,8 @@ The [six-worker comparison](../CHANGELOG.md#010dev614---2026-12-23) covered 4,44
 **Component volumes.** A partition that only needs non-emptiness can avoid a volume sum for a non-degenerate clipped box. For a requested enclosure, a root already meeting the stop rule stays out of the refinement queue. The [component query](../tectonics/src/atlas_tectonics/integration/geometry/differential_geometry.py) can bound the outer polyhedron in local coordinates, rounding the limits outwards on a dyadic grid. It trims when at least one side falls to at most three quarters of its length and splits the longest side when refinement is needed. The collar shell calculation also splits the longest side but omits this trim. Different subdivisions can give different valid bounds at the same requested width. Compare enclosures and downstream acceptance separately from byte equality.
 
 ### Reusing exact geometry
+
+The cone projection screen uses floating-point signs to narrow the exact work. Ambiguous projections retain the exact route. For rotating walls, [outward rounding](../CHANGELOG.md#010dev681---2026-12-24) shortens the binary fractions bounding a range while preserving containment. A point value stays exact. A bound close to zero can therefore select a different branch. The rotation series uses integer arithmetic, and moving-interface queries reuse decoded rays, rigid paths and literal exclusion results within their rotation table. Reusing operands leaves the neighbour-specific transfer decision with the individual request.
 
 **Clipping and volume.** [The GMP kernel](../tectonics/src/atlas_tectonics/integration/geometry/exact_gmp.py) reuses an untouched face ring when a nondegenerate box or a previous cleaned cut establishes its validity. It cleans changed rings. For a polygon fan with a common non-unit anchor denominator, it sums signed terms with the other two denominators before dividing once by the anchor denominator. Exact rational addition preserves cancellation. Triangles use direct accumulation.
 
@@ -151,6 +163,10 @@ Moving partitions use their own requested width. The parent adjusts its opening 
 
 ### Heat solver memory and time
 
+The compiled residual action sums whole rows in vectorised passes. Each pass carries its rounding errors forward until the remaining errors cannot change either of the two working values. This also retires the separate kernel that retained partial cell sums. On one saved 1,224-cell second-interval problem, the [combined change](../CHANGELOG.md#010dev675---2026-12-24) took the single-core solve from 27.351 to 9.604 seconds with identical transfers, temperatures, five residual measures and pass count. This comparison excludes mesh construction and the rest of the interval.
+
+Heat arrays can use disk when the remaining memory cannot hold them. The former fixed axis limits on standalone regional Stokes and coupled transport and heat no longer define feasible size. Memory, disk capacity and numerical convergence still constrain the calculation. Worker width can contract under memory pressure. Compare elapsed time with the active width, scheduling delays and peak working set together.
+
 **Low-order arithmetic.** On the GMP route, 320-bit directed bounds enclose a sum of conductances. Agreement after rounding both ends to 80 decimal digits settles the entry. Ambiguous entries use exact summation. For the exact balance, group faces by cell pair or by cell and prescribed wall temperature before multiplying by the common temperature difference. The face ledger retains the individual transfers. In [one saved-mesh comparison](../CHANGELOG.md#010dev586---2026-12-22) all 5,676 multi-term entries were settled by bounds. The low-order solve took 16.8 instead of 98.6 seconds with synthetic temperatures and capacities. The effect on elapsed time depends on overlap with assembly.
 
 **Reading the mesh.** Pressure regions read cell and support identifiers directly. For differential supports the identifier already supplies the content hash. Collar heat adoption needs the logical cell identifier, kind and grid index. Opening whole rows from a saved store can exaggerate the cost of these fields during a live step.
@@ -186,6 +202,8 @@ The [dev531 diagnostic continuation](https://github.com/Atlantispy/atlas/issues/
 **Arithmetic order.** [Multiple right-hand sides](../tectonics/src/atlas_tectonics/_private/integration/heat/mpfr_lu.py) share ordered triangular rows and pivot swaps within a basis solve. Each column retains its own ordered arithmetic. During recovery an exactly zero face residual permits exit at `k=0` only when the convergence criteria already pass. The [inward correction](../tectonics/src/atlas_tectonics/_private/integration/heat/hho_k2_finish.py) applies nonzero signed transfers before adding each exact residual once. This avoids carrying large residual denominators through every face update.
 
 ### Persistence and continuation
+
+Stock history stores each step once. Interval stores can grow beyond 4 GiB when space permits. Desktop projects can request more than 256 saved times and read selected outputs directly from a bundle. The [desktop limits](../CHANGELOG.md#010dev665---2026-12-24) still include 260 MiB per upload and 2 MiB per regional result. The 150,000-time exercise used stand-in processes. Browser responsiveness and the memory estimate at that scale remain unverified.
 
 **Restart reads.** [Multi-array retrieval](../tectonics/src/atlas_tectonics/_private/codecs/compact_restart_store.py) shares one segment view across the selection and retains per-chunk authentication. The [239-array replay](https://github.com/Atlantispy/atlas/issues/123#issuecomment-7927237390) reduced total segment opens from 240 to two including the manifest. Streaming callers still yield one chunk at a time.
 
@@ -227,6 +245,20 @@ Reserve `--trust-owner-runtime` for the owner’s unchanged diagnostic save in i
 For W12, a completed report and the selected commit marker identify the stored output. The viewer can pass the marker metadata to the reader. The compatibility field `selected_output_full_verification` should not be treated as evidence that the reader reloaded and independently verified every array. See the [reader changes](../CHANGELOG.md#010dev518---2026-12-20).
 
 ## What the evidence measures
+
+### Two complete regional intervals
+
+Both experimental chains ran all 12 steps with seven cores booked and an 8 GiB memory setting. Each producer wrote a result that an independent reader reopened before finalisation and adoption.
+
+| Elapsed seconds | dev620 | dev693 |
+| --- | ---: | ---: |
+| Starting world producer | 127.6 | 183.3 |
+| First interval producer | 478.9 | 416.0 |
+| Second interval producer | 1,121.1 | 875.1 |
+| Second interval reader | 22.1 | 17.1 |
+| Whole chain including all readers, finalisation, adoption and overhead | 1,784.9 | 1,528.2 |
+
+The chain took 14.4% less elapsed time. The starting world took longer and the second producer accounted for most of the reduction. On dev693 the first and second intervals took about 427 and 897 seconds from producer start through adoption. The second still took about 2.10 times the first. These are single observations across multiple changes, including tighter starting volumes. Outputs differed between builds. The runs establish completion on this case and leave scientific accuracy and production acceptance open.
 
 | Question | Quantity to inspect | Remaining uncertainty |
 | --- | --- | --- |

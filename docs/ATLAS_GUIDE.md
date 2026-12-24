@@ -38,6 +38,10 @@ For a detailed region, the model can divide the rock into small volumes and calc
 
 **Look deeper** · [Gravity](../tectonics/docs/I01_GPE.md) · [Rock strength](../tectonics/docs/I01_STRENGTH.md) · [Flow and deformation](../tectonics/docs/how-it-works/05-experimental-dynamics.md) · [Forces and motion](../tectonics/docs/I01_MOTION_COUPLING.md)
 
+### How closely does a boundary follow a plate?
+
+A plate can turn as one rigid piece, while the calculation represents its edge with a collection of small faces. Atlas records how far the motion on those faces departs from the rigid motion. A useful comparison uses the same faces and the same frame of reference for both measurements. A number quoted for a whole plate in a different frame can give a misleading impression of the error.
+
 ## Following the rock
 
 Paint a stripe through a buried rock layer. After a plate moves, the stripe can pass through several grid cells. The rock carries its age, composition and thermal history. A new cell address alone tells you none of these.
@@ -54,6 +58,12 @@ A contact can appear halfway through a step and disappear before the end. Atlas 
 
 Imagine a plate turning one degree every million years around the same axis. After three million years, Atlas can describe that part of its history as one three-degree turn. If the axis or rate changes, it keeps the turns in order. The interval now being calculated stays separate so Atlas can still follow a boundary as it moves.
 
+### What if two routes both balance the books?
+
+Imagine a donor losing a cup of material to two neighbours. Knowing the total loss cannot tell us how much went each way. Sometimes even the best geometric measurements leave several possible answers. Atlas first honours the measured limits. Where a piece might have disappeared altogether, it favours leaving it empty when that fits the other constraints. For remaining ties it shares the uncertainty according to how much room each route has. Two routes with different ranges can receive different amounts.
+
+This makes the choice explainable. The actual path of a particular grain of rock remains uncertain. A separate question is what the moving material carries. The ordinary calculation uses the donor cell's average properties. An experimental option estimates how properties vary across the donor, so material leaving its hot side can differ from material leaving its cold side. A cut sliding along a face can fool the current estimate. See [transport choices](SYSTEMS_REFERENCE.md#choosing-a-transfer-and-its-contents).
+
 ## Following the heat
 
 A cup and a bath can have the same temperature while holding very different amounts of thermal energy. In Atlas, rock carries energy as it moves. Heat can also pass through a shared surface while the rock stays in place. Melting consumes energy and changes the material. Each process needs its own account.
@@ -67,6 +77,10 @@ An insulated wall lets no heat pass. A wall held at a fixed temperature can supp
 Imagine a temperature estimate that is slightly too warm across a whole region. Fixing one neighbourhood at a time can leave that broad error in place. Atlas can group neighbouring parts of the calculation, estimate a correction across the groups, then apply it back to the individual faces. It can repeat the grouping if the first set of equations is still too large. The original fine-scale equations decide whether the answer is good enough.
 
 **Look deeper** · [Heat and phase changes](../tectonics/docs/I01_PHASE_ENERGY.md) · [Heat through columns](../tectonics/docs/W03_THERMAL_COLUMNS.md) · [Heat solver and rounding](SYSTEMS_REFERENCE.md#heat-from-equations-to-stored-values)
+
+### How deep should an old ocean be?
+
+Ocean floor generally cools and sinks as it moves away from a ridge. Atlas can compare its calculations with a published cooling plate called HWR-2. For ocean floor older than 120 million years, the earlier synthetic example gave depths about 1.3 km too shallow. The reference plate fits the depth observations much better. Those observations helped set its parameters, so predicting depths at independent sites remains a separate test. Generated worlds still use their existing settings. See [ocean-floor calibration](https://github.com/Atlantispy/atlas/issues/128).
 
 ## Three futures for a coast
 
@@ -204,6 +218,8 @@ For a [diagnostic interval chain](DIAGNOSTIC_RESTART.md#stage-an-unfinished-diag
 If the first interval after an update remeasures a region, the save can still be usable. For example, an older save might describe a rotation as a series of short turns. Atlas can use the saved world and calculate the volume again if it cannot match that description to the combined turn.
 
 ## What a pass means
+
+In one regional example, Atlas built the starting world, advanced it twice and reopened and accepted each saved state in **25 minutes 28 seconds**. The earlier build took **29 minutes 45 seconds**. Preparing the world actually took longer in the newer build. Most of the saving came in the second interval, which still took more than twice as long as the first. The starting measurements also became more precise, so the two runs produced slightly different numbers. See the [timing breakdown](SYSTEMS_REFERENCE.md#two-complete-regional-intervals).
 
 A run can successfully produce and reopen a result while the scientific model still needs testing. A heat balance can close even if the wrong amount crossed two faces and the errors cancelled. Read the [result guide](INTERVAL_RESULTS.md) before using a total as evidence of accuracy.
 
