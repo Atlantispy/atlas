@@ -476,7 +476,7 @@ class _Chain2(_NativeRetained):
     """GMP twin of integration_wall_measures._Chain for one wall leaf (opt-prep-gmp-chain-r1 s3).
 
     Each clip and integral takes the reference lease (the bits and count integration_volume._work computes)
-    before any native value is built, then follows the reference body statement for statement. Converted-in
+    before any native value is built, then gives the reference body's values. Converted-in
     vertices keep their exact objects, so exact() gives back what the reference would hold. The native
     surcharge of settled vertices is reserved under NATIVE_RETAINED on this chain's stack.
     On failure, the charge follows the escaping error and traceback.
@@ -524,27 +524,45 @@ class _Chain2(_NativeRetained):
                         raise
                     entries.append((point, p, width, type(p[0]) is int or type(p[1]) is int))
                 poly = self._new(entries)
-            a, b, c = (_native(q) for q in line)
-            signs = tuple(a*p[0]+b*p[1]+c for p in poly)
-            if min(signs) >= 0:
+            l0, l1, l2 = line
+            d0, d1, d2 = l0.denominator, l1.denominator, l2.denominator
+            common = _lcm(d0, d1, d2)
+            a = mpz(l0.numerator)*(common//d0)
+            b = mpz(l1.numerator)*(common//d1)
+            c = mpz(l2.numerator)*(common//d2)
+            nums, dens, has_neg, has_pos = [], [], False, False
+            for x, y in poly:
+                dx, dy = _denom(x), _denom(y)
+                den = _lcm(dx, dy)
+                num = a*_numer(x)*(den//dx)+b*_numer(y)*(den//dy)+c*den
+                nums.append(num)
+                dens.append(den)
+                if num < 0:
+                    has_neg = True
+                elif num > 0:
+                    has_pos = True
+            if not has_neg:
                 return poly
-            if max(signs) <= 0:
+            if not has_pos:
                 return ()
             out, count = [], len(poly)
             for i in range(count):
                 j = (i+1) % count
-                sp, sq = signs[i], signs[j]
-                if sp >= 0:
+                na, da = nums[i], dens[i]
+                nb, db = nums[j], dens[j]
+                if na >= 0:
                     out.append((poly[i], poly.exacts[i], poly.bits[i], poly.ints[i]))
-                if sp*sq < 0:
-                    p, q = poly[i], poly[j]
-                    f = sp/(sp-sq)
-                    point, row = _settle(tuple(p[k]+f*(q[k]-p[k]) for k in range(2)))
+                if (na < 0 < nb) or (nb < 0 < na):
+                    px, py = poly[i]
+                    qx, qy = poly[j]
+                    numerator = na*db
+                    f = mpq(numerator, numerator-nb*da)
+                    point, row = _settle((px+f*(qx-px), py+f*(qy-py)))
                     try:
                         self._retain(row[2])
                     except BaseException:
                         # Drop the rejected vertex and scratch funded by _work.
-                        del point, a, b, c, signs, sp, sq, f
+                        del point, a, b, c, common, nums, dens, num, den, dx, dy, na, da, nb, db, numerator, f
                         raise
                     out.append((point, None, row[0], False))
             if len(out) < 3:
@@ -562,8 +580,8 @@ class _Chain2(_NativeRetained):
             total, (ax, ay) = _zero, poly[0]
             for (bx, by), (cx, cy) in zip(poly[1:-1], poly[2:]):
                 twice = (bx-ax)*(cy-ay)-(by-ay)*(cx-ax)
-                total += twice*(l0*(ax+bx+cx)+l1*(ay+by+cy)+3*l2)/6
-            return _exact(total)
+                total += twice*(l0*(ax+bx+cx)+l1*(ay+by+cy)+3*l2)
+            return _exact(total/6)
 
     def exact(self, poly):
         if type(poly) is not _Res:

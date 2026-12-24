@@ -3458,6 +3458,22 @@ installed cache generation in load-only mode without warming a new cache; if the
 cache is absent, incomplete, or fails installation, the worker clears
 `_compiled_leaf_factory` and falls back to pure `Decimal`.
 
+On the GMP wall-leaf clipping path (`exact_gmp._Chain2`), `clip` clears the
+cutting line once from `Fraction` numerators and denominators onto `mpz`
+coefficients over their least common positive denominator, evaluates each
+vertex sign as an integer numerator and denominator while tracking `has_neg` and
+`has_pos` (keeping an all-zero polygon intact), checks opposite signs without
+multiplying signed numerators, forms crossing weights directly as
+`mpq(na*db, na*db - nb*da)`, and drops every new native intermediate if
+`_retain` refuses. `integral` accumulates unscaled triangle terms and divides
+by `6` once after the loop. Accounting leases, `_Res` identity on no-op clips,
+vertex order, and deduplication stay unchanged. In one matched pair on 5,058
+moving-face walls (112 sampled supports), the results digest and booked memory
+were unchanged (`2,195,867,408` B peak, `0` B left), with 0.531 s less CPU
+(-3.4%, 15.562 -> 15.031 s) and 0.497 s less elapsed (-3.2%, 15.623 ->
+15.126 s); that difference is smaller than run-to-run variation between
+separate runs and is not added to other savings.
+
 ### Refine only the geometric bounds that need it
 
 [Plan19](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan19/README.md) uses tighter bounds and an
