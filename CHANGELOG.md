@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev665 - 2026-12-24
+
+- The pinned desktop interface no longer refuses a regional job with more than 256 saved times ([#142](https://github.com/Atlantispy/atlas/issues/142)). Its limits of 64 KiB for a saved request and 2 MiB for a job reply are gone too. One regional result is still limited to 2 MiB.
+- How much the desktop will read at once now depends on free memory, using an estimate that has not been measured. If there isn't enough, it says so.
+- A private check read, selected and served a job with 150,000 saved times, using stand-in processes. No desktop application was built and no browser was used, so #142 stays open.
+- Uploads to the desktop are still limited to 260 MiB, and showing a very long list of times will be slow.
+- `atlas-shared` remains at `0.1.53`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev664 - 2026-12-24
 
 - The pinned desktop interface now accepts what Atlas sends when it opens or saves a project that holds a regional run ([#142](https://github.com/Atlantispy/atlas/issues/142)). Since `0.1.0.dev423` that has included a field naming the current build's sources, which the interface refused. It now accepts that field, the matching field on a job continued by another build, and the early job phase. Any other unknown field is still refused, and older replies still open.
