@@ -487,9 +487,9 @@ def _plm_geometry_provider(geometry, needed_transfers, *, differential_partition
                                 spec.update(t_mean=_enc(rotation_time),
                                             flux_mismatch=not float(d_lo) <= estimate <= float(d_hi))
                     # Drop the last loop aliases as well as the list before releasing the workspace.
-                    constraints = constraint = box = offset = normal = line = None
+                    arena = centred = poly = constraints = constraint = box = offset = normal = line = None
                 raw = cuts = None
-                record_sup = component = layer = _cell = support = receipt = poly = None
+                record_sup = component = layer = _cell = support = receipt = None
                 if spec is None:
                     face_lease.resize(0)
                     yield fi, fid, None, skip_reason
@@ -497,7 +497,7 @@ def _plm_geometry_provider(geometry, needed_transfers, *, differential_partition
                     yield fi, fid, spec, None
                     spec = None
             finally:
-                raw = cuts = constraints = constraint = box = offset = normal = line = None
+                arena = centred = poly = raw = cuts = constraints = constraint = box = offset = normal = line = None
                 face_lease.resize(0)
 
 
