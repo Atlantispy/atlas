@@ -41,7 +41,6 @@ REACTION = 'atlas.i04-boundary-reaction.v1'      # P9, on the P1 trace support
 HEAT_NOT_CONVERTED = 'atlas.i04-dissipation-not-heated.v1'   # IN-05 v1: P7 reported, not booked as heat
 REPRESENTATIONS = ('fv-cell-mean',)  # P1 amendment of 4 October 2026: a face of bitwise-equal layer structure
 MAX_LAYERS = 32          # the retained I01 GPE column bound (cases/i01_gpe_v1.json max_layers)
-MAX_POINTS = 1 << 20
 
 MISSING_VALUE = 'missing value'
 STALE_IDENTITY = 'stale identity'
@@ -183,8 +182,8 @@ def trace_support(network):
             starts.append(directions[index[first]])
             ends.append(directions[index[second]])
             owners.append((boundary.left_plate_id, boundary.right_plate_id))
-    if not rows or len(rows) > MAX_POINTS//2:
-        raise PortRefused('a network needs between one and MAX_POINTS/2 boundary edges', INCOMPATIBLE_SUPPORT)
+    if not rows:
+        raise PortRefused('a network needs at least one boundary edge', INCOMPATIBLE_SUPPORT)
     a, b = np.array(starts), np.array(ends)
     total = a+b
     middle = total/np.linalg.norm(total, axis=1)[:, None]
@@ -225,8 +224,6 @@ def material_trace_support(sphere):
             keys.append((segment.left_piece, segment.right_piece))
             patches.append((segment.left_patch, segment.right_patch))
             original.append(edge)
-    if len(rows) > MAX_POINTS//2:
-        raise PortRefused('material trace exceeds MAX_POINTS/2 segments', INCOMPATIBLE_SUPPORT)
     a, b = np.asarray(starts), np.asarray(ends)
     total = a+b
     middle = total/np.linalg.norm(total, axis=1)[:, None]

@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev711 - 2026-12-24
+
+### Fixed
+
+- **The older boundary-force calculation no longer refuses more than 524,288 boundary edges or material segments.** The limit was a fixed count. It protected little: material segments were counted only after they had all been built, and the larger layer columns weren't counted at all. This calculation still doesn't count its memory against a budget, so a very large case can run out of memory. Mesh limits elsewhere still apply. Results and saved histories don't change. Interval runs don't use this calculation (#144).
+
 ## 0.1.0.dev710 - 2026-12-24
 
 ### Fixed
