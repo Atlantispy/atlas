@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev688 - 2026-12-24
+
+- To integrate over a disc, the compiled wall and contact routes move each polygon corner that lies outside the disc onto its circle. Two edges meet at every corner, so each one was moved twice with the same result. `_fast_disk_first_moments` now keeps the first result until that disc is finished.
+- A private comparison with the old function gave the same bytes, work and highest booking on five moving polygons. Compiled divisions fell from 8 to 4 for a square around one disc, and from 16 to 12 when every side cut the disc. The existing wall comparison with the decimal route passed.
+- A saved IV2 sample (5,058 walls of 112 sampled supports) gave the accepted answers and work counts, the same highest booking as `dev685`, and nothing left booked. No time saving was measured. An earlier profile suggests less than 1% of wall time. Contacts use the same function, but saved contacts weren't run.
+- Each kept corner adds about 4.6 KB of array data until the disc is finished. The step's fixed memory booking is unchanged and doesn't grow with the number of corners. The decimal route is the reference and is unchanged.
+- `atlas-shared` remains at `0.1.56`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev687 - 2026-12-24
 
 - `_rotation_boxes` encloses a turning direction over a time range and keeps the result for reuse. When a kept result was reused, the program repeated the work charge and temporary memory booking of every step of the first calculation. It now charges the total work once and makes one booking, for the largest step. The enclosures and total work are the same.

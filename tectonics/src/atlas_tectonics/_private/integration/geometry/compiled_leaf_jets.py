@@ -2176,12 +2176,19 @@ def _fast_disk_first_moments(backend: FastLimbBackend, points, r2: Q, arena, dot
         backend.jet_add, backend.jet_sub, backend.jet_mul, backend.jet_div, backend.jet_scale_q
     )
 
+    projected = {}      # by corner: the two edges that meet there both need it
+
     def project(point, on_circle, index):
         if on_circle:
             return point
+        if index in projected:
+            return projected[index]
         length = backend.jet_sqrt(backend.dot2(point, point)) if index is None else norm(index)
         scale = j_div(radius, length)
-        return j_mul(point[0], scale), j_mul(point[1], scale)
+        found = j_mul(point[0], scale), j_mul(point[1], scale)
+        if index is not None:
+            projected[index] = found
+        return found
 
     def arc(a, b, ia, ib, a_circle=False, b_circle=False):
         nonlocal total0, total1
