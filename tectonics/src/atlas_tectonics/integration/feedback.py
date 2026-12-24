@@ -238,7 +238,7 @@ def history_reference(cohort, values, *, interval):
     return 'i04:belt-history:%s:%d:%s' % (cohort, interval[1], digest)
 
 
-def _advance(sphere, moving, motion, inputs, increments, interval):
+def _advance(sphere, moving, motion, inputs, increments, interval, replay=False):
     """(step, MovingAdvance without provenance, endpoint moving state, {final piece: pass-1 piece}, split counts)."""
     template = dict(inputs.template)
     first = advance_from_motion(sphere, motion, template, end_time_s=interval[3])
@@ -259,7 +259,7 @@ def _advance(sphere, moving, motion, inputs, increments, interval):
         counts = dict(distinct=len({v for v in increments.values()}), sub_cohorts=len(child_of))
     advance = M.MovingAdvance(interval[0], interval[1], births=inputs.births, conduction=inputs.conduction,
                               increments=final)
-    out = M.advance_moving(moving, sphere, step, advance)
+    out = M.advance_moving(moving, sphere, step, advance, replay=replay)
     return step, advance, out.state, parent_of, counts
 
 
@@ -396,13 +396,14 @@ def accumulate_strain(inherited, added):
     return total
 
 
-def coupled_interval(sphere, moving, inputs, *, interval, parent=None, outer_iterations=OUTER_ITERATIONS):
+def coupled_interval(sphere, moving, inputs, *, interval, parent=None, outer_iterations=OUTER_ITERATIONS, replay=False):
     """Solve one interval at its endpoint; returns a CoupledInterval or refuses (nothing is committed).
 
     ``parent`` is the parent interval: the CoupledInterval this process produced for it, or the Verified record of the
     parent commit (``step`` reads and replays it on a ledger); None only for a first interval. It fixes the warm start,
     the inherited labels, the cumulative belt strain and the heat-omission bound, and its record's digest is recorded.
-    ``outer_iterations`` may lower the cap (a refusal test); it never raises it."""
+    ``outer_iterations`` may lower the cap (a refusal test); it never raises it. ``replay`` is for a stored interval
+    (M.advance_moving)."""
     interval = tuple(interval)
     dt = interval[3]-interval[2]
     S0 = sphere.state_id
@@ -413,7 +414,7 @@ def coupled_interval(sphere, moving, inputs, *, interval, parent=None, outer_ite
     increments, ceilings, history, changes = {}, {}, [], []
     for k in range(outer_iterations):
         trial = _motion_port(sphere, inputs, interval, omega, balance_id, None)
-        step, advance, end_moving, parent_of, counts = _advance(sphere, moving, trial, inputs, increments, interval)
+        step, advance, end_moving, parent_of, counts = _advance(sphere, moving, trial, inputs, increments, interval, replay)
         result, term, strength, columns = solve_at(step.state, end_moving, inputs, interval=interval,
                                                    parent_state_id=S0, evaluation='end', omega_start=omega)
         if term is None:
@@ -754,7 +755,7 @@ def verify_driving(ledger, commit, *, cache=None):
         inputs = Inputs(forcing, declaration, datum, template, advance.births, advance.conduction,
                         balance.get('water_regime'), balance.get('water_density_kg_m3'))
         rerun = coupled_interval(ledger.sphere(parent_commit), ledger.moving(parent_commit), inputs,
-                                 interval=interval, parent=parent)
+                                 interval=interval, parent=parent, replay=True)
     except TectonicsError as exc:
         raise FeedbackRefused('the interval does not replay: %s' % exc, STALE, 'replay') from None
     rerun.advance.declared_driving()

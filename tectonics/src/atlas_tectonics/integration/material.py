@@ -1108,8 +1108,11 @@ def _bound_driving(record, sphere, step):
         raise TransportRefused('the driving record lacks its binding fields', MISSING, 'driving') from None
 
 
-def advance_moving(parent, sphere, step, advance, *, budget=None):
-    """Advance physical patch columns and their exact accounts over the accepted material routes."""
+def advance_moving(parent, sphere, step, advance, *, budget=None, replay=False):
+    """Advance physical patch columns and their exact accounts over the accepted material routes.
+
+    ``replay`` rebuilds a stored step: omission declarations that dev90 to dev705 accepted still open.
+    """
     from atlas_tectonics.integration.resources import select_budget
     from atlas_tectonics.integration.heat import patch_heat as PH
     sizes = {r.cohort_id: len(r.sublayers) for r in parent.cohorts}
@@ -1120,10 +1123,10 @@ def advance_moving(parent, sphere, step, advance, *, budget=None):
     existing = dict(parent._physical_columns or ())
     with select_budget(budget).reserve(PH.field_workspace(existing)+PH.LAYER_WORKSPACE*count,
                                        category='i05-physical-column-advance'):
-        return _advance_moving(parent, sphere, step, advance, budget=budget)
+        return _advance_moving(parent, sphere, step, advance, budget=budget, replay=replay)
 
 
-def _advance_moving(parent, sphere, step, advance, *, budget=None):
+def _advance_moving(parent, sphere, step, advance, *, budget=None, replay=False):
     """The I05 successor of ``parent`` over the accepted I03 ``step``; nothing is published here.
 
     ``sphere`` is the parent's I03 state. Transport follows the step's own rows (never rows inferred from geometry);
@@ -1218,10 +1221,12 @@ def _advance_moving(parent, sphere, step, advance, *, budget=None):
     else:
         from atlas_tectonics.integration.heat import thermal as _thermal
         physical_pieces = {}
-        if advance.conduction.lateral != 'solve' and not _thermal._fixed_geometry(sphere, step):
+        several = any(len(patches) != 1 for patches in patches_of.values())
+        if (advance.conduction.lateral != 'solve' and (several or not replay)
+                and not _thermal._fixed_geometry(sphere, step)):
             raise _thermal.ThermalRefused('omitting lateral conduction is admitted only over fixed contact '
                                           'geometry (MC-06)', 'unsupported', 'omit')
-        if any(len(patches) != 1 for patches in patches_of.values()):
+        if several:
             # Preserve the established topology refusals before checking
             # whether a numerical node represents one actual column.
             _thermal._contacts(endpoint, records, advance.conduction, budget=budget)
@@ -1237,7 +1242,7 @@ def _advance_moving(parent, sphere, step, advance, *, budget=None):
         heat, report = _thermal.conducted(endpoint, records, heat, parent.enthalpy_reference_k, sphere, step,
                                           advance.conduction, budget, carried=lateral_error,
                                           mechanical_energy_j=mechanical, physical_columns=physical_pieces,
-                                          _issued_source=True)
+                                          _issued_source=True, replay=replay)
         physical_out = {tuple(key): tuple(_patch_heat._rational(q) for q in values)
                         for key, values in report.pop('physical_energy_areal')}
         after = sum((Fraction(x) for column in heat for x in column), Fraction(0))
@@ -1406,5 +1411,5 @@ def restored(parent, metadata, arrays, sphere, *, budget=None):
         parent = restore_moving(_state_record(parent[0]['moving']), parent[1], sphere)
     step, _ = _transfer._restored_step(sphere, metadata, arrays, budget=budget)
     advance = MovingAdvance.from_record(record['advance'])
-    out = advance_moving(parent, sphere, step, advance, budget=budget)
+    out = advance_moving(parent, sphere, step, advance, budget=budget, replay=True)
     return out.state

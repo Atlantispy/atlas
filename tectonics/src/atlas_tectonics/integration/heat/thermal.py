@@ -411,7 +411,8 @@ def omission_cells(endpoint, records):
 
 def _fixed_geometry(parent, step):
     """True when the interval keeps every lateral contact: no rows, no mesh change, every plate turning alike."""
-    rotations = {tuple(rotation.quaternion) for _, rotation in step.motion.rotations}
+    turns = (tuple(rotation.quaternion) for _, rotation in step.motion.rotations)
+    rotations = {max(q, tuple(-x for x in q)) for q in turns}      # q and -q are the same turn
     return (not step.map.rows and not step.map.mesh_rows and len(rotations) == 1 and not step.motion.events
             and parent.network.face_ids == step.state.network.face_ids)
 
@@ -529,7 +530,7 @@ def _lateral_sum(terms, *, numpy=False, finite_heat=False):
 
 
 def conducted(endpoint, records, heat, reference, parent, step, conduction, budget=None, carried=Fraction(0), *,
-              mechanical_energy_j=None, physical_columns=None, _issued_source=False):
+              mechanical_energy_j=None, physical_columns=None, _issued_source=False, replay=False):
     """(sublayer heat after conduction over the interval, report): per substep, in mode 'solve', an explicit
     (forward-Euler) lateral exchange over admitted contacts, then the exact modal vertical conduction of every piece;
     in mode 'omit', the vertical conduction only, with a passing MC-06 certificate on fixed contact geometry.
@@ -630,7 +631,7 @@ def conducted(endpoint, records, heat, reference, parent, step, conduction, budg
                       for c, energy in zip(columns, physical_energy)]
     if omission is not None:
         certificate = _certified(conduction.declared_certificate(), duration, omission,
-                                 [t for column in temperature for t in column], carried)
+                                 [t for column in temperature for t in column], carried, replay=replay)
     bounded = heated or not any(s.radiogenic_w_m3 for c in columns for s in c[0].sublayers)
     source_rate_bound = 0.
     if heated:
@@ -724,7 +725,7 @@ def conducted(endpoint, records, heat, reference, parent, step, conduction, budg
                                  'unsupported', 'maximum principle')
     if omission is not None:                     # the column-only trajectory at the window end
         _refuted(conduction.declared_certificate()['windows'][-1], omission[1],
-                 [t for column in temperature for t in column], 'end')
+                 [t for column in temperature for t in column], 'end', replay=replay)
     out, residual, projection_error = [], 0., Fraction(0)
     for k, (record, piece, thickness, capacity, thermal, propagator) in enumerate(columns):
         new = ([float(Fraction(q)+Fraction(piece.area_m2)*(u-before))
@@ -1078,15 +1079,20 @@ def _omission_network(endpoint, records, contacts):
     return network, order
 
 
-def _refuted(window, order, cells, when):
+def _refuted(window, order, cells, when, replay=False):
     """Refuse a whole-window envelope that the state's own cell temperatures (a sample at the window's start or end)
-    contradict: each contact's bound must be at least |T_i - T_j|, compared exactly."""
+    contradict: each contact's bound must be at least |T_i - T_j|, compared exactly. A replayed step skips a bound list
+    of another length and bounds that are not plain numbers, as dev90 to dev705 did, so that its save still opens."""
     try:
         bounds = window['envelope']['difference_bounds_k']
         if type(bounds) is not list or len(bounds) != len(order):
+            if replay:
+                return
             raise ThermalRefused('the declared envelope needs one bound for each of the %d contacts' % len(order),
                                  MISSING, 'certificate')
         for (a, b), bound in zip(order, bounds):
+            if replay and type(bound) not in (int, float):
+                continue
             if Fraction(bound) < abs(Fraction(cells[a])-Fraction(cells[b])):
                 raise ThermalRefused('the declared envelope of contact (%d, %d), %r K, is refuted by the state\'s own '
                                      'temperatures at the window %s (difference %r K)'
@@ -1095,7 +1101,7 @@ def _refuted(window, order, cells, when):
         return                                    # malformed: _certified or MC-06 refuses it with its own code
 
 
-def _certified(certificate, duration, omission, cells, carried):
+def _certified(certificate, duration, omission, cells, carried, replay=False):
     """Re-run the MC-06 admission the caller declares, on the state's own network and from the carried bound.
 
     The certificate declares only its window (exactly one per interval, ruling of 4 October 2026: a whole-window
@@ -1123,7 +1129,7 @@ def _certified(certificate, duration, omission, cells, carried):
         if type(initial) not in (int, float, str) or Fraction(initial) != carried:
             raise ThermalRefused('the MC-06 initial error bound must be the carried bound %s K; it is never reset'
                                  % carried, INCOMPATIBLE, 'certificate')
-        _refuted(certificate['windows'][0], order, cells, 'start')
+        _refuted(certificate['windows'][0], order, cells, 'start', replay=replay)
         result = lateral_admission(network, [dict(w) for w in certificate['windows']],
                                    temperature_allowance_k=certificate['temperature_allowance_k'],
                                    initial_error_bound_k=carried)

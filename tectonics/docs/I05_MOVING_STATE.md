@@ -194,6 +194,10 @@ The lateral mode is declared by the caller (`Conduction`), never switched automa
 the omission computes at its end, are samples of the trajectory the envelope must bound.
 - An envelope bound below `|T_i − T_j|` of either sample refuses `unsupported` (detail `certificate`), compared
   exactly.
+- Every bound is compared, whether it is a number or text, and an envelope needs exactly one bound per contact.
+- Versions dev90 to dev705 skipped text bounds and `true`, accepted a list of another length, and checked for a mesh
+  change only where a piece had several patches. A step they saved is replayed by those rules, so its history still
+  opens and continues. The error bound it carries on may then be too small (#144).
 - A sample cannot prove an envelope, but it can refute one. This adds no number.
 - **Fixture envelopes.** The fixtures declare the range of the start and fixed boundary temperatures. Without
   radiogenic heat, the column-only maximum principle makes that a valid whole-window bound.

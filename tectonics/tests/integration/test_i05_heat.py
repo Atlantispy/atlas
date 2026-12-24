@@ -607,6 +607,9 @@ class HeatRepairs(unittest.TestCase):
             with self.assertRaises(H.ThermalRefused) as caught:
                 M.advance_moving(moving, state, step, M.MovingAdvance(0, 1, conduction=with_bounds(bounds)))
             self.assertEqual(caught.exception.code, H.MISSING)
+        # A stored step that dev90 to dev705 accepted is replayed when its save is opened.
+        for bounds in (['0']*len(order), [], adequate[:-1], adequate+[1.]):
+            M.advance_moving(moving, state, step, M.MovingAdvance(0, 1, conduction=with_bounds(bounds)), replay=True)
         M.advance_moving(moving, state, step, M.MovingAdvance(0, 1, conduction=with_bounds(adequate)))
 
     def test_omission_error_bound_is_carried_across_intervals(self):
