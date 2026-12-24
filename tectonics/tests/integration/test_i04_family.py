@@ -671,8 +671,7 @@ class PredeclaredControls(_FamilyChecks, unittest.TestCase):
                     lo, hi = F.RANGES[rng]['slab_length_m']
                     self.assertTrue(lo <= slab.length_m < hi)
             for column in family.columns.values():
-                lid = [i for i, (_, phase, _) in enumerate(column.layers) if phase == 'mantle-lid'][0]
-                rows = column.density_kg_m3[lid*F.SUBLAYERS:(lid+1)*F.SUBLAYERS]
+                rows = column.density_kg_m3[column.mantle_lid()]
                 self.assertTrue(np.all(rows == F.MANTLE_REFERENCE_KG_M3))
 
     def test_suture_span_and_derived_mirrored_sites(self):
@@ -739,9 +738,8 @@ class PredeclaredControls(_FamilyChecks, unittest.TestCase):
                 parameters = PlateCoolingParameters(thermal=ThermalParameters(
                     'test', 'test', F.SURFACE_K, F.BASE_K, 1e-6), thickness_m=float(depths[-1]),
                     conductivity_w_m_k=3.3)
-                lid = [phase for _, phase, _ in column.layers].index('mantle-lid')
                 exact, worst_column = [], 0.
-                for row in range(lid*F.SUBLAYERS, (lid+1)*F.SUBLAYERS):
+                for row in range(len(temps)-1)[column.mantle_lid()]:
                     top, bottom = float(depths[row]), float(depths[row+1])
                     z = (top+bottom)/2+(bottom-top)/2*nodes
                     t = np.asarray(finite_plate_temperature(z, column.thermal_age_s, parameters))

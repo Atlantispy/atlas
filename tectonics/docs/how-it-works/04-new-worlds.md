@@ -185,6 +185,10 @@ The I04.1 successor family makes that gap explicit instead of filling it.
 - **Dependence is reported.** The family reports how much material rests on
   assumed histories.
 - **Geotherms applied once.** Continental geotherms are applied once, at the start.
+- **Ocean rows follow the temperature.** Each starting ocean column has 30 rows. They are thin where that ocean's
+  temperature changes fast and thicker below, so a young ocean gets more rows near the top than an old one. Each row's
+  average temperature is fitted to the cooling solution's own average. On 185 sampled columns this kept belt strength
+  at a fixed slip rate within 0.05% of a much finer reference. The effect on a coupled result has not been measured.
 
 **Temperature now changes resistance (I04.3, candidate).** A belt's strength is
 evaluated from the rock's own temperatures, so a warmer belt creeps more easily and

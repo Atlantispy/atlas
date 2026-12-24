@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev702 - 2026-12-24
+
+### Bugfixes
+
+- Starting ocean columns now place their 30 rows by that ocean's own temperature, with thin rows where it changes fast. Each row's average temperature is fitted to the cooling solution's average. On 185 sampled columns (10 to 120 million years old), the worst error in belt strength at a fixed slip rate falls from 4.2% to about 0.046%, and in the weight of the sinking slab from 2.65% to 0.003%. The target is 0.1%. A coupled result hasn't been measured (#138).
+- **New starting worlds with oceans get new figures and a new `family_id`.** All-continent worlds keep theirs exactly. Saved states aren't regenerated and carry on as before. To reproduce an older starting world, use the version that made it.
+- **If you call `family_moving`,** the layers you supply for an ocean column must match its new rows, listed as `rows` in the column's record.
+
 ## 0.1.0.dev701 - 2026-12-24
 
 ### Miscellaneous

@@ -689,8 +689,16 @@ boundary edges are sampled.
 **Column bounds** (round 1). The table's 0.04 K bound belongs to the table only. Each delivered column records a
 derived column-level bound, `max_l M_l h_l^2/8` plus the node error, with `M_l` the geotherm's curvature bound in
 sublayer `l`.
-- The largest measured departure of a linear mantle-lid sublayer from the exact finite-plate geotherm, on the
-  development worlds, is 15.7 K. That is within its bound.
+- **Ocean sublayers follow the ocean's own geotherm** (0.1.0.dev702, #138). Within each rock layer, the sublayers
+  take equal shares of `2 (T - T_surface)/(T_base - T_surface) + z/L`, so they are thin where the temperature changes
+  fast. There are 30 in all. The basalt and gabbro get at least one each, and rock boundaries stay exact.
+  - Two passes then move the interior boundary temperatures, so that each sublayer's linear mean comes close to the
+    finite plate's own mean. The node error is the largest total move.
+  - On 185 sampled columns (10–120 Ma, crust 6.2–8.0 km) the largest departure from the finite-plate geotherm is
+    1.5 K, and the largest error in a sublayer's mean is 0.04 K. With ten equal sublayers per rock layer, the largest
+    departure was 17.4 K.
+  - Belt strength at fixed slip, with stand-in flow laws, is about 0.046% off at worst on those columns, against a
+    reference of 320 mantle and 40 crust panels. It was up to 4.2% off. The effect on a coupled result has not been measured.
 
 **Ocean history.**
 - Formation age is **unknown** and masked. There is no single background age and no nearest-ridge age.
@@ -707,9 +715,9 @@ sublayer `l`.
 - **Initial slabs.** One initial slab per trench, with a seeded length (default 100–600 km; wide 0–1200 km).
   - `S = length × int rho_ref alpha (T_base - T(z)) dz` over the subducting column's lithospheric mantle. That equals
     the contract's `int (rho_slab - rho_m) dA` only under the derived-density rule.
-  - The integral is evaluated as a trapezoid on the 10 mantle-lid sublayer boundaries. Its derived offset bound,
-    `sum_l rho alpha (M_l h_l^3/12 + e_node h_l)`, is recorded with each slab. The largest measured offset from the
-    continuous profile, on the development worlds, is 2.3%.
+  - The integral is evaluated as a trapezoid on the mantle-lid sublayer boundaries. Its derived offset bound,
+    `sum_l rho alpha (M_l h_l^3/12 + e_node h_l)`, is recorded with each slab. The largest sampled offset from the
+    continuous profile is 0.003%.
   - Crustal buoyancy is a declared omission.
 - **Land.** Dry land is unknown. Crust type is never relabelled as land, because no D5 producer exists.
 
@@ -1238,12 +1246,9 @@ not a claim that the long test executed the final package's exact bytes.
   worlds on chart conditioning; levels 1 and above build them.
 - **Column representation.** Family P1 columns have 30 sublayers, each linear in temperature (the port's `I01_GPE`
   representation, at most 32 layers). This is a bounded, declared discretisation, approved in round 1.
-  - For young ocean on the development worlds, the columns depart from the exact geotherm by up to 15.7 K (measured),
-    within each column's recorded bound.
-  - On the development worlds, the slab section anomaly differs from the continuous profile's by up to 2.3%
-    (measured), within its recorded quadrature bound.
-  - These maxima are for the development worlds only. At the admitted 10 Ma minimum, round-1 verification measured
-    17.4 K and 2.65%, still within the recorded bounds.
+  - Ocean columns depart from the finite-plate geotherm by up to 1.5 K, and the slab section anomaly differs from the
+    continuous profile's by up to 0.003%. Both are the largest over 185 sampled columns, not a proof for every age.
+  - Older oceans have one sublayer in each crust rock, so they carry no temperature curve inside it.
 - **One datum for v1 families** (a declared limitation, round-2 decision; R4-5). v1 families exist only on the
   3300 kg/m³ / 293.15 K datum, and `family_columns` refuses any other datum, matching both fields exactly. Adding a
   datum to the family request is a later follow-up.

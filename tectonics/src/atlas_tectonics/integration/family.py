@@ -149,7 +149,9 @@ MINORITY_SITES_RULE = ("n_a = floor(N s + 1/2), exact on the Fraction of the bin
 # three products and two sums in the dot), about 1.1e-15; a margin of 1e-12 can only admit extra candidates, which the
 # exact integer signs then decide, and can never drop a true containment.
 PREFILTER_MARGIN = 1e-12
-SUBLAYERS = 10                 # per declared layer: 3 x 10 = 30 <= the P1 bound of 32
+SUBLAYERS = 10                 # per continental layer: 3 x 10 = 30 <= the P1 bound of 32; an ocean column also has 30
+OCEAN_ROW_RULE = ('30 sublayers; each takes an equal share of 2 (T - T_surface)/(T_base - T_surface) + z/L within its '
+                  'layer, with counts rounded to those shares and at least one per layer; layer interfaces exact')
 SURFACE_K, BASE_K = 273.15, 1573.15
 EPS = float(np.finfo(float).eps)
 # Edge points (ruling B2): slerp up to 120 degrees, a rotation about the bisector pole beyond. No point bound may
@@ -346,6 +348,16 @@ def _table(depths, temperatures, bound, model):
     return ThermalTable(depths, temperatures, bound, json.dumps(model, sort_keys=True, allow_nan=False))
 
 
+def _ocean_plate(length, surface, base):
+    return PlateCoolingParameters(
+        thermal=ThermalParameters(
+            profile_id='new-world-ocean-constant-property-v1',
+            provenance='I04 starting family: the New World ocean table reproduced; native W03 finite plate',
+            surface_temperature_k=surface, mantle_temperature_k=base,
+            diffusivity_m2_s=_DIFFUSIVITY_M2_S),
+        thickness_m=length, conductivity_w_m_k=_CONDUCTIVITY_W_M_K)
+
+
 def ocean_profile(age_s, thickness_m=125000.0, surface_k=273.15, base_k=1573.15, *, budget=None):
     """Finite-plate cooling table for an admitted 10-120 Ma assumed thermal age (tools/new_world_thermal.py).
 
@@ -369,14 +381,8 @@ def ocean_profile(age_s, thickness_m=125000.0, surface_k=273.15, base_k=1573.15,
     if base == surface:
         temperatures = (surface,) * len(depths)
     else:
-        parameters = PlateCoolingParameters(
-            thermal=ThermalParameters(
-                profile_id='new-world-ocean-constant-property-v1',
-                provenance='I04 starting family: the New World ocean table reproduced; native W03 finite plate',
-                surface_temperature_k=surface, mantle_temperature_k=base,
-                diffusivity_m2_s=_DIFFUSIVITY_M2_S),
-            thickness_m=length, conductivity_w_m_k=_CONDUCTIVITY_W_M_K)
-        temperatures = finite_plate_temperature(depths, age, parameters, batch_elements=MAX_NODES, budget=budget)
+        temperatures = finite_plate_temperature(depths, age, _ocean_plate(length, surface, base),
+                                                batch_elements=MAX_NODES, budget=budget)
     return _table(depths, temperatures, bound, {
         'model': 'constant-property 1-D finite-plate cooling',
         'native_evaluator': 'atlas_tectonics.plate_cooling.finite_plate_temperature (point samples)',
@@ -730,7 +736,7 @@ class Slab:
                     section_anomaly_kg_m=self.section_anomaly_kg_m,
                     definition=('S = length * int rho_ref alpha (T_base - T(z)) dz over the subducting column '
                                 'lithospheric mantle (its mantle-lid sublayers only; crust excluded)'),
-                    quadrature=('trapezoid on the 10 mantle-lid sublayer boundaries (T linear within each '
+                    quadrature=('trapezoid on the mantle-lid sublayer boundaries (T linear within each '
                                 'sublayer, as P1 delivers it)'),
                     quadrature_offset_bound_kg_m=self.quadrature_bound_kg_m,
                     quadrature_offset_bound=('derived, against the continuous profile: length rho_ref alpha sum_l '
@@ -918,10 +924,11 @@ def _sutures(provinces, outlines, draws):
 
 @dataclass(frozen=True, eq=False, slots=True)
 class Column:
-    """One declared column, top-down: three layers, each cut into SUBLAYERS sublayers with boundary temperatures.
+    """One declared column, top-down: three layers cut into ``rows`` sublayers each, with boundary temperatures.
 
-    ``depths_m``/``temperatures_k`` hold the 31 sublayer boundaries; ``density_kg_m3``/``alpha_per_k`` one value per
-    sublayer. The column is also the material cohort of the same identity.
+    A continental layer has SUBLAYERS sublayers; an ocean column's 30 follow its own geotherm. ``depths_m`` and
+    ``temperatures_k`` hold the 31 sublayer boundaries; ``density_kg_m3``/``alpha_per_k`` one value per sublayer.
+    The column is also the material cohort of the same identity.
     """
     column_id: str
     crust_type: str
@@ -940,10 +947,17 @@ class Column:
     volume_convention: str = V.REFERENCE_PRISM
     reference_radius_m: float | None = None
     volume_per_area_m: tuple = ()
+    rows: tuple = (SUBLAYERS,)*3
+
+    def mantle_lid(self):
+        """The slice of the mantle-lid sublayers."""
+        layer = [phase for _, phase, _ in self.layers].index('mantle-lid')
+        start = sum(self.rows[:layer])
+        return slice(start, start+self.rows[layer])
 
     def _bounds(self):
         """(per-sublayer curvature bound M_l, thickness h_l) of the delivered linear sublayers."""
-        return np.repeat(np.asarray(self.curvature_bound_k_m2, dtype=np.float64), SUBLAYERS), np.diff(self.depths_m)
+        return np.repeat(np.asarray(self.curvature_bound_k_m2, dtype=np.float64), self.rows), np.diff(self.depths_m)
 
     def interpolation_bound_k(self):
         """Derived bound on |delivered linear sublayer T - continuous profile|: max_l M_l h_l^2/8 + node error."""
@@ -953,8 +967,7 @@ class Column:
     def mantle_quadrature_bound_kg_m2(self):
         """Derived bound on |trapezoid S/length - int rho alpha (T_base - T) dz| over the mantle lid, against the
         continuous profile: sum_l rho alpha (M_l h_l^3/12 + e_node h_l) (the trapezoid rule error, plus node error)."""
-        layer = [phase for _, phase, _ in self.layers].index('mantle-lid')
-        rows = slice(layer*SUBLAYERS, (layer+1)*SUBLAYERS)
+        rows = self.mantle_lid()
         curvature, h = self._bounds()
         return math.fsum(float(r)*float(a)*(float(m)*float(t)**3/12+self.node_error_k*float(t))
                          for r, a, m, t in zip(self.density_kg_m3[rows], self.alpha_per_k[rows], curvature[rows],
@@ -968,9 +981,8 @@ class Column:
 
     def mantle_deficit_kg_m2(self):
         """int rho_ref alpha (T_base - T(z)) dz over the lithospheric mantle (mantle-lid sublayers), T linear in
-        each: the trapezoid on the 10 mantle-lid sublayer boundaries."""
-        layer = [phase for _, phase, _ in self.layers].index('mantle-lid')
-        rows = slice(layer*SUBLAYERS, (layer+1)*SUBLAYERS)
+        each: the trapezoid on the mantle-lid sublayer boundaries."""
+        rows = self.mantle_lid()
         depths, temps = self.depths_m, self.temperatures_k
         base = float(temps[-1])
         return math.fsum(float(r)*float(a)*float(h)*(base-0.5*(float(t0)+float(t1)))
@@ -990,6 +1002,10 @@ class Column:
                     curvature_bound_k_m2=list(self.curvature_bound_k_m2), node_error_k=self.node_error_k,
                     node_error=('oceanic: the table bound (nodes interpolated from the table); continental: the '
                                 'computed base residual (nodes from the exact layer formula)'))
+        if self.crust_type == OCEANIC:
+            row.update(rows=list(self.rows), row_rule=OCEAN_ROW_RULE,
+                       node_error='the largest move of a sublayer boundary from the finite plate, made to bring each '
+                                  "sublayer's linear mean close to the plate's own mean")
         if self.volume_convention != V.REFERENCE_PRISM:
             row.update(volume_convention=self.volume_convention, reference_radius_m=self.reference_radius_m,
                        volume_per_area_m=list(self.volume_per_area_m),
@@ -1007,7 +1023,7 @@ def _radial_column(column, radius, budget):
     """
     layers = tuple(V.RadialLayer(radius, float(a), float(b), budget=budget)
                    for a, b in zip(column.depths_m[:-1], column.depths_m[1:]))
-    phases = tuple(phase for _, phase, _ in column.layers for _ in range(SUBLAYERS))
+    phases = tuple(phase for (_, phase, _), n in zip(column.layers, column.rows) for _ in range(n))
     volume = tuple(float(sum((layer.volume_per_area_m for layer, p in zip(layers, phases) if p == phase),
                              Fraction(0))) for phase in PHASES)
     mass = tuple(float(sum((Fraction(float(rho))*layer.volume_per_area_m
@@ -1049,13 +1065,37 @@ def continental_sublayers(boundaries_m):
     return table, _depths(list(table.descriptor()['boundaries_m'])), temperatures
 
 
-def _column(column_id, crust_type, stack, temperatures, thermal, densities, *, formation_age_s=None,
-            thermal_age_s=None, curvature=(), node_error=0.):
+def _oceanic_sublayers(edges, table, age_s, budget):
+    """(sublayers per layer, depths, temperatures, node error) of an ocean column, following its own geotherm.
+
+    Sublayers are placed by OCEAN_ROW_RULE. Two passes then move each interior boundary temperature by the
+    thickness-weighted mean of its two sublayers' errors, so that each linear mean comes close to the finite plate's.
+    The node error is the largest total move; the surface and base stay at their prescribed values.
+    """
+    z, t = np.asarray(table.depths_m), np.asarray(table.temperatures_k)
+    share = 2*(t-SURFACE_K)/(BASE_K-SURFACE_K)+z/z[-1]
+    at, total = np.interp(edges, z, share), 3*SUBLAYERS
+    crust = [max(1, round(total*float(b-a)/float(at[-1]))) for a, b in zip(at[:2], at[1:3])]
+    rows = (*crust, total-sum(crust))
+    depths = np.concatenate([[0.]]+[np.interp(np.linspace(a, b, n+1), share, z)[1:]
+                                    for a, b, n in zip(at, at[1:], rows)])
+    depths[np.cumsum(rows)] = edges[1:]
+    plate = _ocean_plate(edges[-1], SURFACE_K, BASE_K)
+    native = finite_plate_temperature(depths, age_s, plate, budget=budget)
+    mean = finite_plate_temperature(depths[:-1], age_s, plate, cell_bottom_m=depths[1:], budget=budget)
+    h, temperatures = np.diff(depths), np.array(native)
+    for _ in range(2):
+        error = h*(.5*(temperatures[1:]+temperatures[:-1])-mean)
+        temperatures[1:-1] -= (error[:-1]+error[1:])/(h[:-1]+h[1:])
+    return rows, depths, temperatures, float(np.max(np.abs(temperatures-native)))
+
+
+def _column(column_id, crust_type, stack, depths, temperatures, thermal, densities, *, rows=(SUBLAYERS,)*3,
+            formation_age_s=None, thermal_age_s=None, curvature=(), node_error=0.):
     edges = [0.]
     for _, _, thickness, _ in stack:
         edges.append(edges[-1]+thickness)
-    depths = _depths(edges)
-    density = np.repeat([densities[material] for _, _, _, material in stack], SUBLAYERS)
+    density = np.repeat([densities[material] for _, _, _, material in stack], rows)
     widths = [edges[i+1]-edges[i] for i in range(len(stack))]
     crust = [(densities[m], w) for (_, phase, _, m), w in zip(stack, widths) if phase == 'crust']
     lid = [(densities[m], w) for (_, phase, _, m), w in zip(stack, widths) if phase == 'mantle-lid']
@@ -1064,7 +1104,7 @@ def _column(column_id, crust_type, stack, temperatures, thermal, densities, *, f
     return Column(column_id, crust_type, tuple((name, phase, material) for name, phase, _, material in stack),
                   S._frozen(depths, np.float64), S._frozen(temperatures, np.float64), S._frozen(density, np.float64),
                   S._frozen(np.full(len(density), ALPHA_PER_K), np.float64), mass, thickness, formation_age_s,
-                  thermal_age_s, thermal, tuple(float(m) for m in curvature), float(node_error))
+                  thermal_age_s, thermal, tuple(float(m) for m in curvature), float(node_error), rows=rows)
 
 
 def _continental_column(name, draws, densities):
@@ -1082,10 +1122,10 @@ def _continental_column(name, draws, densities):
     edges = [0.]
     for _, _, thickness, _ in stack:
         edges.append(edges[-1]+thickness)
-    table, _, temperatures = continental_sublayers(edges)
+    table, depths, temperatures = continental_sublayers(edges)
     curvature = tuple(heat/k for k, heat in zip(CONTINENTAL_CONDUCTIVITY, CONTINENTAL_HEATING))   # |T''| = H/k
     residual = abs(table.descriptor()['computed_base_temperature_residual_k'])
-    return _column('continental:'+name, CONTINENTAL, stack, temperatures, table, densities, formation_age_s=age,
+    return _column('continental:'+name, CONTINENTAL, stack, depths, temperatures, table, densities, formation_age_s=age,
                    curvature=curvature, node_error=residual)
 
 
@@ -1102,10 +1142,10 @@ def _oceanic_column(plate_id, draws, densities, budget):
     for _, _, thickness, _ in stack:
         edges.append(edges[-1]+thickness)
     table = ocean_profile(age, thickness_m=edges[-1], budget=budget)
-    temperatures = np.interp(_depths(edges), table.depths_m, table.temperatures_k)
+    rows, depths, temperatures, node_error = _oceanic_sublayers(edges, table, age, budget)
     curvature = (table.descriptor()['curvature_bound_k_m2'],)*3          # ocean_profile's all-depth bound
-    return _column('oceanic:'+plate_id, OCEANIC, stack, temperatures, table, densities, thermal_age_s=age,
-                   curvature=curvature, node_error=table.max_error_bound_k)
+    return _column('oceanic:'+plate_id, OCEANIC, stack, depths, temperatures, table, densities, rows=rows,
+                   thermal_age_s=age, curvature=curvature, node_error=node_error)
 
 
 # ----------------------------------------------------------------------------- the plate layout
@@ -1725,7 +1765,9 @@ def starting_physical_family(request, *, budget=None):
 
     The prior's temperature profiles remain prescribed initial conditions, not
     solutions of radial conduction. Old ``starting_family`` requests retain
-    their explicit reference-prism interpretation and original identities.
+    their explicit reference-prism interpretation. ``family_id`` names the
+    generated figures, so a release that improves them changes it; use the
+    original release to reproduce an older family.
     """
     return starting_family(replace(request, volume_convention=V.PHYSICAL_RADIAL_SHELL), budget=budget)
 
@@ -1740,9 +1782,7 @@ def family_moving(family, records, *, enthalpy_reference_k, budget=None):
     """
     from . import material as M
     for record in records:
-        column = family.columns[record.cohort_id]
-        for j, layer in enumerate(record.sublayers):
-            _, phase, material_id = column.layers[j//SUBLAYERS]
+        family.columns[record.cohort_id]            # a record of a column the family lacks stops here
     return M.declare_moving(family.state, records, enthalpy_reference_k=enthalpy_reference_k, budget=budget)
 
 
@@ -1924,6 +1964,9 @@ def _starting_family(request, budget):
             'I03 refuses without supplied junction paths; carrier-less transforms lock their plates; ridges need a '
             'supply per opening side',
             'material mass and volume are planar column values times face area; enthalpy is not carried'])
+    if fraction < 1.:
+        cast(dict, report['declared'])['ocean_sublayers'] = (OCEAN_ROW_RULE+'; counts in each ocean column record '
+                                                             '(sublayers_per_layer is continental)')
     if request.volume_convention == V.PHYSICAL_RADIAL_SHELL:
         report['assumptions'][-1] = ('physical radial-shell mass and volume from the sampled layer boundaries; '
                                     'surface areas retain I03 measurement uncertainty; heat is attached by '
@@ -1980,8 +2023,7 @@ def family_columns(family, support, header, datum):
             except FamilyRefused as exc:
                 raise P.PortRefused('no declared column at a trace point: %s' % exc, P.UNRESOLVED_COLUMN,
                                     detail=exc.code) from exc
-            layer = [phase for _, phase, _ in column.layers].index('mantle-lid')
-            lid = column.density_kg_m3[layer*SUBLAYERS:(layer+1)*SUBLAYERS]
+            lid = column.density_kg_m3[column.mantle_lid()]
             if not np.all(lid == reference):
                 raise P.PortRefused('this datum derives a lithospheric-mantle reference density %r kg/m3, but the '
                                     'family columns are declared at %r: a density jump at the base of the '
