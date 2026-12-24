@@ -2899,6 +2899,25 @@ work of a current-state or interval trace; the torque balance is a separate
 check. A caller that has a real physical budget can still pass it, and a
 trace that exceeds it is refused.
 
+For Stage 1 of [#138](https://github.com/Atlantispy/atlas/issues/138),
+`PreparedDifferentialTrace` accepts an opt-in `boundary_width_profile`
+declaring a linear ramp `s(t) = t` across `both`, `left` or `right` of a
+stationary two-plate endpoint seam (`width_m`, `width_source`,
+`seam_normal`, `seam_origin_m`, `plate_minus`, `plate_plus`). It computes
+exact split-rectangle moments along the seam axis while leaving the
+undeclared sharp path and its trace identity unchanged. Stage 1 refuses
+non-stationary or non-endpoint traces, `component_partition`,
+`endpoint_checkpoints` and strip extents outside the box. No production
+callers are connected yet. The caller must supply the seam axis/coordinate
+and plate order from the plate network and ensure the strip's box lies
+physically inside the sphere; Stage 1 neither infers nor validates either
+requirement, and both must be settled before connecting production callers.
+In `test_boundary_width_stage1_linear_strip`, the aligned symmetric `2.5` m
+strip reaches both bulk Stokes solves (opposing and common rotation),
+whereas the one-sided `2.0` m `right` split-cell strip is tested in trace
+projection and flux only, not in a full bulk flow solve. Bulk convergence,
+Stages 2–3, moving boundaries and scientific acceptance remain open.
+
 The physical projector selects independent constraints in the original
 degree-of-freedom order. Each face normal concerns one velocity component,
 so each component needs only its own dense solve. The largest and smallest

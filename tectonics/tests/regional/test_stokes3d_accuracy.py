@@ -408,6 +408,188 @@ class StokesAccuracy(_RegionalExecutionAssertions, unittest.TestCase):
         self.assertIsNone(_stokes_rate(coarse, dict(coarse, error=1e-13), 'error'))
         self.assertIsNone(_stokes_rate(coarse, dict(coarse, space='q1-p0'), 'error'))
 
+    def test_boundary_width_stage1_linear_strip(self):
+        """Stage 1 aligned two-plate linear strip s(t) = t on (2, 16, 2) uniform box."""
+        from fractions import Fraction as Q
+        from atlas_tectonics._private.integration.heat.runtime_radial_fixture import differential_fixture_for_world
+        from atlas_tectonics.integration.geometry import differential_geometry as G
+        from atlas_tectonics.integration.geometry.differential_trace import (
+            PreparedDifferentialTrace, REPORT_ONLY_TRACE_LIMITS, _integral, _restrict_axis,
+        )
+        from atlas_tectonics.integration.geometry.volume import RadialLayer
+        from atlas_tectonics.integration.geometry.wall_measures import _decode
+        from atlas_tectonics.integration.resources import json_sha256
+
+        # Self-check partial-rectangle local-coordinate transform + Jacobian once on both axes.
+        poly = {(2, 1): Q(3), (0, 2): Q(1)}
+        whole = _integral(poly, Q(1), Q(1))
+        for axis in (0, 1):
+            split_sum = sum((jac*_integral(_restrict_axis(poly, axis, r0, jac), Q(1), Q(1))
+                             for r0, jac in ((Q(0), Q(3, 8)), (Q(3, 8), Q(5, 8)))), Q(0))
+            self.assertEqual(split_sum, whole)
+
+        budget = WorkBudget(2 << 30)
+        spec = validate_world_spec(world(plates=2, collar_cells=[2, 16, 2]))
+        with differential_fixture_for_world(spec, budget=budget, pressure_space='q1-p0') as case:
+            sphere = case['source'][0]
+            network = sphere.network
+            current = G.prepare_current_geometry(network, budget=budget)
+            native = case['native']
+            volume_map = case['volume_map']
+            rows = volume_map.record()['cell_sources']
+            plate_minus, plate_plus = rows[0]['plate_id'], rows[-1]['plate_id']
+            self.assertNotEqual(plate_minus, plate_plus)
+            plate_ids = (plate_minus, plate_plus)
+            layer = RadialLayer(*case['radial_layer'], budget=budget)
+            common_geom = dict(seam_origin_m=5.0, seam_normal='y',
+                               plate_minus=plate_minus, plate_plus=plate_plus, label='synthetic')
+            linear_both = dict(profile='linear-ramp', width_m=2.5, side='both',
+                               width_source='synthetic fixture', geometry=common_geom)
+            linear_right = dict(profile='linear-ramp', width_m=2.0, side='right',
+                                width_source='synthetic fixture', geometry=common_geom)
+            common_args = dict(network=network, plate_ids=plate_ids, endpoint='current', open_side='z0',
+                               max_moment_width=Q(1, 100), max_volume_width=0, max_leaves=64, budget=budget)
+            opp_rates = np.array([[0., 0., -.001], [0., 0., .001]])
+            com_rates = np.array([[0., 0., .001], [0., 0., .001]])
+
+            with prepare(cells=native.cells, lengths=native.lengths_m, boundary=native._pattern,
+                         frame_id=native._frame, vertical_datum=native._datum, material_source=native.plan_id,
+                         pressure_space='q1-p0', physical_mean_pressure_pa=None, method='direct',
+                         budget=budget) as plan:
+                # 1. Invalid declared width / side / profile refusal (input level, no solve).
+                for bad in (
+                    dict(linear_both, width_m=-1.0),
+                    dict(linear_both, width_m=float('nan')),
+                    dict(linear_both, width_m=12.0),
+                    dict(linear_both, side='middle'),
+                    dict(linear_both, profile='cubic-hermite'),
+                    dict(linear_both, width_source=''),
+                ):
+                    with self.assertRaises(TectonicsError):
+                        PreparedDifferentialTrace(plan, volume_map, current, layer,
+                                                  boundary_width_profile=bad, **common_args)
+
+                # 2. Undeclared sharp-jump default & unchanged trace identity (assembly level, no solve).
+                with PreparedDifferentialTrace(plan, volume_map, current, layer, **common_args) as sharp:
+                    self.assertNotIn('boundary_width_profile', sharp.descriptor())
+                    self.assertEqual(sharp.trace_id, json_sha256(sharp._definition))
+                    sharp_id = sharp.trace_id
+                    sharp_flux_by_side = {s: 0. for s in ('x0', 'x1', 'y0', 'y1', 'z1')}
+                    for rec, row in zip(sharp._definition['boundary_cell_faces'], sharp._exact_flux, strict=True):
+                        omega = opp_rates.ravel()
+                        sharp_flux_by_side[rec['side']] += sum(
+                            omega[k]*float(row[k][0]+row[k][1])/2 for k in range(6))
+
+                embedding = volume_map.record()['embedding']
+                basis = np.asarray([[float(Q(*map(int, v))) for v in row] for row in embedding['basis']])
+                origin_g = np.asarray([float(Q(*map(int, v))) for v in embedding['origin_global_m']])
+                # 3. One-sided 'right' placement (assembly/flux level, no solve).
+                with PreparedDifferentialTrace(plan, volume_map, current, layer,
+                                               boundary_width_profile=linear_right, **common_args) as right:
+                    right_def = right.descriptor()
+                    self.assertEqual(right_def['boundary_width_profile']['side'], 'right')
+                    self.assertEqual(right_def['boundary_width_profile']['geometry']['placement'], 'ONE_SIDED')
+                    self.assertEqual(right_def['boundary_width_profile']['geometry']['label'], 'synthetic')
+                    self.assertEqual(right.trace_id, json_sha256(right._definition))
+                    self.assertNotEqual(right.trace_id, sharp_id)
+                    right_flux_by_side = {s: 0. for s in ('x0', 'x1', 'y0', 'y1', 'z1')}
+                    for rec, row in zip(right._definition['boundary_cell_faces'], right._exact_flux, strict=True):
+                        omega = opp_rates.ravel()
+                        right_flux_by_side[rec['side']] += sum(
+                            omega[k]*float(row[k][0]+row[k][1])/2 for k in range(6))
+                    # On x0/x1 the polar rotation gives constant normal jump along y:
+                    # shift = -(w/2) * int_{0}^{10} delta_u_n dz.
+                    mesh = plan._mesh
+                    for side in ('x0', 'x1', 'z1'):
+                        axis = 'xyz'.index(side[0])
+                        sign = -1. if side[1] == '0' else 1.
+                        _, _, weights, points = mesh._face(side)
+                        pts_g = origin_g + points @ basis.T
+                        du_n = sign*((np.cross(opp_rates[1]-opp_rates[0], pts_g) @ basis)[..., axis])
+                        # Average along the uniform seam direction y (10 m span) gives the seam-constant jump.
+                        seam_int = np.sum(weights*du_n)/10.0
+                        expected_shift = -0.5*2.0*seam_int
+                        assert_allclose(right_flux_by_side[side]-sharp_flux_by_side[side],
+                                        expected_shift, rtol=1e-12, atol=1e-12)
+                    for side in ('y0', 'y1'):
+                        assert_allclose(right_flux_by_side[side]-sharp_flux_by_side[side],
+                                        0., rtol=0., atol=1e-12)
+
+                # 4. Aligned symmetric strip: opposing rotation + common rotation reusing one trace.
+                with PreparedDifferentialTrace(plan, volume_map, current, layer,
+                                               boundary_width_profile=linear_both, **common_args) as both:
+                    both_def = both.descriptor()
+                    self.assertEqual(both_def['boundary_width_profile']['profile'], 'linear-ramp')
+                    self.assertEqual(both_def['boundary_width_profile']['side'], 'both')
+                    self.assertNotIn('placement', both_def['boundary_width_profile']['geometry'])
+                    self.assertEqual(both_def['boundary_width_profile']['geometry']['label'], 'synthetic')
+                    self.assertEqual(both.trace_id, json_sha256(both._definition))
+                    self.assertNotEqual(both.trace_id, sharp_id)
+                    self.assertNotEqual(both.trace_id, right.trace_id)
+
+                    coords = plan.coordinates('velocity')
+                    pts_g = origin_g + coords @ basis.T
+                    b_nodes = both._fixed // 3
+                    b_unique = np.unique(b_nodes)
+                    s_y = np.clip((coords[b_unique, 1]-3.75)/2.5, 0., 1.)
+                    u_minus_b = np.cross(opp_rates[0], pts_g[b_unique]) @ basis
+                    u_plus_b = np.cross(opp_rates[1], pts_g[b_unique]) @ basis
+                    u_exact_opp = (1.-s_y[:, None])*u_minus_b + s_y[:, None]*u_plus_b
+
+                    # 4a. Opposing rotation vs exact aligned Q2 trace (u_w lies strictly in Q2 on every cell).
+                    u_opp = both.velocity(opp_rates)
+                    opp_speed = float(np.max(np.linalg.norm(u_plus_b-u_minus_b, axis=-1)))
+                    assert_allclose(u_opp[b_unique], u_exact_opp, rtol=1e-12, atol=1e-12*opp_speed)
+                    opp_res = solve(plan, velocity=u_opp)
+                    self.assert_gates(opp_res)
+                    opp_r = opp_res.array('velocity_constraint_reaction_n')
+                    opp_audit = both.error_and_work(opp_rates, opp_r,
+                                                    actual_velocity_m_s=opp_res.array('velocity_m_s'),
+                                                    **REPORT_ONLY_TRACE_LIMITS)
+                    opp_energy = float(_decode(opp_audit['rigid_l2_energy_bounds'][1]))
+                    opp_l2_hi = float(_decode(opp_audit['l2_error_squared_bounds'][1]))
+                    self.assertLessEqual(opp_l2_hi, 1e-24*opp_energy)
+                    for row in opp_audit['boundary_cell_normal_integrals']:
+                        self.assertLessEqual(float(_decode(row['outside_enclosure'])), 1e-14*opp_speed*10.)
+                    opp_torque = np.asarray(opp_audit['projected_plate_torque_n_m'])
+                    opp_vw_lhs = float(np.sum(u_opp*opp_r))
+                    opp_vw_rhs = float(np.sum(opp_rates*opp_torque))
+                    opp_vw_scale = max(float(np.sum(np.abs(u_opp*opp_r))), 1e-30)
+                    self.assertLessEqual(abs(opp_vw_lhs-opp_vw_rhs), 1e-11*opp_vw_scale)
+
+                    # 4b. Common rotation vs exact common rigid bulk solution (full weighted integral + abs roundoff).
+                    u_com = both.velocity(com_rates)
+                    u_rigid_all = np.cross(com_rates[0], pts_g) @ basis
+                    rigid_speed = float(np.max(np.linalg.norm(u_rigid_all, axis=-1)))
+                    assert_allclose(u_com[b_unique], u_rigid_all[b_unique], rtol=1e-12, atol=1e-12*rigid_speed)
+                    com_res = solve(plan, velocity=u_com)
+                    self.assert_gates(com_res)
+                    assert_allclose(com_res.array('velocity_m_s'), u_rigid_all, rtol=1e-12, atol=1e-12*rigid_speed)
+                    com_r = com_res.array('velocity_constraint_reaction_n')
+                    com_audit = both.error_and_work(com_rates, com_r,
+                                                    actual_velocity_m_s=com_res.array('velocity_m_s'),
+                                                    **REPORT_ONLY_TRACE_LIMITS)
+                    mesh = plan._mesh
+                    exact_rigid_energy = 0.
+                    for side in ('x0', 'x1', 'y0', 'y1', 'z1'):
+                        _, _, weights, points = mesh._face(side)
+                        fg = origin_g + points @ basis.T
+                        ug = np.cross(com_rates[0], fg)
+                        exact_rigid_energy += float(np.sum(weights*np.sum(ug**2, axis=-1)))
+                    com_energy_lo = float(_decode(com_audit['rigid_l2_energy_bounds'][0]))
+                    com_energy_hi = float(_decode(com_audit['rigid_l2_energy_bounds'][1]))
+                    assert_allclose(com_energy_lo, exact_rigid_energy, rtol=1e-13, atol=0.)
+                    assert_allclose(com_energy_hi, exact_rigid_energy, rtol=1e-13, atol=0.)
+                    com_l2_hi = float(_decode(com_audit['l2_error_squared_bounds'][1]))
+                    self.assertLessEqual(com_l2_hi, 1e-24*exact_rigid_energy)
+                    force_scale = 2.*rigid_speed*10.
+                    self.assertLessEqual(float(np.max(np.abs(com_r))), 1e-11*force_scale)
+                    com_torque = np.asarray(com_audit['projected_plate_torque_n_m'])
+                    self.assertLessEqual(float(np.max(np.abs(com_torque))), 1e-11*force_scale*100.)
+                    com_vw_lhs = float(np.sum(u_com*com_r))
+                    com_vw_rhs = float(np.sum(com_rates*com_torque))
+                    self.assertLessEqual(abs(com_vw_lhs-com_vw_rhs), 1e-11*force_scale*rigid_speed)
+
 
 def _differences(coarse, fine, n):
     # Both fields at the coarse cell centres. At 2 -> 4 the exclusion

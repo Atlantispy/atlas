@@ -140,6 +140,184 @@ def _integral(poly, area, duration):
     return area*duration*sum((v/Q((i+1)*(j+1)) for (i, j), v in poly.items()), Q(0))
 
 
+_BOUNDARY_WIDTH_PROFILES = ('linear-ramp',)
+_BOUNDARY_WIDTH_SIDES = ('both', 'left', 'right')
+
+
+def _restrict_axis(poly, axis, r0, jac):
+    """Reparameterise a unit-square polynomial onto [r0, r0 + jac] along one axis."""
+    if r0 == 0 and jac == 1:
+        return poly
+    affine = {(0, 0): r0, (int(axis == 0), int(axis == 1)): jac}
+    ladder = [{(0, 0): Q(1)}]
+    for _ in range(max((key[axis] for key in poly), default=0)):
+        ladder.append(_mul(ladder[-1], affine))
+    out = {}
+    for (i, j), coeff in poly.items():
+        fixed = (0, j) if axis == 0 else (i, 0)
+        for (di, dj), term in ladder[i if axis == 0 else j].items():
+            key = fixed[0]+di, fixed[1]+dj
+            out[key] = out.get(key, Q(0))+coeff*term
+    return {k: v for k, v in out.items() if v}
+
+
+def _finite_real(value, label):
+    if isinstance(value, bool) or not isinstance(value, (int, float, Q)):
+        raise TectonicsError(f'boundary_width_profile {label} must be a finite real number, got {value!r}')
+    if isinstance(value, float) and not math.isfinite(value):
+        raise TectonicsError(f'boundary_width_profile {label} must be finite, got {value!r}')
+    return W._q(value)
+
+
+def _parse_boundary_width_profile(spec, plate_ids, plan, *, static, endpoint,
+                                  component_partition, endpoint_checkpoints):
+    """Validate a declared Stage 1 boundary-width profile.
+
+    The caller must supply seam axis/coordinate and plate order from the plate
+    network; Stage 1 does not infer them or validate them against plate
+    polygons. Network validation/derivation must be settled before connecting
+    production callers.
+    """
+    if not isinstance(spec, dict):
+        raise TectonicsError('boundary_width_profile must be a dict')
+    profile = spec.get('profile')
+    if profile not in _BOUNDARY_WIDTH_PROFILES:
+        raise TectonicsError(f'unsupported boundary_width_profile profile: {profile!r}')
+    width = _finite_real(spec.get('width_m'), 'width_m')
+    if width <= 0:
+        raise TectonicsError(f'boundary_width_profile width_m must be positive, got {spec.get("width_m")!r}')
+    side = spec.get('side')
+    if side not in _BOUNDARY_WIDTH_SIDES:
+        raise TectonicsError(f'boundary_width_profile side must be one of {_BOUNDARY_WIDTH_SIDES}, got {side!r}')
+    width_source = spec.get('width_source')
+    if not isinstance(width_source, str) or not width_source.strip():
+        raise TectonicsError('boundary_width_profile width_source must be a non-empty string')
+    geom = spec.get('geometry')
+    if not isinstance(geom, dict):
+        raise TectonicsError('boundary_width_profile geometry must be a dict')
+    seam_normal = geom.get('seam_normal')
+    if seam_normal not in ('x', 'y', 'z'):
+        raise TectonicsError(f'boundary_width_profile geometry seam_normal must be x, y, or z, got {seam_normal!r}')
+    seam_axis = 'xyz'.index(seam_normal)
+    seam_origin = _finite_real(geom.get('seam_origin_m'), 'geometry.seam_origin_m')
+    plate_minus, plate_plus = geom.get('plate_minus'), geom.get('plate_plus')
+    if len(plate_ids) != 2 or plate_minus == plate_plus or {plate_minus, plate_plus} != set(plate_ids):
+        raise TectonicsError('boundary_width_profile geometry plates must match the two trace plate_ids')
+    label = geom.get('label')
+    if label is not None and (not isinstance(label, str) or not label.strip()):
+        raise TectonicsError('boundary_width_profile geometry label must be a non-empty string when given')
+    if side == 'both':
+        xi_0, xi_1 = seam_origin-width/2, seam_origin+width/2
+    elif side == 'right':
+        xi_0, xi_1 = seam_origin, seam_origin+width
+    else:
+        xi_0, xi_1 = seam_origin-width, seam_origin
+    box_length = W._q(plan['lengths_m'][seam_axis])
+    if xi_0 < 0 or xi_1 > box_length:
+        raise TectonicsError(
+            f'boundary_width_profile strip [{float(xi_0)}, {float(xi_1)}] exceeds box extent '
+            f'[0, {float(box_length)}] along {seam_normal}')
+    if not static or endpoint is None:
+        raise TectonicsError('boundary_width_profile supports stationary CurrentGeometry endpoint traces only in Stage 1')
+    if component_partition is not None:
+        raise TectonicsError('boundary_width_profile does not support component_partition in Stage 1')
+    if endpoint_checkpoints is not None:
+        raise TectonicsError('boundary_width_profile does not support endpoint_checkpoints in Stage 1')
+    geom_record = dict(seam_origin_m=V._encoded(seam_origin), seam_normal=seam_normal,
+                       plate_minus=plate_minus, plate_plus=plate_plus)
+    if side != 'both':
+        geom_record['placement'] = 'ONE_SIDED'
+    if label is not None:
+        geom_record['label'] = label
+    record = dict(profile=profile, width_m=V._encoded(width), side=side,
+                  width_source=width_source, geometry=geom_record)
+    return dict(seam_axis=seam_axis, xi_0=xi_0, xi_1=xi_1, width=width,
+                owner_minus=plate_ids.index(plate_minus), owner_plus=plate_ids.index(plate_plus),
+                record=record)
+
+
+def _accumulate_linear_strip(strip, axis, end, other, bounds, fixed_coord, area, duration, modes, nodes, index,
+                             exact_target, exact_load, exact_energy):
+    """Exact split-rectangle moments for linear s(t) = t on an aligned stationary strip."""
+    seam_axis, xi_0, xi_1, width = strip['seam_axis'], strip['xi_0'], strip['xi_1'], strip['width']
+    owner_minus, owner_plus = strip['owner_minus'], strip['owner_plus']
+    one = {(0, 0): Q(1)}
+    if axis == seam_axis:
+        if fixed_coord <= xi_0:
+            s_poly = {}
+        elif fixed_coord >= xi_1:
+            s_poly = one
+        else:
+            s_poly = {(0, 0): (fixed_coord-xi_0)/width}
+        pieces = ((None, Q(0), Q(1), s_poly),)
+    else:
+        pos = other.index(seam_axis)
+        a, b = bounds[pos]
+        span = b-a
+        cuts = [c for c in (xi_0, xi_1) if a < c < b]
+        edges = [a, *cuts, b]
+        key = int(pos == 0), int(pos == 1)
+        pieces = []
+        for lo, hi in zip(edges[:-1], edges[1:], strict=True):
+            r0, jac = (lo-a)/span, (hi-lo)/span
+            if hi <= xi_0:
+                s_poly = {}
+            elif lo >= xi_1:
+                s_poly = one
+            else:
+                s_poly = {k: v for k, v in (((0, 0), (lo-xi_0)/width), (key, (hi-lo)/width)) if v}
+            pieces.append((pos, r0, jac, s_poly))
+    for pos, r0, jac, s_poly in pieces:
+        piece_area = area*jac
+        if pos is None or (r0 == 0 and jac == 1):
+            local_shape, local_modes = SHAPE, modes
+        else:
+            local_shape = tuple(_restrict_axis(poly, pos, r0, jac) for poly in SHAPE)
+            local_modes = tuple(tuple(_restrict_axis(poly, pos, r0, jac) for poly in mode) for mode in modes)
+        w_minus = _add(one, _scale(s_poly, Q(-1)))
+        owner_weights = tuple((owner, w) for owner, w in ((owner_minus, w_minus), (owner_plus, s_poly)) if w)
+        mode_dots = {}
+        for k in range(3):
+            for l in range(k, 3):
+                poly = {}
+                for component in range(3):
+                    poly = _add(poly, _mul(local_modes[k][component], local_modes[l][component]))
+                if poly:
+                    mode_dots[k, l] = poly
+                    if k != l:
+                        mode_dots[l, k] = poly
+        for owner, w_poly in owner_weights:
+            for k in range(3):
+                mode = 3*owner+k
+                for component in range(3):
+                    wm = _mul(w_poly, local_modes[k][component])
+                    if not wm:
+                        continue
+                    if component == axis:
+                        val = (2*end-1)*_integral(wm, piece_area, duration)
+                        if val:
+                            exact_target[mode] = exact_target[mode][0]+val, exact_target[mode][1]+val
+                    for a_idx, node in enumerate(nodes):
+                        val = _integral(_mul(local_shape[a_idx], wm), piece_area, duration)
+                        if not val:
+                            continue
+                        load_key = index[3*node+component], mode
+                        previous = exact_load.get(load_key, (Q(0), Q(0)))
+                        exact_load[load_key] = previous[0]+val, previous[1]+val
+        for owner_p, wp in owner_weights:
+            for owner_q, wq in owner_weights:
+                wpq = _mul(wp, wq)
+                for (k, l), poly in mode_dots.items():
+                    val = _integral(_mul(wpq, poly), piece_area, duration)
+                    if not val:
+                        continue
+                    energy_key = 3*owner_p+k, 3*owner_q+l
+                    carry = exact_energy.get(energy_key)
+                    if carry is None:
+                        carry = exact_energy[energy_key] = CarrySum((Q(0), Q(0)), combine=_add_pair)
+                    carry.add((val, val))
+
+
 def _enclosed(poly, moments):
     lower = upper = Q(0)
     for key, coefficient in poly.items():
@@ -546,11 +724,14 @@ class PreparedDifferentialTrace:
     before allocation. Basal ``open_side`` is natural in all three components;
     all other faces are prescribed. The pressure/reservoir law is supplied to
     the actual mechanics independently, never invented by this projector.
+    When ``boundary_width_profile`` is supplied, the caller must take the seam
+    axis/coordinate and plate order from the plate network; Stage 1 does not
+    validate them against plate polygons.
     """
     def __init__(self, native, volume_map, interval, layer, *, network, plate_ids, endpoint,
                  open_side, max_moment_width, max_volume_width, max_leaves, budget,
                  component_partition=None, interval_predictor=False, force_geometry=None,
-                 endpoint_checkpoints=None):
+                 endpoint_checkpoints=None, boundary_width_profile=None):
         scratch = ExitStack()
         owner = _TraceConstructionScratchOwner(scratch)
         try:
@@ -559,7 +740,8 @@ class PreparedDifferentialTrace:
                 max_moment_width=max_moment_width, max_volume_width=max_volume_width,
                 max_leaves=max_leaves, budget=budget, component_partition=component_partition,
                 interval_predictor=interval_predictor, force_geometry=force_geometry,
-                endpoint_checkpoints=endpoint_checkpoints, _construction_scratch=scratch)
+                endpoint_checkpoints=endpoint_checkpoints, boundary_width_profile=boundary_width_profile,
+                _construction_scratch=scratch)
         except BaseException as error:
             # The traceback still owns construction locals. Keep their scratch
             # charged until that escaping error and traceback become unreachable.
@@ -574,7 +756,7 @@ class PreparedDifferentialTrace:
     def _construct(self, native, volume_map, interval, layer, *, network, plate_ids, endpoint,
                    open_side, max_moment_width, max_volume_width, max_leaves, budget,
                    component_partition=None, interval_predictor=False, force_geometry=None,
-                   endpoint_checkpoints=None, _construction_scratch):
+                   endpoint_checkpoints=None, boundary_width_profile=None, _construction_scratch):
         self._guard = None
         self._retained = ExitStack()
         data, plan, mapped = interval.record(), native.descriptor(), volume_map.record()
@@ -588,6 +770,11 @@ class PreparedDifferentialTrace:
         owners = data['plate_ids'] if static else tuple(data['plate_angular_velocity_rad_s'])
         if layer.radius_m != W._decode(data['radius_m']):
             raise TectonicsError('radial trace support differs from the actual sphere')
+        strip = (None if boundary_width_profile is None else
+                 _parse_boundary_width_profile(boundary_width_profile, plate_ids, plan,
+                                               static=static, endpoint=endpoint,
+                                               component_partition=component_partition,
+                                               endpoint_checkpoints=endpoint_checkpoints))
         width, volume_width = W._q(max_moment_width), W._q(max_volume_width)
         counts = tuple(plan['cells']); shape = tuple(2*n+1 for n in counts)
         nv = math.prod(shape)
@@ -682,7 +869,7 @@ class PreparedDifferentialTrace:
                         reference_mass = {(a, b): _integral(_mul(SHAPE[a], SHAPE[b]), Q(1), Q(1))
                                           for a in range(9) for b in range(a, 9)}
                     face_measure = area*duration
-                    queries = _normalised_queries(bounds); modes = _point_modes(cell, axis, end)
+                    modes = _point_modes(cell, axis, end)
                     nodes = []
                     for i in range(3):
                         for j in range(3):
@@ -699,10 +886,20 @@ class PreparedDifferentialTrace:
                             key = node, second
                             exact_scalar_mass[key] = exact_scalar_mass.get(key, Q(0))+m
                     exact_target = [(Q(0), Q(0))]*6
-                    coverage = [Q(0), Q(0)]
-                    selected_polys_key = G._canonical_polys(queries) if endpoint_checkpoints is not None else None
-                    unselected_polys_key = G._canonical_polys((queries[0],)) if endpoint_checkpoints is not None else None
-                    for plate in owners:
+                    if strip is not None:
+                        arithmetic = (*cell._geometry(), strip['xi_0'], strip['xi_1'], strip['width'])
+                        _construction_scratch.enter_context(budget.reserve(
+                            32768+32*sum(V._bits(q) for q in arithmetic),
+                            category='differential-trace-rational-work'))
+                        fixed_coord = cell.lower_m[axis] if end == 0 else cell.upper_m[axis]
+                        _accumulate_linear_strip(strip, axis, end, other, bounds, fixed_coord, area, duration,
+                                                 modes, nodes, index, exact_target, exact_load, exact_energy)
+                    else:
+                        queries = _normalised_queries(bounds)
+                        coverage = [Q(0), Q(0)]
+                        selected_polys_key = G._canonical_polys(queries) if endpoint_checkpoints is not None else None
+                        unselected_polys_key = G._canonical_polys((queries[0],)) if endpoint_checkpoints is not None else None
+                    for plate in owners if strip is None else ():
                         selected = plate in plate_ids
                         polynomials = queries if selected else (queries[0],)
                         arguments = dict(moment_polynomials=polynomials,
@@ -789,7 +986,7 @@ class PreparedDifferentialTrace:
                                 if carry is None:   # summed across faces: distinct denominators (#114)
                                     carry = exact_energy[key] = CarrySum((Q(0), Q(0)), combine=_add_pair)
                                 carry.add(value)
-                    if not coverage[0] <= area*duration <= coverage[1]:
+                    if strip is None and not coverage[0] <= area*duration <= coverage[1]:
                         raise TectonicsError('owned physical faces do not enclose the complete prescribed face')
                     axes.append(axis)
                     exact_constraints.append(exact_normal); exact_flux.append(tuple(exact_target))
@@ -980,6 +1177,8 @@ class PreparedDifferentialTrace:
                 units='spatial m2/m3/m4' if endpoint is not None else 'time-integrated m2s/m3s/m4s',
                 time_rule='endpoint force lift' if endpoint is not None else 'prescribed prior rate; explicit first-order interval geometry',
                 scope='FE trace discretisation, not numerical FV flux repair or a basal reservoir law')
+            if strip is not None:
+                self._definition['boundary_width_profile'] = strip['record']
             if partition is not None:
                 self._definition['component_partition'] = dict(partition_id=component_partition.partition_id,
                     funding_id=partition['funding_id'], grid_id=partition['grid_id'],

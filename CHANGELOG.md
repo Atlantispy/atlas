@@ -3,6 +3,15 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev655 - 2026-12-24
+
+- Added an opt-in Stage 1 `boundary_width_profile` (`profile='linear-ramp'`, `s(t) = t`) to `PreparedDifferentialTrace` for stationary two-plate endpoint traces ([#138](https://github.com/Atlantispy/atlas/issues/138)). It supports `side` in `('both', 'left', 'right')` with positive finite `width_m` and a non-empty `width_source`, computing exact split-rectangle moments along the declared seam axis.
+- The undeclared default sharp path and its trace identity are unchanged: `boundary_width_profile` is omitted from the descriptor when `None`, and query setup, the per-plate loop and the coverage check stay on the sharp branch.
+- Stage 1 refuses non-stationary or non-endpoint traces, `component_partition`, `endpoint_checkpoints`, and strip extents outside the box along the declared seam axis.
+- The caller must supply the seam axis/coordinate and plate order from the plate network and ensure the strip's box lies physically inside the sphere. Stage 1 neither infers nor validates either against plate polygons or the sphere; that must be settled before connecting production callers.
+- No production callers are connected yet. In `StokesAccuracy.test_boundary_width_stage1_linear_strip`, the aligned symmetric `2.5` m `'both'` strip reaches both bulk Stokes solves (opposing and common rotation); the one-sided `2.0` m `'right'` split-cell strip is tested in trace projection and flux only (not in a full bulk flow solve).
+- `#138` stays open for bulk convergence, Stages 2–3, moving boundaries, and plate-network seam/containment derivation. No coupled, production or scientific acceptance is claimed. `atlas-shared` remains at `0.1.53`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev654 - 2026-12-24
 
 - A portable New World bundle no longer has a fixed limit on its total size, its number of files or its list of them ([#142](https://github.com/Atlantispy/atlas/issues/142)). The old limits were 256 MiB of data and 8,322 files. Limits on each file and on the number of jobs (32) are unchanged.
