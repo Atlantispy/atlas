@@ -140,6 +140,17 @@ Use the explicit `LOCAL_USER` placeholder for published home paths. Redacting a
 historical report requires an old/new publication digest trail; it must not alter
 scientific measurements, repin source/runtime identities or claim a rerun.
 
+Before publishing a change to any Python file, commit it and run the lint check
+that `quick-tests` runs, with Ruff 0.16.9 on the path:
+
+```text
+python -B tools/atlas.py check ruff <last published commit>
+```
+
+It reads the rules from `ruff.toml`. Do not list rules by hand, since a shorter list
+can pass locally and fail in CI. `quick-tests` compares each push with the one
+before, so a finding that has been published is not reported again. Fix it anyway.
+
 The historical `tectonics/evidence/` receipts, `tools/check_current_evidence.py`
 and the [archived register at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md)
 were retired from this branch in #111. Known native/runtime drift still requires

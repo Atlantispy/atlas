@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev708 - 2026-12-24
+
+### Internal
+
+- **Fixed the lint warnings behind the failed automatic checks on dev700 and dev702.** Eight `zip()` calls in the starting-world and strength code, and one strength test, didn't say what to do if their lists differ in length. They now stop with an error. The lists always match, so results don't change.
+- [`CURRENT_STATE.md`](docs/CURRENT_STATE.md) now lists what hasn't been tested for the dev707 transport method, and that its heat rounding needs more memory in larger worlds.
+- The pre-publication steps in [`CODING_SAFETY.md`](docs/CODING_SAFETY.md#5-source-only-check-and-change-procedure) now include the same lint command that the automatic checks run.
+
 ## 0.1.0.dev707 - 2026-12-24
 
 ### New option

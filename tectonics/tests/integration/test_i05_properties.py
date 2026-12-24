@@ -231,7 +231,7 @@ class PropertyPorts(unittest.TestCase):
 
     def test_p2_half_rises(self):
         def rises(rows, surface, base):
-            layers = tuple(replace(s, conductivity_w_m_k=k) for s, (_, k, _) in zip(X.sublayers(layers=len(rows)), rows))
+            layers = tuple(replace(s, conductivity_w_m_k=k) for s, (_, k, _) in zip(X.sublayers(layers=len(rows)), rows, strict=True))
             record = replace(X.record('c'), sublayers=layers, kappa=(0.,)*len(rows), surface_temperature_k=surface,
                              base_temperature_k=base)
             return R._half_rises(record, [h for h, _, _ in rows], [t for _, _, t in rows])

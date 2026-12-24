@@ -1920,13 +1920,13 @@ def _starting_family(request, budget):
         assumed_thermal_history_share=math.fsum(assumed)/total,
         unknown_formation_age_share=math.fsum(unknown)/total,
         land='UNKNOWN',
-        boundary_kinds=dict(zip(boundary_ids, kinds)),
+        boundary_kinds=dict(zip(boundary_ids, kinds, strict=True)),
         kind_shares={kind: dict(count=n, count_share=n/len(kinds), length_share=length/perimeter)
                      for kind, (length, n) in tally.items()},
         kind_rule=("F6': each plate takes its site's crust type; continental|oceanic trench (oceanic-site plate "
                    'subducting), same type ridge, suture bisector transform; kinematic only, an initial-condition '
                    'prior'),
-        site_types=dict(zip(plate_ids, site_types)), anchor_notes=list(notes),
+        site_types=dict(zip(plate_ids, site_types, strict=True)), anchor_notes=list(notes),
         site_counts=dict(minority_target=minority_sites, anchored=site_kinds.count('anchor'),
                          minority_drawn=site_kinds.count('minority-drawn'), free=site_kinds.count('free')),
         edges=dict(count=len(edges), slerp=sum(1 for e in edges if e['construction'] == 'slerp'),
@@ -2029,7 +2029,7 @@ def family_columns(family, support, header, datum):
                                     'family columns are declared at %r: a density jump at the base of the '
                                     'lithosphere; refused, not rebuilt' % (reference, float(lid[0])),
                                     P.STALE_IDENTITY, detail='datum_id')
-            for target, value in zip(values, column.bottom_to_top()):
+            for target, value in zip(values, column.bottom_to_top(), strict=True):
                 target.append(value)
             offsets.append(offsets[-1]+len(column.density_kg_m3))
             sources.append(column.column_id)

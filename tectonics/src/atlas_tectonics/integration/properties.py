@@ -375,11 +375,11 @@ def strength_port(moving, sphere, header, datum, *, healing_law_id):
             column.extend(value)
         materials.extend(ids)
         creeps.extend(laws)
-        for patch, (part, source, h, T) in zip(patches, actual):
+        for patch, (part, source, h, T) in zip(patches, actual, strict=True):
             values, ids, laws = _strength_rows(part, source, h, T, g, t_ref)
             positioned.append(_state._issue(PatchStrengthColumn, patch_id=patch.patch_id,
                 piece=key, area_m2=float(part.area_m2), material_ids=ids, creep_law_ids=laws,
-                **dict(zip(STRENGTH_ROWS, values))))
+                **dict(zip(STRENGTH_ROWS, values, strict=True))))
         offsets.append(len(rows[0]))
     arrays = [_sphere._frozen(np.asarray(column, dtype=np.float64), np.float64) for column in rows]
     if not all(np.isfinite(a).all() for a in arrays):
@@ -390,10 +390,10 @@ def strength_port(moving, sphere, header, datum, *, healing_law_id):
                   healing_law_id=healing_law_id, materials=materials, creep_laws=creeps,
                   patch_columns=[p.record() for p in positioned], uniform_piece_columns=uniform,
                   piece_projection='reporting-only-unless-actual-patch-columns-identical')
-    named_arrays = (('offsets', offsets),) + tuple(zip(STRENGTH_ROWS, arrays))
+    named_arrays = (('offsets', offsets),) + tuple(zip(STRENGTH_ROWS, arrays, strict=True))
     port_id = named_array_record_id(_json(record), named_arrays, _json)
     return _state._issue(StrengthState, header=header, pieces=pieces, healing_law_id=healing_law_id, offsets=offsets,
-                         **dict(zip(STRENGTH_ROWS, arrays)), material_ids=tuple(materials), creep_law_ids=tuple(creeps), port_id=port_id,
+                         **dict(zip(STRENGTH_ROWS, arrays, strict=True)), material_ids=tuple(materials), creep_law_ids=tuple(creeps), port_id=port_id,
                          patch_columns=tuple(positioned), uniform_piece_columns=tuple(uniform))
 
 
