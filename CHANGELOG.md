@@ -3,6 +3,15 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev672 - 2026-12-24
+
+- Added private compiled helper `link_moments_and_T` (and Numba kernel `_link_moments_and_T`) in `compiled_stiffness.py` to fuse high-precision link monomial generation (`values(x, nm)`), moment accumulation (`w @ mon`) and trace basis projection (`project @ mon[:, :nt]`), matching `matmul` values, signs of zero and final ternary `rc`, or returning `None` on an exceptional MPFR flag. `_scratch_for` now keys thread-local MPFR scratch by `(precision, count)`. `hho_k2_closure._Basis.build` calls the fused helper when `hp` and H3 are available, keeping the existing `values` and `matmul` path as fallback.
+- On the `be54` mesh (`conductivity=1.7`, vs real IV2 `0.1`; `1,224` cells: `486` HP, `738` float; `28,130` faces; `47,418` incidences; `8,842` walls), all `14,480/14,480` high-precision links used the fused kernel (`0` fallbacks), removing `14,480` `values`, `14,480` `matmul` (`w`) and `14,480` `matmul` (`project`) calls (`values_calls` `47,412 -> 32,932`). Assembly digests matched bit for bit across both arms and passes (`K_store` populated prefix `120,997,556` words, `cells`, `incidence`, `walls`, `overall`).
+- `WorkBudget` ended at `0` bytes reserved in both arms and passes, with identical peak booked memory (`8,614,197,688` B). In-process Win32 peak RSS was `3,045,281,792` B (base) vs `3,053,178,880` B (candidate); peak commit was `3,105,615,872` B vs `3,103,813,632` B.
+- Single fixed-order `[A, B]` pass on `v0.1.0.dev668` (no code changes under `heat/` between `dev668` and `dev671`), single-core assembly only: `net_cpu_s` moved from `63.906` to `61.281 s` (`-2.625 s`, `-4.1%`) and `net_wall_s` from `65.801` to `62.489 s` (`-3.312 s`, `-5.0%`), including `0.156 s` CPU (`0.152 s` wall) for the first call including compilation of `link_moments_and_T`.
+- Caveats: direction only (single pass, no variance run, no isolated compile timing, no whole-run or solver saving claimed). Direct intermediate parity (`mpfr_key` with `rc`) checked the first `8` links; assembly digests cover the remaining `14,472` links. `t1-r4.log` passed `test_link_moments_and_T_matches_values_and_matmul` on the candidate tree (`cf487a29`), and `test_compiled_stiffness_is_the_python_result_and_declines_a_flag` passed on `df810580` (identical `compiled_stiffness.py` and `hho_k2_closure.py` blobs).
+- `atlas-shared` remains at `0.1.53`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev671 - 2026-12-24
 
 - Atlas now remembers each cutting plane's motion for the whole of a support in a grid cell. The zero-volume checks used to work it out again for every component that shared the plane.

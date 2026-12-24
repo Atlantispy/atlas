@@ -167,6 +167,49 @@ def _product(A, B, X, product):
     return bad
 
 
+@njit(nogil=True, fastmath=False, cache=False)
+def _link_moments_and_T(X, w, project, prev, axis, nt, one, mon, mom, T, product):
+    """Fuse monomial generation with w @ mon and project @ mon[:, :nt]. Returns bad MPFR flags."""
+    nq, nr, nm = X.shape[0], project.shape[0], mom.shape[0]
+    saved = mpfr_flags_save()
+    mpfr_flags_clear(FLAGS_ALL)
+    for r in range(nq):
+        wr = w[r]
+        last = r == nq - 1
+        for j in range(nm):
+            if j == 0:
+                val = one
+            elif j < 4:
+                val = X[r, j - 1]
+            else:
+                k = j - 4
+                p = prev[k]
+                src = X[r, p - 1] if p < 4 else mon[p - 4]
+                val = mon[k]
+                mpfr_mul(val, src, X[r, axis[k]], RNDN)
+            if r == 0:
+                rc = mpfr_mul(mom[j], wr, val, RNDN)
+            else:
+                mpfr_mul(product, wr, val, RNDN)
+                rc = mpfr_add(mom[j], mom[j], product, RNDN)
+            if last:
+                _store_i32(mom[j] + RC_FROM_MPFR, rc)
+        for i in range(nr):
+            p_ir = project[i, r]
+            for j in range(nt):
+                val = one if j == 0 else (X[r, j - 1] if j < 4 else mon[j - 4])
+                if r == 0:
+                    rc = mpfr_mul(T[i, j], p_ir, val, RNDN)
+                else:
+                    mpfr_mul(product, p_ir, val, RNDN)
+                    rc = mpfr_add(T[i, j], T[i, j], product, RNDN)
+                if last:
+                    _store_i32(T[i, j] + RC_FROM_MPFR, rc)
+    bad = mpfr_flags_save() & FLAGS_BAD
+    mpfr_flags_restore(saved, FLAGS_ALL)
+    return bad
+
+
 def _addresses(values):
     held = np.ascontiguousarray(values)     # an object array holds its elements' addresses
     return np.frombuffer((ctypes.c_char*held.nbytes).from_address(held.ctypes.data), np.int64).reshape(held.shape)+_H3.MPFR_OFFSET
@@ -201,21 +244,46 @@ def matmul(A, B, precision):
     return None if _product(_addresses(A), _addresses(B), _addresses(X), _scratch_for(precision)[0]) else X
 
 
-def _scratch_for(precision):
-    """Three thread-local MPFR scalars (and their mpfr_t addresses) reused across strips on this thread."""
+def link_moments_and_T(x, w, project, prev, axis, nt, precision):
+    """Fuse values(x, nm) with w @ mon and project @ mon[:, :nt], or None on an MPFR flag.
+
+    Values, signs of zero and final ternary rc match matmul. Every element of x, w and project must be a gmpy2.mpfr
+    of this precision and the context must round to nearest. Shapes and contiguity are not checked: x is (nq, 3) with
+    nq > 0, w is (nq,), project is (nr, nq), prev and axis are contiguous 1D int64 arrays of length nm - 4 describing
+    degree >= 2 monomial parents (1 <= prev < j, 0 <= axis < 3), as in hho_k2_closure.parents, and 0 <= nt <= nm.
+    The caller must keep inputs live across the call.
+    """
+    n_mon = len(prev)
+    nm = n_mon + 4
+    zero = G.mpfr(0, precision)
+    one = G.mpfr(1, precision)
+    mom = -np.full(nm, zero, object)
+    T = -np.full((project.shape[0], nt), zero, object)
+    scratch = _scratch_for(precision, count=n_mon + 1)
+    mon_addrs = np.array(scratch[:-1], np.int64)
+    bad = _link_moments_and_T(
+        _addresses(x), _addresses(w), _addresses(project), prev, axis, nt,
+        id(one) + _H3.MPFR_OFFSET, mon_addrs, _addresses(mom), _addresses(T), scratch[-1],
+    )
+    return None if bad else (mom, T)
+
+
+def _scratch_for(precision, count=3):
+    """Thread-local MPFR scalars (and their mpfr_t addresses) reused across strips on this thread."""
     cached = getattr(_THREAD_SCRATCH, 'by_precision', None)
     if cached is None:
         cached = {}
         _THREAD_SCRATCH.by_precision = cached
-    entry = cached.get(precision)
+    key = (precision, count)
+    entry = cached.get(key)
     if entry is None:
         saved = mpfr_flags_save()
         try:
-            objs = tuple(G.mpfr(0, precision) for _ in range(3))
+            objs = tuple(G.mpfr(0, precision) for _ in range(count))
         finally:
             mpfr_flags_restore(saved, FLAGS_ALL)
         entry = (objs, tuple(id(obj)+_H3.MPFR_OFFSET for obj in objs))
-        cached[precision] = entry
+        cached[key] = entry
     return entry[1]
 
 

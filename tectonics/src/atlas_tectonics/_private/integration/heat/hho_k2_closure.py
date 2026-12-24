@@ -484,9 +484,18 @@ class _Basis:
             if f.wall:
                 walls[f.j] = _wall(f,p)
             x = (p.y+np.asarray(off,dtype=self.dtype))@B.T
-            mon = values(x,len(powers))
-            moments += (self.matmul(p.w[None],mon)[0] if hp else p.w@mon)*cone
-            T = self.matmul(p.project,mon[:,:20])
+            if hp and F.K._h3_module() is not None:
+                from .compiled_stiffness import link_moments_and_T
+                fused = link_moments_and_T(x,p.w,p.project,_PARENTS_PREV,_PARENTS_AXIS,20,BITS)
+            else:
+                fused = None
+            if fused is None:
+                mon = values(x,len(powers))
+                moments += (self.matmul(p.w[None],mon)[0] if hp else p.w@mon)*cone
+                T = self.matmul(p.project,mon[:,:20])
+            else:
+                link_mom,T = fused
+                moments += link_mom*cone
             normal = (B@p.n)*s
             sl = slice(10+6*pos,16+6*pos)
             if hp:
@@ -677,6 +686,10 @@ class _Table(Sequence):
 def _ro(arr):
     arr.flags.writeable = False
     return arr
+
+
+_PARENTS_PREV = _ro(np.array([prev for prev,_ in parents],np.int64))
+_PARENTS_AXIS = _ro(np.array([axis for _,axis in parents],np.int64))
 
 
 class _CellView:

@@ -2757,6 +2757,69 @@ class DirectHeat(unittest.TestCase):
             self.assertIsNone(matmul(huge, numbers([[2]]), H.BITS))
             self.assertEqual(keys(H._Basis(True, None, None).matmul(huge, numbers([[2]]))), keys(huge@numbers([[2]])))
 
+    def test_link_moments_and_T_matches_values_and_matmul(self):
+        H = core.closure
+        if H.F.K._h3_module() is None:
+            self.skipTest('the reviewed MPFR library is not here')
+        from atlas_shared.exact.exact_arithmetic import mpfr_key
+        from atlas_tectonics._private.integration.heat import compiled_stiffness as CS
+
+        def numbers(rows):
+            rows = np.asarray(rows, object)
+            made = np.empty(rows.shape, object)
+            made.flat = [gmpy2.mpfr(v) for v in rows.flat]
+            return made
+
+        def keys(X):
+            return [mpfr_key(v, include_rc=True) for v in X.flat]
+
+        rng = np.random.default_rng(29)
+        with gmpy2.context(precision=H.BITS, round=gmpy2.RoundToNearest):
+            for nq in (1, 2, 32):
+                x = numbers(rng.uniform(-1, 1, (nq, 3)))/3
+                w = numbers(rng.uniform(-1, 1, (nq,)))/3
+                project = numbers(rng.uniform(-1, 1, (6, nq)))/3
+                x[0, 0] = gmpy2.mpfr('-0.0')
+                project[2, :] = gmpy2.mpfr('-0.0')
+                if nq >= 2:
+                    w[nq-1] = gmpy2.mpfr(0)
+                    x[nq-1, 1] = gmpy2.mpfr('-0.0')
+                if nq == 32:
+                    x[rng.random(x.shape) < .15] = gmpy2.mpfr('-0.0')
+                    w[rng.random(w.shape) < .15] = gmpy2.mpfr(0)
+                    project[rng.random(project.shape) < .15] = gmpy2.mpfr('-0.0')
+                before = keys(x)+keys(w)+keys(project)
+                mon = H.values(x, len(H.powers))
+                exp_mom = (w[None]@mon)[0]
+                exp_T = project@mon[:, :20]
+                got = CS.link_moments_and_T(x, w, project, H._PARENTS_PREV, H._PARENTS_AXIS, 20, H.BITS)
+                self.assertIsNotNone(got)
+                got_mom, got_T = got
+                self.assertEqual(got_mom.shape, (len(H.powers),))
+                self.assertEqual(got_T.shape, (6, 20))
+                self.assertTrue(all(v.precision == H.BITS for v in got_mom))
+                self.assertTrue(all(v.precision == H.BITS for v in got_T.flat))
+                self.assertEqual(keys(got_mom), keys(exp_mom))
+                self.assertEqual(keys(got_T), keys(exp_T))
+                self.assertEqual(keys(x)+keys(w)+keys(project), before)
+            self.assertTrue(CS._link_moments_and_T.nopython_signatures)
+            huge = gmpy2.exp2(gmpy2.get_context().emax-1)
+            tiny = gmpy2.exp2(gmpy2.get_context().emin)
+            zeros_w = numbers([0])
+            zeros_p = numbers(np.zeros((6, 1)))
+            self.assertIsNone(CS.link_moments_and_T(
+                numbers([[2, 3, 5]]), numbers([huge]), zeros_p,
+                H._PARENTS_PREV, H._PARENTS_AXIS, 20, H.BITS,
+            ))
+            self.assertIsNone(CS.link_moments_and_T(
+                numbers([[huge, huge, 1]]), zeros_w, zeros_p,
+                H._PARENTS_PREV, H._PARENTS_AXIS, 20, H.BITS,
+            ))
+            self.assertIsNone(CS.link_moments_and_T(
+                numbers([[tiny, tiny, 1]]), zeros_w, zeros_p,
+                H._PARENTS_PREV, H._PARENTS_AXIS, 20, H.BITS,
+            ))
+
     def test_mpfr_columns_restore_context(self):
         import gmpy2 as G
         from atlas_shared.exact.exact_arithmetic import mpfr_key
