@@ -16,7 +16,6 @@ from atlas_tectonics._private.codecs.record_views import RecordRef, _OptionalScr
 DESCRIPTOR = 'atlas.differential-partition-descriptor.v1'
 PROFILE = 'atlas.compact-partition.v2'
 MAX_HEADER_BYTES = 16 << 20
-MAX_NATIVE_SUPPORT_BYTES = 128 << 20
 _SCALAR_KINDS = frozenset((T.NULL, T.BOOL, T.INTEGER, T.FLOAT, T.TEXT, T.IDENT, T.HEX))
 
 

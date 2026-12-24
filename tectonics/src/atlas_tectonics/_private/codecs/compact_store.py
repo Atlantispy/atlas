@@ -11,13 +11,14 @@ rewritten, deleted or promoted to scientific acceptance.
 """
 from hashlib import sha256
 import math
+import sys
 
 import numpy as np
 
 from atlas_tectonics.integration.resources import _retained_charge, _release_retained_charge, check_event
 from atlas_tectonics.codecs.storage import StoreError, _json
 from atlas_shared.execution.budgets import _workspace
-from atlas_tectonics._private.codecs.mesh_tables import CompactMesh, MAX_SUPPORT_BYTES
+from atlas_tectonics._private.codecs.mesh_tables import CompactMesh
 
 
 SCHEMA = 'atlas.compact-mesh-store.v2'
@@ -319,13 +320,12 @@ class _V3Supports:
 
     def export(self, index):
         from atlas_tectonics._private.codecs.content_cache import ChargeSpec
-        from atlas_tectonics._private.codecs.mesh_tables import _decode_charge, require
+        from atlas_tectonics._private.codecs.mesh_tables import _decode_charge
         import json
-        size = self.size(index)
-        require(size <= MAX_SUPPORT_BYTES, 'one-support export exceeds explicit bound')
         if self.is_shared(index):
-            return self.source.export(self.ident(index), max_logical_bytes=MAX_SUPPORT_BYTES,
-                                      max_owned_bytes=MAX_SUPPORT_BYTES)
+            return self.source.export(self.ident(index), max_logical_bytes=sys.maxsize,
+                                      max_owned_bytes=sys.maxsize)
+        size = self.size(index)
         with self.segment.scope.reserve(ChargeSpec('static-support-export-bytes', 2*size+65536)) as reservation:
             buffer = bytearray()
             with self.iter_json(index) as stream:

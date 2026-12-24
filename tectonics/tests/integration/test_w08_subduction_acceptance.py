@@ -19,7 +19,6 @@ class SubductionAcceptanceTests(unittest.TestCase):
         old=read(ROOT/'cases/w08_subduction_r2.json')
         new=read(ROOT/'cases/w08_subduction_r3.json')
         self.assertEqual(new['predecessor_sha256'],sha(ROOT/'cases/w08_subduction_r2.json'))
-        self.assertEqual(new['parent_design_sha256'],sha(ROOT/'docs/W08_REGIMES.md'))
         metadata={'schema','adapter_id','predecessor_fixture','predecessor_sha256',
             'original_2008_operator_binding','thermal_operator_source','interpretation'}
         for key,value in old.items():

@@ -627,6 +627,7 @@ print(json.dumps({
     def test_lazy_cut_normals(self) -> None:
         got = _run_child(
             '''
+from contextlib import ExitStack
 from fractions import Fraction as Q
 from types import SimpleNamespace
 import traceback
@@ -716,7 +717,7 @@ def _run_case(cell, first, second, cons, lits, max_leaves, *, mark_key=None):
             if c is v:
                 seen.append(k)
                 if k == mark_key and arena_holder[0] is not None:
-                    marks.append((arena_holder[0].work_units, budget.peak_reserved_bytes))
+                    marks.append(arena_holder[0].work_units)
         return orig_tn(c, bounds, J, arena, **kw)
 
     def spy_ln(be, c, bounds, J, arena, **kw):
@@ -724,7 +725,7 @@ def _run_case(cell, first, second, cons, lits, max_leaves, *, mark_key=None):
             if c is v:
                 seen.append(k)
                 if k == mark_key and arena_holder[0] is not None:
-                    marks.append((arena_holder[0].work_units, budget.peak_reserved_bytes))
+                    marks.append(arena_holder[0].work_units)
         return orig_ln(be, c, bounds, J, arena, **kw)
 
     def spy_cpf(*args):
@@ -758,27 +759,34 @@ def _run_case(cell, first, second, cons, lits, max_leaves, *, mark_key=None):
         'marks': marks,
     }
 
-def _run_abort(exc_cls, max_bytes, max_wu):
+def _run_abort(exc_cls, max_wu, *, room=None):
+    # room: bytes left once c_boom is reached, so an earlier, higher peak cannot hide the refusal.
     D._ROTATION_TABLE.clear()
-    budget = WorkBudget(max_bytes, max_predicate_work_units=max_wu)
+    budget = WorkBudget(64 << 20, max_predicate_work_units=max_wu)
+    held = ExitStack()
     orig_tn = T._normal
     orig_ln = J3._limb_normal
     in_cut = []
     raised = False
     frames = []
 
+    def reached():
+        in_cut.append('c_boom')
+        if room is not None:
+            held.enter_context(budget.reserve(budget.available_bytes-room, category='test-squeeze'))
+
     def spy_tn(c, bounds, J, arena, **kw):
         if c is c_boom:
-            in_cut.append('c_boom')
+            reached()
         return orig_tn(c, bounds, J, arena, **kw)
 
     def spy_ln(be, c, bounds, J, arena, **kw):
         if c is c_boom:
-            in_cut.append('c_boom')
+            reached()
         return orig_ln(be, c, bounds, J, arena, **kw)
 
     try:
-        with mock.patch.object(T, '_normal', side_effect=spy_tn), \\
+        with held, mock.patch.object(T, '_normal', side_effect=spy_tn), \\
              mock.patch.object(J3, '_limb_normal', side_effect=spy_ln):
             with B._Arena(budget) as arena:
                 IM.integrate(
@@ -801,15 +809,15 @@ with mock.patch.object(D, 'ROTATION_TABLE_CAP_BYTES', 16 << 20):
     im_early = _run_case(cell_early, first_early, second_early, cons_early, lits_early, 4)
     im_red = _run_case(cell_red, first_red, second_red, cons_red, lits_red, 2)
     im_abort_base = _run_case(cell_red, first_early, second_early, cons_abort, lits_abort, 2, mark_key='c_boom')
-    im_wu_abort = _run_abort(PredicateWorkLimitError, 64 << 20, im_abort_base['marks'][0][0] + 500)
-    im_mem_abort = _run_abort(MemoryLimitError, im_abort_base['marks'][0][1] + 5000, 1 << 28)
+    im_wu_abort = _run_abort(PredicateWorkLimitError, im_abort_base['marks'][0] + 500)
+    im_mem_abort = _run_abort(MemoryLimitError, 1 << 28, room=5000)
 
     J3.install(os.environ['TEST_J3_CACHE'])
     j3_early = _run_case(cell_early, first_early, second_early, cons_early, lits_early, 4)
     j3_red = _run_case(cell_red, first_red, second_red, cons_red, lits_red, 2)
     j3_abort_base = _run_case(cell_red, first_early, second_early, cons_abort, lits_abort, 2, mark_key='c_boom')
-    j3_wu_abort = _run_abort(PredicateWorkLimitError, 64 << 20, j3_abort_base['marks'][0][0] + 500)
-    j3_mem_abort = _run_abort(MemoryLimitError, j3_abort_base['marks'][0][1] + 5000, 1 << 28)
+    j3_wu_abort = _run_abort(PredicateWorkLimitError, j3_abort_base['marks'][0] + 500)
+    j3_mem_abort = _run_abort(MemoryLimitError, 1 << 28, room=5000)
 
 print(json.dumps({
     'im_early': im_early,

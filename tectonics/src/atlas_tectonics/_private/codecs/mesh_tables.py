@@ -19,6 +19,7 @@ from hashlib import sha256
 from itertools import chain
 import json
 import math
+import sys
 from types import MappingProxyType
 
 import numpy as np
@@ -30,7 +31,6 @@ SCHEMA = 'atlas.compact-exterior-mesh.v1'
 LEGACY = 'atlas.source-bound-exterior-thermal-mesh.v1'
 METHOD = 'continuous-cartesian-quadratic-interpolant-exact-mortar-v1'
 NULL = (1 << 64)-1
-MAX_SUPPORT_BYTES = 128 << 20
 MAX_INTEGER_BYTES = 1 << 20
 MAX_HEADER_BYTES = 2 << 20
 MAX_TAG_BYTES = 1 << 16
@@ -260,7 +260,7 @@ class SharedSupportRecord:
         # replace the original error (a guard stop or cancellation) with "owner
         # has live child borrows". On failure ``ref`` stays paid until those
         # frames are released; its owner then retires (content_cache.Owned).
-        exported = ref.export(max_logical_bytes=MAX_SUPPORT_BYTES, max_owned_bytes=256 << 20)
+        exported = ref.export(max_logical_bytes=sys.maxsize, max_owned_bytes=sys.maxsize)
         ref.close()
         return exported
 
@@ -486,7 +486,6 @@ def _shared_bytes(value, renderers=None, *, budget=None):
     else:
         node, found = None, _shared_identity(value)
     size = found.canonical_bytes
-    require(size <= MAX_SUPPORT_BYTES, 'support blob exceeds bound')
     # A SupportSource's own check and cancel run per streamed block; a support of
     # more than one block keeps that cadence on the stream.
     if compact and not (source and size > _SUPPORT_CHUNK):
@@ -751,7 +750,6 @@ def pack_mesh(record, *, support_writer, budget, check=lambda: None, _defer_free
     support_count = sum(len(table) for table in supports.values())
     largest_support = max((_largest_support(name, v) for name, table in supports.items()
                            for v in table.values()), default=0)
-    require(largest_support <= MAX_SUPPORT_BYTES, 'mesh support exceeds bounded size')
     # Support values stay caller-owned and only one is encoded at a time. The
     # sorted inventory, shared IDs, content hashes and numeric column builders
     # nevertheless grow with every support entry, not its largest blob.
@@ -845,7 +843,6 @@ def pack_mesh(record, *, support_writer, budget, check=lambda: None, _defer_free
             with _support_record(table, value) as decoded:
                 raw = canonical(decoded)
             del decoded
-            require(len(raw) <= MAX_SUPPORT_BYTES, 'support blob exceeds bound')
             content = sha256(raw).hexdigest()
         support_writer(content, raw)
         tables.append(TABLES.index(table)); support_ids.append(pool.ident(ident))

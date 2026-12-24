@@ -209,7 +209,7 @@ class W09WaterTests(unittest.TestCase):
             self.assertAlmostEqual(out.evaporated_m3,2.,places=12)
             self.assert_account(out)
 
-    def test_cache_hit_and_interval_limit_preserve_accepted_input(self):
+    def test_cache_hit_and_continuation_past_256_preserve_accepted_input(self):
         from atlas_tectonics.surface.water import WaterState
         with single_lake() as plan:
             initial=plan.initialise([1.,0.])
@@ -218,10 +218,11 @@ class W09WaterTests(unittest.TestCase):
             self.assertEqual(first.state_id,again.state_id)
             self.assertEqual(plan.statistics()['latest_hits'],1)
             d=initial.descriptor(); d['accepted_intervals']=256
-            exhausted=WaterState(initial.water_m3,**d)
-            with self.assertRaises(TectonicsError):
-                plan.advance(exhausted,1.,forcing_id='over-limit')
-            self.assertEqual(exhausted.accepted_intervals,256)
+            held=WaterState(initial.water_m3,**d)
+            onward=plan.advance(held,1.,forcing_id='past-256')
+            self.assertEqual(onward.accepted_intervals,257)
+            self.assert_account(onward)
+            self.assertEqual(held.accepted_intervals,256)
 
     def test_state_whose_account_does_not_close_is_refused(self):
         from atlas_tectonics.surface.water import WaterState

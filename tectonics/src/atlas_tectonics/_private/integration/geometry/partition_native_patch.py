@@ -21,7 +21,6 @@ from atlas_tectonics._private.codecs import mesh_tables as M
 from atlas_tectonics._private.codecs.partition_tables import CompactPartition
 
 
-MAX_NATIVE_SUPPORT_BYTES = 128 << 20
 MAX_HEADER_BYTES = 16 << 20
 
 
@@ -41,7 +40,7 @@ def compact_view(partition):
     return view
 
 
-def _size(view, ref, ceiling):
+def _size(view, ref, ceiling=sys.maxsize):
     from atlas_tectonics._private.codecs.record_views import RecordRef
     if isinstance(ref, RecordRef):
         total = ref._logical_length() if type(ref) is RecordRef else ref.identity().canonical_bytes
@@ -158,10 +157,9 @@ def v2_carried_supports(view):
                             if constraints_ref is None:
                                 constraints_ref = ref.field('constraints')
                             with constraints_ref.field(name) as target:
-                                _size(view, target, MAX_NATIVE_SUPPORT_BYTES)
                                 owned = target.export(
-                                    max_logical_bytes=MAX_NATIVE_SUPPORT_BYTES,
-                                    max_owned_bytes=256 << 20)
+                                    max_logical_bytes=sys.maxsize,
+                                    max_owned_bytes=sys.maxsize)
                             constraint_owners[name] = owned
                         return owned.value, owned
 
@@ -403,8 +401,6 @@ def direct_supports(view, *, refs=False):
         with view.record._read_batch():
             for index in range(view.support_count):
                 size = identities[index].canonical_bytes
-                if size > MAX_NATIVE_SUPPORT_BYTES:   # the admission materialise_support applies first
-                    raise _native().V.VolumeError('selected native partition operand exceeds explicit byte bound')
                 row, capacity = decoder.support(index)
                 current = decoder._row
 
@@ -429,7 +425,6 @@ def v2_mesh_inventory(view, fields, foreign):
     with view.record._read_batch():
         for index in range(view.support_count):
             with view.support(index) as ref:
-                _size(view, ref, MAX_NATIVE_SUPPORT_BYTES)    # the admission materialise_support applies first
                 head = _view_fields(view, ref, fields)
                 try:
                     if foreign(head.value):
@@ -442,21 +437,19 @@ def v2_mesh_inventory(view, fields, foreign):
                     for k in range(rows.size):
                         with rows.at(k) as row, row.field('logical_cell_id') as cell:
                             _size(view, cell, MAX_HEADER_BYTES)
-                            with cell.scalar(max_owned_bytes=MAX_NATIVE_SUPPORT_BYTES) as owned:
+                            with cell.scalar(max_owned_bytes=sys.maxsize) as owned:
                                 ids.append(owned.value)
     return ids
 
 
 def _memory_inventory(view, fields, foreign):
     """v2_mesh_inventory read straight from in-memory columns, with its byte bounds and their errors."""
-    identities, ids = view._index.value[2], []
+    ids = []
     decoder = MemoryDecoder(view, view.budget)
     T = decoder.T
     try:
         with view.record._read_batch():
             for index in range(view.support_count):
-                if identities[index].canonical_bytes > MAX_NATIVE_SUPPORT_BYTES:
-                    raise _native().V.VolumeError('selected native partition operand exceeds explicit byte bound')
                 decoder.begin()
                 node = decoder.nodes[index]
                 if decoder.kinds[node] != T.OBJECT:
@@ -502,8 +495,7 @@ def owned_support_record(support):
     if ref is not None:
         from atlas_tectonics._private.codecs.record_views import RecordRef
         if isinstance(ref, RecordRef):
-            return ref.export(max_logical_bytes=MAX_NATIVE_SUPPORT_BYTES, max_owned_bytes=256 << 20)
-        _size(ref._view, ref, MAX_NATIVE_SUPPORT_BYTES)
+            return ref.export(max_logical_bytes=sys.maxsize, max_owned_bytes=sys.maxsize)
         return ref._view.legacy_record(ref)
     owner = M._Allocation(support._resource, M._decode_charge(support._json)+65536)
     return M.OwnedRow(support.record(), owner)
@@ -521,10 +513,9 @@ def support_records(partition, *, fields=None):
         if fields is not None:
             owned = _view_fields(view, ref, fields)
         elif _is_v2(view):
-            owned = ref.export(max_logical_bytes=MAX_NATIVE_SUPPORT_BYTES,
-                               max_owned_bytes=256 << 20)
+            owned = ref.export(max_logical_bytes=sys.maxsize,
+                               max_owned_bytes=sys.maxsize)
         else:
-            _size(view, ref, MAX_NATIVE_SUPPORT_BYTES)
             owned = view.legacy_record(ref)
         if _is_v2(view):
             ref.close()
@@ -537,13 +528,12 @@ def materialise_support(view, index):
     D = _native()
     ref = view.support(index)
     try:
-        size = _size(view, ref, MAX_NATIVE_SUPPORT_BYTES)
         if _is_v2(view):
             # Its canonical bytes, streamed: decoding them only to encode the same bytes again is skipped.
             from atlas_tectonics._private.integration.geometry.partition_routing_patch import (
                 _stream_native_support,
             )
-            return _stream_native_support(ref, view.support_id(index), size, None, view.budget)
+            return _stream_native_support(ref, view.support_id(index), _size(view, ref), None, view.budget)
         owned = view.legacy_record(ref)
         result = D._issue(D.DifferentialSupport, owned.value, view.budget)
         object.__setattr__(result, '_compact_ref', ref)

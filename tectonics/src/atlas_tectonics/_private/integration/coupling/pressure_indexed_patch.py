@@ -182,13 +182,9 @@ class PressureConstraintOwner:
     def _decode(self, node):
         # Size by streaming, charge the bounded join, then the decoded graph.
         from atlas_tectonics._private.integration.geometry.partition_routing_patch import _iter_ref
-        from atlas_tectonics._private.integration.geometry.partition_native_patch import MAX_NATIVE_SUPPORT_BYTES
-        from atlas_tectonics._private.codecs.record_views import RecordRef
         size = 0
         for part in _iter_ref(node):
             size += len(part)
-            if isinstance(node, RecordRef) and size > MAX_NATIVE_SUPPORT_BYTES:
-                raise PressureIndexedRefused('selected pressure constraint exceeds native support bound')
         scratch = _Lease(self._budget, 65536+3*size, SCRATCH)
         buffer = bytearray()
         for part in _iter_ref(node):
@@ -349,10 +345,9 @@ def current_regions(sphere, collar, state, current, supports, endpoint,
         densities.append(dict(cell_id=cell.cell_id, density_kg_m3=V._encoded(rho), temperature_k=V._encoded(temperature)))
     view = current['thermal_mesh']
     thermal, index_lease = _exterior_index(view, budget)
-    def _export_ref(part_or_record_view, ref):
-        PN._size(part_or_record_view, ref, PN.MAX_NATIVE_SUPPORT_BYTES)
+    def _export_ref(ref):
         if isinstance(ref, RecordRef):
-            return ref.export(max_logical_bytes=PN.MAX_NATIVE_SUPPORT_BYTES, max_owned_bytes=256 << 20)
+            return ref.export(max_logical_bytes=sys.maxsize, max_owned_bytes=sys.maxsize)
         return ref._view.legacy_record(ref)
 
     posed = {}
@@ -388,8 +383,8 @@ def current_regions(sphere, collar, state, current, supports, endpoint,
                 ref = part_view.support(index)
                 handle = None
                 try:
-                    encoded_size = PN._size(part_view, ref, PN.MAX_NATIVE_SUPPORT_BYTES)
-                    owned = (ref.export(max_logical_bytes=PN.MAX_NATIVE_SUPPORT_BYTES, max_owned_bytes=256 << 20)
+                    encoded_size = PN._size(part_view, ref)
+                    owned = (ref.export(max_logical_bytes=sys.maxsize, max_owned_bytes=sys.maxsize)
                              if isinstance(ref, RecordRef) else part_view.legacy_record(ref))
                     handle = PRP.retain_compact_ref(ref, support_id, part_view.budget,
                                                     encoded_size=encoded_size, decoded_capacity=None,
@@ -412,11 +407,11 @@ def current_regions(sphere, collar, state, current, supports, endpoint,
             if type(support) is PRP.CompactSupport:
                 support_id = support.support_id
                 handle = support
-                owned = _export_ref(support._ref._view, support._ref)
+                owned = _export_ref(support._ref)
             elif getattr(support, '_compact_ref', None) is not None:
                 ref = PRP._bound_ref(support)
                 support_id = support.support_id
-                owned = _export_ref(ref._view, ref)
+                owned = _export_ref(ref)
                 handle = PRP.retain_compact_ref(ref, support_id, support._resource,
                                                 encoded_size=len(support._json),
                                                 decoded_capacity=support.decoded_capacity,

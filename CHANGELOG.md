@@ -3,6 +3,17 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev695 - 2026-12-24
+
+### Bugfixes
+
+- Mesh, partition and pressure readers now use the run memory budget for individual support records. Required allocations can exceed the 256 MiB cache quota. Optional cache entries still respect the quota. Restart receipts report overflow when used. Older receipts remain readable and legacy header limits are unchanged (#141).
+- Updated two spreading test names in the slow-test registry so the quick and CI selections can resolve the renamed tests and keep excluding them.
+- Run the Stage 2 transport save and restore test in a seeded interpreter. The shared test runner now recognises a single test as well as multiple tests.
+- Exercise memory refusal at the cut itself on both geometry paths, so an earlier allocation peak cannot mask it.
+- Align the surface tests with the current relaxation diagnostic and check hillslope and water balances through interval 257.
+- Keep the recorded W08 design digests as historical evidence. The tests no longer compare them with later revisions of the document.
+
 ## 0.1.0.dev694 - 2026-12-24
 
 ### Documentation

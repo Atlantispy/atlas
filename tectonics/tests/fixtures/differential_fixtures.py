@@ -90,4 +90,4 @@ def assert_seeded_run(case, target, expected_count):
     done = subprocess.run([sys.executable, '-B', '-m', 'unittest', '-q', target],
                           env=env, capture_output=True, text=True, timeout=600)
     case.assertEqual(done.returncode, 0, done.stderr[-2000:])
-    case.assertIn(f'Ran {expected_count} tests', done.stderr)
+    case.assertIn(f'Ran {expected_count} test', done.stderr)

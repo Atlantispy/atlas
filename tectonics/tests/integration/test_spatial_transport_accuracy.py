@@ -4,6 +4,8 @@ from contextlib import nullcontext
 from fractions import Fraction as Q
 import json
 import math
+import os
+import sys
 from time import perf_counter
 import unittest
 
@@ -1750,6 +1752,12 @@ class Stage2Wiring(unittest.TestCase):
         print('STAGE2_T3A', json.dumps(dict(wrapper_calls=seen_calls, admission_calls=owner_calls,
                                             fixture_calls=fwd_methods)), flush=True)
 
+
+SEEDED = os.environ.get('PYTHONHASHSEED') == '0' and sys.flags.hash_randomization == 0
+
+
+@unittest.skipUnless(SEEDED, 'the checkpoint store needs PYTHONHASHSEED=0 from interpreter start; run by the test below')
+class Stage2Saves(unittest.TestCase):
     def test_stage2_save_restore_wiring_and_identity(self):
         from pathlib import Path
         import tempfile
@@ -1860,6 +1868,16 @@ class Stage2Wiring(unittest.TestCase):
                 cross_method_miss=True,
                 zero_transfers_only=True,
             )), flush=True)
+
+
+class Stage2SavesWiring(unittest.TestCase):
+    @unittest.skipIf(SEEDED, 'already seeded')
+    def test_seeded_run(self):
+        if __package__ == 'integration':
+            from fixtures.differential_fixtures import assert_seeded_run
+        else:
+            from ..fixtures.differential_fixtures import assert_seeded_run
+        assert_seeded_run(self, f'{__name__}.Stage2Saves', 1)
 
 
 def measurements(wide=False):

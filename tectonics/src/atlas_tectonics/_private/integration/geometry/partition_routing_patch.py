@@ -130,7 +130,7 @@ def retain_compact_by_id(view, support_id):
         if index is None:
             raise KeyError(support_id)
         ref = view.support(index)
-        encoded_size = P._size(view, ref, P.MAX_NATIVE_SUPPORT_BYTES)
+        encoded_size = P._size(view, ref)
     try:
         return retain_compact_ref(ref, support_id, view.budget, encoded_size=encoded_size)
     except BaseException:
@@ -246,14 +246,14 @@ def _ownership_problems(handle, header_allocation):
                         % (len(reachable), len(expected)))
     try:
         scope = ref.scope
-        retained = scope.retained_budget
+        retained = (scope.retained_budget, scope.overflow_budget)
     except (RuntimeError, AttributeError) as error:
         return problems + ['record reference scope unavailable: %s' % error]
     for key in sorted(expected):
         carrier = held[key]._carrier
         charges = _guard_charges(carrier.context)
         pool = carrier._support_pool
-        charged_budget = retained if pool is None else pool.budget
+        charged_budgets = retained if pool is None else (pool.budget,)
         partition = getattr(ref, '_partition', None)
         if P._is_v2(partition):
             if (pool is not partition._carrier_pool or pool is None or pool.scope is not scope or
@@ -263,7 +263,7 @@ def _ownership_problems(handle, header_allocation):
             problems.append('a carrier pool has no actual reference partition')
         if carrier.spec.purpose != 'owner-carrier' or carrier.scope is not scope:
             problems.append('a carrier is not an owner-carrier charge of the reference scope')
-        elif not charges or not any(node is charged_budget and label == 'retained:owner-carrier'
+        elif not charges or not any(node in charged_budgets and label == 'retained:owner-carrier'
                                     and count == carrier.spec.total_bytes for node, label, count in charges):
             problems.append('a carrier is released or not charged in full to the retained budget')
     if any(base.charge.spec.purpose == 'record-export' for base in bases):
@@ -382,8 +382,7 @@ def as_native_with_record(support):
         ref._view._live()
     else:
         ref._view._check()
-    P._size(ref._view, ref, P.MAX_NATIVE_SUPPORT_BYTES)
-    owned = (ref.export(max_logical_bytes=P.MAX_NATIVE_SUPPORT_BYTES, max_owned_bytes=256 << 20)
+    owned = (ref.export(max_logical_bytes=sys.maxsize, max_owned_bytes=sys.maxsize)
              if is_record else ref._view.legacy_record(ref))
     result = D._issue(D.DifferentialSupport, owned.value, support._resource)
     if result.support_id != support.support_id:
@@ -408,7 +407,7 @@ def _verified_v2_ref(ref, resource, support_id, encoded_size, *, marked=True):
             if index is not None and (not marked or proven is not None and proven[index]):
                 node, held = partition.support_entry(support_id)
                 if (node == ref.index and held.sha256 == support_id and
-                        held.canonical_bytes == encoded_size <= P.MAX_NATIVE_SUPPORT_BYTES):
+                        held.canonical_bytes == encoded_size):
                     memory_key = (('v2-memory-proven', id(partition._record), ref.index, support_id, encoded_size)
                                   if type(partition._record._columns) is _Memory else None)
                     return True, memory_key
@@ -478,7 +477,7 @@ def owned_constraint(value):
     """A retained DAG definition decoded and owned while borrowed; others unchanged."""
     from atlas_tectonics._private.codecs.record_views import RecordRef
     if isinstance(value, (RecordRef, _ConstraintRef)):
-        return value.export(max_logical_bytes=P.MAX_NATIVE_SUPPORT_BYTES, max_owned_bytes=256 << 20)
+        return value.export(max_logical_bytes=sys.maxsize, max_owned_bytes=sys.maxsize)
     if type(value) is NodeRef:
         return value._view.legacy_record(value)
     return M.OwnedRow(value, None)

@@ -752,12 +752,15 @@ def copy_storage(storage, destination, *, budget, check, verify_source=True):
 
 
 def retained_accounting(scope):
-    """Report the fixed child and distinct verified partition carrier children."""
+    """Count actual overflow separately from verified partition capacity."""
     stats = scope.stats()
-    return dict(limit_bytes=(256 << 20) + stats.partition_carrier_limit_bytes,
-                fixed_limit_bytes=256 << 20,
-                fixed_peak_bytes=scope.retained_budget.statistics()['peak_reserved_bytes'],
-                peak_limit_bytes=(256 << 20) + stats.partition_carrier_peak_limit_bytes,
+    extra = {}
+    if stats.overflow_peak_bytes:
+        extra = dict(overflow_bytes=stats.overflow_bytes, overflow_peak_bytes=stats.overflow_peak_bytes,
+                     run_limit_bytes=scope.run_budget.max_bytes)
+    return dict(limit_bytes=(256 << 20) + stats.partition_carrier_limit_bytes + stats.overflow_bytes,
+                fixed_limit_bytes=256 << 20, fixed_peak_bytes=stats.fixed_peak_bytes, **extra,
+                peak_limit_bytes=(256 << 20) + stats.partition_carrier_peak_limit_bytes + stats.overflow_peak_bytes,
                 partition_carrier_bytes=stats.partition_carrier_bytes,
                 partition_carrier_pools=[dict(record_schema=identity.record_schema,
                     sha256=identity.sha256, canonical_bytes=identity.canonical_bytes,
@@ -772,7 +775,8 @@ def validate_retained_accounting(value, *, pid):
     fields = {'limit_bytes', 'scope_id', 'process_epoch', *RETAINED_SCALARS, *RETAINED_MAPPINGS}
     extended = {'fixed_limit_bytes', 'fixed_peak_bytes', 'peak_limit_bytes',
                 'partition_carrier_bytes', 'partition_carrier_pools'}
-    require(type(value) is dict and set(value) in (fields, fields | extended) and
+    overflow = {'overflow_bytes', 'overflow_peak_bytes', 'run_limit_bytes'}
+    require(type(value) is dict and set(value) in (fields, fields | extended, fields | extended | overflow) and
             _identity(value['scope_id']) and type(value['process_epoch']) is str and
             value['process_epoch'].startswith('prepared-restart-'),
             'complete shared retained scope accounting required')
@@ -786,6 +790,12 @@ def validate_retained_accounting(value, *, pid):
                      'partition_carrier_bytes')) and value['fixed_limit_bytes'] == 256 << 20 and
                 value['fixed_peak_bytes'] <= value['fixed_limit_bytes'],
                 'fixed retained limit or peak differs')
+        if 'overflow_bytes' in value:
+            require(all(type(value[name]) is int for name in overflow) and
+                    type(value['peak_retained_bytes']) is int and
+                    0 <= value['overflow_bytes'] <= value['overflow_peak_bytes'] <=
+                    value['peak_retained_bytes'] <= value['run_limit_bytes'],
+                    'retained overflow outside run budget')
         pools = value['partition_carrier_pools']
         require(type(pools) is list and len(pools) <= 4096, 'bounded partition carrier pools required')
         identities = set()
@@ -801,12 +811,13 @@ def validate_retained_accounting(value, *, pid):
             identity = (pool['record_schema'], pool['sha256'], pool['canonical_bytes'])
             require(identity not in identities, 'duplicate partition carrier pool')
             identities.add(identity)
-        require(value['limit_bytes'] == (256 << 20) + sum(pool['limit_bytes'] for pool in pools) and
+        require(value['limit_bytes'] == (256 << 20) + value.get('overflow_bytes', 0) + sum(pool['limit_bytes'] for pool in pools) and
                 value['partition_carrier_bytes'] == sum(pool['retained_bytes'] for pool in pools) and
                 type(value['retained_bytes']) is int and
-                0 <= value['retained_bytes'] - value['partition_carrier_bytes'] <= 256 << 20 and
-                value['peak_limit_bytes'] >= value['limit_bytes'],
-                'fixed and partition retained accounting does not reconcile')
+                0 <= value['retained_bytes'] - value['partition_carrier_bytes'] - value.get('overflow_bytes', 0) <= 256 << 20 and
+                value['peak_limit_bytes'] - value.get('overflow_peak_bytes', 0) >=
+                value['limit_bytes'] - value.get('overflow_bytes', 0),
+                'fixed, overflow and partition retained accounting does not reconcile')
         peak_limit = value['peak_limit_bytes']
     require(all(type(value[name]) is int and value[name] >= 0 for name in RETAINED_SCALARS) and
             value['retained_bytes'] <= value['limit_bytes'] and
@@ -824,7 +835,7 @@ def validate_retained_accounting(value, *, pid):
 
 
 def retained_peak_limit(value):
-    """The IV4 peak bound of one snapshot: 256 MiB plus the carrier capacity peak it records (a legacy snapshot
+    """The IV4 peak bound of one snapshot: 256 MiB plus overflow and carrier capacity peaks it records (a legacy snapshot
     records none: 256 MiB).
 
     The capacity peak is the scope's lifetime maximum (content_cache _partition_capacity_peak, raised only when a
@@ -842,24 +853,26 @@ def retained_index_peak(value):
 def retained_lease_bound(value):
     """Whether one validated snapshot's carrier capacity peak C is funded by the carrier index leases it records.
 
-    Each pool, while it lives, holds a fixed-child charge ChargeSpec('partition-carrier-index', 4096 + 1024 x
+    Each pool, while it lives, holds a retained charge ChargeSpec('partition-carrier-index', 4096 + 1024 x
     supports) with OWNER_BYTES 4,096 more (content_cache _PartitionCarrierPool), and C counts only live pools. So at
     that peak the index purpose holds at least 8,192 + 1,024 x supports for each pool counted:
-    C x 1,024 <= 6,336 x (index purpose peak - 8,192) when C > 0. The index purpose is a fixed-child charge held
+    C x 1,024 <= 6,336 x (index purpose peak - 8,192) when C > 0. The index purpose is a retained charge held
     while the scope-control charge (1,024 + OWNER_BYTES 4,096 = 5,120 B, released only by close(), which a live pool
-    refuses) is too, so its peak plus 5,120 B is at most fixed_peak_bytes (<= 256 MiB).
+    refuses) is too, so its peak plus 5,120 B is bounded by the sum of both retained child peaks.
 
     r4 (conditions H1, H2): C is whole supports, a multiple of 3 x 2,112 = 6,336 B, and the index peak sits on its
-    1,024 B grid above 8,192 B; and peak_retained_bytes is at most fixed_peak_bytes + C, because the retained bytes
-    are the fixed child's plus the live carriers', which never exceed C. A legacy snapshot has neither carrier
+    1,024 B grid above 8,192 B; and peak_retained_bytes is at most both child peaks plus C, because retained bytes
+    are both children's plus the live carriers', which never exceed C. A legacy snapshot has neither carrier
     capacity nor a fixed peak; validate_retained_accounting bounds its peak by 256 MiB."""
-    capacity = retained_peak_limit(value) - (256 << 20)
-    if 'fixed_peak_bytes' in value and value['peak_retained_bytes'] > value['fixed_peak_bytes'] + capacity:
+    overflow_peak = value.get('overflow_peak_bytes', 0)
+    capacity = retained_peak_limit(value) - (256 << 20) - overflow_peak
+    child_bound = value.get('fixed_peak_bytes', 256 << 20) + overflow_peak
+    if value['peak_retained_bytes'] > child_bound + capacity:
         return False
     if capacity == 0:
         return True
     index = retained_index_peak(value)
-    return (capacity % 6336 == 0 and (index - 8192) % 1024 == 0 and index + 5120 <= value['fixed_peak_bytes'] and
+    return (capacity % 6336 == 0 and (index - 8192) % 1024 == 0 and index + 5120 <= child_bound and
             capacity * 1024 <= 3 * 2112 * (index - 8192))
 
 
@@ -876,11 +889,13 @@ def retained_release_agrees(before, after):
     agree: one capacity peak and one carrier index peak (no pool opens between the snapshots), and the fixed and
     retained peaks never fall (before <= after; H3). Each snapshot's capacity peak is funded by the index leases it
     records (retained_lease_bound). validate_retained_accounting proves the rest of the IV4 limit: each limit is
-    exactly 256 MiB plus its own live pools' capacity and at most its peak bound, which bounds its peak retained
+    256 MiB plus live overflow and live pools' capacity and at most its peak bound, which bounds its peak retained
     bytes."""
     return (type(before['limit_bytes']) is int and type(after['limit_bytes']) is int and set(before) == set(after) and
             before['scope_id'] == after['scope_id'] and after['retained_bytes'] == 0 and
             after.get('partition_carrier_pools', []) == [] and
+            before.get('run_limit_bytes') == after.get('run_limit_bytes') and
+            before.get('overflow_peak_bytes') == after.get('overflow_peak_bytes') and
             retained_peak_limit(before) == retained_peak_limit(after) and
             retained_index_peak(before) == retained_index_peak(after) and
             before.get('fixed_peak_bytes', 0) <= after.get('fixed_peak_bytes', 0) and

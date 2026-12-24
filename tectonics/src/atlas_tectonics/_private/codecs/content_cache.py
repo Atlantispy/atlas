@@ -46,7 +46,7 @@ _CREATING = object()
 # Live producer state (design decision D2-A). The
 # in-memory compact columns that a live advance builds and holds until its
 # interval is published are producer state, which plan section 4 counts
-# separately from the 256 MiB post-publication/cold-reader aggregate of views,
+# separately from the post-publication/cold-reader aggregate of views,
 # caches, handles, indexes and owned reads. A scope created for a live producer
 # (live_producer_bytes) charges these purposes to its own named child of the
 # run budget, inside the unchanged run guards; a cold or fresh-process reader
@@ -385,6 +385,9 @@ class RetainedStats:
     partition_carrier_peak_limit_bytes: int = 0
     partition_carrier_bytes: int = 0
     partition_carrier_pools: object = MappingProxyType({})
+    fixed_peak_bytes: int = 0
+    overflow_bytes: int = 0
+    overflow_peak_bytes: int = 0
 
     @property
     def live_bytes(self):
@@ -395,6 +398,9 @@ class RetainedScope:
     def __init__(self, run_budget, *, process_epoch, live_producer_bytes=None, _factory=False):
         self._run_budget = run_budget
         self._retained_budget = WorkBudget(RETAINED_BYTES, parent=run_budget)
+        # Required owners can outgrow the cache quota. Keep their charges
+        # distinguishable from unrelated reservations on the same run.
+        self._overflow_budget = WorkBudget(run_budget.max_bytes, parent=run_budget)
         self._producer_limit = live_producer_bytes
         self._producer_budget = (None if live_producer_bytes is None else
                                  WorkBudget(live_producer_bytes, parent=run_budget))
@@ -427,6 +433,10 @@ class RetainedScope:
     @property
     def retained_budget(self):
         return self._retained_budget
+
+    @property
+    def overflow_budget(self):
+        return self._overflow_budget
 
     @property
     def producer_budget(self):
@@ -475,21 +485,26 @@ class RetainedScope:
                 return None
         else:
             category = 'retained:' + spec.purpose
-            context = self.retained_budget.try_reserve(count, category=category)
-            admitted = context.__enter__()
-            if not admitted:
+            # Eviction cannot make a single oversized request fit the fixed child.
+            target = self.retained_budget
+            if count > target.max_bytes:
+                if not required:
+                    self._optional_declines += 1
+                    return None
+                target = self.overflow_budget
+            context = target.try_reserve(count, category=category)
+            if not context.__enter__():
                 context.__exit__(None, None, None)
                 self.evict_unpinned(requested_bytes=count)
                 check_cancel(cancel)
-                if required:
-                    context = self.retained_budget.reserve(count, category=category)
-                    context.__enter__()
-                else:
-                    context = self.retained_budget.try_reserve(count, category=category)
-                    if not context.__enter__():
-                        context.__exit__(None, None, None)
+                context = target.try_reserve(count, category=category)
+                if not context.__enter__():
+                    context.__exit__(None, None, None)
+                    if not required:
                         self._optional_declines += 1
                         return None
+                    context = self.overflow_budget.reserve(count, category=category)
+                    context.__enter__()
         charge = _Charge(self, context, spec, producer=producer)
         try:
             check_cancel(cancel)
@@ -512,7 +527,8 @@ class RetainedScope:
         pools = tuple(self._partition_pools.values())
         pool_stats = {pool.identity: pool.budget.statistics() for pool in pools}
         carrier_bytes = sum(row['reserved_bytes'] for row in pool_stats.values())
-        for row in pool_stats.values():
+        overflow = self.overflow_budget.statistics()
+        for row in (overflow, *pool_stats.values()):
             for category, count in row['categories'].items():
                 ledger['categories'][category] = ledger['categories'].get(category, 0) + count
         pending = pinned = evictable = non_cache = 0
@@ -545,12 +561,15 @@ class RetainedScope:
                         'producer_refusals': own['refusals'],
                         'producer_purpose_bytes': MappingProxyType(own['categories']),
                         'producer_purpose_peak_bytes': MappingProxyType(own['category_peaks'])}
-        return RetainedStats(ledger['reserved_bytes'] + carrier_bytes, self._retained_peak,
+        return RetainedStats(ledger['reserved_bytes'] + overflow['reserved_bytes'] + carrier_bytes, self._retained_peak,
             pinned, pending, evictable, non_cache, self._optional_declines,
-            ledger['refusals'] + self._partition_refusals, **counters,
+            ledger['refusals'] + overflow['refusals'] + self._partition_refusals, **counters,
             category_bytes=category_bytes, category_peak_bytes=category_peak_bytes,
             purpose_bytes=MappingProxyType(ledger['categories']),
             purpose_peak_bytes=MappingProxyType(dict(self._retained_category_peaks)),
+            fixed_peak_bytes=ledger['peak_reserved_bytes'],
+            overflow_bytes=overflow['reserved_bytes'],
+            overflow_peak_bytes=overflow['peak_reserved_bytes'],
             partition_carrier_limit_bytes=sum(pool.capacity_bytes for pool in pools),
             partition_carrier_peak_limit_bytes=self._partition_capacity_peak,
             partition_carrier_bytes=carrier_bytes,
@@ -562,7 +581,7 @@ class RetainedScope:
         """Open a deduplicated child for a verified partition's retained ancestry.
 
         The caller supplies its validated descriptor identity and actual inventory
-        length, never an estimate. Generic readers remain in the fixed child.
+        length, never an estimate. Generic reads do not use this pool.
         """
         with self._charges_lock:
             pool = self._partition_pools.get(identity)
@@ -589,7 +608,7 @@ class _PartitionCarrierPool:
 
     Charges keep the pool alive, while the scope registry and membership table
     hold only weak references. Facades of the same descriptor share this pool.
-    The bounded membership index is separately funded by the fixed child.
+    The bounded membership index is separately funded by the retained scope.
     """
     def __init__(self, scope, identity, support_count):
         self.scope, self.identity, self.support_count = scope, identity, support_count

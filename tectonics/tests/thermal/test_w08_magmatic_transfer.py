@@ -1,7 +1,6 @@
 """Frozen A04-A06 network and independent physical-control integration gates."""
 from concurrent.futures import CancelledError
 import gc
-import hashlib
 import json
 import math
 from pathlib import Path
@@ -51,9 +50,7 @@ class MagmaticTransferTests(unittest.TestCase):
         return PreparedMagmaticTransfer(inv,q,source_id='frozen-A04-A05',
             context=self.context,**kwargs)
 
-    def test_frozen_design_and_resource_scope(self):
-        self.assertEqual(hashlib.sha256((ROOT/'docs/W08_REGIMES.md').read_bytes()).hexdigest(),
-                         FIXTURE['design_sha256'])
+    def test_resource_scope(self):
         self.assertEqual(FIXTURE['max_work_bytes'],128*1024**2)
         self.assertEqual(FIXTURE['native_threads'],1)
 

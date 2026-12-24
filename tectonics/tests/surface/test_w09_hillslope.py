@@ -214,7 +214,7 @@ class HillslopeTests(unittest.TestCase):
         self.assertGreater(errors[1]/errors[2],1.5)
         MEASUREMENTS['H2_temporal_relative_errors_16_32_64'] = errors
 
-    def test_immutable_prepared_inputs_latest_reuse_and_cumulative_bound(self):
+    def test_immutable_prepared_inputs_latest_reuse_and_continuation_past_256(self):
         areas=np.ones(2)
         with model(areas,[[0,1]],[1.],[1.]) as p:
             areas[0]=4.
@@ -224,7 +224,9 @@ class HillslopeTests(unittest.TestCase):
             self.assertIs(r,p.advance(s,1.,partitions=2))
             self.assertEqual(p.statistics()['latest_hits'],1)
             self.assertEqual(r.state.accepted_intervals,256)
-            with self.assertRaises(TectonicsError):p.advance(r.state,1.)
+            onward=p.advance(r.state,1.).state
+            self.assertEqual(onward.accepted_intervals,257)
+            self.assert_balance(onward)
             with self.assertRaises(ValueError):r.state.mass_kg.flags.writeable=True
 
     def test_cancellation_is_atomic_and_accounted_memory_released(self):

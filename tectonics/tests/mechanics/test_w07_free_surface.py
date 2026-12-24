@@ -103,7 +103,7 @@ class FreeSurfaceTests(unittest.TestCase):
         # A vanishing declared limit refuses cleanly instead of overflowing.
         with plan(relaxation_step_limit=5e-324) as p:
             state=p.initial_state(1.+1e-4*np.cos(np.pi*np.linspace(0.,2.,9)),epoch_id='tiny')
-            with self.assertRaisesRegex(TectonicsError,'more than the 256'):
+            with self.assertRaisesRegex(TectonicsError,'no finite number of steps meets it'):
                 p.advance(state,1.,steps=1)
 
     def test_si_relaxation_step_is_refused_not_published(self):

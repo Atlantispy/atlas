@@ -350,15 +350,11 @@ class SupportRoutingRows:
                         scan_reserved = need
                 def write(piece):
                     if not is_v2:
-                        if len(buf) + len(piece) > P.MAX_NATIVE_SUPPORT_BYTES:
-                            raise P._native().V.VolumeError('selected native partition operand exceeds explicit byte bound')
                         ensure_scan(65536 + 3 * (len(buf) + len(piece)))
                     buf.extend(piece)
                 for index in range(len(supports)):
                     if is_v2:
                         expected_len = int(identities[index].canonical_bytes)
-                        if expected_len > P.MAX_NATIVE_SUPPORT_BYTES:
-                            raise P._native().V.VolumeError('selected native partition operand exceeds explicit byte bound')
                         ensure_scan(65536 + 3 * expected_len)
                     ref = view.support(index)
                     node = ref.index
