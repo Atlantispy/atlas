@@ -3149,7 +3149,10 @@ heat can change other transfers too.
 
 The saved owner identifies the method. A new root receipt carries that
 choice through admission and reopening. For older receipts the producer
-uses the stored definition. Existing `conservative-plm` owners retain
+uses the stored definition. The independent reader admits before opening
+the store. It uses the producer receipt or the launcher's overlap request.
+Older launcher receipts without a method came from implicit runs, so the
+reader selects implicit upwind for those receipts. Existing `conservative-plm` owners retain
 midpoint geometry, half displacement and end-only rounding. The ordinary
 launcher still creates `implicit-upwind` roots.
 

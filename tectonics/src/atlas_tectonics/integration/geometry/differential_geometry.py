@@ -555,11 +555,13 @@ _history_rows = {}
 _history_lock = threading.Lock()
 
 
-def _history(value):
+def _history(value, *, retain=True):
     entry = _history_rows.get(id(value))
     if entry is not None and entry[0] is value:
         return entry[1]
     history = tuple((_load_vec(row['angular_velocity_rad_s']), W._decode(row['duration_s'])) for row in value)
+    if not retain:
+        return history
     with _history_lock:
         _history_rows[id(value)] = (value, history)
         W._register_history(history, value)
@@ -1600,9 +1602,9 @@ def _rotation_boxes(vector, omega, a, b, level, arena):
     return result
 
 
-def _decode_ray_inputs(ray):
+def _decode_ray_inputs(ray, retain_history):
     return (tuple((q, q) for q in _load_vec(ray['direction'])),
-            _history(ray.get('prior_rotations', ())),
+            _history(ray.get('prior_rotations', ()), retain=retain_history),
             _load_vec(ray['angular_velocity_rad_s']))
 
 
@@ -1613,7 +1615,7 @@ def _eval_decoded_ray(ray, a, b, level, arena):
     return _rotation_boxes(vector, omega, a, b, level, arena)
 
 
-def _decode_constraint_inputs(constraint):
+def _decode_constraint_inputs(constraint, *, retain_history=True):
     """Decode a physical constraint's rational operands once per active wall support."""
     kind = constraint['kind']
     if kind == 'fixed-plane':
@@ -1623,10 +1625,10 @@ def _decode_constraint_inputs(constraint):
         return ('rotated-normal', tuple((q, q) for q in _load_vec(constraint['normal'])),
                 _load_vec(constraint['angular_velocity_rad_s']))
     if kind == 'moving-ray-edge':
-        return ('moving-ray-edge', tuple(_decode_ray_inputs(ray) for ray in constraint['rays']))
+        return ('moving-ray-edge', tuple(_decode_ray_inputs(ray, retain_history) for ray in constraint['rays']))
     if kind == 'snapshot-rotated':
         return ('snapshot-rotated', W._decode(constraint['snapshot_offset_s']),
-                _decode_constraint_inputs(constraint['constraint']),
+                _decode_constraint_inputs(constraint['constraint'], retain_history=retain_history),
                 _load_vec(constraint['angular_velocity_rad_s']))
     raise V.VolumeError('unknown physical constraint kind')
 

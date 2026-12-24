@@ -293,7 +293,7 @@ def _read_receipt(record, certificate, names, face_names):
 
 def _plm_geometry_provider(geometry, needed_transfers, *, differential_partition, budget, gl3=False):
     from decimal import Decimal, localcontext
-    from atlas_shared.execution.budgets import _ResizableLease
+    from atlas_shared.execution.budgets import _ResizableLease, _workspace
     from atlas_tectonics.integration.geometry import circular_moments as CM
     from atlas_tectonics.integration.geometry import differential_geometry as G
     from atlas_tectonics.integration.geometry import volume_bounds as B
@@ -404,14 +404,17 @@ def _plm_geometry_provider(geometry, needed_transfers, *, differential_partition
                 offset2 = O._dot(origin_q, n_q) ** 2
                 outer_r2 = layer.top_radius_m ** 2 - offset2
                 inner_r2 = layer.bottom_radius_m ** 2 - offset2
-                constraints = [(G._decode_constraint_inputs(record_sup['constraints'][name]), sign)
-                               for name, sign in component['constraints']]
-                # A stationary cut has the same moments at every node.
-                nodes = ((dt / 2, 18),)
-                if gl3 and any(c[0] != 'fixed-plane' for c, _ in constraints):
-                    first = dt * first_node
-                    nodes = ((first, 5), (dt / 2, 8), (dt - first, 5))
-                with localcontext() as ctx:
+                raw = record_sup['constraints']
+                cuts = component['constraints']
+                cut_bytes = 16 * sum(_width(raw[name]) for name, _ in cuts)
+                with _workspace(budget, cut_bytes, 'plm-face-constraints'), localcontext() as ctx:
+                    constraints = [(G._decode_constraint_inputs(raw[name], retain_history=False), sign)
+                                   for name, sign in cuts]
+                    # A stationary cut has the same moments at every node.
+                    nodes = ((dt / 2, 18),)
+                    if gl3 and any(c[0] != 'fixed-plane' for c, _ in constraints):
+                        first = dt * first_node
+                        nodes = ((first, 5), (dt / 2, 8), (dt - first, 5))
                     ctx.prec = 80
                     a_d, b_d = CM._dec(a_t), CM._dec(b_t)
                     sx, sy = map(CM._dec, shift)
@@ -483,6 +486,9 @@ def _plm_geometry_provider(geometry, needed_transfers, *, differential_partition
                                 estimate = float(CM._dec(dt) * flux / 18)
                                 spec.update(t_mean=_enc(rotation_time),
                                             flux_mismatch=not float(d_lo) <= estimate <= float(d_hi))
+                    # Drop the last loop aliases as well as the list before releasing the workspace.
+                    constraints = constraint = box = offset = normal = line = None
+                raw = cuts = None
                 record_sup = component = layer = _cell = support = receipt = poly = None
                 if spec is None:
                     face_lease.resize(0)
@@ -491,6 +497,7 @@ def _plm_geometry_provider(geometry, needed_transfers, *, differential_partition
                     yield fi, fid, spec, None
                     spec = None
             finally:
+                raw = cuts = constraints = constraint = box = offset = normal = line = None
                 face_lease.resize(0)
 
 
