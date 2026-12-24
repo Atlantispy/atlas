@@ -2925,3 +2925,86 @@ else:
                     self.assertEqual(len(seen), len(grid['faces']))
             self.assertEqual({r['wall'] for r in reference.values()}, {True, False})
             self.assertTrue(any(('fan' in r) == (shear == Q(1, 3)) for r in reference.values()))
+
+    def test_fan_vertex_reuse_matches_uncached(self):
+        from struct import pack
+        from atlas_shared.exact.exact_arithmetic import mpfr_key
+
+        H = core.closure
+        mpq = H.g.mpq
+
+        def pt(coords):
+            return tuple(mpq(c.numerator, c.denominator) for c in coords)
+
+        def keys(values, hp):
+            if isinstance(values, tuple):
+                return tuple(keys(x, hp) for x in values)
+            if isinstance(values, np.ndarray):
+                return tuple(mpfr_key(x, include_rc=True) if hp else pack('<d', float(x)) for x in values.flat)
+            if isinstance(values, H.g.mpfr):
+                return mpfr_key(values, include_rc=True)
+            return values if type(values) is int else pack('<d', float(values))
+
+        # Hexagon with collinear middle fan ray dropped: T=3, U=6 (covers dropped middle and consecutive reuse).
+        raw = (pt((Q(112, 33), Q(21, 11), Q(91, 495))),
+               pt((Q(-11, 3), Q(22, 5), Q(22))),
+               tuple(map(pt, ((Q(0), Q(0), Q(0)), (Q(6), Q(0), Q(1)), (Q(4), Q(1), Q(7, 15)),
+                              (Q(8), Q(2), Q(14, 15)), (Q(6), Q(4), Q(1, 5)), (Q(0), Q(3), Q(-3, 5))))),
+               1, ('test', 'wall'), None)
+        for hp in (False, True):
+            for use_interval in (True, False):
+                with self.subTest(hp=hp, interval=use_interval):
+                    I = H._Directed()
+                    active_I = I if use_interval else None
+                    f = H._face(raw, 0, ((0, 1),), I, None)
+                    self.assertEqual(len(f.tri), 3)
+                    self.assertTrue(hasattr(f, 'ic'))
+                    self.assertIsNot(f.tri[0][0][2], f.tri[1][0][1])
+                    self.assertIs(f.tri[1][0][2], f.tri[2][0][1])
+                    # Snapshot exact/interval operands before _panel_data runs.
+                    if use_interval:
+                        ii, bi, ki, rr, rc0, rc1 = f.ic
+                        rsq = f.square
+                    else:
+                        ref_f = H._face(raw, 0, ((0, 1),), I, None)
+                        ref_f._ensure_exact()
+                        ii, bi, ki, rr, rc0, rc1 = ref_f.chart
+                        rsq = H.F.dot(ref_f.a, ref_f.a)
+                    convert = H.g.mpfr if hp else float
+                    cast = (lambda q: active_I.pinch(q, hp)) if active_I else convert
+                    with H.g.context(precision=H.BITS if hp else 53, round=H.g.RoundToNearest):
+                        basis = H._Basis(hp, None, active_I)
+                        panel = H._panel_data(f, hp, active_I)
+                        self.assertEqual(len({id(t) for xyz, _, _ in panel[-1] for t in xyz}), 6)
+                        self.assertLess(6, 3 * len(f.tri))
+                        f.panels[hp] = panel
+                        got = basis.quadrature(f)
+
+                        ref_c0, ref_c1, ref_sq = map(cast, (rc0, rc1, rsq))
+                        ref_tris = tuple(
+                            (tuple(tuple(map(convert, t)) for t in tri),
+                             tuple(cast(active_I.sub(active_I.point(t[bi]), active_I.mul(rr, active_I.point(t[ii]))))
+                                   if active_I else convert(t[bi] - rr * t[ii]) for t in tri),
+                             convert(frac))
+                            for tri, frac in f.tri
+                        )
+                        ref_panel = (ii, bi, ki, ref_c0, ref_c1, ref_sq, tuple(map(convert, f.a)), ref_tris)
+                        r0, r1, area = basis.sqrt(ref_c0), basis.sqrt(ref_c1), basis.sqrt(ref_sq)
+                        ry, ruv, rw = [], [], []
+                        for xyz, res, frac in ref_tris:
+                            ry.append(basis.bary @ np.array(xyz, dtype=basis.dtype))
+                            ruv.append(basis.bary @ np.array(
+                                [[t[ii] / r0, v / r1] for t, v in zip(xyz, res, strict=True)], dtype=basis.dtype))
+                            rw.append(basis.w * frac)
+                        ry, rw = np.vstack(ry), np.concatenate(rw)
+                        ru, rv = np.vstack(ruv).T
+                        chi = np.column_stack((np.full(len(ru), basis.cast(1), basis.dtype),
+                                               ru, rv, ru * ru, ru * rv, rv * rv))
+                        w_mat = chi.T * rw
+                        m_mat = basis.matmul(w_mat, chi)
+                        ref_p = NS(A=area, n=np.asarray(ref_panel[6], dtype=basis.dtype) / area,
+                                   w=rw, y=ry, M=m_mat, W=w_mat, project=basis.solve(m_mat, w_mat))
+
+                    self.assertEqual(keys(panel, hp), keys(ref_panel, hp))
+                    for field in ('A', 'n', 'w', 'y', 'M', 'W', 'project'):
+                        self.assertEqual(keys(getattr(got, field), hp), keys(getattr(ref_p, field), hp))

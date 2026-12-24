@@ -390,13 +390,15 @@ def _panel_data(f,hp,I):
             raise Refused(('degenerate panel',f.j))
         targets = []
         convert = g.mpfr if hp else float
-        for tri,frac in f.tri:
+        def residual_of(t):
+            return cast(I.sub(I.point(t[b]),I.mul(r,I.point(t[i])))) if I else convert(t[b]-r*t[i])
+        def corner(t,seen):
+            return seen if t is seen[0] else (t,tuple(map(convert,t)),residual_of(t))
+        new = first = prev = (None,)*3
+        for (va,vb,vc),frac in f.tri:
             _check(f.cancel)
-            xyz = tuple(tuple(map(convert,t)) for t in tri)
-            if I:
-                residual = tuple(cast(I.sub(I.point(t[b]),I.mul(r,I.point(t[i])))) for t in tri)
-            else:
-                residual = tuple(convert(t[b]-r*t[i]) for t in tri)
+            first,middle,prev = corner(va,first),corner(vb,prev),corner(vc,new)
+            _,xyz,residual = zip(first,middle,prev,strict=True)
             targets.append((xyz,residual,convert(frac)))
         return i,b,k,c0,c1,square,tuple(map(convert,f.a)),tuple(targets)
 
@@ -452,11 +454,14 @@ class _Basis:
         i,_,_,c0,c1,square,a,tris = _panel(f,self.dtype is object,self.interval)
         r0,r1,A = self.sqrt(c0),self.sqrt(c1),self.sqrt(square)
         y,uv,w = [],[],[]
-        for xyz,residual,frac in tris:
+        def pair(t,r,seen):
+            return seen if t is seen[0] else (t,(t[i]/r0,r/r1))
+        new = first = prev = (None,None)
+        for (ta,tb,tc),(ra,rb,rc),frac in tris:
             _check(self.cancel)
-            y.append(self.bary@np.array(xyz,dtype=self.dtype))
-            coords = [[t[i]/r0,v/r1] for t,v in zip(xyz,residual,strict=True)]
-            uv.append(self.bary@np.array(coords,dtype=self.dtype))
+            y.append(self.bary@np.array((ta,tb,tc),dtype=self.dtype))
+            first,middle,prev = pair(ta,ra,first),pair(tb,rb,prev),pair(tc,rc,new)
+            uv.append(self.bary@np.array((first[1],middle[1],prev[1]),dtype=self.dtype))
             w.append(self.w*frac)
         y,w = np.vstack(y),np.concatenate(w)
         u,v = np.vstack(uv).T
