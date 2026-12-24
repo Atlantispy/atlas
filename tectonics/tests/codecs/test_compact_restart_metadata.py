@@ -179,6 +179,12 @@ class EarlierBlockTests(unittest.TestCase):
                             found = [candidate.find_manifest(key(name)) for name in ('record0', 'record1', 'twice', 'new')]
                             self.assertEqual([f and f.interval for f in found], [0, 1, 0, None])
                             self.assertEqual(candidate._index is not None, name == 'merged')
+                            if name != 'all asked':         # one byte short, unless the lists give theirs up
+                                need = IS.LIMITS.codec_workspace_bytes + 32 * IS.NATIVE_CHUNK_BYTES
+                                with budget.reserve(budget.available_bytes - need + 1):
+                                    self.assertEqual(candidate.put_chunk(block, b'n' * 64)[0], 2)
+                                self.assertEqual(listed_bytes(budget), 0)
+                                self.assertEqual(candidate.put_chunk(block, bytes([1]) * 64)[0], 1)
                         later.put(key('record%d' % interval), {'values': np.arange(9 + interval)}, {'at': interval})
                     entry = later.seal_and_promote(key('record%d' % interval))
                     self.assertEqual(set(entry.reference_intervals()), set(range(interval)))

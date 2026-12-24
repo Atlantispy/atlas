@@ -28,7 +28,7 @@ from typing import cast
 import numpy as np
 
 from atlas_tectonics.codecs import storage as native
-from atlas_shared.execution.budgets import WorkBudget, _workspace
+from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget, _workspace
 from atlas_tectonics._private.codecs.compact_contracts import (ContractError, MAX_OPEN_FILES, NATIVE_CHUNK_BYTES,
                                SEGMENT_MANIFEST_BYTES,
                                SnapshotLocator, _sha)
@@ -1351,8 +1351,7 @@ class UnlistedCandidate:
         """List every earlier file, then merge the lists: per table, all ids sorted, with the interval each came from,
         earliest first. The lists are kept instead when memory for merging them is declined."""
         run = self.scope.run_budget
-        free = run.max_bytes - run.reserved_bytes       # the save itself needs about 28 MB: open files, encoding
-        budget = WorkBudget(max(0, min(free // 2, free - (40 << 20))), parent=run)
+        budget = WorkBudget(max(256 << 20, run.available_bytes // 2), parent=run)       # not all of a large budget
         with ExitStack() as held:
             lists = [self.stores._handle(owner, cancel=cancel, validate=False).value.saved_ids(budget, held, cancel=cancel)
                      for owner in self._ancestors()]
@@ -1369,6 +1368,20 @@ class UnlistedCandidate:
                         self._index, self._held = index, merged.pop_all()
                         return
             self._saved_ids, self._held = lists, held.pop_all()
+
+    @contextmanager
+    def _room(self, count, category):
+        """Memory a save can't do without. If it is refused, the id lists give theirs up and the files are asked."""
+        with ExitStack() as held:
+            try:
+                held.enter_context(_workspace(self.scope.run_budget, count, category))
+            except MemoryLimitError:
+                if self._index is None and not any(self._saved_ids):
+                    raise
+                self._drop_ids()
+                self._saved_ids = [None] * self.interval
+                held.enter_context(_workspace(self.scope.run_budget, count, category))
+            yield
 
     def _drop_ids(self):
         self._index, self._saved_ids = None, []
@@ -1392,8 +1405,7 @@ class UnlistedCandidate:
         owner = self._find_chunk_location(key, descriptor, cancel=cancel)
         if owner is not None:
             return owner, key
-        with _workspace(self.scope.run_budget, LIMITS.codec_workspace_bytes + 32 * NATIVE_CHUNK_BYTES,
-                        'interval-chunk-encode'):
+        with self._room(LIMITS.codec_workspace_bytes + 32 * NATIVE_CHUNK_BYTES, 'interval-chunk-encode'):
             transformed = native.ArrayStore._encode_transformed(self, raw, dt)
             if transformed is None:
                 codec, payload = 'raw', raw
@@ -1418,7 +1430,7 @@ class UnlistedCandidate:
         _sha(snapshot_key, 'snapshot identity')
         if snapshot_key == seal_key(self.workflow_id, self.interval):
             raise ContractError('reserved final seal snapshot identity')
-        with _workspace(self.scope.run_budget, 8 * SEGMENT_MANIFEST_BYTES, 'interval-manifest-write'):
+        with self._room(8 * SEGMENT_MANIFEST_BYTES, 'interval-manifest-write'):
             body = _manifest_bytes(snapshot_key, metadata, arrays)
             previous = self._db.execute('SELECT body FROM snapshots WHERE id=?', (snapshot_key,)).fetchone()
             if previous:
@@ -1437,8 +1449,7 @@ class UnlistedCandidate:
             self._reference(locator.interval)
             return self.stores.resolve_manifest(locator, cancel=cancel)
         def load():
-            with _workspace(self.scope.run_budget, 8 * LIMITS.max_manifest_bytes,
-                            'candidate-manifest-verify'):
+            with self._room(8 * LIMITS.max_manifest_bytes, 'candidate-manifest-verify'):
                 body = native.ArrayStore._candidate_manifest_body(self, locator.snapshot_key)
                 if body is None:
                     raise KeyError(locator.snapshot_key)
@@ -1455,8 +1466,7 @@ class UnlistedCandidate:
         def load():
             codec, payload = self._db.execute('SELECT codec,payload FROM chunks WHERE id=?', (chunk_id,)).fetchone()
             return native.ArrayStore._decode(self, codec, payload, dt, meta['count'])
-        with _workspace(self.scope.run_budget, LIMITS.codec_workspace_bytes + 8 * NATIVE_CHUNK_BYTES,
-                        'interval-candidate-decode'):
+        with self._room(LIMITS.codec_workspace_bytes + 8 * NATIVE_CHUNK_BYTES, 'interval-candidate-decode'):
             return _owned(self.scope, NATIVE_CHUNK_BYTES, load, cancel=cancel, dependencies=(self._owner,))
 
     def local_statistics(self):
