@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev680 - 2026-12-24
+
+- To divide one decimal range by another, Atlas used to divide all four pairs of ends twice, rounding down and then up, and keep the smallest and largest answers, unless both ranges were single values. The signs already say which two pairs give those answers, so it now does two divisions instead of eight. When exactly one end of the range being divided is zero, it still does all eight, which keeps the sign of a zero answer the same.
+- In a saved IV2 sample (5,058 walls of 112 plate pieces) under single-threaded settings, all results, counts and booked memory were the same. The computer was busy and the times varied too much to show a speed-up, so none is claimed.
+- `atlas-shared` moves to `0.1.56` for `DecimalIntervals.div`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev679 - 2026-12-24
 
 - Atlas often turns a range between two exact fractions into decimal bounds. It used to round each end both down and up, then throw away one of the two. It now rounds the lower end down and the upper end up, so a range with two different ends takes two divisions instead of four. This covers moving plate walls and interfaces, rigid intersections and heat flux bounds.

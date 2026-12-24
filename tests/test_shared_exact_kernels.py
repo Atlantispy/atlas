@@ -78,6 +78,18 @@ class DirectedIntervals(unittest.TestCase):
                     self.assertEqual(Q(actual), Q(expected))
                     self.assertEqual(actual.is_signed(), expected.is_signed())
 
+    def test_division_selects_the_extreme_corners(self):
+        d = DecimalIntervals()
+        ends = [D('-3'), D('-.7'), D('-0'), D('0'), D('0.00'), D('.7'), D('7')]
+        divisors = [(x, y) for x, y in product(ends, repeat=2) if x <= y and x*y > 0]
+        ends += D('-1E-1000078'), D('1E-1000078')   # the smallest size: a quotient of it can round to zero
+        for a, b in product([(x, y) for x, y in product(ends, repeat=2) if x <= y], divisors):
+            with self.subTest(a=a, b=b):
+                want = (min(d.lo.divide(x, y) for x in a for y in b), max(d.hi.divide(x, y) for x in a for y in b))
+                for actual, expected in zip(d.div(a, b), want, strict=True):
+                    self.assertEqual(actual, expected)
+                    self.assertEqual(actual.is_signed(), expected.is_signed())
+
     def test_branch_errors_and_exponent_limits(self):
         d = DecimalIntervals()
         for bounds in ((D('-0'), D(1)), (D('-0'), D('-0')), (D(-1), D(1)), (D(-1), D(0))):

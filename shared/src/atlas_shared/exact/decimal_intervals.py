@@ -84,16 +84,16 @@ class DecimalIntervals:
     def div(self, a, b):
         if b[0] <= 0 <= b[1]:
             raise self.branch_error()
-        if (len(a) == 2 == len(b)
-                and type(a[0]) is Decimal and type(a[1]) is Decimal
-                and type(b[0]) is Decimal and type(b[1]) is Decimal
-                and a[0].is_finite() and a[1].is_finite()
-                and b[0].is_finite() and b[1].is_finite()
-                and a[0].as_tuple() == a[1].as_tuple()
-                and b[0].as_tuple() == b[1].as_tuple()):
-            return self.lo.divide(a[0], b[0]), self.hi.divide(a[0], b[0])
-        return (min(self.lo.divide(x, y) for x in a for y in b),
-                max(self.hi.divide(x, y) for x in a for y in b))
+        # The signs name the two extreme quotients.
+        if a[0] == 0 == a[1]:
+            low = high = a[0], b[0]
+        elif a[0] == 0 or a[1] == 0:    # keep the old first-corner convention for signed-zero ties
+            return min(self.lo.divide(x, y) for x in a for y in b), max(self.hi.divide(x, y) for x in a for y in b)
+        elif b[0] > 0:
+            low, high = (a[0], b[a[0] > 0]), (a[1], b[a[1] < 0])
+        else:
+            low, high = (a[1], b[a[1] > 0]), (a[0], b[a[0] < 0])
+        return self.lo.divide(*low), self.hi.divide(*high)
 
     def sqrt(self, a):
         if a[0] <= 0:
