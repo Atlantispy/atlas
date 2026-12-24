@@ -3328,7 +3328,8 @@ results can also be shared by the jobs of one worker process: exact rotations
 replay their work charges on a hit, and jet columns built on them are reused for
 the two interval classes whose point and product read no budget. The lookup comes
 before the exact rotation is converted to decimal bounds, so a stored result
-costs no conversion. These process
+costs no conversion. A conversion rounds the lower end only down and the upper
+end only up. These process
 tables share one `256 MiB` cap and drop the least recently used entries first. Moving-interface evaluation keeps world-normal
 construction and `t = 0` reduced-line admission in the original literal order,
 while deferring pure chart-line projections and flow lines until a clipping or

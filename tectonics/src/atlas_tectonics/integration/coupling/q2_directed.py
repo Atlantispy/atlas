@@ -46,7 +46,7 @@ class _Jets:
         return [self.I.point(q)]+[self.zero]*ORDER
 
     def variable(self, bounds):
-        return [(self.I.point(bounds[0])[0], self.I.point(bounds[1])[1]), self.I.point(1)]+[self.zero]*(ORDER-1)
+        return [self.I.outer(bounds[0], bounds[1]), self.I.point(1)]+[self.zero]*(ORDER-1)
 
     def add(self, a, b):
         return [self.I.add(x, y) for x, y in zip(a, b)]
@@ -127,7 +127,7 @@ def _outer_jet(p, bounds, J):
                      for i in range(k, degree+1)), Q(0)) for k in range(degree+1)]
         bernstein = [sum((power[i]*Q(comb(k, i), comb(degree, i))
                          for i in range(k+1)), Q(0)) for k in range(degree+1)]
-        return J.I.point(min(bernstein))[0], J.I.point(max(bernstein))[1]
+        return J.I.outer(min(bernstein), max(bernstein))
     return [enclosure([v*comb(i, k) for i, v in enumerate(p) if i >= k])
             if k < len(p) else J.zero for k in range(ORDER+1)]
 

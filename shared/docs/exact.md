@@ -18,7 +18,7 @@ few irrational steps in rigorous intervals and sizes the scratch memory a calcul
 [`decimal_intervals.py`](../src/atlas_shared/exact/decimal_intervals.py)
 
 - `DecimalIntervals(prec=80, branch_error=AtlasError)`: outward-rounded `Decimal` intervals with
-  `point`, `add`, `neg`, `sub`, `mul`, `div` and `sqrt`.
+  `point`, `outer` (the enclosure of an exact interval), `add`, `neg`, `sub`, `mul`, `div` and `sqrt`.
 
 [`accounting.py`](../src/atlas_shared/exact/accounting.py)
 

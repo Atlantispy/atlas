@@ -429,7 +429,7 @@ class IntervalTables(unittest.TestCase):
         with mock.patch.object(DG, 'ROTATION_TABLE_CAP_BYTES', 1 << 30), B._Arena(WorkBudget(1 << 30)) as arena:
             DG._ROTATION_TABLE.clear()
             first = [MFM._rotated(*args, jets, arena) for args in (moving, still)]
-            with mock.patch.object(MFM._RationalIntervals, 'point', side_effect=AssertionError):
+            with mock.patch.multiple(MFM._RationalIntervals, point=None, outer=None):    # calling either would fail
                 self.assertEqual([MFM._rotated(*args, jets, arena) for args in (moving, still)], first)
                 # Asked for exactly, a stored box with width is still declined.
                 self.assertIsNone(MFM._rotated(*moving, jets, arena, exact=True))

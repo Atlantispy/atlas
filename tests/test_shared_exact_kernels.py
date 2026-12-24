@@ -55,6 +55,10 @@ class DirectedIntervals(unittest.TestCase):
             self.assertGreaterEqual(hi, exact)
             self.assertLess(hi-lo, Q(1, 10**77))
 
+        for lo, hi in ((x, x), (y, x), (y, Q(-1, 3)), (0, tiny), (-1, 0), (Q(1, 3), Q(1, 3)), (Q(10**90+1, 7), Q(10**90+2, 7))):
+            got, want = d.outer(lo, hi), (d.point(lo)[0], d.point(hi)[1])
+            self.assertEqual([v.as_tuple() for v in got], [v.as_tuple() for v in want])
+
         lo, hi = map(Q, d.sqrt(d.point(2)))
         self.assertTrue(0 < lo and lo*lo <= 2 <= hi*hi)
         self.assertLess(hi-lo, Q(1, 10**77))

@@ -177,7 +177,7 @@ def _initial_value_enclosure(coefficients, value, factor, upper_time, J):
     if factor[0][0]<=0:
         raise _Branch()
     divided=J.div(value,factor)
-    span=(J.I.point(0)[0],J.I.point(upper_time)[1])
+    span=J.I.outer(0, upper_time)
     exact=tuple(J.I.point(q) for q in coefficients)
     bound=None
     for degree in range(1,ORDER+1):
@@ -205,7 +205,7 @@ def _taylor_point(reference, value, offset, J):
 
 def _taylor_range(reference, value, lower, upper, J):
     """Enclose f(m+s) for every offset s in [lower,upper] (interval Horner)."""
-    span=(J.I.point(lower)[0],J.I.point(upper)[1])
+    span=J.I.outer(lower, upper)
     result=value[ORDER]
     for k in range(ORDER-1,-1,-1):
         result=J.I.add(reference[k],J.I.mul(result,span))
@@ -219,7 +219,7 @@ def _taylor_slope(reference, value, lower, upper, J):
     Taylor's theorem applied to f' itself, whose order ORDER-1 normalised
     derivative is ORDER*f_ORDER. The caller may intersect a direct jet.
     """
-    span=(J.I.point(lower)[0],J.I.point(upper)[1])
+    span=J.I.outer(lower, upper)
     result=J.I.mul(J.I.point(ORDER),value[ORDER])
     for k in range(ORDER-1,0,-1):
         result=J.I.add(J.I.mul(J.I.point(k),reference[k]),J.I.mul(result,span))
@@ -280,7 +280,7 @@ def _start_event(coefficients, divided, upper, J):
         return None
     constant=coefficients[m];positive=constant>0;size=abs(Q(constant))
     def psi(lower,higher):
-        span=(J.I.point(lower)[0],J.I.point(higher)[1])
+        span=J.I.outer(lower, higher)
         result=divided[ORDER]
         for k in range(ORDER-1,m,-1):
             result=J.I.add(J.I.point(coefficients[k]),J.I.mul(result,span))
@@ -1485,8 +1485,8 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
             bounds_point = (bounds[0] >= bounds[1])
             j_i_add, j_i_mul = J.I.add, J.I.mul
             if time_radius is not None:
-                displacement = (J.I.point(-time_radius)[0], J.I.point(time_radius)[1])
-                zero_to_upper = (J.I.point(0)[0], J.I.point(bounds[1])[1]) if bounds0_zero else None
+                displacement = J.I.outer(-time_radius, time_radius)
+                zero_to_upper = J.I.outer(0, bounds[1]) if bounds0_zero else None
             else:
                 displacement = None
                 zero_to_upper = None
@@ -1664,7 +1664,7 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
                     point=tuple(J.add(J.scale(x,a[1]),J.scale(y,b[1])) for x,y in zip(bn,na))
                     sign=cut_signs.get(identity,1)
                     numerator=J.scale(J.sub(_dot(new[0],point,J),J.scale(determinant,new[1])),sign)
-                    span=(J.I.point(bounds[0])[0],J.I.point(bounds[1])[1])
+                    span=J.I.outer(bounds[0], bounds[1])
                     bound=determinant[ORDER]
                     for k in range(ORDER-1,-1,-1):
                         bound=J.I.add(J.I.point(det[k]),J.I.mul(bound,span))

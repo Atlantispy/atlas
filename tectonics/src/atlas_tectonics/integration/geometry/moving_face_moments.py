@@ -658,7 +658,7 @@ def _rotated(vector, omega, bounds, J, arena, *, exact=False):
     ikey = _interval_key(J) if local_hoist else None
     key = (posed, omega, ORDER, ikey) if ikey is not None else None
     entry = None if key is None else G._ROTATION_TABLE.get('b', key)
-    columns = entry or [[(J.I.point(lo)[0], J.I.point(hi)[1])] for lo, hi in posed]
+    columns = entry or [[J.I.outer(lo, hi)] for lo, hi in posed]
     if exact and any(c[0][0] != c[0][1] for c in columns):
         return None
     if entry is not None:
@@ -920,10 +920,10 @@ def _endpoint_departure(coefficients, derivatives, upper_time, J):
             break
         if coefficient:
             prefix = J.I.add(prefix, J.I.mul(J.I.point(coefficient),
-                (J.I.point(0)[0], J.I.point(upper_time**(degree-1))[1])))
+                J.I.outer(0, upper_time**(degree-1))))
         derivative = derivatives[degree]
         current = J.I.add(prefix, J.I.mul(
-            (J.I.point(0)[0], J.I.point(upper_time**degree)[1]), derivative))
+            J.I.outer(0, upper_time**degree), derivative))
         bound = current if bound is None else (max(bound[0], current[0]), min(bound[1], current[1]))
         if not positive and derivative[1] <= 0 and (negative or derivative[1] < 0):
             return bound, False
@@ -1848,6 +1848,8 @@ class _RationalIntervals:
     def point(self, q):
         value = Q(q)
         return value, value
+    def outer(self, lo, hi):
+        return Q(lo), Q(hi)
     def add(self, a, b):
         if (a[0] == a[1] and b[0] == b[1] and
                 type(a[0]) is type(a[1]) is type(b[0]) is type(b[1]) is Q):
@@ -2257,12 +2259,12 @@ def integrate(record, component, layer, face, omega, polynomials, widths, durati
             # Offset faces take the correlated shared-pose value only when the cheaper forms leave a straddle.
             for attempt in range(2):
                 centred = J.I.add(reference[key], J.I.mul(
-                    (J.I.point(-radius)[0], J.I.point(radius)[1]), value[1]))
+                    J.I.outer(-radius, radius), value[1]))
                 pair = (max(value[0][0], centred[0]), min(value[0][1], centred[1])) if pair is None else (
                     max(pair[0], value[0][0], centred[0]), min(pair[1], value[0][1], centred[1]))
                 if at_start is not None:
                     one_sided = J.I.add(J.I.point(signs[identity]*at_start),
-                        J.I.mul((J.I.point(0)[0], J.I.point(bounds[1])[1]), value[1]))
+                        J.I.mul(J.I.outer(0, bounds[1]), value[1]))
                     pair = max(pair[0], one_sided[0]), min(pair[1], one_sided[1])
                     if at_start == 0 and pair[0] < 0 <= pair[1]:
                         if value[1][1] < 0:

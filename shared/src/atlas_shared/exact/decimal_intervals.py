@@ -29,6 +29,14 @@ class DecimalIntervals:
         n, d = Decimal(q.numerator), Decimal(q.denominator)
         return self.lo.divide(n, d), self.hi.divide(n, d)
 
+    def outer(self, lo, hi):
+        """(point(lo)[0], point(hi)[1]) without the two ends that would be dropped."""
+        if lo is hi:
+            return self.point(lo)
+        lo, hi = Fraction(lo), Fraction(hi)
+        return (self.lo.divide(Decimal(lo.numerator), Decimal(lo.denominator)),
+                self.hi.divide(Decimal(hi.numerator), Decimal(hi.denominator)))
+
     def add(self, a, b):
         return self.lo.add(a[0], b[0]), self.hi.add(a[1], b[1])
 

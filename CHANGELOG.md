@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev679 - 2026-12-24
+
+- Atlas often turns a range between two exact fractions into decimal bounds. It used to round each end both down and up, then throw away one of the two. It now rounds the lower end down and the upper end up, so a range with two different ends takes two divisions instead of four. This covers moving plate walls and interfaces, rigid intersections and heat flux bounds.
+- In a saved IV2 sample (5,058 walls of 112 plate pieces) under single-threaded settings, all results, counts and booked memory were the same. CPU time fell from 20.70 to 19.13 s (7.6%) in one run with the old version first. An earlier run of the same wall code took 19.64 s, so the time is only a rough guide. No whole-interval saving is claimed.
+- `atlas-shared` moves to `0.1.55` for `DecimalIntervals.outer`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev678 - 2026-12-24
 
 - When Atlas measures flow through the wall of a turning plate, it keeps bounds on each rotated direction and its rates of change for later walls. It used to redo the slow conversion of the direction to decimal bounds before looking for the stored result. It now looks first. When a conversion is needed, it also builds each whole number once instead of twice.

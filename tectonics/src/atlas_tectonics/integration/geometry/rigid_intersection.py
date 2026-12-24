@@ -123,7 +123,7 @@ def _ray_intersect(constraint, active, face, bounds, J, arena, *, _line=None):
                                 category='ray-quotient-scratch'), V._work(operands, arena.resource, convert_values=False):
         arena.work(32*(N+2)**2)
         normal, size = _normal_series(directions, rates, arena)
-        t = (J.I.point(bounds[0])[0], J.I.point(bounds[1])[1])
+        t = J.I.outer(bounds[0], bounds[1])
 
         def quotient(vector):
             return _quotient_jets(normal, size, vector, rate, radius, t, J, arena, M.ORDER, zero_constant=True)
@@ -207,15 +207,15 @@ def intersect_world_line_reduced(constraint, point, direction, bounds, J, arena)
                                 category='ray-quotient-scratch'), V._work(operands,arena.resource, convert_values=False):
         arena.work(32*(N+2)**2+64*(M.ORDER+1)**2)
         normal,size=_normal_series(directions,rates,arena)
-        t=(J.I.point(bounds[0])[0],J.I.point(bounds[1])[1])
+        t=J.I.outer(bounds[0], bounds[1])
 
         def reduced(vector):
             return _quotient_jets(normal,size,vector,rate,radius,t,J,arena,M.ORDER,zero_constant=False)
 
         p,d=reduced(point),reduced(direction)
         # Exact monotone bounds of the kth Taylor coefficient of 1/t on [a,b].
-        inverse=tuple((J.I.point(Q(1,bounds[1]**(k+1)))[0],J.I.point(Q(1,bounds[0]**(k+1)))[1])
-                      if k%2==0 else (J.I.point(-Q(1,bounds[0]**(k+1)))[0],J.I.point(-Q(1,bounds[1]**(k+1)))[1])
+        inverse=tuple(J.I.outer(Q(1,bounds[1]**(k+1)), Q(1,bounds[0]**(k+1)))
+                      if k%2==0 else J.I.outer(-Q(1,bounds[0]**(k+1)), -Q(1,bounds[1]**(k+1)))
                       for k in range(M.ORDER+1))
         forms=[]
         denominator=J.add(J.scale(inverse,constants[1]),d)
