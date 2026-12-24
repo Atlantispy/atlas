@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev660 - 2026-12-24
+
+- Removed the fixed limit of 4,000,000 parts in one saved record ([#141](https://github.com/Atlantispy/atlas/issues/141)). The limit is now the file format's own 4,294,967,295. The run's memory budget still covers a record while it is built, and refuses one that doesn't fit.
+- Finishing a record no longer fails because the whole record needs more than 32 MiB of working memory. That limit was meant for a single row. It still applies to each row, so one list holds at most 4,194,294 items, or 8,388,524 in the compiled builder. One object holds at most 2,097,102 keys.
+- The tests use small records with lowered limits. No record above 4,000,000 parts has been built, and #141 stays open.
+- File formats and contents are unchanged. `atlas-shared` remains at `0.1.53`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev659 - 2026-12-24
 
 - Added the opt-in Stage 1 `method='conservative-plm'` operator (`atlas.spatial-conservative-transport.v2`) to `PreparedSpatialTransport` ([#138](https://github.com/Atlantispy/atlas/issues/138)). It implements explicit conservative limited-slope FFSL-PLM reconstruction with distance-weighted least-squares gradients, exact dyadic quantisation, eligible-only zero-sum recentering when `V_rem = 0`, donor-included specific bounds (including constant extensive fields), Option A `B - G` sign preservation, `B = 53` floor-down limiting, topological transit ordering (refusing cyclic transit outflow above start volume), and exact coplanar polygon containment for directed-moment face centres.

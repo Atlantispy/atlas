@@ -12,14 +12,57 @@ import unittest
 from unittest.mock import patch
 
 from atlas_shared.execution.budgets import WorkBudget
+from atlas_tectonics._private.codecs import record_tables as T
+from atlas_tectonics._private.codecs.compact_contracts import ContractError
 from atlas_tectonics._private.codecs.content_cache import create_retained_scope
 from atlas_tectonics._private.codecs.interval_store_set import IntervalStoreSet
 from atlas_tectonics._private.codecs.record_tables import RecordCodec, canonical
+from atlas_tectonics._private.codecs.record_views import stream_digest
 from atlas_tectonics._private.integration.geometry import spatial_record_recipes as RECIPES
 from atlas_tectonics._private.integration.geometry import spatial_records_patch as SR
 from atlas_tectonics._private.integration import width_gate as WG
 
 PRODUCER = {'execution_identity': 'b'*64, 'role': 'synthetic run-exact R-1 fixture'}
+
+
+class RecordLimitTests(unittest.TestCase):
+    ROWS = [[10*i+j for j in range(8)] for i in range(4)]
+    NODES = 32+4+1    # distinct integers, rows and the root
+
+    def setUp(self):
+        self.scope = create_retained_scope(WorkBudget(64 << 20), process_epoch='record-limits')
+        self.addCleanup(self.scope.close)
+
+    def _python(self):
+        return RecordCodec().pack_record(self.ROWS, record_schema='test.limits', scope=self.scope, check=lambda: None)
+
+    def _compiled(self):
+        from atlas_tectonics._private.codecs.compiled_record_codec import _CompiledRecordBuilderBackend
+        with patch.object(T, '_compiled_builder_factory', _CompiledRecordBuilderBackend):
+            builder = T.RecordBuilder(scope=self.scope, pure_json=True)
+        record = builder.finish(self.ROWS, record_schema='test.limits')
+        self.assertTrue(builder._is_compiled)
+        return record
+
+    def _reads_back(self, pack):
+        record = pack()
+        raw = canonical(self.ROWS)
+        self.assertEqual(stream_digest(record), (sha256(raw).hexdigest(), len(raw)))
+        record.close()
+
+    def test_both_builders_accept_the_node_limit_and_refuse_one_more(self):
+        self.assertEqual(T.MAX_ITEMS, T._NONE)
+        for pack in (self._python, self._compiled):
+            with self.subTest(pack.__name__):
+                with patch.object(T, 'MAX_ITEMS', self.NODES):
+                    self._reads_back(pack)
+                with patch.object(T, 'MAX_ITEMS', self.NODES-1), \
+                        self.assertRaisesRegex(ContractError, 'count exceeds bound'):
+                    pack()
+
+    def test_the_row_limit_does_not_bound_the_whole_record(self):
+        with patch.object(T, 'MAX_ROW_WORK_BYTES', 3*T.CHUNK):
+            self._reads_back(self._python)
 
 
 class RecipeIdentityTests(unittest.TestCase):

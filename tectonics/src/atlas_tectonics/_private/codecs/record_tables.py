@@ -47,28 +47,18 @@ from atlas_tectonics._private.codecs.compact_contracts import ContractError, Log
 
 SCHEMA = 'atlas.compact-record.v1'
 PROFILE = 'atlas.legacy-json.v1'
-# D1 derivation (R1, 16 Oct 2026, re-derived after the W2 tables, exact short
-# slots, confirmed-entry caches and re-emission memo; literals unchanged:
-# raising requires an explicit limit-policy change; lowering changes accept/refuse decisions):
-# - MAX_ITEMS (nodes, and each pool and container width): segment design,
-#   8-byte node columns (length/charge/offset) in one 128 MiB segment put ->
-#   2**24-1 = 16,777,215. Builder memory: fixed state at most about 6.6 MB
-#   (stack, spill buffers and block caches, key cache, five confirmed-entry
-#   caches, memo and capture buffer) plus the 48,000,412 B rows of a
-#   MAX_ITEMS-wide array; measured honest peak 36.8 B per unique node on fully
-#   unique graph-like content (1,980,300 nodes, 72.8 MB); unique integers
-#   45.5 B/node; unique 70-char strings 45.9 B/node.
-#   Synthetic worst shape, unique single-key objects (token, shape and node
-#   entries each): 94.3 B/node measured at 500,002 nodes, up to about 114 B/node
-#   after simultaneous resizes. A builder that does not fit the run budget
-#   refuses honestly (MemoryLimitError, booked before allocation). Measured at
-#   the real literals: MAX_ITEMS nodes, tokens and width pass, one more refuses.
+# Limits:
+# - MAX_ITEMS (nodes, and each pool and container width) is the wire format's:
+#   indices are uint32 and the last value marks an empty slot. Memory is booked
+#   on the run budget before allocation, so a smaller budget refuses earlier:
+#   measured 36.8 B per unique node on graph-like content, about 46 B for unique
+#   integers or 70-char strings, and up to about 114 B on unique single-key
+#   objects while resizing.
 # - Edges have no count limit: offsets are 64-bit, this builder spills them and
 #   the compiled one books them.
-# - MAX_ROW_WORK_BYTES: largest admissible row is an object of MAX_ITEMS keys,
-#   16 B per key + 785 -> 64,000,785 B (an array of MAX_ITEMS needs 32,000,076);
-#   kept at 32 MiB, so objects stop at 2,097,102 keys (passes, +1 refuses).
-MAX_ITEMS = 4_000_000
+# - MAX_ROW_WORK_BYTES bounds one row's scratch, not a record: objects stop at
+#   2,097,102 keys (16 B per key + 785), arrays at 4,194,294 items here (8 B per
+#   item) and 8,388,524 in the compiled builder (4 B per item).
 MAX_DEPTH = 128
 MAX_INTEGER_BYTES = 1 << 20
 MAX_TOKEN_BYTES = 256 << 20
@@ -94,6 +84,7 @@ _PAIR = struct.Struct('<II')         # numerator node, denominator node
 _U32 = struct.Struct('<I')
 _U64 = struct.Struct('<Q')
 _NONE = 0xFFFFFFFF
+MAX_ITEMS = _NONE
 # Measured CPython 3.12 object sizes (sys.getsizeof equals the traced allocation).
 _INT_OBJECT = 32                     # ints above the small-int cache, below 2**60
 _ARRAY_OBJECT = sys.getsizeof(array('I'))
@@ -115,7 +106,7 @@ _M64 = (1 << 64)-1
 _MIX = 0x9E3779B97F4A7C15            # Fibonacci hashing: slot = top bits of fp*_MIX
 _TABLE_SLOTS = 16
 _TABLE_ARRAY = _ARRAY_OBJECT+16
-_SLOT_BYTES = 12                     # pool indices < MAX_ITEMS < _NONE (the empty-slot mark)
+_SLOT_BYTES = 12                     # pool indices < MAX_ITEMS = _NONE (the empty-slot mark)
 # Keys of at most SHORT_KEY_BYTES are stored exactly in the 64-bit slot: bit 63
 # set, length in bits 56-58, key bytes little-endian below. Hashed fingerprints
 # never set bit 63, so an exact slot can only match the same short key.
@@ -1853,12 +1844,13 @@ class _Builder:
     def _materialise(self, dtypes):
         """Stream every spilled table once into one immutable bytes object per column.
 
-        The caller has already funded the final columns; this books only the
-        bounded block transients and the per-field output buffers.
+        The caller has already funded the final columns; this books the block
+        transients, the joined node-kind column and the per-field output buffers.
         """
         # One spilled block read, one converted field block and the joined
         # node-kind column (twice: join then trim), plus interpreter headroom.
-        work = self._row(3*CHUNK+4096+2*(_BYTES_OBJECT+self.n))
+        work = 3*CHUNK+4096+2*(_BYTES_OBJECT+self.n)
+        self.live.take(work)
         columns = {}
 
         def split(spill, layout, fields, prefix=()):

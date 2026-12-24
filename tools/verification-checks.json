@@ -1664,6 +1664,28 @@
       "evidence": ["tectonics/tests/integration/test_mesh_saves.py"]
     },
     {
+      "id": "atlas.records.size-limits",
+      "purpose": "Accept a record at the exact item limit in both builders, refuse one more, and keep the one-row limit from bounding a whole record.",
+      "module": "tectonics/tests/integration/test_run_exact_r1.py",
+      "entry_point": "python -B -m unittest tests.integration.test_run_exact_r1.RecordLimitTests",
+      "process": "Saved record unit tests",
+      "owner": "Atlas saved records",
+      "consumers": ["Interval and restart saves"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Unit regression for record size refusals.",
+      "classification_refs": ["https://github.com/Atlantispy/atlas/issues/141"],
+      "execution": {
+        "stages": ["unit tests"],
+        "trigger": "Integration test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "Python unittest"
+      },
+      "on_failure": "Fail the test and inspect the builders' item checks and final column booking.",
+      "affected_by": ["tectonics/src/atlas_tectonics/_private/codecs/record_tables.py", "tectonics/src/atlas_tectonics/_private/codecs/compiled_record_codec.py"],
+      "evidence": ["tectonics/tests/integration/test_run_exact_r1.py"]
+    },
+    {
       "id": "atlas.restart.receipt-native-mesh",
       "purpose": "Report native save costs and restores in the correct run, omit provider builds and record only the failure type on write errors.",
       "module": "tectonics/tests/integration/test_mesh_saves.py",
