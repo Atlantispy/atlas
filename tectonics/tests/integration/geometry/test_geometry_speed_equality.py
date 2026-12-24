@@ -103,6 +103,26 @@ class ConeZeroCarry(unittest.TestCase):
                 self.assertEqual(new, old)
                 self.assertGreater(old[1], 0)
 
+    def test_float_sign_agrees_with_the_exact_enclosure(self):
+        shortest, longest = (Q(1, 2**20), 0, Q(-1, 3**12)), (Q(3, 5), 0, Q(4, 5))
+        operands = [*self.OPERANDS[:3], *((u, theta, g) for theta in (shortest, longest)
+                                          for u, _, g in self.OPERANDS)]
+        with B._Arena(WorkBudget(1 << 30)) as arena:
+            for u, theta, g in operands:
+                with self.subTest(u=u, theta=theta, g=g):
+                    low, high = CZ.projection_bounds(u, theta, g, arena, order=16)
+                    rotated = CZ._rotated(theta, g)
+                    near = CZ._near(u)
+                    self.assertEqual(CZ._sign(near, rotated), (low > 0)-(high < 0))
+                    value = Q(near[0]*rotated[0]+near[1]*rotated[1]+near[2]*rotated[2])
+                    error = sum(map(abs, u))*sum(map(abs, g))*64/2**53     # as documented
+                    self.assertLessEqual(low-error, value)
+                    self.assertLessEqual(value, high+error)
+        for scale in (2**512, 10**400, Q(1, 2**512), Q(1, 2**1074)):
+            self.assertIsNone(CZ._near((scale, 0, 0)))
+        still = CZ._rotated((0, 0, 0), (1, 0, 0))
+        self.assertEqual([CZ._sign((x, 1., 0.), still) for x in (2.**-30, 2.**-50, -2.**-50, -2.**-30)], [1, 0, 0, -1])
+
 
 class ConeZeroLiteralDecodeSharing(unittest.TestCase):
     """cone_zero.certificate / plane_certificate share literal decodes and preserve admissions."""
@@ -199,6 +219,23 @@ class ConeZeroLiteralDecodeSharing(unittest.TestCase):
         with self.assertRaises(MemoryLimitError):
             self._run_with_logs(CZ.certificate, cell, literals, constraints, time, max_bytes=80000)
 
+    def test_plane_filter_keeps_every_exact_proof(self):
+        def prove(lower, scale):
+            cell = V.CartesianCell((Q(lower),)*3, (Q(lower+1),)*3)
+            planes = dict(p=dict(kind='fixed-plane', normal=_vec(scale, Q(-3, 4)*scale, Q(-3, 4)*scale),
+                                 offset=DG._qtext(Q(0))))
+            with B._Arena(WorkBudget(1 << 30)) as arena, mock.patch.object(
+                    CZ, 'projection_bounds', wraps=CZ.projection_bounds) as exact:
+                return CZ.plane_certificate(cell, [('p', 1)], planes, Q(1), arena), exact.call_count
+
+        self.assertEqual(prove(0, 1), (None, 0))    # the corner (1, 0, 0) is outside
+        for lower in (2, 2**512):                   # one corner on the plane, or a box too large for the float range
+            for scale in (1, 2**512, 10**400, Q(1, 2**1074)):
+                with self.subTest(lower=lower, scale=scale):
+                    proof, calls = prove(lower, scale)
+                    self.assertIsNotNone(proof)
+                    self.assertEqual(calls, 8)
+
     def test_a_group_declined_for_one_voxel_proves_the_next_from_the_memo(self):
         cell, literals, _, constraints, time = self._fixture()
         # Its one usable side is y = 0, which every cone here crosses.
@@ -206,9 +243,12 @@ class ConeZeroLiteralDecodeSharing(unittest.TestCase):
         budget = WorkBudget(1 << 30)
         with B._Arena(budget) as arena:
             memo = CZ.BoundsMemo(arena)
-            self.assertIsNone(CZ.certificate(miss_cell, literals, constraints, time, arena, bounds_memo=memo))
-            self.assertTrue(memo.chart[4])      # the declined groups are held
-            held = CZ.certificate(cell, literals, constraints, time, arena, bounds_memo=memo)
+            with mock.patch.object(CZ, 'projection_bounds', wraps=CZ.projection_bounds) as exact:
+                self.assertIsNone(CZ.certificate(miss_cell, literals, constraints, time, arena, bounds_memo=memo))
+                exact.assert_not_called()       # floats alone decline
+                self.assertTrue(memo.chart[4])  # the declined groups are held
+                held = CZ.certificate(cell, literals, constraints, time, arena, bounds_memo=memo)
+                self.assertEqual(exact.call_count, 3)
         self.assertEqual(budget.reserved_bytes, 0)
         with B._Arena(WorkBudget(1 << 30)) as arena:
             self.assertEqual(held, CZ.certificate(cell, literals, constraints, time, arena))

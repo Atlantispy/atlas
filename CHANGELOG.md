@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev677 - 2026-12-24
+
+- To prove that part of a rotated plate has no volume in a grid cell, Atlas tests many groups of plate planes, and most of them fail. It now works out each group's direction once in ordinary floating point and drops the group when the sign is certain, with a margin 128 times the proven error limit. Anything closer, very large or very small is still settled exactly. Every accepted proof still comes from exact arithmetic.
+- In a saved IV2 sample (729 requests on 112 plate pieces) on one core, exact projections fell from 50,657 to 1,732, counted work by 66.9% and peak booked memory by 20%. All volumes and proofs were the same. CPU time fell from 5.06 to 3.34 s. That was one run with the old version first, and it includes counting each exact projection, which favours the new version slightly. No whole-interval saving is claimed.
+- `atlas-shared` remains at `0.1.53`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev676 - 2026-12-24
 
 - Heat assembly tries fast bounds for each face first and repeats the face in exact arithmetic when a bound cannot settle a value. A triangle with one edge at a constant value of its longer axis has a corner value that is exactly zero, and bounds that only surround zero could not show it. Atlas now recognises that shape and uses the zero directly.

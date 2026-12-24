@@ -1934,9 +1934,10 @@ the solver's working vectors, if any, were held in memory or on disk.
    with directed rounding at 256 bits. It uses a rounded value only when both
    bounds agree at the required precision, including the sign of zero.
    Ambiguous cases and simple dyadic boxes use exact rational arithmetic.
-   One zero needs neither: offsets from a triangle's centroid sum to zero, so
-   if two corners share the first chart coordinate, the third corner's
-   residual is exactly zero.
+   One zero needs neither. A triangle's three residuals sum to zero because
+   they are measured from its centroid, and the fit also makes them orthogonal
+   to the first chart coordinate. So if two corners share that coordinate, the
+   third corner's residual is exactly zero.
    Within one assembly, six-face interior cells can share a read-only stiffness
    matrix and mean weights when their ordered quadrature inputs, effective
    frame, precision and conductivity match exactly. Each cell retains its own
@@ -3286,6 +3287,12 @@ Retained component qualification and one isolated eight-step diagnostic completi
 do not supply the outstanding stored-result sizing, lost/gained-proof counts,
 selected large-scale proof coverage, joined/restart or scientific acceptance.
 Per-call key cost and any runtime saving remain unmeasured.
+
+The cone and plane proofs first check signs in floating point. Each rotated
+normal or cone edge is computed once, with a bound on its total rounding error.
+A group whose projection is certainly on the wrong side is dropped. Projections
+too close to zero, and vectors outside 2^-450 to 2^450, go to the exact
+enclosure, which also supplies every accepted proof.
 
 At the root of an endpoint volume query, the cone proof can pass the voxel
 vertices and the ordered rigid planes to the later plane proof. Each item

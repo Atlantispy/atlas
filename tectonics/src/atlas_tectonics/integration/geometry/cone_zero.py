@@ -84,6 +84,44 @@ def projection_bounds(u, theta, g, arena, *, order=8, carry=None):
             return A+bc[0]+ds[0], A+bc[1]+ds[1]
 
 
+def _near(v):
+    """v in floats, or None outside the range where _sign can neither overflow nor lose its slack to underflow."""
+    try:
+        v = tuple(map(float, v))
+    except OverflowError:
+        return None
+    return v if 2.**-450 <= max(map(abs, v)) <= 2.**450 else None
+
+
+def _rotated(theta, g):
+    """R(theta).g in floats for |theta| <= 1, then sum(|g|); None if g is out of range."""
+    g = _near(g)
+    if g is None:
+        return None
+    theta = tuple(map(float, theta))
+    s = theta[0]*theta[0]+theta[1]*theta[1]+theta[2]*theta[2]
+    cosine = sinc = versine = 1.
+    for k in range(20, 0, -2):    # cos, sin(x)/x and 2(1-cos)/x**2; the first term left out is below 2**-69
+        cosine = 1.-s*cosine/((k-1)*k)
+        sinc = 1.-s*sinc/(k*(k+1))
+        versine = 1.-s*versine/((k+1)*(k+2))
+    along = versine*(theta[0]*g[0]+theta[1]*g[1]+theta[2]*g[2])/2.
+    return (*(cosine*a+sinc*b+along*c for a, b, c in zip(g, _cross(theta, g), theta, strict=True)),
+            abs(g[0])+abs(g[1])+abs(g[2]))
+
+
+def _sign(u, rotated):
+    """The certain sign of u.R(theta).g, or 0 when only the exact enclosure can tell.
+
+    The error of value is below 64*2**-53*sum(|u|)*sum(|g|). The slack is 128 times that.
+    """
+    if u is None or rotated is None:
+        return 0
+    value = u[0]*rotated[0]+u[1]*rotated[1]+u[2]*rotated[2]
+    slack = 2.**-40*(abs(u[0])+abs(u[1])+abs(u[2]))*rotated[3]
+    return (value > slack)-(value < -slack)
+
+
 class _RootConeHandoff:
     """One endpoint root, from the cone attempt through the last plane proof."""
     __slots__ = ('owner', 'vertices', 'planes')
@@ -163,9 +201,9 @@ class BoundsMemo:
         return None
 
     def keep_triple(self, triples, attempt, entry):
-        _, delta, generators, _ = entry
+        _, delta, generators, rotated, _ = entry
         values = (delta, *(x for row in generators or () for x in row))
-        if self._keep(self.chart_lease, values, 9):
+        if self._keep(self.chart_lease, values, 9 if rotated is None else 25):
             triples[attempt] = entry
 
     def bounds(self, u, theta, g, arena, order, carry):
@@ -248,9 +286,13 @@ def plane_certificate(cell, literals, constraints, time, arena, *, detail=None, 
         planes = root_handoff.planes
     else:
         planes = _plane_candidates(literals, constraints, time, arena, shared)
+    near = tuple(map(_near, vertices))
     for name, sign, signed, endpoint in planes:
         if not any(signed):
             continue
+        rotated = _rotated(endpoint, signed)
+        if any(_sign(vertex, rotated) > 0 for vertex in near):
+            continue    # that vertex is outside, so its upper bound is positive at every order
         bounds, orders = [], []
         for vertex in vertices:
             pair, carry = None, {}
@@ -350,6 +392,7 @@ def certificate(cell, literals, constraints, time, arena, *, detail=None, bounds
                 tuple(x for _, _, normal, endpoint in planes for x in (*normal, *endpoint)), 1+3*len(planes)):
             root_handoff.planes = tuple(planes)
     attempts = 0
+    axes = [(u, maximum, _near(u)) for u, maximum in axes]
     for theta, entries in groups.items():
         for triple in combinations(entries, 3):
             attempts += 1
@@ -358,7 +401,7 @@ def certificate(cell, literals, constraints, time, arena, *, detail=None, bounds
             entry = None if triples is None else triples.get(attempts)
             if entry is None:
                 normals = tuple(row[2] for row in triple)
-                generators = None
+                generators = rotated = None
                 with G.V._work((*theta, *(x for row in normals for x in row)), arena.resource, convert_values=False):
                     arena.work(128)
                     first = _cross(normals[1], normals[2])  # the determinant's cross product is also the first generator
@@ -367,15 +410,17 @@ def certificate(cell, literals, constraints, time, arena, *, detail=None, bounds
                         sign = 1 if delta > 0 else -1
                         generators = tuple(tuple(sign*x for x in (_cross(normals[(i+1) % 3], normals[(i+2) % 3]) if i else first))
                                            for i in range(3))
+                        rotated = tuple(_rotated(theta, g) for g in generators)
                     first = None
-                entry = normals, delta, generators, set()
+                entry = normals, delta, generators, rotated, set()
                 if triples is not None:
                     bounds_memo.keep_triple(triples, attempts, entry)
-            normals, delta, generators, declined_axes = entry
+            normals, delta, generators, rotated, declined_axes = entry
             if not delta:
                 continue
-            for u, maximum in axes:
-                if u in declined_axes:
+            for u, maximum, near in axes:
+                # A negative projection leaves no order at which all three can be proved non-negative.
+                if any(_sign(near, r) < 0 for r in rotated) or u in declined_axes:
                     continue
                 carries = tuple({} for _ in generators)   # one per (u, g): sABD depends on both
                 for order in ORDERS:
