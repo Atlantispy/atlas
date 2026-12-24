@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev664 - 2026-12-24
+
+- The pinned desktop interface now accepts what Atlas sends when it opens or saves a project that holds a regional run ([#142](https://github.com/Atlantispy/atlas/issues/142)). Since `0.1.0.dev423` that has included a field naming the current build's sources, which the interface refused. It now accepts that field, the matching field on a job continued by another build, and the early job phase. Any other unknown field is still refused, and older replies still open.
+- These source records are not shown or sent to the browser.
+- The desktop now says when there isn't enough free memory, or when a required dependency is missing, instead of reporting an invalid response.
+- Checked with replies from Atlas's own small job and bundle fixtures. No desktop application was built. The desktop still can't read jobs with more than 256 outputs, so #142 stays open.
+- `atlas-shared` remains at `0.1.53`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev663 - 2026-12-24
 
 - Added opt-in Stage 2 live wiring for `method='conservative-plm'` (`atlas.spatial-conservative-transport.v2`, [#138](https://github.com/Atlantispy/atlas/issues/138)). `spatial_owner.py` still defaults to `implicit-upwind` (`v1`), whose calculation, constructor arguments and checkpoint identity are unchanged.

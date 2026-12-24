@@ -1838,10 +1838,10 @@
     },
     {
       "id": "atlas.desktop.regional-response",
-      "purpose": "Read regional results with optional column limits. Use the original bundle for historical outputs and prevent continuation after a source mismatch.",
+      "purpose": "Read regional results with optional column limits, and jobs and bundles that name the build that wrote or read them. Use the original bundle for historical outputs and prevent continuation after a source mismatch.",
       "module": "desktop/ui-snapshot.json",
       "process": "Display a regional output or save and load a combined world",
-      "entry_point": "evolution-data.mjs output, bundle-data.mjs decodeBundleResponse and world-manager.mjs historicalResult",
+      "entry_point": "evolution-data.mjs output, decodeEvolutionStatus and decodeEvolutionResult, bundle-data.mjs decodeBundleResponse and world-manager.mjs historicalResult",
       "owner": "Atlas desktop",
       "consumers": ["Regional evolution", "Save World", "Load World"],
       "classification": "END_CONSUMER_REQUIRED",

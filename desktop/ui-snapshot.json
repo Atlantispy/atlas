@@ -2,9 +2,9 @@
   "schema": "atlas.desktop-ui-snapshot.v1",
   "files": {
     "app.mjs": "dd5fd78b0439828aa2e68b55cbac83f57daa082c7ba0d7af6f06d22669cba4e6",
-    "bundle-data.mjs": "86260133ae59b41eb8338117ef12f5526e0358d3dbc57d0c9e0d8ff6ad624dee",
-    "evolution-data.mjs": "b8382f645565c42f481257dd0936ccf3bc90cc460b5a0335200da85710e475af",
-    "evolution-manager.mjs": "efe1ba724afee1f7d06688ddc43264e4371e6d88eb58dcd9b000dee2db7d71a2",
+    "bundle-data.mjs": "e6f336b9ba2261fd604404f9046fdafcb79b70581699d841273fb392067a446c",
+    "evolution-data.mjs": "d696292f988030d8d7f97a54fab0b7907a40bc623c03955d6e1d8a56012d3a1a",
+    "evolution-manager.mjs": "30d54ea485f56aee4a9e2324f3dd879db85d70eafdbffbef73d413ecaf92339e",
     "evolution-ui.mjs": "5c9756ebf6804446454e4c66a2b0212a1ea864d8d1bcb8c10af2ea065701e30b",
     "evolution-views.mjs": "cb78b64fa66ca96e81e44469c4d55288c65aad6a676d99c5997c7b1f05205786",
     "fonts.css": "f049005f4edbe46b0f4f848516ffb88965d10a9d15214665de476ce7e7f15ba6",
