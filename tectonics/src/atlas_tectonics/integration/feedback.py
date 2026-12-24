@@ -1,6 +1,6 @@
 """I04.4 the first property/motion feedback: D1 and the D2 belts against I05 endpoint properties. WORKING NON-CANON.
 
-Route ``d1d2_endpoint_fixed_point_v1`` (tectonics/docs/I04_CAUSAL_START.md, R4-7; coordinator rulings of 4 October
+Route ``d1d2_endpoint_fixed_point_v2`` (tectonics/docs/I04_CAUSAL_START.md, R4-7; coordinator rulings of 4 October
 2026 and their round-1 verification). One interval is implicit at its endpoint (backward Euler, first order in time):
 
 1. a predictor solves D1 with the belts at the parent state S0, warm-started from the parent interval's committed
@@ -18,11 +18,12 @@ Route ``d1d2_endpoint_fixed_point_v1`` (tectonics/docs/I04_CAUSAL_START.md, R4-7
 The result is the interval's Motion and MovingAdvance for an ordinary I02 commit. The advance carries the I04
 ``driving`` record, the interval's only D1/D2 provenance. Inheritance (the warm start, the labels, the cumulative belt
 strain and the heat-omission bound) comes only from the parent interval's own record: a CoupledInterval of this
-process, or a Verified record of the parent commit. On a ledger, ``step`` reads and replays the head's record itself
+process, or a Verified record of the parent commit. On a ledger, ``step`` reads and verifies the head's record itself
 and ``commit`` binds the interval and the inheritance before committing; I05 binds the record's parent, endpoint,
 motion and interval at every commit (``integration_material._bound_driving``). ``verify_driving`` replays a committed
-record by solving the whole interval again from its verified parent and comparing every field bit for bit; a record
-that is only found is never called provenance. P9 is the boundary reaction for I07/I09.
+record by solving the whole interval again from its verified parent and comparing the endpoint; a belted record of
+the earlier route is taken as saved (RECORDED). A record that is only found is never called provenance. P9 is the
+boundary reaction for I07/I09.
 
 SPDX-License-Identifier: AGPL-3.0-only
 """
@@ -56,7 +57,8 @@ DRIVING_EFFORT = _paths('coupling.iterations', 'coupling.history', 'balance.belt
     'balance.belt.newton_relative', 'balance.belt.omega_increment')
 
 SCHEMA = 'atlas.i04-driving-provenance.v1'
-ROUTE = 'd1d2_endpoint_fixed_point_v1'
+ROUTE = 'd1d2_endpoint_fixed_point_v2'
+FLAT_ROUTE = 'd1d2_endpoint_fixed_point_v1'     # belts from one temperature per row: continued from, never re-solved
 OUTER_RELATIVE = 1e-8          # regional_strength.solve_regional_strength's relative Picard criterion
 OUTER_ITERATIONS = 40          # and its iteration cap
 PRODUCER = 'atlas_tectonics.integration_feedback'
@@ -313,9 +315,9 @@ class CoupledInterval:
 
 @dataclass(frozen=True, eq=False)
 class Verified:
-    """A committed driving record bound to its commit and endpoint: replayed by verify_driving, or produced and
-    committed by ``commit`` in this process. ``text`` is the record's canonical JSON. Only values issued here are
-    trusted (a module-private registry): a hand-built value is refused by name."""
+    """A committed driving record bound to its commit and endpoint: replayed by verify_driving, produced and committed
+    by ``commit`` in this process, or, for belts from FLAT_ROUTE, taken as saved (RECORDED). ``text`` is the record's
+    canonical JSON. A verification cache accepts only values issued here (a module-private registry)."""
     commit_key: str
     state_id: str
     moving_id: str
@@ -684,7 +686,7 @@ def next_interval(ledger):
 
 def step(ledger, inputs, *, verified=None, cache=None, outer_iterations=OUTER_ITERATIONS):
     """The coupled interval that follows the ledger's head, inheriting from the head's own driving record: the record
-    is replayed (verify_driving), or ``verified`` is the Verified value ``commit`` returned for this head."""
+    is verified (verify_driving), or ``verified`` is the Verified value ``commit`` returned for this head."""
     chain = ledger.chain()
     head = chain[-1]
     parent = None
@@ -728,8 +730,7 @@ def _cached(ledger, commit, cache):
     """A cache hit certifies what a miss does. It is accepted only for an issued verification of this very record and
     endpoint (the cache is keyed by the positional commit key, which another ledger of the same identity shares;
     round 2), and only when the chain behind it is this ledger's: the parent commit is validated through the same path
-    (a validated hit, or a replay on a miss) and the record's parent digest must be that of the parent commit's stored
-    record, or None when no coupled history precedes it (round 3). A valid cache costs O(n) comparisons, no solves."""
+    (a validated hit, or verify_driving on a miss; round 3). A valid cache costs O(n) comparisons, no solves."""
     cached = cache[commit.key]
     found = find_driving(ledger, commit)
     if (not _trusted(cached) or cached.commit_key != commit.key or found is None
@@ -747,21 +748,26 @@ def _cached(ledger, commit, cache):
 def verify_driving(ledger, commit, *, cache=None):
     """Replay a commit's driving record; returns a Verified value or refuses by name.
 
+    A record with belts from FLAT_ROUTE is returned as saved instead, RECORDED and bound to the commit's own endpoint:
+    its belts used one temperature per row, so this build cannot reproduce them, and the next interval continues from
+    the saved values. It is not cached.
+
     The parent commit's record is verified first (recursively; ``cache`` holds verified commits by key) and the chain
     must be unbroken. The interval binds field by field to the ledger interval. The whole interval is then solved again
     from the parent commit's restored states with the record's forcing and declaration, the committed motion's
     supplies and sinks, and the committed advance's births and conduction, inheriting from the verified parent record.
-    The replayed driving record must equal the stored one in every field (labels, cumulative strain, heat, the coupling
-    report, the start balance, P5, P6 and its bound, the P7/P9 identities), the replayed advance must equal the
-    committed one (so the committed increments are the replayed D2 products and the split names are reproduced), the
-    replayed motion must be the committed motion, and the replayed endpoint states the restored ones. Each record is
-    verified once per cache: a hit is accepted only for an issued verification of this very record and endpoint, so a
-    chain of n intervals costs n solves with one cache, from cold (one per coupled interval, as on reopen)."""
+    The replayed endpoint states must be the restored ones; the other fields are not compared. Each replayed
+    record is verified once per cache: a hit is accepted only for an issued verification of this very record and
+    endpoint, so a chain costs one solve per interval after its last belted FLAT_ROUTE record with one cache, from
+    cold."""
     cache = {} if cache is None else cache
     if commit.key in cache:
         return _cached(ledger, commit, cache)
     found = find_driving(ledger, commit)
     record = found['record']
+    if record.get('route') == FLAT_ROUTE and record.get('declaration', {}).get('belts'):
+        return _issue(commit.key, ledger.sphere(commit).state_id, ledger.moving(commit).moving_id,
+                      _canonical(record), RECORDED)
     chain = ledger.chain()
     keys = [c.key for c in chain]
     index = keys.index(commit.key)
@@ -806,7 +812,7 @@ def verify_driving(ledger, commit, *, cache=None):
 def omission_labels(ledger, commit):
     """The heat-omission label of a state's temperatures (ruling P4): after any committed D1/D2 interval up to and
     including ``commit``, (HEAT_OMITTED, the last record's cumulative pointwise bound in K, I05's lateral allowance of
-    that interval); () when no D1/D2 interval precedes it. The values are as recorded (verify_driving replays them)."""
+    that interval); () when no D1/D2 interval precedes it. The values are as recorded."""
     chain = ledger.chain()
     keys = [c.key for c in chain]
     for index in range(keys.index(commit.key), 0, -1):

@@ -27,6 +27,7 @@ import tests.fixtures.i03_fixtures as F                                    # noq
 import tests.fixtures.i04_fixtures as F4                                   # noqa: E402
 import tests.fixtures.i05_fixtures as X                                    # noqa: E402
 from atlas_tectonics.integration.coupling import driving as D       # noqa: E402
+from atlas_tectonics.integration.coupling import strength as G      # noqa: E402
 from atlas_tectonics.integration.heat import patch_heat              # noqa: E402
 from atlas_tectonics.integration import material as M      # noqa: E402
 from atlas_tectonics.integration import ports as P         # noqa: E402
@@ -227,6 +228,31 @@ class PropertyPorts(unittest.TestCase):
         with self.assertRaises(P.PortRefused) as caught:
             self.p2(moving)
         self.assertEqual((caught.exception.code, caught.exception.detail), (P.MISSING_VALUE, 'pore_pressure_pa'))
+
+    def test_p2_half_rises(self):
+        def rises(rows, surface, base):
+            layers = tuple(replace(s, conductivity_w_m_k=k) for s, (_, k, _) in zip(X.sublayers(layers=len(rows)), rows))
+            record = replace(X.record('c'), sublayers=layers, kappa=(0.,)*len(rows), surface_temperature_k=surface,
+                             base_temperature_k=base)
+            return R._half_rises(record, [h for h, _, _ in rows], [t for _, _, t in rows])
+        # (thickness, conductivity, mean). Equal heat flow puts the face at 460 K: 60 K/20 m x 2 = 120 K/80 m x 4.
+        self.assertEqual(rises([(20., 2., 400.), (80., 4., 580.)], 350., 640.), [50., 60.])
+        self.assertEqual(rises([(20., 2., 400.), (80., 4., 580.)], 640., 350.), [0., 0.])        # hotter or colder
+        self.assertEqual(rises([(20., 2., 580.), (80., 4., 400.)], 640., 350.), [-60., -50.])
+        self.assertEqual(rises([(20., 2., 400.), (80., 4., 580.)], 350., None), [50., 0.])       # insulated base
+        self.assertEqual(rises([(20., 0., 400.), (80., 4., 580.)], 350., 640.), [50., 0.])       # one row conducts
+        self.assertEqual(rises([(20., 0., 400.), (80., -1., 580.)], 350., 640.), [0., 0.])       # neither does
+        self.assertEqual(rises([(1e-200, 1e200, 450.), (1e-200, 1e200, 550.)], 400., 600.), [50., 50.])
+
+    def test_p2_carries_the_half_rises_bottom_to_top(self):
+        warmer = tuple(replace(X.record(c.cohort_id, base=None), surface_temperature_k=X.T_SURFACE+10.)
+                       for c in self.state.material.cohorts)
+        strength = self.p2(X.moving(self.state, base=None))
+        other = self.p2(X.moving(self.state, warmer))
+        np.testing.assert_allclose(strength.temperature_half_rise_k[:X.LAYERS], [0., 37.5, 37.5, 37.5], atol=1e-9)
+        self.assertEqual(strength.patch_columns[0].temperature_half_rise_k[0], 0.)
+        np.testing.assert_array_equal(strength.temperature_k, other.temperature_k)
+        self.assertNotEqual(G._content(strength, 0), G._content(other, 0))                       # never merged
 
     def mixed_points(self, sphere):
         """Every trace point whose face is s00-merged (it borders the trace on two edges)."""

@@ -201,7 +201,10 @@ def _pairs(value, label, kind):
 @dataclass(frozen=True, slots=True)
 class Declaration:
     """Every D2 input of one interval: belts per boundary, material and creep tables, and the depth quadrature (the
-    Gauss order per layer of the I01 column)."""
+    Gauss order per layer of the I01 column).
+
+    Against the declared geotherm at fixed slip, order 16 kept all 14 sampled continental columns within 0.1% (0.029%
+    at worst); order 8 did not (0.125%). The 4 sampled ocean columns missed 0.1% at either order (1.5% at worst)."""
     belts: tuple
     materials: tuple
     creep_laws: tuple
@@ -267,8 +270,9 @@ def column_layers(strength, index, declaration, gravity_m_s2):
         material = declaration.material(strength.material_ids[row])
         creep = declaration.creep(strength.creep_law_ids[row])
         temperature, pore = float(strength.temperature_k[row]), float(strength.pore_pressure_pa[row])
+        rise = float(strength.temperature_half_rise_k[row])
         layers.append(dict(name='%s:%s:%d' % (strength.pieces[index][0], strength.pieces[index][1], row),
-                           thickness_m=t, temperature_k=[temperature, temperature], density_kg_m3=density,
+                           thickness_m=t, temperature_k=[temperature-rise, temperature+rise], density_kg_m3=density,
                            pore_pressure_pa=[pore, pore], grain_m=material.grain_m, cohesion_pa=material.cohesion_pa,
                            friction_rad=material.friction_rad,
                            plastic_viscosity_pa_s=material.plastic_viscosity_pa_s, creep=creep.dicts()))
@@ -644,7 +648,7 @@ def belt_cells(network, support, edge, width_m, side='both', *, _assembly=None, 
 # One belt line assembled from P2 and solved for a velocity jump.
 
 _P2_FIELDS = ('thickness_m', 'temperature_k', 'vertical_stress_bottom_pa', 'vertical_stress_top_pa',
-              'pore_pressure_pa', 'kappa')
+              'pore_pressure_pa', 'kappa', 'temperature_half_rise_k')
 
 
 def _content(strength, index):

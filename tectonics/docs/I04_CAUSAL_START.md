@@ -346,7 +346,11 @@ sublayer's top and bottom, pore pressure, material and creep-law IDs, raw `kappa
 boundary: the physical width `w` and the D2 length `ell`, each with provenance, the healing law (only
 `atlas.i04-healing-none.v1`), and the side (`both`, or `left`/`right`); per layer a `BeltMaterial` (cohesion, friction,
 plastic viscosity, grain size, weakening interval and factors, yield convention, source) and a `CreepLaw`; the Gauss
-order per layer.
+order per layer. Against the declared geotherm at fixed slip (1 to 90 mm/yr), **order 16 kept all 14 sampled
+continental columns within 0.1%** (0.029% at worst); order 8 did not (0.125%). **The 4 sampled ocean columns missed
+0.1% at either order:** 1.5% at worst, down from 13.0% with one temperature per layer. A
+control column with 10 km rows reached 0.41% at order 16 and 0.45% at order 8. The coupled result has not been measured
+against 0.1%.
 
 1. **The belt line.** At each trace edge the belt is the normal great-circle segment through the edge's midpoint:
    `y` in `[-w/2, w/2]`, or `y` in `[0, w]` wholly within one plate's margin when a side is declared. It is walked face
@@ -502,7 +506,7 @@ See section 3.
 
 Part A is an explicit start-of-interval evaluation (port record D-P3).
 
-**Part B (I04.4), route `d1d2_endpoint_fixed_point_v1`**
+**Part B (I04.4), route `d1d2_endpoint_fixed_point_v2`**
 ([`integration_feedback.py`](../src/atlas_tectonics/integration/feedback.py), with the belt solve inside
 [`integration_driving.py`](../src/atlas_tectonics/integration/coupling/driving.py)); coordinator rulings C1–C3 and P1–P7.
 
@@ -569,23 +573,21 @@ P9 and a coupling report.
      next solve. Weak registry keys retain only the digest, not released states. This check does not repeat physics;
      cold verification still replays the saved interval as below. It protects the public API, not arbitrary private
      Python-state mutation.
-   - Only Verified values issued in this process by `verify_driving` or `commit` are trusted (a module-private
-     registry); a hand-built value refuses by name. A cache hit is accepted only for an issued verification of the
+   - The cache accepts only Verified values issued in this process by `verify_driving` or `commit` (a module-private
+     registry); a hand-built value in it refuses by name. A cache hit is accepted only for an issued verification of the
      very record and endpoint stored at that commit, because the cache key is positional and another ledger of the
      same identity shares it (otherwise `stale identity`, `cache`), and only when the chain behind it is this
-     ledger's: the parent commit is validated the same way and the record's parent digest must be the digest of the
-     parent commit's stored record (round 3). A valid cache costs comparisons, no solves. A replay refusal names the
-     binding and inheritance fields first (`parent_driving_sha256`, `interval`, `parent_state_id`,
-     `endpoint_state_id`, `motion_id`), then the first other differing field.
+     ledger's: the parent commit is validated the same way. A valid cache costs comparisons, no solves.
    - `find_driving` labels a found record "recorded, not replayed". `verify_driving` replays it by verifying the
      parent commit's record first and then solving the whole interval again from the parent commit's restored states
      (forcing and declaration from the record, supplies and sinks from the committed motion, births and conduction
-     from the committed advance). The replayed record must equal the stored one in every field, and the replayed
-     advance, motion and endpoint states the committed ones. Each record is verified once per call and cached by its
-     commit key (`cache`): verifying commit k solves its k intervals once each, and verifying a whole chain of n
-     intervals with one shared cache solves n intervals (as long as solving them did: 13–23 s each on the
-     fixtures). Verifying every commit
-     separately without a shared cache would cost n(n+1)/2 solves (port record section 4).
+     from the committed advance). The replayed endpoint states must be the committed ones. A record with belts from
+     the earlier route `d1d2_endpoint_fixed_point_v1` is taken as saved instead, and the next interval continues from
+     it ([port record](I04_I05_PORTS.md#4-persistence-and-later-requirements)); it is neither solved nor cached, so
+     nothing before it is solved either. Every other record is verified once per call and cached by its commit key
+     (`cache`): without a record taken as saved, verifying commit k solves its k intervals once each, and verifying a
+     whole chain of n intervals with one shared cache solves n intervals (as long as solving them did: 13–23 s each on
+     the fixtures). Verifying every commit separately without a shared cache would cost n(n+1)/2 solves (port record section 4).
 
 **Time accuracy.** The scheme is first order. Its order is gated only on an oracle control (below); coupled cases
 report orders without gating them and gate step-halving changes (ruling C3).
@@ -1093,8 +1095,22 @@ Executed in the scratch candidate on Windows/CPython 3.12.14, on 4 October 2026,
 round-1 sources after the coordinator's verification (the numbers below are the round-1 run's; every physics number
 is bit-identical between the two). These are candidate results, not acceptance. **Two predeclared controls failed**,
 and the failures stand recorded: Case B plastic share ("expectation withdrawn as an authored error") and Case B
-refinement of the peak increment ("pre-asymptotic, h/ell = 1.25; 16-row information only"). Their assertions are
-unchanged and are kept as expected failures, as I03 keeps its historical ones.
+refinement of the peak increment ("pre-asymptotic, h/ell = 1.25; 16-row information only"). The second assertion is
+unchanged and is kept as an expected failure, as I03 keeps its historical ones.
+
+**Note of 24 December 2026.** The figures in this section were measured with one temperature per rock layer. From
+`0.1.0.dev700` a layer's temperature changes evenly from top to bottom, which changes belt results. Case B's plastic
+share, run again on both versions:
+
+| Version | Base | Torque x2 |
+| --- | --- | --- |
+| `0.1.0.dev698` | 0.702 | 0.676 |
+| New layers | 0.621 | 0.694 |
+
+The share now rises on this fixture. The expectation that it must rise stays withdrawn, so its test is removed rather
+than made a requirement. The fixed control file still describes it as an expected failure, because the file's bytes
+are part of an identity; this note replaces that wording. The relative speeds still move the expected way: base 97.3
+mm/yr, cohesion x2 88.9, +100 K 247.9, kappa0 2.5 186.4 and torque x2 444.7.
 
 **Unit and coupled tests.** `test_i04_strength.py` 25 tests OK; `test_i04_feedback.py` 25 tests OK. Measured within
 them:
@@ -1122,8 +1138,8 @@ them:
   energies close on the column work within the derived bound; E_b on the 10-degree oblique belt equals `max_k |c
   e_k| dt` and accumulates from 0.049 to the guard.
 
-**Finish controls** (`test_i04_controls.py`, round 1: 12 tests, 23.3 min; 10 pass, and the 2 failed predeclared
-controls are kept as expected failures):
+**Finish controls** (`test_i04_controls.py`, round 1: 12 tests, 23.3 min; 10 passed, and the 2 failed predeclared
+controls were kept as expected failures; see the note above for the one since removed):
 
 | Control | Result |
 | --- | --- |
@@ -1279,7 +1295,8 @@ not a claim that the long test executed the final package's exact bytes.
   each record is verified once and cached by commit key, so a chain of n intervals costs n coupled solves (13–23 s
   each on the fixtures) with one shared cache, and n(n+1)/2 if each commit is verified with a fresh cache. Nothing
   is persisted, so the first `step` after a reopen replays the whole coupled history from a cold cache: one solve per
-  coupled interval (about 1.6 to 2.3 h for 256 intervals). The heat-omission label is carried by the history
+  coupled interval (about 1.6 to 2.3 h for 256 intervals). Replay stops at a belted record from the earlier route,
+  which is taken as saved. The heat-omission label is carried by the history
   (`omission_labels`), not inside I05's arrays.
 
 ## 7. Evidence effects

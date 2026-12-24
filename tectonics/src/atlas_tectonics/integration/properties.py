@@ -10,7 +10,7 @@ Both values come from one MovingState at one common endpoint (the state's own ti
   the I01_GPE linear representation, exactly consistent with the conserved heat). Thermal buoyancy enters only
   through the temperature; reference mass is never edited, and an inventory guard ties the column to the I03 mass.
 - P2 strength state (``strength_port``) on a piece support (amendment of 4 October 2026): per piece and sublayer,
-  thickness, temperature, the lithostatic vertical stress at the sublayer's bottom and top from the same I01_GPE
+  thickness, mean temperature and half of its rise from top to bottom, the lithostatic vertical stress at the sublayer's bottom and top from the same I01_GPE
   representation and datum (dry, zero surface load; not the mean pressure), the declared pore pressure, material and
   creep law, and raw kappa on the same material-point support P6 uses. Only the zero-healing law is admitted.
 - P3 rigidity is a declared input carried unchanged and re-checked against the P1 thicknesses (``carried_core``); it is
@@ -37,7 +37,9 @@ from atlas_tectonics._validation import named_array_record_id
 
 
 PIECE_SUPPORT = 'atlas.i05-piece-support.v1'
-STRENGTH_SCHEMA = 'atlas.i05-positioned-strength-state.v1'
+STRENGTH_SCHEMA = 'atlas.i05-positioned-strength-state.v2'
+STRENGTH_ROWS = ('thickness_m', 'temperature_k', 'vertical_stress_bottom_pa', 'vertical_stress_top_pa',
+                 'pore_pressure_pa', 'kappa', 'temperature_half_rise_k')
 HEALING_NONE = 'atlas.i04-healing-none.v1'
 EPS = 2.**-52
 
@@ -242,6 +244,7 @@ class PatchStrengthColumn(_state._Immutable):
     vertical_stress_top_pa: tuple
     pore_pressure_pa: tuple
     kappa: tuple
+    temperature_half_rise_k: tuple
     material_ids: tuple
     creep_law_ids: tuple
 
@@ -271,6 +274,7 @@ class StrengthState(_state._Immutable):
     vertical_stress_top_pa: np.ndarray = field(repr=False)
     pore_pressure_pa: np.ndarray = field(repr=False)
     kappa: np.ndarray = field(repr=False)
+    temperature_half_rise_k: np.ndarray = field(repr=False)
     material_ids: tuple
     creep_law_ids: tuple
     patch_columns: tuple
@@ -281,20 +285,44 @@ class StrengthState(_state._Immutable):
         raise TypeError('StrengthState is issued by strength_port()')
 
 
+def _half_rises(record, thickness, temperature):
+    """Half of each sublayer's temperature rise from top to bottom, top down, from the stored means.
+
+    Neighbours share the face temperature at which steady conduction carries the same heat through both; the surface
+    and base are the record's own (an insulated base takes the last mean). A row keeps its mean and rises linearly by
+    the smaller gap to its two faces, or stays flat at an extremum. A conductivity that is not positive and finite
+    conducts nothing: a face takes its conducting neighbour's temperature, and has none between two such rows.
+    """
+    ratios = []                         # k/h as whole numbers: no overflow, and one rounding per face
+    for s, h in zip(record.sublayers, thickness):
+        k = s.conductivity_w_m_k
+        (kn, kd), (hn, hd) = (k.as_integer_ratio(), h.as_integer_ratio()) if 0. < k < math.inf and h > 0. \
+            else ((0, 1), (1, 1))
+        ratios.append((kn*hd, kd*hn))
+    faces = [record.surface_temperature_k]
+    for a, b, (gn, gd), (hn, hd) in zip(temperature, temperature[1:], ratios, ratios[1:]):
+        above, below = gn*hd, hn*gd
+        faces.append(a+(b-a)*(below/(above+below)) if above or below else math.nan)     # nan: both rows stay flat
+    faces.append(temperature[-1] if record.base_temperature_k is None else record.base_temperature_k)
+    return [min(abs(T-a), abs(b-T))*(1 if a < b else -1) if a < T < b or a > T > b else 0.
+            for a, T, b in zip(faces, temperature, faces[1:])]
+
+
 def _strength_rows(piece, record, thickness, temperature, gravity, reference_k):
     """Unchanged lithostatic closure, applied to one actual column."""
     stress = [0.]
     for s, t, T in zip(record.sublayers, thickness, temperature):
         effective = s.reference_density_kg_m3*(1-s.alpha_per_k*(T-reference_k))
         stress.append(stress[-1]+gravity*effective*t)
-    rows, materials, creeps = [[] for _ in range(6)], [], []
-    layers = zip(record.sublayers, thickness, temperature, stress[:-1], stress[1:], record.kappa)
-    for s, t, T, top, bottom, kappa in reversed(list(layers)):
+    rows, materials, creeps = [[] for _ in STRENGTH_ROWS], [], []
+    layers = zip(record.sublayers, thickness, temperature, stress[:-1], stress[1:], record.kappa,
+                 _half_rises(record, thickness, temperature))
+    for s, t, T, top, bottom, kappa, rise in reversed(list(layers)):
         if s.pore_pressure_pa is None or s.creep_law_id is None:
             name = 'pore_pressure_pa' if s.pore_pressure_pa is None else 'creep_law_id'
             raise P.PortRefused('piece (%r, %r) declares no %s' % (piece.face_id, piece.cohort_id, name),
                                 P.MISSING_VALUE, detail=name)
-        for column, value in zip(rows, (t, T, bottom, top, s.pore_pressure_pa, kappa)):
+        for column, value in zip(rows, (t, T, bottom, top, s.pore_pressure_pa, kappa, rise)):
             column.append(float(value))
         materials.append(s.material_id)
         creeps.append(s.creep_law_id)
@@ -323,15 +351,13 @@ def strength_port(moving, sphere, header, datum, *, healing_law_id):
     if header.support_id != _piece_support_id(sphere, pieces):
         raise P.PortRefused('the header names another piece support', P.INCOMPATIBLE_SUPPORT, detail='support_id')
     g, t_ref = datum.gravity_m_s2, datum.reference_temperature_k
-    offsets, rows, materials, creeps = [0], [[] for _ in range(6)], [], []
+    offsets, rows, materials, creeps = [0], [[] for _ in STRENGTH_ROWS], [], []
     material_support = _support.required(sphere.material)
     patches_of = { (p.face_id, p.cohort_id): material_support.patches_of_piece(p.face_id, p.cohort_id)
                   for p in pieces }
     actual_columns = _material._patch_columns(moving, sphere,
                     (p.patch_id for patches in patches_of.values() for p in patches))
     positioned, uniform = [], []
-    names = ('thickness_m', 'temperature_k', 'vertical_stress_bottom_pa',
-             'vertical_stress_top_pa', 'pore_pressure_pa', 'kappa')
     for index, piece in enumerate(pieces):
         _, record, thickness, temperature = _piece_column(moving, sphere, index, piece=piece, issued_prism=True)
         key = (piece.face_id, piece.cohort_id)
@@ -353,7 +379,7 @@ def strength_port(moving, sphere, header, datum, *, healing_law_id):
             values, ids, laws = _strength_rows(part, source, h, T, g, t_ref)
             positioned.append(_state._issue(PatchStrengthColumn, patch_id=patch.patch_id,
                 piece=key, area_m2=float(part.area_m2), material_ids=ids, creep_law_ids=laws,
-                **dict(zip(names, values))))
+                **dict(zip(STRENGTH_ROWS, values))))
         offsets.append(len(rows[0]))
     arrays = [_sphere._frozen(np.asarray(column, dtype=np.float64), np.float64) for column in rows]
     if not all(np.isfinite(a).all() for a in arrays):
@@ -364,14 +390,10 @@ def strength_port(moving, sphere, header, datum, *, healing_law_id):
                   healing_law_id=healing_law_id, materials=materials, creep_laws=creeps,
                   patch_columns=[p.record() for p in positioned], uniform_piece_columns=uniform,
                   piece_projection='reporting-only-unless-actual-patch-columns-identical')
-    field_names = ('thickness_m', 'temperature_k', 'vertical_stress_bottom_pa',
-                   'vertical_stress_top_pa', 'pore_pressure_pa', 'kappa')
-    named_arrays = (('offsets', offsets),) + tuple(zip(field_names, arrays))
+    named_arrays = (('offsets', offsets),) + tuple(zip(STRENGTH_ROWS, arrays))
     port_id = named_array_record_id(_json(record), named_arrays, _json)
     return _state._issue(StrengthState, header=header, pieces=pieces, healing_law_id=healing_law_id, offsets=offsets,
-                         thickness_m=arrays[0], temperature_k=arrays[1], vertical_stress_bottom_pa=arrays[2],
-                         vertical_stress_top_pa=arrays[3], pore_pressure_pa=arrays[4], kappa=arrays[5],
-                         material_ids=tuple(materials), creep_law_ids=tuple(creeps), port_id=port_id,
+                         **dict(zip(STRENGTH_ROWS, arrays)), material_ids=tuple(materials), creep_law_ids=tuple(creeps), port_id=port_id,
                          patch_columns=tuple(positioned), uniform_piece_columns=tuple(uniform))
 
 

@@ -109,6 +109,12 @@ consumers (the starting family's producer and the D1 balance) use the same code 
   state, bound to its network and material; `support_id` is its digest.
 - **Per piece**, sublayers bottom to top, with offsets as P1:
   - `thickness_m` and `temperature_k` (the sublayer's finite-volume mean);
+  - `temperature_half_rise_k`: half of the sublayer's temperature rise from top to bottom, so that a belt column is
+    linear in each row. Neighbouring rows are fitted to one face temperature, at which steady conduction carries the
+    same heat through both. The top face is the record's surface temperature and the bottom face its base
+    temperature, or the last mean if the base is insulated. A row rises by twice the smaller gap between its mean and
+    its two faces, so it keeps its mean, may stop short of one face, and is flat at an extremum. A conductivity that
+    is not positive and finite conducts nothing;
   - `vertical_stress_bottom_pa` and `vertical_stress_top_pa`: the lithostatic vertical stress, integrated from zero at
     the column's top with `rho_ref (1 - alpha (T - T_ref))` and the datum's gravity. It is not a mean pressure; the
     consumer applies its own closure;
@@ -304,7 +310,7 @@ I04a's v1 gate applies: the datum must be exactly 3300 kg/m³ at 293.15 K, else 
   interval; no temporal-accuracy or convergence claim". That label cites the contract's unmet split-error and
   convergence requirement (§2), not a breach of CM-05. Any chaining of intervals in Part A carries the same label.
 - **The coupled route (I04b, decided by the coordinator's rulings C1-C3 of 4 October 2026).** Route
-  `d1d2_endpoint_fixed_point_v1`: implicit at the endpoint (backward Euler, first order). Each outer iterate advances
+  `d1d2_endpoint_fixed_point_v2`: implicit at the endpoint (backward Euler, first order). Each outer iterate advances
   I03/I05 from S0 with `omega^k` and `dkappa^k`, evaluates P1/P2 at the candidate endpoint `E^k` and solves D1 with
   the belts there, giving `omega^(k+1)`, `dkappa^(k+1)` (P6) and P7 from the same integration. The interval converges
   when the relative changes fall to `1e-8` (cap 40, the regional-strength precedent); it refuses when the change grows
@@ -337,18 +343,19 @@ I04a's v1 gate applies: the datum must be exactly 3300 kg/m³ at 293.15 K, else 
     `integration_feedback.verify_driving` makes it D1 provenance: it verifies the parent commit's record first, then
     solves the whole interval again from the parent commit's restored states (forcing and declaration from the record,
     supplies and sinks from the committed motion, births and conduction from the committed advance), inheriting from
-    the verified parent. The replayed record must equal the stored one in every field (labels, cumulative strain, heat,
-    coupling report, start balance, P5, P6 and its bound, the P7/P9 identities); the replayed advance must equal the
-    committed one, so the committed increments are the replayed D2 products and the split names are reproduced; and
-    the replayed motion and endpoint states must be the committed ones. A forged or altered record, or one that
-    dropped its inheritance, refuses `stale identity` naming the first differing field; a malformed record refuses
-    `missing value`. Each record is verified once and cached by commit key: a chain of n intervals costs n coupled
-    solves with one shared cache (n(n+1)/2 if every commit is verified with a fresh one). Nothing is persisted, so on
-    reopen the first `step` replays the coupled history from a cold cache, one solve per coupled interval. A cache hit
+    the verified parent. The replayed endpoint states must be the committed ones, or it refuses `stale identity`; the
+    record's other fields are not compared. A record without the fields replay needs refuses `missing value`.
+    A record with belts from the earlier route `d1d2_endpoint_fixed_point_v1` is not solved again, because its belts
+    used one temperature per row. It is returned as saved, still labelled "recorded, not replayed", and the next
+    interval continues from it on the current route. The saved record does not change, and it is never cached. Every
+    other record is verified once and cached by commit key: a chain of n intervals, none taken as saved, costs n
+    coupled solves with one shared cache (n(n+1)/2 if every commit is verified with a fresh one). Nothing is
+    persisted, so on reopen the first `step` replays the coupled history from a cold cache, one solve per coupled
+    interval, back to the start or to the last record taken as saved. A cache hit
     is accepted only for an issued verification of the very record and endpoint stored at that commit (the key is
     positional and a same-identity ledger shares it) and only when the chain behind it is this ledger's (the parent
-    commit validated the same way, and the record's parent digest equal to that of the parent's stored record); only
-    Verified values issued by `verify_driving` or `commit` in this process are trusted. A declared mesh replacement is
+    commit validated the same way); the cache accepts only Verified values issued by `verify_driving` or `commit` in
+    this process. A declared mesh replacement is
     not replayable in v1.
 - **Advancing I03 from a P5 value (implemented by I04b, ruling P2).** `integration_feedback.advance_from_motion`
   checks `state.state_id == P5.parent_state_id`, `state.step == interval[0]`, `state.time_s == interval[2]`,

@@ -379,7 +379,8 @@ strength of the rock it crosses.
    short line at right angles to the boundary, as wide as the declared belt (for
    example 100 km), and splits it where it crosses the network's cells. Each piece
    is a column of the rock occupying that cell, read from I05's strength state:
-   temperatures, the weight of the rock above, pore pressure, and the weakening
+   temperatures (changing evenly from top to bottom of each layer), the weight of the
+   rock above, pore pressure, and the weakening
    history.
 2. **The columns share the load.** The pieces lie side by side across the boundary,
    so they carry one common force and one common direction of deformation; only
@@ -431,7 +432,7 @@ section 5.
 
 **What happens.** One interval is solved implicitly at its end
 ([`integration_feedback.py`](../../src/atlas_tectonics/integration/feedback.py), route
-`d1d2_endpoint_fixed_point_v1`). A first guess of the plate rotations comes from the
+`d1d2_endpoint_fixed_point_v2`). A first guess of the plate rotations comes from the
 balance with the belts at the start state. Each iteration moves the network and
 the rock's strain history with the current rotations, evaluates the belt
 resistance at the resulting end state, and solves the balance there again by
@@ -579,10 +580,11 @@ The result is an ordinary saved step. It carries a record of the forces, the
 solution, its labels and the record of the interval before it. The next interval
 takes its starting motion, labels and running totals only from that saved record,
 never from whoever calls it. A reopened history solves each saved interval again
-from the one before and compares every part of the record before calling it
-provenance; a forged, altered or disconnected record is refused, and a step solved
-for another interval cannot be saved. That check costs one solve per saved interval:
-a reopened history is replayed once, from the start, before it continues. Atlas also reports the boundary's reaction
+from the one before, and refuses it if the replayed end state differs from the saved
+one. The other parts of the record are not compared. A step solved for another
+interval cannot be saved. Belt intervals saved under the earlier route are taken as
+saved, not replayed. A reopened history is therefore replayed once before it
+continues, one solve per interval, back to the latest of those or to the start. Atlas also reports the boundary's reaction
 force for a later regional model.
 
 Before saving, Atlas also checks that the result is the unchanged object its solver

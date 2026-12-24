@@ -116,8 +116,9 @@ class CaseB(unittest.TestCase):
     """Direction (part_b case_b_direction) and the w and side disclosures. CaseBRefinement and CaseBLength hold the
     mesh refinement and the ell sensitivity: separate classes, so the runner spreads them.
 
-    Each predeclared criterion is its own test. The two that failed are kept, unchanged, as expected failures under
-    the coordinator's round-1 rulings (b1, b2): the FAIL stays recorded and is not re-gated."""
+    Each predeclared criterion is its own test. Two failed in round 1. The peak increment's refinement (ruling b2) is
+    kept as an expected failure. That doubling the torque raises the plastic share was withdrawn as an authored error
+    (ruling b1), so it is not tested; docs/I04_CAUSAL_START.md keeps its figures."""
 
     @classmethod
     def setUpClass(cls):
@@ -131,7 +132,7 @@ class CaseB(unittest.TestCase):
         REPORT['case_b_direction'] = dict(base=cls.base, **cls.runs)
 
     def test_each_declared_change_moves_the_speed_the_expected_way(self):
-        # the expected-failure sibling's operands exist and are finite (a renamed key must not hide in it)
+        # reported, not gated: the plastic share's direction was withdrawn (ruling b1)
         self.assertTrue(math.isfinite(self.runs['torque_x2']['plastic_share']))
         self.assertTrue(math.isfinite(self.base['plastic_share']))
         speed = self.base['v_rel_mm_yr']
@@ -139,14 +140,6 @@ class CaseB(unittest.TestCase):
         self.assertGreater(self.runs['warmer_100k']['v_rel_mm_yr'], speed)
         self.assertGreater(self.runs['kappa0_2_5']['v_rel_mm_yr'], speed)
         self.assertGreater(self.runs['torque_x2']['v_rel_mm_yr'], speed)
-
-    @unittest.expectedFailure
-    def test_doubling_the_torque_raises_the_plastic_share(self):
-        """Predeclared; FAILED (0.676 against 0.702). Expectation withdrawn as an authored error (ruling b1): at
-        fixed history the creep layers' work grows as U^(1+1/n) while the plastic layers' stress rises less (a factor
-        of 1.38 against 1.45 for the creep layers at 4.5 times the speed), and the localised weakening during the
-        faster interval lowers the plastic work further."""
-        self.assertGreater(self.runs['torque_x2']['plastic_share'], self.base['plastic_share'])
 
     def test_the_w_and_side_disclosures_are_reported(self):
         """Required, not gated: dependence on the authored width and on the declared placement."""

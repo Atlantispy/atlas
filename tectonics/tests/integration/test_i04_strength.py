@@ -301,7 +301,8 @@ class SlowBelts(unittest.TestCase):
                            layers[-1].bottom_temperature_k, None, (0.,)*len(layers),
                            M.BondRecord(c.cohort_id, False, 'INSIDE')) for c in state.material.cohorts),
             enthalpy_reference_k=Z.T_REF)
-        cls.line = G.build_line(state.network, P.trace_support(state.network), strength_of(state, moving),
+        cls.sublayers, cls.strength = layers, strength_of(state, moving)
+        cls.line = G.build_line(state.network, P.trace_support(state.network), cls.strength,
                                 Z.declaration(), F4.datum().gravity_m_s2, 0)
 
     def solve(self, speed_mm_yr, histories):
@@ -312,6 +313,18 @@ class SlowBelts(unittest.TestCase):
         self.assertLessEqual(abs(response['c']-.5), 4*G.EPS)
         return u, response, [G.resultant(cell.prep, factors, e, response['c'])[0] for cell, factors, e in
                              zip(self.line.cells, response['factors'], response['rates'], strict=True)]
+
+    def test_a_column_is_within_a_thousandth_of_its_declared_geotherm(self):
+        """The rows' rebuilt slopes against the declared linear rows at the kernel's highest order, at 10 mm/yr."""
+        declaration, gravity = Z.declaration(order=16), F4.datum().gravity_m_s2
+        prep, _, laws = G.prepare_column(self.strength, 0, declaration, gravity)
+        layers, _ = G.column_layers(self.strength, 0, declaration, gravity)
+        for layer, s in zip(layers, self.sublayers, strict=True):
+            layer['temperature_k'] = [s.top_temperature_k, s.bottom_temperature_k]
+        declared = W.prepare(layers, 128, closure=W.LITHOSTATIC, gravity=gravity)
+        value, known = (G.resultant(p, G.point_factors(p, laws, np.zeros(p.size)), 1e4/F.MYR_S/Z.WIDTH_M, .5)[0]
+                        for p in (prep, declared))
+        self.assertLessEqual(abs(value/known-1), 1e-3)
 
     def test_a_slow_belt_of_equal_cells_is_the_kernel_at_the_mean_rate(self):
         zero = [np.zeros(cell.prep.size) for cell in self.line.cells]

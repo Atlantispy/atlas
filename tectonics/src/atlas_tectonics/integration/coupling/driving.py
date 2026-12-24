@@ -80,7 +80,7 @@ NONCONVERGED = 'nonconverged balance'
 CODES = (NULLSPACE, DOUBLE_OWNERSHIP, MISSING_FORCE, UNSUPPORTED, INVALID, RESIDUAL, STALE, NONCONVERGED,
          'non-monotone belt response', 'unresolved inner solve')
 EVALUATION = 'explicit, single evaluation at the start of the interval; no temporal-accuracy or convergence claim'
-# I04.4 coupled route (d1d2_endpoint_fixed_point_v1): properties and the balance at the interval's endpoint.
+# I04.4 coupled route (d1d2_endpoint_fixed_point_v2): properties and the balance at the interval's endpoint.
 EVALUATION_ENDPOINT = ('implicit endpoint evaluation (backward Euler, first order in time); the interval is a fixed '
                        'point to its declared residual; I09 owns the final coupled convergence')
 EVALUATIONS = {'start': EVALUATION, 'end': EVALUATION_ENDPOINT}

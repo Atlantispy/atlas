@@ -470,6 +470,32 @@ class ProvenanceChain(_Provenance, unittest.TestCase):
         self.assertIn(caught.exception.detail, ('cache', 'parent_driving_sha256'))
         self.assertIs(B.verify_driving(ledger, head, cache=cache), replayed)   # a valid cache still certifies
 
+    def test_an_earlier_belted_record_is_continued_and_never_solved_again(self):
+        saved = self.first.advance.declared_driving()
+        ledger = self.make('earlier')
+        old = self.plain(ledger, self.first, dict(saved, route=B.FLAT_ROUTE)).head
+        with patch.object(B, 'coupled_interval', wraps=B.coupled_interval) as solve:
+            second = B.step(ledger, self.inputs)
+            B.commit(ledger, second, deadline=time.perf_counter()+600.)
+            head, cache = ledger.head(), {}
+            replayed = B.verify_driving(ledger, head, cache=cache)
+            self.assertIs(B.verify_driving(ledger, head, cache=cache), replayed)
+            self.assertEqual(B.verify_driving(ledger, old).status, B.RECORDED)
+            self.assertEqual(solve.call_count, 2)                      # the new interval and its one replay
+        self.assertEqual((replayed.status, set(cache)), (B.REPLAYED, {head.key}))
+        record = B.find_driving(ledger, old)['record']
+        self.assertEqual(record, dict(saved, route=B.FLAT_ROUTE))
+        self.assertEqual(second.advance.declared_driving()['parent_driving_sha256'], B._driving_digest(record))
+        # Without belts, or under any other route name, the record is not taken as saved: verification goes on.
+        for name, changes in (('belt-free', dict(route=B.FLAT_ROUTE, declaration=dict(saved['declaration'], belts=[]))),
+                              ('unknown', dict(route='another-route'))):
+            other = self.make(name)
+            commit = self.plain(other, self.first, dict(saved, **changes)).head
+            with patch.object(B, 'coupled_interval', side_effect=B.FeedbackRefused('solved', B.NONCONVERGED, name)), \
+                    self.assertRaises(B.FeedbackRefused) as caught:
+                B.verify_driving(other, commit)
+            self.assertEqual((caught.exception.code, caught.exception.detail), (B.STALE, 'replay'))
+
 
 class ProvenanceForged(_Provenance, unittest.TestCase):
     def test_forged_inherited_fields_refuse_by_name(self):
