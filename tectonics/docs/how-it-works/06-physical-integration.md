@@ -3234,6 +3234,27 @@ These bounds apply strictly to those two fixed problems—wider face bounds
 would allow larger redistribution—and imply no physical-destination,
 relative-accuracy, or global tie-policy claim.
 
+#### Keeping exact numbers short from one interval to the next
+
+Chosen volumes start the next interval, so long fractions in the certified
+ranges used to make every later interval longer. Three values are rounded to a
+power of two set by the range's own width (`wall_measures._own_step`, 2^-128 of
+it or less):
+
+- **Measured face and interface ranges, with their moments,** are rounded
+  outwards as they are recorded (`_outward_own`). The rounded range contains
+  the measured one. An exact range stays exact, and rounding is skipped if it
+  would push the range past the requested width.
+- **The volume error carried to the next interval** (true volume minus chosen
+  volume) is rounded outwards too.
+- **A carried start volume** is rounded down before the solver aims for it.
+  Rounding down means a cell that could empty still can.
+
+The choice itself, its balances and its tie rule don't change. Material stocks
+follow, because each is an end volume times a double. Finite stocks, and cells
+on the older `_close_record` route, carry an exact volume into the next
+interval, so shares of a tie can still add digits to those.
+
 #### Order-independent tie resolution on the optimal face
 
 When physical ordering succeeds (`problem is not None` in `select_geometry` or

@@ -3,6 +3,15 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev713 - 2026-12-24
+
+### Fixed
+
+- **Exact cell volumes and stocks no longer get much wider with every interval.** Atlas measures how much crosses each moving face as a certified range, then picks exact volumes inside those ranges. Most ranges were saved without rounding, some with over 90,000 bits. The picks inherited that, and each interval starts from the last one's picks. In one saved run, the widest end volume went from 8,446 to 225,177 bits in one interval. Atlas can't save a number over 8,388,608 bits. Each range is now rounded outwards when it is measured, by at most 2^-127 of its own width, so it still contains the true value. The volume error carried between intervals is rounded the same way. A carried start volume is rounded down by less than 2^-128 of its own certified range. How Atlas picks volumes doesn't change, and every balance is still exact. On that interval's saved input, no volume moved by more than 3e-39 m³, the same cells emptied, and picking took 14.6 s instead of 29.0 s (one run each) (#144).
+- Old saves still open and continue. A finite stock that is already wide keeps its width.
+- Fixed a memory test for closing a saved graph. It failed when Python hadn't yet freed an earlier copy.
+- The older closure route, which interval runs don't use, carries each cell's exact volume, so its numbers still grow, but more slowly.
+
 ## 0.1.0.dev712 - 2026-12-24
 
 ### Fixed

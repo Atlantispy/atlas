@@ -50,6 +50,18 @@ class PoseRoundingWidthTests(unittest.TestCase):
         self.assertGreaterEqual(added * added, _norm2(rounded, unrounded))
         self.assertLess(added, WIDTH_BOUND_RATIO * scale)
 
+    def test_range_rounded_to_its_own_step(self):
+        long = Q(1, 3**2000)
+        for low, high in ((Q(1, 3), Q(1, 3)+long), (-Q(2, 7), Q(5, 9)+long), (Q(0), long)):
+            with self.subTest(low=float(low), high=float(high)):
+                a, b = W._outward_own((low, high))
+                self.assertTrue(a <= low and high <= b)
+                self.assertLess((low-a)+(b-high), (high-low)*Q(2)**(1-W.OWN_GAP_BITS))
+                self.assertEqual({q.denominator & (q.denominator-1) for q in (a, b)}, {0})
+        self.assertEqual(W._outward_own((Q(1, 3), Q(1, 3))), (Q(1, 3), Q(1, 3)))    # exact stays exact
+        kept = (Q(1, 3), Q(2, 3))
+        self.assertEqual(W._outward_own(kept, Q(1, 3)), kept)                       # never past the asked width
+
     def test_ray_pose_rounding_enclosure_and_width(self):
         budget = R.WorkBudget(1 << 32)
         patterns = (

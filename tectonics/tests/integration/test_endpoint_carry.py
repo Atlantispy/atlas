@@ -131,6 +131,7 @@ class EndpointCarry(unittest.TestCase):
         receipts = record['physical_measure_receipts']
         self.assertTrue(receipts)
         bounds = SA._issue(SA.SpatialALEBounds, record, budget)
+        gc.collect()  # the bounds copied above can outlive their last use
         start = budget.reserved_bytes
         with LIVE_SPATIAL.record_access(bounds):
             whole = _close_graph(bounds, budget)

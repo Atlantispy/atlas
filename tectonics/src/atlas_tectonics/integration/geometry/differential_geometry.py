@@ -2005,6 +2005,7 @@ def _enclose_cartesian_face(interval, plate_id, layer, cell, axis, end, *,
             values, leaves, met = temporal[0], temporal[1], True
         if moments_only:
             values = ((Q(0), Q(0)), (Q(0), Q(0)), *values)
+        values = tuple(map(W._outward_own, values, (Q(0), Q(0), *widths) if moments_only else widths))
         result = dict(schema=MEASURE_SCHEMA, kind='fixed-cartesian-wall',
             interval_id=interval.interval_id if type(interval) is DifferentialInterval else None,
             plate_id=plate_id, source_key=source_key, source_cones=None if cones is None else
@@ -5520,6 +5521,7 @@ def _enclose_component_wall_resolved(support_id, record, component, layer, cell,
             error.component_moment_failure = _wall_failure_payload(record, query, budget, error,
                 budget_scope='component arena still live; failed integration scratch has unwound')
             raise
+        values = tuple(map(W._outward_own, values, widths))
         # An unmet wall leaves in an error, so it always gets rows of its own.
         known_id, known_face = (_box_owner._wall_cached(cell, axis, end)
                                 if met and _box_owner is not None and _box_owner._keep_faces else (None, None))
@@ -6025,6 +6027,7 @@ def enclose_component_interface(support, logical_cell_id, constraint_name, *,
                         rule = 'material-velocity-minus-actual-two-ray-face-velocity'
         else:
             raise V.VolumeError('fixed reservoir/native box interface needs its actual supplied FV flow, not rigid continuation')
+        values = tuple(map(W._outward_own, values, widths))
         result = dict(schema=MEASURE_SCHEMA, kind='component-moving-radial-interface', support_id=support.support_id,
             interval_id=record['interval_id'], logical_cell_id=logical_cell_id, constraint_name=constraint_name,
             other_support_id=other_id, other_logical_cell_id=other_logical_cell_id,
@@ -6068,6 +6071,12 @@ def _close_dual_differential_record(record, start_volumes_m3, material_quadratur
     try:
         augmented, _ = D.physical_record(record, material_quadrature_m3, geometry_volume_errors,
             stock_record, geometric_starts=start_volumes_m3, finite_measures=finite_measures)
+        for row in augmented['cells']:
+            low, high = map(W._decode, row['start_volume_bounds_m3'])
+            if low != high and row['cell_id'] in preferred:
+                # Rounded down, so a cell that could empty still can. A positive start stays positive.
+                value, step = Q(preferred[row['cell_id']]), W._own_step(low, high)
+                preferred[row['cell_id']] = value//step*step or value
         closed = D.select_geometry(augmented, budget=budget, preferred_starts=preferred,
                                    physical_surfaces=physical_surfaces)
     except V.VolumeError:
@@ -6107,7 +6116,7 @@ def _close_dual_differential_record(record, start_volumes_m3, material_quadratur
             continue
         selected = W._decode(row['end_volume_m3'])
         low, high = map(W._decode, row['true_end_volume_bounds_m3'])
-        low, high = max(low-selected, errors[key][0]), min(high-selected, errors[key][1])
+        low, high = W._outward_own((max(low-selected, errors[key][0]), min(high-selected, errors[key][1])))
         row['geometry_volume_error_m3'] = list(map(_qtext, (low, high)))
     selected = {r['face_id']: r for r in closed['selected_face_representatives']}
     issued = []
@@ -6295,7 +6304,8 @@ def _close_differential_record(record, start_volumes_m3, stock_record, budget, g
                 continue
             value = W._decode(row['end_volume_m3'])
             physical_end = tuple(map(W._decode, row['true_end_volume_bounds_m3']))
-            low, high = max(errors[key][0], physical_end[0]-value), min(errors[key][1], physical_end[1]-value)
+            low, high = W._outward_own((max(errors[key][0], physical_end[0]-value),
+                                        min(errors[key][1], physical_end[1]-value)))
             row['geometry_volume_error_m3'] = list(map(_qtext, (low, high)))
         closed['geometry_error_method'] = 'true-minus-booked volume; carried signed start error plus original directed stream intervals, intersected with true endpoint geometry'
     selected = {r['face_id']: r for r in closed['selected_face_representatives']}

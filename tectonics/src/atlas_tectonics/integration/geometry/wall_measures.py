@@ -115,6 +115,25 @@ def _outward(pair, quantum):
     return Q(a.numerator//a.denominator)*quantum, Q(-((-b.numerator)//b.denominator))*quantum
 
 
+# Certified ranges are chosen from, and the choices start the next interval. Unrounded, both got
+# much longer with every interval.
+OWN_GAP_BITS = 128
+
+
+def _own_step(low, high):
+    """A power of two at most 2**-OWN_GAP_BITS of this range's own width."""
+    return Q(2)**(_floor_log2(high-low)-OWN_GAP_BITS)
+
+
+def _outward_own(pair, width=None):
+    """The range rounded outwards to its own step. Exact ranges, and any this would push past ``width``, are kept."""
+    low, high = pair
+    if low == high:
+        return pair
+    short = _outward(pair, _own_step(low, high))
+    return pair if width is not None and short[1]-short[0] > width >= high-low else short
+
+
 def _rotated_normal(normal, omega, t0, t1, level, arena):
     """Midpoint vector and componentwise rigorous common error radius.
 
