@@ -1317,7 +1317,7 @@ def _clip(poly, line, identity, J, incidence=None, guard=None, classification=No
     return tuple(out)
 
 
-def _invariant_edge_plane(constraint, arena):
+def _invariant_edge_plane(constraint, arena, *, decoded_key=None):
     """Unoriented plane only: differential coaxial rays may reverse its normal.
 
     Every retained rotation must preserve the exact plane through both initial
@@ -1326,20 +1326,27 @@ def _invariant_edge_plane(constraint, arena):
     never replace a physical halfspace or its time-dependent sign.
     """
     from . import differential_geometry as G
-    if constraint['kind'] == 'snapshot-rotated':
-        normal = _invariant_edge_plane(constraint['constraint'], arena)
+    tag = decoded_key[0] if decoded_key is not None else None
+    kind = constraint['kind'] if decoded_key is None else None
+    if tag == 2 or kind == 'snapshot-rotated':
+        normal = _invariant_edge_plane(
+            constraint['constraint'], arena, decoded_key=decoded_key[3] if decoded_key is not None else None)
         if normal is None:
             return None
-        omega = G._load_vec(constraint['angular_velocity_rad_s'])
+        omega = decoded_key[2] if decoded_key is not None else G._load_vec(constraint['angular_velocity_rad_s'])
         with V._work((*normal, *omega), arena.resource, convert_values=False):
             return None if any(O._cross(normal, omega)) else normal
-    if constraint['kind'] != 'moving-ray-edge':
+    if tag != 3 and kind != 'moving-ray-edge':
         return None
-    rays = constraint['rays']
-    directions = tuple(G._load_vec(ray['direction']) for ray in rays)
-    rotations = tuple(w for ray in rays for w in
-        (*tuple(w for w, _ in G._history(ray.get('prior_rotations', ()))),
-         G._load_vec(ray['angular_velocity_rad_s'])))
+    if decoded_key is not None:
+        directions = tuple(d for d, _, _ in decoded_key[1])
+        rotations = tuple(w for _, vel, history in decoded_key[1] for w in (*(w for w, _ in history), vel))
+    else:
+        rays = constraint['rays']
+        directions = tuple(G._load_vec(ray['direction']) for ray in rays)
+        rotations = tuple(w for ray in rays for w in
+            (*tuple(w for w, _ in G._history(ray.get('prior_rotations', ()))),
+             G._load_vec(ray['angular_velocity_rad_s'])))
     arena.work(128)
     with V._work(tuple(q for v in (*directions, *rotations) for q in v), arena.resource, convert_values=False):
         normal = O._cross(*directions)
@@ -1467,7 +1474,7 @@ def _incidence_proof(record, face, arena, *, order, rigid_path, ordered_edges=No
 _FIXED_FACE_SECTION = ('fixed-face-ray-section',)
 
 
-def _shared_ray_paths(record, face=None, arena=None, *, rigid_path=None):
+def _shared_ray_paths(record, face=None, arena=None, *, rigid_path=None, decoded_key=None):
     """Exact symbolic rays retained by edges, including frozen older edges.
 
     A shared ray normally requires two independent active face lines. If the
@@ -1478,23 +1485,36 @@ def _shared_ray_paths(record, face=None, arena=None, *, rigid_path=None):
     No approximate endpoint or cancellation of nonparallel turns is used.
     """
     from . import differential_geometry as G
-    def rays(constraint):
-        if constraint['kind'] == 'moving-ray-edge':
+    rays_memo = {}
+    def rays(constraint, key=None):
+        cid = id(constraint)
+        if cid in rays_memo:
+            return rays_memo[cid]
+        if key is None and decoded_key is not None:
+            key = decoded_key(constraint)
+        tag = key[0] if key is not None else None
+        kind = constraint['kind'] if key is None else None
+        if tag == 3 or kind == 'moving-ray-edge':
+            raw = key[1] if key is not None else (
+                (G._load_vec(ray['direction']), G._load_vec(ray['angular_velocity_rad_s']),
+                 G._history(ray.get('prior_rotations', ()))) for ray in constraint['rays'])
             result = []
-            for ray in constraint['rays']:
-                direction = G._load_vec(ray['direction'])
+            for direction, velocity, prior in raw:
                 scale = next(q for q in direction if q)
                 direction = tuple(q/scale for q in direction)
-                history = tuple(tuple(q*dt for q in w) for w, dt in G._history(
-                    ray.get('prior_rotations', ())) if dt and any(w))
-                result.append((direction, history, G._load_vec(ray['angular_velocity_rad_s'])))
-            return frozenset(result)
-        if constraint['kind'] == 'snapshot-rotated':
-            at = G.W._decode(constraint['snapshot_offset_s'])
-            current = G._load_vec(constraint['angular_velocity_rad_s'])
-            return frozenset((direction, history+((tuple(q*at for q in w),) if at and any(w) else ()), current)
-                             for direction, history, w in rays(constraint['constraint']))
-        return frozenset()
+                history = tuple(tuple(q*dt if q else Q(0) for q in w) for w, dt in prior if dt and any(w))
+                result.append((direction, history, velocity))
+            out = frozenset(result)
+        elif tag == 2 or kind == 'snapshot-rotated':
+            _, at, current, inner = key if key is not None else (
+                2, G.W._decode(constraint['snapshot_offset_s']),
+                G._load_vec(constraint['angular_velocity_rad_s']), None)
+            out = frozenset((direction, history+((tuple(q*at if q else Q(0) for q in w),) if at and any(w) else ()), current)
+                            for direction, history, w in rays(constraint['constraint'], inner))
+        else:
+            out = frozenset()
+        rays_memo[cid] = out
+        return out
     def stationary(path):
         direction, history, omega = path
         values = (*direction, *(q for vector in (*history, omega) for q in vector))
@@ -1548,15 +1568,19 @@ def _shared_ray_paths(record, face=None, arena=None, *, rigid_path=None):
                 arena.keep((), len(contained))
             result[name] = result.get(name, frozenset()) | frozenset(contained)
     rectangle_axes = set()
-    fixed = {name: (G._load_vec(c['normal']), G.W._decode(c['offset']))
-             for name, c in record['constraints'].items() if c['kind'] == 'fixed-plane'}
+    fixed = {}
+    for name, c in record['constraints'].items():
+        if c['kind'] == 'fixed-plane':
+            key = None if decoded_key is None else decoded_key(c)
+            fixed[name] = (key[1], key[2]) if key is not None else (G._load_vec(c['normal']), G.W._decode(c['offset']))
     if arena is not None:
         # A declared moving edge may retain one exact unoriented plane even
         # though its authored rays move within it. Other known ray paths can
         # then be proved contained without claiming their histories identical.
         for name, constraint in record['constraints'].items():
             if name not in fixed:
-                normal = _invariant_edge_plane(constraint, arena)
+                normal = _invariant_edge_plane(
+                    constraint, arena, decoded_key=None if decoded_key is None else decoded_key(constraint))
                 if normal is not None:
                     fixed[name] = (normal, Q(0))
     if face is not None:

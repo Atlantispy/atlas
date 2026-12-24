@@ -404,12 +404,12 @@ def _fixed_world_line(one, two, arena):
         return point,direction
 
 
-def _physical_plane_key(constraint,arena):
+def _physical_plane_key(constraint,arena,*,rigid_path=None):
     """Exact unoriented physical plane/action, for incidence ONLY."""
     from . import differential_geometry as D
     from atlas_tectonics.integration.coupling import regional_inventory as R
     with arena.resource.reserve(4096+16*R._width(constraint),category='moving-interface-plane-identity'):
-        path=D._rigid_plane_path(constraint)
+        path=D._rigid_plane_path(constraint) if rigid_path is None else rigid_path(constraint)
         if path is None:
             return None
         with V._work(tuple(q for vector in path for q in vector),arena.resource,pairs=16, convert_values=False):
@@ -932,7 +932,8 @@ _compiled_leaf_factory = None  # set only by _private/integration/geometry/compi
 
 
 def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
-              literals, duration, widths, max_leaves, fallback, arena, _voxel_planes=None):
+              literals, duration, widths, max_leaves, fallback, arena, _voxel_planes=None,
+              _decoded_rays=None):
     """Enclose both directed physical streams, falling back on each time leaf.
 
     ``fallback(t0,t1,level)`` must enclose the SAME complete two-ray face, all
@@ -976,10 +977,23 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
         cut_signs = {}
         cut_specs = {}
         edge_keys = {}
+        decoded_by_id = {}
+        rigid_paths = {}
         for name, sign, item in cuts:
             cut_signs.setdefault(name, sign)
             cut_specs[name] = (sign, item)
-            edge_keys.setdefault(name, (0, _constraint_key(item), sign))
+            if name not in edge_keys:
+                ckey = decoded_by_id.get(id(item))
+                if ckey is None:
+                    ckey = _constraint_key(item)
+                    decoded_by_id[id(item)] = ckey
+                edge_keys[name] = (0, ckey, sign)
+
+        def rigid_path(constraint):
+            key = id(constraint)
+            if key not in rigid_paths:
+                rigid_paths[key] = D._rigid_plane_path(constraint, decoded_key=decoded_by_id.get(key))
+            return rigid_paths[key]
 
         def edge_order(name):
             if isinstance(name, tuple):
@@ -987,7 +1001,7 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
             return edge_keys[name]
         ordered_cuts = tuple(sorted((name for name, _, _ in cuts), key=edge_order))
         unique_ordered_cuts = tuple(dict.fromkeys(ordered_cuts))
-        physical_plane_keys={name:_physical_plane_key(item,arena) for name,_,item in cuts}
+        physical_plane_keys={name:_physical_plane_key(item,arena,rigid_path=rigid_path) for name,_,item in cuts}
         fixed = tuple((tuple(-q for q in p[:3]), -p[3]) for p in (O._box_planes(cell) if _voxel_planes is None else _voxel_planes)
             if not (p[3] >= 0 and p[3]*p[3] >= radius*radius*O._dot(p[:3], p[:3])))
         ordered_voxels = tuple(('voxel', i) for i in range(len(fixed)))
@@ -1001,14 +1015,21 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
         ordered_sections = tuple(n for n in ordered_all if isinstance(n, tuple) and n[0] in ('voxel', 'rectangle'))
         path_record = {'constraints': {name: item for name, _, item in cuts}}
         for i, (normal, offset) in enumerate(fixed):
-            path_record['constraints'][('voxel', i)] = dict(kind='fixed-plane',
-                normal=D._store_vec(normal), offset=D._qtext(offset))
-            physical_plane_keys[('voxel',i)]=_physical_plane_key(path_record['constraints'][('voxel',i)],arena)
+            voxel = dict(kind='fixed-plane', normal=D._store_vec(normal), offset=D._qtext(offset))
+            path_record['constraints'][('voxel', i)] = voxel
+            decoded_by_id[id(voxel)] = (0, tuple(Q(q) for q in normal), Q(offset))
+            physical_plane_keys[('voxel',i)]=_physical_plane_key(voxel,arena,rigid_path=rigid_path)
         for i, ray in enumerate((first, second)):
             # These records supply ray identity ONLY. Actual nondegenerate
             # cone lines below, not their zero cross products, prove incidence.
-            path_record['constraints'][('cone', i)] = dict(kind='moving-ray-edge',rays=(ray,ray))
-        ray_paths = T._shared_ray_paths(path_record, arena=arena)
+            cone = dict(kind='moving-ray-edge',rays=(ray,ray))
+            path_record['constraints'][('cone', i)] = cone
+            if _decoded_rays is not None:
+                # Duplicate the decoded ray to keep _constraint_key's 2-ray shape and V._work bytes identical.
+                decoded_by_id[id(cone)] = (3, (_decoded_rays[i], _decoded_rays[i]))
+            rigid_paths[id(cone)] = None
+        ray_paths = T._shared_ray_paths(path_record, arena=arena, rigid_path=rigid_path,
+                                        decoded_key=lambda c: decoded_by_id.get(id(c)))
         # A stationary interface ray d stays in a homogeneous rigid cut whose
         # every rotation is about d iff n0.d=0 EXACTLY; otherwise that cut's
         # value along d keeps the exact sign of n0.d (see axial_sign).
@@ -1022,7 +1043,7 @@ def integrate(*, layer, cell, first, second, outward_sign, omega, constraints,
         for name, constraint in path_record['constraints'].items():
             if not axial_rays or isinstance(name, tuple) and name[0] == 'cone':
                 continue
-            plane = D._rigid_plane_path(constraint)
+            plane = rigid_path(constraint)
             if plane is None:
                 continue
             normal, theta, rate = plane

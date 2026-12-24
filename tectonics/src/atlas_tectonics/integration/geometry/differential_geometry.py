@@ -5945,10 +5945,10 @@ def enclose_component_interface(support, logical_cell_id, constraint_name, *,
                     return None
                 root_ray_charges = W._Charges(arena)
                 directions = tuple(_load_vec(ray['direction']) for ray in (first, second))
-                a_full, b_full = tuple(_ray_box(direction,
-                    _load_vec(ray['angular_velocity_rad_s']), Q(0), duration, 0, root_ray_charges,
-                    _history(ray.get('prior_rotations', ())))
-                    for ray, direction in zip((first, second), directions, strict=True))
+                omegas = tuple(_load_vec(ray['angular_velocity_rad_s']) for ray in (first, second))
+                histories = tuple(_history(ray.get('prior_rotations', ())) for ray in (first, second))
+                a_full, b_full = tuple(_ray_box(direction, rate, Q(0), duration, 0, root_ray_charges, history)
+                    for direction, rate, history in zip(directions, omegas, histories, strict=True))
                 (a, ea, ia), (b, eb, ib) = a_full, b_full
                 root_posed_rays = (a_full, b_full)
                 root_ray_counts = tuple(root_ray_charges.counts)
@@ -6009,7 +6009,8 @@ def enclose_component_interface(support, logical_cell_id, constraint_name, *,
                             outward_sign=-sign, omega=omega, constraints=constraints, literals=literals,
                             duration=duration, widths=widths, max_leaves=max_leaves,
                             fallback=lambda t0,t1,level: physical_leaf(bounds,t0,t1,level),
-                            arena=arena, _voxel_planes=planes)
+                            arena=arena, _voxel_planes=planes,
+                            _decoded_rays=tuple(zip(directions, omegas, histories, strict=True)))
                         if attempt[2]:
                             values, leaves, met = attempt
                         else:
