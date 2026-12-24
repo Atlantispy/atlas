@@ -1458,8 +1458,10 @@ class PreparedSpatialTransport:
                 # reserved by the width they have.
                 leases.enter_context(self._budget.reserve(16*sum(map(_width, (old, new, moved, residual, projection))),
                                                           category='spatial-transport-step'))
-                field_errors[name] = dict(sum_absolute_local_and_binary_residual=_enc(error), allowed=_enc(bound),
-                                          signed_total_projection=_enc(tree_sum(len(residual), residual.__getitem__, zero, check)))
+                # Reported only, so saved as the nearest double: exact, they widen with every interval.
+                field_errors[name] = dict(
+                    sum_absolute_local_and_binary_residual=_enc(exact(_project(error))), allowed=_enc(bound),
+                    signed_total_projection=_enc(exact(_project(tree_sum(len(residual), residual.__getitem__, zero, check)))))
                 if refining:
                     # The error of the RECORDED stocks, from their local
                     # accounts and over the same cells: those whose old stock
@@ -2126,10 +2128,11 @@ class PreparedSpatialTransport:
                 meta_enc_pre += 4 * total_f_bytes
                 for vec in (old, new, residual, projection):
                     meta_enc_pre += sum(4 * _rational_encoding_storage(_exact_bits(v)) for v in vec)
+                # Reported only, so saved as the nearest double: exact, they widen with every interval.
                 field_errors[name] = dict(
-                    sum_absolute_local_and_binary_residual=_enc(error),
+                    sum_absolute_local_and_binary_residual=_enc(exact(_project(error))),
                     allowed=_enc(bounds[name]),
-                    signed_total_projection=_enc(tree_sum(nc, residual.__getitem__, zero, check)),
+                    signed_total_projection=_enc(exact(_project(tree_sum(nc, residual.__getitem__, zero, check)))),
                     max_transfer_bits=[max_f_nb, max_f_db],
                     max_stock_bits=[max_s_nb, max_s_db],
                     encoded_transfer_bytes_est=total_f_bytes,

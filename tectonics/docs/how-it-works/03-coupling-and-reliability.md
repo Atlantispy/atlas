@@ -529,9 +529,17 @@ interval's seal from that interval's own entry. When each interval depends on
 all earlier ones, the catalogue then grows in step with the run. Gaps in the
 dependencies need more ranges, so it grows faster. A run whose catalogue already
 lists every pair carries on that way, so its saved bytes and recorded digests do
-not change. With the same dependencies, that catalogue grows with the square of
-the run's length. Saving interval 0 afresh starts the new form. An older Atlas
-refuses that form.
+not change. When each interval depends on all earlier ones, that catalogue grows
+with the square of the run's length. Saving interval 0 afresh starts the new
+form. An older Atlas refuses that form.
+
+Saved volumes and stocks are exact fractions, and they get wider with each
+interval. After an interval, a [width check](../../src/atlas_tectonics/_private/integration/width_gate.py)
+projects each field's growth and refuses to continue if a number is heading for
+the largest size Atlas can save. The transport step's two totals of rounding
+error are only reported, so each is rounded to the nearest double before saving,
+in the same fraction format, and stays short. The solver has already compared the
+exact error with its limit, and that comparison decides the outcome.
 
 ### Carry verified pages between read batches
 
