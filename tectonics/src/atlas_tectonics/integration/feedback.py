@@ -27,6 +27,7 @@ boundary reaction for I07/I09.
 
 SPDX-License-Identifier: AGPL-3.0-only
 """
+from contextlib import ExitStack
 from dataclasses import dataclass
 from functools import partial
 import hashlib
@@ -49,7 +50,7 @@ from atlas_tectonics._validation import _coded_refusal
 from atlas_tectonics.materials.materials import _json
 from atlas_tectonics.planet.timebase import advance_time
 from atlas_tectonics._validation import effort_paths as _paths, without_effort as _without
-from atlas_tectonics.integration.resources import _retain_result, json_sha256, select_budget
+from atlas_tectonics.integration.resources import json_sha256, select_budget
 from atlas_shared.execution.budgets import _GrowingLease
 
 # A-15: the outer iteration count and history and the belt solve's end leave the driving digest; the record
@@ -206,28 +207,35 @@ def _motion_port(sphere, inputs, interval, omega, balance_id, residual):
 
 
 def _solve_bytes(state, moving):
-    """Upper bounds, measured, on one solve's memory: (work over the whole mesh, what P2 keeps, each material segment)."""
+    """Upper bounds, measured, on one solve's memory: (work over the whole mesh, P2 and the belt results an interval
+    carries with it to the next solve, each material segment)."""
     network, patches = state.network, state.material.support.patches
     layers = {r.cohort_id: len(r.sublayers) for r in moving.cohorts}
     text = {r.cohort_id: sum(len(s.material_id)+len(s.creep_law_id or '') for s in r.sublayers) for r in moving.cohorts}
     names = [len(p.face_id)+len(p.cohort_id) for p in patches]
     rows = sum(layers[p.cohort_id] for p in patches)
     edges = sum(len(b.vertex_ids) for b in network.boundaries)
+    corners = sum(len(ring) for f in network.faces for ring in (f.vertex_ids, *f.holes))
+    plates = len(network.plate_ids)
     work = (65536+4096*len(patches)+1024*rows+16*(sum(names)+sum(text[p.cohort_id] for p in patches))
-            + edges*(2048+32*max(map(len, network.plate_ids))))
-    return work, 8192+1024*len(patches)+256*rows, 4096+640*max(layers.values())+32*max(names)
+            + edges*(2048+32*max(map(len, network.plate_ids))) + 384*corners
+            + 1024*plates*plates)                         # up to 14 plate-by-plate matrices of 3 x 3 blocks
+    return work, 8192+1024*len(patches)+512*rows, 4096+640*max(layers.values())+32*max(names)
 
 
 def solve_at(state, moving, inputs, *, interval, parent_state_id, evaluation, omega_start=None, budget=None):
     """(balance, belt term, P2, P1) at one state: properties at its own time, D1 with the belts there.
 
-    ``budget`` is charged before each part is built. P2 and the belts stay charged while they are held."""
+    ``budget`` is charged before each part is built. P2 and the belts stay charged while they are held; the balance
+    and P1 don't."""
     budget = select_budget(budget)
     work, kept, segment = _solve_bytes(state, moving)
-    with budget.reserve(work, category='i04-forces'), _GrowingLease(budget) as lease:
-        solved = _solve_at(state, moving, inputs, interval, parent_state_id, evaluation, omega_start, budget, lease,
-                           segment)
-        _retain_result(solved[2], kept, budget, 'i04-forces')
+    with ExitStack() as held:
+        held.enter_context(budget.reserve(kept, category='i04-forces'))
+        with budget.reserve(work, category='i04-forces'), _GrowingLease(budget) as lease:
+            solved = _solve_at(state, moving, inputs, interval, parent_state_id, evaluation, omega_start, budget, lease,
+                               segment)
+        weakref.finalize(solved[2], held.pop_all().close)
     return solved
 
 
@@ -474,6 +482,7 @@ def coupled_interval(sphere, moving, inputs, *, interval, parent=None, outer_ite
                                   json.dumps(changes))
         omega, balance_id = result.omega_rad_s.copy(), result.balance_id
         increments, ceilings = new, bounds
+        term = result = None        # the belts' memory, before the next solve builds its own
     raise FeedbackRefused('the coupled interval did not converge in %d outer iterations' % outer_iterations,
                           NONCONVERGED, json.dumps(changes))
 

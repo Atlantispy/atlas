@@ -100,18 +100,24 @@ class CoupledInterval(unittest.TestCase):
         inputs = Z.inputs(forcing=Z.forcing(gamma=1., omitted=('slab_pull', 'mantle_traction')))
 
         def solve(budget):
-            result, _, strength, columns = B.solve_at(self.state, self.moving, inputs, interval=self.interval,
+            result, belts, strength, columns = B.solve_at(self.state, self.moving, inputs, interval=self.interval,
                 parent_state_id=self.state.state_id, evaluation='start', budget=budget)
-            return result.balance_id, strength.port_id, columns.port_id
+            ids = result.balance_id, strength.port_id, columns.port_id
+            both = budget.reserved_bytes
+            del result, belts
+            gc.collect()
+            self.assertEqual(budget.reserved_bytes, kept)           # P2 while it is held, and the belts until dropped
+            self.assertGreater(both, kept)
+            return ids
 
+        work, kept, segment = B._solve_bytes(self.state, self.moving)
         budget = WorkBudget(1 << 30)
         ids, peak = solve(budget), budget.peak_reserved_bytes
         gc.collect()
         self.assertEqual(budget.reserved_bytes, 0)
         exact = WorkBudget(peak)
         self.assertEqual(solve(exact), ids)
-        work, _, segment = B._solve_bytes(self.state, self.moving)
-        for size, part in ((work-1, 'trace_support'), (work+segment, 'strength_port')):
+        for size, part in ((kept+work-1, 'trace_support'), (kept+work+segment, 'strength_port')):
             small = WorkBudget(size)
             with self.subTest(part=part), patch.object(P if part == 'trace_support' else R, part) as built:
                 with self.assertRaises(MemoryLimitError):
@@ -120,10 +126,12 @@ class CoupledInterval(unittest.TestCase):
             gc.collect()
             self.assertEqual(small.reserved_bytes, 0)
         almost = WorkBudget(peak-1)
-        with self.assertRaises(MemoryLimitError):
+        try:                            # not assertRaises: it drops the traceback, which holds the half-built belts
             solve(almost)
-        gc.collect()
-        self.assertEqual(almost.reserved_bytes, 0)
+        except MemoryLimitError:
+            self.assertEqual(almost.reserved_bytes, 0)
+        else:
+            self.fail('one byte short of the peak was accepted')
 
     def test_the_coupled_p5_names_the_parent_and_the_endpoint_balance(self):
         """Ruling P6: parent S0, S0's network and per-plate support, the commit interval, endpoint at its end,

@@ -1057,8 +1057,8 @@ class BeltTerm:
         if (strength.header.support_id != _properties.piece_support_id(sphere)
                 or tuple(strength.pieces) != tuple((p.face_id, p.cohort_id) for p in sphere.material.pieces())):
             raise StrengthRefused('P2 is not on this state\'s piece support', STALE, 'support_id')
-        lease = _GrowingLease(select_budget(budget))      # each cell is booked before it is built
-        weakref.finalize(self, lease.__exit__, None, None, None)
+        lease = _GrowingLease(select_budget(budget))      # each cell's column and responses, before they are built
+        release = weakref.finalize(self, lease.__exit__, None, None, None)
         self.network_id, self.state_id = network.network_id, sphere.state_id
         self.boundaries = frozenset(dict(declaration.belts))
         self.declaration_id, self.strength_id = declaration.declaration_id, strength.port_id
@@ -1069,13 +1069,18 @@ class BeltTerm:
         bonds = {c.cohort_id: c.bond.bond for c in moving.cohorts}
         columns = {}
         base = type(strength) is _properties.StrengthState and support.material_id is None
-        if base:
-            self.lines = _base_lines(network, support, strength, declaration, gravity, self.boundaries, columns, bonds, lease)
-        else:
-            self.lines = tuple(build_line(network, support, strength, declaration, gravity, e, columns=columns,
-                                          bonds=bonds, lease=lease)
-                               for e in range(support.edges)
-                               if support.boundary_ids[int(support.edge_boundary[e])] in self.boundaries)
+        try:
+            if base:
+                self.lines = _base_lines(network, support, strength, declaration, gravity, self.boundaries, columns, bonds,
+                                         lease)
+            else:
+                self.lines = tuple(build_line(network, support, strength, declaration, gravity, e, columns=columns,
+                                              bonds=bonds, lease=lease)
+                                   for e in range(support.edges)
+                                   if support.boundary_ids[int(support.edge_boundary[e])] in self.boundaries)
+        except BaseException:
+            release()           # now, not when the caller drops the exception that holds this half-built term
+            raise
         self.histories = tuple(line_history(line) for line in self.lines)
         self.sides = tuple(tuple(self.order[p] for p in support.plates[line.edge]) for line in self.lines)
         self.strength = strength
