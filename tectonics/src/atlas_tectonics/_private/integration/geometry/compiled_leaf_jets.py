@@ -1952,6 +1952,7 @@ def _fast_clip(
     guard=None,
     classification=None,
     intersection=None,
+    origin_crossing=None,
 ):
     n_poly = len(poly)
     if not n_poly:
@@ -2039,6 +2040,24 @@ def _fast_clip(
             if not skip_on_cut:
                 active = on_cut[2] if on_cut is not None else (previous[2] & p2) - {orig_tok}
                 crossing = on_cut[:2] if on_cut is not None else None
+                if crossing is None and origin_crossing is not None:
+                    os0, os1 = backend.iv_sgn_pair(old[0])
+                    old_strict = (
+                        True if (os0 > 0 if old_inside else os1 < 0)
+                        else (classification(identity, (index - 1) % n_poly, n_poly) is old_inside
+                              if classification is not None else False)
+                    )
+                    if old_strict:
+                        cs0, cs1 = backend.iv_sgn_pair(current[0])
+                        cur_strict = (
+                            True if (cs0 > 0 if current_inside else cs1 < 0)
+                            else (classification(identity, index, n_poly) is current_inside
+                                  if classification is not None else False)
+                        )
+                        if cur_strict:
+                            crossing = origin_crossing(identity, active, strict_crossing=True)
+                            if crossing is not None:
+                                active = active | {orig_tok}
                 if crossing is None and intersection is not None:
                     crossing = intersection(line, active)
                 if crossing is None:
@@ -3558,21 +3577,7 @@ def make_leaf_evaluator(
             enclosed = native.enclose(original, time_radius)
             if enclosed is not None:
                 return enclosed
-        result = []
-        val_iv = np.zeros((2, R), dtype=np.int64)
-        term_iv = np.zeros((2, R), dtype=np.int64)
-        for old, coefficient, derivative in zip(original, coefficients, derivatives, strict=True):
-            val_iv.fill(0)
-            for k in range(0, ORDER, 2):
-                w_iv = backend.point_q(2 * time_radius ** (k + 1) / Q(k + 1))
-                backend.iv_mul(coefficient[k], w_iv, term_iv)
-                backend.iv_add(val_iv, term_iv, val_iv)
-            w_last = backend.point_q(2 * time_radius ** (ORDER + 1) / Q(ORDER + 1))
-            backend.iv_mul(derivative[ORDER], w_last, term_iv)
-            backend.iv_add(val_iv, term_iv, val_iv)
-            pair = max(old[0], backend.rec_to_q(val_iv[0])), min(old[1], backend.rec_to_q(val_iv[1]))
-            result.append(pair)
-        return tuple(result)
+        return _enclose_taylor_bounds(backend, original, coefficients, derivatives, time_radius)
 
     @contextmanager
     def _contact_scope(resource):
@@ -3594,6 +3599,316 @@ def make_leaf_evaluator(
                 snap_resource = None
 
     eval_leaf._native_contact_scope = _contact_scope
+    return eval_leaf, enclose_leaf
+
+
+def _enclose_taylor_bounds(backend: FastLimbBackend, original, coefficients, derivatives, time_radius):
+    result = []
+    val_iv = np.zeros((2, R), dtype=np.int64)
+    term_iv = np.zeros((2, R), dtype=np.int64)
+    for old, coefficient, derivative in zip(original, coefficients, derivatives, strict=True):
+        val_iv.fill(0)
+        for k in range(0, ORDER, 2):
+            w_iv = backend.point_q(2 * time_radius ** (k + 1) / Q(k + 1))
+            backend.iv_mul(coefficient[k], w_iv, term_iv)
+            backend.iv_add(val_iv, term_iv, val_iv)
+        w_last = backend.point_q(2 * time_radius ** (ORDER + 1) / Q(ORDER + 1))
+        backend.iv_mul(derivative[ORDER], w_last, term_iv)
+        backend.iv_add(val_iv, term_iv, val_iv)
+        pair = max(old[0], backend.rec_to_q(val_iv[0])), min(old[1], backend.rec_to_q(val_iv[1]))
+        result.append(pair)
+    return tuple(result)
+
+
+class _LimbJetOps:
+    """Minimal jet-ops adapter so moving_face_moments._moment and _fixed_corner_predicate run on limb jets."""
+    __slots__ = ('z', 'add', 'sub', 'mul', 'scale', 'constant')
+
+    def __init__(self, backend: FastLimbBackend):
+        self.z = backend._zero_jet
+        self.add = backend.jet_add
+        self.sub = backend.jet_sub
+        self.mul = backend.jet_mul
+        self.scale = backend.jet_scale_q
+        self.constant = backend.constant_q
+
+
+def make_face_leaf_evaluator(
+    *,
+    J,
+    face,
+    proof_record,
+    signs,
+    sorted_literals,
+    ordered_edges,
+    order,
+    velocity,
+    velocity_lines,
+    radial_cut,
+    face_offset,
+    shift,
+    disk_radii_squared,
+    rectangle_lines,
+    initial_polygon,
+    origin_proof,
+    rigid_path,
+    incidence,
+    shared_rays,
+    start_predicate,
+    shared_rotation,
+    fixed_corner,
+    arena,
+    backend: FastLimbBackend | None = None,
+):
+    """Build ``(eval_leaf, enclose_leaf)`` for moving_face_moments exterior wall evaluation."""
+    if not _LIMBS.is_plain_decimal_jets(J):
+        return None
+    ikey = _limb_interval_key(J)
+    if ikey is None:
+        return None
+    be = _get_backend() if backend is None else backend
+
+    def _conv_line(dec_line):
+        conv = tuple(be.jet_to_arr(c) for c in dec_line)
+        return None if any(c is None for c in conv) else conv
+
+    rect_limb = {}
+    for rk, rline in rectangle_lines.items():
+        conv = _conv_line(rline)
+        if conv is None:
+            return None
+        rect_limb[rk] = conv
+    vel_limb = []
+    for sign, vname, vline in velocity_lines:
+        conv = _conv_line(vline)
+        if conv is None:
+            return None
+        vel_limb.append((sign, vname, conv))
+    vel_limb = tuple(vel_limb)
+    init_poly_limb = []
+    for pt in initial_polygon:
+        u_arr, v_arr = be.jet_to_arr(pt[0]), be.jet_to_arr(pt[1])
+        if u_arr is None or v_arr is None:
+            return None
+        init_poly_limb.append((u_arr, v_arr, pt[2]))
+    init_poly_limb = tuple(init_poly_limb)
+    try:
+        shift_jets = tuple(be.constant_q(q) for q in shift) if radial_cut else None
+        origin_limb = tuple(be.constant_q(q) for q in origin_proof[0]) if origin_proof is not None else None
+    except OverflowError:
+        return None
+
+    jet_ops = _LimbJetOps(be)
+    ordered_rank = {edge: i for i, edge in enumerate(ordered_edges)}
+    offset_face = bool(face_offset)
+    orig_tok = T._PHYSICAL_ORIGIN
+    _g_prod = np.empty((2, R), dtype=np.int64)
+    _g_centred = np.empty((2, R), dtype=np.int64)
+    _g_pair = np.empty((2, R), dtype=np.int64)
+    _g_tmp = np.empty((2, R), dtype=np.int64)
+
+    def _strict_straddle(iv):
+        s0, s1 = be.iv_sgn_pair(iv)
+        return s0 < 0 <= s1
+
+    def _limb_line(normal, offset, sign):
+        result = []
+        for point in (face[1], face[2], face[0]):
+            value = be._zero_jet
+            for coordinate, coefficient in zip(normal, point, strict=True):
+                value = be.jet_add(value, be.jet_scale_q(coordinate, coefficient))
+            result.append(be.jet_scale_q(value, sign))
+        so = sign * offset
+        result[2] = be.jet_sub(result[2], be.constant_q(so) if so else be._zero_jet)
+        return tuple(result)
+
+    def eval_leaf(bounds, reference, radius=None, event_hint=None):
+        lines, dec_lines, open_signs = dict(rect_limb), {}, {}
+        bounds_point = bounds[0] >= bounds[1]
+        rad_iv = None
+        start_span_iv = None
+        if radius is not None:
+            rad_iv = np.empty((2, R), dtype=np.int64)
+            np.copyto(rad_iv[0], be.point_q(-radius)[0])
+            np.copyto(rad_iv[1], be.point_q(radius)[1])
+            if bounds[0] == 0:
+                start_span_iv = np.empty((2, R), dtype=np.int64)
+                np.copyto(start_span_iv[0], be.point_q(0)[0])
+                np.copyto(start_span_iv[1], be.point_q(bounds[1])[1])
+
+        def line_for(name):
+            if name not in lines:
+                constraint = proof_record['constraints'][name]
+                normal, offset = _limb_normal(
+                    be, constraint, bounds, J, arena,
+                    path=rigid_path(constraint), ikey=ikey, dll=None,
+                )
+                lines[name] = _limb_line(normal, offset, 1)
+            return lines[name]
+
+        def dec_line_for(name):
+            if name not in dec_lines:
+                dec_lines[name] = tuple(be.arr_to_jet(c) for c in line_for(name))
+            return dec_lines[name]
+
+        def intersection(line, active, identity):
+            def removable():
+                pair = RI.intersect(
+                    proof_record['constraints'][identity], active, face, bounds, J, arena,
+                    rigid_path=rigid_path,
+                )
+                if pair is None:
+                    return None
+                return be.require_jet_arr(pair[0]), be.require_jet_arr(pair[1])
+
+            return _fast_active_intersection(
+                be, line, active, line_for,
+                removable if identity in proof_record['constraints'] else None,
+                order=order, ordered_rank=ordered_rank,
+            )
+
+        ray_contains = T._ray_incidence_proof(shared_rays, dec_line_for, J, bounds, order=order, ordered_edges=ordered_edges)
+        dec_origin_crossing = T._origin_crossing(origin_proof, dec_line_for, J, arena, bounds)
+        origin_crossing = (
+            None if dec_origin_crossing is None else
+            lambda identity, active, *, strict_crossing=False: (
+                None if dec_origin_crossing(identity, active, strict_crossing=strict_crossing) is None
+                else origin_limb
+            )
+        )
+
+        def contains(name, active):
+            if origin_proof is not None and orig_tok in active and name in origin_proof[1]:
+                return True
+            if name in ('velocity-sign:-1', 'velocity-sign:1'):
+                if not any(velocity):
+                    return True
+                for axis in range(2):
+                    if velocity[1 - axis] == 0:
+                        for end in range(2):
+                            if (('rectangle', axis, end) in active and
+                                    velocity[axis] * face[4][axis][end] + velocity[2] == 0):
+                                return True
+            return incidence(name, active, dec_line_for, J) or ray_contains(name, active)
+
+        def classify(identity, index, count):
+            return open_signs.get((identity, index, count))
+
+        def guard(identity, index, count, value, active):
+            key = identity, index, count
+            if _strict_straddle(value[0]) and identity in signs:
+                correlated = fixed_corner(identity, active, jet_ops)
+                if correlated is None and (not offset_face or radius is None):
+                    corr_dec = shared_rotation(identity, active, bounds, J)
+                    if corr_dec is not None:
+                        correlated = be.require_jet_arr(corr_dec)
+                if correlated is not None:
+                    correlated = be.jet_scale_q(correlated, signs[identity])
+                    value = be.jet_intersect(value, correlated)
+            if radius is None:
+                ref_iv = np.empty((2, R), dtype=np.int64)
+                np.copyto(ref_iv, value[0])
+                reference[key] = ref_iv
+                return value
+            at_start = start_predicate(identity, active) if bounds[0] == 0 and identity in signs else None
+            derivatives = []
+            for attempt in range(2):
+                be.iv_mul(rad_iv, value[1], _g_prod)
+                be.iv_add(reference[key], _g_prod, _g_centred)
+                if not attempt:
+                    be.iv_intersect(value[0], _g_centred, _g_pair)
+                else:
+                    be.rec_max(_g_pair[0], value[0, 0], _g_pair[0])
+                    be.rec_max(_g_pair[0], _g_centred[0], _g_pair[0])
+                    be.rec_min(_g_pair[1], value[0, 1], _g_pair[1])
+                    be.rec_min(_g_pair[1], _g_centred[1], _g_pair[1])
+                if at_start is not None:
+                    be.iv_mul(start_span_iv, value[1], _g_prod)
+                    be.iv_add(be.point_q(signs[identity] * at_start), _g_prod, _g_tmp)
+                    be.iv_intersect(_g_pair, _g_tmp, _g_pair)
+                    if at_start == 0 and _strict_straddle(_g_pair):
+                        if be.rec_sgn(value[1, 1]) < 0:
+                            open_signs[key] = False
+                        else:
+                            if not derivatives:
+                                derivatives.append(start_predicate(identity, active, derivatives=True))
+                            coefficients = derivatives[0]
+                            if coefficients is not None:
+                                signed = tuple(signs[identity] * q for q in coefficients)
+                                departure, open_sign = T._endpoint_departure(signed, be.arr_to_jet(value), bounds[1], J)
+                                if departure is not None:
+                                    if not _LIMBS.pair_to_arr(departure, _g_tmp):
+                                        raise OverflowError('Decimal departure exceeds 80-digit limb capacity')
+                                    be.iv_intersect(_g_pair, _g_tmp, _g_pair)
+                                if open_sign is not None:
+                                    open_signs[key] = open_sign
+                if not bounds_point and not be.iv_straddles_zero(value[1]):
+                    ps0, ps1 = be.iv_sgn_pair(_g_pair)
+                    if ps0 >= 0:
+                        open_signs[key] = True
+                    elif ps1 <= 0:
+                        open_signs[key] = False
+                if (attempt or not offset_face or not _strict_straddle(_g_pair) or key in open_signs
+                        or identity not in signs):
+                    break
+                corr_dec = shared_rotation(identity, active, bounds, J)
+                if corr_dec is None:
+                    break
+                corr_arr = be.jet_scale_q(be.require_jet_arr(corr_dec), signs[identity])
+                value = be.jet_intersect(value, corr_arr)
+            if event_hint is not None and _strict_straddle(_g_pair) and key not in open_signs:
+                event_hint[0] = T._time_event_split(
+                    bounds,
+                    (be.rec_to_q(reference[key][0]), be.rec_to_q(reference[key][1])),
+                    (be.rec_to_q(value[1, 0]), be.rec_to_q(value[1, 1])),
+                    arena,
+                )
+            out = clone_owning_jet(value)
+            np.copyto(out[0], _g_pair)
+            return out
+
+        polygon = init_poly_limb
+        for name, sign in sorted_literals:
+            line = tuple(be.jet_scale_q(q, sign) for q in line_for(name))
+            polygon = _fast_clip(
+                be, polygon, line, name,
+                incidence=contains, guard=guard, classification=classify,
+                intersection=lambda cut, active, name=name: intersection(cut, active, name),
+                origin_crossing=origin_crossing,
+            )
+            if not polygon:
+                return (be._zero_jet, be._zero_jet)
+        result = []
+        for sign, velocity_name, line in vel_limb:
+            clipped = _fast_clip(
+                be, polygon, line, velocity_name,
+                incidence=contains, guard=guard, classification=classify,
+                intersection=lambda cut, active, velocity_name=velocity_name: intersection(cut, active, velocity_name),
+                origin_crossing=origin_crossing,
+            )
+            if radial_cut:
+                centred = tuple(
+                    (be.jet_add(point[0], shift_jets[0]), be.jet_add(point[1], shift_jets[1]), point[2])
+                    for point in clipped
+                )
+                with V._work((*shift, *(q for pair in face[4] for q in pair)), arena.resource, pairs=4, convert_values=False):
+                    fixed_axes = tuple(tuple(q + shift[axis] for q in pair) for axis, pair in enumerate(face[4]))
+                    outer, inner = fast_limb_annular_first_moments(
+                        be, centred, disk_radii_squared[0], disk_radii_squared[1], arena,
+                        fixed_axis_coordinates=fixed_axes,
+                    )
+                result.append(be.jet_add(
+                    be.jet_scale_q(be.jet_sub(outer[0], inner[0]), sign * velocity[0]),
+                    be.jet_scale_q(be.jet_sub(outer[1], inner[1]), sign * velocity[1]),
+                ))
+            else:
+                poly = {(1, 0): sign * velocity[0], (0, 1): sign * velocity[1], (0, 0): sign * velocity[2]}
+                result.append(T._moment(clipped, {k: q for k, q in poly.items() if q}, jet_ops))
+        return tuple(result)
+
+    def enclose_leaf(original, coefficients, derivatives, time_radius):
+        return _enclose_taylor_bounds(be, original, coefficients, derivatives, time_radius)
+
     return eval_leaf, enclose_leaf
 
 
@@ -4066,10 +4381,11 @@ def _load_cached_entrypoints() -> None:
 
 
 def uninstall() -> None:
-    """Clear the ``moving_interface_moments._compiled_leaf_factory`` hook and route state."""
+    """Clear the compiled leaf factory hooks and route state."""
     global _INSTALLED_INFO
     with _ROUTE_LOCK:
         IM._compiled_leaf_factory = None
+        T._compiled_leaf_factory = None
         _INSTALLED_INFO = None
 
 
@@ -4127,6 +4443,7 @@ def install(cache_dir: str | os.PathLike[str] | None = None, *, lock: bool = Tru
                 except Exception as err:
                     raise _J3RouteError('compile_lock_failed', 'Failed to lock Numba entrypoints') from err
             IM._compiled_leaf_factory = make_leaf_evaluator
+            T._compiled_leaf_factory = make_face_leaf_evaluator
             _INSTALLED_INFO = {
                 'route': 'compiled:numba-leaf-limbs',
                 'cache_dir': str(resolved),

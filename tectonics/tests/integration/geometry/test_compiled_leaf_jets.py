@@ -358,35 +358,92 @@ with mock.patch.object(D, 'ROTATION_TABLE_CAP_BYTES', 16 << 20):
             'ATLAS_J3_CACHE_KEY': self._cache_key,
             'NUMBA_CACHE_DIR': self._cache_dir,
         }
-        for mode, req_literal in (
-            ('wall', '{"kind": dispatch.WALL_KIND, "support_id": "s0"}'),
-            ('volume', '{"schema": dispatch.VOLUME_SCHEMA, "support_id": "s0"}'),
-        ):
-            with self.subTest(mode=mode):
-                gated = _run_child(
-                    '''
+        volume_gated = _run_child(
+            '''
 import tempfile
 from pathlib import Path
-from atlas_tectonics.integration.geometry import moving_interface_moments as IM
+from atlas_tectonics.integration.geometry import (
+    moving_face_moments as T,
+    moving_interface_moments as IM,
+)
 from atlas_tectonics.integration.parallel import dispatch
 with tempfile.TemporaryDirectory() as d:
+    reached_input = False
     try:
-        dispatch._complete(Path(d), b"{}", [%s], {}, {}, {"body": 0.0, "peak": 0})
-    except Exception:
-        pass
+        dispatch._complete(
+            Path(d),
+            b"{}",
+            [{"schema": dispatch.VOLUME_SCHEMA, "support_id": "s0"}],
+            {},
+            {"child_budget": {"max_bytes": 1 << 20, "max_predicate_work_units": 1 << 20}},
+            {"body": 0.0, "peak": 0},
+        )
+    except KeyError as exc:
+        if exc.args != ("s0",):
+            raise
+        reached_input = True
 print(json.dumps({
+    'reached_input': reached_input,
     'jets_loaded': %r in sys.modules,
     'limbs_loaded': %r in sys.modules,
-    'factory_none': IM._compiled_leaf_factory is None,
+    'im_factory_none': IM._compiled_leaf_factory is None,
+    't_factory_none': T._compiled_leaf_factory is None,
     'attempted': dispatch._j3_route_attempted,
 }))
-''' % (req_literal, LEAF_MOD, LIMBS_MOD),
-                    env_updates=env,
-                )
-                self.assertFalse(gated['jets_loaded'])
-                self.assertFalse(gated['limbs_loaded'])
-                self.assertTrue(gated['factory_none'])
-                self.assertFalse(gated['attempted'])
+''' % (LEAF_MOD, LIMBS_MOD),
+            env_updates=env,
+        )
+        self.assertTrue(volume_gated['reached_input'])
+        self.assertFalse(volume_gated['jets_loaded'])
+        self.assertFalse(volume_gated['limbs_loaded'])
+        self.assertTrue(volume_gated['im_factory_none'])
+        self.assertTrue(volume_gated['t_factory_none'])
+        self.assertFalse(volume_gated['attempted'])
+
+        wall_installed = _run_child(
+            '''
+import tempfile
+from pathlib import Path
+from atlas_tectonics.integration.geometry import (
+    moving_face_moments as T,
+    moving_interface_moments as IM,
+)
+from atlas_tectonics.integration.parallel import dispatch
+with tempfile.TemporaryDirectory() as d:
+    reached_input = False
+    try:
+        dispatch._complete(
+            Path(d),
+            b"{}",
+            [{"kind": dispatch.WALL_KIND, "support_id": "s0"}],
+            {},
+            {"child_budget": {"max_bytes": 1 << 20, "max_predicate_work_units": 1 << 20}},
+            {"body": 0.0, "peak": 0},
+        )
+    except KeyError as exc:
+        if exc.args != ("s0",):
+            raise
+        reached_input = True
+J3 = sys.modules.get(%r)
+print(json.dumps({
+    'reached_input': reached_input,
+    'jets_loaded': J3 is not None,
+    'limbs_loaded': %r in sys.modules,
+    'im_factory_set': J3 is not None and IM._compiled_leaf_factory is J3.make_leaf_evaluator,
+    't_factory_set': J3 is not None and T._compiled_leaf_factory is J3.make_face_leaf_evaluator,
+    'attempted': dispatch._j3_route_attempted,
+    'route': dispatch._j3_route_result,
+}))
+''' % (LEAF_MOD, LIMBS_MOD),
+            env_updates=env,
+        )
+        self.assertTrue(wall_installed['reached_input'])
+        self.assertTrue(wall_installed['jets_loaded'])
+        self.assertTrue(wall_installed['limbs_loaded'])
+        self.assertTrue(wall_installed['im_factory_set'])
+        self.assertTrue(wall_installed['t_factory_set'])
+        self.assertTrue(wall_installed['attempted'])
+        self.assertEqual(wall_installed['route'], 'compiled:numba-leaf-limbs')
 
         batch_probe = '''
 from fractions import Fraction as Q
@@ -477,6 +534,95 @@ print(json.dumps(RFI._compiled_leaf_jets_route()))
         self.assertEqual(fallback['stats']['leaf_route_fallback'], 1)
         self.assertEqual(len(fallback['rows']), 1)
         self.assertEqual(fallback['rows'][0]['leaf_route'], 'unavailable:cache_miss')
+
+        wall_probe = '''
+from fractions import Fraction as Q
+from pathlib import Path
+from atlas_tectonics.integration.geometry import differential_geometry as D, volume as V
+from atlas_tectonics.integration.parallel import dispatch as P
+from atlas_shared.execution.budgets import WorkBudget
+from atlas_tectonics.integration.reuse import ExecutionContext
+
+budget = WorkBudget(1 << 30, max_predicate_work_units=1 << 34)
+layer = V.RadialLayer(Q(10), Q(0), Q(2))
+voxel = V.CartesianCell((Q(-3), Q(-3), Q(7)), (Q(3), Q(3), Q(11)))
+record = {
+    'schema': 'atlas.differential-physical-support.v1',
+    'interval_id': 'iv-test',
+    'kind': 'persistent',
+    'plate_id': 'p0',
+    'source_key': 's0',
+    'radial_layer': layer.record(),
+    'voxel': voxel.record(),
+    'exclusion_ids': [],
+    'exclusion_cells': [],
+    'material_angular_velocity_rad_s': D._store_vec((Q(1, 15), Q(0), Q(1, 20))),
+    'constraints': {
+        'iface': {
+            'kind': 'moving-ray-edge',
+            'rays': [
+                {'direction': D._store_vec((1, 0, 3)), 'angular_velocity_rad_s': D._store_vec((0, 0, Q(1, 20))), 'prior_rotations': ()},
+                {'direction': D._store_vec((0, 1, 3)), 'angular_velocity_rad_s': D._store_vec((0, Q(1, 30), 0)), 'prior_rotations': ()},
+            ],
+        },
+        'c0': {'kind': 'fixed-plane', 'normal': D._store_vec((1, 0, 0)), 'offset': D._qtext(Q(-1))},
+    },
+    'components': [
+        {'logical_cell_id': 'cell-0', 'partition_path': [0, 0], 'owner_ray_ids': ['r0'], 'constraints': [['iface', 1], ['c0', 1]]}
+    ],
+    'max_components': 1,
+    'work_units': 1,
+    'start_time_s': D._qtext(Q(0)),
+    'end_time_s': D._qtext(Q(1, 100)),
+    'duration_s': D._qtext(Q(1, 100)),
+    'coverage': 'exact ordered Boolean partition; only zero all-time outer volumes pruned',
+}
+support = D._issue(D.DifferentialSupport, record, budget)
+with ExecutionContext('reference') as ctx:
+    session = P.BatchParallelSession(budget=budget, max_width_m3=Q(1, 10000), max_leaves=4, wall=True, workers=1, keep_workers=False)
+    try:
+        assert session.open(lambda: ctx), session.plan
+        leaf_cache = list(session._leaf_cache)
+        batch = session.launch([(support, 'cell-0', 0, {'end': 1})], timeout=60)
+        assert batch is not None, session.last_error
+        req = session.member_request(support, 'cell-0', 0, {'end': 1})
+        claimed = session.claim(req, budget)
+        rows = list(session.log)
+        stats = dict(session.stats)
+    finally:
+        session.close()
+print(json.dumps({
+    'claimed_ok': claimed is not None,
+    'claimed': None if claimed is None else claimed.encoded.decode('utf-8'),
+    'leaf_cache': leaf_cache,
+    'stats': stats,
+    'rows': rows,
+}))
+'''
+        empty_root = Path(self._tmp.name) / 'wall-unset-root'
+        empty_root.mkdir()
+        wall_unset = _run_child(wall_probe, strict=True, env_updates={'ATLAS_J3_CACHE_ROOT': str(empty_root)})
+        self.assertTrue(wall_unset['claimed_ok'])
+        self.assertEqual(wall_unset['leaf_cache'], [None, None])
+        self.assertEqual(list(empty_root.iterdir()), [])
+        self.assertNotIn('leaf_route', wall_unset['rows'][0])
+
+        wall_on = _run_child(wall_probe, strict=True, env_updates=env)
+        self.assertTrue(wall_on['claimed_ok'])
+        self.assertEqual(wall_on['claimed'], wall_unset['claimed'])
+        self.assertEqual(wall_on['stats']['adopted'], 1)
+        self.assertEqual(wall_on['stats']['leaf_route_fallback'], 0)
+        self.assertEqual(wall_on['stats'].get('leaf_route_missing_adopted', 0), 0)
+        self.assertEqual(wall_on['rows'][0]['leaf_route'], 'compiled:numba-leaf-limbs')
+
+        wall_miss = _run_child(wall_probe, strict=True, env_updates={'ATLAS_J3_COMPILED_CACHE': str(partial_cache)})
+        self.assertEqual(sorted(p.relative_to(partial_cache).as_posix() for p in partial_cache.rglob('*') if p.is_file()), before_files)
+        self.assertTrue(wall_miss['claimed_ok'])
+        self.assertEqual(wall_miss['claimed'], wall_unset['claimed'])
+        self.assertEqual(wall_miss['stats']['adopted'], 1)
+        self.assertEqual(wall_miss['stats']['leaf_route_fallback'], 1)
+        self.assertEqual(wall_miss['stats'].get('leaf_route_missing_adopted', 0), 0)
+        self.assertEqual(wall_miss['rows'][0]['leaf_route'], 'unavailable:cache_miss')
 
     def test_lazy_cut_normals(self) -> None:
         got = _run_child(
@@ -711,6 +857,234 @@ print(json.dumps({
                 any(tuple(frames[i:i + 3]) == expected_site for i in range(len(frames) - 2)),
                 (abort_key, expected_site, got[abort_key]['frames']),
             )
+
+    def test_moving_face_limb_evaluator_parity(self) -> None:
+        got = _run_child(
+            '''
+from fractions import Fraction as Q
+from unittest import mock
+from atlas_shared.execution.budgets import WorkBudget
+from atlas_tectonics.integration.geometry import (
+    differential_geometry as D,
+    moving_face_moments as T,
+    volume as V,
+    volume_bounds as B,
+    volume_overlap as O,
+    wall_measures as W,
+)
+from atlas_tectonics._private.integration.geometry import compiled_leaf_jets as J3
+
+def _fallback(record, component, layer, face, omega, arena):
+    velocity = tuple(O._dot(face[3], O._cross(omega, p)) for p in (face[1], face[2], face[0]))
+    def fallback(bounds, start, end, level):
+        with W._chain(arena) as chain:
+            rectangle = W._rectangle(bounds)
+            posed = {n: G._constraint_boxes(record['constraints'][n], start, end, level, arena)
+                     for n, _ in component['constraints']}
+            extrema = G._face_coordinate_extrema(face, bounds)
+            radial = W._radial_planes_pair(face, bounds, layer, W._face_dots(face),
+                                           (layer.bottom_radius_m**2, layer.top_radius_m**2))
+            shapes = []
+            for inner in (True, False):
+                polygon = rectangle
+                for name, sign in component['constraints']:
+                    normal, offset = posed[name]
+                    polygon = chain.clip(polygon, G._boxed_constraint_lines(face, extrema, normal, offset, sign, inner))
+                    if not polygon:
+                        break
+                for line in radial[0 if inner else 1]:
+                    polygon = chain.clip(polygon, line)
+                shapes.append(polygon)
+            return tuple(tuple(chain.integral(chain.clip(p, tuple(s*q for q in velocity)), tuple(s*q for q in velocity))
+                               *(end-start) for p in shapes) for s in (-1, 1))
+    return fallback
+
+G = D
+SPIN = (Q(0), Q(1, 10), Q(1, 10))
+TILT = (Q(0), Q(1, 50), Q(1, 50))
+UP = ((Q(10), Q(10), Q(70)), (Q(20), Q(20), Q(80)), 1)
+ORIGIN_CELL = ((Q(-10), Q(-10), Q(0)), (Q(10), Q(10), Q(10)), 0)
+START_CELL = ((Q(0), Q(0), Q(0)), (Q(10), Q(10), Q(10)), 0)
+
+def _plane(normal, omega, theta=(Q(0),)*3):
+    if any(theta):
+        return {
+            'kind': 'snapshot-rotated', 'snapshot_offset_s': G._qtext(Q(1)),
+            'angular_velocity_rad_s': G._store_vec(omega),
+            'constraint': {'kind': 'rotated-normal', 'normal': G._store_vec(normal),
+                           'angular_velocity_rad_s': G._store_vec(theta)},
+        }
+    return {'kind': 'rotated-normal', 'normal': G._store_vec(normal), 'angular_velocity_rad_s': G._store_vec(omega)}
+
+def _make_cases():
+    cases = {}
+    # (a) Ordinary offset rotating wall
+    eps = Q(1, 10**16)
+    v0 = (Q(13), Q(13), Q(80))
+    m1, m2 = O._cross(v0, (Q(1), Q(0), Q(0))), O._cross(v0, (Q(0), Q(1), Q(0)))
+    cases['ordinary'] = (UP, (Q(100), Q(0), Q(100)), SPIN, Q(1, 100), 8, {
+        'a_m1': _plane(m1, SPIN),
+        'b_m2': _plane(m2, SPIN),
+        'c_cut': _plane(tuple(a + b + eps * x for a, b, x in zip(m1, m2, v0, strict=True)), SPIN),
+    }, [('a_m1', 1), ('b_m2', 1), ('c_cut', 1)])
+    # (b) Annular wall: outer r=84 (r^2=7056) and inner r=83 (r^2=6889) both cut [15,20]^2 at z=80 (r^2 in [6850, 7200])
+    cases['annular'] = (UP, (Q(84), Q(0), Q(1)), SPIN, Q(1, 100), 8, {
+        'a_m1': _plane((Q(1), Q(0), Q(-3, 16)), (Q(0), Q(1, 10), Q(1, 10))),
+        'b_m2': _plane((Q(0), Q(1), Q(-3, 16)), (Q(1, 10), Q(0), Q(1, 10))),
+    }, [('a_m1', 1), ('b_m2', 1)])
+    # (c) Homogeneous-origin crossing: strict lo < 0 <= hi on a homogeneous edge away from _PHYSICAL_ORIGIN
+    cases['origin_crossing'] = (ORIGIN_CELL, (Q(100), Q(0), Q(100)), SPIN, Q(1, 100), 4, {
+        'a_m1': _plane((Q(1), Q(0), Q(0)), (Q(0), Q(0), Q(1, 5))),
+        'b_cut': _plane((Q(0), Q(1), Q(0)), (Q(0), Q(0), Q(-1, 5))),
+    }, [('a_m1', 1), ('b_cut', 1)])
+    # (d) Offset/shared_rotation (with theta tilt) + at_start==0 departure/event wall
+    v1 = (Q(20), Q(15), Q(80))
+    n1 = O._cross(v1, (Q(1), Q(0), Q(0)))
+    cases['offset_tilt'] = (UP, (Q(100), Q(0), Q(100)), SPIN, Q(1, 100), 8, {
+        'm1': _plane(n1, SPIN, theta=TILT),
+        'c': _plane(tuple(a + eps * x for a, x in zip(n1, v1, strict=True)), SPIN, theta=TILT),
+    }, [('m1', 1), ('c', 1)])
+    cases['start_event'] = (START_CELL, (Q(100), Q(0), Q(100)), SPIN, Q(1, 50), 8, {
+        'p0': _plane((Q(1), Q(-1), Q(0)), (Q(0), Q(0), Q(1, 2))),
+        'p1': {'kind': 'fixed-plane', 'normal': G._store_vec((Q(1), Q(1), Q(0))), 'offset': G._qtext(Q(10))},
+    }, [('p0', 1), ('p1', 1)])
+    return cases
+
+def _snap_bounds(bounds):
+    return [[q.numerator, q.denominator] for pair in bounds for q in pair]
+
+def _run(spec, *, compiled, spy=None):
+    G._ROTATION_TABLE.clear()
+    cell_spec, layer_spec, omega, duration, max_leaves, constraints, literals = spec
+    budget = WorkBudget(64 << 20, max_predicate_work_units=1 << 28)
+    lo, hi, end = cell_spec
+    face = W._face(V.CartesianCell(lo, hi, budget=budget), 2, end)
+    layer = V.RadialLayer(*layer_spec, budget=budget)
+    record, component = {'constraints': constraints}, {'constraints': literals}
+    saved = T._compiled_leaf_factory
+    if compiled:
+        def wrapped_factory(**kw):
+            pair = J3.make_face_leaf_evaluator(**kw)
+            if spy is not None:
+                spy['factory_calls'] += 1
+            if pair is None:
+                return None
+            ev, en = pair
+            def spy_ev(bounds, reference, radius=None, event_hint=None):
+                if spy is not None:
+                    spy['eval_calls'] += 1
+                return ev(bounds, reference, radius, event_hint)
+            def spy_en(*args):
+                if spy is not None:
+                    spy['enclose_calls'] += 1
+                return en(*args)
+            return spy_ev, spy_en
+        T._compiled_leaf_factory = wrapped_factory
+    else:
+        T._compiled_leaf_factory = None
+    try:
+        with B._Arena(budget) as arena:
+            bounds, leaves, met = T.integrate(
+                record, component, layer, face, omega, (), (Q(1, 10**12), Q(1, 10**12)), duration,
+                fallback=_fallback(record, component, layer, face, omega, arena), max_leaves=max_leaves, arena=arena,
+            )
+            wu = arena.work_units
+        peak = budget.peak_reserved_bytes
+        left = budget.reserved_bytes
+    finally:
+        T._compiled_leaf_factory = saved
+    return {'bounds': _snap_bounds(bounds), 'leaves': leaves, 'met': met, 'wu': wu, 'peak': peak, 'left': left}
+
+J3.install(os.environ['TEST_J3_CACHE'])
+out = {}
+orig_clip = J3._fast_clip
+for name, spec in _make_cases().items():
+    ref = _run(spec, compiled=False)
+    spy = {'factory_calls': 0, 'eval_calls': 0, 'enclose_calls': 0, 'origin_hits': 0}
+    def spy_clip(*args, **kw):
+        oc = kw.get('origin_crossing')
+        if oc is not None:
+            def wrapped_oc(*oa, **okw):
+                res = oc(*oa, **okw)
+                if res is not None:
+                    spy['origin_hits'] += 1
+                return res
+            kw['origin_crossing'] = wrapped_oc
+        return orig_clip(*args, **kw)
+    with mock.patch.object(J3, '_fast_clip', side_effect=spy_clip):
+        got = _run(spec, compiled=True, spy=spy)
+    out[name] = {'ref': ref, 'got': got, 'spy': spy}
+
+# Bypass checks: moments_only, polynomials, passive, and _RationalIntervals
+bypass_calls = []
+def count_factory(**kw):
+    bypass_calls.append(1)
+    return J3.make_face_leaf_evaluator(**kw)
+saved_f = T._compiled_leaf_factory
+T._compiled_leaf_factory = count_factory
+try:
+    budget = WorkBudget(64 << 20, max_predicate_work_units=1 << 28)
+    lo, hi, end = UP
+    face = W._face(V.CartesianCell(lo, hi, budget=budget), 2, end)
+    layer = V.RadialLayer(Q(100), Q(0), Q(100), budget=budget)
+    rec = {'constraints': {'p': _plane((Q(1), Q(0), Q(0)), SPIN)}}
+    comp = {'constraints': [('p', 1)]}
+    with B._Arena(budget) as arena:
+        def _bypass_fb(polys, *, only=False):
+            flux_fb = None if only else _fallback(rec, comp, layer, face, SPIN, arena)
+            def fb(bounds, start, end, level):
+                area_dt = (bounds[0][1] - bounds[0][0]) * (bounds[1][1] - bounds[1][0]) * (end - start)
+                um = max(abs(bounds[0][0]), abs(bounds[0][1]))
+                vm = max(abs(bounds[1][0]), abs(bounds[1][1]))
+                moms = tuple(
+                    (Q(0), sum(abs(c) * um**i * vm**j for (i, j), c in p.items()) * area_dt)
+                    for p in polys
+                )
+                return moms if only else (*flux_fb(bounds, start, end, level), *moms)
+            return fb
+        m_polys = ({(0, 0): Q(1)},)
+        p_polys = ({(1, 0): Q(1)},)
+        b_m = T.integrate(rec, comp, layer, face, None, m_polys, (Q(1, 10**6),), Q(1, 100),
+                          fallback=_bypass_fb(m_polys, only=True), max_leaves=2, arena=arena, moments_only=True)
+        b_p = T.integrate(rec, comp, layer, face, SPIN, p_polys, (Q(1, 10**6),)*3, Q(1, 100),
+                          fallback=_bypass_fb(p_polys), max_leaves=2, arena=arena)
+        b_x = T.integrate(rec, comp, layer, face, SPIN, (), (Q(1, 10**6),)*2, Q(1, 100),
+                          fallback=_bypass_fb(()), max_leaves=2, arena=arena, passive=(0,))
+        bypass_lens = [len(b_m[0]), len(b_p[0]), len(b_x[0])]
+    rat_res = J3.make_face_leaf_evaluator(
+        J=T._Jets(T._RationalIntervals()), face=face, proof_record=rec, signs={}, sorted_literals=(),
+        ordered_edges=(), order=lambda x: x, velocity=(Q(0), Q(0), Q(0)), velocity_lines=(),
+        radial_cut=False, face_offset=Q(0), shift=(Q(0), Q(0)), disk_radii_squared=(Q(0), Q(0)),
+        rectangle_lines={}, initial_polygon=(), origin_proof=None, rigid_path=lambda c: None,
+        incidence=None, shared_rays=None, start_predicate=None, shared_rotation=None, fixed_corner=None, arena=None,
+    )
+finally:
+    T._compiled_leaf_factory = saved_f
+
+print(json.dumps({
+    'cases': out,
+    'bypass_calls': len(bypass_calls),
+    'bypass_lens': bypass_lens,
+    'rat_is_none': rat_res is None,
+}))
+''',
+            env_updates={
+                'TEST_J3_CACHE': self._cache_dir,
+                'ATLAS_J3_CACHE_KEY': self._cache_key,
+                'NUMBA_CACHE_DIR': self._cache_dir,
+            },
+        )
+        for name, entry in got['cases'].items():
+            with self.subTest(case=name):
+                self.assertEqual(entry['got'], entry['ref'])
+                self.assertEqual(entry['got']['left'], 0)
+                self.assertGreaterEqual(entry['spy']['factory_calls'], 1)
+                self.assertGreaterEqual(entry['spy']['eval_calls'], 2)
+                self.assertGreaterEqual(entry['spy']['enclose_calls'], 1)
+        self.assertGreaterEqual(got['cases']['origin_crossing']['spy']['origin_hits'], 1)
+        self.assertEqual(got['bypass_calls'], 0)
+        self.assertEqual(got['bypass_lens'], [1, 3, 2])
+        self.assertTrue(got['rat_is_none'])
 
 
 if __name__ == '__main__':

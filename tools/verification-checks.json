@@ -3755,6 +3755,23 @@
       "affected_by": ["record_views.RecordRef._feed_json", "partition_routing_patch._copy_ref_bytes", "partition_routing_patch._stream_native_support", "partition_routing_patch.compact_screen_bytes", "partition_routing_patch.InputMap.add", "routing_views.SupportRoutingRows.__init__"],
       "evidence": ["tectonics/tests/integration/test_exchange_composite_r2.py#SizedSupportEmitterTests"],
       "cost_note": "Two deterministic in-process fixture checks, untimed."
+    },
+    {
+      "id": "atlas.geometry.compiled-leaf-jets",
+      "module": "tectonics/tests/integration/geometry/test_compiled_leaf_jets.py",
+      "entry_point": "CompiledLeafJetsTests",
+      "purpose": "Verify compiled base-10^9 limb leaf evaluation parity and safety across moving-interface and moving-face wall routes, including worker wall-volume gating (default on with load-only cache forwarding and fallback visibility) and moving-face evaluator parity against exact Decimal integration.",
+      "process": "Compiled leaf evaluation qualification",
+      "owner": "Tectonics geometry",
+      "consumers": ["compiled_leaf_jets", "compiled_leaf_limbs", "moving_interface_moments", "moving_face_moments", "dispatch", "run_fresh_interval"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Focused unit parity and worker-gating checks using synthetic fixtures and a prewarmed cache outside production intervals.",
+      "classification_refs": ["docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"],
+      "execution": {"stages": ["unit tests"], "trigger": "Changes to compiled_leaf_jets, compiled_leaf_limbs, moving_face_moments._compiled_leaf_factory, dispatch._installed_leaf_cache, or run_fresh_interval._compiled_leaf_jets_route.", "release_state": "NOT_APPLICABLE", "debug_state": "NOT_APPLICABLE", "control": "unittest"},
+      "on_failure": "Fail on limb/Decimal enclosure mismatch, missing fallback visibility, unintended cache warming in wall workers, or broken bypass for moments_only, polynomial, or passive routes.",
+      "affected_by": ["compiled_leaf_jets.make_leaf_evaluator", "compiled_leaf_jets.make_face_leaf_evaluator", "moving_face_moments._compiled_leaf_factory", "dispatch._installed_leaf_cache", "dispatch._compiled_leaf_jets_route", "run_fresh_interval._compiled_leaf_jets_route"],
+      "evidence": ["tectonics/tests/integration/geometry/test_compiled_leaf_jets.py#CompiledLeafJetsTests"],
+      "cost_note": "Focused parity and worker-gating checks against a prewarmed Numba cache."
     }
   ]
 }

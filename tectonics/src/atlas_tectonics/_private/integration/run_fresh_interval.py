@@ -1348,7 +1348,7 @@ def _compiled_heat_support_route(*, source_identity=None):
 
 
 def _compiled_leaf_jets_route(*, cache_root=None, enable=True, source_identity=None, pending=None):
-    """Interval producers only: moving_interface_moments._compiled_leaf_factory compiled J-3 route.
+    """Interval producers only: moving_interface_moments and moving_face_moments compiled J-3 route.
 
     On by default using a shared keyed cache under ``compiled_leaf_jets.default_cache_root()``
     (outside pinned/hashed package trees), or an explicit ``ATLAS_J3_COMPILED_CACHE`` generation.
@@ -1359,9 +1359,13 @@ def _compiled_leaf_jets_route(*, cache_root=None, enable=True, source_identity=N
     """
     configured = os.environ.get('ATLAS_J3_COMPILED_CACHE')
     if not enable or (configured is not None and configured.strip().lower() in ('off', '0', 'disabled')):
-        im = sys.modules.get('atlas_tectonics.integration.geometry.moving_interface_moments')
-        if im is not None:
-            im._compiled_leaf_factory = None
+        for mod_name in (
+            'atlas_tectonics.integration.geometry.moving_interface_moments',
+            'atlas_tectonics.integration.geometry.moving_face_moments',
+        ):
+            mod = sys.modules.get(mod_name)
+            if mod is not None:
+                mod._compiled_leaf_factory = None
         return {'route': 'disabled'}
     j3_mod = None
     try:
@@ -1378,9 +1382,13 @@ def _compiled_leaf_jets_route(*, cache_root=None, enable=True, source_identity=N
             route = J3.install(cache_dir)
         return {'route': route, 'generation': J3.installed_generation()}
     except Exception as error:
-        im = sys.modules.get('atlas_tectonics.integration.geometry.moving_interface_moments')
-        if im is not None:
-            im._compiled_leaf_factory = None
+        for mod_name in (
+            'atlas_tectonics.integration.geometry.moving_interface_moments',
+            'atlas_tectonics.integration.geometry.moving_face_moments',
+        ):
+            mod = sys.modules.get(mod_name)
+            if mod is not None:
+                mod._compiled_leaf_factory = None
         reason = ('unavailable:' + type(error).__name__) if j3_mod is None else j3_mod.fallback_route_reason(error)
         return {'route': reason, 'generation': None}
 

@@ -21,6 +21,7 @@ from atlas_tectonics._validation import _arithmetic_sub
 
 ORDER = 12
 POSE_LEVEL = 128
+_compiled_leaf_factory = None  # set only by _private/integration/geometry/compiled_leaf_jets.install()
 
 
 # G-PY: jet products by per-coefficient interval classes (T/ck/transforms/gpy_q2_jets.py).
@@ -2174,6 +2175,9 @@ def integrate(record, component, layer, face, omega, polynomials, widths, durati
     distance_squared = face_offset**2
     disk_radii_squared = (layer.top_radius_m**2-distance_squared,
                           layer.bottom_radius_m**2-distance_squared)
+    factory = None if (moments_only or polynomials or passive) else _compiled_leaf_factory
+    face_leaf_built = False
+    face_leaf_pair = None
     J = _Jets()
     incidence = None
     shared_rays = None
@@ -2325,6 +2329,7 @@ def integrate(record, component, layer, face, omega, polynomials, widths, durati
                 result.append(_moment(clipped, {k: q for k, q in poly.items() if q}, J))
         return (*result, *_moments(polygon, polynomials, J))
     def leaf(a, b, level):
+        nonlocal face_leaf_built, face_leaf_pair
         original = fallback(face[4], a, b, level)
         # An independent exact enclosure cannot be narrowed. In particular,
         # empty and fully covered stationary faces need no Taylor evaluation.
@@ -2332,10 +2337,27 @@ def integrate(record, component, layer, face, omega, polynomials, widths, durati
         if all(lo == hi for index, (lo, hi) in enumerate(original) if index not in passive):
             return original, None
         arena.work(32*(ORDER+1)**2*(planes+4))
+        if factory is not None and not face_leaf_built:
+            face_leaf_built = True
+            face_leaf_pair = factory(
+                J=J, face=face, proof_record=proof_record, signs=signs,
+                sorted_literals=sorted_literals, ordered_edges=ordered_edges, order=order,
+                velocity=velocity, velocity_lines=velocity_lines, radial_cut=radial_cut,
+                face_offset=face_offset, shift=shift, disk_radii_squared=disk_radii_squared,
+                rectangle_lines=rectangle_lines, initial_polygon=initial_polygon,
+                origin_proof=origin_proof, rigid_path=rigid_path,
+                incidence=incidence, shared_rays=shared_rays, start_predicate=start_predicate,
+                shared_rotation=shared_rotation, fixed_corner=fixed_corner, arena=arena,
+            )
         event_hint = [None]
         try:
             middle, radius = (a+b)/2, (b-a)/2
             reference = {}
+            if face_leaf_pair is not None:
+                eval_leaf, enclose_leaf = face_leaf_pair
+                coefficients = eval_leaf((middle, middle), reference)
+                derivatives = eval_leaf((a, b), reference, radius, event_hint)
+                return enclose_leaf(original, coefficients, derivatives, radius), None
             coefficients = evaluate((middle, middle), reference)
             derivatives = evaluate((a, b), reference, radius, event_hint)
             out = []

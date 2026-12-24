@@ -308,7 +308,7 @@ _j3_route_result = None
 
 
 def _compiled_leaf_jets_route():
-    """Moving-interface workers only: idempotently install J-3 hook from forwarded cache env."""
+    """Moving-interface and wall workers: idempotently install J-3 hook from forwarded cache env."""
     global _j3_route_attempted, _j3_route_result
     if _j3_route_attempted:
         return _j3_route_result
@@ -325,8 +325,12 @@ def _compiled_leaf_jets_route():
         j3_mod = J3
         _j3_route_result = J3.install()
     except Exception as error:
-        from atlas_tectonics.integration.geometry import moving_interface_moments as IM
+        from atlas_tectonics.integration.geometry import (
+            moving_face_moments as T,
+            moving_interface_moments as IM,
+        )
         IM._compiled_leaf_factory = None
+        T._compiled_leaf_factory = None
         _j3_route_result = (
             'unavailable:' + type(error).__name__
             if j3_mod is None
@@ -367,7 +371,7 @@ def worker_main(directory):
     other = None if 'other' not in inputs else _support(inputs['other'], request['other_support_id'], child_budget)
     body = []
     held = W.load_pose_memo(directory.parent/W.pose_memo_file)
-    if request.get('kind') != WALL_KIND and request.get('schema') != VOLUME_SCHEMA:
+    if request.get('schema') != VOLUME_SCHEMA:
         _compiled_leaf_jets_route()
     def run(actual_budget):
         begun = time.perf_counter()
@@ -433,8 +437,7 @@ def _complete(directory, binding_bytes, requests, inputs, record, observed, *, b
         if requests[0].get('schema') == VOLUME_SCHEMA:
             from atlas_tectonics.integration.geometry.component_volume_parallel import component_answers
             return component_answers(requests, inputs, new_ledger, room, observed, batch_seconds=batch_seconds)
-        if not wall:
-            _compiled_leaf_jets_route()
+        _compiled_leaf_jets_route()
         for index, request in enumerate(requests):
             if index and batch_seconds is not None and observed['body'] >= batch_seconds:
                 # Nothing of this suffix has started, including support/ledger preparation.
@@ -1933,9 +1936,9 @@ class BatchParallelSession(InterfaceParallelSession):
             raise ValueError('batch kind must be volume, wall or interface')
         if not wall and kind == 'interface':
             self._leaf_cache_selected, self._leaf_cache = True, _select_leaf_cache_once()
-        elif forward_installed_leaf_cache and keep_workers and not wall:
-            # A kept worker keeps the environment it started with: one started for a volume or wall
-            # batch needs the cache then, to use the compiled leaf route on a later interface batch.
+        elif kind == 'wall' or (forward_installed_leaf_cache and keep_workers and not wall):
+            # Walls reuse a configured or installed cache without warming one; a kept worker
+            # started for a volume or wall batch also needs it for any later interface batch.
             self._leaf_cache = _installed_leaf_cache()
             self._leaf_cache_selected = self._leaf_cache[0] is not None
         else:
@@ -2573,6 +2576,9 @@ class BatchParallelSession(InterfaceParallelSession):
             if kind == 'interface' and not self._leaf_cache_selected:
                 self._leaf_cache_selected = True
                 self._leaf_cache = _select_leaf_cache_once()
+            elif kind == 'wall' and not self._leaf_cache_selected:
+                self._leaf_cache = _installed_leaf_cache()
+                self._leaf_cache_selected = self._leaf_cache[0] is not None
             if not self.keep:
                 child = _Child(path, timeout, self._baseline_bytes+self.child_bytes, interval=SURVEY, leaf_cache=self._leaf_cache)
             else:

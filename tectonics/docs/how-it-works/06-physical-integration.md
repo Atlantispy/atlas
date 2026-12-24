@@ -3434,7 +3434,8 @@ subprocess and activate `J-3` by default unless `ATLAS_J3_COMPILED_CACHE` is set
 to `'off'`, `'0'`, or `'disabled'`. `BatchParallelSession` selects the immutable
 cache generation once (`_select_leaf_cache_once()`), `worker_bootstrap.clean_child_env()`
 strips ambient `NUMBA_*`/`ATLAS_J3_*` and forwards only explicit verified cache
-variables into moving-interface workers (wall, pressure-wall, and component-volume
+variables into moving-interface workers (and already-configured or installed
+cache generations into moving-face wall workers; pressure-wall and component-volume
 workers never load it), and `compiled_leaf_jets.install()` validates only the cheap path, key, and `.nbi`/`.nbc`
 load boundary via `cache_load_only()` before locking via `disable_compile()` — without
 runtime file hashing, directory walks, or `_self_test()`. By owner decision, the
@@ -3444,6 +3445,18 @@ build. If worker installation fails, `_compiled_leaf_factory` is cleared to
 `'unavailable:cache_miss'`) as `leaf_route` in `_resource_report`, and
 `BatchParallelSession` records `row['leaf_route']` and increments
 `stats['leaf_route_fallback']`.
+
+Moving-face exterior wall integration (`moving_face_moments.integrate`) reuses
+the same compiled base-$10^9$ limb evaluator (`compiled_leaf_jets.make_face_leaf_evaluator`
+and `compiled_leaf_limbs`) through `moving_face_moments._compiled_leaf_factory`.
+The factory is built lazily on the first non-exact leaf and bypassed for
+`moments_only`, polynomial, and passive routes so stationary or exact leaves
+avoid setup overhead. Rare `shared_rotation` and `rigid_intersection` predicates
+bridge back to exact `Decimal` arithmetic. In wall workers,
+`dispatch._installed_leaf_cache()` only forwards an already-configured or
+installed cache generation in load-only mode without warming a new cache; if the
+cache is absent, incomplete, or fails installation, the worker clears
+`_compiled_leaf_factory` and falls back to pure `Decimal`.
 
 ### Refine only the geometric bounds that need it
 
