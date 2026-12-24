@@ -12,6 +12,7 @@ from atlas_tectonics._private.codecs.content_cache import create_retained_scope
 from atlas_tectonics._private.integration.geometry import partition_adapter as PA
 from atlas_shared.execution import budgets as R
 from atlas_tectonics.integration.geometry import component_volume_parallel as CP
+from atlas_tectonics.integration.geometry import cone_zero as C
 from atlas_tectonics.integration.geometry import differential_geometry as D
 from atlas_tectonics.integration.geometry import differential_mesh as H
 from atlas_tectonics.integration.geometry import volume as V
@@ -288,6 +289,33 @@ class ComponentVolumeOwnerReuseTests(unittest.TestCase):
             for dep in deps:
                 # Equal but distinct keys retain unfunded rational vectors.
                 self.assertIs(dep, shared.rays[dep][0])
+
+    def test_planes_are_worked_out_once_or_not_kept(self):
+        ray = self.constraints['left']['rays'][0]
+        across = dict(ray, direction=[_q(1), _q(0), _q(0)], angular_velocity_rad_s=[_q(Q(1, 7)), _q(0), _q(0)])
+        cuts = dict(snapshot=self.constraints['snapshot'], bent=dict(kind='moving-ray-edge', rays=[ray, across]),
+                    turning=dict(kind='rotated-normal', normal=[_q(1), _q(0), _q(0)],
+                                 angular_velocity_rad_s=ray['angular_velocity_rad_s']),
+                    beside=dict(kind='fixed-plane', normal=[_q(1), _q(0), _q(0)], offset=_q(1)))
+
+        def candidates(shared):
+            with D.B._Arena(self.budget()) as arena:
+                return list(C._plane_candidates([(name, 1) for name in cuts], cuts, Q(1), arena, shared)), arena.work_units
+
+        expected = candidates(None)
+        self.assertEqual({name for name, *_ in expected[0]}, {'snapshot', 'turning'})
+        shared, full = D._ComponentOwnerCache(self.budget()), D._ComponentOwnerCache(self.budget(1024))
+        self.addCleanup(shared.close)
+        for owner in (shared, full):
+            self.assertEqual(candidates(owner), expected)
+        self.assertEqual({name for name, cut in shared.planes.items() if cut[2] is None}, {'bent', 'beside'})
+        with patch.object(D, '_rigid_plane_path', side_effect=AssertionError('worked out again')):
+            self.assertEqual(candidates(shared), expected)
+        for name, cut in cuts.items():
+            path = D._rigid_plane_path(cut)
+            self.assertEqual((shared.plane_path(name, cut), full.plane_path(name, cut)), (path, path))
+        # Without room nothing is kept, booked or refused.
+        self.assertEqual((full.planes, full.budget.peak_reserved_bytes, full.budget.statistics()['refusals']), ({}, 0, 0))
 
     def test_changed_constraint_bypasses_shared_pose(self):
         budget = self.budget()

@@ -3292,8 +3292,11 @@ planes. Nothing carries into clipping, subdivision or another query.
 
 Several geometric steps remember work they would otherwise repeat, without
 changing any bound or work charge. A component volume query retains point poses
-for its own lifetime and replays the work a repeat would spend, in order,
-excluding work for rays already retained by that query.
+for its own lifetime and charges the work a repeat would spend, excluding work
+for rays already retained by that query. Components of the same support also
+share each cutting plane's motion path, including the finding that a plane has
+none. The path is kept only when the budget has room; otherwise it is worked out
+again.
 When a plane certificate raises the series
 order for the same vertex, endpoint and plane, the projection bound resumes the
 cosine and sinc partial sums where the lower order stopped and keeps the dot and

@@ -206,18 +206,20 @@ def _key_scalars(key):
                 yield dt
 
 
-def _prepare_literals(literals, constraints):
+def _prepare_literals(literals, constraints, shared=None):
     """Decode each distinct literal constraint once for sorting, admission, and path decoding."""
-    from atlas_tectonics.integration.geometry.moving_face_moments import _constraint_key   # A-46: the A-16 key, free of the caller's order
     decoded = {}
     for name, _ in literals:
         if name not in decoded:
-            key = _constraint_key(constraints[name])
-            decoded[name] = key, tuple(_key_scalars(key))
+            decoded[name] = None if shared is None else shared.planes.get(name)
+            if decoded[name] is None:
+                key = G._constraint_key(constraints[name])    # A-46: free of the caller's order
+                decoded[name] = key, tuple(_key_scalars(key))
     return sorted(literals, key=lambda literal: (decoded[literal[0]][0], literal[1])), decoded
 
 
-def plane_certificate(cell, literals, constraints, time, arena, *, detail=None, bounds_memo=None, root_handoff=None):
+def plane_certificate(cell, literals, constraints, time, arena, *, detail=None, bounds_memo=None, root_handoff=None,
+                      shared=None):
     """Prove true rigid halfspace/voxel contact has zero endpoint volume.
 
     The signed nonzero normal n requires n.x >= 0. If all exact world-space
@@ -245,7 +247,7 @@ def plane_certificate(cell, literals, constraints, time, arena, *, detail=None, 
     elif bounds_memo is None and root_handoff is not None and root_handoff.planes is not None:
         planes = root_handoff.planes
     else:
-        planes = _plane_candidates(literals, constraints, time, arena)
+        planes = _plane_candidates(literals, constraints, time, arena, shared)
     for name, sign, signed, endpoint in planes:
         if not any(signed):
             continue
@@ -277,13 +279,18 @@ def plane_certificate(cell, literals, constraints, time, arena, *, detail=None, 
     return None
 
 
-def _plane_candidates(literals, constraints, time, arena):
-    literals, decoded = _prepare_literals(literals, constraints)
+def _plane_candidates(literals, constraints, time, arena, shared=None):
+    literals, decoded = _prepare_literals(literals, constraints, shared)
     for name, sign in literals:
-        key, scalars = decoded[name]
+        key, scalars, *path = decoded[name]
         with G.V._work((*scalars, time), arena.resource, convert_values=False):
             arena.work(64)
-            path = G._rigid_plane_path(constraints[name], decoded_key=key)
+            if path:
+                path, = path
+            else:
+                path = G._rigid_plane_path(constraints[name], decoded_key=key)
+                if shared is not None:
+                    shared.keep_plane(name, (key, scalars, path))
             if path is None:
                 continue
             normal, theta, omega = path
@@ -294,7 +301,8 @@ def _plane_candidates(literals, constraints, time, arena):
         yield name, sign, signed, endpoint
 
 
-def certificate(cell, literals, constraints, time, arena, *, detail=None, bounds_memo=None, root_handoff=None):
+def certificate(cell, literals, constraints, time, arena, *, detail=None, bounds_memo=None, root_handoff=None,
+                shared=None):
     """Prove endpoint cone intersect voxel has zero volume, or return None.
 
     For independent signed normal rows m_i, signed adjugate columns g_j obey
@@ -332,7 +340,7 @@ def certificate(cell, literals, constraints, time, arena, *, detail=None, bounds
     if groups is None:
         groups = {}
         planes = []
-        for name, sign, signed, endpoint in _plane_candidates(literals, constraints, time, arena):
+        for name, sign, signed, endpoint in _plane_candidates(literals, constraints, time, arena, shared):
             groups.setdefault(endpoint, []).append((name, sign, signed))
             if (bounds_memo is not None or root_handoff is not None) and any(signed):
                 planes.append((name, sign, signed, endpoint))

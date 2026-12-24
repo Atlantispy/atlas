@@ -3,6 +3,15 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev671 - 2026-12-24
+
+- Atlas now remembers each cutting plane's motion for the whole of a support in a grid cell. The zero-volume checks used to work it out again for every component that shared the plane.
+- On 729 saved IV2 requests, plane calculations fell from 20,351 to 3,910 (80.8%). Every answer matched dev668, and so did the total work (17,631,648 units), with no refusals and nothing left booked. The check that compares two planes found no zero volume in any of its 379 tries, before or after.
+- Average CPU time over two passes of each version was 6.875 s before and 6.320 s after. Both new passes were quicker, but they varied by almost as much as the difference, so the size of the saving is uncertain. No whole-interval saving is claimed.
+- Peak booked memory rose from 6,548,767 to 6,623,807 bytes (1.1%). If keeping a plane would go over the budget, Atlas skips keeping it.
+- A note on dev670: when work and memory share one limit, charging a series of steps together can raise peak booked memory slightly. It did not in the dev670 replay.
+- `atlas-shared` remains at `0.1.53`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev670 - 2026-12-24
 
 - Atlas now charges known geometry work in one go instead of in many small steps. This covers saved poses being reused, the series that bound rotated points, and cuts that keep both sides. The totals and results are the same.

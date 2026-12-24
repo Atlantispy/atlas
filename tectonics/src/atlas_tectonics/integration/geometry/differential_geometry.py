@@ -597,12 +597,13 @@ def _replay_wp23(arena, charges, reserves):
 
 
 class _ComponentOwnerCache:
-    """Bounded owner-lifetime pose and ray reuse for one isolated support."""
+    """Bounded owner-lifetime pose, ray and rigid-plane reuse for one isolated support."""
 
     def __init__(self, budget):
         self.budget = budget
         self.poses, self.pose_bytes = {}, 0
         self.rays, self.ray_bytes = {}, 0
+        self.planes = {}
         self.reserved_bytes = 0
         self.stack = ExitStack()
 
@@ -630,10 +631,27 @@ class _ComponentOwnerCache:
         self.pose_bytes += owner_size
         return True
 
+    def keep_plane(self, name, plane):
+        """Keep one cut's (decoded key, its scalars, rigid path) if there's room: components mostly share their cuts."""
+        _, scalars, path = plane
+        values = (*scalars, *(q for vector in path or () for q in vector))
+        if name not in self.planes and self._admit(V._keep_bytes(values, 4+len(values))):
+            self.planes[name] = plane
+
+    def plane_path(self, name, constraint):
+        plane = self.planes.get(name)
+        if plane is None:
+            from atlas_tectonics.integration.geometry.cone_zero import _key_scalars
+            key = _constraint_key(constraint)
+            plane = key, tuple(_key_scalars(key)), _rigid_plane_path(constraint, decoded_key=key)
+            self.keep_plane(name, plane)
+        return plane[2]
+
     def close(self):
         # Idempotent: called on normal __exit__ and again by the owner's ExitStack.
         self.rays.clear()
         self.poses.clear()
+        self.planes.clear()
         self.ray_bytes = self.pose_bytes = 0
         self.stack.close()
         self.reserved_bytes = 0
@@ -6362,6 +6380,7 @@ def _corotating_plane_pair_zero_volume(cell, literals, constraints, arena, *, _q
         if _query.impossible_pair_families & 1:
             return None
     possible = False
+    shared = getattr(_query, '_shared', None)
     # Plain moving-edge pairs already have their dedicated proof below.
     # Avoid repeating path algebra for that common case.
     if all(constraints[name]['kind'] == 'moving-ray-edge' for name, _ in literals):
@@ -6372,7 +6391,7 @@ def _corotating_plane_pair_zero_volume(cell, literals, constraints, arena, *, _q
     for name, sign in literals:
         if sign not in (-1, 1):
             continue
-        path = _rigid_plane_path(constraints[name])
+        path = _rigid_plane_path(constraints[name]) if shared is None else shared.plane_path(name, constraints[name])
         if path is not None:
             normal, theta, omega = path
             axis = next((v for v in (omega, theta) if any(v)), None)
@@ -6903,10 +6922,11 @@ def _component_zero_proofs(cell, literals, constraints, time, level, arena, deta
                            _cone_query, _bounds_memo, handoff):
     # One sufficient proof at the endpoint root only. It does not certify
     # wall area/flux, change material accounts, or recur on every child.
+    shared = getattr(_cone_query, '_shared', None)
     if detail is not None and level == 0:
         from atlas_tectonics.integration.geometry.cone_zero import certificate
         if certificate(cell, literals, constraints, time, arena, detail=detail,
-                       bounds_memo=_bounds_memo, root_handoff=handoff) is not None:
+                       bounds_memo=_bounds_memo, root_handoff=handoff, shared=shared) is not None:
             return True
     contained = _mask == (1 << len(literals))-1
     zero_certificate = None if contained else _corotating_plane_pair_zero_volume(cell, literals, constraints, arena, _query=_cone_query)
@@ -6937,7 +6957,7 @@ def _component_zero_proofs(cell, literals, constraints, time, level, arena, deta
     if detail is not None and level == 0 and not contained:
         from atlas_tectonics.integration.geometry.cone_zero import plane_certificate
         if plane_certificate(cell, literals, constraints, time, arena, detail=detail,
-                             bounds_memo=_bounds_memo, root_handoff=handoff) is not None:
+                             bounds_memo=_bounds_memo, root_handoff=handoff, shared=shared) is not None:
             return True
     return False
 
