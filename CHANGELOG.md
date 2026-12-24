@@ -7,7 +7,7 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 
 ### Bugfixes
 
-- Many fixed counts and byte limits between a starting world and its saved intervals are removed, so they no longer stop larger worlds. They covered material cells, overlap rows, name lists, columns and whole-network records. Some limits remain, among them the older boundary-force calculation, the lateral-heat check and the 1 MiB interval catalogue. In the checks, values matched dev696. No world big enough to pass the removed limits has been run (#141).
+- Many fixed counts and byte limits between a starting world and its saved intervals are removed, so they no longer stop larger worlds. They covered material cells, overlap rows, name lists, columns and whole-network records. Some limits remain, among them the older boundary-force calculation, the lateral-heat check and the 1 MiB interval catalogue. In the checks, values matched dev696. No world big enough to pass the removed counts has been run (#141).
 - Overlap rows, the candidate pairs of a mesh change and rows completed from exact geometry now count towards the memory budget before they are built. When a saved step is reopened, only the completed rows and their copy are counted. A step on a very tight budget can therefore be refused where it used to run. Rows kept by a finished step or read back from a save are still not counted (#141).
 - The older boundary-force calculation keeps its limit of 524,288 boundary edges or material segments, because it has no memory budget to count against (#141).
 
