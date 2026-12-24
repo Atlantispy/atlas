@@ -255,7 +255,7 @@ class PatchStrengthColumn(_state._Immutable):
         return {name: getattr(self, name) for name in self.__slots__}
 
 
-@dataclass(frozen=True, init=False, eq=False, slots=True)
+@dataclass(frozen=True, init=False, eq=False, slots=True, weakref_slot=True)
 class StrengthState(_state._Immutable):
     """P2 actual patch columns plus per-piece reporting projections.
 

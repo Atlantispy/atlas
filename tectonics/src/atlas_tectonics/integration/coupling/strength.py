@@ -28,9 +28,11 @@ from dataclasses import dataclass
 import hashlib
 import math
 from typing import cast
+import weakref
 
 import numpy as np
 
+from atlas_shared.execution.budgets import _GrowingLease
 from atlas_shared.formulas.sphere import angle_scalar
 from atlas_tectonics.integration import _column as _column
 from atlas_tectonics.integration import _weakening as _weak
@@ -38,6 +40,7 @@ from atlas_tectonics.integration import ports as P
 from atlas_tectonics.integration.geometry import sphere as S
 from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics._validation import _coded_refusal
+from atlas_tectonics.integration.resources import select_budget
 from atlas_tectonics.materials.materials import _json
 
 SCHEMA = 'atlas.i04-strength-declaration.v1'
@@ -703,7 +706,7 @@ class Line:
 
 
 def build_line(network, support, strength, declaration, gravity_m_s2, edge, *, columns=None, bonds=None,
-               _assembly=None, _vertices=None):
+               _assembly=None, _vertices=None, lease=None):
     """Assemble the belt line of trace edge ``edge``. ``columns`` caches prepared columns by piece index; ``bonds``
     maps cohort IDs to their BondRecord.bond ('BONDED', 'BROKEN' or 'UNRESOLVED').
 
@@ -738,6 +741,9 @@ def build_line(network, support, strength, declaration, gravity_m_s2, edge, *, c
                                       'bond')
             if state == 'UNRESOLVED':
                 unresolved.add(cohort)
+        if lease is not None:
+            layers = int(strength.offsets[held[0]+1]-strength.offsets[held[0]])
+            lease.add(CELL_BYTES+layers*(CELL_LAYER_BYTES+CELL_POINT_BYTES*declaration.order), category='i04-forces')
         if held[0] not in columns:
             columns[held[0]] = prepare_column(strength, held[0], declaration, gravity_m_s2)
         prep, rows, laws = columns[held[0]]
@@ -1002,7 +1008,7 @@ class _BaseLineAssembly:
         self.pieces = None
 
 
-def _base_lines(network, support, strength, declaration, gravity, boundaries, columns, bonds):
+def _base_lines(network, support, strength, declaration, gravity, boundaries, columns, bonds, lease):
     assembly = None
     group = None
     lines = []
@@ -1018,8 +1024,13 @@ def _base_lines(network, support, strength, declaration, gravity, boundaries, co
         at = edge-first
         ends = chain[at], chain[(at+1) % len(chain)]
         lines.append(build_line(network, support, strength, declaration, gravity, edge,
-                                columns=columns, bonds=bonds, _assembly=assembly, _vertices=ends))
+                                columns=columns, bonds=bonds, _assembly=assembly, _vertices=ends, lease=lease))
     return tuple(lines)
+
+
+# Upper bounds, measured, on what one belt cell holds: its share of the line, its layers, and per Gauss point its
+# history and two sets of responses (the last one and the one being solved).
+CELL_BYTES, CELL_LAYER_BYTES, CELL_POINT_BYTES = 12288, 512, 320
 
 
 class BeltTerm:
@@ -1038,7 +1049,7 @@ class BeltTerm:
     centroid lies within w/2 of a belt's trace edges but which no line crosses refuses too; beta < 1 - tol labels the
     whole result COARSE."""
 
-    def __init__(self, sphere, support, strength, declaration, datum, moving):
+    def __init__(self, sphere, support, strength, declaration, datum, moving, *, budget=None):
         from atlas_tectonics.integration import properties as _properties
         network = sphere.network
         if type(support) is not P.TraceSupport or support.network_id != network.network_id:
@@ -1046,6 +1057,8 @@ class BeltTerm:
         if (strength.header.support_id != _properties.piece_support_id(sphere)
                 or tuple(strength.pieces) != tuple((p.face_id, p.cohort_id) for p in sphere.material.pieces())):
             raise StrengthRefused('P2 is not on this state\'s piece support', STALE, 'support_id')
+        lease = _GrowingLease(select_budget(budget))      # each cell is booked before it is built
+        weakref.finalize(self, lease.__exit__, None, None, None)
         self.network_id, self.state_id = network.network_id, sphere.state_id
         self.boundaries = frozenset(dict(declaration.belts))
         self.declaration_id, self.strength_id = declaration.declaration_id, strength.port_id
@@ -1057,10 +1070,10 @@ class BeltTerm:
         columns = {}
         base = type(strength) is _properties.StrengthState and support.material_id is None
         if base:
-            self.lines = _base_lines(network, support, strength, declaration, gravity, self.boundaries, columns, bonds)
+            self.lines = _base_lines(network, support, strength, declaration, gravity, self.boundaries, columns, bonds, lease)
         else:
             self.lines = tuple(build_line(network, support, strength, declaration, gravity, e, columns=columns,
-                                          bonds=bonds)
+                                          bonds=bonds, lease=lease)
                                for e in range(support.edges)
                                if support.boundary_ids[int(support.edge_boundary[e])] in self.boundaries)
         self.histories = tuple(line_history(line) for line in self.lines)

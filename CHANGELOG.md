@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev714 - 2026-12-24
+
+### Fixed
+
+- **The older boundary-force calculation now counts its memory before using it.** Since dev711 it has had no limit on boundary edges, and nothing counted the memory it used. It now books memory for the whole mesh and the boundary before each part is built. That covers the material trace, layer columns, strength rows, belt lines and belt responses. If the budget is too small, it stops with a memory error and gives back what it had booked. On the test world, real memory for a whole interval stayed below the booking, and the results were identical (#144).
+- `coupled_interval`, `step` and `verify_driving` accept a `budget`. The default is the shared 256 MiB, so a very large case, or an old save of one, needs a larger budget to continue. The result they return isn't counted. Interval runs don't use this calculation.
+
 ## 0.1.0.dev713 - 2026-12-24
 
 ### Fixed

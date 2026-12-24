@@ -5,6 +5,7 @@ Executed in the scratch candidate on Windows/CPython 3.12.14 (candidate controls
 SPDX-License-Identifier: AGPL-3.0-only
 """
 import copy
+import gc
 import hashlib
 import math
 from pathlib import Path
@@ -14,6 +15,8 @@ import unittest
 from unittest.mock import patch
 
 import numpy as np
+
+from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 
 import tests.fixtures.i02_workflow_fixtures as F2                          # noqa: E402
 import tests.fixtures.i03_fixtures as F                                    # noqa: E402
@@ -92,6 +95,35 @@ class CoupledInterval(unittest.TestCase):
         cls.inputs = Z.inputs()
         cls.interval = Z.interval(cls.state)
         cls.result = B.coupled_interval(cls.state, cls.moving, cls.inputs, interval=cls.interval)
+
+    def test_a_solve_is_booked_before_it_is_built(self):
+        inputs = Z.inputs(forcing=Z.forcing(gamma=1., omitted=('slab_pull', 'mantle_traction')))
+
+        def solve(budget):
+            result, _, strength, columns = B.solve_at(self.state, self.moving, inputs, interval=self.interval,
+                parent_state_id=self.state.state_id, evaluation='start', budget=budget)
+            return result.balance_id, strength.port_id, columns.port_id
+
+        budget = WorkBudget(1 << 30)
+        ids, peak = solve(budget), budget.peak_reserved_bytes
+        gc.collect()
+        self.assertEqual(budget.reserved_bytes, 0)
+        exact = WorkBudget(peak)
+        self.assertEqual(solve(exact), ids)
+        work, _, segment = B._solve_bytes(self.state, self.moving)
+        for size, part in ((work-1, 'trace_support'), (work+segment, 'strength_port')):
+            small = WorkBudget(size)
+            with self.subTest(part=part), patch.object(P if part == 'trace_support' else R, part) as built:
+                with self.assertRaises(MemoryLimitError):
+                    solve(small)
+                built.assert_not_called()
+            gc.collect()
+            self.assertEqual(small.reserved_bytes, 0)
+        almost = WorkBudget(peak-1)
+        with self.assertRaises(MemoryLimitError):
+            solve(almost)
+        gc.collect()
+        self.assertEqual(almost.reserved_bytes, 0)
 
     def test_the_coupled_p5_names_the_parent_and_the_endpoint_balance(self):
         """Ruling P6: parent S0, S0's network and per-plate support, the commit interval, endpoint at its end,

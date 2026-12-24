@@ -201,7 +201,7 @@ def trace_support(network):
                          **dict(arrays))
 
 
-def material_trace_support(sphere):
+def material_trace_support(sphere, *, lease=None, segment_bytes=0):
     """Exact piecewise-material trace, split at contacts on either side of each edge.
 
     The spherical support producer owns geometric admission. This adapter binds
@@ -212,7 +212,7 @@ def material_trace_support(sphere):
     from . import support as support_geometry
 
     base = trace_support(sphere.network)
-    groups = support_geometry.material_trace_segments(sphere)
+    groups = support_geometry.material_trace_segments(sphere, lease=lease, segment_bytes=segment_bytes)
     starts, ends, rows, owners, keys, patches, original = [], [], [], [], [], [], []
     for edge, segments in enumerate(groups):
         for segment in segments:

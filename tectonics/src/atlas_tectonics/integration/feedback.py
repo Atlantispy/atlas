@@ -49,7 +49,8 @@ from atlas_tectonics._validation import _coded_refusal
 from atlas_tectonics.materials.materials import _json
 from atlas_tectonics.planet.timebase import advance_time
 from atlas_tectonics._validation import effort_paths as _paths, without_effort as _without
-from atlas_tectonics.integration.resources import json_sha256
+from atlas_tectonics.integration.resources import _retain_result, json_sha256, select_budget
+from atlas_shared.execution.budgets import _GrowingLease
 
 # A-15: the outer iteration count and history and the belt solve's end leave the driving digest; the record
 # keeps them.
@@ -150,11 +151,11 @@ def advance_from_motion(state, motion, template=None, *, end_time_s, **options):
                      end_time_s=end_time_s, **options)
 
 
-def _advance_split(state, motion, template, splits, end_time_s):
+def _advance_split(state, motion, template, splits, end_time_s, budget=None):
     """The bound advance with I05's own history splits (private: splits never come from a caller)."""
     interval = _bound(state, motion, end_time_s)
     return T.advance(state, T.Motion(interval[0], interval[1], D.stage_rotations(motion), history_splits=splits,
-                                     **dict(template)), end_time_s=end_time_s)
+                                     **dict(template)), end_time_s=end_time_s, budget=budget)
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -204,22 +205,47 @@ def _motion_port(sphere, inputs, interval, omega, balance_id, residual):
                            balance_id=balance_id, evaluation=D.EVALUATION_ENDPOINT, coupling_residual=residual)
 
 
-def solve_at(state, moving, inputs, *, interval, parent_state_id, evaluation, omega_start=None):
-    """(balance, belt term, P2, P1) at one state: properties at its own time, D1 with the belts there."""
+def _solve_bytes(state, moving):
+    """Upper bounds, measured, on one solve's memory: (work over the whole mesh, what P2 keeps, each material segment)."""
+    network, patches = state.network, state.material.support.patches
+    layers = {r.cohort_id: len(r.sublayers) for r in moving.cohorts}
+    text = {r.cohort_id: sum(len(s.material_id)+len(s.creep_law_id or '') for s in r.sublayers) for r in moving.cohorts}
+    names = [len(p.face_id)+len(p.cohort_id) for p in patches]
+    rows = sum(layers[p.cohort_id] for p in patches)
+    edges = sum(len(b.vertex_ids) for b in network.boundaries)
+    work = (65536+4096*len(patches)+1024*rows+16*(sum(names)+sum(text[p.cohort_id] for p in patches))
+            + edges*(2048+32*max(map(len, network.plate_ids))))
+    return work, 8192+1024*len(patches)+256*rows, 4096+640*max(layers.values())+32*max(names)
+
+
+def solve_at(state, moving, inputs, *, interval, parent_state_id, evaluation, omega_start=None, budget=None):
+    """(balance, belt term, P2, P1) at one state: properties at its own time, D1 with the belts there.
+
+    ``budget`` is charged before each part is built. P2 and the belts stay charged while they are held."""
+    budget = select_budget(budget)
+    work, kept, segment = _solve_bytes(state, moving)
+    with budget.reserve(work, category='i04-forces'), _GrowingLease(budget) as lease:
+        solved = _solve_at(state, moving, inputs, interval, parent_state_id, evaluation, omega_start, budget, lease,
+                           segment)
+        _retain_result(solved[2], kept, budget, 'i04-forces')
+    return solved
+
+
+def _solve_at(state, moving, inputs, interval, parent_state_id, evaluation, omega_start, budget, lease, segment):
     endpoint_s = interval[2] if evaluation == 'start' else interval[3]
     parent = state.state_id if evaluation == 'start' else parent_state_id
     support = P.trace_support(state.network)
     driving_support = support
     columns = None
     if inputs.forcing.gamma is not None:
-        driving_support = P.material_trace_support(state)
+        driving_support = P.material_trace_support(state, lease=lease, segment_bytes=segment)
         columns = R.moving_columns(moving, state, driving_support,
                                    _header('P1', parent, state, interval, endpoint_s, driving_support.support_id,
                                            inputs.datum, moving.moving_id), inputs.datum)
     strength = R.strength_port(moving, state, _header('P2', parent, state, interval, endpoint_s,
                                                       R.piece_support_id(state), inputs.datum, moving.moving_id),
                                inputs.datum, healing_law_id=G.HEALING_NONE)
-    term = (G.BeltTerm(state, support, strength, inputs.declaration, inputs.datum, moving)
+    term = (G.BeltTerm(state, support, strength, inputs.declaration, inputs.datum, moving, budget=budget)
             if inputs.forcing.belts else None)
     result = D.balance(state.network, inputs.forcing, support=driving_support if columns is not None else None,
                        columns_port=columns, datum=inputs.datum, water_regime=inputs.water_regime,
@@ -238,17 +264,17 @@ def history_reference(cohort, values, *, interval):
     return 'i04:belt-history:%s:%d:%s' % (cohort, interval[1], digest)
 
 
-def _advance(sphere, moving, motion, inputs, increments, interval, replay=False):
+def _advance(sphere, moving, motion, inputs, increments, interval, replay=False, budget=None):
     """(step, MovingAdvance without provenance, endpoint moving state, {final piece: pass-1 piece}, split counts)."""
     template = dict(inputs.template)
-    first = advance_from_motion(sphere, motion, template, end_time_s=interval[3])
+    first = advance_from_motion(sphere, motion, template, end_time_s=interval[3], budget=budget)
     keys = {(p.face_id, p.cohort_id) for p in first.state.material.pieces()}
     step, final, parent_of, counts = first, (), {k: k for k in keys}, dict(distinct=0, sub_cohorts=0)
     if increments:
         splits, renamed = M.split_for_increments(first, tuple(sorted(increments.items())),
                                                  history_of=partial(history_reference, interval=interval))
         if splits:
-            step = _advance_split(sphere, motion, template, splits, interval[3])
+            step = _advance_split(sphere, motion, template, splits, interval[3], budget)
         final = renamed
         child_of = {}
         for split in splits:
@@ -259,7 +285,7 @@ def _advance(sphere, moving, motion, inputs, increments, interval, replay=False)
         counts = dict(distinct=len({v for v in increments.values()}), sub_cohorts=len(child_of))
     advance = M.MovingAdvance(interval[0], interval[1], births=inputs.births, conduction=inputs.conduction,
                               increments=final)
-    out = M.advance_moving(moving, sphere, step, advance, replay=replay)
+    out = M.advance_moving(moving, sphere, step, advance, budget=budget, replay=replay)
     return step, advance, out.state, parent_of, counts
 
 
@@ -396,27 +422,31 @@ def accumulate_strain(inherited, added):
     return total
 
 
-def coupled_interval(sphere, moving, inputs, *, interval, parent=None, outer_iterations=OUTER_ITERATIONS, replay=False):
+def coupled_interval(sphere, moving, inputs, *, interval, parent=None, outer_iterations=OUTER_ITERATIONS, replay=False,
+                     budget=None):
     """Solve one interval at its endpoint; returns a CoupledInterval or refuses (nothing is committed).
 
     ``parent`` is the parent interval: the CoupledInterval this process produced for it, or the Verified record of the
     parent commit (``step`` reads and replays it on a ledger); None only for a first interval. It fixes the warm start,
     the inherited labels, the cumulative belt strain and the heat-omission bound, and its record's digest is recorded.
     ``outer_iterations`` may lower the cap (a refusal test); it never raises it. ``replay`` is for a stored interval
-    (M.advance_moving)."""
+    (M.advance_moving). ``budget`` (default: the shared one) must cover the work; the returned result isn't charged."""
+    budget = select_budget(budget)
     interval = tuple(interval)
     dt = interval[3]-interval[2]
     S0 = sphere.state_id
     inherited = _inherited(_parent_record(parent, sphere, moving), sphere)
     start, _, _, _ = solve_at(sphere, moving, inputs, interval=interval, parent_state_id=S0, evaluation='start',
-                              omega_start=inherited['omega'])
+                              omega_start=inherited['omega'], budget=budget)
     omega, balance_id = start.omega_rad_s.copy(), start.balance_id
     increments, ceilings, history, changes = {}, {}, [], []
     for k in range(outer_iterations):
         trial = _motion_port(sphere, inputs, interval, omega, balance_id, None)
-        step, advance, end_moving, parent_of, counts = _advance(sphere, moving, trial, inputs, increments, interval, replay)
+        step, advance, end_moving, parent_of, counts = _advance(sphere, moving, trial, inputs, increments, interval, replay,
+                                                                 budget)
         result, term, strength, columns = solve_at(step.state, end_moving, inputs, interval=interval,
-                                                   parent_state_id=S0, evaluation='end', omega_start=omega)
+                                                   parent_state_id=S0, evaluation='end', omega_start=omega,
+                                                   budget=budget)
         if term is None:
             new, energies, bounds = {}, {}, {}
         else:
@@ -436,8 +466,9 @@ def coupled_interval(sphere, moving, inputs, *, interval, parent=None, outer_ite
                             pieces_per_face=_pieces_per_face(step.state), increments=counts))
         if change <= OUTER_RELATIVE:
             # rho < 1 holds here by construction (every earlier change exceeded OUTER_RELATIVE), so no rho refusal.
-            return _finish(sphere, inputs, interval, start, omega, step, advance, end_moving, result, term, strength,
-                           energies, ceilings if increments else {}, parent_of, history, inherited)
+            with budget.reserve(_solve_bytes(step.state, end_moving)[0], category='i04-forces'):
+                return _finish(sphere, inputs, interval, start, omega, step, advance, end_moving, result, term,
+                               strength, energies, ceilings if increments else {}, parent_of, history, inherited)
         if k >= 3 and changes[-1] > changes[-2] > changes[-3]:
             raise FeedbackRefused('the coupled interval stopped contracting (two consecutive increases)', NONCONVERGED,
                                   json.dumps(changes))
@@ -650,7 +681,7 @@ def next_interval(ledger):
     return (k, k+1, advance_time(state.start_time_s, k*step_s), advance_time(state.start_time_s, (k+1)*step_s))
 
 
-def step(ledger, inputs, *, verified=None, cache=None, outer_iterations=OUTER_ITERATIONS):
+def step(ledger, inputs, *, verified=None, cache=None, outer_iterations=OUTER_ITERATIONS, budget=None):
     """The coupled interval that follows the ledger's head, inheriting from the head's own driving record: the record
     is verified (verify_driving), or ``verified`` is the Verified value ``commit`` returned for this head."""
     chain = ledger.chain()
@@ -660,9 +691,9 @@ def step(ledger, inputs, *, verified=None, cache=None, outer_iterations=OUTER_IT
         if verified is not None:
             parent = verified
         else:
-            parent = verify_driving(ledger, head, cache=cache)
+            parent = verify_driving(ledger, head, cache=cache, budget=budget)
     return coupled_interval(ledger.sphere(head), ledger.moving(head), inputs, interval=next_interval(ledger),
-                            parent=parent, outer_iterations=outer_iterations)
+                            parent=parent, outer_iterations=outer_iterations, budget=budget)
 
 
 def commit(ledger, coupled, *, deadline=None):
@@ -686,7 +717,7 @@ def commit(ledger, coupled, *, deadline=None):
     return _issue(new.key, coupled.step.state.state_id, coupled.moving.moving_id, _canonical(record), PRODUCED)
 
 
-def _cached(ledger, commit, cache):
+def _cached(ledger, commit, cache, budget):
     """A cache hit certifies what a miss does. It is accepted only for an issued verification of this very record and
     endpoint (the cache is keyed by the positional commit key, which another ledger of the same identity shares;
     round 2), and only when the chain behind it is this ledger's: the parent commit is validated through the same path
@@ -701,11 +732,11 @@ def _cached(ledger, commit, cache):
     keys = [c.key for c in chain]
     index = keys.index(commit.key)
     if _history(ledger, chain, index-1) is not None:
-        verify_driving(ledger, chain[index-1], cache=cache)
+        verify_driving(ledger, chain[index-1], cache=cache, budget=budget)
     return cached
 
 
-def verify_driving(ledger, commit, *, cache=None):
+def verify_driving(ledger, commit, *, cache=None, budget=None):
     """Replay a commit's driving record; returns a Verified value or refuses by name.
 
     A record with belts from FLAT_ROUTE is returned as saved instead, RECORDED and bound to the commit's own endpoint:
@@ -718,10 +749,10 @@ def verify_driving(ledger, commit, *, cache=None):
     and conduction, inheriting from the verified parent record. The replayed endpoint states must be the restored
     ones; the other fields are not compared. Each replayed record is verified once per cache: a hit is accepted only
     for an issued verification of this very record and endpoint, so a chain costs one solve per interval after its
-    last belted FLAT_ROUTE record with one cache, from cold."""
+    last belted FLAT_ROUTE record with one cache, from cold. ``budget`` is each solve's memory budget."""
     cache = {} if cache is None else cache
     if commit.key in cache:
-        return _cached(ledger, commit, cache)
+        return _cached(ledger, commit, cache, budget)
     found = find_driving(ledger, commit)
     record = found['record']
     if record.get('route') == FLAT_ROUTE and record.get('declaration', {}).get('belts'):
@@ -733,7 +764,7 @@ def verify_driving(ledger, commit, *, cache=None):
     parent_commit = chain[index-1]
     parent = None
     if _history(ledger, chain, index-1) is not None:
-        parent = verify_driving(ledger, parent_commit, cache=cache)
+        parent = verify_driving(ledger, parent_commit, cache=cache, budget=budget)
     metadata = commit.metadata()
     try:
         interval = tuple(record['interval'])
@@ -755,7 +786,7 @@ def verify_driving(ledger, commit, *, cache=None):
         inputs = Inputs(forcing, declaration, datum, template, advance.births, advance.conduction,
                         balance.get('water_regime'), balance.get('water_density_kg_m3'))
         rerun = coupled_interval(ledger.sphere(parent_commit), ledger.moving(parent_commit), inputs,
-                                 interval=interval, parent=parent, replay=True)
+                                 interval=interval, parent=parent, replay=True, budget=budget)
     except TectonicsError as exc:
         raise FeedbackRefused('the interval does not replay: %s' % exc, STALE, 'replay') from None
     rerun.advance.declared_driving()

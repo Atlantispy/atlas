@@ -1260,7 +1260,7 @@ class TraceSegment:
     right_patch: str
 
 
-def material_trace_segments(sphere):
+def material_trace_segments(sphere, *, lease=None, segment_bytes=0):
     """Ordered sided material intersections of each original boundary edge.
 
     The trace is partitioned by exact convex half-plane inequalities in each
@@ -1268,6 +1268,8 @@ def material_trace_segments(sphere):
     once, ensuring bitwise joins for consumers. A coincident material interface
     is resolved by the face-side interior; ambiguous positive-length ownership
     refuses rather than picking a cohort by name.
+
+    ``lease``: charged ``segment_bytes`` for each segment before an edge's segments are built.
     """
     T = _tools()
     network, support = sphere.network, required(sphere.material)
@@ -1318,6 +1320,8 @@ def material_trace_segments(sphere):
                             cuts.update((low, high))
                 contacts.append(side)
             ordered = sorted(cuts)
+            if lease is not None:
+                lease.add((len(ordered)-1)*segment_bytes, category='i04-forces')
             points = {Fraction(0): tuple(float(x) for x in a), Fraction(1): tuple(float(x) for x in b)}
             for cut in ordered[1:-1]:
                 point = (1-float(cut))*a+float(cut)*b
