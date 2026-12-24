@@ -728,6 +728,12 @@ def _div_ends(a0, a1, b0, b1, p0, p1, tmp, u, v, c, wa, wb):
         if s or s2:
             return s if s else s2
         return OK
+    if not _iszero(a0) and not _iszero(a1):
+        # The signs name the smallest and largest quotient. A zero end keeps the rule below, and with it the sign of a zero.
+        lo, hi = (a0, a1) if b0[0] == 0 else (a1, a0)
+        s = div(lo, b1 if lo[0] == 0 else b0, True, p0, u, v, c)
+        s2 = div(hi, b0 if hi[0] == 0 else b1, False, p1, u, v, c)
+        return OVERFLOW if s2 == OVERFLOW else s if s else s2
     fallback = False
     # lo: (0,0), (0,1), (1,0), (1,1)
     s = div(a0, b0, True, p0, u, v, c)

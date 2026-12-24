@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev685 - 2026-12-24
+
+- The compiled wall route divides one range by another as part of its series and square roots. It used to divide all four pairs of ends twice, rounding down and then up, unless both ranges were single values. The signs already say which two pairs give the smallest and largest answers, so it now does two divisions instead of eight. When an end of the range being divided is zero, it still does all eight, which keeps the sign of a zero answer the same. `DecimalIntervals.div` has used this rule since `dev680`.
+- The values are the same, but an answer may be stored with a different number of trailing zeros. If one of the skipped answers would have been too small to store, the old route switched to the slower decimal division. The new one no longer needs to. Numbers that close to the storage limits weren't tested.
+- In a saved IV2 sample (5,058 walls of 112 sampled supports) under single-threaded settings, every answer, work count and booked memory total was the same. CPU time fell from 13.484 to 12.906 s (4.3%) in one run of each, old version first. That is less than the difference between separate runs of the same code, so it is only a rough guide. Highest sampled memory was 328 MB before and 336 MB after. No whole-interval saving is claimed.
+- The old version in that comparison held the `dev683` and `dev684` code together. It gave the accepted answers and left no memory booked.
+- `atlas-shared` remains at `0.1.56`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev684 - 2026-12-24
 
 - To cut the shape of a moving plate wall, Atlas checks which side of a line each corner is on. It used to work out all 13 terms of a series for each corner, although the side needs only the first two. The compiled wall route now works out those two, and fills in the rest only when a later step reads them. It also valued the last corner of each shape twice. It now does so once, unless valuing it used the shared-rotation helper, which counts work every time and can give a different second value.

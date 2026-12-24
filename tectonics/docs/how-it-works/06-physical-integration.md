@@ -3465,6 +3465,11 @@ crossing point. It values the last corner of each shape once, unless that used t
 shared-rotation helper. The helper counts work on every call, and a second call can
 give a wider value, so that corner is valued again.
 
+To divide one range by another, the route uses the signs to pick the two pairs of
+ends that give the smallest and largest answers. It rounds the first down and the
+second up. If an end of the range being divided is zero, it tries all four pairs,
+which keeps the sign of a zero answer.
+
 On the GMP wall-leaf clipping path (`exact_gmp._Chain2`), `clip` clears the
 cutting line once from `Fraction` numerators and denominators onto `mpz`
 coefficients over their least common positive denominator, evaluates each
