@@ -11,6 +11,7 @@ from dataclasses import dataclass, replace
 from fractions import Fraction
 import math
 import hashlib
+import re
 
 import numpy as np
 
@@ -26,7 +27,8 @@ class LateralRefused(TectonicsError):
 
 # ----------------------------------------------------------------------------- MC-06 omission bound (reproduction)
 
-LATERAL_POLICY = {'max_cells': 256, 'max_contacts': 1024, 'max_windows': 64, 'input_bits': 4096}
+LATERAL_POLICY = {'input_bits': 4096}
+_EXPONENT = re.compile(r'[eE][-+]?[\d\\]')      # in JSON text, where a digit may be a \u escape
 LATERAL_ASSUMPTIONS = {
     'geometry': 'fixed_orthogonal_control_volumes',
     'thermal_properties': 'prescribed_temperature_independent',
@@ -38,8 +40,19 @@ LATERAL_ASSUMPTIONS = {
 }
 
 
+def _exact(value):
+    """Fraction(value), but a text exponent too large for ``input_bits`` is refused before it is expanded."""
+    if type(value) is str:
+        mantissa, e, exponent = value.lower().partition('e')
+        if e and not exponent[:1].isspace() and abs(int(exponent.strip())) > LATERAL_POLICY['input_bits']+len(value):
+            if Fraction(mantissa+'e0'):                                    # refuses '1/2e9', as Fraction does
+                raise LateralRefused('input precision budget exceeded')
+            return Fraction(0)
+    return Fraction(value)
+
+
 def _rational(value, name, *, positive=False):
-    out = Fraction(value)
+    out = _exact(value)
     if out < 0 or (positive and out == 0):
         raise LateralRefused(name+': outside nonnegative/positive support')
     if max(abs(out.numerator).bit_length(), out.denominator.bit_length()) > LATERAL_POLICY['input_bits']:
@@ -64,11 +77,9 @@ class LateralNetwork:
     contacts: tuple
 
     def __init__(self, capacities_j_k, contacts, *, assumptions):
-        if type(capacities_j_k) is not list or not 1 <= len(capacities_j_k) <= LATERAL_POLICY['max_cells']:
+        if not capacities_j_k:
             raise LateralRefused('a bounded nonempty capacity list is required')
         capacities = tuple(_rational(c, 'heat capacity', positive=True) for c in capacities_j_k)
-        if type(contacts) is not list or len(contacts) > LATERAL_POLICY['max_contacts']:
-            raise LateralRefused('bounded contact list required')
         prepared = []
         for item in contacts:
             i, j = item['left'], item['right']
@@ -567,15 +578,14 @@ def conducted(endpoint, records, heat, reference, parent, step, conduction, budg
         raise ThermalRefused('mechanical heating needs resolved lateral conduction; the current omission '
                              'certificate does not bind its source trajectory', 'unsupported',
                              'mechanical source certificate')
-    contacts, certificate, omission = [], None, None
+    contacts, certificate, admitted = [], None, None
     if conduction.lateral == 'solve':
         contacts = _contacts(endpoint, records, conduction, physical_columns, budget=budget)
     else:
         if carried is None:
             raise ThermalRefused('the carried lateral-omission bound is UNKNOWN after an interval without conduction: '
                                  'an omission cannot chain from it', 'unsupported', 'certificate')
-        omission = _omission_network(endpoint, records, _contacts(endpoint, records, conduction, physical_columns,
-                                                                 budget=budget))
+        admitted = _contacts(endpoint, records, conduction, physical_columns, budget=budget)
     substeps = conduction.substeps
     dt = duration/substeps
     cache, columns = {}, []
@@ -610,13 +620,14 @@ def conducted(endpoint, records, heat, reference, parent, step, conduction, budg
             raise ThermalRefused('the explicit lateral step is unstable: dt (sum G)/C = %r exceeds %r; declare more '
                                  'substeps' % (worst, STABILITY), 'unsupported', 'stability')
         lateral = loss = g = None
-    physical_energy = None
-    if physical:
-        physical_energy = [list(physical_columns[(p.face_id, p.cohort_id)][1]) for p in pieces]
-        temperature = [PH.field_temperature(c[0], (tuple(c[2]), tuple(u), ()), reference, budget=budget)
-                       for c, u in zip(columns, physical_energy)]
-    else:
-        temperature = [temperatures(c[0], c[1], q, reference, phases) for c, q in zip(columns, heat)]
+
+    def starting():
+        if physical:
+            return [PH.field_temperature(c[0], (tuple(c[2]), tuple(physical_columns[(p.face_id, p.cohort_id)][1]), ()),
+                                         reference, budget=budget) for c, p in zip(columns, pieces)]
+        return [temperatures(c[0], c[1], q, reference, phases) for c, q in zip(columns, heat)]
+    physical_energy = [list(physical_columns[(p.face_id, p.cohort_id)][1]) for p in pieces] if physical else None
+    temperature = starting()
     # Keep the small mechanical-temperature signal in the modal variable. Forming T = T_steady + theta and
     # subtracting T_steady on every substep (or T_ref when returning heat) discards significant source energy.
     # Absolute temperatures below are diagnostics only on the heated path; zero sources retain their old path.
@@ -629,9 +640,6 @@ def conducted(endpoint, records, heat, reference, parent, step, conduction, budg
         deviations = [np.array([math.fsum((float(u/cap), reference, -float(s)))
                        for u, cap, s in zip(energy, PH.capacity_area(c[0], c[2], budget=budget), c[4].steady_k)])
                       for c, energy in zip(columns, physical_energy)]
-    if omission is not None:
-        certificate = _certified(conduction.declared_certificate(), duration, omission,
-                                 [t for column in temperature for t in column], carried, replay=replay)
     bounded = heated or not any(s.radiogenic_w_m3 for c in columns for s in c[0].sublayers)
     source_rate_bound = 0.
     if heated:
@@ -723,9 +731,17 @@ def conducted(endpoint, records, heat, reference, parent, step, conduction, budg
             raise ThermalRefused('the conduction step leaves the range of its starting and boundary '
                                  'temperatures, extended by its nonnegative source bound (maximum principle)',
                                  'unsupported', 'maximum principle')
-    if omission is not None:                     # the column-only trajectory at the window end
-        _refuted(conduction.declared_certificate()['windows'][-1], omission[1],
-                 [t for column in temperature for t in column], 'end', replay=replay)
+    if admitted is not None:                     # the whole omission check, once and booked
+        from atlas_shared.execution.budgets import _workspace
+        from atlas_tectonics.integration.resources import select_budget
+        count = _omission_bytes(endpoint.network, pieces, records, admitted, conduction.certificate or '')
+        with _workspace(select_budget(budget), count, 'thermal-lateral-omission'):
+            declared, omission = conduction.declared_certificate(), _omission_network(endpoint, records, admitted)
+            certificate = _certified(declared, duration, omission, [t for column in starting() for t in column],
+                                     carried, replay=replay)
+            _refuted(declared['windows'][-1], omission[1], [t for column in temperature for t in column], 'end',
+                     replay=replay)
+            del declared, omission               # released with their booking
     out, residual, projection_error = [], 0., Fraction(0)
     for k, (record, piece, thickness, capacity, thermal, propagator) in enumerate(columns):
         new = ([float(Fraction(q)+Fraction(piece.area_m2)*(u-before))
@@ -1048,6 +1064,24 @@ def conducted_patches(endpoint, records, patch_heat, reference, parent, step, co
         return result, report
 
 
+def _omission_bytes(network, pieces, records, contacts, text):
+    """Bytes that cover the whole omission check, from counts and the declaration's text (rates measured for #144).
+
+    Two columns overlap in fewer places than their layers together. Only an exponent makes a short text a wide number,
+    and the check converts one bound a contact, the duration, the allowance and the initial error.
+    """
+    rings = sum(len(ring) for face in network.faces for ring in (face.vertex_ids,)+tuple(face.holes))
+    by_face = {}
+    for piece in pieces:
+        by_face.setdefault(piece.face_id, []).append(len(records[piece.cohort_id].sublayers))
+    count = sum(len(conductances) for _, _, conductances in contacts)
+    overlaps = count+sum((len(layers)-1)*sum(layers) for layers in by_face.values())
+    return (65536+384*rings+512*sum(map(sum, by_face.values()))+640*count+320*overlaps
+            + sum(n.bit_length() for _, _, gs in contacts for g in gs for n in g.as_integer_ratio())//2
+            + 16*len(text)+64*text.count(',')+192*text.count(':')+256*(text.count('[')+text.count('{'))
+            + 4096*min(sum(1 for _ in _EXPONENT.finditer(text)), count+3))
+
+
 def _omission_network(endpoint, records, contacts):
     """(the MC-06 LateralNetwork of the state's own cells and admitted contacts, its contact cell pairs in order).
 
@@ -1093,7 +1127,7 @@ def _refuted(window, order, cells, when, replay=False):
         for (a, b), bound in zip(order, bounds):
             if replay and type(bound) not in (int, float):
                 continue
-            if Fraction(bound) < abs(Fraction(cells[a])-Fraction(cells[b])):
+            if _exact(bound) < abs(Fraction(cells[a])-Fraction(cells[b])):
                 raise ThermalRefused('the declared envelope of contact (%d, %d), %r K, is refuted by the state\'s own '
                                      'temperatures at the window %s (difference %r K)'
                                      % (a, b, bound, when, abs(cells[a]-cells[b])), 'unsupported', 'certificate')
@@ -1121,12 +1155,12 @@ def _certified(certificate, duration, omission, cells, carried, replay=False):
             raise ThermalRefused('an omission certificate has exactly one window per interval: the state samples '
                                  'only its start and end, so a middle window\'s envelope could never be refuted',
                                  'unsupported', 'certificate')
-        windows = sum((Fraction(w['duration_s']) for w in certificate['windows']), Fraction(0))
+        windows = sum((_exact(w['duration_s']) for w in certificate['windows']), Fraction(0))
         if windows != Fraction(duration):
             raise ThermalRefused('the MC-06 windows cover %r s, not the interval of %r s' % (float(windows), duration),
                                  'unsupported', 'certificate')
         initial = certificate.get('initial_error_bound_k', str(carried))
-        if type(initial) not in (int, float, str) or Fraction(initial) != carried:
+        if type(initial) not in (int, float, str) or _exact(initial) != carried:
             raise ThermalRefused('the MC-06 initial error bound must be the carried bound %s K; it is never reset'
                                  % carried, INCOMPATIBLE, 'certificate')
         _refuted(certificate['windows'][0], order, cells, 'start', replay=replay)

@@ -103,8 +103,9 @@ bound, its outward-rounded display and per-window increments.
 The declared assumptions must match the supported contract exactly. Negative,
 non-finite or zero capacities/conductances/areas/distances, invalid endpoints,
 duplicate contacts, mismatched envelopes and excessive resource/input bounds
-are refused. Temperature-difference/error allowances may be zero. Fixed bounds
-are 256 cells, 1,024 contacts, 64 windows and 4,096-bit input rationals. Preparation
+are refused. Temperature-difference/error allowances may be zero. This tool's
+fixed bounds are 256 cells, 1,024 contacts, 64 windows and 4,096-bit input rationals. The package's own check
+keeps only the last ([size](I05_MOVING_STATE.md)). Preparation
 and each window cost O(cells + contacts), with no dense matrix or solver and no
 background work, new cache or installed dependency. Exact arithmetic cost also
 depends on the represented numeric precision.

@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev709 - 2026-12-24
+
+### Fixed
+
+- **Leaving out sideways heat (`Conduction('omit')`) no longer has a size limit.** Atlas refused more than 256 layer cells or 1,024 contacts, limits copied from a small control tool. It now books the memory that the check needs, so a run very close to its memory budget can be refused, and so can opening an old history with a very small budget. Use a larger budget then. Results and accepted declarations don't change. A bad declaration is now refused after the vertical heat step, and a number with a huge exponent is refused before it is expanded.
+
 ## 0.1.0.dev708 - 2026-12-24
 
 ### Internal

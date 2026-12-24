@@ -60,7 +60,7 @@ class LateralAdmissionParity(unittest.TestCase):
 
     def test_assumptions_and_policy_are_the_tools(self):
         self.assertEqual(H.LATERAL_ASSUMPTIONS, tool.ASSUMPTIONS)
-        self.assertEqual(H.LATERAL_POLICY, {k: v for k, v in tool.POLICY.items() if k != 'oracle_relative'})
+        self.assertEqual(H.LATERAL_POLICY['input_bits'], tool.POLICY['input_bits'])
 
     def test_admission_matches_including_restart_carry_and_uncertified_envelopes(self):
         ours, theirs = self.pair([2000000, 5000000], [contact()])

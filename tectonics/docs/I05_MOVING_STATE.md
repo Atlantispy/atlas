@@ -187,8 +187,9 @@ The lateral mode is declared by the caller (`Conduction`), never switched automa
 - **Topology check.** The admitted contacts must be exactly `omission_cells`' topology: every pair of sublayers that
   overlap in depth (beyond I03's relative tolerance) in two pieces of faces sharing an edge, or in two pieces of one
   face. None may be missing and none invented.
-- **Size.** MC-06's own policy bound of 256 cells and 1024 contacts applies unchanged. A larger state cannot omit
-  lateral conduction.
+- **Size.** There is no fixed limit on cells or contacts. The whole check runs once, after the vertical conduction, and
+  its memory is booked first on the step's budget, from the counts and the declaration's text. Code that calls
+  `LateralNetwork` or `lateral_admission` directly books nothing. A number with more than 4,096 bits is still refused.
 
 **Refuted envelopes** (review heat-1). The state's temperatures at the window's start, and the column-only temperatures
 the omission computes at its end, are samples of the trajectory the envelope must bound.
@@ -859,9 +860,9 @@ The candidate counts are not a new run or a current-source receipt.
 ## 12. Limits and what remains
 
 - **Lateral contacts on generic meshes refuse** (R-2). Declared nodes or conforming faces are the lasting route.
-- **Omission is small-state only.** It is bounded by MC-06's own policy of 256 cells and 1024 contacts. It needs the
-  same admitted contacts as a solve, since its conductances are derived. Its envelopes are declared and checked
-  against the state's own samples (§2 R-3).
+- **Omission needs a declared envelope for every contact.** It needs the same admitted contacts as a solve, since its
+  conductances are derived. Its envelopes are checked against the state's own samples (§2 R-3). A very large one can
+  be computed but not saved: a store limits one step's metadata, to 1 MiB by default.
 - **History growth under relative motion** is quadratic in pieces per face, bounded only by trench consumption and the
   existing budgets (§4). The lasting fix (material points, sub-face geometry or conforming faces) is the main open
   owner decision.
