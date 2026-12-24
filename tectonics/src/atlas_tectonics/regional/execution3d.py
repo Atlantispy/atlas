@@ -83,6 +83,11 @@ def _magnitude(m):
     return sparse.csr_matrix((np.abs(m.data), m.indices, m.indptr), shape=m.shape)
 
 
+def _mesh_counts(cells):
+    """Cells, Q2 velocity nodes and Q1 pressure nodes of a brick mesh, as exact integers."""
+    return math.prod(cells), math.prod(2*n+1 for n in cells), math.prod(n+1 for n in cells)
+
+
 def _assembly_bytes(nc, nv, np_):
     """Conservative sparse assembly, work arrays and result envelope of the assembled routes.
 
@@ -122,10 +127,8 @@ def _selection(cells, lengths, scales, pattern, viscosity_pa_s, available, press
     (``_assembly_bytes``/``_ilu_allowance`` and the multigrid projections),
     without assembling, factoring or solving anything.
     """
-    nc = int(np.prod(cells))
-    nv = int(np.prod(2*np.asarray(cells)+1))
-    np_ = int(np.prod(np.asarray(cells)+1))
-    eta = _array(viscosity_pa_s, (nc, 27), scalar_ok=True)
+    nc, nv, np_ = _mesh_counts(cells)
+    eta = np.asarray(viscosity_pa_s)        # neither copied nor filled out: nothing is admitted yet
     dimension = _factored_scale(np.asarray(lengths), (), (scales.length_m,), 'scaled box')
     features = selection3d.workload_features(cells, np.asarray(lengths)/np.asarray(cells), eta, pattern)
     nnz, free = selection3d.assembled_free_nonzeros(cells, pattern)
@@ -180,8 +183,8 @@ class PreparedRegionalStokes3D:
         start = perf_counter()
         _check_pressure_method(method, pressure_space)
         if (type(cells) not in (tuple, list) or len(cells) != 3
-                or any(type(n) is not int or not 2 <= n <= 24 for n in cells)):
-            raise TectonicsError('3D grid needs three integer cell counts from 2 to 24')
+                or any(type(n) is not int or n < 2 for n in cells)):
+            raise TectonicsError('3D grid needs three integer cell counts of at least 2')
         lengths = tuple(scalar(x, 'length', positive=True) for x in lengths_m)
         eta0 = scalar(reference_viscosity_pa_s, 'reference viscosity', positive=True)
         for value, name in ((frame_id, 'frame'), (vertical_datum, 'vertical datum'),
@@ -235,9 +238,7 @@ class PreparedRegionalStokes3D:
                 reason=self._selection['reason'], seconds=clock, available_bytes=available,
                 selection_available_bytes=(available if self._selection_available_bytes is None
                                            else self._selection_available_bytes))
-        nc = int(np.prod(cells))
-        nv = int(np.prod(2*np.asarray(cells)+1))
-        np_ = int(np.prod(np.asarray(cells)+1))
+        nc, nv, np_ = _mesh_counts(cells)
         if method != 'multigrid':
             self._retain(_assembly_bytes(nc, nv, np_), 'regional3d-assembly')
         try:
@@ -251,6 +252,11 @@ class PreparedRegionalStokes3D:
             _cancel(cancel)
             if pressure_space == 'q1-p0':
                 self._retain(conservative3d.assembly_bytes(nc), 'regional3d-cell-pressure')
+            entries = 3*math.prod(5*n+1 for n in cells)             # divergence matrix
+            if method != 'multigrid':
+                entries = 9*math.prod(8*n+1 for n in cells)         # assembled velocity block: always more
+            if entries > np.iinfo(np.int32).max:
+                raise TectonicsError('3D grid needs more sparse entries than 32-bit indices can address')
             self._context = ExecutionContext('numba' if method == 'multigrid' else 'scipy')
             self._context_id = self._context.identity
             dimension = _factored_scale(np.asarray(lengths), (), (scales.length_m,), 'scaled box')
@@ -463,6 +469,13 @@ class PreparedRegionalStokes3D:
         # the live shared budget and may refuse, never silently choose a fallback.
         decision_available = (available if self._selection_available_bytes is None
                               else self._selection_available_bytes)
+        # Both methods reserve far more than 128 bytes a cell. Refuse a hopeless grid here, in exact
+        # integers, before the full prices need NumPy products and coordinate lines.
+        least, space = 128*math.prod(self._cells), min(available, decision_available)
+        if least > space:
+            raise MemoryLimitError('automatic 3D solver selection refused: neither method is admitted by the budget '
+                                   '(each needs more than %d bytes, %d bytes available); '
+                                   'no limit was raised' % (least, space))
         record = _selection(self._cells, self._lengths, self._scales, self._pattern,
                             viscosity_pa_s, decision_available, self._pressure_space)
         if record['method'] is None:

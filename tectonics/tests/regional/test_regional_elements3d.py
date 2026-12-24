@@ -164,7 +164,7 @@ class RegionalElements3DTests(unittest.TestCase):
 
     def test_inputs_cancellation_and_immutable_reuse(self):
         box = self.box
-        for cells in ((1, 2, 2), (25, 2, 2), (2., 2, 2), (True, 2, 2), (2, 2)):
+        for cells in ((1, 2, 2), (2., 2, 2), (True, 2, 2), (2, 2)):
             with self.subTest(cells=cells), self.assertRaises(ValueError):
                 TaylorHoodBox(cells)
         for lengths in ((1., 0., 1.), (1., np.nan, 1.), (1., np.inf, 1.),

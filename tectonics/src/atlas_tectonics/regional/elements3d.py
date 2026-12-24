@@ -7,7 +7,7 @@ form is ``integral 2*eta*symgrad(v):symgrad(u)`` and the pressure form is
 ``-integral q*div(u)``. This module does not evolve material or topology.
 
 Sparse patterns are built once and filled one element at a time. No array of all
-dense element matrices is retained. At the maximum 24**3 cells, A has at most
+dense element matrices is retained. At 24**3 cells, for example, A has at most
 9*193**3 = 64,701,513 scalar entries: about 741 MiB for float64 values and int32
 indices alone. Geometry, B, transient allocations and any factorisation need
 additional memory; the caller must admit a mesh against its execution budget.
@@ -115,12 +115,12 @@ class TaylorHoodBox:
         try:
             supplied = tuple(cells)
             if len(supplied) != 3 or any(isinstance(n, (bool, np.bool_)) for n in supplied):
-                raise ValueError("cells must contain three integers in [2, 24]")
+                raise ValueError("cells must contain three integers of at least 2")
             cells = tuple(operator.index(n) for n in supplied)
         except (TypeError, OverflowError) as exc:
-            raise ValueError("cells must contain three integers in [2, 24]") from exc
-        if any(n < 2 or n > 24 for n in cells):
-            raise ValueError("cells must contain three integers in [2, 24]")
+            raise ValueError("cells must contain three integers of at least 2") from exc
+        if any(n < 2 for n in cells):
+            raise ValueError("cells must contain three integers of at least 2")
         lengths = _field(lengths, (3,), "lengths", positive=True)
         self.cells = cells
         self.lengths = tuple(float(value) for value in lengths)

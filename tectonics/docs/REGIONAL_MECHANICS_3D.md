@@ -196,8 +196,11 @@ eta0 = 1e30) are refused, and GMRES alone refuses some strong-contrast cases
 Assembly reuses a sparse structure instead of retaining dense contributions
 for every element. Memory is admitted before mesh/factor construction and actual
 factor storage is checked afterwards. Admission is an accounting bound, not an
-operating-system RSS guarantee. Cell counts 2-24 per direction are interface
-limits, not a promise every such grid fits the selected memory budget.
+operating-system RSS guarantee. Each direction needs at least 2 cells. There is
+no fixed upper count: the memory budget decides, and a grid is refused if its
+velocity or divergence matrix would outgrow 32-bit indices. The entries that
+factoring adds aren't checked against that limit. Solver behaviour above 24
+cells in a direction has only been checked on one small box.
 In practice the assembly reservation alone is 8 MiB plus 420,000 bytes per cell
 plus 3,000 bytes per velocity unknown (three per Q2 node) and per pressure node,
 before the separate factor allowance. For cubes that is about 176 MiB at 7x7x7
@@ -384,7 +387,8 @@ to the bounded grids measured below.
   affect admission, so this was not a universal nine-cell limit. The later
   5 October buffer-accounting change below supersedes that admission example.
   Numerical
-  equations, gates, tolerances and the 2-24 cell interface remain unchanged.
+  equations, gates, tolerances and the 2-24 cell interface of that time were
+  unchanged.
 
 ### Evidence from the literature and software
 

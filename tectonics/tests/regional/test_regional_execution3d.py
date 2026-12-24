@@ -644,5 +644,41 @@ class FactorAccountingTests(unittest.TestCase):
             self.assertEqual(budget.reserved_bytes, 0)
 
 
+class LargeGridTests(_RegionalExecutionAssertions, unittest.TestCase):
+    """Grids above the former limit of 24 cells in a direction."""
+
+    def test_more_than_24_cells_solve_within_the_budget(self):
+        cells, boundary = (2, 25, 2), dict(pattern(), z0=('traction',)*3)
+        with prepare(cells=cells, lengths=(2., 25., 2.), boundary=boundary, physical_mean_pressure_pa=None,
+                     method='gmres', pressure_space='q1-p0', budget=WorkBudget(128*1024**2)) as plan:
+            mesh = plan._mesh
+            self.assertEqual((mesh.nc, mesh.nv, mesh.np), (100, 1275, 234))
+            assert_array_equal(np.unique(mesh.velocity_cells), np.arange(mesh.nv))
+            self.assertEqual((plan._Af.nnz, plan._Af.shape[0]),
+                             regional_execution3d.selection3d.assembled_free_nonzeros(cells, boundary))
+            velocity = np.zeros((mesh.nv, 3))
+            velocity[:, 0] = plan.coordinates('velocity')[:, 2]
+            tractions = dict(zeros(), z0=np.broadcast_to([-2., 0., 7.], plan.coordinates('z0').shape))
+            result = solve(plan, velocity=velocity, tractions=tractions)
+        self.assert_gates(result)
+        assert_allclose(result.array('velocity_m_s'), velocity, atol=2e-8)
+        with self.assertRaisesRegex(TectonicsError, 'at least 2'):
+            prepare(cells=(1, 2, 2))
+
+    def test_oversized_requests_are_refused_before_large_arrays(self):
+        unadmitted = AssertionError('large array built before admission')
+        with mock.patch.object(regional_execution3d, '_array', side_effect=unadmitted), \
+                mock.patch.object(regional_execution3d, '_selection', side_effect=unadmitted), \
+                mock.patch.object(regional_execution3d.multigrid3d, '_node_mask', side_effect=unadmitted), \
+                mock.patch.object(regional_execution3d.elements3d, 'TaylorHoodBox', side_effect=unadmitted):
+            with self.assertRaises(MemoryLimitError):
+                prepare(cells=(1000,)*3, budget=WorkBudget(256*1024**2))
+            # Beyond 32-bit sparse indices, whatever the budget; every reservation is returned.
+            budget = WorkBudget(1 << 60)
+            with self.assertRaisesRegex(TectonicsError, '32-bit'):
+                prepare(cells=(78,)*3, method='gmres', budget=budget)
+            self.assertEqual(budget.reserved_bytes, 0)
+
+
 if __name__ == '__main__':
     unittest.main()

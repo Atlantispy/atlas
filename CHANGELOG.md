@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev666 - 2026-12-24
+
+- The 3D regional flow solver no longer limits a box to 24 cells in each direction ([#138](https://github.com/Atlantispy/atlas/issues/138)). The memory budget now decides. Each direction still needs at least 2 cells, and a grid is refused if the solver's velocity or divergence matrix would outgrow 32-bit indices.
+- Choosing a solver automatically no longer builds large arrays before the budget is checked. Atlas used to fill out a single viscosity value to every sample point and make several arrays just to count entries. Now it counts them with exact formulas.
+- For grids that were already allowed, the formulas count the same entries as before, so the predicted memory and the choice of solver shouldn't change.
+- Above 24 cells, the solver has only been checked on one small box of 2 x 25 x 2 cells. Regional evolution runs are still limited to 24 cells per direction by the transport step, so #138 stays open.
+- `atlas-shared` remains at `0.1.53`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev665 - 2026-12-24
 
 - The pinned desktop interface no longer refuses a regional job with more than 256 saved times ([#142](https://github.com/Atlantispy/atlas/issues/142)). Its limits of 64 KiB for a saved request and 2 MiB for a job reply are gone too. One regional result is still limited to 2 MiB.

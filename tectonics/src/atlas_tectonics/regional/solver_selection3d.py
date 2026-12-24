@@ -35,6 +35,7 @@ reference.
 """
 from __future__ import annotations
 
+import math
 from types import SimpleNamespace
 
 import numpy as np
@@ -58,47 +59,44 @@ def _round(x):
 def workload_features(cells, spacing, viscosity, pattern):
     """Deterministic workload features (rounded as recorded).
 
-    ``viscosity`` is the validated positive (cells, 27) quadrature field.
+    ``viscosity`` is the positive (cells, 27) quadrature field, or one value for all of it.
     """
     cells = tuple(int(n) for n in cells)
-    log = np.log10(viscosity)
     spacing = np.asarray(spacing, dtype=float)
-    return dict(cells=list(cells), cell_count=int(np.prod(cells)), min_axis_cells=min(cells),
+    low, high = np.float64(np.min(viscosity)), np.float64(np.max(viscosity))
+    return dict(cells=list(cells), cell_count=math.prod(cells), min_axis_cells=min(cells),
                 element_aspect=_round(np.max(spacing)/np.min(spacing)),
-                log10_viscosity_contrast=_round(np.max(log)-np.min(log)),
+                log10_viscosity_contrast=_round(np.log10(high)-np.log10(low)),
                 closed_box=all(pattern[side]['xyz'.index(side[0])] == 'velocity' for side in SIDES),
                 traction_components=sum(kind == 'traction' for side in SIDES for kind in pattern[side]))
 
 
-def _free_masks(shape, pattern):
-    masks = [np.ones(shape, dtype=bool) for _ in range(3)]
-    for side in SIDES:
-        axis = 'xyz'.index(side[0])
-        index = [slice(None)]*3
-        index[axis] = 0 if side[1] == '0' else shape[axis]-1
-        for component, kind in enumerate(pattern[side]):
-            if kind == 'velocity':
-                masks[component][tuple(index)] = False
-    return masks
+def _fixed_ends(pattern):
+    """For each component and axis, whether its low and high end nodes are fixed (0 or 1)."""
+    return [[tuple(int(pattern[axis+end][component] == 'velocity') for end in '01') for axis in 'xyz']
+            for component in range(3)]
+
+
+def _free_nodes(shape, pattern):
+    """Free unknowns on a node grid. A side fixes a whole plane, so each component's free nodes form a box."""
+    return sum(math.prod(n-low-high for n, (low, high) in zip(shape, ends, strict=True)) for ends in _fixed_ends(pattern))
 
 
 def assembled_free_nonzeros(cells, pattern):
     """Stored entries and order of the assembled free-free Q2 velocity block.
 
     The assembled pattern couples two nodes when they share a brick: along each
-    axis a vertex node reaches two nodes either side, a mid-edge node one. The
-    count therefore factorises by axis, with every component pair coupled, and
-    includes the explicitly stored zeros the assembly keeps.
+    axis a vertex node reaches two nodes either side, a mid-edge node one. That
+    is 8n+1 pairs along an axis of n >= 2 cells. A fixed end node takes out its
+    row or column of three, and the pair shared by both is added back. The count
+    factorises by axis, with every component pair coupled, and includes the
+    explicitly stored zeros the assembly keeps.
     """
-    shape = tuple(2*int(n)+1 for n in cells)
-    free = sum(m.astype(np.int64) for m in _free_masks(shape, pattern))
-    reach = free.astype(float)
-    for axis, n in enumerate(shape):
-        index = np.arange(n)
-        width = np.where(index % 2 == 0, 2, 1)
-        coupling = (np.abs(index[:, None]-index[None, :]) <= width[:, None]).astype(float)
-        reach = np.moveaxis(np.tensordot(coupling, np.moveaxis(reach, axis, 0), axes=1), 0, axis)
-    return int(round(float(np.sum(free*reach)))), int(np.sum(free))
+    ends = _fixed_ends(pattern)
+    entries = sum(math.prod(8*n+1-3*(low+high+low2+high2)+low*low2+high*high2
+                            for n, (low, high), (low2, high2) in zip(cells, rows, columns, strict=True))
+                  for rows in ends for columns in ends)
+    return entries, _free_nodes([2*n+1 for n in cells], pattern)
 
 
 def multigrid_bytes(cells, spacing, pattern):
@@ -111,7 +109,7 @@ def multigrid_bytes(cells, spacing, pattern):
     projected = multigrid3d.projected_bytes(cells)
     coords = [np.arange(n+1)*h for n, h in zip(cells, np.asarray(spacing, dtype=float))]
     shape = tuple(n+1 for n in cells)
-    free = int(np.count_nonzero(~multigrid3d._node_mask(shape, pattern)))
+    free = _free_nodes(shape, pattern)
     fine = free
     levels = 0
     while free > multigrid3d.SETTINGS['coarse_dofs']:
@@ -127,7 +125,7 @@ def multigrid_bytes(cells, spacing, pattern):
         coarse_shape = tuple(len(k) for k in keeps)
         if coarse_shape == shape:
             break
-        coarse = int(np.count_nonzero(~multigrid3d._node_mask(coarse_shape, pattern)))
+        coarse = _free_nodes(coarse_shape, pattern)
         if coarse == 0:
             break
         levels += 1

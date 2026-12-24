@@ -674,6 +674,22 @@
       "evidence": ["tectonics/tests/regional/test_stokes3d_accuracy.py","tectonics/docs/how-it-works/06-physical-integration.md#measure-regional-stokes-accuracy"]
     },
     {
+      "id": "atlas.stokes3d.large-grid-admission",
+      "module": "tectonics/tests/regional/test_regional_execution3d.py",
+      "entry_point": "LargeGridTests",
+      "purpose": "Solve a box of more than 24 cells in one direction within its budget, and refuse oversized boxes before any large array is built.",
+      "process": "Offline regional mechanics qualification",
+      "owner": "Atlas tectonics",
+      "consumers": ["Regional mechanics and integration reviewers"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "With no fixed cell limit, only the budget and the 32-bit index check stop a request that cannot fit.",
+      "classification_refs": ["https://github.com/Atlantispy/atlas/issues/138"],
+      "execution": {"stages":["unit tests"],"trigger":"Explicit unittest or test discovery","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"tests.regional.test_regional_execution3d.LargeGridTests"},
+      "on_failure": "Fail on a wrong mesh or matrix size, a failed solve gate, a large array built before refusal or a reservation left behind.",
+      "affected_by": ["Regional Stokes cell limits, admission, method selection and sparse index limits"],
+      "evidence": ["tectonics/tests/regional/test_regional_execution3d.py"]
+    },
+    {
       "id": "atlas.stokes3d.enriched-selection",
       "module": "tectonics/tests/regional/test_regional_solver_selection3d.py",
       "entry_point": "AdmissionPredictionTests.test_enriched_pressure_needs_assembled_storage",
