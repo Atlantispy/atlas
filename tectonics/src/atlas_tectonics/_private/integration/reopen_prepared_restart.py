@@ -287,6 +287,7 @@ def spatial_audit_arrays(workflow):
     removed), dtypes, shapes and bytes are those of the native property.
     """
     import numpy as np
+    from atlas_tectonics._private.codecs.compact_restart_store import is_compact_restart_store
     from atlas_tectonics._private.integration import native_transfer as N
     workflow._refresh()
     store, budget, head = workflow._store, workflow._budget, workflow._head
@@ -299,18 +300,21 @@ def spatial_audit_arrays(workflow):
             manifest = store._manifest(key)
         require(type(manifest) is dict and type(manifest.get('arrays')) is dict,
                 'successor head payload is missing')
+        arrays = manifest['arrays']
+        del manifest            # its metadata can be large and isn't read here
         selected = {}
-        for name, row in manifest['arrays'].items():
+        for name, row in arrays.items():
             if name.startswith(SPATIAL_AUDIT_PREFIX):
                 require(type(row) is dict and type(row.get('shape')) is list and
                         all(type(dim) is int and dim >= 0 for dim in row['shape']) and
                         _identity(row.get('dtype')),
                         'invalid spatial audit array descriptor')
                 selected[name] = (list(row['shape']), row['dtype'])
-        del manifest
+        del arrays
     require(selected, 'successor head has no saved spatial audit arrays')
     total = sum(math.prod(shape)*np.dtype(dtype).itemsize for shape, dtype in selected.values())
-    require(total <= store.limits.max_array_bytes, 'saved spatial audit arrays exceed the read allowance')
+    require(is_compact_restart_store(store) or total <= store.limits.max_array_bytes,
+            'saved spatial audit arrays exceed the read allowance')
     allocation = N._Allocation(budget, total+65536+1024*len(selected), category='reopen-spatial-audit-arrays')
     result = {}
     for name, (shape, dtype) in sorted(selected.items()):

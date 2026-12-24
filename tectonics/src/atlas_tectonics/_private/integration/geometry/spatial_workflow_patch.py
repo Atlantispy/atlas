@@ -247,10 +247,11 @@ def workflow_arrays(store, key, *, budget):
             manifest = store._manifest(key)
             if manifest is None:
                 return None
-            names = [name for name in manifest['arrays'] if name.startswith(PREFIX)]
-            if not names:
+            arrays = manifest['arrays']
+            del manifest        # its metadata can be large and isn't read here
+            if not any(name.startswith(PREFIX) for name in arrays):
                 return store.get(key, budget=budget)
-            selected = {n: row for n, row in manifest['arrays'].items() if not n.startswith(PREFIX)}
+            selected = {n: row for n, row in arrays.items() if not n.startswith(PREFIX)}
             total = sum(math.prod(r['shape'])*np.dtype(r['dtype']).itemsize for r in selected.values())
             allocation = N._Allocation(budget, total+65536+1024*len(selected), category='compact-workflow-arrays')
             result = {}

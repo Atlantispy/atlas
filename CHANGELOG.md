@@ -3,6 +3,15 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev662 - 2026-12-24
+
+- A saved snapshot can now grow with the world ([#141](https://github.com/Atlantispy/atlas/issues/141)). Three fixed limits could refuse one at the end of an interval, after its calculation: 64 KiB of details in a later snapshot, 1 MiB for a whole description and 512 MiB of arrays. The first was the tightest. By a saved run's figures, more than 39 collar cells couldn't have been saved.
+- When a snapshot's details exceed 64 KiB, each large field moves to its own record. Starting snapshots already did this for four named fields. Details that still exceed 64 KiB afterwards are refused.
+- The writer increases its reservation once it has encoded the details. The reader estimates workspace from the saved description size. That size is an estimate, not a proven upper bound. Ordinary stores keep their configured limits.
+- The check before an interval is sealed no longer rebuilds every snapshot. That step compared its results with nothing, although it did open each snapshot, including some that the fresh reader can skip. `head_array_names`, which nothing read, is gone from its evidence.
+- The test uses a small snapshot with lowered limits. No run with more than 39 collar cells has been made, and #141 stays open.
+- The file layout is one that Atlas already reads, and smaller snapshots are stored as before. `atlas-shared` remains at `0.1.53`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev661 - 2026-12-24
 
 - An interval's saved file can now grow past 4 GiB when the disk has room ([#141](https://github.com/Atlantispy/atlas/issues/141)). Growth past 4 GiB leaves free the space the chain's start check asks for: one more 4 GiB file, 1 GiB for staging and the query store's quota. The limit is worked out once, from the free space when the file is created, and also applies while the file is sealed.

@@ -388,10 +388,12 @@ def workflow_arrays(store, key, *, budget):
             manifest = store._manifest(key)
             if manifest is None:
                 return None
-            if any(name.startswith(PREFIX) for name in manifest['arrays']):
-                return _aliased_arrays(store, key, manifest, budget)
-            meshes = any(name.startswith(Y.PREFIX) for name in manifest['arrays'])
-            del manifest
+            arrays = manifest['arrays']
+            del manifest        # its metadata can be large and isn't read here
+            if any(name.startswith(PREFIX) for name in arrays):
+                return _aliased_arrays(store, key, arrays, budget)
+            meshes = any(name.startswith(Y.PREFIX) for name in arrays)
+            del arrays
     if meshes:
         # Mesh aliases only: the tested spatial reader runs unchanged.
         return Y.workflow_arrays(store, key, budget=budget)
@@ -401,9 +403,9 @@ def workflow_arrays(store, key, *, budget):
     return store.get(key, budget=budget)
 
 
-def _aliased_arrays(store, key, manifest, budget):
+def _aliased_arrays(store, key, arrays, budget):
     from atlas_shared.execution.budgets import _workspace
-    selected = {n: row for n, row in manifest['arrays'].items() if not n.startswith((PREFIX, Y.PREFIX))}
+    selected = {n: row for n, row in arrays.items() if not n.startswith((PREFIX, Y.PREFIX))}
     total = sum(math.prod(r['shape'])*np.dtype(r['dtype']).itemsize for r in selected.values())
     allocation = N._Allocation(budget, total+65536+1024*len(selected), category='compact-partition-workflow-arrays')
     result = {}

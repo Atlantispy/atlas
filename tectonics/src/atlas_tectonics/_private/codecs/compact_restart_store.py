@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, cast
 
 import numpy as np
 
+from atlas_shared.execution.budgets import _ResizableLease
 from atlas_shared.execution.run_logging import emit
 from atlas_tectonics.codecs import storage as N
 from atlas_tectonics._private.codecs.compact_contracts import (ContractError, LogicalIdentity, SegmentRef,
@@ -34,18 +35,16 @@ PROFILE = 'atlas.restart-native-arrays.v1'
 # admission descriptors in metadata, and at interval-1 size they exceed the
 # 64 KiB bounded-metadata limit: r9's root metadata is 337,074 B (funding
 # 150,115, exterior_owner 94,901, collar_plan 61,799, exterior_remainder 26,972).
-# Only these named fields of a root row move into compact records; the bounded
-# segment metadata keeps their references, and the snapshot's native manifest,
-# and so its identity, is rebuilt byte for byte from them on every read. Any
-# other oversized metadata is still refused.
+# A successor's metadata grows with its collar cells too. Only a row over that
+# limit moves its large fields into compact records; the bounded segment metadata
+# keeps their references, and the snapshot's native manifest, and so its identity,
+# is rebuilt byte for byte from them on every read.
 EXTERNAL_PROFILE = 'atlas.restart-native-arrays.v2'
 EXTERNAL_FIELD_SCHEMA = 'atlas.restart-metadata-field.v1'
 # One segment per field holding only its canonical JSON bytes (one uint8 array):
 # reading it back is a few chunk reads and one hash, never a per-node record
 # validation (which walks the unsealed page index once per value).
 EXTERNAL_FIELD_PROFILE = 'atlas.restart-metadata-bytes.v1'
-EXTERNAL_KINDS = frozenset(('root', 'migrated-root'))
-EXTERNAL_FIELDS = frozenset(('collar_plan', 'exterior_owner', 'exterior_remainder', 'funding'))
 EXTERNAL_MIN_BYTES = 4096
 
 
@@ -76,8 +75,6 @@ class _ArraySource:
             array = N._array_view(value)
             dtype, shape = N._dtype(array.dtype.str).str, tuple(array.shape)
         size = math.prod(shape) * np.dtype(dtype).itemsize
-        if size > store.limits.max_array_bytes:
-            raise N.StoreError('array exceeds storage input limit')
         self.info = ArrayInfo(name, dtype, shape, size)
 
     def _raw(self):
@@ -294,9 +291,16 @@ class CompactRestartStore:
         raw = N._json(manifest)
         return N._parse(raw)
 
+    def _manifest_work(self, view):
+        """Estimated work to rebuild a native manifest, from the canonical size in the snapshot's identity."""
+        return 8 * max(self.limits.max_manifest_bytes, view._owner.value['identity']['canonical_bytes'])
+
     def _manifest(self, invocation):
-        with self._read_scope(), self._workspace(8 * self.limits.max_manifest_bytes), self._segment(invocation) as view:
-            return None if view is None else self._manifest_from_segment(invocation, view)
+        with self._read_scope(), self._segment(invocation) as view:
+            if view is None:
+                return None
+            with self._workspace(self._manifest_work(view)):
+                return self._manifest_from_segment(invocation, view)
 
     def metadata(self, invocation):
         with self._read_scope(), self._segment(invocation) as view:
@@ -305,23 +309,22 @@ class CompactRestartStore:
             if 'external' not in view._owner.value['metadata']:
                 return N._parse(N._json(view._owner.value['metadata']['metadata']))
             # _external_field reserves nothing for the field bytes it holds.
-            with self._workspace(8 * self.limits.max_manifest_bytes):
+            with self._workspace(self._manifest_work(view)):
                 return N._parse(N._json(self._full_metadata(view._owner.value['metadata'])))
 
     @staticmethod
     def _external_plan(parsed):
-        """Fields of an oversized root metadata row that move to compact records, or refuse."""
-        if type(parsed) is dict and parsed.get('kind') in EXTERNAL_KINDS:
-            names = tuple(sorted(name for name in EXTERNAL_FIELDS if name in parsed and
-                                 len(N._json(parsed[name])) > EXTERNAL_MIN_BYTES))
-            bounded = {key: value for key, value in parsed.items() if key not in names}
-            # Each reference is a small SegmentRef wire (well under 1 KiB).
-            if names and len(N._json(bounded)) + 1024 * len(names) <= ROOT_METADATA_MAX:
-                return names, bounded
-        raise N.StoreError('legacy metadata exceeds 64 KiB; compact record references required')
+        """The encoded fields of an oversized metadata row that move to compact records and the rest, or refuse."""
+        if type(parsed) is dict:
+            fields = {name: raw for name in sorted(parsed) if len(raw := N._json(parsed[name])) > EXTERNAL_MIN_BYTES}
+            bounded = {key: value for key, value in parsed.items() if key not in fields}
+            # Each reference is a small SegmentRef wire (well under 1 KiB) beside its field's name.
+            if fields and (len(N._json(bounded)) + 128 + sum(1024 + len(N._json(name)) for name in fields)
+                           <= ROOT_METADATA_MAX):
+                return fields, bounded
+        raise N.StoreError('snapshot metadata exceeds 64 KiB after its large fields move to compact records')
 
-    def _publish_field(self, candidate, value, cancel):
-        raw = N._json(value)
+    def _publish_field(self, candidate, raw, cancel):
         identity = LogicalIdentity(EXTERNAL_FIELD_SCHEMA, sha256(raw).hexdigest(), len(raw))
         source = _ArraySource(self, 'canonical', np.frombuffer(raw, dtype='u1'))
         return SegmentBackend().publish(candidate, record_schema=EXTERNAL_FIELD_SCHEMA, identity=identity,
@@ -360,29 +363,30 @@ class CompactRestartStore:
     put_incremental = N.ArrayStore.put_incremental
 
     def put(self, invocation, arrays, metadata=None, *, publication_check=None, cancel=None, budget=None):
-        meta = N._json({} if metadata is None else metadata)
-        external = self._external_plan(N._parse(meta)) if len(meta) > ROOT_METADATA_MAX else None
         for name in arrays:
             if type(name) is not str or not name or len(name.encode('utf-8')) > 256:
                 raise N.StoreError('short nonempty UTF-8 array names required')
-        with self._read_scope(budget=budget), self._workspace(16 << 20, budget, category='restart-put'):
+        with self._read_scope(budget=budget), _ResizableLease(self._budget, category='restart-put') as work:
+            # Each array's name, type and shape, then one quoted digest per chunk; the metadata joins once encoded.
+            size = 2048 * len(arrays)
+            work.resize(max(16 << 20, 8 * size))
             sources = [_ArraySource(self, name, arrays[name]) for name in sorted(arrays, key=lambda n: n.encode('utf-8'))]
             total = sum(source.info.logical_bytes for source in sources)
-            if total > self.limits.max_array_bytes:
-                raise N.StoreError('snapshot exceeds the native full-read limit')
+            size += 68 * sum(
+                -(-math.prod(source.info.shape) // (self.limits.chunk_bytes // np.dtype(source.info.dtype).itemsize))
+                for source in sources)
+            work.resize(max(16 << 20, 8 * size))
+            meta = N._json({} if metadata is None else metadata)
+            work.resize(max(16 << 20, 8 * (size + len(meta))))
+            parsed = N._parse(meta)
+            external = self._external_plan(parsed) if len(meta) > ROOT_METADATA_MAX else None
             descriptions = {source.name: source.description(cancel) for source in sources}
-            if sum(len(row['chunks']) for row in descriptions.values()) > min(
-                    self.limits.max_chunks, self.limits.max_manifest_bytes // 68):
-                raise N.StoreError('native manifest exceeds chunk-reference bound')
-            manifest = dict(schema=N._SCHEMA, invocation=invocation, arrays=descriptions,
-                            metadata=N._parse(meta))
+            manifest = dict(schema=N._SCHEMA, invocation=invocation, arrays=descriptions, metadata=parsed)
             previous = self._manifest(invocation)
             if previous is not None:
                 # An idempotent call keeps the stored bytes, a legacy execution_mode field included.
                 manifest = previous
             raw = N._json(manifest)
-            if len(raw) > self.limits.max_manifest_bytes:
-                raise N.StoreError('native manifest exceeds limit')
             candidate = cast(UnlistedCandidate, self.candidate)
             before = dict(candidate._stats)
             references = set(candidate._references)
@@ -393,9 +397,9 @@ class CompactRestartStore:
                     bound = dict(invocation=invocation, metadata=manifest['metadata'])
                     if external is not None:
                         # Inside this savepoint: a failed put leaves no field record.
-                        names, bound['metadata'] = external
-                        bound['external'] = {name: self._publish_field(
-                            candidate, manifest['metadata'][name], cancel).to_wire() for name in names}
+                        fields, bound['metadata'] = external
+                        bound['external'] = {name: self._publish_field(candidate, raw_field, cancel).to_wire()
+                                             for name, raw_field in fields.items()}
                     bounded = canonical(bound)
                     ref = SegmentBackend().publish(candidate, record_schema=SNAPSHOT_SCHEMA,
                         identity=identity, metadata=bounded, arrays=lambda: iter(sources),
@@ -477,7 +481,9 @@ class CompactRestartStore:
             manifest = self._manifest(invocation)
             if manifest is None:
                 return None
-            return self._read_arrays(invocation, manifest['arrays'], budget)
+            arrays = manifest['arrays']
+            del manifest        # its metadata can be large and isn't read here
+            return self._read_arrays(invocation, arrays, budget)
 
     def _read_arrays(self, invocation, arrays, budget):
         """Selected descriptors from this snapshot's manifest within its read scope."""

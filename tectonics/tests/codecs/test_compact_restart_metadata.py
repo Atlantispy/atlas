@@ -9,6 +9,7 @@ import os
 import stat
 import tempfile
 import unittest
+from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
 from unittest.mock import patch
@@ -106,6 +107,24 @@ class ExternalMetadataTests(unittest.TestCase):
         direct = self.store.metadata(self.metadata['key'])
         self.assertEqual(direct, self.store._manifest(self.metadata['key'])['metadata'])
         self.assertEqual(N._json(direct), N._json(self.metadata))
+
+    def test_a_large_successor_comes_back_exactly(self):
+        # Over 64 KiB of metadata, a 1 MiB manifest, and the store's array and chunk limits at once.
+        metadata = dict(root_metadata(), key=key('successor'), kind='successor', sequence=1,
+                        source_audit=descriptor('source-audit', 1_200_000))
+        values = np.arange(20_000, dtype='<i8')
+        limits = replace(CRS.LIMITS, max_array_bytes=CRS.LIMITS.chunk_bytes, max_chunks=1)
+        with patch.object(self.store, 'limits', limits):
+            self.store.put(metadata['key'], {'values': values}, metadata)
+            with patch.object(self.store, '_workspace', wraps=self.store._workspace) as booked:
+                manifest = N._json(self.store._manifest(metadata['key']))
+            self.assertGreater(len(manifest), limits.max_manifest_bytes)
+            self.assertIn(8 * len(manifest), [call.args[0] for call in booked.call_args_list])
+            with self.store._read_scope(), self.store._segment(metadata['key']) as view:
+                self.assertEqual(view._owner.value['representation_profile'], CRS.EXTERNAL_PROFILE)
+                self.assertEqual(view._owner.value['identity']['sha256'], sha256(manifest).hexdigest())
+            self.assertEqual(N._json(self.store.metadata(metadata['key'])), N._json(metadata))
+            self.assertEqual(self.store.get(metadata['key'])['values'].tobytes(), values.tobytes())
 
 
 class ReadArraysTests(unittest.TestCase):

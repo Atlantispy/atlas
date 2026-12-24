@@ -2,7 +2,7 @@
 
 Revision 2 (16 Oct 2026, after the refuter; see DESIGN-rev2-changes.md). New module for
 the Step 8 chat. Runs after the driver and _successor_checks, immediately before
-store.seal_and_promote. It reads manifests and raw stored chunk rows of THIS interval only.
+store.seal_and_promote. It reads manifests of THIS interval only.
 Revision 3 (16 Oct 2026, fixes/r3/final/DESIGN-r3-final.md): rebased on the live hotfix
 (G8 term and digest delegated to interval_store_set); an accumulator offered without the
 storage layer's recomputation functions is refused; the mesh docstring below follows the
@@ -10,20 +10,11 @@ publish-and-keep route.
 Revision 4 (16 Oct 2026, docstring only): the mesh docstring follows (b') and the accepted
 trace (published by persist_mesh inside _publish, not bound afterwards). No code changes.
 
-- every chunk row the candidate wrote: read-and-hash of (descriptor, codec, payload)
-  against its stored_sha, NO decode; counts and bytes equal the candidate's in-process
-  counters. The row hash does not cover the chunk id (gap G8): when the storage layer
-  offers local_chunk_binding_digest() (an order-independent (id, stored_sha) digest kept
-  by put_chunk), the same binding is recomputed here, with the storage layer's own term
-  and digest functions, over the rows just read and hashed, and the two must be equal;
-  otherwise ('unavailable') only a decoding read binds an id to its content, which is the
-  fresh reader's;
 - every manifest the candidate wrote: native manifest validation (resolve_manifest), and by
   schema: segment roots' leaf counts taken from root ``index.leaf_count`` (falling back to a
-  ``SegmentView`` page walk via ``_walk`` only when historical roots lack ``leaf_count``), restart
-  aliases reconstructed to their native manifest against the alias identity, and native
-  manifest counts;
-- the head: its compact record descriptors classified by schema and its array names;
+  ``SegmentView`` page walk via ``_walk`` only when historical roots lack ``leaf_count``), and
+  restart alias and native manifest counts;
+- the head: its compact record descriptors classified by schema;
 - the store change token is unchanged across the whole check.
 
 The production record identities handed to the fresh reader come from that head: the
@@ -38,7 +29,7 @@ import json
 
 PRESEAL_SCHEMA = 'atlas.r2-bounded-preseal.v2'
 # Fixed transient booking under the run budget (category below); nothing here scales
-# with record size: one chunk row (<= 64 KiB payload + 4 KiB) is held at a time.
+# with record size: one stored manifest is held at a time.
 PRESEAL_WORK_BYTES = 4 << 20
 CHECK_EVERY = 256
 REFERENCE_SCHEMA = 'atlas.spatial-record-ref.v1'
@@ -119,14 +110,13 @@ def _open_root(store, candidate, ref, cancel, leaves):
         view.close()
 
 
-def _verify_local_manifests(store, candidate, cancel, head_key):
+def _verify_local_manifests(store, candidate, cancel):
     from atlas_tectonics._private.codecs.compact_contracts import SegmentRef, SnapshotLocator
     from atlas_tectonics._private.codecs.segment_store import PAGE_SCHEMA, ROOT_SCHEMA
     # The store's own module (R); imported apart from the C modules above.
     from atlas_tectonics._private.codecs import compact_restart_store as CRS
-    aliases, leaves = [], [0]
+    leaves = [0]
     counts = {'manifests': 0, 'roots': 0, 'pages': 0, 'aliases': 0, 'native': 0, 'manifest_bytes': 0}
-    head = None
     with candidate._lock:
         keys = [k for (k,) in candidate._db.execute('SELECT id FROM snapshots ORDER BY id')]
     # Only ids are held (64 hex chars each); bodies are verified one at a time.
@@ -151,25 +141,12 @@ def _verify_local_manifests(store, candidate, cancel, head_key):
         elif schema == PAGE_SCHEMA:
             counts['pages'] += 1
         elif schema == CRS.ALIAS_SCHEMA:
-            aliases.append(key)
             counts['aliases'] += 1
         else:
             counts['native'] += 1
         del manifest, meta, body
-    for key in aliases:
-        require(not cancel.is_set(), 'bounded pre-seal check cancelled')
-        # Reconstructs the exact native v1 manifest from the segment index (names, shapes,
-        # dtypes, chunk ids, metadata) and requires sha256/bytes == the alias identity.
-        # store._segment takes no cancel: each walk is one segment index (at most
-        # SEGMENT_CHUNK_REFERENCES leaves); the poll above runs between aliases.
-        with store._read_scope(), store._workspace(8 * store.limits.max_manifest_bytes,
-                                                   category='r2-preseal-alias'), store._segment(key) as view:
-            native_manifest = store._manifest_from_segment(key, view)
-        if key == head_key:
-            head = {'metadata': native_manifest['metadata'], 'array_names': sorted(native_manifest['arrays'])}
-        del native_manifest
     counts['leaves'] = leaves[0]
-    return counts, head
+    return counts
 
 
 def _descriptor_bound(descriptor):
@@ -178,26 +155,23 @@ def _descriptor_bound(descriptor):
     return 'bundle' if compact.get('schema') == REFERENCE_SCHEMA else 'recipe'
 
 
-def check_candidate(store, *, head_key, budget,
-                    record_descriptors=None, cancel=None, check_every=CHECK_EVERY):
+def check_candidate(store, *, head_key, budget, record_descriptors, cancel=None, check_every=CHECK_EVERY):
     """Store-level bounded pre-seal check; returns bounded evidence or raises PresealRefused.
 
     store: the CompactRestartStore whose current resolver is this interval's UnlistedCandidate.
     head_key: the successor head invocation (after['head']).
-    record_descriptors: optional {kind: descriptor}; default head_record_descriptors(head).
+    record_descriptors: {kind: descriptor} of that head, from head_record_descriptors.
     """
     candidate = getattr(store, 'candidate', None)
     cancel = _Throttle(cancel, check_every)
     token = store.change_token()
     with store._workspace(PRESEAL_WORK_BYTES, budget, category='r2-preseal-bounded-check'):
-        counts, head = _verify_local_manifests(store, candidate, cancel, head_key)
-        metadata = head['metadata']
-        descriptors = head_record_descriptors(metadata) if record_descriptors is None else record_descriptors
-        kinds = {kind: _descriptor_bound(d) for kind, d in sorted(descriptors.items())}
+        counts = _verify_local_manifests(store, candidate, cancel)
+        kinds = {kind: _descriptor_bound(d) for kind, d in sorted(record_descriptors.items())}
     require(store.change_token() == token, 'store changed during bounded pre-seal checks')
     return {'schema': PRESEAL_SCHEMA, 'interval': candidate.interval, 'head_key': head_key,
             'decoded_chunks': 0, 'whole_record_exports': 0,
-            'record_bindings': kinds, 'head_array_names': head['array_names'], **counts}
+            'record_bindings': kinds, **counts}
 
 
 def head_partition_identity(head):

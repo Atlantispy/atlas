@@ -165,6 +165,42 @@
       "evidence": ["tectonics/tests/integration/test_run_fresh_interval_prewarm.py"]
     },
     {
+      "id": "atlas.restart.large-snapshot-metadata",
+      "purpose": "Save and read back snapshots whose large fields moved to their own records, over the store's array, chunk and description limits, with the same identity, details and arrays.",
+      "module": "tectonics/src/atlas_tectonics/_private/codecs/compact_restart_store.py",
+      "process": "Compact restart snapshot save and read",
+      "entry_point": "python -B -m unittest tests.codecs.test_compact_restart_metadata.ExternalMetadataTests",
+      "owner": "Atlas compact restart",
+      "consumers": [
+        "CompactRestartStore.put",
+        "CompactRestartStore.metadata"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Synthetic snapshots check the saved identity, details, arrays and booking.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "development"
+        ],
+        "trigger": "Changes to how a compact snapshot's metadata is stored, rebuilt or booked",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "actual_enabled": "ON_WHEN_INVOKED",
+        "control": "unittest"
+      },
+      "on_failure": "Reject altered snapshot metadata.",
+      "affected_by": [
+        "tectonics/src/atlas_tectonics/_private/codecs/compact_restart_store.py",
+        "tectonics/src/atlas_tectonics/_private/codecs/segment_store.py"
+      ],
+      "evidence": [
+        "tectonics/tests/codecs/test_compact_restart_metadata.py"
+      ],
+      "cost_note": "One small temporary store per test."
+    },
+    {
       "id": "atlas.restart.multi-array-read",
       "purpose": "Read empty, single-chunk and multi-chunk arrays through one segment view, keep each output's charge while a slice lives and recover after a failed chunk.",
       "module": "tectonics/src/atlas_tectonics/_private/codecs/compact_restart_store.py",
