@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev681 - 2026-12-24
+
+- When Atlas works out where a moving plate wall points, it keeps an exact range for each direction. The fractions at the ends of those ranges used to get longer with every turn. At the precision used for moving walls, Atlas now rounds each new range outward to a short binary fraction. Each end moves by less than `2^-64` of the error already allowed on that side, so the range still contains the true value. A stored bound can move very slightly, or a test very close to zero can take its next route. A single exact value is never rounded.
+- In a saved IV2 sample (5,058 walls of 112 plate pieces, 38 of them again with a flow that changes sign, and 284 interface contacts) under single-threaded settings, every answer, route and work count was the same. The longest number in these ranges fell from 7,286 to 705 bits and the total length by 90%. Peak booked memory fell by 2.2% for walls and 15.1% for contacts. Time inside the turns fell from 2.32 to 1.98 s (14.4%) in one run with the old version first. None of the sign-changing walls was settled by a native masked route. No whole-interval saving is claimed.
+- `atlas-shared` remains at `0.1.56`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev680 - 2026-12-24
 
 - To divide one decimal range by another, Atlas used to divide all four pairs of ends twice, rounding down and then up, and keep the smallest and largest answers, unless both ranges were single values. The signs already say which two pairs give those answers, so it now does two divisions instead of eight. When exactly one end of the range being divided is zero, it still does all eight, which keeps the sign of a zero answer the same.

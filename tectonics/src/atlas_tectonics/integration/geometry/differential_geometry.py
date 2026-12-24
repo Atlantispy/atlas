@@ -1344,6 +1344,17 @@ def _bernstein_range_fraction(coefficients, a, b):
     return min(lo for lo, _ in bernstein), max(hi for _, hi in bernstein)
 
 
+def _short_box(box, norm, level):
+    """A turned box with its wide sides rounded outward at the moving-wall level, so that a later turn starts from short numbers.
+
+    Each end moves by less than norm/2**352. The series already allows an error of up to norm/2**288.
+    """
+    if level != 128:
+        return box
+    quantum = W._quantum(_wp23_fraction(norm), 1 << 350)    # norm can be an int or an mpq
+    return tuple(pair if pair[0] == pair[1] else W._outward(pair, quantum) for pair in box)
+
+
 def _rotation_boxes_fraction(vector, omega, a, b, level, arena):
     """Componentwise enclosure of exp([omega]x t) applied to a vector box.
 
@@ -1383,8 +1394,8 @@ def _rotation_boxes_fraction(vector, omega, a, b, level, arena):
             order += 1
     arena.work(128*len(terms)**2)
     with V._work((*omega, a, b, tail, *(q for term in terms for pair in term for q in pair)), arena.resource, convert_values=False):
-        return tuple(_bernstein_range(tuple(term[j] for term in terms)+
-            (((Q(0), Q(0)) if inactive[j] else (-tail, tail)),), a, b) for j in range(3))
+        return _short_box(tuple(_bernstein_range(tuple(term[j] for term in terms)+
+            (((Q(0), Q(0)) if inactive[j] else (-tail, tail)),), a, b) for j in range(3)), norm, level)
 
 
 _WP23_MEMO_LIMIT = 4096
@@ -1541,7 +1552,7 @@ def _wp23_rotation_compute(vector, omega, a, b, level, arena, charges, mpq, rese
             coefficients = tuple(t[j] for t in terms)+(((zero, zero) if inactive[j] else (-tail, tail)),)
             low, high = _wp23_bernstein(coefficients, qa, qb, basis)
             out.append((_wp23_fraction(low), _wp23_fraction(high)))
-        return tuple(out)
+        return _short_box(tuple(out), norm, level)
 
 
 def _rotation_boxes(vector, omega, a, b, level, arena):

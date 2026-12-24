@@ -3329,8 +3329,14 @@ replay their work charges on a hit, and jet columns built on them are reused for
 the two interval classes whose point and product read no budget. The lookup comes
 before the exact rotation is converted to decimal bounds, so a stored result
 costs no conversion. A conversion rounds the lower end only down and the upper
-end only up. These process
-tables share one `256 MiB` cap and drop the least recently used entries first. Moving-interface evaluation keeps world-normal
+end only up. At the precision used for moving walls, each new rotated range is also
+rounded outward to a short binary fraction. Each end moves by less than `2^-64` of the
+error the rotation series already allows on that side. The length of the numbers then
+depends on their size and no longer grows with every turn, although the range itself
+still widens. A single exact value is never rounded. This can move a stored bound very
+slightly, or send a test that was that close to zero to its next route. Every range
+still contains the true value.
+These process tables share one `256 MiB` cap and drop the least recently used entries first. Moving-interface evaluation keeps world-normal
 construction and `t = 0` reduced-line admission in the original literal order,
 while deferring pure chart-line projections and flow lines until a clipping or
 incidence step needs them, and reuses per-pass incidence checks, active-edge
@@ -3342,8 +3348,8 @@ directly on the interval endpoints without intermediate wrappers, and
 moving-face clipping skips zero-coefficient multiplications and ranks active
 edges by precomputed geometric order for plain jets. Circular disk-moment loops
 tighten rectangle-tagged coordinates in place without list churn and accumulate
-line and arc moments directly. Each result, enclosure and refusal is the same
-as before.
+line and arc moments directly. Apart from that rounding, each result, enclosure and
+refusal is the same as before.
 
 For leaves starting at $t = 0$, carried or snapshot-rotated constraints whose
 initial pose returns an irrational trigonometric enclosure instead of exact

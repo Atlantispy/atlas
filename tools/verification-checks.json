@@ -3239,6 +3239,22 @@
       "evidence": ["tectonics/tests/integration/geometry/test_geometry_speed_equality.py"]
     },
     {
+      "id": "atlas.geometry.rotation-ranges",
+      "module": "tectonics/tests/integration/geometry/test_geometry_speed_equality.py",
+      "entry_point": "BernsteinWeights",
+      "purpose": "Compare rotated ranges with and without GMP, and the range formula with the original. At the moving-wall level each new range must contain the exact one, move by less than the stated step and stay short after several turns. Other levels must not be rounded.",
+      "process": "Geometry unit tests",
+      "owner": "Atlas tectonics geometry",
+      "consumers": ["differential_geometry", "moving_face_moments", "moving_interface_moments", "masked_native", "masked_partition"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Small exact regression on synthetic rotations.",
+      "classification_refs": ["https://github.com/Atlantispy/atlas/issues/123"],
+      "execution": {"stages":["unit tests"],"trigger":"Integration test discovery","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"unittest"},
+      "on_failure": "Fail on a different range or work count, an end that moved inward or too far, or numbers that grow with each turn.",
+      "affected_by": ["differential_geometry._rotation_boxes", "differential_geometry._short_box", "wall_measures._quantum", "wall_measures._outward"],
+      "evidence": ["tectonics/tests/integration/geometry/test_geometry_speed_equality.py#BernsteinWeights"]
+    },
+    {
       "id": "atlas.geometry.rotation-tables",
       "module": "tectonics/tests/integration/geometry/test_geometry_speed_equality.py",
       "entry_point": "IntervalTables",

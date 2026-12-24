@@ -285,11 +285,40 @@ class BernsteinWeights(unittest.TestCase):
         vector = ((Q(1, 3), Q(1, 2)), (Q(-1), Q(-2, 3)), (Q(0), Q(1, 5)))
         omega = (Q(1, 7), Q(-1, 5), Q(1, 3))
         with B._Arena(WorkBudget(1 << 30)) as old, B._Arena(WorkBudget(1 << 30)) as new:
-            for level in (0, 2):
-                self.assertEqual(DG._rotation_boxes(vector, omega, Q(0), Q(1, 2), level, new),
-                                 DG._rotation_boxes_fraction(vector, omega, Q(0), Q(1, 2), level, old))
+            # The second turn leaves the third side alone, and its whole numbers always take the route without GMP.
+            for box, turn in (vector, omega), (((1, 1), (-2, 3), (0, 2)), (Q(0), Q(0), Q(1, 3))):
+                for level in (0, 2, 127, 128):
+                    fast = DG._rotation_boxes(tuple((Q(lo), Q(hi)) for lo, hi in box), turn, Q(0), Q(1, 2), level, new)
+                    with mock.patch.object(DG._exact_backend, 'library', return_value=None):
+                        self.assertEqual(fast, DG._rotation_boxes(box, turn, Q(0), Q(1, 2), level, old))
             self.assertEqual(new.work_units, old.work_units)
             self.assertGreater(new.work_units, 0)
+
+    def test_rotation_boxes_are_rounded_outward(self):
+        tiny = Q(1, 3 << 400)
+        box = (tiny, Q(2, 3)), (Q(-2, 3), -tiny), (Q(0), Q(1, 3)), (-tiny, tiny), (Q(1, 7), Q(1, 7))
+        for norm in (Q(1), Q(5, 7), Q(1 << 360)):    # the last one rounds to whole numbers above 1
+            short = DG._short_box(box, norm, 128)
+            for (lo, hi), (low, high) in zip(box, short, strict=True):
+                self.assertTrue(lo-norm/2**352 < low <= lo and hi <= high < hi+norm/2**352)
+            self.assertEqual((short[0][0], short[1][1], short[2][0], short[4]), (0, 0, 0, box[4]))
+        for level in (127, 129):
+            self.assertIs(DG._short_box(box, Q(1), level), box)
+
+        def turned():
+            posed = tuple((q, q) for q in (Q(1, 3), Q(-2, 7), Q(3, 5)))
+            with B._Arena(WorkBudget(1 << 30)) as arena:
+                for omega in ((Q(1, 7), Q(-1, 5), Q(1, 3)), (Q(1, 11), Q(1, 6), Q(-1, 9)), (Q(-1, 8), Q(1, 7), Q(0))):
+                    posed = DG._rotation_boxes_fraction(posed, omega, Q(1), Q(1), 128, arena)
+            return posed
+
+        short = turned()
+        with mock.patch.object(DG, '_short_box', lambda box, norm, level: box):
+            exact = turned()
+        for (lo, hi), (low, high) in zip(exact, short, strict=True):
+            self.assertTrue(low <= lo < hi <= high)
+        bits = [max(n.bit_length() for pair in posed for q in pair for n in q.as_integer_ratio()) for posed in (exact, short)]
+        self.assertTrue(bits[1] <= 360 < bits[0], bits)
 
 
 class PlaneIdentityMemo(unittest.TestCase):
