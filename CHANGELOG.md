@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev670 - 2026-12-24
+
+- Atlas now charges known geometry work in one go instead of in many small steps. This covers saved poses being reused, the series that bound rotated points, and cuts that keep both sides. The totals and results are the same.
+- On 729 saved IV2 requests, budget admissions fell from 334,005 to 197,238 (40.9%). Every answer and work count matched dev668, with no refusals and nothing left booked. Peak booked memory was 6,548,767 bytes before and 6,548,511 after.
+- CPU time for one pass of each version was 6.156 s before and 5.172 s after. An earlier pass of the old code took 5.781 s, so the size of the saving is uncertain. No whole-interval saving is claimed.
+- When a request goes over its work limit, Atlas now stops before that group of steps rather than part-way through. The error reports the group's total.
+- `atlas-shared` remains at `0.1.53`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev669 - 2026-12-24
 
 - Added an optional `limit` parameter to `RecordRef._feed_json` so in-memory support feeds from `256` bytes up to the `64 KiB` chunk size (`T.CHUNK`) pass their exact byte length to `emit_memory_record_to_sink` for matching non-root supports, without widening other callers.

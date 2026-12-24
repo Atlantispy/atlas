@@ -214,6 +214,12 @@ class _Charges:
         return self.arena.work(count)
 
 
+def _replay(arena, charges):
+    # A memory hit charges the work the call would have done (decisions 863, 868), in one admission.
+    if charges:
+        arena.work(sum(charges))
+
+
 def _pose_vector(vector, omega, t0, t1, level, arena, prior=(), *, inverse=False):
     global _pose_version
     digests = None if inverse or not prior else _history_digest(prior)
@@ -234,8 +240,7 @@ def _pose_vector(vector, omega, t0, t1, level, arena, prior=(), *, inverse=False
             posed, error = _pose_steps(vector, tuple((w, d, d) for w, d in prior), level, charges, Q(0))
             counts = ()
         else:
-            for count in start[2]:
-                arena.work(count)
+            _replay(arena, start[2])
             w, d = prior[-1]
             posed, error = _pose_steps(start[0], ((w, d, d),), level, charges, start[1])
             counts = start[2]
@@ -248,8 +253,7 @@ def _pose_vector(vector, omega, t0, t1, level, arena, prior=(), *, inverse=False
             _pose_version += 1
     else:
         # Same work units as the skipped steps; their temporary reservations are not re-taken.
-        for count in hit[2]:
-            arena.work(count)
+        _replay(arena, hit[2])
     return _pose_steps(hit[0], ((omega, t0, t1),), level, arena, hit[1])
 
 

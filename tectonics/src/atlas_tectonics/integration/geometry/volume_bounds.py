@@ -154,8 +154,7 @@ def _cut(poly, plane, arena, split):
     if not any(normal):
         return (poly if limit <= 0 else ()), (poly if limit >= 0 else ())
     points = _points(poly)
-    for _ in range(1+split):
-        arena.work(16+8*len(points))
+    arena.work((1+split)*(16+8*len(points)))
     values = (*(v for p in points for v in p), *plane)
     with V._work(values, arena.resource, convert_values=False):
         rows = _plane_integer_rows(points, plane)

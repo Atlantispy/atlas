@@ -581,10 +581,7 @@ def _ray_key(ray):
             _history(ray.get('prior_rotations', ())))
 
 
-def _replay(arena, charges):
-    # A memory hit charges the work the call would have done (decisions 863, 868).
-    for count in charges:
-        arena.work(count)
+_replay = W._replay
 
 
 def _replay_wp23(arena, charges, reserves):

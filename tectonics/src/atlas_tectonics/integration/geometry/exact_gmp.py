@@ -706,8 +706,7 @@ def _cut(poly, plane, arena, split):
         return (poly if plane.source[3] <= 0 else ()), (poly if plane.admits_all else ())
     _own(poly, arena)
     points = poly.points
-    for _ in range(1+split):
-        arena.work(16+8*len(points))
+    arena.work((1+split)*(16+8*len(points)))
     with _work(poly.bits+plane.bits, 3*len(points)+4, arena.resource):
         side = _filtered_poly_side(plane, poly, arena.resource)
         if side == -1:
@@ -967,10 +966,9 @@ def _series(s, width, order, shift, arena, carry=None):
     start, previous, total, term = 0, None, _one, _one
     if carry is not None and carry.get(shift, (order+2,))[0] <= order+1:
         start, previous, total, term = carry[shift]
-        arena.work(32*start)
+    arena.work(32*(order+1))    # 32 a term, carried or not
     for k in range(start+1, order+2):
         with _work(width+_bits(total)+_bits(term), 3, arena.resource):
-            arena.work(32)
             term = -term*s/((2*k-1+shift)*(2*k+shift))
             previous, total = total, total+term
     if carry is not None:

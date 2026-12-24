@@ -24,17 +24,17 @@ def _cross(a, b):
 def _series(s, order, shift, arena, carry=None):
     """Consecutive alternating partial sums for cos (0) or sinc (1).
 
-    Each term charges 32 work units. A carry from a lower order of the same
-    operands resumes after its last term; the skipped terms are charged in one
-    call and their (already admitted) reservations are not taken again.
+    Each term charges 32 work units, all in one call before the first. A carry
+    from a lower order of the same operands resumes after its last term; the
+    skipped terms are charged too, but their (already admitted) reservations
+    are not taken again.
     """
     start, previous, total, term = 0, None, Q(1), Q(1)
     if carry is not None and carry.get(shift, (order+2,))[0] <= order+1:
         start, previous, total, term = carry[shift]
-        arena.work(32*start)
+    arena.work(32*(order+1))
     for k in range(start+1, order+2):
         with G.V._work((s, total, term), arena.resource, convert_values=False):
-            arena.work(32)
             term = -term*s/((2*k-1+shift)*(2*k+shift))
             previous, total = total, total+term
     if carry is not None:
