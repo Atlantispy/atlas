@@ -263,7 +263,7 @@ supersedes "columns are never averaged". I05's `moving_columns` codes it.
   defaults to exact trace extraction (`allow_cell_mean=False`). If trace support leaves a mixed face
   unresolved, the default is to refuse the column. [Coupled feedback](../src/atlas_tectonics/integration/feedback.py)
   uses `material_trace_support` without opting in to averaging. The trace and its columns have no count limit, and
-  coupled feedback doesn't count their memory against a budget.
+  their memory isn't counted against a budget.
   The pre-#101 primary implementation averaged compatible pieces automatically. The current package follows
   the [composed-r2 successor](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/composed-r2/src/atlas_tectonics/integration_properties.py)
   and requires legacy controls to pass `allow_cell_mean=True` explicitly.
