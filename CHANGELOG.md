@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev710 - 2026-12-24
+
+### Fixed
+
+- **Atlas no longer ignores a request to leave out sideways heat (`lateral='omit'`) when patch nodes are given.** It solved the sideways heat anyway and never read the declared bounds. A new step like this is now refused: use `lateral='solve'`, which gives the same heat and state as before. In a coupled interval, the record no longer lists an allowance that was never applied. Saved histories with such a step still open and continue. Nothing else changes.
+
 ## 0.1.0.dev709 - 2026-12-24
 
 ### Fixed

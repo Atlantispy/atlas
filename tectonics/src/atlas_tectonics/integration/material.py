@@ -783,7 +783,8 @@ class Conduction:
 
     ``patch_nodes`` supplies actual retained material nodes instead of face
     nodes. The two representations are mutually exclusive; patch conduction
-    never infers contacts or temperature from reporting means.
+    never infers contacts or temperature from reporting means. It needs
+    ``lateral`` 'solve': no omission check covers patches.
     """
     lateral: str
     nodes: tuple = ()
@@ -1206,6 +1207,9 @@ def _advance_moving(parent, sphere, step, advance, *, budget=None, replay=False)
         lateral_error = None
     elif advance.conduction.patch_nodes:
         from atlas_tectonics.integration.heat import thermal as _thermal
+        if advance.conduction.lateral != 'solve' and not replay:       # dev709 and earlier solved it instead
+            raise _thermal.ThermalRefused('lateral conduction cannot be omitted with patch nodes: the omission check '
+                                          'covers whole pieces only', 'unsupported', 'omit')
         before = sum((value for column in patch_heat.values() for value in column), Fraction(0))
         patch_heat, report = _thermal.conducted_patches(endpoint, records, patch_heat,
             parent.enthalpy_reference_k, sphere, step, advance.conduction, budget,

@@ -861,6 +861,9 @@ The candidate counts are not a new run or a current-source receipt.
 ## 12. Limits and what remains
 
 - **Lateral contacts on generic meshes refuse** (R-2). Declared nodes or conforming faces are the lasting route.
+- **Patch nodes need a lateral solve.** A new step that gives patch nodes and asks to omit lateral conduction is
+  refused: the omission check covers whole pieces only. Versions before dev710 solved it and ignored the
+  declared bounds, and a save with such a step still opens.
 - **Omission needs a declared envelope for every contact.** It needs the same admitted contacts as a solve, since its
   conductances are derived. Its envelopes are checked against the state's own samples (§2 R-3). A very large one can
   be computed but not saved: a store limits one step's metadata, to 1 MiB by default.
