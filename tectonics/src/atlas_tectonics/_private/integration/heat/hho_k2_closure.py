@@ -390,7 +390,15 @@ def _panel_data(f,hp,I):
             raise Refused(('degenerate panel',f.j))
         targets = []
         convert = g.mpfr if hp else float
+        zero = None
+        if I and len(f.tri)==1:
+            # About its centroid, a triangle's residuals sum to zero and are orthogonal to its t[i].
+            # So if two corners share t[i], the third residual is exactly zero, which a wide interval cannot show.
+            (u,v,w),_ = f.tri[0]
+            zero = u if v[i]==w[i] else v if u[i]==w[i] else w if u[i]==v[i] else None
         def residual_of(t):
+            if t is zero:
+                return cast((0,0))
             return cast(I.sub(I.point(t[b]),I.mul(r,I.point(t[i])))) if I else convert(t[b]-r*t[i])
         def corner(t,seen):
             return seen if t is seen[0] else (t,tuple(map(convert,t)),residual_of(t))

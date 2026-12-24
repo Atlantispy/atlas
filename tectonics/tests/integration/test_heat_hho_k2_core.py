@@ -765,6 +765,27 @@ class DirectHeat(unittest.TestCase):
         self.assertEqual(f.remaining,0)
         np.testing.assert_array_equal(f.C,H.F.face_second_moment(raw))
 
+    def test_triangle_with_an_aligned_edge_needs_no_exact_chart(self):
+        H = core.closure
+        mpq = H.g.mpq
+        I = H._Directed()
+        for gap in (mpq(0), mpq(1, 2**300)):    # a near miss must still take the exact route
+            corners = [(x, y, x/7+y/5) for x, y in ((mpq(0), mpq(0)), (gap, mpq(1, 3)), (mpq(3), mpq(1, 7)))]
+            centre = tuple(sum(c)/3 for c in zip(*corners, strict=True))
+            edges = [H.F.sub(c, corners[0]) for c in corners[1:]]
+            area = tuple(x/2 for x in H.F.cross(*edges))
+            for turn in range(3):
+                ring = tuple(corners[turn:]+corners[:turn])
+                f, ref = (H._face((centre, area, ring, 1, ('test', 'wall'), None), 0, ((0, 1),), I, None) for _ in range(2))
+                for hp in (False, True):
+                    with self.subTest(gap=bool(gap), turn=turn, hp=hp):
+                        self.assertTrue(hasattr(f, 'ic'))    # the interval chart is there to start from
+                        got = H._panel(f, hp, I)
+                        self.assertEqual(H._target_bytes(got), H._target_bytes(H._panel_data(ref, hp, None)))
+                        residuals = got[-1][0][1]
+                        self.assertEqual(sum(q == 0 for q in residuals), 0 if gap else 1)
+                        self.assertEqual(hasattr(f, 'C'), bool(gap))
+
     def test_dyadic_box_and_forced_recovery(self):
         H = core.closure
         _,geo,_,_,budget = heat_fixture(2,Q(0))

@@ -1934,6 +1934,9 @@ the solver's working vectors, if any, were held in memory or on disk.
    with directed rounding at 256 bits. It uses a rounded value only when both
    bounds agree at the required precision, including the sign of zero.
    Ambiguous cases and simple dyadic boxes use exact rational arithmetic.
+   One zero needs neither: offsets from a triangle's centroid sum to zero, so
+   if two corners share the first chart coordinate, the third corner's
+   residual is exactly zero.
    Within one assembly, six-face interior cells can share a read-only stiffness
    matrix and mean weights when their ordered quadrature inputs, effective
    frame, precision and conductivity match exactly. Each cell retains its own

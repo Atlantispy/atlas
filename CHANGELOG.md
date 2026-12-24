@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev676 - 2026-12-24
+
+- Heat assembly tries fast bounds for each face first and repeats the face in exact arithmetic when a bound cannot settle a value. A triangle with one edge at a constant value of its longer axis has a corner value that is exactly zero, and bounds that only surround zero could not show it. Atlas now recognises that shape and uses the zero directly.
+- On one saved IV2 heat mesh (1,224 cells), exact repeats fell from 5,952 to none, with the same assembled matrices, sizes and booked memory. Time spent preparing faces fell from 2.62 to 1.23 s. The two runs were in separate sessions, so times are indicative. Whole-assembly time did not show the gain (58.6 s before, 59.6 s after).
+- `atlas-shared` remains at `0.1.53`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev675 - 2026-12-24
 
 - While solving for heat, Atlas checks its answer with sums that must be exact to two working values per row. It used to add the terms one at a time. It now adds them in vectorised passes that keep every rounding error for the next pass, and stops once the errors left cannot change either value.
