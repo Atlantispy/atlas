@@ -7,7 +7,7 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 
 ### Internal
 
-- **Fixed the lint warnings behind the failed automatic checks on dev700 and dev702.** Fifteen `zip()` calls in the starting-world and strength code, and one in a test, now say what to do if their lists differ in length. Thirteen stop with an error, because their lists should match. The other three pair neighbouring values and work as before. Results don't change.
+- **Fixed the lint warnings behind the failed automatic checks on dev700 and dev702.** Fifteen `zip()` calls in the starting-world and strength code, and one in a test, now say what to do if their lists differ in length. Twelve stop with an error, because their lists always match. The other four work as before: three pair neighbouring values, and one takes a declared `kappa` list whose length Atlas doesn't check. Results don't change.
 - [`CURRENT_STATE.md`](docs/CURRENT_STATE.md) now lists what hasn't been tested for the dev707 transport method, and that its heat rounding needs more memory in larger worlds.
 - The pre-publication steps in [`CODING_SAFETY.md`](docs/CODING_SAFETY.md#5-source-only-check-and-change-procedure) now include the same lint command that the automatic checks run.
 

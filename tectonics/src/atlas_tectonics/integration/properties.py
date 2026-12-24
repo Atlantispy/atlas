@@ -316,7 +316,7 @@ def _strength_rows(piece, record, thickness, temperature, gravity, reference_k):
         stress.append(stress[-1]+gravity*effective*t)
     rows, materials, creeps = [[] for _ in STRENGTH_ROWS], [], []
     layers = zip(record.sublayers, thickness, temperature, stress[:-1], stress[1:], record.kappa,
-                 _half_rises(record, thickness, temperature), strict=True)
+                 _half_rises(record, thickness, temperature), strict=False)   # kappa's length is unchecked
     for s, t, T, top, bottom, kappa, rise in reversed(list(layers)):
         if s.pore_pressure_pa is None or s.creep_law_id is None:
             name = 'pore_pressure_pa' if s.pore_pressure_pa is None else 'creep_law_id'
