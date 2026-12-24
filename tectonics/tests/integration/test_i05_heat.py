@@ -446,6 +446,15 @@ class HeatTests(unittest.TestCase):
             M.advance_moving(X.moving(plates), plates, turning, X.advance(conduction=M.Conduction(
                 'omit', X.nodes(moving_world), certificate=certificate(plates, X.moving(plates)))))
         self.assertEqual(caught.exception.detail, 'omit')
+        joined = X.stepped(state, X.remesh(state, ('s00-b01', 's00-b02'), (X.merged_face(plate='A'),))).state
+        whole = X.crust(joined.network)
+        split = X.stepped(whole, X.remesh(whole, ('s00-merged',), tuple(
+            f for f in network.faces if f.face_id in ('s00-b01', 's00-b02')), step=1))
+        with self.assertRaises(H.ThermalRefused) as caught:    # no plate turns, but the split changes the contacts
+            M.advance_moving(X.moving(whole), whole, split, M.MovingAdvance(1, 2, conduction=M.Conduction(
+                'omit', X.nodes(network), certificate=X.omission_certificate(
+                    split.state, X.moving(whole), X.MYR, bound=1e4, allowance=1e9))))
+        self.assertEqual(caught.exception.detail, 'omit')
         with self.assertRaises(H.ThermalRefused) as caught:    # the born ridge faces declare no node
             M.advance_moving(X.moving(plates), plates, turning, X.advance(conduction=M.Conduction(
                 'solve', X.nodes(moving_world))))
@@ -588,11 +597,16 @@ class HeatRepairs(unittest.TestCase):
         self.assertTrue(grows)
         late = adequate.copy()
         late[grows[0]] = upper_float(begin[grows[0]])
-        for bounds, when in ((low, 'start'), (late, 'end'), ([0.]*len(order), 'start')):
+        for bounds, when in ((low, 'start'), (late, 'end'), ([0.]*len(order), 'start'),
+                             (['0']*len(order), 'start')):
             with self.assertRaises(H.ThermalRefused) as caught:
                 M.advance_moving(moving, state, step, M.MovingAdvance(0, 1, conduction=with_bounds(bounds)))
             self.assertEqual(caught.exception.detail, 'certificate')
             self.assertIn('at the window '+when, str(caught.exception))
+        for bounds in ([], adequate[:-1], adequate+[1.]):
+            with self.assertRaises(H.ThermalRefused) as caught:
+                M.advance_moving(moving, state, step, M.MovingAdvance(0, 1, conduction=with_bounds(bounds)))
+            self.assertEqual(caught.exception.code, H.MISSING)
         M.advance_moving(moving, state, step, M.MovingAdvance(0, 1, conduction=with_bounds(adequate)))
 
     def test_omission_error_bound_is_carried_across_intervals(self):

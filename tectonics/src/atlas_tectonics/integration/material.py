@@ -1218,12 +1218,12 @@ def _advance_moving(parent, sphere, step, advance, *, budget=None):
     else:
         from atlas_tectonics.integration.heat import thermal as _thermal
         physical_pieces = {}
+        if advance.conduction.lateral != 'solve' and not _thermal._fixed_geometry(sphere, step):
+            raise _thermal.ThermalRefused('omitting lateral conduction is admitted only over fixed contact '
+                                          'geometry (MC-06)', 'unsupported', 'omit')
         if any(len(patches) != 1 for patches in patches_of.values()):
-            # Preserve the established topology and omission refusals before
-            # checking whether a numerical node represents one actual column.
-            if advance.conduction.lateral != 'solve' and not _thermal._fixed_geometry(sphere, step):
-                raise _thermal.ThermalRefused('omitting lateral conduction is admitted only over fixed contact '
-                                              'geometry (MC-06)', 'unsupported', 'omit')
+            # Preserve the established topology refusals before checking
+            # whether a numerical node represents one actual column.
             _thermal._contacts(endpoint, records, advance.conduction, budget=budget)
             for key, patches in patches_of.items():
                 columns = [physical[p.patch_id][:2] for p in patches]

@@ -1084,9 +1084,10 @@ def _refuted(window, order, cells, when):
     try:
         bounds = window['envelope']['difference_bounds_k']
         if type(bounds) is not list or len(bounds) != len(order):
-            return                                # MC-06 refuses a mis-sized envelope by itself
+            raise ThermalRefused('the declared envelope needs one bound for each of the %d contacts' % len(order),
+                                 MISSING, 'certificate')
         for (a, b), bound in zip(order, bounds):
-            if type(bound) in (int, float) and Fraction(bound) < abs(Fraction(cells[a])-Fraction(cells[b])):
+            if Fraction(bound) < abs(Fraction(cells[a])-Fraction(cells[b])):
                 raise ThermalRefused('the declared envelope of contact (%d, %d), %r K, is refuted by the state\'s own '
                                      'temperatures at the window %s (difference %r K)'
                                      % (a, b, bound, when, abs(cells[a]-cells[b])), 'unsupported', 'certificate')

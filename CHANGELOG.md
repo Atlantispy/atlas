@@ -3,13 +3,24 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev706 - 2026-12-24
+
+### Bugfixes
+
+- **Three gaps are closed in the check for leaving out sideways heat flow.** With `Conduction('omit')`, you declare the largest temperature difference across each contact, and Atlas works out how far off the temperatures could be. Three kinds of bad input were accepted, so the reported error bound could be wrong, even zero (#144):
+  - **A list of the wrong length,** including an empty one. This check was removed by mistake in dev90.
+  - **A bound typed as text.** Atlas compares each bound with the differences it finds at the start and end of the step, but it skipped text. `"0"` was accepted where `0` was refused.
+  - **A step that splits a face.** The option needs contacts that stay the same during the step. Since dev90, that was only checked where a piece was made of several patches.
+- Correct bounds on unchanged contacts give the same results as before. Interval runs don't use this option.
+- Steps already saved aren't checked again. If one of yours did any of these, repeat it with this version.
+
 ## 0.1.0.dev705 - 2026-12-24
 
 ### Bugfixes
 
 - **Two saved error totals can no longer stop a long run.** The transport step saved its totals of rounding error as exact fractions, which get wider with every interval. In a saved run the widest went from 19,068 to 1,749,378 bits between intervals 1 and 2. If that growth continued, Atlas's check on number width would refuse to start interval 4. The totals are now rounded to the nearest double before saving, in the same fraction format (#144).
 - **The transported amounts don't change.** The solver still compares the exact error with its limit, and only then rounds the total it saves. That exact comparison decides the outcome, so a saved total can sit very slightly above the saved limit. Printed errors are the same. An interval's transport and state records keep the ids they would have had. The id of the whole exterior step can change, because it covers these totals.
-- Runs you have already started can continue. Transport steps they have already saved keep the exact totals, including one in an interrupted interval. If this check has already stopped a run, updating doesn't clear it: go back to the store as it was before that interval, or start again.
+- Runs you have already started can continue. Transport steps they have already saved keep the exact totals, including one in an interrupted interval. If this check has already stopped a run, updating doesn't clear it: go back to the store as it was before its last saved interval, or start again.
 - Exact cell volumes and stocks also get wider. At the rate seen in that saved run, they would stop a run after about 20 intervals. This version doesn't change that.
 
 ## 0.1.0.dev704 - 2026-12-24
