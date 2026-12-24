@@ -79,8 +79,8 @@ class NewWorldBundleTests(unittest.TestCase):
         # the build that prepared it, which need not be the one reading
         self.assertEqual(set(initial['source_binding']), {'adapters', 'native_execution_id'})
 
-    def continue_job(self, jobs_root):
-        """Resume with a stand-in owner (no physics): a saved job is continued by the build now loaded."""
+    def owner(self):
+        """A stand-in physics owner."""
         fixture = self
 
         class Owner:
@@ -100,8 +100,22 @@ class NewWorldBundleTests(unittest.TestCase):
                     elapsed_s=elapsed_s, time_s=native['epoch_time_s'] + elapsed_s, values=[0],
                     **{k: native[k] for k in ('frame_id', 'epoch_id', 'datum_id')})
                 return dict(result, output_id=digest(result))
-        with mock.patch.object(self.backend, 'PreparedEvolution', Owner):
+        return Owner
+
+    def continue_job(self, jobs_root):
+        """Resume with a stand-in owner (no physics): a saved job is continued by the build now loaded."""
+        with mock.patch.object(self.backend, 'PreparedEvolution', self.owner()):
             return job.resume(jobs_root, self.ident)['job']
+
+    def initial(self):
+        initial = dict(schema=self.backend.SCHEMA, method=self.backend.METHOD, max_elapsed_s=2.,
+            source_binding=copy.deepcopy(self.sources['evolution']),
+            **{k: self.world.manifest[k] for k in ('project_id', 'atlas_id', 'structure_id', 'motion_id')},
+            plan_id=self.world.manifest['plan']['plan_id'],
+            native_input=dict(epoch_time_s=10., max_elapsed_s=2., frame_id='synthetic-frame',
+                              epoch_id='synthetic-epoch', datum_id='synthetic-datum'),
+            support=dict(method='dry-local-Airy-change-v1', elastic_rigidity_nm=0., fill_density_kg_m3=0.))
+        return dict(initial, initial_id=digest(initial))
 
     def make_job(self, ident, *, count, state, error=None, schedule=(0., 1.), legacy=True):
         directory = self.jobs_root / ident
@@ -113,14 +127,7 @@ class NewWorldBundleTests(unittest.TestCase):
             sources=copy.deepcopy(self.sources))
         request_body = job._encoded(request)
         (directory / 'request.json').write_bytes(request_body)
-        initial = dict(schema=self.backend.SCHEMA, method=self.backend.METHOD, max_elapsed_s=2.,
-            source_binding=copy.deepcopy(self.sources['evolution']),
-            **{k: self.world.manifest[k] for k in ('project_id', 'atlas_id', 'structure_id', 'motion_id')},
-            plan_id=self.world.manifest['plan']['plan_id'],
-            native_input=dict(epoch_time_s=10., max_elapsed_s=2., frame_id='synthetic-frame',
-                              epoch_id='synthetic-epoch', datum_id='synthetic-datum'),
-            support=dict(method='dry-local-Airy-change-v1', elastic_rigidity_nm=0., fill_density_kg_m3=0.))
-        initial['initial_id'] = digest(initial)
+        initial = self.initial()
         initial_body = job._encoded(initial)
         (directory / 'initial.json').write_bytes(initial_body)
         prefix = dict(schema=job.LEGACY_PREFIX_SCHEMA if legacy else job.PREFIX_SCHEMA, job_id=ident,
@@ -309,7 +316,7 @@ class NewWorldBundleTests(unittest.TestCase):
 
     def test_oversized_control_member_is_refused_before_native_load(self):
         self.save()
-        name = f'jobs/{self.ident}/request.json'
+        name = f'jobs/{self.ident}/status.json'
         path = self.rewrite('oversized.atlas', lambda entries: entries.__setitem__(name, b'x' * 65537),
                             recalculate=True)
         self.loader.reset_mock()
@@ -396,13 +403,69 @@ class NewWorldBundleTests(unittest.TestCase):
                              schedule[index])
         self.assertEqual(bundle.load_bundle(self.archive, self.root / 'restored')['jobs'], saved['jobs'])
 
-    def test_a_bundle_too_large_to_load_is_not_saved(self):
-        # The loaded world's index repeats every requested time; the manifest does not.
-        self.make_job('b' * 32, count=1, state='partial', schedule=[index / 2500 for index in range(5000)],
-                      legacy=False)
-        with mock.patch.object(bundle, 'MAX_MANIFEST', 8000):
-            self.assert_refused('OUTPUT_LIMIT', self.save, job_ids=['b' * 32])
+    def test_a_bundle_whose_manifest_is_too_large_is_not_saved(self):
+        with mock.patch.object(bundle, 'MAX_MANIFEST', 500):
+            self.assert_refused('OUTPUT_LIMIT', self.save)
         self.assertFalse(self.archive.exists())
+
+    def test_a_long_uneven_schedule_runs_saves_and_loads(self):
+        # Past both limits this replaced: 150,000 values and a 2 MiB reply. Three outputs are enough.
+        schedule = sorted([0, 1, 2, *(index * 2 / 150001 for index in range(1, 150001))])
+        ident, exact = 'e' * 32, json.dumps(schedule)
+
+        def command(action, *flags, body=b''):
+            output = io.BytesIO()
+            with (mock.patch.object(job.sys, 'stdin', SimpleNamespace(buffer=io.BytesIO(body))),
+                  mock.patch.object(job.sys, 'stdout', SimpleNamespace(buffer=output))):
+                code = job.main([action, '--root', str(self.jobs_root), '--job-id', ident, *flags])
+            answer = json.loads(output.getvalue())
+            self.assertEqual(code, 0, answer.get('error'))
+            return answer, len(output.getvalue())
+        with (mock.patch.object(self.backend, 'prepare', side_effect=lambda *_, **__: self.initial()),
+              mock.patch.object(self.backend, 'PreparedEvolution', self.owner())):
+            answer, size = command('submit', '--file', str(self.world_path), '--max-new-outputs', '2',
+                body=json.dumps(dict(options={}, schedule_s=schedule, max_wall_seconds=300.)).encode())
+            self.assertGreater(size, 2 << 20)
+            self.assertEqual((answer['job']['state'], answer['job']['completed_outputs']), ('partial', 2))
+            self.assertEqual(json.dumps(answer['job']['requested_elapsed_s']), exact)       # int stays int
+            resumed = command('resume', '--max-new-outputs', '1')[0]['job']
+            self.assertEqual((resumed['restored_outputs'], resumed['computed_outputs']), (2, 1))
+        self.assertEqual(json.dumps(command('status')[0]['job']['requested_elapsed_s']), exact)
+        self.assertEqual(command('result', '--index', '2')[0]['result']['elapsed_s'], schedule[2])
+        saved = self.save(job_ids=[ident])
+        self.assertEqual(json.dumps(saved['jobs'][0]['requested_elapsed_s']), exact)
+        target = self.root / 'restored'
+        self.assertEqual(bundle.inspect_bundle(self.archive), bundle.load_bundle(self.archive, target))
+        ready = (target / 'ready.json').read_bytes()
+        self.assertGreater(len(ready), 2 << 20)
+        self.assertEqual(json.dumps(json.loads(ready)['jobs'][0]['requested_elapsed_s']), exact)
+        self.assertEqual((target / 'jobs' / ident / 'request.json').read_bytes(),
+                         (self.jobs_root / ident / 'request.json').read_bytes())
+
+    def test_a_saved_time_wider_than_256_bits_is_a_damaged_bundle(self):
+        path = self.directory / 'request.json'
+        saved = path.read_bytes()
+        path.write_bytes(saved.replace(b'[0.0,1.0]', b'[0,%d]' % (1 << 256)))
+        self.assertNotEqual(path.read_bytes(), saved)
+        self.assert_refused('INVALID_STATE', job._request, self.directory, strict=True)
+        self.assert_refused('INVALID_BUNDLE', self.save)
+
+    def test_a_bundle_that_does_not_fit_in_memory_is_refused_as_that(self):
+        self.save()
+        target = self.root / 'restored'
+
+        def refused(available):
+            with mock.patch.object(job, '_available_memory_bytes', return_value=available):
+                answer, code = bundle.response(['load', '--file', str(self.archive), '--directory', str(target)], None)
+            self.assertEqual((code, target.exists()), (2, False))
+            return answer['error']['code']
+        self.assertEqual(refused(1), 'MEMORY_LIMIT')                    # ready.json
+        with mock.patch.object(job, 'SMALL_REQUEST', 10):               # makes the fixture's request a large one
+            self.assertEqual((refused(1), refused(None)), ('MEMORY_LIMIT', 'INVALID_BUNDLE'))
+            with mock.patch.object(job, 'MAX_REQUEST_MARKS', 1):
+                self.assertEqual(refused(1 << 40), 'INVALID_BUNDLE')
+        with mock.patch.object(bundle.projects, 'load_project', side_effect=MemoryError):
+            self.assertEqual(refused(1 << 40), 'MEMORY_LIMIT')
 
     def test_historical_jobs_are_viewable_loadable_and_continuable_without_repinning(self):
         self.save()

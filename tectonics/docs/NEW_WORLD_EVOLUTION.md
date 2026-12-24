@@ -135,10 +135,18 @@ absolute heights remain separate. Unchanged world-view.v3 still describes the
 starting world; regional results have their own schema and producer.
 
 Current finite limits: at most 64 across-boundary parcels, 2 MiB per
-initial/output record, a 64 KiB request, and the saved world's accounted
+initial/output record, a request of about 64 MiB (67,178,496 bytes), and the saved world's accounted
 work-memory budget. There is no fixed number of requested times and no limit on
-the total size of a job's outputs. The request holds the times, though, so it
-takes about 3,000 long decimal times or, from the command line, 9,990 short ones. No parallel pool is added for these tiny coupled
+the total size of a job's outputs. The request holds the times, though, so that
+is about 3.5 million long decimal times. Its options stay within 64 KiB.
+
+A request over 64 KiB must also fit in the memory that is free when it arrives.
+Atlas estimates what reading, copying and saving it will need, and refuses with
+`MEMORY_LIMIT` if that is more. The estimate is deliberately high, but it can't
+rule out running short later, which gives the same code. Where the system doesn't
+report free memory, the limit stays at 64 KiB. Each `submit`, `resume` and
+`status` reply repeats every requested time. Whether the desktop application can
+handle a very long reply has not been checked. No parallel pool is added for these tiny coupled
 outputs. Prepared native operators, stored sampling and direct evaluation avoid
 repeated work without changing the selected equations or precision.
 
@@ -308,7 +316,7 @@ The [original qualification](https://github.com/Atlantispy/atlas/blob/1f1d78a6dd
 retains the historical results. The later r2 evidence above is also historical.
 
 Supported initial-world limits remain 1,024 patches, 256 MiB accounted work and
-120 s; regional jobs remain 2 MiB per record, a 64 KiB request and
+120 s; regional jobs remain 2 MiB per record, a request of about 64 MiB and
 300 s per attempt, subject to native footprint/horizon admission. The matrix's
 100,000-year regional horizon is no global-duration promise. The existing
 `tectonics/tools/check/check_new_world_acceptance.py` runner and its guards retain the
@@ -551,10 +559,12 @@ python -B tectonics/tools/run/new_world_bundle.py load --file SAVED.atlas --dire
 An empty list saves the initial world alone; `--root` may then be omitted.
 At most 32 distinct IDs, 8,322 files and 256 MiB total payload are admitted,
 including the world. Individual native bounds remain unchanged. The
-manifest and the `ready.json` written on loading are each at most 2 MiB and
-150,000 values, and the complete archive at most 260 MiB. `ready.json` repeats
-every requested time, so many jobs with long schedules can reach that limit first.
-`save` refuses a bundle that `load` couldn't open. A job whose
+manifest is at most 2 MiB and 150,000 values, and the complete archive at most
+260 MiB. The `ready.json` written on loading repeats every requested time. It has no
+size limit of its own beyond those of the bundle and its requests. If the estimate
+for it doesn't fit in free memory, `load` refuses with `MEMORY_LIMIT` before it
+creates the new directory. If free memory is unknown, a bundled request over
+64 KiB is refused with `INVALID_BUNDLE`. A job whose
 outputs exceed these limits still runs, resumes and reads normally, but can't be
 bundled.
 

@@ -51,6 +51,7 @@ MESSAGES = {
     'UNSAFE_PATH': 'Linked or changed paths are not supported.',
     'INPUT_CHANGED': 'An input changed during the operation; it was not accepted.',
     'ENVIRONMENT_ERROR': 'Safe local staging or a required native dependency is unavailable; keep the current world.',
+    'MEMORY_LIMIT': 'There is not enough free memory for this bundle.',
     'BUNDLE_FAILED': 'The local combined project operation failed; keep the current world.',
 }
 
@@ -86,6 +87,12 @@ def _open(raw_path, maximum):
                     or (after.st_size, after.st_mtime_ns) != (opened.st_size, opened.st_mtime_ns)):
                 _fail('INPUT_CHANGED')
         paths._check_parents(parents)
+
+
+def _record_limit(name):
+    """The most bytes one of a job's own files may hold."""
+    return (job.MAX_REQUEST_BYTES if name == 'request.json' else
+            job.MAX_RECORD if name == 'initial.json' or name.startswith('output-') else 65536)
 
 
 def _transfer(source, target, maximum):
@@ -264,6 +271,14 @@ def _summary(manifest, world, states, sources=None):
     return answer
 
 
+def _ready_ram(states):
+    """An estimate of the memory needed to encode ready.json, which repeats every job's requested times and output
+    IDs: 80 and 72 bytes each, plus each job's other fields and sources, held once as text and once as bytes."""
+    return 2 * (80 * sum(len(state['requested_elapsed_s']) for state in states)
+                + 72 * sum(len(state['output_ids']) for state in states)
+                + (job.MAX_SOURCES + 4096) * (len(states) + 1))
+
+
 def _new_archive(raw_path, staged, manifest):
     path, parents = paths._checked_path(os.fspath(raw_path))
     with paths._Directory(path.parent, parents) as directory:
@@ -323,7 +338,7 @@ def save_bundle(raw_path, world_path, *, jobs_root=None, job_ids=()):
                         _fail('BUNDLE_WORLD_MISMATCH')
                 entries = []
                 for name in names:
-                    info = _copy(source/name, target/name, job.MAX_RECORD if name == 'initial.json' or name.startswith('output-') else 65536)
+                    info = _copy(source/name, target/name, _record_limit(name))
                     total += info['size_bytes']
                     if total > MAX_DATA:
                         _fail('BUNDLE_LIMIT')
@@ -336,7 +351,6 @@ def save_bundle(raw_path, world_path, *, jobs_root=None, job_ids=()):
                         world=world_entry, jobs=records)
         manifest['bundle_id'] = hashlib.sha256(job._encoded(manifest, MAX_MANIFEST)).hexdigest()
         answer = _summary(manifest, world, states, sources)
-        job._encoded(answer, MAX_MANIFEST)      # what load must write as ready.json: refuse before saving, not then
         size = _new_archive(raw_path, staged, manifest)
         return dict(answer, archive_bytes=size,
             stored_world_copies=1, avoided_frozen_world_copies=len(ids))
@@ -367,8 +381,7 @@ def _manifest(archive):
         if type(entry) is not dict or set(entry) != {'file','size_bytes','sha256'}:
             _fail()
         name = entry['file'].split('/')[-1]
-        maximum = projects.MAX_PROJECT if entry['file'] == 'world.atlas' else (
-            job.MAX_RECORD if name == 'initial.json' or name.startswith('output-') else 65536)
+        maximum = projects.MAX_PROJECT if entry['file'] == 'world.atlas' else _record_limit(name)
         if (not job._hex(entry['sha256']) or type(entry['size_bytes']) is not int
                 or not 0 < entry['size_bytes'] <= maximum):
             _fail('BUNDLE_LIMIT')
@@ -486,7 +499,10 @@ def load_bundle(raw_path, new_directory):
     with projects._temporary_directory('atlas-bundle-read-') as staged:
         manifest, world, states, sources = _read_into(raw_path, staged)
         answer = _summary(manifest, world, states, sources)
-        ready = job._encoded(answer, MAX_MANIFEST)
+        available = job._available_memory_bytes()
+        if available is not None and _ready_ram(states) > available:
+            _fail('MEMORY_LIMIT')
+        ready = job._canonical_json(answer)
         owned_files, owned_dirs = [], []
         def folder(path):
             path.mkdir()
@@ -569,7 +585,8 @@ def response(argv, stdin):
     except Exception as exc:
         code = getattr(exc, 'code', None)
         if code not in MESSAGES:
-            code = 'FILE_EXISTS' if isinstance(exc, FileExistsError) else 'BUNDLE_FAILED'
+            code = ('FILE_EXISTS' if isinstance(exc, FileExistsError) else
+                    'MEMORY_LIMIT' if isinstance(exc, MemoryError) else 'BUNDLE_FAILED')
         return dict(schema=RESPONSE_SCHEMA,status='error',error=dict(code=code,message=MESSAGES[code])), 2
 
 

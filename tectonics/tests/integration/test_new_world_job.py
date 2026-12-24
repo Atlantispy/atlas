@@ -472,6 +472,88 @@ class SubmissionLimitTests(unittest.TestCase):
         with self.assertRaises(job.jobs.JobError):
             job.read_output(self.jobs_root, self.ident, 257)
 
+    def submitted(self, body):
+        answer, code = job.response(['submit', '--root', str(self.jobs_root), '--job-id', self.ident,
+                                     '--file', str(self.source), '--max-new-outputs', '1'], io.BytesIO(body))
+        return answer['error']['code'] if code else answer['job']['state']
+
+    def refusal(self, function, *args, **kwargs):
+        with self.assertRaises(job.jobs.JobError) as raised:
+            function(*args, **kwargs)
+        return raised.exception.code
+
+    @staticmethod
+    def memory(available):
+        return mock.patch.object(job, '_available_memory_bytes', return_value=available)
+
+    def test_a_large_request_is_refused_before_it_is_decoded_or_copied(self):
+        def body(schedule):
+            return b'{"options":{},"max_wall_seconds":300,"schedule_s":[' + schedule + b']}'
+        hollow = body(b','.join([b'{}'] * 350000))
+        times = [index * 9 / 100000 for index in range(100000)]
+        large = body(','.join(map(repr, times)).encode())
+        self.directory.mkdir()
+        (self.directory / 'request.json').write_bytes(hollow)
+        with mock.patch.object(job.json, 'loads', side_effect=AssertionError('must not decode')):
+            with self.memory(1 << 40):
+                self.assertEqual(self.submitted(hollow), 'INVALID_REQUEST')
+                self.assertEqual(self.refusal(job._request, self.directory, strict=True), 'INVALID_STATE')
+            for available, expected in ((1 << 20, 'MEMORY_LIMIT'), (8 << 20, 'MEMORY_LIMIT'), (None, 'INVALID_REQUEST')):
+                with self.subTest(available=available), self.memory(available):
+                    self.assertEqual(self.submitted(large), expected)       # 1 MiB stops the read, 8 the decoding
+                    self.assertEqual(self.refusal(self.submit, schedule_s=times), expected)
+        self.assertEqual([p.name for p in self.directory.iterdir()], ['request.json'])
+        (self.directory / 'request.json').unlink()
+        self.directory.rmdir()
+        # Where free memory isn't known, a request close to the old 64 KiB limit still runs.
+        times = [index * 2 / 7001 for index in range(3300)]
+        with self.memory(None):
+            self.assertEqual(self.submitted(body(','.join(map(repr, times)).encode())), 'partial')
+        self.assertTrue(60000 < (self.directory / 'request.json').stat().st_size <= 65536)
+
+    def test_a_file_is_sized_before_it_is_read(self):
+        path, reads, real = self.root / 'small.json', [], os.fdopen
+        path.write_bytes(b'{}')
+
+        @contextlib.contextmanager
+        def opened(*args):
+            with real(*args) as stream:
+                yield SimpleNamespace(fileno=stream.fileno, read=lambda size: reads.append(size) or stream.read(size))
+        with mock.patch.object(job.os, 'fdopen', opened):
+            self.assertEqual(job._read(path, job.MAX_REQUEST_BYTES), b'{}')
+            with self.assertRaises(MemoryError):
+                job._read(path, job.MAX_REQUEST_BYTES, on_size=mock.Mock(side_effect=MemoryError))
+        self.assertEqual(reads, [3])
+
+    def test_what_a_request_may_hold_is_the_same_from_every_entrance(self):
+        def body(**changed):
+            return json.dumps(dict(dict(options={}, schedule_s=[0, 1], max_wall_seconds=300), **changed)).encode()
+        for changed in (dict(schedule_s=[0, 1 << 256]), dict(options={'name': 'x' * 65536})):
+            with self.subTest(changed=next(iter(changed))), self.memory(1 << 40):
+                self.assertEqual(self.submitted(body(**changed)), 'INVALID_REQUEST')
+                self.assertEqual(self.refusal(self.submit, **changed), 'INVALID_REQUEST')
+        twice = body().replace(b'{"options"', b'{"\\u0073chedule_s": [0], "options"')
+        self.assertEqual(json.loads(twice)['schedule_s'], [0, 1])
+        self.assertEqual(self.submitted(twice), 'INVALID_REQUEST')
+        # 1e2 is saved as 100.0: what is written must still fit what can be read back.
+        times = b'0,' + b','.join(b'%de2' % index for index in range(1, 9000))
+        with mock.patch.object(job, 'MAX_REQUEST_BYTES', 70000), self.memory(1 << 40):
+            self.assertEqual(self.submitted(body().replace(b'0, 1', times)), 'OUTPUT_LIMIT')
+        self.assertEqual(list(self.jobs_root.iterdir()), [])
+
+    def test_a_reply_that_does_not_fit_in_memory_is_one_clean_error(self):
+        output, encode = io.BytesIO(), job._canonical_json
+        with (mock.patch.object(job, '_canonical_json', side_effect=[MemoryError, mock.DEFAULT], wraps=encode),
+              mock.patch.object(job, 'response', return_value=(dict(status='ok'), 0)),
+              mock.patch.object(job.sys, 'stdout', SimpleNamespace(buffer=output))):
+            self.assertEqual(job.main([]), 2)
+        self.assertEqual(json.loads(output.getvalue())['error']['code'], 'MEMORY_LIMIT')
+
+    def test_free_memory_is_unknown_when_posix_does_not_say(self):
+        with (mock.patch.object(job.os, 'name', 'posix'), mock.patch.object(job, 'open', create=True, side_effect=OSError),
+              mock.patch.object(job.os, 'sysconf', create=True, return_value=-1)):
+            self.assertIsNone(job._available_memory_bytes())
+
     def test_outputs_are_counted_past_four_digits(self):
         for index in (9999, 10000):
             (self.root / f'output-{index:04d}.json').touch()

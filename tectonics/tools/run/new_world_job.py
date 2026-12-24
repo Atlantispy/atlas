@@ -22,6 +22,7 @@ if __name__ == '__main__' and not __package__:
 
 from concurrent.futures import CancelledError
 from contextlib import contextmanager
+import ctypes
 import hashlib
 from itertools import pairwise
 import json
@@ -47,6 +48,9 @@ LEGACY_PREFIX_SCHEMA = 'atlas.new-world-evolution-prefix.v1'     # also lists th
 OUTPUT_SCHEMA = 'atlas.new-world-evolution-output.v1'
 PRODUCER = 'atlas-generated-material-map-evolution-v1'
 MAX_RECORD = 2 << 20
+MAX_REQUEST_BYTES = projects.MAX_PROJECT    # request.json lists every requested time
+SMALL_REQUEST = 65536       # read and written without a memory check, whether or not free memory is known
+MAX_REQUEST_MARKS = 65536   # '[', '{' and '"' in a larger request: real ones hold a few hundred
 MAX_SECONDS = 300.
 MAX_ATTEMPTS = 1000
 MAX_SOURCES = 16 << 10      # a saved sources record, so a status or prefix that carries one always fits
@@ -69,6 +73,7 @@ MESSAGES = {
     'CANCELLED': 'The job was cancelled at a cooperative checkpoint.',
     'MISSING_INPUT': 'A required local file or directory is missing.',
     'INVALID_PATH': 'Use regular local files and directories without linked paths.',
+    'MEMORY_LIMIT': 'There is not enough free memory for this job.',
     'WORKER_FAILED': 'The worker failed; committed outputs and the original world were retained.',
     'EVOLUTION_REFUSED': 'The supplied world or regional evolution scenario is unsupported.',
     'NATIVE_INPUT_REFUSED': 'The saved world cannot supply the requested bounded native material inputs.',
@@ -106,11 +111,65 @@ def _encoded(value, maximum=MAX_RECORD):
         on_invalid=lambda _: jobs.JobError('INVALID_STATE', MESSAGES['INVALID_STATE']))
 
 
+def _canonical_json(value):
+    """The bytes ``_encoded`` writes, for a record already checked whose size only memory limits."""
+    return json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=True, allow_nan=False).encode('ascii')
+
+
 def _sha(body):
     return hashlib.sha256(body).hexdigest()
 
 
-def _read(path, maximum):
+def _available_memory_bytes():
+    """Free physical memory now, or None where the system doesn't say."""
+    if os.name == 'nt':
+        class Status(ctypes.Structure):
+            _fields_ = [('length', ctypes.c_ulong), ('load', ctypes.c_ulong)] + [
+                (name, ctypes.c_ulonglong) for name in ('total', 'available', 'page_total', 'page_available',
+                                                        'virtual_total', 'virtual_available', 'extended')]
+        status = Status(length=ctypes.sizeof(Status))
+        return status.available if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)) else None
+    try:
+        with open('/proc/meminfo', encoding='ascii') as lines:
+            return next(int(line.split()[1]) << 10 for line in lines if line.startswith('MemAvailable:'))
+    except (OSError, StopIteration):
+        pass
+    try:
+        pages, size = os.sysconf('SC_AVPHYS_PAGES'), os.sysconf('SC_PAGE_SIZE')
+    except (AttributeError, ValueError, OSError):
+        return None
+    return pages * size if pages >= 0 and size > 0 else None
+
+
+def _check_json_marks(raw, maximum, on_limit):
+    """Count the bytes that open a list, object or string, before ``json.loads`` can turn each into an object
+    many times its size; more than ``maximum`` calls ``on_limit``, which raises."""
+    marks = sum(map(raw.count, (b'[', b'{', b'"')))
+    if marks > maximum:
+        on_limit()
+    return marks
+
+
+def _estimate_json_ram(raw, marks):
+    """An estimate, not a bound, of the memory ``raw`` and its decoded value need together: its bytes, its text
+    and one string as long again (four bytes a character if not ASCII), then its list items and containers."""
+    return (3 if raw.isascii() else 9) * len(raw) + 80 * raw.count(b',') + 256 * marks
+
+
+def _external_json(raw, available, code):
+    """Decode a request that came from outside, refusing first what free memory can't hold."""
+    if len(raw) > SMALL_REQUEST:
+        marks = _check_json_marks(raw, MAX_REQUEST_MARKS, lambda: _fail(code))
+        if _estimate_json_ram(raw, marks) > available:
+            _fail('MEMORY_LIMIT')
+    try:
+        return _decoded(raw)
+    except (ValueError, RecursionError):        # ValueError covers bad UTF-8, bad JSON and duplicate keys
+        _fail(code)
+
+
+def _read(path, maximum, *, on_size=None):
+    """``on_size(bytes)`` can refuse the file before any of it is read."""
     path, parents = paths._checked_path(os.fspath(path))
     with paths._Directory(path.parent, parents) as directory:
         info = directory.inspect(path.name)
@@ -121,7 +180,11 @@ def _read(path, maximum):
             before = os.fstat(stream.fileno())
             if paths._identity(before) != paths._identity(info):
                 _fail('INVALID_PATH')
-            body = stream.read(maximum + 1)
+            if before.st_size != info.st_size:
+                _fail('INPUT_CHANGED')
+            if on_size is not None:
+                on_size(info.st_size)
+            body = stream.read(info.st_size + 1)
             after = os.fstat(stream.fileno())
         if len(body) != info.st_size or (after.st_size, after.st_mtime_ns) != (before.st_size, before.st_mtime_ns):
             _fail('INPUT_CHANGED')
@@ -221,13 +284,38 @@ def _control_json(path):
     return jobs.reader._read_json(path, 65536)
 
 
-def _schedule(values):
+def _check_schedule(values, code='INVALID_REQUEST'):
     if (type(values) is not list or not values
-            or any(type(v) not in (int, float) or v < 0 or v > sys.float_info.max
-                   or not math.isfinite(v) for v in values)
+            or any(type(v) not in (int, float) or not 0 <= v <= sys.float_info.max
+                   or type(v) is int and v.bit_length() > 256 for v in values)
             or values[0] != 0 or any(a >= b for a, b in pairwise(values))):
+        _fail(code)
+
+
+def _admit_schedule(values, available):
+    """Before a checked schedule is copied and encoded: past SMALL_REQUEST bytes of JSON, both must fit in free
+    memory. The caller's own list is already counted there. 80 bytes a time covers a 256-bit integer."""
+    size = 1
+    for value in values:
+        size += len(repr(value)) + 1
+        if size > SMALL_REQUEST:
+            break
+    else:
+        return
+    if available is None:
         _fail('INVALID_REQUEST')
-    return list(values)
+    if (8 + 2 * 80) * len(values) + (128 << 10) > available:
+        _fail('MEMORY_LIMIT')
+
+
+def _check_options(options, code):
+    """Strict small options, including duplicate-key rejection at the CLI boundary."""
+    if type(options) is not dict:
+        _fail(code)
+    try:
+        return parse_json(canonical_bytes(options))
+    except ContractError:
+        _fail(code)
 
 
 def _path_budget(directory):
@@ -262,17 +350,27 @@ def _prepared_by(initial, prefix, request):
 
 def _request(directory, *, strict=False):
     """``strict`` (here and in _state): validates external archive records (used by new_world_bundle)."""
-    value, body = _json(directory / 'request.json')
     if not strict:
+        value, body = _json(directory / 'request.json', MAX_REQUEST_BYTES)
         return value, _sha(body)
+    available = _available_memory_bytes()
+
+    def admit(size):
+        if size > SMALL_REQUEST:
+            if available is None:
+                _fail('INVALID_STATE')
+            if 3 * size > available:
+                _fail('MEMORY_LIMIT')
+    body = _read(directory / 'request.json', MAX_REQUEST_BYTES, on_size=admit)
+    value = _external_json(body, available, 'INVALID_STATE')
     if (type(value) is not dict or set(value) != {'schema', 'producer_id', 'job_id', 'input',
             'options', 'schedule_s', 'max_wall_seconds', 'sources'}
             or value['schema'] != REQUEST_SCHEMA or value['producer_id'] != PRODUCER
-            or value['job_id'] != directory.name or type(value['options']) is not dict
-            or type(value['sources']) is not dict):
+            or value['job_id'] != directory.name or type(value['sources']) is not dict):
         _fail('INVALID_STATE')
+    _check_options(value['options'], 'INVALID_STATE')
     validate_saved_sources(value['sources'], strict_evolution=strict)
-    _schedule(value['schedule_s'])
+    _check_schedule(value['schedule_s'], 'INVALID_STATE')
     source = value['input']
     if (type(source) is not dict or set(source) != {'sha256', 'size_bytes'}
             or not _hex(source['sha256']) or type(source['size_bytes']) is not int
@@ -387,7 +485,8 @@ def _public(directory, state, busy=False, *, allow_waiting=True, request=None):
 def _safe(exc):
     code = getattr(exc, 'code', None)
     if code not in MESSAGES:
-        code = 'MISSING_INPUT' if isinstance(exc, FileNotFoundError) else 'WORKER_FAILED'
+        code = ('MISSING_INPUT' if isinstance(exc, FileNotFoundError) else
+                'MEMORY_LIMIT' if isinstance(exc, MemoryError) else 'WORKER_FAILED')
     return dict(code=code, message=MESSAGES[code])
 
 
@@ -521,18 +620,24 @@ def submit(root, job_id, source, *, options, schedule_s, max_wall_seconds=MAX_SE
     root, directory = jobs._paths(root, job_id, existing=False)
     _path_budget(directory)
     max_new_outputs = _max_new(max_new_outputs)
-    schedule_s = _schedule(schedule_s)
-    if (type(options) is not dict or type(max_wall_seconds) not in (int, float)
+    _check_schedule(schedule_s)
+    available = _available_memory_bytes()
+    _admit_schedule(schedule_s, available)
+    schedule_s = list(schedule_s)
+    if (type(max_wall_seconds) not in (int, float)
             or not 0 < max_wall_seconds <= MAX_SECONDS or not math.isfinite(max_wall_seconds)):
         _fail('INVALID_REQUEST')
-    # Strict small options, including duplicate-key rejection at the CLI boundary.
-    options = parse_json(canonical_bytes(options))
+    options = _check_options(options, 'INVALID_REQUEST')
     input_bytes = _read(source, projects.MAX_PROJECT)
     backend = _backend()
     request = dict(schema=REQUEST_SCHEMA, producer_id=PRODUCER, job_id=job_id,
         input=dict(sha256=_sha(input_bytes), size_bytes=len(input_bytes)), options=options,
         schedule_s=schedule_s, max_wall_seconds=max_wall_seconds, sources=_sources(backend))
-    request_body = _encoded(request, 65536)
+    # Every field is checked above. The limit keeps what is written within what can be read back.
+    request_body = contracts.bounded_json_bytes(request, MAX_REQUEST_BYTES, validate=False,
+        on_limit=lambda _: jobs.JobError('OUTPUT_LIMIT', MESSAGES['OUTPUT_LIMIT']))
+    if available is None and len(request_body) > SMALL_REQUEST:
+        _fail('INVALID_REQUEST')
     state = _new_state(job_id, 1, len(schedule_s))
     staged = dict(state, phase=jobs.SUBMITTED)      # retained until preparation is durably marked as started
     _encoded(staged, 65535)
@@ -610,6 +715,20 @@ def _saved_output(root, job_id, index):
         return output['result'], None if writer == request['sources'] else writer
 
 
+def _read_request(stdin):
+    """The submitted JSON, read in pieces so an oversized one is refused before it is all held."""
+    available = _available_memory_bytes()
+    maximum = SMALL_REQUEST if available is None else MAX_REQUEST_BYTES
+    raw = bytearray()
+    while piece := stdin.read(min(1 << 20, maximum + 1 - len(raw))):
+        raw += piece
+        if len(raw) > maximum:
+            _fail('INVALID_REQUEST')
+        if len(raw) > SMALL_REQUEST and 3 * len(raw) > available:
+            _fail('MEMORY_LIMIT')
+    return _external_json(raw, available, 'INVALID_REQUEST')
+
+
 def response(argv, stdin):
     try:
         if not argv or argv[0] not in {'submit', 'resume', 'status', 'cancel', 'result'}:
@@ -627,10 +746,7 @@ def response(argv, stdin):
         max_new = _max_new(int(values['--max-new-outputs'])) if '--max-new-outputs' in values else None
         root, job_id = values['--root'], values['--job-id']
         if action == 'submit':
-            try:
-                body = parse_json(stdin.read(65537))
-            except ContractError:
-                _fail('INVALID_REQUEST')
+            body = _read_request(stdin)
             if type(body) is not dict or set(body) != {'options', 'schedule_s', 'max_wall_seconds'}:
                 _fail('INVALID_REQUEST')
             answer = submit(root, job_id, values['--file'], max_new_outputs=max_new, **body)
@@ -651,7 +767,12 @@ def response(argv, stdin):
 def main(argv=None):
     answer, code = response(sys.argv[1:] if argv is None else argv,
                             getattr(sys.stdin, 'buffer', sys.stdin))
-    sys.stdout.buffer.write(_encoded(answer) + b'\n')
+    try:
+        payload = _canonical_json(answer)
+    except Exception as exc:
+        payload, code = _canonical_json(dict(schema=SCHEMA, status='error', error=_safe(exc))), 2
+    sys.stdout.buffer.write(payload)
+    sys.stdout.buffer.write(b'\n')
     return code
 
 

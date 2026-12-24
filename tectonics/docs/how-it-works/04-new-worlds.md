@@ -403,9 +403,10 @@ requires the saved initial map and prefix; it never silently resamples them.
 Jobs are published complete: the frozen input, request and first status are staged
 and renamed into place together, and a failed submission leaves no half-created
 job. The saved output files are themselves the record of progress, so their number is
-not fixed; the 64 KiB request, which lists the times, is the present bound. Before
-creating anything, submission on Windows refuses a jobs folder whose
-longest job path would reach the 260-character limit (roots of up to 175 characters
+not fixed; the request, which lists the times, may hold about 64 MiB if free memory allows, or
+64 KiB if the system doesn't report it. Whether the desktop application can show a
+schedule that long hasn't been checked. Before creating anything, submission on
+Windows refuses a jobs folder whose longest job path would reach the 260-character limit (roots of up to 175 characters
 are admitted; [persistence and resources](../NEW_WORLD_EVOLUTION.md#persistence-resources-and-consumers)).
 
 A portable bundle can contain one original world and selected regional jobs.

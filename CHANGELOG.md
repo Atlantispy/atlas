@@ -3,6 +3,16 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev653 - 2026-12-24
+
+- A New World job can now ask for many more output times ([#142](https://github.com/Atlantispy/atlas/issues/142)). The saved request, which lists them, may be up to about 64 MiB instead of 64 KiB. That is about 3.5 million long decimal times instead of about 3,000. The replies and a loaded bundle's `ready.json` no longer stop at 2 MiB or 150,000 values.
+- A request over 64 KiB must also fit in free memory. If the estimate is too high, the job or bundle is refused with the new code `MEMORY_LIMIT`. Running out of memory while a job runs now gives that code too, instead of a general failure. Where the system doesn't report free memory, the old 64 KiB limit applies.
+- Bundles can carry these larger requests. Their other limits are unchanged, including 256 MiB of data and 8,322 files. Raising those is the next part of the issue.
+- Requests are checked more consistently. A time wider than 256 bits or options over 64 KiB now give `INVALID_REQUEST` from both the command line and Python. A saved request with damaged JSON in a bundle now gives `INVALID_BUNDLE`.
+- In a test, a job with 150,003 uneven times ran, resumed, was saved in a bundle and loaded with every time unchanged. A stand-in replaced the physics and computed only three of its outputs. The Linux and other non-Windows ways of reading free memory have not been run, and the desktop application has not been tried with replies this long.
+- Printing a bundle reply can still run out of memory without a clear error. That is also planned for the next part.
+- The calculation and file formats are unchanged. `atlas-shared` remains at `0.1.53`. The tectonics version changes W12 execution identity under the `0.1.0.dev428` continuation rules.
+
 ## 0.1.0.dev652 - 2026-12-24
 
 - When a moving-plate interval's bounds are held as saved bytes and can be read selectively, building its closed graph no longer decodes the table of surface measurements (`physical_measure_receipts`) or encodes it again ([#141](https://github.com/Atlantispy/atlas/issues/141)). The table's bytes are copied straight into the graph. Otherwise the whole record is still read, and a separate identity check may still decode it. In the last saved two-interval run, the table was 376 MB of the 410 MB record in interval 2.
