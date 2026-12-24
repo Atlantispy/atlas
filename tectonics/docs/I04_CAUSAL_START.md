@@ -371,8 +371,8 @@ order per layer.
    flow rule force one shared obliquity `c` and one shared deviatoric resultant `S`, whatever the rheology (the
    coordinator's checkers confirmed this with a two-cell general solve, `c1 = c2 = 0.8` to `1e-16`). With the velocity
    jump `dv` across the edge, `U = sqrt(dv_n^2 + (dv_t/2)^2)` and `c = dv_n/U`, the scalar equation `sum_k dy_k
-   e_k(S; c) = U` fixes `S` (Newton in `ln S`, stopping at `|d ln S| <= 2e-11`, the kernel's rate tolerance; brackets in
-   factor-2 steps). The traction on the left plate is `f = (S/U) A dv` with `A = 2 nu nu^T + t t^T/2`, and the power
+   e_k(S; c) = U` fixes `S` (Newton in `ln S`, stopping at `|d ln S| <= 2e-11`, the kernel's rate tolerance; bracketed
+   by the least and greatest of the cells' own `S` at the mean rate `U/w`). The traction on the left plate is `f = (S/U) A dv` with `A = 2 nu nu^T + t t^T/2`, and the power
    is `f . dv = 2 S U`. `U = 0` is the continuous zero limit: `f = 0`, `S = 0`, no increment, and no kernel call
    (`c = 0/0` is never formed).
 5. **Nonlocal history.** `kappa_bar - ell^2 kappa_bar'' = kappa` on the belt line, cell-centred finite volumes with
@@ -452,8 +452,7 @@ it as pure-shear stretching of fixed columns. That is what the reduced represent
 
 **Predeclared refusals (fixed before running, `i04_controls_v1.json` part_b).** Normal belts in multi-interval
 feedback (the cumulative strain guard or `unresolved column`); convergent belts with the I01 weakening-case dry olivine
-(the monotonicity check inside the inherited bracket search at `c = -1`, which fires at rates the search visits,
-not at the root; never relaxed); three plates with belts (the uncarried B|C
+(the kernel's monotonicity check at `c = -1`, which fires at the belt's own mean rate `U/w`; never relaxed); three plates with belts (the uncarried B|C
 transform once D1 drags B and C unequally); a locked belt whose rates leave the kernel's support. Found by the
 feasibility probes and added before any control ran: the symmetric belt on the twin transform at interval 2
 (`unresolved column`), and ridge belts at the first coupled interval (`unresolved belt`, beta aliasing on a birth

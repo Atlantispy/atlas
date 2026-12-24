@@ -417,46 +417,14 @@ def resultant(prep, factors, e, c, guess=None):
             math.fsum(w*closure_sensitivity(prep, factors, e, c, local)), local)
 
 
-START_RATE = 1e-15        # first iterate of a rate search only; brackets and tolerances decide the result
-
-
-def _bracket(evaluate, x, target, step=math.log(10.)):
-    """Step by a fixed factor (ten for rates) from x until evaluate() brackets target, at most 64 steps; (lo, hi) in
-    log space. The resultant varies weakly with rate where the belt is plastic, so its bracket steps by two."""
-    value = evaluate(x)
-    lo = hi = None
-    for _ in range(64):
-        if value < target:
-            lo = x
-            if hi is not None:
-                return lo, hi
-            x += step
-        else:
-            hi = x
-            if lo is not None:
-                return lo, hi
-            x -= step
-        value = evaluate(x)
-    raise StrengthRefused('no bracket for the belt resultant within the supported range', NONCONVERGED, 'bracket')
-
-
-def invert_resultant(prep, factors, target, c, *, guess=None):
-    """(e, S, dS/de, dS/dc, points) with S(e; c) = target: a geometric bracket, then safeguarded Newton in log e (S is
-    strictly increasing in e where the kernel's monotonicity checks pass), to the column's relative tolerance. The
-    start is a fixed first iterate (START_RATE) unless ``guess`` is given from committed records."""
+def invert_resultant(prep, factors, target, c, guess):
+    """(e, S, dS/de, dS/dc, points) with S(e; c) = target: safeguarded Newton in log e from the rate ``guess`` (S is
+    strictly increasing in e where the kernel's monotonicity checks pass), to the column's relative tolerance. A step
+    towards a side with no bracket yet is at most a factor of ten."""
     target = _real(target, 'resultant', positive=True)
-    cache = {}
-
-    def evaluate(x):
-        if x not in cache:
-            cache[x] = resultant(prep, factors, math.exp(x), c)
-        return cache[x][0]
-    start = math.log(guess) if guess else math.log(START_RATE)
-    lo, hi = _bracket(evaluate, start, target)
-    x = hi
+    x, lo, hi, decade = math.log(guess), -math.inf, math.inf, math.log(10.)
     for _ in range(ITERATIONS):
-        evaluate(x)
-        value, slope, sensitivity, local = cache[x]
+        value, slope, sensitivity, local = resultant(prep, factors, math.exp(x), c)
         residual = value/target-1.
         if abs(residual) <= TOL:
             return math.exp(x), value, slope, sensitivity, local
@@ -465,7 +433,9 @@ def invert_resultant(prep, factors, target, c, *, guess=None):
         else:
             lo = x
         trial = x+(target-value)/(slope*math.exp(x))
-        if not lo < trial < hi:
+        if math.isinf(hi-lo):
+            trial = max(x-decade, min(x+decade, trial))
+        elif not lo < trial < hi:
             trial = (lo+hi)/2
         if trial == x:
             break
@@ -852,12 +822,15 @@ def solve_line(line, dv, *, history=None):
 
     def compatibility(x):
         if x not in cache:
-            rows = [invert_resultant(cell.prep, f, math.exp(x), c) for cell, f in zip(line.cells, factors)]
+            rows = [invert_resultant(cell.prep, f, math.exp(x), c, mean) for cell, f in zip(line.cells, factors)]
             cache[x] = (math.fsum(dy*row[0] for dy, row in zip(lengths, rows)), rows)
         return cache[x][0]
     width = math.fsum(lengths)
-    start = math.log(resultant(line.cells[0].prep, factors[0], START_RATE, c)[0])
-    lo, hi = _bracket(compatibility, start, u, math.log(2.))
+    mean = u/width
+    # S rises with rate in every cell: at the least S(mean) no cell runs faster than the mean rate, at the greatest none
+    # slower, so the two bracket the answer (and are the answer where the cells are equal).
+    at_mean = [math.log(resultant(cell.prep, f, mean, c)[0]) for cell, f in zip(line.cells, factors, strict=True)]
+    lo, hi = min(at_mean), max(at_mean)
     x = hi
     for _ in range(ITERATIONS):
         compatibility(x)

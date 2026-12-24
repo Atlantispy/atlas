@@ -4,6 +4,7 @@ i04_controls_v1.json part_b, fixed before running. Executed in the scratch candi
 (candidate controls, not acceptance).
 SPDX-License-Identifier: AGPL-3.0-only
 """
+from itertools import pairwise
 import math
 import tracemalloc
 import unittest
@@ -17,6 +18,7 @@ import tests.fixtures.i04_strength_fixtures as Z                           # noq
 from atlas_tectonics.integration import _weakening as W   # noqa: E402
 from atlas_tectonics.materials import damage_regularisation as DR   # noqa: E402
 from atlas_tectonics.integration.coupling import driving as D      # noqa: E402
+from atlas_tectonics.integration import family as FF   # noqa: E402
 from atlas_tectonics.integration import feedback as B     # noqa: E402
 from atlas_tectonics.integration import material as M     # noqa: E402
 from atlas_tectonics.integration import ports as P        # noqa: E402
@@ -76,7 +78,7 @@ class KernelReproduction(unittest.TestCase):
     def test_the_inverse_reproduces_the_rate(self):
         for c in (-.3, 0., .6, 1.):
             value = G.resultant(self.prep, self.factors, 2e-15, c)[0]
-            e, back = G.invert_resultant(self.prep, self.factors, value, c)[:2]
+            e, back = G.invert_resultant(self.prep, self.factors, value, c, 1e-15)[:2]
             self.assertLessEqual(abs(back/value-1), G.TOL)
             self.assertLessEqual(abs(e/2e-15-1), 1e-9)
 
@@ -278,6 +280,56 @@ class BeltBalance(unittest.TestCase):
             result, _, _, _ = start_balance(self.state, self.moving, inputs)
             values.append(result.belt['boundaries']['equator']['peak_resultant_n_m'])
         self.assertLessEqual(abs(values[0]-values[1])/values[1], Z.CASE['tolerances']['depth_order_change'])
+
+
+class SlowBelts(unittest.TestCase):
+    """A slow belt on a continental column of the starting family (its geotherm and rows, the control's flow laws)."""
+
+    @classmethod
+    def setUpClass(cls):
+        _, depths, nodes = FF.continental_sublayers([0., 18750., 37500., 130000.])
+        rocks = np.repeat([0, 1, 3], FF.SUBLAYERS)                   # wet quartzite, wet anorthite, dry olivine
+        layers = tuple(M.Sublayer(Z.LAYERS[i]['name'], 'crust', float(h), Z.LAYERS[i]['density_kg_m3'], Z.ALPHA,
+                                  Z.CONDUCTIVITY, Z.HEAT_CAPACITY, 0., float(t0), float(t1),
+                                  creep_law_id='test:'+Z.LAYERS[i]['name'], pore_pressure_pa=0.)
+                       for i, h, (t0, t1) in zip(rocks, np.diff(depths), pairwise(nodes), strict=True))
+        state = Z.crust(Z.twin(), mass_per_area_kg_m2={
+            'crust': math.fsum(s.reference_density_kg_m3*s.thickness_m for s in layers)},
+            thickness_m={'crust': math.fsum(s.thickness_m for s in layers)})
+        moving = M.declare_moving(state, tuple(
+            M.CohortRecord(c.cohort_id, 'test:continental', Z.SOURCE, layers, layers[0].top_temperature_k,
+                           layers[-1].bottom_temperature_k, None, (0.,)*len(layers),
+                           M.BondRecord(c.cohort_id, False, 'INSIDE')) for c in state.material.cohorts),
+            enthalpy_reference_k=Z.T_REF)
+        cls.line = G.build_line(state.network, P.trace_support(state.network), strength_of(state, moving),
+                                Z.declaration(), F4.datum().gravity_m_s2, 0)
+
+    def solve(self, speed_mm_yr, histories):
+        """The response at c = 0.5, and each cell's kernel resultant at the rate the solve gave it."""
+        u = speed_mm_yr*1e3/F.MYR_S
+        response = G.solve_line(self.line, u*(.5*self.line.normal+2*math.sqrt(.75)*self.line.tangent),
+                                history=histories)
+        self.assertLessEqual(abs(response['c']-.5), 4*G.EPS)
+        return u, response, [G.resultant(cell.prep, factors, e, response['c'])[0] for cell, factors, e in
+                             zip(self.line.cells, response['factors'], response['rates'], strict=True)]
+
+    def test_a_slow_belt_of_equal_cells_is_the_kernel_at_the_mean_rate(self):
+        zero = [np.zeros(cell.prep.size) for cell in self.line.cells]
+        for speed in (.1, 1.):
+            u, response, _ = self.solve(speed, zero)
+            cell = self.line.cells[0]
+            known = G.resultant(cell.prep, response['factors'][0], u/response['width'], response['c'])[0]
+            self.assertLessEqual(abs(response['resultant']/known-1), G.TOL)
+
+    def test_a_slow_belt_of_unequal_cells_shares_one_resultant(self):
+        history = [np.full(cell.prep.size, kappa) for cell, kappa in zip(self.line.cells, (0., 1.5), strict=True)]
+        u, response, shared = self.solve(1., history)
+        strong, weak = response['rates']
+        self.assertGreater(weak, 1.5*strong)                                     # the weakened cell runs faster
+        lengths = [cell.cell.length_m for cell in self.line.cells]
+        self.assertLessEqual(abs((strong*lengths[0]+weak*lengths[1])/u-1), 1e-9)
+        for value in shared:
+            self.assertLessEqual(abs(value/response['resultant']-1), 2*G.TOL)
 
 
 class Refusals(unittest.TestCase):
