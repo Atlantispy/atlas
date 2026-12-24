@@ -163,9 +163,9 @@ class BoundsMemo:
         return None
 
     def keep_triple(self, triples, attempt, entry):
-        normals, delta, generators, identity, _ = entry
-        values = (delta, *(x for rows in (generators or (), identity or ()) for row in rows for x in row))
-        if self._keep(self.chart_lease, values, 13):
+        _, delta, generators, _ = entry
+        values = (delta, *(x for row in generators or () for x in row))
+        if self._keep(self.chart_lease, values, 9):
             triples[attempt] = entry
 
     def bounds(self, u, theta, g, arena, order, carry):
@@ -350,7 +350,7 @@ def certificate(cell, literals, constraints, time, arena, *, detail=None, bounds
             entry = None if triples is None else triples.get(attempts)
             if entry is None:
                 normals = tuple(row[2] for row in triple)
-                generators = identity = None
+                generators = None
                 with G.V._work((*theta, *(x for row in normals for x in row)), arena.resource, convert_values=False):
                     arena.work(128)
                     first = _cross(normals[1], normals[2])  # the determinant's cross product is also the first generator
@@ -360,14 +360,10 @@ def certificate(cell, literals, constraints, time, arena, *, detail=None, bounds
                         generators = tuple(tuple(sign*x for x in (_cross(normals[(i+1) % 3], normals[(i+2) % 3]) if i else first))
                                            for i in range(3))
                     first = None
-                if delta:
-                    with G.V._work((delta, *(x for row in (*normals, *generators) for x in row)), arena.resource, convert_values=False):
-                        arena.work(128)
-                        identity = tuple(tuple(_dot(m, g) for g in generators) for m in normals)
-                entry = normals, delta, generators, identity, set()
+                entry = normals, delta, generators, set()
                 if triples is not None:
                     bounds_memo.keep_triple(triples, attempts, entry)
-            normals, delta, generators, identity, declined_axes = entry
+            normals, delta, generators, declined_axes = entry
             if not delta:
                 continue
             for u, maximum in axes:
@@ -375,10 +371,14 @@ def certificate(cell, literals, constraints, time, arena, *, detail=None, bounds
                     continue
                 carries = tuple({} for _ in generators)   # one per (u, g): sABD depends on both
                 for order in ORDERS:
-                    bounds = tuple(projection_bounds(u, theta, g, arena, order=order, carry=c)
-                                   if bounds_memo is None else bounds_memo.bounds(u, theta, g, arena, order, c)
-                                   for g, c in zip(generators, carries, strict=True))
-                    if any(pair is None for pair in bounds):
+                    bounds = []
+                    for g, c in zip(generators, carries, strict=True):
+                        pair = (projection_bounds(u, theta, g, arena, order=order, carry=c)
+                                if bounds_memo is None else bounds_memo.bounds(u, theta, g, arena, order, c))
+                        if pair is None or pair[1] < 0:
+                            break
+                        bounds.append(pair)
+                    if len(bounds) < 3:      # one projection is unsupported or negative: no order can separate here
                         break
                     if all(low >= 0 for low, high in bounds):
                         with G.V._work((delta, maximum, *u, *theta,
@@ -389,7 +389,8 @@ def certificate(cell, literals, constraints, time, arena, *, detail=None, bounds
                                 time_s=G._qtext(Q(time)), endpoint_rotation=G._store_vec(theta),
                                 signed_normals=[G._store_vec(v) for v in normals],
                                 determinant=G._qtext(delta), generators=[G._store_vec(v) for v in generators],
-                                adjugate_identity=[[G._qtext(v) for v in row] for row in identity],
+                                adjugate_identity=[[G._qtext(abs(delta) if i == j else Q(0)) for j in range(3)]
+                                                   for i in range(3)],
                                 separator=G._store_vec(u), voxel_projection_maximum=G._qtext(maximum),
                                 projection_bounds=[list(map(G._qtext, pair)) for pair in bounds],
                                 series_order=order, triples_considered=attempts,
@@ -397,8 +398,6 @@ def certificate(cell, literals, constraints, time, arena, *, detail=None, bounds
                         if detail is not None:
                             detail['cone_voxel_zero_volume'] = result
                         return result
-                    if any(high < 0 for low, high in bounds):
-                        break
                 # The projection depends on the axis and chart triple, independently of the voxel maximum.
                 if (bounds_memo is not None and triples is not None and attempts in triples and len(declined_axes) < 6
                         and bounds_memo._keep(bounds_memo.chart_lease, u, 3)):

@@ -3207,6 +3207,22 @@
       "cost_note": "One physical cell, one transport solve and one adoption; no call during ordinary simulation."
     },
     {
+      "id": "atlas.geometry.cone-proof-reuse",
+      "module": "tectonics/tests/integration/geometry/test_geometry_speed_equality.py",
+      "entry_point": "ConeZeroLiteralDecodeSharing",
+      "purpose": "Check that a plane group declined for one voxel still gives the full proof for the next, and that its recorded products equal the nine worked out separately.",
+      "process": "Geometry unit tests",
+      "owner": "Atlas tectonics geometry",
+      "consumers": ["differential_geometry"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Exact arithmetic regression for the zero-volume proof.",
+      "classification_refs": ["docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"],
+      "execution": {"stages":["unit tests"],"trigger":"Integration test discovery","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"unittest"},
+      "on_failure": "Reject a changed proof, a wrong recorded product or memory still reserved afterwards.",
+      "affected_by": ["cone_zero.certificate", "cone_zero.BoundsMemo"],
+      "evidence": ["tectonics/tests/integration/geometry/test_geometry_speed_equality.py#ConeZeroLiteralDecodeSharing"]
+    },
+    {
       "id": "atlas.geometry.exact-interval-products",
       "module": "tectonics/tests/integration/geometry/test_geometry_speed_equality.py",
       "entry_point": "ExactIntervalProducts.test_signed_and_zero_endpoints",

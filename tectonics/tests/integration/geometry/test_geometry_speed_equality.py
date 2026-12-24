@@ -199,6 +199,23 @@ class ConeZeroLiteralDecodeSharing(unittest.TestCase):
         with self.assertRaises(MemoryLimitError):
             self._run_with_logs(CZ.certificate, cell, literals, constraints, time, max_bytes=80000)
 
+    def test_a_group_declined_for_one_voxel_proves_the_next_from_the_memo(self):
+        cell, literals, _, constraints, time = self._fixture()
+        # Its one usable side is y = 0, which every cone here crosses.
+        miss_cell = V.CartesianCell((Q(-1), Q(0), Q(-1)), (Q(1), Q(1), Q(1)))
+        budget = WorkBudget(1 << 30)
+        with B._Arena(budget) as arena:
+            memo = CZ.BoundsMemo(arena)
+            self.assertIsNone(CZ.certificate(miss_cell, literals, constraints, time, arena, bounds_memo=memo))
+            self.assertTrue(memo.chart[4])      # the declined groups are held
+            held = CZ.certificate(cell, literals, constraints, time, arena, bounds_memo=memo)
+        self.assertEqual(budget.reserved_bytes, 0)
+        with B._Arena(WorkBudget(1 << 30)) as arena:
+            self.assertEqual(held, CZ.certificate(cell, literals, constraints, time, arena))
+        normals, generators = ([DG._load_vec(v) for v in held[name]] for name in ('signed_normals', 'generators'))
+        self.assertEqual(held['adjugate_identity'],
+                         [[DG._qtext(sum(a*b for a, b in zip(m, g, strict=True))) for g in generators] for m in normals])
+
 
 
 def _old_bernstein_range_fraction(coefficients, a, b):
