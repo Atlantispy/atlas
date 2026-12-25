@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev769 - 2026-12-25
+
+### Fixed
+
+- Removed the four hardcoded 260-character path-length checks in `prepared_interval_driver.py` that refused deep folders even when Windows long-path support is enabled (or on POSIX), and updated reader guide 03 to state that on Windows you should either enable Windows long-path support or keep the run's home folder path to 155 characters or fewer (an unprefixed Windows long-path run has not been tested with the host setting enabled) (#144).
+
 ## 0.1.0.dev768 - 2026-12-25
 
 ### Fixed

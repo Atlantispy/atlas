@@ -685,9 +685,13 @@ the inverse map for HIGH. A diagnostic prefinish record alone lacks the live
 geometry and origin binding required for native projection. See [restart
 choices and evidence](../../../docs/DIAGNOSTIC_RESTART.md).
 
-On Windows, keep the path of the run's home folder to 155 characters or fewer. A run
-can add about 100 characters to it, and some of its steps stop when a path nears 260,
-even with Windows' long-path setting on.
+On Windows, turning on Windows' long-path setting helps interval runs only: interval
+runs past about 155 home-folder characters are intended to work with it enabled
+(an unprefixed run with that host setting enabled has not been tested). With it off
+(the Windows default), keep the run's home folder path to 155 characters or fewer,
+because a run adds about 100 characters below home. The separate job tools keep their
+own 260-character limit even with Windows' long-path setting on, so their users still
+need shorter folders.
 
 The interval-1 producer can likewise be seeded with run A's initial
 measurements. In a diagnostic tree a seed that fails (another store pin, an

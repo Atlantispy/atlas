@@ -323,6 +323,36 @@ class SetMode(unittest.TestCase):
                     bounds_chunks=(b'x'*20,))
             self.assertFalse((root/'receiving-certification').exists())
 
+    def test_receiving_capture_accepts_paths_past_max_path(self):
+        import shutil
+        import tempfile
+        from atlas_shared.execution import save_points as SP
+
+        budget = R.WorkBudget(1 << 24)
+        solution = SimpleNamespace(proposal=SimpleNamespace(
+            native_faces=SimpleNamespace(_json=b'0123456789abcdef', _resource=budget)))
+        flow = SimpleNamespace(_metadata=b'{}', _arrays={'a': b'abcdefgh'})
+        tmp = tempfile.mkdtemp()
+        root = SP.absolute_path(tmp)
+        try:
+            deep = root.joinpath(*('d'*56 for _ in range(5)))
+            deep.mkdir(parents=True)
+            self.assertGreater(len(str(deep).removeprefix('\\\\?\\')), 260)
+            output, destination = PID.P26ReceivingCapture._output(deep)
+            captured = PID.P26ReceivingCapture._flow(
+                flow, 'native_flow', output, destination, {'max_array_bytes': 64})
+            flow_file = output/captured['arrays']['a']['file']
+            self.assertGreater(len(str(flow_file).removeprefix('\\\\?\\')), 260)
+            self.assertTrue(flow_file.is_file())
+            cert = PID.P26ReceivingCapture.certification(
+                solution, output_directory=deep, limits={'max_store_bytes': 64},
+                bounds_chunks=(b'ok',))
+            cert_file = output/cert['bounds']['preimage_file']['file']
+            self.assertGreater(len(str(cert_file).removeprefix('\\\\?\\')), 260)
+            self.assertTrue(cert_file.is_file())
+        finally:
+            shutil.rmtree(root)
+
 
 if __name__ == '__main__':
     unittest.main()

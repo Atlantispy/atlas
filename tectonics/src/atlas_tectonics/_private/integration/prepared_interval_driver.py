@@ -95,9 +95,6 @@ class P26ReceivingCapture:
         cls._ordinary(output,directory=True)
         output=output.resolve(strict=True)
         destination=output/'receiving-preimages'
-        cls._require(len(str(destination))+8<=260, "receiving directory exceeds MAX_PATH margin")
-        for role in cls.FLOWS:
-            cls._require(len(str(destination/role/"000000.bin"))+8<=260, "flow sidecar exceeds MAX_PATH margin")
         destination.mkdir()
         cls._ordinary(destination,directory=True)
         return output,destination
@@ -121,7 +118,6 @@ class P26ReceivingCapture:
         for index,(name,shape,raw) in enumerate(buffers):
             path=folder/('%06d.bin'%index)
             cls._ordinary(folder,directory=True)
-            cls._require(len(str(path))+8<=260,'flow sidecar exceeds MAX_PATH margin')
             field_hash=hashlib.sha256();size=0
             digest.update(cls._json([name,shape]))
             with path.open('xb') as stream:
@@ -181,7 +177,6 @@ class P26ReceivingCapture:
         folder=output/'receiving-certification'
         paths={name:folder/filename for name,filename in (
             ('bounds','bounds.json'),('native_measure','native-measure.json'))}
-        cls._require(all(len(str(path))+8<=259 for path in paths.values()),'certification path exceeds MAX_PATH margin')
         # Existing record codecs use 64KiB fixed workspace/header slack.
         # Payloads stay borrowed: a 64KiB write buffer, charged here, gathers the
         # token-sized chunks; it is not a full native JSON copy, and compact chunks
