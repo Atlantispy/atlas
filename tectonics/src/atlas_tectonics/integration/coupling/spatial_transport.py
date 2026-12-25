@@ -2178,8 +2178,10 @@ class PreparedSpatialTransport:
                 for val in mv:
                     bits = _exact_bits(val)
                     exact_mv_bytes += _held(bits)
-                    # Rounded below: the amount (130 bits or fewer besides its scale), and what that adds to two residuals.
-                    est_field_bytes += _held((bits[0]+130, bits[1]+130))+4*_held((130, 130))
+                    # Rounded below: the change being booked, the amount, and what the change adds to two residuals. The
+                    # smaller the amount, the finer its step and the longer all of them.
+                    extra = 131+max(0, bits[1]-bits[0])
+                    est_field_bytes += _held((bits[0]+extra, bits[1]+extra))+4*_held((extra, extra))
                 for i in range(nc):
                     in_prof = [1, 1, 0]
                     for fi in in_faces[i]:

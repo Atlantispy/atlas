@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev752 - 2026-12-25
+
+### Fixed
+
+- `conservative-plm` and `conservative-plm-gl3` transport now set aside enough working memory to round very small moved amounts. Results don't change (#144).
+
 ## 0.1.0.dev751 - 2026-12-25
 
 ### Fixed
