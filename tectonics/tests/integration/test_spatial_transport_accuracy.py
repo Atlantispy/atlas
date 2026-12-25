@@ -9,6 +9,8 @@ import sys
 from time import perf_counter
 import unittest
 
+import numpy as np
+
 from threadpoolctl import threadpool_limits
 
 from atlas_shared.execution.budgets import WorkBudget
@@ -1284,7 +1286,7 @@ class Stage2Wiring(unittest.TestCase):
                 ),
                 # Same moving cut as cert_mc on a shorter strip. The last node is empty.
                 # First half gives 3/16. For y in [0, 1/4] the remaining duration is asin(y/x),
-                # between y/x and 1.04 y/x. Thus total lies in [7/32, 11/50] and GL3 gives 13/48.
+                # between y/x and 1.04 y/x. Thus total lies in [7/32, 11/50].
                 'cert_mm': self._fixed_receipt(
                     support_id='sup-mc', logical_cell_id='c_donor',
                     origin=(Q(0), Q(0), Q(0)), eu=(Q(1), Q(0), Q(0)), ev=(Q(0), Q(1), Q(0)),
@@ -1360,10 +1362,13 @@ class Stage2Wiring(unittest.TestCase):
             self.assertEqual(sub['midpoint_empty'], 2)
             self.assertEqual(sub['midpoint_flux_mismatch'], 0)
             self.assertEqual(fb['no_directed_flux_moment'], 4)
-            self.assertEqual(rec['flux_mismatch_count'], 1)
-            self.assertAlmostEqual(rec['flux_mismatch_volume_share'], 1 / 9)
             self.assertNotIn('opposite_volume_enclosure', seen_specs['f_out'])
-            self.assertAlmostEqual(float(_q(seen_specs['f_mm']['midpoint_uv'][1])), 1 / 8, places=12)
+            # Three times over the whole step put 13/48 through f_mm, 24% too much. Shorter panels agree with
+            # its limits, and with the centre of the exact flow: the integral of x (1/2 + asin(y/x)).
+            y, w = np.polynomial.legendre.leggauss(40)
+            x, y, w = 1.5 + y[:, None]/2, (y + 1)/8, np.outer(w, w)
+            flow = w*x*(0.5 + np.arcsin(y/x))
+            self.assertAlmostEqual(float(_q(seen_specs['f_mm']['midpoint_uv'][1])), (flow*y).sum()/flow.sum(), places=6)
             self.assertNotIn('flux_denominator_enclosure', seen_specs['f_out'])
 
             # The inward chart swaps the tangents. The same physical flux weights x = u or x = v.

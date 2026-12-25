@@ -27,12 +27,13 @@ _FUNDING_OPTIONAL = ('component_registry', 'initial_source_plate_ids', 'basal_in
 _OWNER = frozenset(('schema', 'owner_id', 'funding_id', 'collar_plan_id', 'source', 'grid_id',
     'initial_mesh_id', 'component_keys', 'native_initial_state_id', 'epoch_s', 'method',
     'heat_method', 'projection_allowances', 'conductivity_w_m_k', 'heat_capacity_j_kg_k',
-    'source_fields', 'scope'))
-_OWNER_OPTIONAL = ('component_registry', 'finite_stocks', 'initial_geometry', 'measure_policy')
+    'source_fields', 'scope', 'measure_policy'))
+_OWNER_OPTIONAL = ('component_registry', 'finite_stocks', 'initial_geometry')
 _STATE = frozenset(('schema', 'state_id', 'owner_id', 'funding_id', 'time_s', 'intervals',
     'parent_state_id', 'collar_state_id', 'support_id', 'trajectory_id', 'trajectory',
-    'grid_id', 'thermal_mesh_id', 'thermal_mesh', 'cells', 'projection_accounts'))
-_STATE_OPTIONAL = ('finite_stock_state', 'measure_policy', 'native_material_quadrature_m3')
+    'grid_id', 'thermal_mesh_id', 'thermal_mesh', 'cells', 'projection_accounts',
+    'measure_policy', 'native_material_quadrature_m3'))
+_STATE_OPTIONAL = ('finite_stock_state',)
 _STOCKS = ('volume_m3', 'mass_kg', 'enthalpy_j', 'source_kappa_mass_kg')
 _STATE_HEADER = ('schema', 'state_id', 'owner_id', 'funding_id', 'time_s', 'intervals',
     'parent_state_id', 'collar_state_id', 'support_id', 'trajectory_id', 'grid_id', 'thermal_mesh_id')

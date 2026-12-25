@@ -369,7 +369,7 @@ class CompactRestartStore:
         try:
             return save()
         except MemoryLimitError as error:       # undone; the memory of the lists of earlier ids may be enough
-            if not cast(UnlistedCandidate, self.candidate).give_up_ids():
+            if self.candidate is None or not self.candidate.give_up_ids():
                 raise
             _drop_preserved_workspaces(error)
         return save()

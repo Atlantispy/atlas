@@ -3,6 +3,28 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev729 - 2026-12-25
+
+### Fixed
+
+- `conservative-plm-gl3` measures the flow through a face at three times in a step. When a moving cut enters or leaves the face during the step, that can miss it. In a test case the volume came out 24% too high. A face whose volume is more than 0.1% beyond its limits is now measured again over 4, then 16, shorter parts of the step. In that test case the volume is then right to within 0.0001%. In a saved run, two of 638 faces that seemed to have no flow now get second-order transport, and the rest don't change. A face that still disagrees falls back to first order and is counted (#138).
+- The lists of saved block ids no longer take more than half of the free memory. With less than 512 MB free they could take more, up to all of it (#144).
+- A store opened for reading only gives the right error when memory runs out during a save. It used to stop with an `AttributeError` (#144).
+- When adding an interval to a run fails, its seal no longer stays behind in the list of the intervals that are saved (#144).
+- Transferring an older spatial owner that has no volume limits is refused with a clear message, not a `KeyError` (#138).
+
+### Performance
+
+- Adding an interval to a run no longer counts the memory of the whole list of intervals. It counts the new entry only: 0.02 ms instead of 154 ms with 10,000 intervals (#144).
+- Looking up a saved block in an earlier interval no longer checks that file twice: about 0.03 ms instead of 0.16 ms. Neither does listing its ids (#144).
+- The SHA-256 that seals an interval is worked out one earlier interval at a time. With 10,000 earlier intervals that needs 16 KB instead of 3.1 MB. The SHA-256 is the same (#144).
+- Opening a run saved before dev717 no longer checks every reference again: 0.34 s instead of 0.72 s for 1,000 intervals (#144).
+- Conduction works out the contacts between faces once, not twice, when a piece has several patches (#144).
+
+### Removed
+
+- `flux_mismatch_count` and `flux_mismatch_volume_share` from the report of `conservative-plm-gl3`. Nearly every face they counted was off by rounding only, and the others are now measured again. This changes the identity of that unreleased method's reports (#138).
+
 ## 0.1.0.dev728 - 2026-12-25
 
 ### Fixed

@@ -1222,7 +1222,8 @@ def _advance_moving(parent, sphere, step, advance, *, budget=None, replay=False)
         lateral_error = None
     else:
         from atlas_tectonics.integration.heat import thermal as _thermal
-        physical_pieces = {}
+        physical_pieces = {key: physical[patches[0].patch_id][:2] for key, patches in patches_of.items()}
+        contacts = None
         several = any(len(patches) != 1 for patches in patches_of.values())
         if (advance.conduction.lateral != 'solve' and (several or not replay)
                 and not _thermal._fixed_geometry(sphere, step)):
@@ -1231,20 +1232,19 @@ def _advance_moving(parent, sphere, step, advance, *, budget=None, replay=False)
         if several:
             # Preserve the established topology refusals before checking
             # whether a numerical node represents one actual column.
-            _thermal._contacts(endpoint, records, advance.conduction, budget=budget)
+            contacts = _thermal._contacts(endpoint, records, advance.conduction, physical_pieces, budget=budget)
             for key, patches in patches_of.items():
                 columns = [physical[p.patch_id][:2] for p in patches]
                 if any(column != columns[0] for column in columns[1:]):
                     raise TransportRefused('different retained patch columns require explicit thermal contact '
                                            'nodes and conductances; a piece mean is not admitted', UNSUPPORTED,
                                            'patch conduction')
-        physical_pieces = {key: physical[patches[0].patch_id][:2] for key, patches in patches_of.items()}
         old_heat = heat
         before = sum((Fraction(x) for column in heat for x in column), Fraction(0))
         heat, report = _thermal.conducted(endpoint, records, heat, parent.enthalpy_reference_k, sphere, step,
                                           advance.conduction, budget, carried=lateral_error,
                                           mechanical_energy_j=mechanical, physical_columns=physical_pieces,
-                                          _issued_source=True, replay=replay)
+                                          _issued_source=True, replay=replay, _checked_contacts=contacts)
         physical_out = {tuple(key): tuple(_patch_heat._rational(q) for q in values)
                         for key, values in report.pop('physical_energy_areal')}
         after = sum((Fraction(x) for column in heat for x in column), Fraction(0))

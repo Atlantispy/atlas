@@ -210,6 +210,13 @@ class EarlierBlockTests(unittest.TestCase):
                     if interval:
                         later.close()
                 self.assertTrue(declined)
+                listed = store.store_set        # each interval books only itself; the total stays close to a full count
+                booked = listed._owner.charged_bytes - IS.OWNER_BYTES
+                self.assertLess(abs(booked-IS.catalog_retained_charge(listed._catalog)), 1024)
+                with closing(CRS.CompactRestartStore.open_catalog(Path(folder) / 'catalog.json', scope=scope)) as reader, \
+                        patch.object(reader, '_put', side_effect=MemoryLimitError('full')), \
+                        self.assertRaises(MemoryLimitError):        # it has no interval in the making to free memory
+                    reader.put(key('refused'), {})
                 for file in Path(folder).iterdir():
                     os.chmod(file, stat.S_IWRITE | stat.S_IREAD)
 

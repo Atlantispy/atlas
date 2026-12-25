@@ -142,25 +142,6 @@ class CatalogEntry:
             _sha(self.parent_seal, 'parent seal')
         if type(self.head) is not SegmentRef or self.head.root_key.interval > self.interval:
             raise ContractError('invalid head reference')
-        if type(self.references) is References:
-            previous = -1
-            for first, last in self.references.ranges:
-                if not previous < first <= last < self.interval:
-                    raise ContractError('reference ranges must be ordered earlier intervals')
-                previous = last
-            return
-        if type(self.references) is not tuple:
-            raise ContractError('references must be an immutable tuple')
-        previous = -1
-        for pair in self.references:
-            if type(pair) is not tuple or len(pair) != 2:
-                raise ContractError('malformed reference edge')
-            interval, seal = pair
-            _uint(interval, 'reference interval')
-            _sha(seal, 'reference seal')
-            if not previous < interval < self.interval:
-                raise ContractError('references must be sorted unique earlier intervals')
-            previous = interval
 
     def reference_intervals(self):
         if type(self.references) is References:
@@ -190,13 +171,9 @@ class CatalogEntry:
                   'parent_seal', 'head', 'producer_identity', 'runtime_identity', key}
         if type(value) is not dict or set(value) != fields or type(value[key]) is not list:
             raise ContractError('unknown catalog entry fields')
-        if any(type(p) is not list or len(p) != 2 for p in value[key]):
-            raise ContractError('invalid catalog reference')
         if seals is None:
             references = tuple(tuple(p) for p in value[key])
         else:
-            for bound in (i for r in value[key] for i in r):
-                _uint(bound, 'reference interval')
             references = References(value[key], seals)
         return cls(**({k: v for k, v in value.items() if k != key} |
                       {'head': SegmentRef.from_wire(value['head']), 'references': references}))
@@ -227,14 +204,19 @@ class Catalog:
                    tuple(CatalogEntry.from_wire(e, seals) for e in value['entries']), value['schema'])
 
 
+def seal_list(schema, entries):
+    """Every listed interval's seal; for a range catalog, the one list its entries share."""
+    if schema != RANGE_SCHEMA or not entries:
+        return [e.logical_seal for e in entries]
+    seals = entries[-1].references.seals
+    seals[len(entries)-1:] = [entries[-1].logical_seal]     # an entry joins it once it is listed, not before
+    return seals
+
+
 def extended(workflow_id, schema, entries, entry):
     """The catalog of ``entries`` plus the next ``entry``, in the run's own format."""
     if schema == RANGE_SCHEMA:
-        # Shared by every entry. A refused candidate's seal is overwritten here by the next one, and no
-        # entry refers to its own position or a later one.
-        seals = entries[-1].references.seals if entries else []
-        seals[entry.interval:] = [entry.logical_seal]
-        entry = replace(entry, references=References(entry.reference_ranges(), seals))
+        entry = replace(entry, references=References(entry.reference_ranges(), seal_list(schema, entries)))
     return Catalog(workflow_id, entry.interval + 1, (*entries, entry), schema)
 
 

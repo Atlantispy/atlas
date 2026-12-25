@@ -11,7 +11,6 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, replace
 import hashlib
 import logging
-import math
 import os
 from pathlib import Path
 import re
@@ -32,13 +31,13 @@ from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget, _drop_p
 from atlas_tectonics._private.codecs.compact_contracts import (ContractError, MAX_OPEN_FILES, NATIVE_CHUNK_BYTES,
                                SEGMENT_MANIFEST_BYTES,
                                SnapshotLocator, _sha)
-from atlas_tectonics._private.codecs.content_cache import ChargeSpec
+from atlas_tectonics._private.codecs.content_cache import OWNER_BYTES, ChargeSpec
 from atlas_shared.execution.save_points import durable_move, flush_file
 from atlas_tectonics._private.integration.interval_admission import admitted
 from atlas_tectonics._private.codecs.interval_catalog import (RANGE_SCHEMA, CatalogEntry, References, _ranges, canonical,
                               catalog_transient_charge, check_cancel,
                               digest, extended, file_token, publication_lock,
-                              publish_catalog, read_catalog, relative_file, safe_path, tagged)
+                              publish_catalog, read_catalog, relative_file, safe_path, seal_list, tagged)
 from atlas_tectonics._private.integration import sealed_guard_set
 
 
@@ -126,6 +125,12 @@ def catalog_retained_charge(catalog):
     return (size * 5) // 4 + 16384
 
 
+def entry_retained_charge(catalog):
+    """What the last entry adds to ``catalog_retained_charge``, with its place in the lists of entries and seals."""
+    entry = catalog.entries[-1]
+    return (_deep_size(entry, getattr(entry.references, 'seals', None)) + 32) * 5 // 4
+
+
 def _publication_boundary():
     # B13: source verification immediately before a seal or catalog publication
     # (strict: the entered contexts).
@@ -138,20 +143,26 @@ def seal_key(workflow_id, interval):
                   {'workflow_id': workflow_id, 'interval': interval})
 
 
+def _hash_pairs(h, pairs):
+    """Feed ``canonical`` of (interval, seal) pairs to ``h``, one at a time: a long run has many."""
+    mark = b'['
+    for interval, seal in pairs:
+        h.update(mark + b'[%d,"%s"]' % (interval, seal.encode('ascii')))
+        mark = b','
+    h.update(b'[]' if mark == b'[' else b']')
+
+
 def pending_view_digest(accepted_catalog_digest, entry):
     """Identity of a pending-interval view (Step 9(a)): the accepted catalog's
     digest plus the whole pending catalog entry (file SHA-256, logical seal,
     head, producer and runtime identities, references).
 
-    ``tagged`` of the entry with its full pairs, hashed one pair at a time: a long run has many."""
+    ``tagged`` of the entry with its full pairs."""
     head, end = canonical({'accepted_catalog_digest': accepted_catalog_digest,
                            'entry': replace(entry, references=()).to_wire()}).split(b'"references":[]')
     h = hashlib.sha256(PENDING_VIEW_SCHEMA.encode('ascii') + b'\0' + head + b'"references":')
-    mark = b'['
-    for pair in entry.references:
-        h.update(mark + b'[%d,"%s"]' % (pair[0], pair[1].encode('ascii')))     # as canonical() writes it
-        mark = b','
-    h.update((b'[' if mark == b'[' else b'') + b']' + end)
+    _hash_pairs(h, entry.references)
+    h.update(end)
     return h.hexdigest()
 
 
@@ -463,19 +474,17 @@ class ReadOnlyNative:
         return body
 
     def contains(self, table, key):
-        self._check_identity()
-        row = self._db.execute(f'SELECT 1 FROM {table} WHERE id=?', (key,)).fetchone()
-        self._check_identity()
-        return row is not None
+        return self._db.execute(f'SELECT 1 FROM {table} WHERE id=?', (key,)).fetchone() is not None
 
     def saved_ids(self, budget, held, *, cancel=None):
         """This file's chunk and snapshot ids as sorted 32-byte arrays, booked in ``held``; None when memory is declined."""
-        self._check_identity()
         counts = {table: self._db.execute(f'SELECT count(*) FROM {table}').fetchone()[0]
                   for table in ('chunks', 'snapshots')}
         with budget.try_reserve(1 << 20, category='interval-saved-ids') as funded:
+            if not funded:
+                return None
             own = budget.try_reserve(SAVED_IDS_FILE_BYTES + 32 * sum(counts.values()), category='interval-saved-ids')
-            if not funded or not own.__enter__():       # a declined booking isn't kept
+            if not own.__enter__():       # a declined booking isn't kept
                 return None
             held.push(own)
             tables = {}
@@ -487,7 +496,6 @@ class ReadOnlyNative:
                     ids[at:at + len(part)] = np.frombuffer(bytes.fromhex(''.join(key for key, in part)), 'S32')
                     at += len(part)
                 tables[table] = ids
-            self._check_identity()
             return tables
 
     def chunk(self, key, descriptor, *, batched=False, typed=None):
@@ -586,7 +594,8 @@ def _seal_inventory_digest(reader, *, workflow_id, interval, parent_seal, refere
         first = False
         h.update(canonical([mid, digest(body)]))
     h.update(b'],"parent_seal":' + canonical(parent_seal))
-    h.update(b',"references":' + canonical([list(p) for p in references]))
+    h.update(b',"references":')
+    _hash_pairs(h, references)
     h.update(b',"workflow_id":' + canonical(workflow_id) + b'}')
     return h.hexdigest()
 
@@ -755,6 +764,10 @@ class IntervalStoreSet:
 
     def _entry(self, interval):
         return self._entries()[interval]
+
+    def _seals(self):
+        """Every listed interval's seal, for the ranges of the next entry."""
+        return seal_list(self._schema, self._entries())
 
     def _handle(self, interval, *, cancel=None, validate=True):
         check_cancel(cancel)
@@ -1055,6 +1068,13 @@ class IntervalStoreSet:
             raise ContractError('stale expected catalog digest')
         entry = sealed.entry
         candidate = cast('UnlistedCandidate', self._candidate)
+        self._publish(entry, candidate.path, 'sealed candidate changed before promotion', cancel)
+        candidate._state = 'CATALOG_PROMOTED'
+        candidate.close()
+        return entry
+
+    def _publish(self, entry, path, refusal, cancel):
+        """Add the sealed file at ``path`` to the catalog on disk, then use that catalog."""
         catalog = extended(self.workflow_id, self._schema, self._entries(), entry)
         # L16: rewrite transient scaled to the new catalog's size bound (old
         # file + the new entry's wire + generation digits); the retained owner
@@ -1062,28 +1082,27 @@ class IntervalStoreSet:
         # cannot follow an accepted catalog replacement.
         old_size = file_token(self.catalog_path)[2] if self._catalog is not None else 128
         new_size = old_size + len(canonical(catalog.entries[-1].to_wire(self._schema))) + 64
+
         def still_sealed():
-            # Under the publication lock just before durable replace: refuse if missing or sidecars appear.
+            # Another process can move the file. Under the publication lock just before durable replace:
+            # refuse if missing or sidecars appear.
             try:
-                file_token(candidate.path, reject_sidecars=True)
+                file_token(path, reject_sidecars=True)
             except (OSError, ContractError) as exc:
-                raise ContractError('sealed candidate changed before promotion') from exc
+                raise ContractError(refusal) from exc
 
         _publication_boundary()
-        with self.scope.reserve(ChargeSpec('interval-owned', catalog_retained_charge(catalog)),
-                                required=True, cancel=cancel) as reservation:
+        booked = self._owner.charged_bytes - OWNER_BYTES + entry_retained_charge(catalog)
+        with self.scope.reserve(ChargeSpec('interval-owned', booked), required=True, cancel=cancel) as reservation:
             with _workspace(self.scope.run_budget, catalog_transient_charge(new_size), 'catalog-rewrite'):
                 identity = publish_catalog(self.catalog_path, catalog,
-                                           expected_digest=expected_catalog_digest,
+                                           expected_digest=self.catalog_digest,
                                            cancel=cancel, crash_hook=self.crash_hook,
                                            precondition=still_sealed)
             owner = reservation.commit((catalog, identity))
         previous_owner, self._owner = self._owner, owner
         previous_owner.close()
         self._catalog, self.catalog_digest = catalog, identity
-        candidate._state = 'CATALOG_PROMOTED'
-        candidate.close()
-        return entry
 
     def _verify_pending(self, *, expected_sha256, expected_logical_seal, head,
                         producer_identity, runtime_identity, cancel=None):
@@ -1110,9 +1129,7 @@ class IntervalStoreSet:
                                         'for the next interval') from None
                 metadata = native._parse(body)['metadata']
                 if metadata['schema'] == SEAL_SCHEMA:       # ranges stay ranges, however long the run
-                    seals = (entries[-1].references.seals if entries and self._schema == RANGE_SCHEMA
-                             else [e.logical_seal for e in entries])
-                    references = References(metadata['references'], seals)
+                    references = References(metadata['references'], self._seals())
                 else:
                     references = tuple(map(tuple, metadata['references']))
                 entry = CatalogEntry(interval, name, expected_sha256, expected_logical_seal,
@@ -1121,7 +1138,6 @@ class IntervalStoreSet:
                                      references)
                 del metadata, body
                 self._check_pending_head(verifier, entry, cancel)
-                verifier._check_identity()
             finally:
                 verifier.close()
         return entry
@@ -1162,32 +1178,10 @@ class IntervalStoreSet:
             expected_sha256=expected_sha256, expected_logical_seal=expected_logical_seal,
             head=head, producer_identity=producer_identity, runtime_identity=runtime_identity,
             cancel=cancel)
-        catalog = extended(self.workflow_id, self._schema, self._entries(), entry)
         path = relative_file(self.catalog_path.parent, entry.filename)
         if self.crash_hook:
             self.crash_hook('adopt_verified')
-        old_size = file_token(self.catalog_path)[2] if self._catalog is not None else 128
-        new_size = old_size + len(canonical(catalog.entries[-1].to_wire(self._schema))) + 64
-
-        def still_verified():
-            # Under the publication lock just before durable replace: refuse if missing or sidecars appear.
-            try:
-                file_token(path, reject_sidecars=True)
-            except (OSError, ContractError) as exc:
-                raise ContractError('pending interval file changed before adoption') from exc
-
-        _publication_boundary()
-        with self.scope.reserve(ChargeSpec('interval-owned', catalog_retained_charge(catalog)),
-                                required=True, cancel=cancel) as reservation:
-            with _workspace(self.scope.run_budget, catalog_transient_charge(new_size), 'catalog-rewrite'):
-                identity = publish_catalog(self.catalog_path, catalog,
-                                           expected_digest=expected_catalog_digest,
-                                           cancel=cancel, crash_hook=self.crash_hook,
-                                           precondition=still_verified)
-            owner = reservation.commit((catalog, identity))
-        previous_owner, self._owner = self._owner, owner
-        previous_owner.close()
-        self._catalog, self.catalog_digest = catalog, identity
+        self._publish(entry, path, 'pending interval file changed before adoption', cancel)
         return entry
 
     @_serial
@@ -1356,7 +1350,7 @@ class UnlistedCandidate:
         """List every earlier file, then merge the lists: per table, all ids sorted, with the interval each came from,
         earliest first. The lists are kept instead when memory for merging them is declined."""
         run = self.scope.run_budget
-        budget = WorkBudget(max(256 << 20, run.available_bytes // 2), parent=run)       # not all of a large budget
+        budget = WorkBudget(run.available_bytes // 2, parent=run)       # the save needs the rest
         with ExitStack() as held:
             lists = {}
             for owner in self._ancestors():
@@ -1527,7 +1521,7 @@ class UnlistedCandidate:
         self._reference(head.root_key.interval)
         if head.array_bindings.root_key.interval != head.root_key.interval:
             self._reference(head.array_bindings.root_key.interval)
-        references = tuple((i, self.stores._entry(i).logical_seal) for i in sorted(self._references))
+        references = References(_ranges(sorted(self._references)), self.stores._seals())
         parent_seal = self.stores.head.logical_seal if self.stores.head else None
         _publication_boundary()
         self._db.execute('COMMIT')

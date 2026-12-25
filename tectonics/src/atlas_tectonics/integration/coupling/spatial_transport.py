@@ -1142,20 +1142,14 @@ class PreparedSpatialTransport:
         fallback_vols = {r: CarrySum(zero) for r in _FALLBACK_REASONS}
         fallback_subcounts = {r: 0 for r in _FALLBACK_SUBREASONS}
         fallback_subvols = {r: CarrySum(zero) for r in _FALLBACK_SUBREASONS}
-        mismatch_count = 0
         gl3 = self._method == PLM_GL3
-        mismatch_volume = CarrySum(zero) if gl3 else None
         moment_method = GL3 if gl3 else MIDPOINT
 
-        def resolve(spec, fi):
-            nonlocal mismatch_count
+        def resolve(spec):
             xf, disp, reason = _resolve_face_centre(spec, exact, moment_method)
             if reason is None:
                 if not gl3 or spec.get('moment_method') != GL3:
                     disp = tuple(0.5 * d for d in disp)
-                elif spec.get('flux_mismatch'):
-                    mismatch_count += 1
-                    mismatch_volume.add(transfers[fi][2])
             return xf, disp, reason
 
         elig_by_cell = [() for _ in range(nc)]
@@ -1204,7 +1198,7 @@ class PreparedSpatialTransport:
                         digest.update(spec_json)
                         has_spec = True
                         del norm_spec, spec_json, fid_json
-                        resolved[fi] = resolve(spec, fi)
+                        resolved[fi] = resolve(spec)
                         spec = None
                         spec_lease.resize(0)
                 digest.update(b'}')
@@ -1233,7 +1227,7 @@ class PreparedSpatialTransport:
                         xf, disp, reason = resolved[fi]
                     else:
                         fid = None if face_meta[fi][0] is _MISSING else face_meta[fi][0]
-                        xf, disp, reason = resolve(tgeom.get(fid), fi)
+                        xf, disp, reason = resolve(tgeom.get(fid))
                     if reason is not None:
                         if reason in _FALLBACK_REASON_SET:
                             fallback_counts[reason] += 1
@@ -1301,10 +1295,6 @@ class PreparedSpatialTransport:
             fallback_shares=fb_shares,
             fallback_subcounts=fallback_subcounts,
             fallback_subshares=fb_subshares,
-            flux_mismatch_count=mismatch_count,
-            flux_mismatch_volume_share=(
-                float(mismatch_volume.total() / total_moved) if mismatch_count and total_moved > zero else 0.0
-            ),
             binding=binding,
         )
 
@@ -2322,9 +2312,6 @@ class PreparedSpatialTransport:
                                     'projection accounts are signed numerical errors, never physical sources'),
                 accuracy='first-order fallback where directed moment, centre or slope unavailable; FFSL-PLM limited-slope otherwise',
             )
-            if gl3:
-                metadata.update(flux_mismatch_count=plm['flux_mismatch_count'],
-                                flux_mismatch_volume_share=plm['flux_mismatch_volume_share'])
             enc_est = 8192 + 3 * _width(metadata)
             if results_bytes + enc_est > live_lease.count:
                 live_lease.resize(results_bytes + enc_est)

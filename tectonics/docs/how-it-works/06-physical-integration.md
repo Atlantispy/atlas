@@ -3134,10 +3134,13 @@ receipt volumes. For a moving cut on a fixed voxel wall it samples the
 clipped area at three Gauss–Legendre times. A stationary cut needs only the
 midpoint. The integrated flux weights both the face position and the time
 used to rotate that position back to the start. The estimated flux does
-not replace the recorded transfer volume. A positive estimate outside the
-receipt bounds is counted and its share of moved volume reported. The
-quadrature gives an estimate, with no guarantee that a short crossing
-between nodes will be sampled.
+not replace the recorded transfer volume. A cut that enters or leaves a
+face during the step bends its flow in time, and three times can then miss
+it. So an estimate more than 0.1% of the volume beyond the receipt bounds
+is taken again over 4, then 16, equal parts of the step. A face that still
+disagrees falls back to first order and is counted as
+`midpoint_flux_mismatch` or `midpoint_empty`. Agreement in volume doesn't
+bound the error in the face position.
 
 For a nonuniform heat field this method rounds outgoing heat density and
 transit mixtures to binary64 where representable. A neighbour used only

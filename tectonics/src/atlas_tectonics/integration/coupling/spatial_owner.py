@@ -293,6 +293,7 @@ def _read_receipt(record, certificate, names, face_names):
 
 def _plm_geometry_provider(geometry, needed_transfers, *, differential_partition, budget, gl3=False):
     from decimal import Decimal, localcontext
+    from itertools import product
     from atlas_shared.execution.budgets import _ResizableLease
     from atlas_tectonics.integration.geometry import circular_moments as CM
     from atlas_tectonics.integration.geometry import differential_geometry as G
@@ -304,7 +305,6 @@ def _plm_geometry_provider(geometry, needed_transfers, *, differential_partition
         with localcontext() as ctx:
             ctx.prec = 80
             first_share = (1 - (Decimal(3) / 5).sqrt()) / 2
-        first_node = Q(first_share)
     supports = None if differential_partition is None else differential_partition.supports
     compact_view = getattr(supports, 'view', None) if supports is not None else None
     has_support_index = compact_view is not None and hasattr(compact_view, 'support_index')
@@ -412,58 +412,65 @@ def _plm_geometry_provider(geometry, needed_transfers, *, differential_partition
                     constraints = [(G._decode_constraint_inputs(raw[name], retain_history=False), sign)
                                    for name, sign in cuts]
                     # A stationary cut has the same moments at every node.
-                    nodes = ((dt / 2, Decimal('.5'), 18),)
-                    if gl3 and any(c[0] != 'fixed-plane' for c, _ in constraints):
-                        first = dt * first_node
-                        nodes = ((first, first_share, 5), *((t, s, 8) for t, s, _ in nodes),
-                                 (dt - first, 1 - first_share, 5))
+                    rule = ((Decimal('.5'), 18),)
+                    moving = gl3 and any(c[0] != 'fixed-plane' for c, _ in constraints)
+                    if moving:
+                        rule = ((first_share, 5), *((share, 8) for share, _ in rule), (1 - first_share, 5))
                     ctx.prec = 80
+                    dt_d = CM._dec(dt)
+                    lo, hi = CM._dec(d_lo), CM._dec(d_hi)
+                    mid = (lo + hi) / 2
                     a_d, b_d = CM._dec(a_t), CM._dec(b_t)
                     sx, sy = map(CM._dec, shift)
-                    flux = mu = mv = mt = Decimal(0)
-                    for time, share, weight in nodes:
-                        with B._Arena(budget) as arena:
-                            poly = W._rectangle(bounds_q)
-                            for constraint, sign in constraints:
-                                box, offset = G._eval_decoded_constraint(constraint, time, time, 10, arena)
-                                normal = tuple((lo + hi) / 2 for lo, hi in box)
-                                line = tuple(sign * q for q in W._line(face_tuple, normal, offset))
-                                poly = W._clip2(poly, line, arena)
+                    # A cut that enters or leaves the face during the step bends its flow in time: take shorter panels.
+                    for panels in (1, 4, 16) if moving else (1,):
+                        flux = mu = mv = mt = Decimal(0)
+                        for panel, (share, weight) in product(range(panels), rule):
+                            share = (panel + share) / panels
+                            time = dt * Q(share)
+                            with B._Arena(budget) as arena:
+                                poly = W._rectangle(bounds_q)
+                                for constraint, sign in constraints:
+                                    box, offset = G._eval_decoded_constraint(constraint, time, time, 10, arena)
+                                    normal = tuple((lo + hi) / 2 for lo, hi in box)
+                                    line = tuple(sign * q for q in W._line(face_tuple, normal, offset))
+                                    poly = W._clip2(poly, line, arena)
+                                    if not poly:
+                                        break
                                 if not poly:
+                                    continue
+                                arena._retain(
+                                    65536 + 16 * _width((poly, shift, outer_r2, inner_r2, time, a_t, b_t))
+                                    + 2048 * len(poly), category='plm-decimal-moments',
+                                )
+                                centred = tuple((u + shift[0], v + shift[1]) for u, v in poly)
+                                m0, mx, my, mxx, mxy, myy = CM.disk_annular_moments_scalar(centred, outer_r2, inner_r2)
+                                if m0 <= 0:
+                                    continue
+                                if not gl3:
+                                    # Preserve the stored midpoint method's Decimal operation order.
+                                    flux = dt_d * (a_d * mx + b_d * my)
+                                    if flux > 0:
+                                        if abs(flux - mid) > mid / 1000 + (hi - lo) / 2:
+                                            skip_reason = 'midpoint_flux_mismatch'
+                                        else:
+                                            mu = dt_d * (a_d * (mxx - sx * mx) + b_d * (mxy - sx * my))
+                                            mv = dt_d * (a_d * (mxy - sy * mx) + b_d * (myy - sy * my))
                                     break
-                            if not poly:
-                                continue
-                            arena._retain(
-                                65536 + 16 * _width((poly, shift, outer_r2, inner_r2, time, a_t, b_t))
-                                + 2048 * len(poly), category='plm-decimal-moments',
-                            )
-                            centred = tuple((u + shift[0], v + shift[1]) for u, v in poly)
-                            m0, mx, my, mxx, mxy, myy = CM.disk_annular_moments_scalar(centred, outer_r2, inner_r2)
-                            if m0 <= 0:
-                                continue
-                            if not gl3:
-                                # Preserve the stored midpoint method's Decimal operation order.
-                                dt_d = CM._dec(dt)
-                                flux = dt_d * (a_d * mx + b_d * my)
-                                if flux > 0:
-                                    lo, hi = CM._dec(d_lo), CM._dec(d_hi)
-                                    mid = (lo + hi) / 2
-                                    if abs(flux - mid) > mid / 1000 + (hi - lo) / 2:
-                                        skip_reason = 'midpoint_flux_mismatch'
-                                    else:
-                                        mu = dt_d * (a_d * (mxx - sx * mx) + b_d * (mxy - sx * my))
-                                        mv = dt_d * (a_d * (mxy - sy * mx) + b_d * (myy - sy * my))
-                                break
-                            f = weight * (a_d * mx + b_d * my)
-                            flux += f
-                            mu += weight * (a_d * mxx + b_d * mxy) - sx * f
-                            mv += weight * (a_d * mxy + b_d * myy) - sy * f
-                            mt += share * f
+                                f = weight * (a_d * mx + b_d * my)
+                                flux += f
+                                mu += weight * (a_d * mxx + b_d * mxy) - sx * f
+                                mv += weight * (a_d * mxy + b_d * myy) - sy * f
+                                mt += share * f
+                        if not gl3 or abs(dt_d * flux / (18 * panels) - mid) <= mid / 1000 + (hi - lo) / 2:
+                            break
+                    else:
+                        skip_reason = 'midpoint_flux_mismatch'
                     if flux <= 0:
                         skip_reason = 'midpoint_empty'
                     elif skip_reason is None:
                         u_c_q, v_c_q = Q(float(mu / flux)), Q(float(mv / flux))
-                        rotation_time = Q(float(CM._dec(dt) * mt / flux)) if gl3 else dt
+                        rotation_time = Q(float(dt_d * mt / flux)) if gl3 else dt
                         x_f = W._point(face_tuple, (u_c_q, v_c_q))
                         with B._Arena(budget) as arena:
                             x_start, _ = W._rotated_normal(
@@ -484,11 +491,6 @@ def _plm_geometry_provider(geometry, needed_transfers, *, differential_partition
                                 face_vertices_m=[[_enc(q) for q in c] for c in corners],
                                 displacement_m=[_enc(q) for q in disp_q],
                             )
-                            if gl3:
-                                # Compared to 60 of the 80 digits: equal volumes stay equal, any real gap shows.
-                                ctx.prec = 60
-                                lo, estimate, hi = +CM._dec(d_lo), CM._dec(dt) * flux / 18, +CM._dec(d_hi)
-                                spec.update(flux_mismatch=not lo <= estimate <= hi)
                     # Drop the last loop aliases as well as the list before releasing the workspace.
                     arena = centred = poly = constraints = constraint = box = offset = normal = line = None
                 raw = cuts = None

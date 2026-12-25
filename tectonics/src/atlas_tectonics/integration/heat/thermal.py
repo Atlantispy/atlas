@@ -550,7 +550,8 @@ def _lateral_sum(terms, *, numpy=False, finite_heat=False):
 
 
 def conducted(endpoint, records, heat, reference, parent, step, conduction, budget=None, carried=Fraction(0), *,
-              mechanical_energy_j=None, physical_columns=None, _issued_source=False, replay=False):
+              mechanical_energy_j=None, physical_columns=None, _issued_source=False, replay=False,
+              _checked_contacts=None):
     """(sublayer heat after conduction over the interval, report): per substep, in mode 'solve', an explicit
     (forward-Euler) lateral exchange over admitted contacts, then the exact modal vertical conduction of every piece;
     in mode 'omit', the vertical conduction only, with a passing MC-06 certificate on fixed contact geometry.
@@ -587,14 +588,14 @@ def conducted(endpoint, records, heat, reference, parent, step, conduction, budg
         raise ThermalRefused('mechanical heating needs resolved lateral conduction; the current omission '
                              'certificate does not bind its source trajectory', 'unsupported',
                              'mechanical source certificate')
-    contacts, certificate, admitted = [], None, None
-    if conduction.lateral == 'solve':
-        contacts = _contacts(endpoint, records, conduction, physical_columns, budget=budget)
-    else:
-        if carried is None:
-            raise ThermalRefused('the carried lateral-omission bound is UNKNOWN after an interval without conduction: '
-                                 'an omission cannot chain from it', 'unsupported', 'certificate')
-        admitted = _contacts(endpoint, records, conduction, physical_columns, budget=budget)
+    if conduction.lateral != 'solve' and carried is None:
+        raise ThermalRefused('the carried lateral-omission bound is UNKNOWN after an interval without conduction: '
+                             'an omission cannot chain from it', 'unsupported', 'certificate')
+    found = _checked_contacts
+    if found is None:
+        found = _contacts(endpoint, records, conduction, physical_columns, budget=budget)
+    certificate = None
+    contacts, admitted = (found, None) if conduction.lateral == 'solve' else ([], found)
     substeps = conduction.substeps
     dt = duration/substeps
     cache, columns = {}, []
