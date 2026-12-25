@@ -3177,13 +3177,26 @@ disagrees falls back to first order and is counted as
 `midpoint_flux_mismatch` or `midpoint_empty`. Agreement in volume doesn't
 bound the error in the face position.
 
-For a nonuniform heat field this method rounds outgoing heat density and
-transit mixtures to binary64 where representable. A neighbour used only
-for a slope keeps its exact value. The local signed balance includes the
-initial or mixing error and the end error. The absolute allowance charges
-their magnitudes separately, plus the binary stock error, so opposite
-errors cannot cancel. The limiter is shared across fields, so a change in
-heat can change other transfers too.
+For a nonuniform heat field this method rounds outgoing heat density (or
+specific enthalpy when component masses are present) and transit mixtures to
+binary64 where representable. A neighbour used only for a slope keeps its exact
+value. The local signed balance includes the initial or mixing error and the
+end error. The absolute allowance charges their magnitudes separately, plus the
+binary stock error, so opposite errors cannot cancel. When component masses and
+`enthalpy_j` are both supplied, `conservative-plm-gl3` limits mass, tracers and
+material quadrature in a first pass without `enthalpy_j` (fixing exact moved
+face mass `M_f`), then reconstructs and limits specific enthalpy `h = H / M` in
+a second pass with `M_f`-weighted recentering at `V_rem = 0`, `M_f` donor
+remainder bounds, and face enthalpy `H_f = M_f * (h_i + theta_h * dh_f)`. Under
+uniform constant specific heat and a shared reference temperature, uniform
+`h = h_0` is preserved across density jumps and `B = 1` boundaries (skipping
+heat rounding globally when exact cross-multiplied `H_j * M_r == H_r * M_j`
+holds; final binary64 end-concentration projection and transfer shortening
+leave at most `O(2^-52 * h_0)`). Where `enthalpy_j` previously set the
+tightest shared limit, removing it from the first pass lets mass, tracers and
+material quadrature take larger second-order corrections while still satisfying
+their own bounds and the dual-measure audit. Without component masses, the
+original single-pass volumetric heat limiter applies unchanged.
 
 The saved owner identifies the method. A new root receipt carries that
 choice through admission and reopening. For older receipts the producer

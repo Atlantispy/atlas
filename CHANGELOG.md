@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev760 - 2026-12-25
+
+### Changed
+
+- With `conservative-plm-gl3`, temperature now has its own limit. Before, a sharp change in temperature could also hold back how accurately rock was moved, and the other way round. When component masses and `enthalpy_j` are both present, `conservative-plm-gl3` now limits specific enthalpy `h = H / M` in a second pass using the first pass's moved face masses `M_f` instead of sharing one limiter with mass, tracers and material quadrature. It uses `M_f`-weighted recentering when `V_rem = 0`, `M_f` donor remainder bounds, and skips heat rounding when exact cross-multiplied `H_j * M_r == H_r * M_j` holds across the domain. Transit cells still send every field at one mixture in a single pass. `implicit-upwind`, `conservative-plm` and component-free GL3 are unchanged (#138).
+
 ## 0.1.0.dev759 - 2026-12-25
 
 ### Fixed

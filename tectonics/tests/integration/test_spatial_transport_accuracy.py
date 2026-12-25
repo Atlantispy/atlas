@@ -479,6 +479,254 @@ class Stage1PLM(unittest.TestCase):
         self.assertEqual(density, Q(float(mixed)))
         self.assertIn(amounts[12], [ST._short(density*(q*3/2 - kept), up) for up in (True, False)])
 
+    def test_gl3_specific_enthalpy_pass(self):
+        """With components present, GL3 limits h = H/M separately using Pass 1's moved mass M_f."""
+        heat = 'enthalpy_j'
+        b_name = ST._QUADRATURE_FIELD
+        c0, c1, c2 = 'component_mass_kg:0', 'component_mass_kg:1', 'component_mass_kg:2'
+
+        def run_step(method, cells, transfers, mesh, tgeom, stocks, bound=Q(1, 10**6)):
+            budget = WorkBudget(64 << 20)
+            nonneg = tuple(k for k in stocks if k != heat)
+            with threadpool_limits(1), PreparedSpatialTransport(
+                dict(cells=cells, transfers=transfers), budget=budget, method=method,
+                start_mesh=mesh, transfer_geometry=tgeom,
+            ) as op:
+                rec = op.advance(
+                    stocks, state_id='sh', source_stage_id='flow',
+                    max_projection_errors=dict.fromkeys(stocks, bound),
+                    nonnegative_fields=nonneg,
+                ).record()
+            self.assertEqual(budget.reserved_bytes, 0)
+            return rec, budget
+
+        # 1. Three-rock density jump at B = 1, V_rem = 3/4: uniform non-dyadic h and smooth linear h.
+        f = Q(1, 4)
+        cells = [
+            dict(cell_id='src', kind='inventory', index=0, start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(1) - f)),
+            dict(cell_id='0', kind='collar', index=1, start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(1))),
+            dict(cell_id='1', kind='collar', index=2, start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(1))),
+            dict(cell_id='2', kind='collar', index=3, start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(1))),
+            dict(cell_id='snk', kind='inventory', index=4, start_volume_m3=_enc(Q(0)), end_volume_m3=_enc(f)),
+        ]
+        pairs = [('src', '0', 'in'), ('0', '1', '01'), ('1', '2', '12'), ('2', 'snk', 'out')]
+        transfers = [dict(face_id=fid, donor=a, receiver=b, volume_m3=_enc(f)) for a, b, fid in pairs]
+        mesh = _make_mesh(
+            [dict(cell_id=str(i), kind='collar', volume_m3=Q(1), centroid_m=(Q(i) + Q(1, 2), Q(0), Q(0)))
+             for i in range(3)],
+            [('0', '1'), ('1', '2')],
+        )
+        tgeom = {
+            fid: dict(
+                kind='collar_box', uniform_normal_velocity=True,
+                face_centre_m=_mesh_pt((Q(i + 1), 0, 0)),
+                displacement_m=_mesh_pt((f, 0, 0)),
+                face_bounds_m=[_mesh_pt((Q(i + 1), -1, -1)), _mesh_pt((Q(i + 1), 1, 1))],
+            )
+            for i, fid in enumerate(('01', '12'))
+        }
+        rhos = [Q(2600), Q(2900), Q(3300)]
+        for h_vals in (
+            [Q(1000, 3)] * 3,
+            [Q(600), Q(800), Q(1000)],
+        ):
+            stocks = {
+                c0: [Q(0), rhos[0], Q(0), Q(0), Q(0)],
+                c1: [Q(0), Q(0), rhos[1], Q(0), Q(0)],
+                c2: [Q(0), Q(0), Q(0), rhos[2], Q(0)],
+                heat: [Q(0), rhos[0] * h_vals[0], rhos[1] * h_vals[1], rhos[2] * h_vals[2], Q(0)],
+                b_name: [Q(1), Q(1), Q(1), Q(1), Q(0)],
+            }
+            rec_gl3, _ = run_step('conservative-plm-gl3', cells, transfers, mesh, tgeom, stocks, Q(1, 10**6))
+            rec_plm, _ = run_step('conservative-plm', cells, transfers, mesh, tgeom, stocks, Q(1, 10**6))
+            self.assertIn('specific-enthalpy', rec_gl3['geometry_binding']['limiter'])
+            self.assertNotIn('specific-enthalpy', rec_plm['geometry_binding']['limiter'])
+            # Exact total heat conservation (post-_short) and signed projection bound.
+            for rec in (rec_gl3, rec_plm):
+                after = list(map(_q, rec['exact_stocks'][heat]))
+                res_acc = list(map(_q, rec['exact_projection_accounts'][heat]))
+                self.assertEqual(sum(after) + sum(res_acc), sum(stocks[heat]))
+                self.assertLessEqual(abs(_q(rec['field_errors'][heat]['signed_total_projection'])), Q(1, 10**6))
+            at = {k: i for i, k in enumerate(rec_gl3['cell_ids'])}
+            fi_12 = 2
+            m12_gl3 = sum(_q(rec_gl3['exact_face_transfers'][ck][fi_12]) for ck in (c0, c1, c2))
+            h12_gl3 = _q(rec_gl3['exact_face_transfers'][heat][fi_12]) / m12_gl3
+            m12_plm = sum(_q(rec_plm['exact_face_transfers'][ck][fi_12]) for ck in (c0, c1, c2))
+            h12_plm = _q(rec_plm['exact_face_transfers'][heat][fi_12]) / m12_plm
+            # Midpoint of swept slab for donor 1 (x in [1.75, 2.0]) is x = 1.875.
+            h_target = h_vals[1] + (h_vals[2] - h_vals[1]) * Q(3, 8)
+            self.assertLess(abs(h12_gl3 - h_target), Q(1, 10**35) * h_vals[1])
+            if h_vals[0] == h_vals[1]:
+                # Uniform non-dyadic h skips heat_density rounding completely (residual only from Step 5 binary64).
+                self.assertEqual(rec_gl3['exact_face_transfers'][heat][fi_12],
+                                 _enc(ST._short(m12_gl3 * h_vals[1],
+                                                _q(rec_gl3['exact_projection_accounts'][heat][at['2']])
+                                                >= _q(rec_gl3['exact_projection_accounts'][heat][at['1']]))))
+            else:
+                # Smooth linear h improves strictly over coupled conservative-plm (which stayed upwind at h_vals[1]).
+                self.assertAlmostEqual(float(h12_plm), float(h_vals[1]), places=12)
+                self.assertAlmostEqual(float(h12_gl3), float(h_target), places=12)
+            # Audit stays valid under Pass 1 decoupling.
+            policy = {k: _enc(Q(1, 10**3)) for k in ('max_relative_material_error', 'max_l1_material_error_m3',
+                                                     'max_relative_rebase', 'max_l1_rebase_m3')}
+            DM._transport_audit(dict(cells=cells, transfers=transfers), rec_gl3,
+                                {c['cell_id']: _q(c['start_volume_m3']) for c in cells}, policy)
+
+        # 2. Pass 1 decoupling lets theta_m rise when enthalpy_j was previously the tightest limit.
+        d_cells = [
+            dict(cell_id='n0', kind='collar', index=0, start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(1))),
+            dict(cell_id='d1', kind='collar', index=1, start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(3, 4))),
+            dict(cell_id='n2', kind='collar', index=2, start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(5, 4))),
+        ]
+        d_transfers = [dict(face_id='f12', donor='d1', receiver='n2', volume_m3=_enc(Q(1, 4)))]
+        d_mesh = _make_mesh(
+            [dict(cell_id='n0', kind='collar', volume_m3=Q(1), centroid_m=(Q(0), Q(0), Q(0))),
+             dict(cell_id='d1', kind='collar', volume_m3=Q(1), centroid_m=(Q(1), Q(0), Q(0))),
+             dict(cell_id='n2', kind='collar', volume_m3=Q(1), centroid_m=(Q(2), Q(0), Q(0)))],
+            [('n0', 'd1'), ('d1', 'n2')],
+        )
+        d_tgeom = {'f12': dict(kind='collar_box', uniform_normal_velocity=True,
+                               face_centre_m=_mesh_pt((Q(3, 2), 0, 0)), displacement_m=_mesh_pt((Q(1, 4), 0, 0)),
+                               face_bounds_m=[_mesh_pt((Q(3, 2), -1, -1)), _mesh_pt((Q(3, 2), 1, 1))])}
+        # Mass rises linearly (1, 2, 3) while enthalpy peaks at d1 (forces coupled theta_m = 0).
+        d_stocks = {
+            c0: [Q(1), Q(2), Q(3)],
+            heat: [Q(10), Q(50), Q(20)],
+            'tracer:t': [Q(1), Q(2), Q(3)],
+            b_name: [Q(1), Q(1), Q(1)],
+        }
+        rec_dec, _ = run_step('conservative-plm-gl3', d_cells, d_transfers, d_mesh, d_tgeom, d_stocks, Q(1, 10**6))
+        rec_cpl, _ = run_step('conservative-plm', d_cells, d_transfers, d_mesh, d_tgeom, d_stocks, Q(1, 10**6))
+        self.assertEqual(_q(rec_cpl['exact_face_transfers'][c0][0]), Q(1, 2))
+        self.assertGreater(_q(rec_dec['exact_face_transfers'][c0][0]), Q(1, 2))
+        self.assertEqual(_q(rec_dec['exact_face_transfers'][heat][0]),
+                         ST._short(_q(rec_dec['exact_face_transfers'][c0][0]) * Q(25),
+                                   _q(rec_dec['exact_projection_accounts'][heat][rec_dec['cell_ids'].index('n2')])
+                                   >= _q(rec_dec['exact_projection_accounts'][heat][rec_dec['cell_ids'].index('d1')])))
+
+        # 3. Vacuum neighbour + stray enthalpy, V_rem = 0 M_f-weighted recentering, and M_rem = 0 with V_rem > 0.
+        v_cells = [
+            dict(cell_id='l', kind='collar', index=0, start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(3, 2))),
+            dict(cell_id='d', kind='collar', index=1, start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(0))),
+            dict(cell_id='r', kind='collar', index=2, start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(3, 2))),
+            dict(cell_id='vac', kind='collar', index=3, start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(1, 2))),
+            dict(cell_id='vsnk', kind='collar', index=4, start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(3, 2))),
+        ]
+        v_transfers = [
+            dict(face_id='fl', donor='d', receiver='l', volume_m3=_enc(Q(1, 2))),
+            dict(face_id='fr', donor='d', receiver='r', volume_m3=_enc(Q(1, 2))),
+            dict(face_id='fv', donor='vac', receiver='vsnk', volume_m3=_enc(Q(1, 2))),
+        ]
+        v_mesh = _make_mesh(
+            [dict(cell_id='l', kind='collar', volume_m3=Q(1), centroid_m=(Q(-1), 0, 0)),
+             dict(cell_id='d', kind='collar', volume_m3=Q(1), centroid_m=(Q(0), 0, 0)),
+             dict(cell_id='r', kind='collar', volume_m3=Q(1), centroid_m=(Q(1), 0, 0)),
+             dict(cell_id='vac', kind='collar', volume_m3=Q(1), centroid_m=(Q(10), 0, 0)),
+             dict(cell_id='vsnk', kind='collar', volume_m3=Q(1), centroid_m=(Q(11), 0, 0))],
+            [('l', 'd'), ('d', 'r'), ('vac', 'vsnk')],
+        )
+        v_tgeom = {
+            'fl': dict(kind='collar_box', uniform_normal_velocity=True, face_centre_m=_mesh_pt((Q(-1, 2), 0, 0)),
+                       displacement_m=_mesh_pt((Q(-1, 2), 0, 0)),
+                       face_bounds_m=[_mesh_pt((Q(-1, 2), -1, -1)), _mesh_pt((Q(-1, 2), 1, 1))]),
+            'fr': dict(kind='collar_box', uniform_normal_velocity=True, face_centre_m=_mesh_pt((Q(1, 2), 0, 0)),
+                       displacement_m=_mesh_pt((Q(1, 2), 0, 0)),
+                       face_bounds_m=[_mesh_pt((Q(1, 2), -1, -1)), _mesh_pt((Q(1, 2), 1, 1))]),
+            'fv': dict(kind='collar_box', uniform_normal_velocity=True, face_centre_m=_mesh_pt((Q(21, 2), 0, 0)),
+                       displacement_m=_mesh_pt((Q(1, 2), 0, 0)),
+                       face_bounds_m=[_mesh_pt((Q(21, 2), -1, -1)), _mesh_pt((Q(21, 2), 1, 1))]),
+        }
+        v_stocks = {
+            c0: [Q(1), Q(2), Q(4), Q(0), Q(1)],
+            heat: [Q(100), Q(400), Q(1600), Q(7), Q(300)],
+        }
+        rec_v, _ = run_step('conservative-plm-gl3', v_cells, v_transfers, v_mesh, v_tgeom, v_stocks, Q(1, 10**6))
+        after_v = list(map(_q, rec_v['exact_stocks'][heat]))
+        res_v = list(map(_q, rec_v['exact_projection_accounts'][heat]))
+        self.assertEqual(sum(after_v) + sum(res_v), sum(v_stocks[heat]))
+        at_v = {k: i for i, k in enumerate(rec_v['cell_ids'])}
+        # V_rem == 0 on d: moved heat equals donor start heat (exact) and stray vacuum heat conserved.
+        self.assertEqual(_q(rec_v['exact_face_transfers'][heat][0]) + _q(rec_v['exact_face_transfers'][heat][1]),
+                         Q(400))
+        self.assertEqual(_q(rec_v['exact_face_transfers'][heat][2]), Q(7, 2))
+        # Half of the stray vacuum heat stays on vac with zero mass.
+        self.assertEqual(_q(rec_v['exact_stocks'][c0][at_v['vac']]), Q(0))
+        self.assertEqual(_q(rec_v['exact_stocks'][heat][at_v['vac']]), Q(7, 2))
+        # M_rem == 0 with V_rem > 0 and nonzero r_h (f=2/3, disp=0 -> swept=unswept=1/2, theta_m=1 empties m).
+        mr_cells = [
+            dict(cell_id='a', kind='collar', index=0, start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(1))),
+            dict(cell_id='m', kind='collar', index=1, start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(1, 3))),
+            dict(cell_id='b', kind='collar', index=2, start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(5, 3))),
+        ]
+        mr_transfers = [dict(face_id='fm', donor='m', receiver='b', volume_m3=_enc(Q(2, 3)))]
+        mr_mesh = _make_mesh(
+            [dict(cell_id='a', kind='collar', volume_m3=Q(1), centroid_m=(Q(-1), 0, 0)),
+             dict(cell_id='m', kind='collar', volume_m3=Q(1), centroid_m=(Q(0), 0, 0)),
+             dict(cell_id='b', kind='collar', volume_m3=Q(1), centroid_m=(Q(1), 0, 0))],
+            [('a', 'm'), ('m', 'b')],
+        )
+        mr_tgeom = {'fm': dict(kind='collar_box', uniform_normal_velocity=True,
+                               face_centre_m=_mesh_pt((Q(1, 2), 0, 0)), displacement_m=_mesh_pt((0, 0, 0)),
+                               face_bounds_m=[_mesh_pt((Q(1, 2), -1, -1)), _mesh_pt((Q(1, 2), 1, 1))])}
+        # M_rem == 0 with V_rem > 0, all M_j > 0, and nonzero r_h (c1=[1,0,1] gives g1=0 and M_a=1>0, while
+        # c0=[0,1,2] with f=2/3, disp=0 gives theta_m=1 and M_f=1=M_m so theta_h must be forced to 0).
+        mr_stocks = {c0: [Q(0), Q(1), Q(2)], c1: [Q(1), Q(0), Q(1)], heat: [Q(10), Q(20), Q(120)]}
+        rec_mr, _ = run_step('conservative-plm-gl3', mr_cells, mr_transfers, mr_mesh, mr_tgeom, mr_stocks, Q(1, 10**6))
+        after_mr = list(map(_q, rec_mr['exact_stocks'][heat]))
+        res_mr = list(map(_q, rec_mr['exact_projection_accounts'][heat]))
+        self.assertEqual(sum(after_mr) + sum(res_mr), sum(mr_stocks[heat]))
+        # Donor m must stay massless and hold zero heat when theta_m empties it (theta_h forced to 0).
+        at_mr = {k: i for i, k in enumerate(rec_mr['cell_ids'])}
+        self.assertEqual(_q(rec_mr['exact_stocks'][c0][at_mr['m']]), Q(0))
+        self.assertEqual(_q(rec_mr['exact_stocks'][c1][at_mr['m']]), Q(0))
+        self.assertEqual(_q(rec_mr['exact_stocks'][heat][at_mr['m']]), Q(0))
+        self.assertEqual(_q(rec_mr['exact_face_transfers'][heat][0]), Q(20))
+        # Remainder limits (tighten_h(m_rem * ...)): donor h stays within [0, 10] near the bound
+        # (2^-52 low / 10 high with the 53-bit theta floor; -1 / 11 without the remainder limits).
+        for rm_h, rm_near in (([Q(0), Q(1), Q(10)], Q(0)), ([Q(10), Q(9), Q(0)], Q(10))):
+            rm_stocks = {c0: [Q(1), Q(1), Q(1)], heat: rm_h}
+            rec_rm, _ = run_step('conservative-plm-gl3', mr_cells, mr_transfers, mr_mesh, mr_tgeom, rm_stocks, Q(1, 10**6))
+            after_rm = list(map(_q, rec_rm['exact_stocks'][heat]))
+            res_rm = list(map(_q, rec_rm['exact_projection_accounts'][heat]))
+            self.assertEqual(sum(after_rm) + sum(res_rm), sum(rm_stocks[heat]))
+            at_rm = {k: i for i, k in enumerate(rec_rm['cell_ids'])}
+            h_m_end = _q(rec_rm['exact_stocks'][heat][at_rm['m']]) / _q(rec_rm['exact_stocks'][c0][at_rm['m']])
+            self.assertGreaterEqual(h_m_end, Q(0))
+            self.assertLessEqual(h_m_end, Q(10))
+            self.assertLess(abs(h_m_end - rm_near), Q(1, 10**15))
+
+        # 4. Transit cell with M_avail > 0 and nonuniform h conserves heat and stays within [min h, max h].
+        tr_cells = [
+            dict(cell_id='s0', kind='collar', index=0, start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(1, 2))),
+            dict(cell_id='s1', kind='collar', index=1, start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(1, 2))),
+            dict(cell_id='tr', kind='collar', index=2, start_volume_m3=_enc(Q(1, 4)), end_volume_m3=_enc(Q(1, 4))),
+            dict(cell_id='sn', kind='collar', index=3, start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(2))),
+        ]
+        tr_transfers = [
+            dict(face_id='f0', donor='s0', receiver='tr', volume_m3=_enc(Q(1, 2))),
+            dict(face_id='f1', donor='s1', receiver='tr', volume_m3=_enc(Q(1, 2))),
+            dict(face_id='fo', donor='tr', receiver='sn', volume_m3=_enc(Q(1))),
+        ]
+        tr_mesh = _make_mesh(
+            [dict(cell_id=k, kind='collar', volume_m3=Q(1), centroid_m=(Q(i), 0, 0))
+             for i, k in enumerate(('s0', 's1', 'tr', 'sn'))],
+            [('s0', 'tr'), ('s1', 'tr'), ('tr', 'sn')],
+        )
+        tr_tgeom = {
+            fid: dict(kind='collar_box', uniform_normal_velocity=True,
+                      face_centre_m=_mesh_pt((Q(i, 2), 0, 0)), displacement_m=_mesh_pt((Q(1, 4), 0, 0)),
+                      face_bounds_m=[_mesh_pt((Q(i, 2), -1, -1)), _mesh_pt((Q(i, 2), 1, 1))])
+            for i, fid in enumerate(('f0', 'f1', 'fo'))
+        }
+        tr_stocks = {c0: [Q(2), Q(6), Q(1), Q(4)], heat: [Q(200), Q(1800), Q(150), Q(800)]}
+        rec_tr, _ = run_step('conservative-plm-gl3', tr_cells, tr_transfers, tr_mesh, tr_tgeom, tr_stocks, Q(1, 10**6))
+        after_tr = list(map(_q, rec_tr['exact_stocks'][heat]))
+        res_tr = list(map(_q, rec_tr['exact_projection_accounts'][heat]))
+        self.assertEqual(sum(after_tr) + sum(res_tr), sum(tr_stocks[heat]))
+        h_tr_out = _q(rec_tr['exact_face_transfers'][heat][2]) / _q(rec_tr['exact_face_transfers'][c0][2])
+        self.assertGreaterEqual(h_tr_out, Q(100))
+        self.assertLessEqual(h_tr_out, Q(300))
+
     def test_moved_amounts_stop_the_accounts_growing(self):
         for value in (Q(0), Q(1, 3), Q(-7, 3), Q(5, 2**140*3), Q(2**200+1, 7), Q(3, 8), Q(2**127+1, 2**90)):
             for kind in {Q, ST._MPQ or Q}:

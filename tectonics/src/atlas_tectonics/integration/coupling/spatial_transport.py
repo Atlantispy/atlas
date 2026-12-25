@@ -1283,11 +1283,14 @@ class PreparedSpatialTransport:
                 'GL3 uses full displacement at flux-weighted crossing time, exact points use half' if gl3 else
                 'x_f - 0.5 * displacement_m (exact for pure translation; discrete midpoint approximation for finite rotation)'
             ),
-            limiter='shared exact mixture limiter with donor-included specific bounds, unswept-endpoint MC bounds, eligible-only V_rem=0 recentering, floor-down B=53',
+            limiter=('shared exact mixture limiter with donor-included specific bounds, unswept-endpoint MC bounds, '
+                     'eligible-only V_rem=0 recentering, floor-down B=53'
+                     + ('; separate M_f-weighted specific-enthalpy pass when components and enthalpy_j are present'
+                        if gl3 else '')),
             limiter_bits=_LIMITER_BITS,
             option_a=True,
             inter_step_rounding=(
-                f'{PLM_GL3}: binary64 heat density at outflow or transit mixing, '
+                f'{PLM_GL3}: binary64 specific enthalpy (or heat density without components) at outflow or transit mixing, '
                 'then binary64 end concentrations; signed local accounts include both projections' if gl3 else
                 'single per-cell binary64 end concentration (v1 rule); exact_projection_accounts retains rounding only'
             ),
@@ -1582,6 +1585,10 @@ class PreparedSpatialTransport:
             return _sum_profile_bits(prof)
 
         heat = 'enthalpy_j'
+        gl3 = self._method == PLM_GL3
+        temp_heat = gl3 and bool(comp_keys) and heat in field_names
+        pass1_names = tuple(k for k in field_names if k != heat) if temp_heat else field_names
+        pass1_spec_keys = tuple(k for k in spec_keys if k != heat) if temp_heat else spec_keys
         float_bits = (1024, 1075)
 
         def heat_density(value):
@@ -1660,15 +1667,57 @@ class PreparedSpatialTransport:
                 c0 = next(iter(densities[name]))
                 return all(exact_old[name][i] == c0 * self._start[i] for i in plm['topo'])
 
-            nonuniform_heat = heat in exact_old and not uniform(heat)
+            uniform_t = False
+            if temp_heat:
+                t_cells = [j for j in range(nc) if self._start[j] > zero and groups[j] != 'transit']
+                t_cells.extend(plm['topo'])
+                m_tmp_est = 0
+                for j in t_cells:
+                    prof = [1, 1, 0]
+                    for ck in comp_keys:
+                        val = exact_old[ck][j]
+                        if val != zero:
+                            _add_profile(prof, _exact_bits(val))
+                    m_tmp_est = max(m_tmp_est, _held(_sum_profile_bits(prof)))
+                live_lease.resize(conc_live_bytes + m_tmp_est)
+                m_ref = h_ref = None
+                ref_bytes = 0
+                uniform_t = True
+                for j in t_cells:
+                    _cancel(cancel)
+                    m_j = tree_sum(len(comp_keys), lambda m, j=j: exact_old[comp_keys[m]][j], zero, check)
+                    h_j = exact_old[heat][j]
+                    if m_j == zero:
+                        if h_j != zero:
+                            uniform_t = False
+                            break
+                    elif m_ref is None:
+                        m_ref, h_ref = m_j, h_j
+                        ref_bytes = _held(_exact_bits(m_ref)) + _held(_exact_bits(h_ref))
+                        live_lease.resize(conc_live_bytes + ref_bytes + m_tmp_est)
+                    else:
+                        p_bits = (
+                            _held(_exact_bits(m_j))
+                            + _held(_mul_bits(_exact_bits(h_j), _exact_bits(m_ref)))
+                            + _held(_mul_bits(_exact_bits(h_ref), _exact_bits(m_j)))
+                        )
+                        live_lease.resize(conc_live_bytes + ref_bytes + max(m_tmp_est, p_bits))
+                        if h_j * m_ref != h_ref * m_j:
+                            uniform_t = False
+                            break
+                del m_ref, h_ref, t_cells
+                live_lease.resize(conc_live_bytes)
+
+            nonuniform_heat = heat in exact_old and (not uniform_t if temp_heat else not uniform(heat))
             all_const = bool(field_names) and not nonuniform_heat and all(
                 uniform(name) for name in field_names if name != heat
             )
             # The unrounded field alone decides the uniform shortcut. Do not create a
             # gradient or a mixing charge for a genuinely uniform non-dyadic field.
             start_error = None
-            gl3 = self._method == PLM_GL3
-            if gl3 and nonuniform_heat:
+            heat_lease = None
+            heat_bytes = 0
+            if gl3 and nonuniform_heat and not temp_heat:
                 heat_lease = leases.enter_context(_ResizableLease(self._budget, category='spatial-transport-step'))
                 heat_bytes = 128 + 32 * nc
                 # Room for the widest cell's working values, beside the errors kept so far.
@@ -1799,6 +1848,56 @@ class PreparedSpatialTransport:
                             for tbl in specific.values() for v in tbl.values()
                         )
                     live_lease.resize(conc_live_bytes + mass_live_bytes + spec_live_bytes)
+                if gl3 and nonuniform_heat and temp_heat:
+                    donor_set = set(donor_cells)
+                    heat_lease = leases.enter_context(_ResizableLease(self._budget, category='spatial-transport-step'))
+                    heat_bytes = 128 + 32 * nc
+                    heat_work = max((
+                        heat_space(
+                            _exact_bits(exact_old[heat][i]),
+                            _exact_bits(mass_i[i] if (i in donor_set and mass_i[i] > zero) else self._start[i]),
+                        )
+                        for i in range(nc)
+                        if out_faces[i] and (
+                            specific[heat][i] != zero
+                            if (i in donor_set and mass_i[i] > zero)
+                            else conc[heat][i] != zero
+                        )
+                    ), default=0)
+                    heat_lease.resize(heat_bytes + heat_work)
+                    start_error = [zero] * nc
+                    h_conc = list(conc[heat])
+                    h_spec = specific.get(heat)
+                    for i in range(nc):
+                        if not out_faces[i]:
+                            continue
+                        _cancel(cancel)
+                        if i in donor_set and mass_i[i] > zero:
+                            h_cur = h_spec[i]
+                            if h_cur != zero:
+                                rounded = heat_density(h_cur)
+                                if rounded != h_cur:
+                                    start_error[i] = exact_old[heat][i] - mass_i[i] * rounded
+                                    heat_bytes += _held(_exact_bits(start_error[i]))
+                                    if heat_bytes + heat_work > heat_lease.count:
+                                        heat_lease.resize(heat_bytes + heat_work + 65536)
+                                    spec_live_bytes += _held(_exact_bits(rounded)) - _held(_exact_bits(h_cur))
+                                    h_spec[i] = rounded
+                                del rounded
+                        elif h_conc[i] != zero:
+                            rounded = heat_density(h_conc[i])
+                            if rounded != h_conc[i]:
+                                start_error[i] = exact_old[heat][i] - self._start[i] * rounded
+                                heat_bytes += _held(_exact_bits(start_error[i]))
+                                if heat_bytes + heat_work > heat_lease.count:
+                                    heat_lease.resize(heat_bytes + heat_work + 65536)
+                                conc_live_bytes += _held(_exact_bits(rounded)) - _held(_exact_bits(h_conc[i]))
+                                h_conc[i] = rounded
+                            del rounded
+                    conc[heat] = tuple(h_conc)
+                    del h_conc, donor_set
+                    heat_lease.resize(heat_bytes)
+                    live_lease.resize(conc_live_bytes + mass_live_bytes + spec_live_bytes)
                 base_live = conc_live_bytes + mass_live_bytes + spec_live_bytes
                 # 1-4. Non-transit donor reconstruction, quantise-first, recentering, shared limiting.
                 for i in range(nc):
@@ -1827,12 +1926,12 @@ class PreparedSpatialTransport:
                     v_start = self._start[i]
                     v_rem = v_start - v_out_all[i]
                     nbrs, pinv_w = stencils[i]
-                    dc_scratch = 2 * len(field_names) * len(elig) * _held(float_bits)
+                    dc_scratch = 2 * len(pass1_names) * len(elig) * _held(float_bits)
                     live_lease.resize(base_live + flux_live_bytes + dc_scratch)
                     # Step 1 & 2: raw binary64 gradient/step-back, quantised FIRST to exact dyadic rationals.
-                    dc = {name: {} for name in field_names}
-                    dc_u = {name: {} for name in field_names}
-                    for name in field_names:
+                    dc = {name: {} for name in pass1_names}
+                    dc_u = {name: {} for name in pass1_names}
+                    for name in pass1_names:
                         if is_const[name]:
                             for fi in elig:
                                 dc[name][fi] = zero
@@ -1853,13 +1952,13 @@ class PreparedSpatialTransport:
                     if v_rem == zero:
                         if len(elig) == 1:
                             only_f = elig[0]
-                            for name in field_names:
+                            for name in pass1_names:
                                 dc[name][only_f] = zero
                         else:
                             dc_live_bytes = sum(
                                 _held(_exact_bits(dc[name][fi]))
                                 + _held(_exact_bits(dc_u[name][fi]))
-                                for name in field_names for fi in elig
+                                for name in pass1_names for fi in elig
                             )
                             f_prof = [1, 1, 0]
                             for fi in elig:
@@ -1869,7 +1968,7 @@ class PreparedSpatialTransport:
                             f_elig = tree_sum(len(elig), lambda k, el=elig: transfers[el[k]][2], zero, check)
                             f_elig_bits = _exact_bits(f_elig)
                             f_elig_bytes = _held(f_elig_bits)
-                            for name in field_names:
+                            for name in pass1_names:
                                 if is_const[name]:
                                     continue
                                 old_name_bytes = sum(
@@ -1940,7 +2039,7 @@ class PreparedSpatialTransport:
                     if v_rem > zero:
                         rem_est = sum(
                             _held(_weighted_sum_bits(elig, lambda fi, nm=name: dc[nm][fi]))
-                            for name in field_names
+                            for name in pass1_names
                         )
                         live_lease.resize(base_live + flux_live_bytes + dc_live_bytes + rem_est)
                         rem_k = {
@@ -1949,7 +2048,7 @@ class PreparedSpatialTransport:
                                 lambda k, el=elig, nm=name: transfers[el[k]][2] * dc[nm][el[k]],
                                 zero, check,
                             )
-                            for name in field_names
+                            for name in pass1_names
                         }
                         rem_live_bytes = sum(_held(_exact_bits(v)) for v in rem_k.values())
                         if comp_keys:
@@ -1972,7 +2071,7 @@ class PreparedSpatialTransport:
                             if cand < theta_no_a:
                                 theta_no_a = cand
                     stencil_all = (i, *nbrs)
-                    for name in field_names:
+                    for name in pass1_names:
                         if is_const[name]:
                             continue
                         ci = conc[name][i]
@@ -1995,7 +2094,7 @@ class PreparedSpatialTransport:
                     if comp_keys and mass_i[i] > zero:
                         mi = mass_i[i] / v_start
                         pos_nbrs = [j for j in stencil_all if mass_i[j] > zero]
-                        for name in spec_keys:
+                        for name in pass1_spec_keys:
                             ci = conc[name][i]
                             svals = [specific[name][j] for j in pos_nbrs]
                             s_lo, s_hi = min(svals), max(svals)
@@ -2063,26 +2162,28 @@ class PreparedSpatialTransport:
                     for fi in flist:
                         f_bits = _exact_bits(transfers[fi][2])
                         if fi not in elig_set:
-                            for name in field_names:
+                            for name in pass1_names:
                                 donor_add += _held(_mul_bits(_exact_bits(conc[name][i]), f_bits))
                         else:
-                            for name in field_names:
+                            for name in pass1_names:
                                 corr_bits = _mul_bits(th_bits, _exact_bits(dc[name][fi]))
                                 sum_bits = _difference_bits(_exact_bits(conc[name][i]), corr_bits)
                                 donor_add += _held(_mul_bits(f_bits, sum_bits))
                     live_lease.resize(base_live + flux_live_bytes + dc_live_bytes + donor_add)
+                    all_zero_face = {} if temp_heat else None
                     for fi in flist:
                         vol = transfers[fi][2]
                         if fi not in elig_set:
-                            for name in field_names:
+                            for name in pass1_names:
                                 val = vol * conc[name][i]
                                 moved[name][fi] = val
                                 flux_live_bytes += _held(_exact_bits(val))
                                 zero_corr_vol[name].add(vol)
-                            zero_corr_all.add(vol)
+                            if not temp_heat:
+                                zero_corr_all.add(vol)
                             continue
                         all_zero_f = True
-                        for name in field_names:
+                        for name in pass1_names:
                             corr = theta * dc[name][fi]
                             val = vol * (conc[name][i] + corr)
                             moved[name][fi] = val
@@ -2091,12 +2192,210 @@ class PreparedSpatialTransport:
                                 zero_corr_vol[name].add(vol)
                             else:
                                 all_zero_f = False
-                        if all_zero_f:
+                        if temp_heat:
+                            all_zero_face[fi] = all_zero_f
+                        elif all_zero_f:
                             zero_corr_all.add(vol)
                     del dc, dc_u, rem_k, rem_m
                     if comp_keys:
                         del dm, dm_u
                     live_lease.resize(base_live + flux_live_bytes)
+                    # Pass 2 (C = M): limit specific enthalpy h = H / M using Pass 1's exact moved mass M_f.
+                    if temp_heat:
+                        if mass_i[i] == zero:
+                            add_h = sum(
+                                _held(_mul_bits(_exact_bits(conc[heat][i]), _exact_bits(transfers[fi][2])))
+                                for fi in flist
+                            )
+                            live_lease.resize(base_live + flux_live_bytes + add_h)
+                            for fi in flist:
+                                vol = transfers[fi][2]
+                                val = vol * conc[heat][i]
+                                moved[heat][fi] = val
+                                flux_live_bytes += _held(_exact_bits(val))
+                                zero_corr_vol[heat].add(vol)
+                                if fi not in elig_set or all_zero_face[fi]:
+                                    zero_corr_all.add(vol)
+                            live_lease.resize(base_live + flux_live_bytes)
+                        else:
+                            m_est = 0
+                            for fi in flist:
+                                m_prof = [1, 1, 0]
+                                for ck in comp_keys:
+                                    val = moved[ck][fi]
+                                    if val != zero:
+                                        _add_profile(m_prof, _exact_bits(val))
+                                m_est += _held(_sum_profile_bits(m_prof))
+                            live_lease.resize(base_live + flux_live_bytes + m_est)
+                            m_f = {
+                                fi: tree_sum(len(comp_keys), lambda m, fi=fi: moved[comp_keys[m]][fi], zero)
+                                for fi in flist
+                            }
+                            m_live_bytes = sum(_held(_exact_bits(v)) for v in m_f.values())
+                            h_spec = specific[heat]
+                            h_i = h_spec[i]
+                            h_i_bits = _exact_bits(h_i)
+                            can_reconstruct = all(mass_i[j] > zero for j in nbrs) and any(
+                                h_spec[j] != h_i for j in nbrs
+                            )
+                            if can_reconstruct:
+                                try:
+                                    hi_f = _project(h_i)
+                                    h_nbr_f = [_project(h_spec[j]) for j in nbrs]
+                                except InventoryRefused:
+                                    can_reconstruct = False
+                                else:
+                                    can_reconstruct = math.isfinite(hi_f) and all(map(math.isfinite, h_nbr_f))
+                            if not can_reconstruct:
+                                add_h = sum(
+                                    _held(_mul_bits(_exact_bits(m_f[fi]), h_i_bits)) for fi in flist
+                                )
+                                live_lease.resize(base_live + flux_live_bytes + m_live_bytes + add_h)
+                                for fi in flist:
+                                    vol = transfers[fi][2]
+                                    val = m_f[fi] * h_i
+                                    moved[heat][fi] = val
+                                    flux_live_bytes += _held(_exact_bits(val))
+                                    zero_corr_vol[heat].add(vol)
+                                    if fi not in elig_set or all_zero_face[fi]:
+                                        zero_corr_all.add(vol)
+                                del m_f
+                            else:
+                                dh_scratch = 2 * len(elig) * _held(float_bits)
+                                live_lease.resize(base_live + flux_live_bytes + m_live_bytes + dh_scratch)
+                                diff_h = np.asarray([nf - hi_f for nf in h_nbr_f], dtype=float)
+                                grad_h = pinv_w @ diff_h
+                                g0, g1, g2 = float(grad_h[0]), float(grad_h[1]), float(grad_h[2])
+                                dh = {}
+                                dh_u = {}
+                                for fi in elig:
+                                    swept, unswept = face_offsets[fi]
+                                    dh[fi] = exact(float(g0 * swept[0] + g1 * swept[1] + g2 * swept[2]))
+                                    dh_u[fi] = exact(float(g0 * unswept[0] + g1 * unswept[1] + g2 * unswept[2]))
+                                dh_live_bytes = m_live_bytes + dh_scratch
+                                if v_rem == zero:
+                                    if len(elig) == 1:
+                                        dh[elig[0]] = zero
+                                    else:
+                                        dh_live_bytes = m_live_bytes + sum(
+                                            _held(_exact_bits(dh[fi])) + _held(_exact_bits(dh_u[fi])) for fi in elig
+                                        )
+                                        m_el_prof = [1, 1, 0]
+                                        for fi in elig:
+                                            if m_f[fi] != zero:
+                                                _add_profile(m_el_prof, _exact_bits(m_f[fi]))
+                                        m_el_est = _held(_sum_profile_bits(m_el_prof))
+                                        live_lease.resize(base_live + flux_live_bytes + dh_live_bytes + m_el_est)
+                                        m_elig = tree_sum(len(elig), lambda k, el=elig: m_f[el[k]], zero, check)
+                                        if m_elig == zero:
+                                            for fi in elig:
+                                                dh[fi] = zero
+                                        else:
+                                            m_el_bits = _exact_bits(m_elig)
+                                            num_prof = [1, 1, 0]
+                                            for fi in elig:
+                                                if m_f[fi] != zero and dh[fi] != zero:
+                                                    _add_profile(num_prof, _mul_bits(_exact_bits(m_f[fi]), _exact_bits(dh[fi])))
+                                            num_bits = _sum_profile_bits(num_prof)
+                                            dbar_bits = _div_bits(num_bits, m_el_bits)
+                                            new_dh_bytes = sum(
+                                                _held(_difference_bits(_exact_bits(dh[fi]), dbar_bits)) for fi in elig
+                                            )
+                                            live_lease.resize(
+                                                base_live + flux_live_bytes + dh_live_bytes
+                                                + _held(m_el_bits) + _held(num_bits) + _held(dbar_bits) + new_dh_bytes
+                                            )
+                                            dbar_h = tree_sum(
+                                                len(elig), lambda k, el=elig: m_f[el[k]] * dh[el[k]], zero, check,
+                                            ) / m_elig
+                                            for fi in elig:
+                                                dh[fi] = dh[fi] - dbar_h
+                                            del dbar_h
+                                            dh_live_bytes = m_live_bytes + sum(
+                                                _held(_exact_bits(dh[fi])) + _held(_exact_bits(dh_u[fi])) for fi in elig
+                                            )
+                                        del m_elig
+                                        live_lease.resize(base_live + flux_live_bytes + dh_live_bytes)
+                                m_rem = zero
+                                r_h = zero
+                                if v_rem > zero:
+                                    mf_prof = [1, 1, 0]
+                                    rh_prof = [1, 1, 0]
+                                    for fi in flist:
+                                        if m_f[fi] != zero:
+                                            _add_profile(mf_prof, _exact_bits(m_f[fi]))
+                                    for fi in elig:
+                                        if m_f[fi] != zero and dh[fi] != zero:
+                                            _add_profile(rh_prof, _mul_bits(_exact_bits(m_f[fi]), _exact_bits(dh[fi])))
+                                    m_rem_bits = _difference_bits(_exact_bits(mass_i[i]), _sum_profile_bits(mf_prof))
+                                    r_h_bits = _sum_profile_bits(rh_prof)
+                                    live_lease.resize(
+                                        base_live + flux_live_bytes + dh_live_bytes
+                                        + _held(m_rem_bits) + _held(r_h_bits)
+                                    )
+                                    m_rem = mass_i[i] - tree_sum(len(flist), lambda k, fl=flist: m_f[fl[k]], zero, check)
+                                    r_h = tree_sum(
+                                        len(elig), lambda k, el=elig: m_f[el[k]] * dh[el[k]], zero, check,
+                                    )
+                                    dh_live_bytes += _held(_exact_bits(m_rem)) + _held(_exact_bits(r_h))
+                                    live_lease.resize(base_live + flux_live_bytes + dh_live_bytes)
+                                theta_h = one
+                                def tighten_h(margin, deriv):
+                                    nonlocal theta_h
+                                    if deriv < zero:
+                                        cand = margin / (-deriv)
+                                        if cand < theta_h:
+                                            theta_h = cand
+                                h_vals = [h_spec[j] for j in stencil_all]
+                                h_lo, h_hi = min(h_vals), max(h_vals)
+                                del h_vals
+                                for fi in elig:
+                                    if m_f[fi] > zero:
+                                        d = dh[fi]
+                                        tighten_h(h_i - h_lo, d)
+                                        tighten_h(h_hi - h_i, -d)
+                                        if v_rem > zero:
+                                            du = abs(dh_u[fi])
+                                            tighten_h(h_i - h_lo, -du)
+                                            tighten_h(h_hi - h_i, -du)
+                                if v_rem > zero:
+                                    if m_rem > zero:
+                                        tighten_h(m_rem * (h_i - h_lo), -r_h)
+                                        tighten_h(m_rem * (h_hi - h_i), r_h)
+                                    elif r_h != zero:
+                                        theta_h = zero
+                                th_h_num = (theta_h.numerator * scale_b) // theta_h.denominator
+                                theta_h = exact(th_h_num, scale_b)
+                                th_h_bits = _exact_bits(theta_h)
+                                add_h = 0
+                                for fi in flist:
+                                    mf_bits = _exact_bits(m_f[fi])
+                                    if fi not in elig_set:
+                                        add_h += _held(_mul_bits(mf_bits, h_i_bits))
+                                    else:
+                                        corr_bits = _mul_bits(th_h_bits, _exact_bits(dh[fi]))
+                                        add_h += _held(_mul_bits(mf_bits, _difference_bits(h_i_bits, corr_bits)))
+                                live_lease.resize(base_live + flux_live_bytes + dh_live_bytes + add_h)
+                                for fi in flist:
+                                    vol = transfers[fi][2]
+                                    if fi not in elig_set:
+                                        val = m_f[fi] * h_i
+                                        moved[heat][fi] = val
+                                        flux_live_bytes += _held(_exact_bits(val))
+                                        zero_corr_vol[heat].add(vol)
+                                        zero_corr_all.add(vol)
+                                        continue
+                                    corr_h = theta_h * dh[fi]
+                                    val = m_f[fi] * (h_i + corr_h)
+                                    moved[heat][fi] = val
+                                    flux_live_bytes += _held(_exact_bits(val))
+                                    if corr_h == zero:
+                                        zero_corr_vol[heat].add(vol)
+                                        if all_zero_face[fi]:
+                                            zero_corr_all.add(vol)
+                                del m_f, dh, dh_u, m_rem, r_h
+                        del all_zero_face
+                        live_lease.resize(base_live + flux_live_bytes)
                 del mass_i, specific, conc, densities
                 live_lease.resize(flux_live_bytes)
                 # Topological transit pass (V_out > V_start, including zero-start algebraic ports).
