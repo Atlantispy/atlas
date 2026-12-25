@@ -18,12 +18,18 @@ import stat
 import struct
 import tempfile
 import time
+import zlib
 
 from atlas_shared.errors import AtlasError
 
 _SHA256 = re.compile(r'[0-9a-f]{64}')
 FRAME = struct.Struct('<8sII32s32s')      # magic, binding length, payload length, sha256(binding), sha256(payload)
 COMMIT = struct.Struct('<8sQQI32s')       # magic, batch start, batch bytes, batch entries, batch digest
+PACK = struct.Struct('<8sIIII32s')        # magic, text length, stored length, entries, crc32 of these, sha256(stored)
+PACK_ENTRY = struct.Struct('<II')         # binding length, payload length; the two follow
+# One group of results: enough text to repeat itself (#147: saved results shrink to about a tenth), little to expand for one read.
+# A caller books at least 64 KiB beyond an entry's own bytes to read it: room for the text and stored bytes of one group.
+PACK_BYTES = 1 << 15
 HOLD_ENTRIES = 64
 HOLD_BYTES = 1 << 20
 
@@ -323,11 +329,14 @@ class DirectoryLock:
 
 
 class FramedLog:
-    """Append-only saved results in one file: self-describing frames, written in committed batches.
+    """Append-only saved results in one file, written in batches of compressed groups.
 
-    Each flush writes its frames and one commit record, then syncs once. Opening reads the whole file in
-    order and checks every frame. A final write the process did not finish is cut off; any other damage
+    Each flush writes its groups, whole records with their own digest, then syncs once. Opening reads the whole
+    file in order and checks every record. A final write the process did not finish is cut off; any other damage
     raises SavePointCorrupt and leaves the file as it is. The caller holds the folder's DirectoryLock.
+
+    Before #147 a flush wrote one plain frame a result and a commit record. Those are still read, in the same file.
+    A result's place is its frame's offset or, in a group, ~(the group's offset << 32 | its start in the text).
     """
 
     def __init__(self, path, *, magic, commit_magic, max_binding, max_payload, admit=None):
@@ -335,6 +344,7 @@ class FramedLog:
             raise SavePointRefused('a framed log needs two distinct eight-byte marks')
         self.path = absolute_path(path)
         self.magic, self.commit_magic = magic, commit_magic
+        self.pack_magic = hashlib.sha256(b'pack\0'+magic).digest()[:8]
         self.max_binding, self.max_payload = max_binding, max_payload
         self._admit = admit
         self._file = None
@@ -352,8 +362,11 @@ class FramedLog:
     def pending_entries(self):
         return len(self._pending)
 
-    def frame_bytes(self, binding, payload):
-        return FRAME.size+len(binding)+len(payload)
+    @staticmethod
+    def frame_bytes(binding, payload):
+        """The most disk space one result can take: alone in its group, and of bytes zlib cannot shrink."""
+        size = len(binding)+len(payload)
+        return size+(size >> 10)+128
 
     def _commit(self, start, size, digests):
         head = struct.pack('<QQI', start, size, len(digests))
@@ -375,11 +388,38 @@ class FramedLog:
             return None
         return binding, payload, key, mark, end-at
 
+    def _pack_head(self, data, at=0):
+        """(text length, stored length, entries, stored digest) of the group header at data[at:], else None."""
+        if len(data)-at < PACK.size:
+            return None
+        magic, length, stored, entries, check, mark = PACK.unpack_from(data, at)
+        whole = magic == self.pack_magic and zlib.crc32(data[at:at+PACK.size-36]) == check
+        return (length, stored, entries, mark) if whole else None
+
+    def _pack_text(self, body, length, mark=None):
+        """A group's text; its stored bytes are hashed first when their digest is given."""
+        try:
+            if mark is None or hashlib.sha256(body).digest() == mark:
+                return zlib.decompress(body, bufsize=length)
+        except zlib.error:
+            pass
+        raise SavePointCorrupt('a saved group does not match its digest: '+str(self.path))
+
     def _scan(self, file, size, *, index=True, on_entry=None, bodies=True):
         """Check every frame (its body too unless ``bodies`` is false), indexing when ``index`` is true. Returns (offset reached, batch start, uncommitted digests)."""
         window = HOLD_BYTES+COMMIT.size+FRAME.size+self.max_binding+self.max_payload
+        window += window >> 10          # text that does not compress is stored a little longer
         offset = start = 0
         digests = []
+
+        def found(key, place, blen, plen):
+            if index:
+                if self._admit is not None and key not in self._index:
+                    self._admit(len(self._index)+1)
+                self._index[key] = (place, blen, plen)
+            if on_entry is not None:
+                on_entry(key, place, blen, plen)
+
         while offset < size:
             file.seek(offset)
             head = file.read(FRAME.size)
@@ -391,6 +431,24 @@ class FramedLog:
                 offset += COMMIT.size
                 start, digests = offset, []
                 continue
+            if head[:8] == self.pack_magic and len(head) >= PACK.size:
+                group = self._pack_head(head)
+                if group is None or digests:
+                    raise SavePointCorrupt('a damaged group header, or a group after an uncommitted frame: '+str(self.path))
+                length, stored, entries, mark = group
+                if offset+PACK.size+stored <= size:
+                    if bodies:
+                        file.seek(offset+PACK.size)
+                        text, at = self._pack_text(file.read(stored), length, mark), 0
+                        while at < length:
+                            blen, plen = PACK_ENTRY.unpack_from(text, at)
+                            first = at+PACK_ENTRY.size
+                            found(hashlib.sha256(text[first:first+blen]).digest(), ~(offset << 32 | at), blen, plen)
+                            at = first+blen+plen
+                    self.entry_count += entries
+                    offset += PACK.size+stored
+                    start = offset
+                    continue
             if len(head) == FRAME.size and head[:8] == self.magic:
                 _, blen, plen, key, mark = FRAME.unpack(head)
                 total = FRAME.size+blen+plen
@@ -399,12 +457,7 @@ class FramedLog:
                     if bodies and (hashlib.sha256(body[:blen]).digest() != key
                                    or hashlib.sha256(body[blen:]).digest() != mark):
                         raise SavePointCorrupt('a saved frame does not match its digests: '+str(self.path))
-                    if index:
-                        if self._admit is not None and key not in self._index:
-                            self._admit(len(self._index)+1)
-                        self._index[key] = (offset, blen, plen)
-                    if on_entry is not None:
-                        on_entry(key, offset, blen, plen)
+                    found(key, offset, blen, plen)
                     digests.append(key+mark)
                     self.entry_count += 1
                     offset += total
@@ -417,7 +470,7 @@ class FramedLog:
                 raise SavePointCorrupt('damage before the final write: '+str(self.path))
             if tail.strip(b'\0'):
                 first = tail[:8]
-                if not (self.magic.startswith(first) or self.commit_magic.startswith(first)):
+                if not any(mark.startswith(first) for mark in (self.magic, self.commit_magic, self.pack_magic)):
                     raise SavePointCorrupt('an unreadable record: '+str(self.path))
                 if first == self.magic and len(tail) >= FRAME.size:
                     _, blen, plen, key, _ = FRAME.unpack_from(tail)
@@ -425,11 +478,12 @@ class FramedLog:
                         raise SavePointCorrupt('a frame header with impossible lengths: '+str(self.path))
                     if len(tail) >= FRAME.size+blen and hashlib.sha256(tail[FRAME.size:FRAME.size+blen]).digest() != key:
                         raise SavePointCorrupt('a frame header that does not match its binding: '+str(self.path))
-                for mark in (self.magic, self.commit_magic):
+                for mark in (self.magic, self.commit_magic, self.pack_magic):
                     at = tail.find(mark, 1)
                     while at >= 0:
                         whole = (self._frame_at(tail, at) is not None if mark == self.magic
-                                 else len(tail)-at >= COMMIT.size)
+                                 else len(tail)-at >= COMMIT.size if mark == self.commit_magic
+                                 else self._pack_head(tail, at) is not None)
                         if whole:
                             raise SavePointCorrupt('a whole record follows a damaged one: '+str(self.path))
                         at = tail.find(mark, at+1)
@@ -460,7 +514,7 @@ class FramedLog:
 
     @classmethod
     def scan_entries(cls, path, *, on_entry=None, **marks):
-        """Check every frame and report (key_digest, offset, binding_len, payload_len) without keeping the file open."""
+        """Check every frame and report (key_digest, place, binding_len, payload_len) without keeping the file open."""
         log = cls(path, **marks)
         with open(plain_path(log.path, directory=False), 'rb') as file:
             size = os.fstat(file.fileno()).st_size
@@ -469,9 +523,9 @@ class FramedLog:
 
     @classmethod
     def count_retained(cls, path, **marks):
-        """Frames of a log this process never reads, for the store's entry quota. Changes nothing.
+        """Results in a log this process never reads, for the store's entry quota. Changes nothing.
 
-        The full scan's header, commit and final-write rules. An intact frame's body is not read, so damage
+        The full scan's header, commit and final-write rules. An intact record's body is not read, so damage
         confined to a body is not detected; only a damaged final write is read, as the full scan reads it."""
         log = cls(path, **marks)
         with open(plain_path(log.path, directory=False), 'rb') as file:
@@ -486,17 +540,16 @@ class FramedLog:
                 raise OSError('short save write')
             view = view[count:]
 
-    def append(self, binding, payload, *, binding_digest=None, payload_digest=None):
+    def append(self, binding, payload, *, binding_digest=None):
         """Hold one result for the next flush."""
         if self._file is None:
             raise SavePointRefused('this log is closed or a write to it failed')
         if not 0 < len(binding) <= self.max_binding or not 0 < len(payload) <= self.max_payload:
             raise SavePointRefused('a framed entry outside its size bounds')
         key = hashlib.sha256(binding).digest() if binding_digest is None else binding_digest
-        mark = hashlib.sha256(payload).digest() if payload_digest is None else payload_digest
-        if type(key) is not bytes or len(key) != 32 or type(mark) is not bytes or len(mark) != 32:
-            raise SavePointRefused('frame digests must contain 32 bytes')
-        self._pending.append((key, mark, FRAME.pack(self.magic, len(binding), len(payload), key, mark), binding, payload))
+        if type(key) is not bytes or len(key) != 32:
+            raise SavePointRefused('a binding digest must contain 32 bytes')
+        self._pending.append((key, binding, payload))
         self.pending_digests.add(key)
         self.pending_bytes += self.frame_bytes(binding, payload)
 
@@ -506,7 +559,7 @@ class FramedLog:
         return pending
 
     def flush(self, check=None):
-        """Write the held results as one committed batch. A refusing check drops them unwritten."""
+        """Write the held results as compressed groups. A refusing check drops them unwritten."""
         if not self._pending:
             return 0
         pending = self.drop()
@@ -514,15 +567,22 @@ class FramedLog:
             check()
         if self._file is None:
             raise SavePointRefused('this log is closed or a write to it failed')
-        start = at = self.file_bytes
-        parts, index = [], {}
-        for key, mark, head, binding, payload in pending:
-            parts += (head, binding, payload)
-            index[key] = (at, len(binding), len(payload))
-            at += len(head)+len(binding)+len(payload)
-        parts.append(self._commit(start, at-start, [key+mark for key, mark, *_ in pending]))
+        at = self.file_bytes
+        parts, index, group, length = [], {}, [], 0
+        for key, binding, payload in (*pending, (None, b'', b'')):
+            size = PACK_ENTRY.size+len(binding)+len(payload)
+            if group and (key is None or length+size > PACK_BYTES):     # a large result is alone in its group
+                stored = zlib.compress(b''.join(group), 6)
+                head = struct.pack('<8sIII', self.pack_magic, length, len(stored), len(group))
+                parts += (head+struct.pack('<I', zlib.crc32(head))+hashlib.sha256(stored).digest(), stored)
+                at += PACK.size+len(stored)
+                group, length = [], 0
+            if key is not None:
+                index[key] = (~(at << 32 | length), len(binding), len(payload))
+                group.append(PACK_ENTRY.pack(len(binding), len(payload))+binding+payload)
+                length += size
         try:
-            self._file.seek(start)
+            self._file.seek(self.file_bytes)
             self._write(b''.join(parts))
             os.fsync(self._file.fileno())
         except BaseException:
@@ -530,18 +590,26 @@ class FramedLog:
             raise
         self._index.update(index)
         self.entry_count += len(pending)
-        self.file_bytes = at+COMMIT.size
+        self.file_bytes = at
         return len(pending)
 
     def size_of(self, key_digest):
-        """The whole frame's bytes for a saved key, or None: what a caller reserves before read()."""
+        """The bytes a caller reserves before read() of a saved key, or None. A small result's group expands to PACK_BYTES."""
         found = self._index.get(key_digest)
         return None if found is None else FRAME.size+found[1]+found[2]
 
     def _read_entry(self, file, path, offset, blen, plen, binding, key_digest, verify=True):
+        if offset < 0:
+            offset, at = divmod(~offset, 1 << 32)
+            file.seek(offset)
+            group = self._pack_head(file.read(PACK.size))
+            if group is not None:
+                text = self._pack_text(file.read(group[1]), group[0], group[3] if verify else None)
+                first = at+PACK_ENTRY.size
+                if PACK_ENTRY.unpack_from(text, at) == (blen, plen) and text[first:first+blen] == binding:
+                    return text[first+blen:first+blen+plen]
+            raise SavePointCorrupt('a saved group changed after it was checked: '+str(path))
         expected = FRAME.size+blen+plen
-        if offset < 0 or blen <= 0 or plen <= 0:
-            raise SavePointCorrupt('a saved frame has invalid bounds: '+str(path))
         file.seek(offset)
         data = file.read(expected)
         if verify:

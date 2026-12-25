@@ -9,6 +9,7 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
+import zlib
 from unittest import mock
 
 from atlas_shared.execution import budgets as R
@@ -68,18 +69,42 @@ class MeshSaves(unittest.TestCase):
             with mock.patch.object(H, '_build_differential_mesh', side_effect=AssertionError('rebuilt')):
                 self.assertEqual(_build(endpoint='start'), built)
 
-    def test_an_empty_save_stops_and_the_file_is_the_record_alone(self):
+    def test_the_file_is_the_record_compressed_and_damage_stops(self):
         """Ruling (#91): the save format's own checks only, no resume-time digest."""
+        built, record = _build(), {}
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {FP.FACES_VARIABLE: folder}):
+            with MS.capture(record):
+                _build()
+            saved, = Path(folder).iterdir()
+            stored = saved.read_bytes()
+            self.assertLess(len(stored), len(built)//2)
+            self.assertEqual((int.from_bytes(stored[:8], 'little'), zlib.decompress(stored[8:])), (len(built), built))
+            event, = record['mesh_saves']
+            self.assertEqual((event['bytes'], event['stored_bytes']), (len(built), len(stored)))
+            short = (len(built)-1).to_bytes(8, 'little')+stored[8:]
+            middle = len(stored)//2
+            flipped = stored[:middle]+bytes([stored[middle] ^ 1])+stored[middle+1:]
+            for damaged in (b'', stored[:5], stored[:-1], short, flipped, bytes(8)+stored[8:]):
+                with self.subTest(size=len(damaged)):
+                    saved.write_bytes(damaged)
+                    with self.assertRaises(ValueError), \
+                            mock.patch.object(H, '_build_differential_mesh', side_effect=AssertionError('rebuilt')):
+                        _build()
+                    self.assertEqual(saved.read_bytes(), damaged)               # kept for the next resume
+
+    def test_a_plain_save_of_an_earlier_build_is_taken(self):
         built = _build()
         with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {FP.FACES_VARIABLE: folder}):
             _build()
             saved, = Path(folder).iterdir()
-            self.assertEqual(saved.read_bytes(), built)                         # no trailer
-            saved.write_bytes(b'')
-            with self.assertRaises(ValueError), \
-                    mock.patch.object(H, '_build_differential_mesh', side_effect=AssertionError('rebuilt')):
-                _build()
-            self.assertEqual(saved.read_bytes(), b'')                           # kept for the next resume
+            saved.unlink()
+            earlier = Path(folder)/(saved.name[:64]+'.mesh-r1.json')            # the name and bytes before #147
+            earlier.write_bytes(built)
+            with mock.patch.object(H, '_build_differential_mesh', side_effect=AssertionError('rebuilt')):
+                self.assertEqual(_build(), built)
+                earlier.write_bytes(b'')
+                with self.assertRaises(ValueError):
+                    _build()
 
     def test_a_typed_option_is_not_its_string(self):
         with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {FP.FACES_VARIABLE: folder}):
@@ -135,7 +160,7 @@ class MeshSaves(unittest.TestCase):
                         mock.patch.object(H, '_build_differential_mesh', side_effect=AssertionError('rebuilt')):
                     mesh = H.build_differential_mesh(funding, bounds, (support,), endpoint='end',
                         max_geometry_volume_error_m3=Q(9, 25), max_leaves=128, budget=budget, max_witness_refinements=1)
-                self.assertEqual(entered, [saved.stat().st_size])
+                self.assertEqual(entered, [saved.stat().st_size+len(built)])    # both are held while it expands
                 self.assertEqual(mesh._json, built)
                 self.assertEqual(meter.bursts, [])
                 del mesh

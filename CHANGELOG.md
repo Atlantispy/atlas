@@ -3,6 +3,15 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev779 - 2026-12-25
+
+### Changed
+
+- Saved results within an interval take far less disk space. Results are now written in compressed groups, and saved thermal meshes are compressed too. On a finished Earth-size run of two intervals the result files shrank from 390 to 32 MiB and the meshes from 332 to 102 MiB, and every saved result read back identical. (#147)
+- These calculation caches are now named `.cache` instead of `.log`, so `.log` means readable diagnostic text. Files with the earlier names are still read, and an interface file that a checkpoint already names continues under that name. (#147)
+- A saved volume measurement now names each cut that bounds its cell by a digest instead of repeating the cut's full text. Neighbouring cells share cuts: 138,016 saved in one interval, 1,372 of them different. (#147)
+- The save folder's size limit now counts the compressed size. (#147)
+
 ## 0.1.0.dev778 - 2026-12-25
 
 ### Fixed

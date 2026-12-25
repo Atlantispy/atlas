@@ -504,7 +504,7 @@ class FundedMeasure:
     charge R of its bytes until adopt() moves that same lease to the measure;
     an unadopted token returns the charge when it dies.
     """
-    __slots__ = ('cls', 'budget', 'encoded', '_decoded_size', '_work_units', '_met', '_payload_sha256', '_lease', '_finalizer', '__weakref__')
+    __slots__ = ('cls', 'budget', 'encoded', '_decoded_size', '_work_units', '_met', '_lease', '_finalizer', '__weakref__')
 
     def __init__(self, *args, **kwargs):
         raise TypeError('FundedMeasure is minted by a validated live-worker claim')
@@ -737,7 +737,7 @@ def _validated(encoded, digest, request, fit, owner, *, _owned_interface=False):
                 {key: record[key] for key in REQUEST_FIELDS}) == request)
                 and _admits_interface(facts, fit))
         if valid:
-            owner._work_units, owner._met, owner._payload_sha256 = record['work_units'], record['met'], digest
+            owner._work_units, owner._met = record['work_units'], record['met']
         return valid
     except (ValueError, TypeError, OverflowError, RecursionError):
         return False
@@ -803,11 +803,11 @@ class MeasureHint(Hint):
                     elif len(entry) == 4:
                         valid = self.digest == entry[1] and fit.admits_work(entry[2])
                         if valid:
-                            token._work_units, token._met, token._payload_sha256 = entry[2], entry[3], entry[1]
+                            token._work_units, token._met = entry[2], entry[3]
                     else:
                         valid = self.digest == entry[2] and _admits_interface(entry[3], fit)
                         if valid:
-                            token._work_units, token._met, token._payload_sha256 = entry[3][0], entry[3][2], entry[2]
+                            token._work_units, token._met = entry[3][0], entry[3][2]
                     if not valid:
                         token._finalizer.detach()  # the hint keeps the whole slot
                         return None
@@ -840,8 +840,8 @@ def adopt(cls, funded, budget):
     object.__setattr__(result, '_resource', budget)
     if hasattr(cls, '_received_decode_size') and hasattr(funded, '_decoded_size'):
         object.__setattr__(result, '_received_decode_size', funded._decoded_size)
-    if hasattr(funded, '_payload_sha256') and hasattr(cls, '_payload_sha256'):
-        for name in ('_work_units', '_met', '_payload_sha256'):
+    if hasattr(funded, '_met') and hasattr(cls, '_met'):
+        for name in ('_work_units', '_met'):
             object.__setattr__(result, name, getattr(funded, name))
     weakref.finalize(result, lease.close)
     # Both finalizers briefly name the same lease; close() is idempotent.

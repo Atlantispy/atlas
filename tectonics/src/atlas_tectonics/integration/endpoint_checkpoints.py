@@ -51,11 +51,13 @@ SOLUTION_SAVE_CONTRACT = 'atlas.interval-solution-save.v1'
 LEGACY_CONTRACTS = {'query': 'atlas.endpoint-query-save.v1', 'enclosure': 'atlas.spatial-ale-enclosure-save.v1'}
 INTERFACE_SCHEMA = 'private.completed-interface-query.v1'
 INTERFACE_LOG = dict(magic=b'ATEIF01\n', commit_magic=b'ATEICMT\n', max_binding=MAX_BINDING, max_payload=MAX_PAYLOAD)
-INTERFACE_SUFFIX = '.interfaces.log'
+INTERFACE_SUFFIX = '.interfaces.cache'
+# Earlier builds named these caches .log. They are still read, and an interface file a checkpoint names keeps its name.
+OLD_INTERFACE_SUFFIX = '.interfaces.log'
 QUERY_LOG = dict(magic=b'ATEQR01\n', commit_magic=b'ATEQCMT\n', max_binding=MAX_BINDING, max_payload=MAX_PAYLOAD)
-QUERY_SUFFIX = '.queries.log'
-_QUERY_SEGMENT_RE = re.compile(r'^([0-9a-f]{64})(?:\.([0-9]+))?\.queries\.log$')
-_FAMILY_SEGMENT_RE = re.compile(r'^([0-9a-f]{64})\.([0-9]+)\.([a-z0-9_-]+)\.log$')
+QUERY_SUFFIX = '.queries.cache'
+_QUERY_SEGMENT_RE = re.compile(r'^([0-9a-f]{64})(?:\.([0-9]+))?\.queries\.(?:cache|log)$')
+_FAMILY_SEGMENT_RE = re.compile(r'^([0-9a-f]{64})\.([0-9]+)\.([a-z0-9_-]+)\.(?:cache|log)$')
 _BLOB_FAMILIES = ('pressure', 'transport')
 _STAGE_FILE_RE = re.compile(r'^\.(?:' + '|'.join(sorted(_BLOB_FAMILIES)) + r')-[0-9]+-[0-9a-f]{16}\.(?:data|index)\.stage$')
 SCRATCH_BYTES = 8 << 20
@@ -217,6 +219,17 @@ def _encode_exact(value):
 
 def _canonical_key_text(value):
     return canonical_json(_encode_exact(value)).decode('ascii')
+
+
+def _literal_digests(tokens):
+    return [hashlib.sha256(token.encode('ascii')).hexdigest() for token in tokens]
+
+
+def _saved_literals(data):
+    """Neighbouring cells share their cuts, so a save names each by digest; earlier builds saved the whole text."""
+    if 'cell_literal_digests' in data:
+        return data['cell_literal_digests']
+    return _literal_digests(data['cell_literal_tokens'])
 
 
 def _evaluated_path(path, instant):
@@ -386,8 +399,9 @@ class EndCarry:
                 fields, _ = _start_carry_eligibility(row, part, duration, start=False, memo=memo)
                 tokens, layer, box, proof = fields
                 payload = canonical_json(dict(measure=measure, duration_s=row['duration_s'],
-                    source_key=row['source_key'], radial_layer_token=layer, cell_literal_tokens=tokens,
-                    box=box, limits=self.limits, eligibility_digest=json_sha256([END_CARRY_SCHEMA, fields, self.limits])))
+                    source_key=row['source_key'], radial_layer_token=layer,
+                    cell_literal_digests=_literal_digests(tokens), box=box, limits=self.limits,
+                    eligibility_digest=json_sha256([END_CARRY_SCHEMA, fields, self.limits])))
                 self.log.put((partition_id, part['logical_cell_id'], row['end_time_s']), payload, budget=self.budget)
         except MemoryLimitError:
             if not _allow_optional_budget_skip(self.budget, self.log._parent.budget):
@@ -425,6 +439,7 @@ class EndCarry:
                     self._note('chart_carry', 'instant_mismatch')
                     return False
                 tokens.append(_canonical_key_text((G._constraint_key(wrapped['constraint']), sign)))
+            tokens = _literal_digests(tokens)
             signed = set(tokens)
             layer = _canonical_key_text(G._layer_order_key(region['radial_layer']))
 
@@ -435,8 +450,8 @@ class EndCarry:
                 if G.W._decode(data['duration_s']) != old_time:
                     return False, 'instant_mismatch'
                 if (data['source_key'] != region['source_key'] or layer != data['radial_layer_token']
-                        or not (signed.issubset(data['cell_literal_tokens']) if positive
-                                else tokens == data['cell_literal_tokens'])):
+                        or not (signed.issubset(_saved_literals(data)) if positive
+                                else tokens == _saved_literals(data))):
                     return False, 'chart_containment_mismatch'
                 return positive, None if positive else 'exact_zero'
 
@@ -476,7 +491,7 @@ class EndCarry:
                 tokens, layer, box, _ = fields
                 if box != data['box'] or layer != data['radial_layer_token']:
                     return None, 'grid_or_box_mismatch'
-                if tokens != data['cell_literal_tokens']:
+                if _literal_digests(tokens) != _saved_literals(data):
                     return None, 'literal_order_or_added_mismatch'
                 if json_sha256([END_CARRY_SCHEMA, fields, self.limits]) != data['eligibility_digest']:
                     return None, 'rotation_or_proof_mismatch'
@@ -519,6 +534,7 @@ class _FamilyLog:
             {'family': family, 'schema': schema, 'contract': contract, 'runtime_sha256': parent._runtime_digest}
         )).hexdigest()
         self._sealed = {}
+        self._paths = {}            # of each earlier segment
         self._log = None
         self._truncated_tail_bytes = 0
         self.entries_at_open = 0
@@ -538,6 +554,7 @@ class _FamilyLog:
                 if compat == self.compat_key:
                     if seq > max_seq:
                         max_seq = seq
+                    self._paths[seq] = path
 
                     def on_sealed(key, offset, blen, plen, *, _seq=seq):
                         prev = self._sealed.get(key)
@@ -567,7 +584,7 @@ class _FamilyLog:
                 if parent._used > parent.max_store_bytes or parent._entries > parent.max_entries:
                     raise CheckpointRefused('checkpoint store exceeds configured disk bounds')
             self.entries_at_open = committed
-            self._next_path = parent.directory / f'{self.compat_key}.{max_seq + 1:04d}.{family}.log'
+            self._next_path = parent.directory / f'{self.compat_key}.{max_seq + 1:04d}.{family}.cache'
         except BaseException:
             parent._family_logs.pop(family, None)
             raise
@@ -579,9 +596,6 @@ class _FamilyLog:
     @property
     def truncated_tail_bytes(self):
         return self._truncated_tail_bytes + (0 if self._log is None else self._log.truncated_tail_bytes)
-
-    def _segment_path(self, seq):
-        return self._parent.directory / f'{self.compat_key}.{seq:04d}.{self.family}.log'
 
     def _binding(self, request, *, inputs=None, ledger_ancestry=None):
         binding, digest = self._key(ledger_ancestry=ledger_ancestry, request=request, inputs=inputs)
@@ -618,7 +632,7 @@ class _FamilyLog:
                     raw_capacity(SP.FRAME.size + blen + plen), category=self._read_category))
                 try:
                     payload = SP.FramedLog.read_entry(
-                        self._segment_path(seq), offset, blen, plen, binding, digest,
+                        self._paths[seq], offset, blen, plen, binding, digest,
                         verify=False, **self._log_marks)                  # checked by this open's scan, under its lock
                 except (SP.SavePointCorrupt, SP.SavePointRefused) as error:
                     raise CheckpointRefused(str(error)) from None
@@ -646,7 +660,7 @@ class _FamilyLog:
         log = self._log
         if digest in self._sealed or (log is not None and (digest in log.pending_digests or log.size_of(digest) is not None)):
             return True
-        size = SP.FRAME.size + len(binding) + len(payload) + (SP.COMMIT.size if log is None or not log.pending_entries else 0)
+        size = SP.FramedLog.frame_bytes(binding, payload)
         if self._parent._entries + 1 > self._parent.max_entries or self._parent._used + size > self._parent.max_store_bytes:
             return False
         committed_and_pending = 0 if log is None else log.indexed_count + log.pending_entries
@@ -703,7 +717,7 @@ class EndpointCheckpoints:
     (the keys one open can touch, E + w, never exceed the quota; 2**18 keys
     measured about 20 MiB); past that bound split_status is TRUNCATED and the
     split stops, hits does not. entries_at_open is the committed query count
-    of the open's scan (legacy *.query + *.queries.log entries; None for
+    of the open's scan (legacy *.query + *.queries.cache entries; None for
     columnar: its rows are counted by its backend).
     """
     SPLIT_MAX_KEYS = 1 << 18  # the Tier 1 map bound, with max_entries (about 80 B per key, measured)
@@ -731,7 +745,7 @@ class EndpointCheckpoints:
         self._last_completed = None
         # Segmented append-only query logs: sealed segments are scanned once into
         # one newest-wins lookup map; new met misses write lazily to the next sequence.
-        self._sealed_queries = {}
+        self._sealed_queries, self._query_paths = {}, {}
         self._query_log = self._next_query_path = self.query_compat_key = None
         self._legacy_queries = set()
         self._index_lease = None
@@ -854,7 +868,9 @@ class EndpointCheckpoints:
             self._lock = self._stack.enter_context(SP.DirectoryLock(self.directory))
             self.interface_compat_key = hashlib.sha256(SP.canonical(
                 {'schema': INTERFACE_QUERY_CONTRACT, 'runtime_sha256': self._runtime_digest})).hexdigest()
-            self._interface_path = self.directory/(self.interface_compat_key+INTERFACE_SUFFIX)
+            self._interface_path = self.directory/(self.interface_compat_key+OLD_INTERFACE_SUFFIX)
+            if not self._interface_path.exists():
+                self._interface_path = self.directory/(self.interface_compat_key+INTERFACE_SUFFIX)
             committed = max_seq = 0
             sealed = self._sealed_queries
             with os.scandir(self.directory) as entries:
@@ -866,7 +882,7 @@ class EndpointCheckpoints:
                     if _STAGE_FILE_RE.fullmatch(entry.name) is not None and stat.S_ISREG(info.st_mode):
                         plain.unlink(missing_ok=True)
                         continue
-                    if entry.name.endswith(INTERFACE_SUFFIX):
+                    if entry.name.endswith((INTERFACE_SUFFIX, OLD_INTERFACE_SUFFIX)):
                         # A log counts by the results it holds. Only this open's own log is opened for writing;
                         # one of another runtime or contract is counted and left exactly as it is.
                         try:
@@ -886,7 +902,7 @@ class EndpointCheckpoints:
                         if self._used > self.max_store_bytes or self._entries > self.max_entries:
                             raise CheckpointRefused('checkpoint store exceeds configured disk bounds')
                         continue
-                    if entry.name.endswith(QUERY_SUFFIX):
+                    if entry.name.endswith((QUERY_SUFFIX, '.queries.log')):
                         match = _QUERY_SEGMENT_RE.fullmatch(entry.name)
                         digits = None if match is None else match.group(2)
                         seq = 0 if digits is None else int(digits)
@@ -894,6 +910,7 @@ class EndpointCheckpoints:
                                 digits is None or (seq >= 1 and digits == f'{seq:04d}')):
                             if seq > max_seq:
                                 max_seq = seq
+                            self._query_paths[seq] = plain
 
                             def on_sealed(key, offset, blen, plen, *, _seq=seq):
                                 prev = sealed.get(key)
@@ -1071,21 +1088,23 @@ class EndpointCheckpoints:
             self._held_work = 0
             for _, log, _ in pending:
                 self._entries -= log.pending_entries
-                self._used -= log.pending_bytes+SP.COMMIT.size
+                self._used -= log.pending_bytes
                 log.drop()
             self._sync_index_lease()
             raise
         self._held_work = 0
         for target, log, cost in pending:
-            size = log.pending_bytes+SP.COMMIT.size
-            count = log.flush()             # its commit record was counted with the batch's first frame
+            held, before = log.pending_bytes, log.file_bytes
+            count = log.flush()
+            stored = log.file_bytes-before  # compressed: until now the quota held the most it could take
+            self._used += stored-held
             if target == 'query':
                 self.written += count
             elif target == 'interface':
                 self.interface_written += count
             else:
                 target.written += count
-            cost.add(size, began)
+            cost.add(stored, began)
             began = perf_counter()
 
     @property
@@ -1162,16 +1181,11 @@ class EndpointCheckpoints:
                         raise CheckpointRefused(str(error)) from None
                 elif (sealed := self._sealed_queries.get(digest)) is not None:
                     seq, offset, blen, plen = sealed
-                    seg_name = (
-                        f'{self.query_compat_key}{QUERY_SUFFIX}'
-                        if seq == 0 else
-                        f'{self.query_compat_key}.{seq:04d}{QUERY_SUFFIX}'
-                    )
                     arena.stack.enter_context(budget.reserve(
                         raw_capacity(SP.FRAME.size+blen+plen), category='endpoint-checkpoint-read'))
                     try:
                         payload = SP.FramedLog.read_entry(
-                            self.directory/seg_name, offset, blen, plen, binding, digest,
+                            self._query_paths[seq], offset, blen, plen, binding, digest,
                             verify=False, **QUERY_LOG)                    # checked by this open's scan, under its lock
                     except (SP.SavePointCorrupt, SP.SavePointRefused) as error:
                         raise CheckpointRefused(str(error)) from None
@@ -1747,8 +1761,7 @@ class EndpointCheckpoints:
         if len(payload) > MAX_PAYLOAD:
             return
         log = self._interface_log
-        # A batch's commit record is counted with its first frame, so nothing else can take its room first.
-        size = SP.FRAME.size+len(binding)+len(payload)+(SP.COMMIT.size if log is None or not log.pending_entries else 0)
+        size = SP.FramedLog.frame_bytes(binding, payload)       # the most it can take; a flush counts what it stored
         if self._entries+1 > self.max_entries or self._used+size > self.max_store_bytes:
             return
         committed_and_pending = 0 if log is None else log.indexed_count+log.pending_entries
@@ -1761,9 +1774,7 @@ class EndpointCheckpoints:
                 self._interface_path, **INTERFACE_LOG,
                 admit=lambda n: self._ensure_index_room(interface=n)).open()
             self._stack.callback(log.close)
-        mark = getattr(measure, '_payload_sha256', None)
-        log.append(binding, payload, binding_digest=digest,
-                   payload_digest=bytes.fromhex(mark) if mark is not None else None)
+        log.append(binding, payload, binding_digest=digest)
         self._entries += 1
         self._used += size
         self._held_work += work_units
@@ -1819,7 +1830,7 @@ class EndpointCheckpoints:
                 self._split_written(key)
                 return
             qlog = self._query_log
-            size = SP.FRAME.size+len(binding)+len(payload)+(SP.COMMIT.size if qlog is None or not qlog.pending_entries else 0)
+            size = SP.FramedLog.frame_bytes(binding, payload)
             if self._entries+1 > self.max_entries or self._used+size > self.max_store_bytes:
                 return
             committed_and_pending = 0 if qlog is None else qlog.indexed_count+qlog.pending_entries
@@ -1832,9 +1843,7 @@ class EndpointCheckpoints:
                     self._next_query_path, **QUERY_LOG,
                     admit=lambda n: self._ensure_index_room(query=n)).open()
                 self._stack.callback(qlog.close)
-            mark = getattr(result, '_payload_sha256', None)
-            qlog.append(binding, payload, binding_digest=digest,
-                        payload_digest=bytes.fromhex(mark) if mark is not None else None)
+            qlog.append(binding, payload, binding_digest=digest)
             self._entries += 1
             self._used += size
             self._held_work += work

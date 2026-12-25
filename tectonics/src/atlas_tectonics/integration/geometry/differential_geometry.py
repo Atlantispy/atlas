@@ -297,7 +297,6 @@ class DifferentialMeasure:
     _measure_id: str = field(repr=False, compare=False)
     _work_units: int = field(repr=False, compare=False)
     _met: bool = field(repr=False, compare=False)
-    _payload_sha256: str = field(repr=False, compare=False)
     _EFFORT = ('_measure_id', _paths('work_units', 'leaves', 'segments.*.leaves', 'moving_interface_moments.attempt_leaves'))
 
     def __init__(self, *args, **kwargs):

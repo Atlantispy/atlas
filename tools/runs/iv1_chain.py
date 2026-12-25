@@ -1554,7 +1554,7 @@ def passed_in(entry):
 def grown_logs(before, now):
     """The interface logs that only got longer: every interval adds to the same log, so growth is no damage."""
     return {name: {'was': was, 'now': now[name]} for name, was in before.items()
-            if name.endswith('.interfaces.log') and type(was) is int and now.get(name, 0) > was}
+            if name.endswith(('.interfaces.cache', '.interfaces.log')) and type(was) is int and now.get(name, 0) > was}
 
 
 def cut_log(path, size, target):

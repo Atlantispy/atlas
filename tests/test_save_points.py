@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 import os
 import json
+import random
 from pathlib import Path
 import tempfile
 import threading
@@ -94,6 +95,129 @@ class AtomicWriteTests(unittest.TestCase):
         self.assertEqual(unrelated.read_bytes(), b'keep-me')
         self.assertEqual(sorted(p.name for p in self.root.iterdir()), ['data.txt', 'unrelated.tmp'])
 
+
+class PackedLogTests(unittest.TestCase):
+    """#147: a flush is written as compressed groups; logs written before that still read and grow."""
+    MARKS = dict(magic=b'ATTEST1\n', commit_magic=b'ATTCMT1\n', max_binding=1024, max_payload=1 << 20)
+
+    def setUp(self):
+        held = tempfile.TemporaryDirectory()
+        self.addCleanup(held.cleanup)
+        self.path = Path(held.name) / 'x.log'
+
+    @staticmethod
+    def rows(first, last):
+        return {b'{"q":%d}' % n: (b'{"value":%d}' % n)*600 for n in range(first, last)}
+
+    def write(self, *batches):
+        log = SP.FramedLog(self.path, **self.MARKS).open()
+        for rows in batches:
+            for binding, payload in rows.items():
+                log.append(binding, payload)
+            log.flush()
+        self.assertEqual(log.file_bytes, self.path.stat().st_size)
+        log.close()
+
+    def test_a_flush_never_takes_more_than_was_held_and_one_read_never_expands_a_large_neighbour(self):
+        noise = random.Random(147).randbytes
+        for sizes in ([1], [1 << 20], [200, 1 << 20, 200], [1023]*64, [40000, 40000]):
+            with self.subTest(sizes=sizes[:3]):
+                self.path.unlink(missing_ok=True)
+                rows = {b'%d' % n: noise(size) for n, size in enumerate(sizes)}     # does not compress at all
+                log = SP.FramedLog(self.path, **self.MARKS).open()
+                for binding, payload in rows.items():
+                    log.append(binding, payload)
+                held = log.pending_bytes
+                log.flush()
+                self.assertLessEqual(log.file_bytes, held)
+                for binding, payload in rows.items():
+                    with mock.patch.object(SP.zlib, 'decompress', wraps=SP.zlib.decompress) as expand:
+                        self.assertEqual(log.read(binding, SP.hashlib.sha256(binding).digest()), payload)
+                    self.assertLessEqual(expand.call_args.kwargs['bufsize'], max(SP.PACK_BYTES, len(payload)+100))
+                log.close()
+
+    def test_a_log_cut_short_after_it_was_checked_is_corrupt(self):
+        self.write(self.rows(0, 3))
+        found = {}
+        SP.FramedLog.scan_entries(self.path, on_entry=lambda key, *place: found.update({key: place}), **self.MARKS)
+        self.path.write_bytes(self.path.read_bytes()[:20])
+        (key, place), *_ = found.items()
+        with self.assertRaises(SP.SavePointCorrupt):
+            SP.FramedLog.read_entry(self.path, *place, b'{"q":0}', key, verify=False, **self.MARKS)
+
+    def earlier(self, rows, commit=True):
+        """The bytes an earlier build wrote: plain frames, then one commit record."""
+        frames, digests = b'', b''
+        for binding, payload in rows.items():
+            key, mark = SP.hashlib.sha256(binding).digest(), SP.hashlib.sha256(payload).digest()
+            frames += SP.FRAME.pack(self.MARKS['magic'], len(binding), len(payload), key, mark)+binding+payload
+            digests += key+mark
+        head = SP.struct.pack('<QQI', 0, len(frames), len(rows))
+        mark = SP.hashlib.sha256(b'commit\0'+head+digests).digest()
+        return frames+(SP.COMMIT.pack(self.MARKS['commit_magic'], 0, len(frames), len(rows), mark) if commit else b'')
+
+    def assert_holds(self, rows):
+        found = {}
+        SP.FramedLog.scan_entries(self.path, on_entry=lambda key, *place: found.update({key: place}), **self.MARKS)
+        self.assertEqual(len(found), len(rows))
+        self.assertEqual(SP.FramedLog.count_retained(self.path, **self.MARKS), len(rows))
+        log = SP.FramedLog(self.path, **self.MARKS).open()
+        self.addCleanup(log.close)
+        for binding, payload in rows.items():
+            key = SP.hashlib.sha256(binding).digest()
+            for verify in (True, False):
+                self.assertEqual(log.read(binding, key, verify=verify), payload)
+                self.assertEqual(SP.FramedLog.read_entry(self.path, *found[key], binding, key, verify=verify, **self.MARKS),
+                                 payload)
+        self.assertGreaterEqual(log.size_of(key), len(binding)+len(payload))
+        log.close()
+
+    def test_batches_are_compressed_in_groups_and_every_result_reads_back(self):
+        first, second = self.rows(0, 40), self.rows(40, 45)
+        self.write(first, second)
+        raw = self.path.read_bytes()
+        self.assertLess(len(raw), sum(map(len, first.values()))//10)
+        self.assertGreater(raw.count(raw[:8]), 3)            # 40 results are more than one group
+        self.assert_holds(first | second)
+
+    def test_a_log_of_an_earlier_build_reads_and_grows(self):
+        old, new = self.rows(0, 5), self.rows(5, 9)
+        for commit in (True, False):                         # False: stopped before its commit record
+            with self.subTest(commit=commit):
+                self.path.write_bytes(self.earlier(old, commit))
+                self.assert_holds(old)
+                self.write(new)
+                self.assertEqual(self.path.read_bytes()[:len(self.earlier(old))], self.earlier(old))
+                self.assert_holds(old | new)
+
+    def test_an_unfinished_final_write_is_cut_and_the_groups_before_it_stay(self):
+        first, second = self.rows(0, 3), self.rows(3, 6)
+        self.write(first)
+        start = self.path.stat().st_size
+        self.write(second)
+        whole = self.path.read_bytes()
+        for end in (start+3, start+SP.PACK.size, start+SP.PACK.size+9, len(whole)-1):
+            with self.subTest(end=end-start):
+                self.path.write_bytes(whole[:end])
+                self.assert_holds(first)                     # opening it cut the rest
+                self.assertEqual(self.path.stat().st_size, start)
+                self.write(second)
+                self.assertEqual(self.path.read_bytes(), whole)
+
+    def test_damage_is_refused_and_nothing_is_repaired(self):
+        self.write(self.rows(0, 3))
+        start = self.path.stat().st_size
+        self.write(self.rows(3, 6))
+        whole = self.path.read_bytes()
+        for at in (0, 9, 13, 17, 21, 30, SP.PACK.size+4, start-1, start+9, start+13, start+SP.PACK.size+4, len(whole)-1):
+            with self.subTest(at=at):
+                self.path.write_bytes(whole[:at]+bytes([whole[at] ^ 1])+whole[at+1:])
+                changed = self.path.read_bytes()
+                with self.assertRaises(SP.SavePointCorrupt):
+                    SP.FramedLog.scan_entries(self.path, **self.MARKS)
+                with self.assertRaises(SP.SavePointCorrupt):
+                    SP.FramedLog(self.path, **self.MARKS).open()
+                self.assertEqual(self.path.read_bytes(), changed)
 
 
 class TrustedReadTests(unittest.TestCase):

@@ -1191,7 +1191,7 @@ class PressureAndTransportSaves(unittest.TestCase):
         with EC.EndpointCheckpoints(fam_dir, context=ctx, budget=fam_budget) as saves:
             log = saves.family_log('walls', 'w.v1', 'cw.v1')
             self.assertTrue(log.put({'i': 0}, b'hello', budget=fam_budget))
-        (seg_path,) = fam_dir.glob('*.walls.log')
+        (seg_path,) = fam_dir.glob('*.walls.cache')
         raw_seg = bytearray(seg_path.read_bytes())
         raw_seg[-40] ^= 0xFF
         seg_path.write_bytes(bytes(raw_seg))

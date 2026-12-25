@@ -277,6 +277,25 @@ class EndpointCarry(unittest.TestCase):
             region['source_constraint_chart']['literals'][0][1] = -1
             self.assertFalse(carry.chart(region, Q(1)))
 
+    def test_measures_saved_with_the_whole_cuts_still_serve(self):
+        part, put = self.old['components'][0], EC._FamilyLog.put
+
+        def as_before(log, request, payload, **kwargs):
+            if log.family == 'end-carry':
+                data = json.loads(payload)
+                del data['cell_literal_digests']
+                data['cell_literal_tokens'] = EC._start_carry_eligibility(self.old, part, Q(1), start=False)[0][0]
+                payload = D.canonical_json(data)
+            return put(log, request, payload, **kwargs)
+
+        for path in Path(self.root).glob('*.end-carry.cache'):
+            path.unlink()
+        with patch.object(EC._FamilyLog, 'put', as_before), self.store() as writer:
+            _bounds(self.funding, self.old, self.budget, writer)
+            self.assertEqual(writer.family_stats('end-carry')['written'], 1)
+        self.test_chart()
+        self.test_reopened_router()
+
     def test_nested_chart_round_trip(self):
         old = deepcopy(self.old)
         zero = D._store_vec((0, 0, 0))
@@ -562,9 +581,10 @@ class EndpointCarry(unittest.TestCase):
             for part, frame in zip(parts, frames, strict=False):
                 fields, _ = EC._start_carry_eligibility(self.old, part, Q(1), start=False)
                 saved = json.loads(frame)
-                self.assertEqual((saved['cell_literal_tokens'], saved['radial_layer_token'], saved['box'],
+                self.assertNotIn(fields[0][0], frame.decode())          # each cut is named, its text not repeated
+                self.assertEqual((saved['cell_literal_digests'], saved['radial_layer_token'], saved['box'],
                                   saved['eligibility_digest']),
-                                 (*fields[:3], EC.json_sha256([EC.END_CARRY_SCHEMA, fields, carry.limits])))
+                                 (EC._literal_digests(fields[0]), *fields[1:3], EC.json_sha256([EC.END_CARRY_SCHEMA, fields, carry.limits])))
             self.assertEqual(frames[0], frames[2])
             self.assertEqual(frames[0], frames[3])
             self.assertGreater(store.family_stats('end-carry')['reason_stats']['save_seconds'], 0)
@@ -746,7 +766,7 @@ class EndpointCarry(unittest.TestCase):
             self.assertEqual(tiny.reserved_bytes, 0)
             with patch.object(store, '_routine_poll', lambda: True), self.assertRaises(CancelledError):
                 carry.take(support, part)
-        path = next(Path(self.root).glob('*.end-carry.log'))
+        path = next(Path(self.root).glob('*.end-carry.cache'))
         with path.open('r+b') as stream:
             stream.seek(EC.SP.FRAME.size+10)
             original = stream.read(1)

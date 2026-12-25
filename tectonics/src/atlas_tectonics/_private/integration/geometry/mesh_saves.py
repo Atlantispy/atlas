@@ -7,14 +7,16 @@ functionals_parallel.FACES_VARIABLE, so a package change keeps or parks it with 
 instead of building it. Resume never redoes: an absent file is unfinished work and is built; a committed file that
 cannot be read or booked stops the run (the save stays for the next resume). Without the folder nothing is saved.
 
-The file is the record's bytes, committed whole by save_points.atomic_write, so a stop never leaves a part file under
-the name. Ruling (#91): the save format's own checks only, no resume-time digest. The native bytes are taken as
+The file is the record's length (eight bytes) and its zlib stream (#147: about a third of the text), committed whole by
+save_points.atomic_write, so a stop never leaves a part file under the name. A plain .json of an earlier build is still
+taken. Ruling (#91): the save format's own checks only, no resume-time digest. The native bytes are taken as
 written (the native mesh is its own encoding); a compact record is parsed and its supports checked (restored_record).
 """
 import hashlib
 import json
 import os
 import time
+import zlib
 from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from pathlib import Path
@@ -77,11 +79,21 @@ def restored_record(data, support_table, budget):
     return record
 
 
+def _compress(data, file):
+    """Write the length and the zlib stream a piece at a time, so the compressed text is never held."""
+    file.write(len(data).to_bytes(8, 'little'))
+    packer, view = zlib.compressobj(1), memoryview(data)
+    for at in range(0, len(data), 1 << 20):
+        file.write(packer.compress(view[at:at+(1 << 20)]))
+    file.write(packer.flush())
+
+
 class MeshSave:
     def __init__(self, folder, key, *, endpoint, compact):
         self.folder, self.key = folder, key
         self.endpoint, self.compact = endpoint, compact
-        self.path = folder/f'{key}.mesh-{SCHEMA.rsplit(".", 1)[1]}.json'
+        self.path = folder/f'{key}.mesh-r1.z'
+        self.plain = folder/f'{key}.mesh-r1.json'       # an earlier build's
 
     def _record(self, status, **details):
         record = _RUN.get()
@@ -99,16 +111,24 @@ is empty, raises. Metered, the read is a declared step whose closing reading bri
 bytes kept; the caller books them for their life (differential_mesh._owned_mesh, restored_record)."""
         try:
             SP.plain_path(self.folder, directory=True)
-            SP.plain_path(self.path, directory=False)
+            packed = os.path.lexists(self.path)
+            path = SP.plain_path(self.path if packed else self.plain, directory=False)
         except FileNotFoundError:                           # no save: unfinished work; any other error stops
             return None
-        size = self.path.stat().st_size
-        with ExitStack() as held:
-            held.enter_context(METER.burst(budget, size) if METER.active(budget) is not None
-                               else budget.reserve(size, category='differential-thermal-mesh-save-read'))
-            if not size:                                    # atomic_write never commits an empty record
-                raise ValueError(f'{self.path.name}: an empty saved differential mesh')
-            return self.path.read_bytes()
+        size = path.stat().st_size
+        with path.open('rb') as file, ExitStack() as held:
+            length = int.from_bytes(file.read(8), 'little') if packed else 0
+            held.enter_context(METER.burst(budget, size+length) if METER.active(budget) is not None
+                               else budget.reserve(size+length, category='differential-thermal-mesh-save-read'))
+            data = file.read()
+            if packed:
+                try:                                        # sized once: a decompressobj would hold the text twice
+                    data = zlib.decompress(data, bufsize=max(length, 1))
+                except zlib.error as error:
+                    raise ValueError(f'{path.name}: a damaged saved differential mesh') from error
+            if not data or packed and length != len(data):  # atomic_write never commits an empty record
+                raise ValueError(f'{path.name}: an empty or damaged saved differential mesh')
+            return data
 
     def save(self, data):
         """Commit the record whole (atomic_write) and report its write cost; a disk error is reported and the run
@@ -118,13 +138,14 @@ goes on without the save."""
             SP.ordinary_path(self.folder.parent, existing=True)
             self.folder.mkdir(exist_ok=True)
             SP.plain_path(self.folder, directory=True)
-            SP.atomic_write(self.path, data, encoding=None)
+            SP.atomic_write(self.path, lambda file: _compress(data, file), encoding=None)
+            stored = self.path.stat().st_size
         except (OSError, SP.SavePointRefused) as error:
             self._record('not saved', error=type(error).__name__)
             print(json.dumps(dict(stage='differential mesh save', saved=False,
                                   error=f'{type(error).__name__}: {error}')), flush=True)
             return
-        cost.add(len(data), began)
+        cost.add(stored, began)
         written = cost.record()
-        self._record('saved', bytes=written['written_bytes'], write_seconds=written['write_seconds'])
+        self._record('saved', bytes=len(data), stored_bytes=written['written_bytes'], write_seconds=written['write_seconds'])
         print(json.dumps(dict(stage='differential mesh save', saved=True, **written)), flush=True)

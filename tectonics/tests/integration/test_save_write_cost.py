@@ -5,7 +5,6 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
-from atlas_shared.execution import save_points as SP
 from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics._private.integration.heat import functionals_parallel as FP
 from atlas_tectonics.integration import endpoint_checkpoints as EC
@@ -13,11 +12,13 @@ from atlas_tectonics.integration import endpoint_checkpoints as EC
 
 class _Log:
     def __init__(self, entries, size):
-        self.pending_entries, self.pending_bytes, self.flushed = entries, size, 0
+        self.pending_entries, self.pending_bytes, self.file_bytes = entries, size, 1000
 
     def flush(self):
-        self.flushed, self.pending_entries, self.pending_bytes = self.pending_entries, 0, 0
-        return self.flushed
+        flushed, self.pending_entries = self.pending_entries, 0
+        self.file_bytes += self.pending_bytes//10       # a batch is stored compressed
+        self.pending_bytes = 0
+        return flushed
 
 
 class WriteCost(unittest.TestCase):
@@ -38,12 +39,35 @@ class WriteCost(unittest.TestCase):
         saves = EC.EndpointCheckpoints(self.folder, context={}, budget=WorkBudget(1 << 20))
         saves._query_log, saves._interface_log = _Log(3, 100), _Log(2, 40)
         saves.flush()
-        self.assertEqual((saves.written, saves.query_cost.bytes), (3, 100+SP.COMMIT.size))
-        self.assertEqual((saves.interface_written, saves.interface_cost.bytes), (2, 40+SP.COMMIT.size))
+        self.assertEqual((saves.written, saves.query_cost.bytes), (3, 10))
+        self.assertEqual((saves.interface_written, saves.interface_cost.bytes), (2, 4))
         saves._query_log = _Log(0, 0)
-        saves._interface_log = _Log(1, 7)
+        saves._interface_log = _Log(1, 70)
         saves.flush()                       # no queries waiting: the interfaces alone are counted again
-        self.assertEqual((saves.query_cost.bytes, saves.interface_cost.bytes), (100+SP.COMMIT.size, 47+2*SP.COMMIT.size))
+        self.assertEqual((saves.query_cost.bytes, saves.interface_cost.bytes), (10, 11))
+
+    def test_saves_named_log_by_earlier_builds_are_read_and_continued(self):
+        runtime = dict(execution_identity='a'*64, execution_runtime=dict(versions={}, binaries={}),
+                       interpreter_seed=dict(PYTHONHASHSEED='0', hash_randomization=0))
+
+        def opened():
+            return EC.EndpointCheckpoints(self.folder, context=SimpleNamespace(backend='serial'), budget=WorkBudget(64 << 20),
+                                          max_store_bytes=1 << 20, max_entries=64)
+        with mock.patch.object(EC, 'capture_runtime', return_value=runtime):
+            with opened() as saves:
+                saves.family_log('walls', 'w.v1', 'cw.v1').put({'row': 0}, b'first')
+            for path in self.folder.glob('*.cache'):
+                path.rename(path.with_suffix('.log'))
+            earlier = {path.name for path in self.folder.glob('*.log')}
+            with opened() as saves:
+                walls = saves.family_log('walls', 'w.v1', 'cw.v1')
+                self.assertEqual(walls.get({'row': 0}, saves.budget), b'first')
+                walls.put({'row': 1}, b'second')
+            self.assertEqual({path.name for path in self.folder.glob('*.log')}, earlier)    # a checkpoint names them
+            self.assertEqual([path.name.split('.', 1)[1] for path in self.folder.glob('*.cache')], ['0002.walls.cache'])
+            with opened() as saves:
+                walls = saves.family_log('walls', 'w.v1', 'cw.v1')
+                self.assertEqual([walls.get({'row': row}, saves.budget) for row in (0, 1)], [b'first', b'second'])
 
     def test_run_record_includes_the_last_batch_and_blob_outcomes(self):
         from atlas_tectonics._private.integration import run_prepared_restart as RUN
@@ -56,13 +80,17 @@ class WriteCost(unittest.TestCase):
                 limits=dict(max_store_bytes=1 << 20, max_entries=64), record=record, save=lambda: None) as owner:
             walls = owner.family_log('walls', 'w.v1', 'cw.v1', hold_entries=10)
             for row in range(2):
-                walls.put({'row': row}, b'wall')
+                walls.put({'row': row}, b'wall'*500)
+            owner.flush()
+            on_disk, = (path.stat().st_size for path in self.folder.glob('*.walls.cache'))
+            self.assertEqual((walls.cost.bytes, owner._used), (on_disk, on_disk))   # the quota counts what is stored
+            walls.put({'row': 2}, b'wall')
             for family in ('pressure', 'transport'):
                 owner.blob_before(family, 'b.v1', 'cb.v1', {'row': 1}, budget, lambda m, d: None)
             owner.blob_after('transport', {'m': 1}, b'payload', budget)
         result = record['completed_queries']
         self.assertEqual(set(result['families']), {'walls'})
-        self.assertEqual(result['families']['walls']['written'], 2)
+        self.assertEqual(result['families']['walls']['written'], 3)
         self.assertEqual(result['pressure']['status'], 'miss')
         self.assertEqual(result['transport']['status'], 'saved')
         for cost in (result['families']['walls'], result['transport']):
