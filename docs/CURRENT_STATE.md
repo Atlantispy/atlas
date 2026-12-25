@@ -1,6 +1,6 @@
 # Atlas: current development state
 
-**Source baseline** — `remake` on 25 December 2026, tectonics `0.1.0.dev757` and `atlas-shared` `0.1.57`.
+**Source baseline** — `remake` on 25 December 2026, tectonics `0.1.0.dev758` and `atlas-shared` `0.1.57`.
 
 GMP workers now compute piece volumes, first moments and projected faces for aggregate thermal meshes. With six workers, replaying saved IV2 supports through aggregation took 22.4% less wall time than in dev612. Total processor time stayed roughly flat. Peak logical bookings and sampled reply file sizes grew. The [comparison](../CHANGELOG.md#010dev614---2026-12-23) excludes cold setup, collars, face classification and packaging.
 
@@ -120,8 +120,8 @@ snapshot reader calls `public_float.enclosed`. `public_float.enclosed` specifies
 monotonicity rather than a universal one-ulp bound, though in supported
 fixed-wall cases a published temperature can lie up to `1 ulp(T_w)` outside the
 unprojected wall bound when the exact heat content stays inside the exact
-energy interval. Moving excess above `1e-9` still rejects only the `raw=True`
-`select` pass-through, not corrected arms. On the `dev336` `18,000`-row sweep,
+energy interval. Moving excess above `1e-9` is counted but doesn't reject a step.
+On the `dev336` `18,000`-row sweep,
 refusals fell from **778 to 0** (all `18,000` issued on `issued_F`, `0`
 `exact_Q_flux`), with `1,691` issued cases outside the stricter legacy `r1`
 bound (`913` already issued before, plus the `778` previously refused). On the

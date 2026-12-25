@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev758 - 2026-12-25
+
+### Fixed
+
+- A heat step that needs no correction no longer stops with "no admissible inward issue" because a cell ends outside the range of its own old temperature and its neighbours' new ones. Atlas already allowed that for corrected steps. It still counts those cells, and the step must still pass the fixed temperature limits and, when no heat enters or leaves, the energy decay checks (#138).
+
 ## 0.1.0.dev757 - 2026-12-25
 
 ### Changed

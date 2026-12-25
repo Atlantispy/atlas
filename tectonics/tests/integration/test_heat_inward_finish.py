@@ -144,6 +144,20 @@ class InwardFinish(unittest.TestCase):
             self.assertEqual(budget.reserved_bytes, entry)
         self.assertEqual(replay[0], replay[1])
 
+    def test_a_step_with_nothing_to_hold_issues_unchanged(self):
+        # Both ends finish warmer than the middle, but every cell is inside its fixed limits and the energy decays.
+        budget = WorkBudget(1 << 30)
+        owner, info = inward.finish(
+            old=[1., 5., 1.], capacity=[1.]*3, dt=1., source=[0.]*3, normalized_boundary={},
+            low_energy=[2, 3, 2], low_T=[2., 3., 2.], low_residual=[0]*3,
+            low_faces=[(0, 1, -1), (1, 2, 1)], low_conductances=[1., 1.], high_F=[-1.375, 1.375],
+            face_ids=['a', 'b'], target=TARGET, budget=budget)
+        with owner:
+            self.assertEqual((info['arm'], info['edited_faces'], info['solves'], info['moving_misses']),
+                             ('passthrough', 0, 0, 3))
+            self.assertEqual(info['decay'], [True]*3)
+        self.assertEqual(budget.reserved_bytes, 0)
+
     def test_issued_and_exact_steering(self):
         budget = WorkBudget(1 << 30)
         for oracle in (False, True):

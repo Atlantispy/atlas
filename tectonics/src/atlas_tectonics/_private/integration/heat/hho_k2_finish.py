@@ -431,8 +431,6 @@ class _Finish:
         lo, hi = _box(self.initial, t, self.faces, self.fixed)
         excess = np.maximum(lo-t, t-hi)
         misses = int(np.count_nonzero(excess > 1e-9))
-        if raw and misses:
-            return False
         signs = _decay(self.ar, self.old, stock, self.cap, t) if self.closed else []
         if not raw and self.closed:
             self._decay = signs
