@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev762 - 2026-12-25
+
+### Changed
+
+- A copied or restarted run can now change, add or remove `ATLAS_RESOURCES` without redoing finished steps. The new resource setting is still validated and recorded, applies from the restart onwards, and other audited environment settings (including other `ATLAS_*` settings) still have to match. This also helps saves that were not copied: before, changing `ATLAS_RESOURCES` made Atlas redo their finished steps. (#144)
+
 ## 0.1.0.dev761 - 2026-12-25
 
 ### Changed

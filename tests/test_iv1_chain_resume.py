@@ -3007,6 +3007,100 @@ class ChainRestartTests(unittest.TestCase):
         self.assertEqual(json.loads(Path(out_arb['journal']).read_bytes())['resume']['reason'],
                          '1-root-producer: its command differs')
 
+    def test_copied_save_allows_atlas_resources_change_only(self):
+        four = ['1-root-producer', '2-root-reader', '3-root-finalise', '4-root-adopt']
+
+        def start_save(name, resources):
+            made = _build_home(self.root / f'ws_{name}', save=self.root / 'saves' / name)
+            if resources is not None:
+                made['config']['environment']['ATLAS_RESOURCES'] = resources
+                made['config_ref'] = _write_json(Path(made['config_ref']['path']), made['config'])
+            rc, out = _run_chain_inprocess(
+                made['config_ref'], made, live_procs=[],
+                env_override={'TEST_CHAIN_FAIL_STEP': '5-interval-producer'},
+            )
+            self.assertEqual(rc, 1, out)
+            return made
+
+        def copy_and_restart(src, name, *, resources='keep', exact=None, env_override=None, lowercase_old=False):
+            copied_home = self.root / 'saves' / name
+            shutil.copytree(src['home'], copied_home)
+            j_copied = copied_home / 'attempts' / 'initial' / 'journal' / 'CHAIN-JOURNAL.json'
+            if lowercase_old:
+                doc = json.loads(j_copied.read_bytes())
+                doc['environment']['atlas_resources'] = doc['environment'].pop('ATLAS_RESOURCES')
+                _write_json(j_copied, doc)
+            cfg = copy.deepcopy(src['config'])
+            if resources is None:
+                cfg['environment'].pop('ATLAS_RESOURCES', None)
+            elif resources != 'keep':
+                cfg['environment']['ATLAS_RESOURCES'] = resources
+            if exact is not None:
+                cfg['environment']['ATLAS_EXACT_ARITHMETIC'] = exact
+            cfg_ref = _write_json(self.root / f'cfg_{name}.json', cfg)
+            copied_env = dict(src, home=copied_home)
+            with _fast_chain_patches(copied_env, live_procs=[]):
+                staged = chain_restart.stage_restart(
+                    source_journal=j_copied,
+                    config_template=cfg_ref['path'],
+                    config_template_sha256=cfg_ref['sha256'],
+                    package_root=copied_env['pkg'],
+                    target_home=copied_home,
+                    launch=False,
+                )
+            self.assertTrue(staged['ok'], staged)
+            rc, out = _run_chain_inprocess(
+                staged['config'], copied_env, live_procs=[], env_override=env_override,
+            )
+            journal = json.loads(Path(out['journal']).read_bytes()) if 'journal' in out else {}
+            return rc, out, journal, copied_home
+
+        with mock.patch.dict(os.environ):
+            os.environ.pop('ATLAS_RESOURCES', None)
+            src = start_save('res_src', 'manual,cores=4,memory_gib=4')
+
+            # Changed ATLAS_RESOURCES on a copied save continues and records the new value.
+            rc, out, doc, copied = copy_and_restart(src, 'res_changed', resources='manual,cores=2,memory_gib=2')
+            self.assertEqual((rc, out['status'], doc['resume']['reused']), (0, 'PASS', four), out.get('stop'))
+            self.assertEqual(doc['environment']['ATLAS_RESOURCES'], 'manual,cores=2,memory_gib=2')
+            self.assertEqual(len(doc['save_roots']), 2)
+            self.assertTrue(iv1_chain.same_path(doc['save_roots'][1], copied))
+
+            # Removed ATLAS_RESOURCES on a copied save continues and omits it from the journal.
+            rc, out, doc, _ = copy_and_restart(src, 'res_removed', resources=None)
+            self.assertEqual((rc, out['status'], doc['resume']['reused']), (0, 'PASS', four), out.get('stop'))
+            self.assertNotIn('ATLAS_RESOURCES', doc['environment'])
+
+            # Case-variant key in the earlier journal also matches cleanly on Windows.
+            rc, out, doc, _ = copy_and_restart(
+                src, 'res_case', resources='manual,cores=2,memory_gib=2', lowercase_old=True,
+            )
+            self.assertEqual((rc, out['status'], doc['resume']['reused']), (0, 'PASS', four), out.get('stop'))
+            self.assertEqual(doc['environment']['ATLAS_RESOURCES'], 'manual,cores=2,memory_gib=2')
+
+            # Added ATLAS_RESOURCES on a copied save continues and records the new value.
+            src_none = start_save('res_none', None)
+            rc, out, doc, _ = copy_and_restart(src_none, 'res_added', resources='manual,cores=2,memory_gib=2')
+            self.assertEqual((rc, out['status'], doc['resume']['reused']), (0, 'PASS', four), out.get('stop'))
+            self.assertEqual(doc['environment']['ATLAS_RESOURCES'], 'manual,cores=2,memory_gib=2')
+
+            # Changing ATLAS_RESOURCES cannot mask an ATLAS_EXACT_ARITHMETIC mismatch.
+            rc, out, _, _ = copy_and_restart(
+                src, 'res_exact_bad', resources='manual,cores=2,memory_gib=2', exact='python',
+            )
+            self.assertEqual((rc, out['status']), (1, 'STOPPED'))
+            self.assertIn('moved save setup differs', out['stop'])
+            self.assertIn('environment', out['stop'])
+
+            # Changing ATLAS_RESOURCES cannot mask a NUMBA_CACHE_DIR mismatch.
+            rc, out, _, _ = copy_and_restart(
+                src, 'res_numba_bad', resources='manual,cores=2,memory_gib=2',
+                env_override={'NUMBA_CACHE_DIR': str(self.root / 'changed_numba')},
+            )
+            self.assertEqual((rc, out['status']), (1, 'STOPPED'))
+            self.assertIn('moved save setup differs', out['stop'])
+            self.assertIn('environment', out['stop'])
+
     def test_short_and_unresolved_paths_in_staging_and_mixed_restart(self):
         long_root = self.root / 'runneradmin_long_home'
         long_root.mkdir()

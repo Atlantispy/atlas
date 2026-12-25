@@ -188,8 +188,8 @@ end-check-removal-r1 errata 1 s5, decision 275; r12 build review R-5):
          count; the store tests each entry when asked for it (ruling 7). Never across a package change (M-1, taken
          further; decision 299); there, and when absent or false, as r13. The checkpointed query files are still
          required unchanged; `final` still refuses any leftover.
-  RUNQ   the resume key compares the audited environment without the queue's own RUNQ_* values (decision 298); they
-         are still journaled.
+  RUNQ   the resume key compares the audited environment without the queue's own RUNQ_* values (decision 298) or
+         ATLAS_RESOURCES; both are still journaled.
   B7     the package files are hashed once at the start: record_check reads RECORD's digests against tree_digest's
          (S-6b), sizes by stat. C4 (errata 1 s5) is the checkpoint of the three run trees in `passed`, not a package
          hash: no package tree is hashed after a step in r13, so nothing is removed (notes).
@@ -318,7 +318,7 @@ Fast-loop r1 (W1+W2), driver only:
   R1     config resume_from {path, sha256}: the earlier journal is read, never written. In order, a step is reused
          only if it is journaled exit 0 with its accepted status and a checkpoint, its argv equals the one this
          driver would launch, every journaled output re-hashes, and package tree, interpreter tree, profile sha,
-         execution identity and audited environment equal the earlier journal's. The acceptance after each step
+         execution identity and audited environment (except RUNQ_* and ATLAS_RESOURCES) match. The acceptance after each step
          runs unchanged on the bytes on disk; only the launch is skipped. Before the first launch the trees must
          hold every checkpointed file unchanged; anything else is a leftover: journaled with digests, then renamed
          out of the trees into <attempt parent>/aN (resume-aside-N before dev716). Never deleted or rewritten. Resume refuses (a
@@ -2324,8 +2324,10 @@ class Chain:
         equal at the earlier run's start (K43, decisions 273, 275: the end half is gone; nothing writes end values)."""
         pre, old = self.journal['pre_checks'], self.earlier.get('pre_checks')
 
-        def kept(env):      # decision 298: the queue's values differ from ticket to ticket and no step reads them
-            return {k: v for k, v in env.items() if not k.upper().startswith('RUNQ_')} if type(env) is dict else env
+        def kept(env):      # decision 298 / #144: ticket values and ATLAS_RESOURCES may differ between runs
+            return ({k: v for k, v in env.items()
+                     if not k.upper().startswith('RUNQ_') and k.upper() != 'ATLAS_RESOURCES'}
+                    if type(env) is dict else env)
         pairs = {'profile': (self.profile_sha, self.earlier.get('profile_sha256')),
                  'environment': (kept(self.journal['environment']), kept(self.earlier.get('environment'))),
                  'package tree': (member(pre, 'package', 'tree_sha256'), member(old, 'package', 'tree_sha256')),
