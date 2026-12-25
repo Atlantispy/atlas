@@ -1545,6 +1545,23 @@ class ChainRestartTests(unittest.TestCase):
             _run_chain_inprocess(made['config_ref'], made, env_override={'TEST_CHAIN_FAIL_STEP': fail} if fail else None)
             return made, Path(made['config']['journal_directory']) / 'CHAIN-JOURNAL.json'
 
+        def checkpoints_outside(journal, made):
+            """A journal that names its checkpoints in a folder outside the save is not continued."""
+            doc = json.loads(journal.read_bytes())
+            for step in doc['steps']:
+                if step.get('checkpoint'):
+                    at = Path(step['checkpoint']['path'])
+                    there = self.root / 'outside' / made['home'].name / at.parent.parent.name
+                    if not there.exists():
+                        shutil.copytree(at.parent, there)
+                    step['checkpoint']['path'] = str(there / at.name)
+            twin = journal.with_name('twin.json')
+            twin.write_bytes(json.dumps(doc).encode('utf-8'))
+            _, code, stopped = restart(twin, made)
+            self.assertEqual(code, 1)
+            self.assertRegex(stopped['stop'], 'not inside.*outside')
+            return stopped
+
         this_reader = self.root / 'this_atlas' / 'check3_reader.py'      # this Atlas's own reader (the fixtures' stand-in)
         this_reader.parent.mkdir()
         shutil.copyfile(env['config']['check3']['reader']['path'], this_reader)
@@ -1682,19 +1699,7 @@ class ChainRestartTests(unittest.TestCase):
         self.assertEqual((code, s3['package_change'], d3['resume']['reused']), (1, False, four + ['5-interval-producer']))
         self.assertNotIn('package_change', json.loads(Path(s3['issue_record']['path']).read_bytes()))
         self.assertNotIn('package_change', d3['resume'])
-        # ... and with the checkpoints it names outside the save, none is taken
-        doc = json.loads(Path(s3['journal']).read_bytes())
-        for step in doc['steps']:
-            if step.get('checkpoint'):
-                there = self.root / 'outside' / Path(step['checkpoint']['path']).parent.parent.name
-                if not there.exists():
-                    shutil.copytree(Path(step['checkpoint']['path']).parent, there)
-                step['checkpoint']['path'] = str(there / Path(step['checkpoint']['path']).name)
-        twin = Path(s3['journal']).with_name('twin.json')
-        twin.write_bytes(json.dumps(doc).encode('utf-8'))
-        _, code, outside = restart(twin, new)
-        self.assertEqual(code, 1)
-        self.assertRegex(outside['stop'], 'not inside.*outside')
+        checkpoints_outside(Path(s3['journal']), new)                       # moved here
         shutil.rmtree(v1)                                                    # the first checkout gone altogether
         s4, code, d4 = restart(Path(s3['journal']), new)
         self.assertEqual((code, d4['status'], d4['resume']['rerun_from']), (0, 'PASS', '7-interval-finalise'), d4.get('stop'))
@@ -1720,6 +1725,7 @@ class ChainRestartTests(unittest.TestCase):
 
         live, j_live = first_run('live', before=with_layout('--pi1-tree-sha256', '0' * 64))
         killed(j_live)
+        self.assertNotIn('save_roots', checkpoints_outside(j_live, live))    # neither moved nor rebased
         _write_lf(live['interp_dir'] / 'new_library.txt', 'newer\n')
         staged, code, doc = restart(j_live, live)
         self.assertEqual((code, doc['resume']['reused'], doc['resume']['package_change']['upgrade']['changed']),

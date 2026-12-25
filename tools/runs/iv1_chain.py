@@ -3053,13 +3053,20 @@ class Chain:
         self.checkpoint_cost.seconds += step_cost.seconds
         self.journal['checkpoint_write_cost'] = self.checkpoint_cost.record()
 
+    def imported_save(self):
+        """The folder of a save taken as data or moved here, or None for a save its owner continues in place."""
+        if self.move is not None or not self.config.get('data_only'):
+            return self.move and self.move[2]
+        SP, = shared_modules(self.config['package']['root'], ('atlas_shared.execution.save_points',))
+        return SP.save_root(self.profile)
+
     def settle(self, final=False):
         """R1 before the first launch: every file of the last reused checkpoint unchanged; the rest are leftovers,
         journaled with sizes (r16 D1) and then renamed aside. final (nothing launched): there must be none."""
         if self.continuation is True:                                   # K1: checked once at the start instead
             return
         before = (dict.fromkeys(self.trees) if self.checkpoint is None else
-                  read_checkpoint(self.checkpoint, save=self.move and self.move[2]))
+                  read_checkpoint(self.checkpoint, save=self.imported_save()))
         # A child can report success before driver acceptance stops. R4 journals predate checkpoints.
         stopped_journal = self.earlier.get('status') == 'STOPPED' and self.earlier.get('schema') != CONTINUE_FROM
         produced = [Path(path) for step in self.earlier['steps']
@@ -4460,7 +4467,7 @@ def intent_digest(intent):
 
 def read_checkpoint(ref, seen=None, save=None):
     """The full list a checkpoint stands for. ``seen`` carries the last list read to the next call, which changes it in place.
-    ``save``: the folder of a save that was moved here. The first file read must be one of its own, each other beside it."""
+    ``save``: the folder of a save that came from elsewhere (Chain.imported_save). The first file read must be one of its own, each other beside it."""
     seen = {} if seen is None else seen
     path, digest, later, folder = Path(ref['path']), ref['sha256'], [], save
     while digest not in seen:
@@ -4632,7 +4639,7 @@ class MixedRestart:
         aside = free_aside(chain.attempt.parent)
         groups, intervals = {}, []
         active_attempt = tree_inventory(chain.attempt, hashed=False)[2]
-        read = functools.partial(read_checkpoint, seen={}, save=chain.move and chain.move[2])
+        read = functools.partial(read_checkpoint, seen={}, save=chain.imported_save())
         previous_attempt = checkpoint_attempt(accepted[-1], read)
         missing_attempt = sorted(k for k, v in previous_attempt.items() if active_attempt.get(k) != v)
         require(not missing_attempt, f'earlier adopted attempt changed or vanished: {missing_attempt[:5]}')

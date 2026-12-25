@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev751 - 2026-12-25
+
+### Fixed
+
+- A save named only by its journal now has the same limit on its checkpoint files as a moved save, even when nothing about it has moved: Atlas opens only ordinary files inside the save (#144).
+
 ## 0.1.0.dev750 - 2026-12-25
 
 ### Fixed
