@@ -210,7 +210,7 @@ def _route2_fixture(folder, admitted):
         'workload_exit_code': 0,
         'cleanup': {'remaining': [], 'action_errors': []},
         'limits': SG.guardian_limits(admitted),
-        'sampled_peak_bytes': {SG.TREE_PEAK: 123456},
+        'sampled_peak_bytes': {'parent_rss': 123456, 'process_tree_rss': 999999},
     }
     control_row = {'schema': 'atlas.private.continuation-guard-control.r1'}
     rows = {'profile': profile_row, 'run': run_row, 'guard': guard_row, 'control': control_row}

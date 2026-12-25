@@ -1713,12 +1713,11 @@ def main(argv=None):
             'the earlier profile needs its path, its SHA-256 and a measurement seed (D-3)')
     if args.reuse_previous_run is not None:
         seed[SEED_ACROSS] = {'path': args.reuse_previous_run, 'sha256': args.reuse_previous_run_sha256}
-    gate_args = bool(args.peak_records) or args.booking_bytes is not None or args.booking_basis is not None
+    gate_args = args.booking_bytes is not None or args.booking_basis is not None
     SG.require(not (gate_args and args.workload), 'the start gate is decided by whoever launches, not the child')
     # Decided before anything is read or made; a launch always needs one, a printed command only if asked.
-    gate = (SG.stage_decision(SG.stage_key(args.mode, interval_number(args.mode, args.interval)),
-                              records=args.peak_records,
-                              booking_bytes=args.booking_bytes, booking_basis=args.booking_basis)
+    gate = (SG.decide(SG.stage_key(args.mode, interval_number(args.mode, args.interval)),
+                      booking=(args.booking_bytes, args.booking_basis) if gate_args else None)
             if args.launch or gate_args else None)
     profile = FreshProfile.read(args.profile, args.profile_sha256, args.save_root)
     with admitted((profile.record()['store_directory'],)):

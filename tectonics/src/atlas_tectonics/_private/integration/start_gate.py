@@ -7,9 +7,9 @@ rule used for queued runs:
     gate = predicted peak + ceil(predicted peak / 5) + 1 GiB free floor + 1 GiB allowance
 
 The allowance leaves room for small jobs that start after this one. The predicted peak is the largest
-guard-sampled tree peak of a completed PASS of the same step, stage and interval, from the run records the
-caller names. Only when there is no such record does an explicit declared booking stand in; with
-neither, the gate refuses. Nothing is defaulted, and a record that is not a completed PASS of that step, stage
+guard-sampled main-process peak of a completed PASS of the same step, stage and interval, from the run records
+the caller names (route2_gate): workers are not counted, because a run drops those that do not fit. Only when
+there is no such record does an explicit declared booking stand in; with neither, the gate refuses. Nothing is defaulted, and a record that is not a completed PASS of that step, stage
 and interval is refused rather than skipped (the caller reads its own records and passes their peaks here).
 
 The in-run guards are what protect the machine: the tree-RSS cap and the logical ledger the resources gate
@@ -21,14 +21,12 @@ Production also requires seed 0 (parallel_binding raises without it; parallel_se
 serial under a random seed), so every stage start is admitted only when hash randomisation is off, and the
 admitted record carries that flag.
 
-Route (1) (launch_fresh_interval, run_fresh_interval, reopen_fresh_restart): stage_peaks reads the launcher's
-own stage records, the launcher decides and admits before it writes anything, and hands the decision to each
-guarded child (ARGUMENT); the child admits it again against its own free memory at its start and records the
-admitted dict, with start_available_bytes in its guard_limits holding that gate.
+Route (1) (run_fresh_interval, reopen_fresh_restart) starts from a declared booking. The launcher decides and
+admits before it writes anything, and hands the decision to each guarded child (ARGUMENT); the child admits it
+again against its own free memory at its start and records the admitted dict, with start_available_bytes in its guard_limits holding that gate.
 """
 import json
 import sys
-from hashlib import sha256
 from pathlib import Path
 
 from atlas_shared.errors import AtlasError
@@ -109,12 +107,9 @@ def admit(decision, available_bytes, flags=None):
     return dict(decision, available_bytes=available_bytes, hash_randomization=0)
 
 
-STAGE_SCHEMA = 'atlas.private.fresh-interval-stage.r1'
-STAGE_PASS = ('ADOPTED', 'ADOPTED_WIDTH_GATE_STOP_BEFORE_INTERVAL_2')
-STAGE_STEPS = ('runner', 'reader', 'finalise', 'adopt')
-GUARDED_STEPS = ('runner', 'reader')
-# The guard (private_heat_continuation_guard_r3) samples {parent_rss, process_tree_rss}; the gate predicts the tree.
-TREE_PEAK = 'process_tree_rss'
+# The guard samples {parent_rss, process_tree_rss}. The gate predicts the main process: a run whose workers do not
+# fit drops them, and the prediction's fifth leaves room for one.
+MAIN_PEAK = 'parent_rss'
 ARGUMENT = '--start-gate'
 
 
@@ -123,58 +118,13 @@ def stage_key(stage, interval):
     return {'route': 'fresh-interval', 'stage': stage, 'interval': interval}
 
 
-def _stage_peak(record, key):
-    """The larger guarded step's sampled peak of a completed PASS record of key's stage and interval, else None."""
-    steps = record.get('steps') if type(record) is dict else None
-    if not (type(steps) is list and all(type(step) is dict for step in steps) and
-            tuple(step.get('name') for step in steps) == STAGE_STEPS and all(step.get('ok') is True for step in steps)
-            and record.get('schema') == STAGE_SCHEMA and record.get('status') in STAGE_PASS and
-            record.get('stage') == key['stage'] and type(record.get('interval')) is int and
-            record.get('interval') == key['interval']):
-        return None
-    resources = [step.get('resources') for step in steps if step['name'] in GUARDED_STEPS]
-    samples = [item.get('sampled_peak_bytes') if type(item) is dict else None for item in resources]
-    peaks = [sample.get(TREE_PEAK) if type(sample) is dict else None for sample in samples]
-    sized = [peak for peak in peaks if type(peak) is int and peak > 0]
-    return max(sized) if sized and len(sized) == len(peaks) else None
-
-
-def stage_peaks(paths, key):
-    """(source, peak) for decide() from the stage records a launcher was given (--peak-record).
-
-    Each record must be a completed PASS of key's stage and interval: the stage schema, status ADOPTED (or the
-    width gate stop, which is adopted too), its four steps in order and all ok, and both guarded steps with a
-    positive integer guard-sampled process-tree peak (resources.sampled_peak_bytes.process_tree_rss). Its peak
-    is the larger of the two, the stage peak. A record that does
-    not qualify refuses; it is never skipped. The source is the resolved path and the SHA-256 of the bytes read.
-    """
-    found = []
-    for path in paths:
-        path = Path(path).resolve()
-        raw = path.read_bytes()
-        try:
-            record = json.loads(raw)
-        except ValueError:
-            record = None
-        peak = _stage_peak(record, key)
-        require(peak is not None, f'stage peak record did not qualify for {key}: {path}')
-        found.append(('%s sha256=%s' % (path, sha256(raw).hexdigest()), peak))
-    return found
-
-
-def stage_decision(key, *, records=(), booking_bytes=None, booking_basis=None):
-    """decide() for one route (1) stage from its named records and a declared booking (both parts or neither)."""
-    booking = None if booking_bytes is None else (booking_bytes, booking_basis)
-    return decide(key, measured=stage_peaks(records, key), booking=booking)
-
-
-def add_arguments(parser, *,
-                  peak_help='a completed PASS stage-<stage>.json of the same stage and interval (repeatable)',
-                  bytes_help='declared stage peak in bytes, used only without a record',
+def add_arguments(parser, *, peak_help=None, bytes_help='declared stage peak in bytes',
                   basis_help='where that booking comes from (recorded with it)'):
-    """The by-need gate's launch options; a booking is used only when no record is given."""
-    parser.add_argument('--peak-record', type=Path, action='append', default=[], dest='peak_records',
-                        help=peak_help)
+    """The by-need gate's launch options. ``peak_help``: for an entry that also takes completed records
+    (--peak-record), whose peak is used before a booking."""
+    if peak_help is not None:
+        parser.add_argument('--peak-record', type=Path, action='append', default=[], dest='peak_records',
+                            help=peak_help)
     parser.add_argument('--booking-bytes', type=int, help=bytes_help)
     parser.add_argument('--booking-basis', help=basis_help)
 
@@ -216,7 +166,7 @@ def child_limits(text):
     except ValueError:
         decision = None
     require(type(decision) is dict and 'limits' in decision,
-            'this run has no start gate decision with memory limits: launch it with --peak-record or a booking')
+            'this run has no start gate decision with memory limits: launch it with a booking or a peak record')
     return guardian_limits(decision)
 
 

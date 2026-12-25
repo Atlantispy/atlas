@@ -118,7 +118,7 @@ def _validate(key, snapshots):
                guard['workload_exit_code'] == 0 and guard.get('cleanup') == {'remaining': [], 'action_errors': []}
                and 'cleanup_error' not in guard and guard.get('limits') == limits,
                'unclean terminal guard evidence')
-    peak = guard.get('sampled_peak_bytes', {}).get(SG.TREE_PEAK)
+    peak = guard.get('sampled_peak_bytes', {}).get(SG.MAIN_PEAK)
     output = Path(bindings['run']['path']).parent
     basename = 'run' if step == 'producer' else 'reopen'
     SG.require(not (output/(basename+'.cancel')).exists() and not (output/(basename+'.guard-abort.json')).exists(),

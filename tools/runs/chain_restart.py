@@ -154,7 +154,43 @@ def _bookings_from_steps(earlier, source_k):
     return extracted
 
 
-def _resolve_continuation_bookings(earlier, journal_path, home, template, bookings_arg, source_k, target_n):
+def _saved_attempts(earlier, profile, written_at):
+    """The output folders of the run in this save (#145): the live one, then those its journals record as set aside or
+    parked by a restart. ``profile`` names the save where it now is, ``written_at`` where it was first written if elsewhere; an
+    earlier journal that is not in the save ends the search."""
+    save, attempts = SP.save_root(profile), [Path(profile['output_directory'])]
+    while True:
+        leftovers = chain.member(earlier, 'resume', 'leftovers') or {}
+        if leftovers.get('moved'):
+            attempts.append(Path(leftovers['aside'], 'attempt'))
+        archive = chain.member(earlier, 'resume', 'mixed', 'archive')
+        if archive:
+            attempts += [Path(archive, 'attempt'), Path(archive, 'trailing', 'attempt')]
+        ref = chain.member(earlier, 'resume', 'from')
+        if not ref or not chain.inside(ref['path'], save) or not os.path.lexists(ref['path']):
+            return attempts
+        earlier, _ = chain.read_journal(chain.ordinary_file(ref['path'], save), ref['sha256'], save=save)
+        earlier = SP.relocate(earlier, chain.written_root((SP, written_at or save), earlier), save)
+
+
+def _saved_peak_booking(attempts, save, k, kind):
+    """A new stage's booking from interval k's guard records in ``attempts``, or None where they hold no peak (#145):
+    the main process's highest, since a run whose workers do not fit drops them."""
+    record = Path(chain.folder(kind, chain.stage_name(k)), 'run.guard.json' if kind == 'run' else 'reopen.guard.json')
+    found = []
+    for path in (attempt/record for attempt in attempts):
+        if os.path.lexists(path):
+            peak = chain.member(chain.read_json(chain.ordinary_file(path, save))[0], 'sampled_peak_bytes', 'parent_rss')
+            if type(peak) is int and peak > 0:
+                found.append((peak, str(path)))
+    if not found:
+        return None
+    peak, path = max(found)
+    return {'bytes': peak, 'basis': f'highest main-process memory of interval {k}: {path}'}
+
+
+def _resolve_continuation_bookings(earlier, journal_path, home, profile, written_at, template, bookings_arg, source_k,
+                                   target_n):
     tmpl_bookings = template.get('bookings')
     _require(isinstance(tmpl_bookings, dict), 'config template lacks a bookings mapping')
     override = _parse_json_mapping(bookings_arg, 'bookings') if bookings_arg is not None else {}
@@ -179,11 +215,15 @@ def _resolve_continuation_bookings(earlier, journal_path, home, template, bookin
         if stage in override:
             _require(_validate_booking_entry(stage, override[stage]) == resolved[stage],
                      f'continuation cannot modify preserved stage {stage!r} booking')
-    for stage in target_stages:
-        if stage in resolved:
-            continue
+    kinds = {stage: 'reader' if stage.startswith('reader-') else 'run' for stage in target_stages if stage not in resolved}
+    needed = {kind for stage, kind in kinds.items() if stage not in override}
+    attempts = _saved_attempts(earlier, profile, written_at) if needed else ()
+    saved = {kind: _saved_peak_booking(attempts, SP.save_root(profile), source_k, kind) for kind in needed}
+    for stage, kind in kinds.items():
         if stage in override:
             raw = override[stage]
+        elif saved[kind]:
+            raw = saved[kind]
         elif stage in tmpl_bookings:
             raw = tmpl_bookings[stage]
         else:
@@ -703,12 +743,13 @@ def _load_common_inputs(
     issue_map = target = None
     data_only = imported is not None and not imported[5]     # a save named by its journal alone, not its owner's
     here = {'copied': False, 'write_pth': None, 'data_only': data_only, 'target': None,
+            'written_at': None,
             'sent_root': template['package'].get('root')}
     if target_home is not None:     # #126: a home other than the one recorded is that save, shared or moved here
         check_config.pop('save_root', None)
         SP, = chain.shared_modules(pkg_root, ('atlas_shared.execution.save_points',))
         target, profile_at = os.path.abspath(target_home), SP.save_root(source_profile)
-        here['target'] = target
+        here['target'], here['written_at'] = target, profile_at
         # each record from where it was written: the profile at its own root, the journal at its last save_roots entry,
         # the template's issue record where the template was staged
         journal_at = chain.written_root((SP, profile_at), earlier)
@@ -1256,7 +1297,7 @@ def stage_continuation(
         _verify_adopted_records(source_trees, source_k)
 
         staged_bookings = _resolve_continuation_bookings(
-            earlier, journal_path, home, template, bookings, source_k, extend_to,
+            earlier, journal_path, home, source_profile, here['written_at'], template, bookings, source_k, extend_to,
         )
         check_config['intervals'] = extend_to
         check_config['continuation'] = {'source_intervals': source_k}

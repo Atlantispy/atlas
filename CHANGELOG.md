@@ -3,6 +3,17 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev786 - 2026-12-25
+
+### Fixed
+
+- A run is no longer refused at the start, or kept waiting, because memory for all its workers isn't free. The start check now predicts the main process's memory, and the run uses as many workers as fit. This covers intervals added with `--extend-to` and the prepared-restart commands' `--peak-record` (#145).
+- `chain_restart.py --extend-to` takes the new interval's bookings from the save's own last interval, so a bookings file is no longer needed. `--bookings-json` still overrides them. A template's bookings for a new interval are used only when the save has no memory record (#145).
+
+### Removed
+
+- `--peak-record` from the fresh-interval producer and reader commands, with the stage-record reader behind it. Nothing writes those records any more. The two commands start from a booking, as the chain already does (#145).
+
 ## 0.1.0.dev785 - 2026-12-25
 
 ### Fixed

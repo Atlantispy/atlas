@@ -4465,6 +4465,48 @@ class ChainRestartTests(unittest.TestCase):
             self.assertFalse(refused_missing_b['ok'])
             self.assertIn('booking', refused_missing_b['reason'])
 
+        # 1c') #145: a new stage's booking is the main process's highest peak in the save's own last interval, over
+        # the attempts its journals record (this one's aside, and an earlier one's mixed restart, both written before
+        # the save moved here); a neighbouring folder they do not name is never read. It replaces a template's
+        # figure, and one named for this continuation replaces it
+        def peaks(parent, tree):
+            return {'sampled_peak_bytes': {'parent_rss': parent, 'process_tree_rss': tree}}
+        guard, old = 'run-interval-0002/run.guard.json', self.root/'where-it-was'
+        kept = {path: path.read_bytes() for path in (
+            env['home']/'outputs'/guard, env['home']/'outputs/reader-interval-0002/reopen.guard.json')}
+        for path, value in zip(kept, (peaks(3000, 90000), peaks(700, 800)), strict=True):
+            _write_json(path, value)
+        aside = _write_json(env['home']/'a2/attempt'/guard, peaks(4000, 60000))
+        parked = _write_json(env['home']/'a3/trailing/attempt'/guard, peaks(5000, 60000))
+        for stray in ('a1', 'a2-backup'):
+            _write_json(env['home']/stray/'attempt'/guard, peaks(9000, 90000))
+        (env['home']/'a4/attempt'/guard).parent.mkdir(parents=True)
+        (env['home']/'a4/attempt'/guard).write_text('not a record')
+        first = _write_json(env['home']/'attempts/one/journal/CHAIN-JOURNAL.json', {
+            **j2, 'resume': {'mixed': {'archive': str(old/'a3')}}})
+        profile = json.loads((env['tmp']/'profile.json').read_bytes())
+        given = {'bytes': 4321, 'basis': 'given'}
+        moved = {'aside': str(env['home']/'a2'), 'moved': True}
+        both = {'leftovers': moved, 'from': {'path': first['path'], 'sha256': first['sha256']}}
+        gone = {'leftovers': moved, 'from': {'path': str(old/'gone.json'), 'sha256': first['sha256']}}
+        for template, override, resume, producer, source in (
+                (env['config_ref'], None, both, 5000, parked), (cfg3_ref, None, both, 5000, parked),
+                (cfg3_ref, None, gone, 4000, aside), (cfg3_ref, None, None, 3000, None),
+                (cfg3_ref, {'interval3': given}, both, 4321, None)):
+            with _fast_chain_patches(env):
+                bookings = chain_restart._resolve_continuation_bookings(
+                    {**j2, 'resume': resume}, j2_path, env['home'], profile, str(old),
+                    json.loads(Path(template['path']).read_bytes()), override, 2, 3)
+            self.assertEqual(bookings['reader-interval3']['bytes'], 700)
+            self.assertEqual(bookings['interval3']['bytes'], producer)
+            if source is not None:
+                self.assertIn(source['path'], bookings['interval3']['basis'])
+        for path, raw in kept.items():
+            path.write_bytes(raw)
+        for name in ('a1', 'a2', 'a2-backup', 'a3', 'a4', 'attempts/one'):
+            shutil.rmtree(env['home']/name)
+
+        with _fast_chain_patches(env):
             refused_mod_b = chain_restart.stage_continuation(
                 source_journal=j2_path, config_template=cfg3_ref['path'],
                 package_root=env['pkg'], extend_to=3,

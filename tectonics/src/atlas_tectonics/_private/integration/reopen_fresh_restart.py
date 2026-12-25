@@ -1445,11 +1445,10 @@ def main(argv=None):
     reusing = args.reuse_previous_run is not None
     reuse_previous = ((args.reuse_previous_run, args.reuse_previous_run_sha256, args.reuse_identity_override)
                       if reusing else None)
-    gate_args = bool(args.peak_records) or args.booking_bytes is not None or args.booking_basis is not None
+    gate_args = args.booking_bytes is not None or args.booking_basis is not None
     # Decided before anything is read or made; a launch always needs one, a printed command only if asked.
-    gate = (SG.stage_decision(SG.stage_key(args.mode, F.interval_number(args.mode, args.interval)),
-                              records=args.peak_records,
-                              booking_bytes=args.booking_bytes, booking_basis=args.booking_basis)
+    gate = (SG.decide(SG.stage_key(args.mode, F.interval_number(args.mode, args.interval)),
+                      booking=(args.booking_bytes, args.booking_basis) if gate_args else None)
             if args.launch or gate_args else None)
     profile = F.FreshProfile.read(args.profile, args.profile_sha256, args.save_root)
     run_profile = profiling.profile_selection(args.run_profile)

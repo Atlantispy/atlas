@@ -10,7 +10,7 @@ A save named by its journal alone is taken as data. It continues on the Atlas an
 | Unfinished diagnostic made by an earlier version | The same command on the updated Atlas. Completed steps are kept and the first unfinished step runs on the new build. |
 | Unfinished diagnostic copied to a new folder | Use the journal in the copy. Check the [external inputs and supported layout](DEVELOPMENT_TOOLS.md#moving-a-diagnostic-chain-save-what-the-recipient-must-supply) first. |
 | Changed package | Identify the first affected step and the earlier package. The issue record must name the readers. A rollback into adopted work starts at a producer. |
-| Clean completed chain with more intervals wanted | Use `--extend-to` with the new total and bookings for the additional stages. |
+| Clean completed chain with more intervals wanted | Use `--extend-to` with the new total. Bookings for the new stages come from the save. |
 | Only the results are needed | [Export a summary or inspect the retained balance](INTERVAL_RESULTS.md). |
 
 ## Stage an unfinished diagnostic
@@ -40,11 +40,13 @@ For a package change, supply `--earliest-affected-step` using the configured ste
 
 ## Extend a completed chain
 
-For example, to continue through IV3 from a clean IV2 journal, provide bookings for `interval3` and `reader-interval3` in the template or a bookings file.
+For example, to continue through IV3 from a clean IV2 journal:
 
 ```text
-python -B tools/runs/chain_restart.py --source-journal JOURNAL --extend-to 3 --bookings-json BOOKINGS.json --no-launch
+python -B tools/runs/chain_restart.py --source-journal JOURNAL --extend-to 3 --no-launch
 ```
+
+The bookings for `interval3` and `reader-interval3` are the highest main-process memory recorded for the save's last interval, over the attempts its journals name. A start asks for a fifth more than that, and the run uses as many workers as fit. If the new interval's main process needs more than the memory limit, the run stops and can be restarted. To set the bookings yourself, add `--bookings-json BOOKINGS.json`. The template's bookings are used only when the save has no memory record.
 
 [Continuation](../tools/runs/chain_restart.py#L1184) requires a sequential `PASS` with checkpoints and adoption records for Root and every completed interval. Unfinished steps, recorded items, post-check failures, overlap and stop-after templates block this route. Earlier bookings are preserved. The first new producer takes the previous adoption digest. Across several continuations the driver follows the journal that produced each earlier step, including its CHECK3 selection.
 
