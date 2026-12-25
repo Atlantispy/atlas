@@ -320,7 +320,7 @@ def main():
     store = Path(profile['store_directory'])
     queries = Path(profile['workspace']) / profile['completed_query_directory']
     run_dir = attempt / ('run-' + args.mode + ('' if n <= 1 else f'-{{n:04d}}'))
-    run_dir.mkdir(parents=True, exist_ok=True)
+    run_dir.mkdir(parents=True)                            # as the engine: a step's folder must be new
     store.mkdir(parents=True, exist_ok=True)
     queries.mkdir(parents=True, exist_ok=True)
 
@@ -1894,6 +1894,49 @@ class ChainRestartTests(unittest.TestCase):
         self.assertEqual((code, d5['status'], log.read_bytes()), (0, 'PASS', first), d5.get('stop'))
         self.assertEqual([(grown['home'] / name / 'queries' / 'shared.interfaces.log.tail').read_bytes() for name in ('a1', 'a2')],
                          [b'old build', b'new build'])
+        # ... and a reopened restart keeps the saved query results of an interval it had already recalculated
+        redone, j_redone = first_run('redone', fail=None, intervals=2)
+        _refresh_delivery_and_config(redone, logic_tag='logic-v2')
+        unit, checkpoint = redone['home'] / 'queries' / 'q_new' / 'unit.bin', iv1_chain.Chain.write_checkpoint
+
+        def with_results(chain, entry):
+            if entry['step'] in cut_off:
+                raise iv1_chain.ChainStop(f'cut off after {cut_off.pop(0)}')
+            if entry['step'] == '8-interval-adopt':
+                unit.parent.mkdir(exist_ok=True)
+                unit.write_bytes(b'new build')
+            return checkpoint(chain, entry)
+        with mock.patch.object(iv1_chain.Chain, 'write_checkpoint', with_results):
+            # (it first stops twice between a step's own store file and its journal entry; that same step takes the file up again)
+            cut_off = ['7-interval-finalise', '8-interval-adopt']
+            at, more = j_redone, ('--earliest-affected-step', '5-interval-producer')
+            for step in tuple(cut_off):
+                cut, code, doc = restart(at, redone, *more)
+                self.assertEqual((code, doc['stop']), (1, f'cut off after {step}'))
+                at, more = Path(cut['journal']), ()
+                self.assertEqual(doc['steps'].pop()['step'], step)
+                at.write_bytes(json.dumps(doc).encode('utf-8'))
+            s6, code, doc = restart(at, redone, fail='9-interval2-producer')
+            self.assertEqual((doc['resume']['rerun_from'], doc['stop']), ('8-interval-adopt', '9-interval2-producer exited 2'))
+        self.assertEqual((code, unit.read_bytes()), (1, b'new build'))
+        s7, code, d7 = restart(Path(s6['journal']), redone)
+        self.assertEqual((code, d7['status'], d7['resume']['rerun_from']), (0, 'PASS', '9-interval2-producer'), d7.get('stop'))
+        self.assertTrue(unit.is_file())
+        # ... and one more update can take over a restart that was interrupted, here also going an interval further back
+        keep = ('--keeps-json', json.dumps(dict.fromkeys(('queries', 'enclosure'), [True, 'checked when read'])))
+        _refresh_delivery_and_config(redone, version='0.3.0', logic_tag='logic-v3')
+        s8, code, d8 = restart(Path(s7['journal']), redone, '--earliest-affected-step', '9-interval2-producer', *keep,
+                               fail='9-interval2-producer')
+        self.assertEqual(code, 1)
+        Path(s8['journal']).write_bytes(json.dumps({**d8, 'status': 'INTERRUPTED'}).encode('utf-8'))
+        _refresh_delivery_and_config(redone, logic_tag='logic-v4')
+        _, code, d9 = restart(Path(s8['journal']), redone, '--earliest-affected-step', '5-interval-producer', *keep)
+        self.assertEqual((code, d9['status'], d9['resume']['rerun_from']), (0, 'PASS', '5-interval-producer'), d9.get('stop'))
+        # ... whose interval 1 names the profile of the run that made the root, two runs back, and every build whose saves were kept
+        words = next(step for step in d9['steps'] if step['step'] == '5-interval-producer')['added_argv']
+        self.assertEqual(words[words.index('--reuse-previous-run-sha256') + 1], json.loads(j_redone.read_bytes())['profile_sha256'])
+        self.assertEqual([words[at + 1] for at, word in enumerate(words) if word == '--prior-execution-identity'],
+                         [doc['pre_checks']['execution_identity']['execution_identity'] for doc in (d8, d7)])
         # 4e) A family is kept across an update only when asked, with its reason
         asked, j_asked = first_run('asked')
         _refresh_delivery_and_config(asked, logic_tag='logic-v2')
@@ -3758,6 +3801,19 @@ class ChainRestartTests(unittest.TestCase):
         cat_mix, _ = _read_real_catalog(env['home'] / 'store' / 'interval-catalog.json')
         self.assertEqual(len(cat_mix.entries), 4)
 
+        # 5) A second update can redo a finished interval of that restarted run, and a third can go further back
+        for n, (step, parked) in enumerate((('13-interval3-producer', [3]), ('9-interval2-producer', [3, 2])), start=3):
+            previous = self.root / f'iv3_mixed_old{n}'
+            shutil.copytree(env['pkg'], previous)
+            cfg = _refresh_delivery_and_config(env, version=f'0.{n}.0', logic_tag=f'logic-v{n}')
+            staged, rc_mix, out_mix = _stage_and_run_inprocess(
+                env, journal_path=Path(out_mix['journal']), config_ref=cfg, earlier_pkg=previous, earliest_step=step)
+            self.assertTrue(staged['ok'], staged)
+            self.assertEqual((rc_mix, out_mix['status']), (0, 'PASS'), out_mix)
+            again = json.loads(Path(out_mix['journal']).read_bytes())
+            self.assertEqual(again['resume']['rerun_from'], step)
+            self.assertEqual([row['interval'] for row in again['resume']['mixed']['committed'] if row['action'] == 'park'], parked)
+
     def _stage_cont_and_run_inprocess(
         self, env_data: dict, *, journal_path: Path, config_ref: dict, extend_to: int,
         earlier_pkg: Path | None = None, earliest_step: str | None = None,
@@ -5318,6 +5374,7 @@ class JournalEventsArchive(unittest.TestCase):
 
         c.run_log = _Log()
         c._archived_through = -1
+        c.archived_reused = []
         c._archive_disabled = archive_disabled
         c._events_stream = None
         c._events_hasher = None
@@ -5353,6 +5410,25 @@ class JournalEventsArchive(unittest.TestCase):
                 # Simulate same-interval pair mutation of producer checkpoint before archiving.
                 c.journal['steps'][-2]['checkpoint'] = {'interval': k, 'pair': True}
             c.passed(entry)
+
+    def test_closing_receipt_check_covers_archived_intervals(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            c = self._make_chain(tmp, intervals=3)
+            self.addCleanup(c._close_events)
+            c.journal['pre_checks'] = {'execution_identity': {'execution_identity': 'now'}}
+            path, digest, c.checkpoint = 'receipt.json', 'd' * 64, {}
+            c.expected_proof = lambda name, old, sha: {('execution' if name == '1-root-producer' else 'runtime')+'_identity': 'root'}
+            c.mixed_restart = types.SimpleNamespace(deferred=lambda name: True, checked_receipts={
+                (path, digest, ((key, 'root'),)): {key: 1} for key in ('execution_identity', 'runtime_identity')})
+            for name in iv1_chain.chain_steps(3):               # every step restored, none launched
+                c.journal['steps'].append({'step': name, 'exit': 0, 'reused_from': 'c' * 64, 'outputs': {path: digest}})
+                c.passed(c.journal['steps'][-1])
+            self.assertEqual(iv1_chain.step_interval(c.journal['steps'][0]['step']), 2)
+            c.retained_checks(checked_only=True)
+            c._close_events()
+            checked = c.journal['retained_checks']
+            self.assertEqual((checked['identity'], checked['root_identities'], checked['proof_fields']['runtime_identity']),
+                             ('root', 1, 15))
 
     def test_multi_interval_archive_overlap_resume_and_materialise(self):
         with tempfile.TemporaryDirectory() as tmp:

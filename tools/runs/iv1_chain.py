@@ -2158,6 +2158,7 @@ class Chain:
         self.launched, self.checkpoint, self.earlier, self.reusable, self.copied = False, None, None, {}, False
         self.written = {}                               # the last step checkpoint this journal wrote, which the next is listed against
         self._archived_through = -1
+        self.archived_reused = []                      # restored steps already moved to the event log
         self._archive_disabled = False
         self._events_stream = None
         self._events_hasher = None
@@ -2368,6 +2369,10 @@ class Chain:
         record = member(self.earlier, 'resume', 'mixed')
         if record is None or self.source_intervals is not None:
             return
+        if self.package_change is not None:     # another update: once all is set aside, the home holds this journal's work only
+            parked = {row['interval'] for row in record['committed'] if row['action'] == 'park'}
+            if parked.issuperset(row['interval'] for row in record['intervals']):
+                return
         require(not self.key_differs and self.home_admission is not None and self.home_admission.owner.assigned(),
                 'pending mixed history requires its matching diagnostic home and admitting owner')
         origin = record['origin']
@@ -2937,7 +2942,15 @@ class Chain:
             if change[{'query': 'keeps_queries', 'enclosure': 'keeps_enclosure'}[family]]]
         if not families:
             return ()
-        return ('--prior-execution-identity', change['runtime_identity'],
+        builds = [change['runtime_identity']]                 # and each build before it whose saves were kept so far
+        node = self._lineage_index()[self.journal['resume']['from']['sha256']]
+        while (source := member(node['doc'], 'resume', 'from')) is not None:
+            earlier = member(node['doc'], 'resume', 'package_change')
+            if earlier is not None and not (earlier.get('keeps_queries') or earlier.get('keeps_enclosure')):
+                break
+            node = self._load_lineage_ref(source, node, 'resume')
+            builds.append(node['execution_identity'])
+        return (*(word for build in dict.fromkeys(builds) for word in ('--prior-execution-identity', build)),
                 *(word for family in families for word in ('--prior-legacy-family', family)))
 
     def seed_words(self, mode, seed):
@@ -2946,12 +2959,15 @@ class Chain:
         change = self.package_change
         if mode != 'interval' or seed is None or change is None or change['reader_files_only']:
             return ()
-        if self.mixed_restart is not None:
-            root = next(step for step in self.journal['steps'] if step['step'] == '1-root-producer')
-            if root.get('producer_journal_sha256') != self.mixed_restart.origin['sha256']:
-                return ()
-        profile = change['earlier_profile']
-        return ('--reuse-previous-run', profile['path'], '--reuse-previous-run-sha256', profile['sha256'])
+        root = next(step for step in self.journal['steps'] if step['step'] == '1-root-producer')
+        if 'reused_from' not in root:
+            return ()
+        node = self._resolve_producer_node(root['step'], root, root['reused_from'])     # maybe several updates back
+        if _node_identity(node) == self._current_identity():
+            return ()
+        argv = node['steps'][root['step']]['argv']
+        return ('--reuse-previous-run', argv[argv.index('--profile') + 1],
+                '--reuse-previous-run-sha256', node['profile_sha256'])
 
     def reuse(self, name, argv, outputs):
         """The earlier entry when every R1 condition holds for this step, else None (and nothing later is reused)."""
@@ -3161,6 +3177,8 @@ class Chain:
         reused = {_norm_path(path) for step in self.journal['steps'] if 'reused_from' in step
                   for path in (step.get('outputs') or {})}
         rerun_from = self.journal['resume'].get('rerun_from')
+        # reopened by the build that stopped: package_change is then the first restart's, against the original run
+        same_build = self.package_change is None or (self.mixed_restart is not None and self.mixed_restart.resuming)
         s3_verdict = None
         s4_hold = None
         if not final and type(rerun_from) is str:
@@ -3168,9 +3186,9 @@ class Chain:
             if parsed is not None:
                 _, k, _, phase = parsed
                 if (phase == 'finalise'
-                        and (self.package_change is None or self.package_change['reader_files_only'])):
+                        and (same_build or self.package_change['reader_files_only'])):
                     s3_verdict = f'reader-verdict-interval-{k:04d}.json'
-                elif phase == 'adopt' and self.package_change is None:
+                elif phase == 'adopt' and same_build:
                     s4_hold = {'interval-catalog.json', 'interval-catalog.json.lock',
                                f'adopted-interval-{k:04d}.json'}
         rollback_outputs = set()
@@ -3505,7 +3523,7 @@ class Chain:
     def retained_checks(self, *, checked_only=False):
         """F2/F4 on resume, once: the reused steps' retained receipts against their producing journal's identity
         (F2, the interval continues the root's identity) and profile (F4, what each reader compares)."""
-        reused = [step for step in self.journal['steps'] if 'reused_from' in step]
+        reused = self.archived_reused + [step for step in self.journal['steps'] if 'reused_from' in step]
         if not reused:
             return
         identity = self.journal['pre_checks']['execution_identity']['execution_identity']
@@ -3665,6 +3683,7 @@ class Chain:
         if kept_reused is not None:
             resume['reused'] = kept_reused
         self._archived_through = through_k
+        self.archived_reused += [step for steps in buckets.values() for step in steps if 'reused_from' in step]
 
     def command(self, route, mode):
         spec = self.config['routes'][route]
@@ -3697,9 +3716,9 @@ class Chain:
         if self.earlier is not None:
             self.journal['resume']['rerun_from'] = name
             self.retained_checks()                               # before anything moves
-            if self.mixed_restart is None:
+            if self.mixed_restart is None or self.mixed_restart.resuming:   # reopened: what its stopped step had left
                 self.settle()
-            elif not self.mixed_restart.resuming:
+            else:
                 self.mixed_restart.park()
             if not self.attempt.exists():
                 self.attempt.mkdir()                             # step 1 reruns: empty, as on a fresh run
@@ -4788,9 +4807,8 @@ class MixedRestart:
             return None
         accepted = old[:complete_intervals*4]
         require(diagnostic_profile(chain.profile) and not chain.config['capture'] and not chain.continuation
-                and not chain.config.get('open_proofs', False) and not chain.overlap_stages and not chain.released and
-                all(not ({'covers', 'pair'} & step['checkpoint'].keys()) for step in accepted) and
-                all(step.get('reused_from') is None for step in accepted),
+                and not chain.config.get('open_proofs', False) and not chain.overlap_stages and
+                all(not ({'covers', 'pair'} & step['checkpoint'].keys()) for step in accepted),
                 'mixed restart requires original sequential diagnostic checkpoint groups and a quiescent home')
         identities, unknown = recorded_identities(chain.earlier)
         require(not unknown and not any(process_alive(identity) for identity in identities),
@@ -4977,10 +4995,13 @@ class MixedRestart:
             os.rename(heat, dst)
             archived['completed-heat'] = ['']
         if not (c.package_change['keeps_queries'] or c.package_change['keeps_enclosure']) and os.path.lexists(c.queries):
-            # The files the last interval kept had left, from the original journal, so a reopened restart keeps them too.
-            first = min(map(step_interval, self.groups))
-            kept_q = first and read_checkpoint(self.original_doc['steps'][first*4 - 1]['checkpoint'], seen={},
-                                               save=c.imported_save()).get('queries') or {}
+            # The files the last step kept had left. A reopened restart also keeps those of steps it had already rerun.
+            last = None
+            for step in c.earlier['steps'] or self.original_doc['steps']:
+                if self.deferred(step['step']) or type(step.get('checkpoint')) is not dict:
+                    break
+                last = step
+            kept_q = last and read_checkpoint(last['checkpoint'], seen={}, save=c.imported_save()).get('queries') or {}
             if kept_q:
                 now_q = tree_inventory(c.queries, hashed=False)[2]
                 grown = grown_logs(kept_q, now_q)

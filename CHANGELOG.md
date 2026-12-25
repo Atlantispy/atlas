@@ -3,6 +3,16 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev759 - 2026-12-25
+
+### Fixed
+
+- After you rerun finished intervals under one update, a later update can rerun them again, also when the first restart was interrupted after setting its intervals aside. The second restart used to stop with "mixed history no longer binds its original reviewed change" (#144).
+- A later update that reruns interval 1 again passes the profile of the run that made the root, however many updates ago that was. Saved results kept through several updates are read for every one of those builds (#144).
+- A restart that stopped partway through a step can be reopened. The step's partial output folder used to stay in place, so the step refused to start again. It is now set aside, as in an ordinary restart (#144).
+- A restart that is interrupted after recalculating an interval keeps that interval's saved query results when you reopen it on the same version (#144).
+- The closing receipt check of a restart also covers finished intervals that have moved to `CHAIN-JOURNAL.events.jsonl`, so it records the root's identity instead of the current run's (#144).
+
 ## 0.1.0.dev758 - 2026-12-25
 
 ### Fixed
