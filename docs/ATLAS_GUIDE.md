@@ -24,6 +24,8 @@ A **plate** is a moving region. A **cell** is a small volume used for calculatio
 
 Atlas has several ways in. A researcher can supply motion to study its consequences. A generated starting world can draw a pattern of plates and crust from a seed and settings. The starting temperature is an assumption wherever there is no earlier thermal history. An experiment can also start with a physical state and ask what motion the forces support.
 
+Young ocean floor cools most sharply near the surface. Equally thick layers can miss that steep temperature change. Atlas places its 30 starting ocean layers closer together where the temperature changes fastest with depth in that particular column. This affects the strength and weight of the plate. Opening an older save keeps the ocean it already contains.
+
 Imagine drawing a line down the middle of a continent. Naming the two halves creates two labels. A physical split needs a reason for the connection to fail and an account of what happened to the connecting rock. This is why Atlas distinguishes an initial arrangement, an imposed change and a predicted event.
 
 **Look deeper** · [World construction](../tectonics/docs/how-it-works/04-new-worlds.md) · [Initial physical state](../tectonics/docs/I04_CAUSAL_START.md) · [Spherical networks](../tectonics/docs/I03_SPHERICAL_NETWORK.md)
@@ -54,6 +56,8 @@ Sometimes the direction is clear before Atlas works out the amount. On a rectang
 
 A contact can appear halfway through a step and disappear before the end. Atlas has methods that bound what happened between the two views. Where the answer is uncertain, they can divide that part of the time span and try again within the available work limit.
 
+Suppose the hottest part of the stripe slips across a cell boundary early in the step. Looking only halfway through could miss it. An optional method samples the crossing at three times and can take more samples over shorter periods. This helps estimate which part of the rock went through. The separately measured volume still decides how much went through. A very brief crossing can still escape the samples.
+
 **Look deeper** · [Transport and regridding](../tectonics/docs/how-it-works/01-foundations.md#w02-preserve-material-while-changing-its-location-and-representation) · [Moving state](../tectonics/docs/I05_MOVING_STATE.md) · [Directional transfers](SYSTEMS_REFERENCE.md#motion-and-transfer)
 
 Imagine a plate turning one degree every million years around the same axis. After three million years, Atlas can describe that part of its history as one three-degree turn. If the axis or rate changes, it keeps the turns in order. The interval now being calculated stays separate so Atlas can still follow a boundary as it moves.
@@ -71,6 +75,8 @@ A cup and a bath can have the same temperature while holding very different amou
 For a simple insulated pair of cells, suppose the left cell gives the right one 6 joules. With heat capacities of 2 and 3 joules per kelvin, the left cools by 3 kelvin and the right warms by 2. Their temperature changes differ. The energy exchanged is identical.
 
 The detailed heat calculation estimates how temperature varies inside irregular cells and along their shared surfaces. Neighbours agree on one energy transfer per internal surface. If rounding makes the stored result physically inadmissible, the solver can adjust several transfers together. A change that helps one cell has consequences for its neighbours. Sometimes the solver must refuse the step.
+
+During the third interval of one run, six tiny cells kept swapping between their lower and upper temperature limits. Adjusting transfers to help one cell could undo the correction for another. If the quick search repeats itself, Atlas can now try a slower search for transfers that work together. The original limits still apply.
 
 An insulated wall lets no heat pass. A wall held at a fixed temperature can supply or absorb heat. A specified power tells the solver how fast energy crosses. These choices affect both the physical experiment and which calculation Atlas uses.
 
@@ -137,9 +143,13 @@ Yes. Imagine two flat sheets crossing along a line. They touch, but that line ha
 
 Atlas can skip the detailed calculation when it proves this for the whole interval. If the sheets could remain aligned for part of the interval, the argument fails and Atlas still has to work out the transfer.
 
+There is a catch when a plate changes its axis of rotation. A corner on today's axis can have moved yesterday. Using the motion of one corner for the whole edge could make a real overlap look like a touch. Atlas keeps the two corners' separate movements whenever one rotation would misrepresent either of them.
+
 ## When a computer has to decide
 
 Suppose a point lies very close to a plate boundary. A tiny numerical error can put it on the wrong side. When fast arithmetic establishes the side unambiguously, that answer can be used. Otherwise a more exact calculation may be needed. An exact tie can have its own physical ownership rule.
+
+Even an exact fraction can become impractical to store after many steps. For a measured range Atlas can move the lower end down a tiny amount and the upper end up. The true value stays inside. When recording a transfer between cells, it uses the same amount on both sides and accounts for the rounding difference.
 
 There are three separate questions. Did the program solve the chosen equations closely enough? Do those equations approximate the intended physics well enough at this resolution? Do the results agree with independent observations or trusted reference problems? A yes to the first leaves the other two open.
 
@@ -183,7 +193,7 @@ The detailed heat calculation has a different trade-off. Two ways of arranging t
 
 ### Why solve a smaller heat problem?
 
-Imagine a temperature estimate that is a little too warm across an entire region. Correcting one cell at a time may take many passes to clear that broad error. Atlas can group cells through their shared boundaries, estimate a correction on a smaller problem and carry it back to the detailed one. It limits extra passes when the groups have barely reduced the work. The detailed calculation still has to meet its accuracy requirements.
+As the heat solver eliminates unknowns, it can create links between groups of cells that previously had no direct connection. Atlas counts the space those links will need before committing to a calculation. If they would take too much room, it can group the problem further. In either case, the answer has to work for the original cells.
 
 In a [resumed second interval](SYSTEMS_REFERENCE.md#heat-solver-memory-and-time), the heat predictor worked for about 153 seconds while the main process built the detailed equations. When the main process needed the answer, it was ready. Zero waiting time can hide substantial work.
 
@@ -201,6 +211,8 @@ One interval ends at the instant the next begins. Suppose Atlas established that
 
 A checkpoint is a place from which some work can be recovered. A summary is a report. Sharing a summary does not give its recipient the data needed to resume a simulation.
 
+**Move the whole save folder.** A later checkpoint can list just the files that changed since the previous one. Deleting the earlier lists can break the restart. If the computer stopped suddenly, an extra file called `CHAIN-JOURNAL.events.jsonl` can contain the only journal entries for earlier finished intervals. Leave it beside `CHAIN-JOURNAL.json`.
+
 When you submit a world or tectonics job again, `preparing` can mean the original submission is still under way. If the job was recorded but its submitter stopped before a worker started, the tools can report `interrupted`. That job can resume. The status alone tells you nothing about whether a physical calculation succeeded.
 
 ### Why can a saved interval take time to open?
@@ -214,6 +226,8 @@ Yes, for compatible saves. Suppose you made a world on Monday, updated Atlas on 
 The same distinction matters when a long job stops. If three outputs were saved and the fourth was interrupted, a new-world job or an assembled tectonics job can pick up at the fourth output. A column project continues from the last step it committed. Keep the original save and the [record of which build did each part](SYSTEMS_REFERENCE.md#continuing-across-builds). A fresh run made entirely with Tuesday’s software could give a different answer.
 
 For a [diagnostic interval chain](DIAGNOSTIC_RESTART.md#stage-an-unfinished-diagnostic), point your own Atlas installation at the saved journal. By default it reads the save as data and uses your local software. You can preview where work would resume without launching it. Atlas marks this kind of import as diagnostic only.
+
+You can extend a compatible finished chain after updating Atlas. You can also change the processor or memory budget for the remaining work without repeating finished steps. The [restart guide](DIAGNOSTIC_RESTART.md) explains how to distinguish extending the history from deliberately recalculating part of it.
 
 If the first interval after an update remeasures a region, the save can still be usable. For example, an older save might describe a rotation as a series of short turns. Atlas can use the saved world and calculate the volume again if it cannot match that description to the combined turn.
 

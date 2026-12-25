@@ -3,6 +3,15 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev765 - 2026-12-25
+
+### Documentation
+
+- Explain how Atlas resolves ocean temperature profiles and calculates rock strength.
+- Describe the optional GL3 transport method and update the spatial accuracy summary.
+- Explain outward rounding, heat solver storage and temperature limits.
+- Clarify how to move a save, restart a calculation and extend a compatible diagnostic chain.
+
 ## 0.1.0.dev764 - 2026-12-25
 
 ### Fixed
