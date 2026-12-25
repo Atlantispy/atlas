@@ -133,7 +133,7 @@ class SupportSource:
         return self._partition.support_id(index)
 
     def ref_for(self, support_id):
-        """Reuse the partition's streamed proof and exact paid support lookup."""
+        """Reuse the partition's saved identity and paid support lookup."""
         self._live()
         _sha(support_id, 'support ID')
         identity = self._partition.support_identity(support_id)

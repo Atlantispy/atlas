@@ -3,6 +3,16 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev789 - 2026-12-25
+
+### Changed
+
+- Saved geometry opens faster. Atlas used to write out and hash every saved piece again each time, although the save already holds each piece's hash and length. In one saved run, opening took 1.4, 1.7 and 2.3 seconds for intervals 1 to 3, instead of 6.0, 11.7 and 25.0. The data read is the same, existing saves still open, and Atlas still refuses a save whose stored data has been damaged. (#147)
+
+### Removed
+
+- The checks that a saved partition has the expected field names and number formats. Only Atlas writes these records. (#147)
+
 ## 0.1.0.dev788 - 2026-12-25
 
 ### Changed

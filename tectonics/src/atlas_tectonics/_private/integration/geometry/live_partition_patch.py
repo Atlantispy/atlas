@@ -112,7 +112,7 @@ def finish(body_owner, supports, funding, collar, geometry, *, source=None):
 
     body_owner may be a one-slot list: this frame then takes the only
     reference, and the body ends once the sealed record holds it (Step 8),
-    before whole-partition validation. source is the caller's decode of
+    before its supports are indexed. source is the caller's decode of
     funding.descriptor()['source'] from the same call, if it has one.
     """
     if type(body_owner) is list:

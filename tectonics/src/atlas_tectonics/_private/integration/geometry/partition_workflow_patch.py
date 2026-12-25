@@ -227,9 +227,9 @@ def convert_native(partition, budget, *, check=lambda: None, scope=None):
         record = pack_partition_v2_record(body, rows, expected_partition_id=partition.partition_id,
                                           scope=scope, check=check)
         # Step 8: the decoded body, its rows and their decode charge end before
-        # whole-record validation, as on the CompactPartition branch below.
+        # the record is indexed, as on the CompactPartition branch below.
         del body, rows, owner
-        return PartitionV2(record, expected_partition_id=partition.partition_id, check=check)
+        return PartitionV2(record, check=check)
     metadata, arrays = P.pack_partition(body, rows, expected_partition_id=partition.partition_id,
                                         budget=budget, check=check)
     del body, rows, owner

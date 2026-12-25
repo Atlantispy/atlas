@@ -382,7 +382,7 @@ def _shared_view(value):
 
 
 def _shared_identity(value):
-    """The sealed partition's authenticated identity of one shared support."""
+    """The sealed partition's saved identity of one shared support."""
     view, source = _shared_view(value)
     found = view.identity(value.identity) if source else view.support_identity(value.identity)
     return found

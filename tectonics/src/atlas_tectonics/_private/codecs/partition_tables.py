@@ -44,32 +44,6 @@ PARTITION_FIELDS = frozenset(('schema', 'scope', 'funding_id', 'source', 'collar
     'interval_id', 'parent_partition_id', 'parent_network_id', 'endpoint_network_id',
     'start_support_id', 'end_support_id', 'trajectory', 'trajectory_id', 'prior_trajectory_id',
     'identity_start_cells', 'start_remap', 'finite_state_id', 'finite_owner_id', 'component_registry_id'))
-PARTITION_REQUIRED = frozenset(('schema', 'scope', 'funding_id', 'source', 'collar_plan_id',
-    'volume_map_id', 'current_geometry_id', 'network_id', 'start_time_s', 'end_time_s',
-    'component_keys', 'component_registry', 'grid_id', 'grid_lines', 'grid_origin_m',
-    'grid_basis', 'initial_source_plate_ids', 'source_regions', 'excluded_static_cells',
-    'native_cells', 'support_ids', 'native_contacts', 'max_components', 'coverage', 'stocks'))
-SUPPORT_FIELDS = frozenset(('schema', 'interval_id', 'kind', 'plate_id', 'source_key',
-    'radial_layer', 'voxel', 'exclusion_ids', 'exclusion_cells', 'material_angular_velocity_rad_s',
-    'constraints', 'components', 'max_components', 'work_units', 'start_time_s', 'end_time_s',
-    'duration_s', 'coverage', 'birth_start_union', 'current_geometry_id', 'network_id',
-    'physical_velocity', 'grid_id', 'voxel_index', 'radial_band', 'chart', 'source_chart_id',
-    'finite_stock_id', 'stock_lineage', 'birth_boundary_id', 'birth_side'))
-SUPPORT_REQUIRED = frozenset(('schema', 'interval_id', 'kind', 'plate_id', 'source_key',
-    'radial_layer', 'voxel', 'exclusion_ids', 'exclusion_cells', 'material_angular_velocity_rad_s',
-    'constraints', 'components', 'max_components', 'work_units', 'start_time_s', 'end_time_s',
-    'duration_s', 'coverage'))
-COMPONENT_FIELDS = frozenset(('logical_cell_id', 'partition_path', 'owner_ray_ids',
-                              'constraints', 'parent_cell_id', 'start_identity'))
-REGION_FIELDS = frozenset(('source_key', 'plate_id', 'source_face_id', 'radial_band', 'chart',
-    'radial_layer', 'original_cone', 'source_chart_id', 'kind', 'source_constraint_chart',
-    'parent_owner_ray_ids', 'parent_cells', 'parent_chart', 'finite_stock_id', 'stock_lineage',
-    'birth_boundary_id', 'birth_side'))
-CONSTRAINT_FIELDS = {
-    'fixed-plane': frozenset(('kind', 'normal', 'offset')),
-    'rotated-normal': frozenset(('kind', 'normal', 'angular_velocity_rad_s')),
-    'moving-ray-edge': frozenset(('kind', 'rays')),
-    'snapshot-rotated': frozenset(('kind', 'constraint', 'snapshot_offset_s', 'angular_velocity_rad_s'))}
 
 
 class PartitionTablesRefused(ValueError, AtlasError):

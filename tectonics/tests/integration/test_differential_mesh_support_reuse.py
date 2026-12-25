@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from atlas_tectonics._private.codecs import partition_tables as P
+from atlas_tectonics._private.codecs import record_views as RV
 from atlas_tectonics._private.codecs.content_cache import create_retained_scope
 from atlas_tectonics._private.integration.geometry import partition_adapter as PA
 from atlas_shared.execution import budgets as R
@@ -421,6 +422,22 @@ class DifferentialMeshSupportReuseTests(unittest.TestCase):
         self.scope.close()
         gc.collect()
         self.assertEqual(self.budget.reserved_bytes, 0, self.budget.statistics())
+
+    def test_opening_takes_each_hash_and_length_from_the_record(self):
+        with patch.object(RV.CompactRecord, "_renderer", side_effect=AssertionError("support written out")), \
+                patch.object(PA.PartitionBodyRef, "identity", side_effect=AssertionError("body hashed")):
+            view = PA.pack_partition_v2(self.body, iter([self.support_row]), scope=self.scope,
+                                        expected_partition_id=D._record_hash(self.body))
+        try:
+            with view.support(0) as support:
+                found = support.identity()
+            saved = view.support_identity(view.support_id(0))
+            self.assertEqual((saved.sha256, saved.canonical_bytes), (found.sha256, found.canonical_bytes))
+            with view.root() as body:
+                self.assertEqual(body._sealed_body_length, body.identity().canonical_bytes)
+                self.assertEqual(body.identity().sha256, view.partition_id)
+        finally:
+            view.close()
 
     def test_support_json_bytes_uses_v2_index_and_native_fallback(self):
         v2_supports = SimpleNamespace(view=self.view)

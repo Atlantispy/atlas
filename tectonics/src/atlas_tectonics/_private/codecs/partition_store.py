@@ -46,15 +46,7 @@ def open_partition_v2(resolver, ref, *, scope, check=lambda: None, cancel=None):
     token = _token(check, cancel)
     segment = SegmentBackend().open(resolver, ref, scope=scope, cancel=token)
     record = CompactRecord.from_segment(segment, check=lambda: _cancel(token))
-    root = record.root()
-    child = root.field('partition_id')
-    try:
-        with child.scalar(max_owned_bytes=1 << 20) as owned:
-            partition_id = owned.value
-    finally:
-        child.close(); root.close()
-    return PartitionV2(record, expected_partition_id=partition_id, segment_ref=ref,
-                       check=lambda: _cancel(token))
+    return PartitionV2(record, segment_ref=ref, check=lambda: _cancel(token))
 
 
 class CompactPartitionStoreRefused(StoreError):
