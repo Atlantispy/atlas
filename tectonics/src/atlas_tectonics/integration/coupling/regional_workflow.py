@@ -18,19 +18,10 @@ from atlas_tectonics._private.integration.geometry import publish_mesh_patch as 
 from atlas_tectonics._private.integration.geometry import live_spatial_patch as _LIVE_SPATIAL
 from types import SimpleNamespace
 
-from atlas_tectonics.integration import bridges as B
-from atlas_tectonics.integration import material as M
 from atlas_tectonics.integration.geometry import sphere as S
-from atlas_tectonics.integration.coupling.regional_evolution import PreparedRegionalOwner, CellAllocation, RegionalVolumeMap, RegionalOwnerRefused
+from atlas_tectonics.integration.coupling.regional_evolution import RegionalOwnerRefused
 from atlas_tectonics.integration.resources import canonical_json as _json, json_sha256 as _hash
 from typing import Any, cast
-
-
-SCHEMA = 'atlas.regional-owner-workflow.v1'
-
-
-def _key(kind, identity):
-    return _hash(dict(schema=SCHEMA, kind=kind, identity=identity))
 
 
 def retained_inventory_accounts(collar_state, exterior_state, *, budget):
@@ -116,177 +107,6 @@ def _spatial_blob(values, budget, stack):
         return json.loads(raw)
     except (UnicodeDecodeError, ValueError) as exc:
         raise RegionalOwnerRefused('saved spatial record is not valid JSON') from exc
-
-
-class RegionalWorkflow:
-    """One current owner state, with immutable single-successor publication.
-
-    The source sphere and moving state are stored once. They remain frozen at
-    extraction time, not counted as active regional inventory and not advanced
-    by this route. The native region is the only evolving state in this branch.
-    Continuing global motion or handing a sheared field back to rigid columns
-    requires another supported coupling, not an implicit projection here.
-
-    A caller supplies its rebuilt native plan on open; its complete identity,
-    including runtime, method and physical declarations, must reproduce. Store
-    and native-plan lifetimes belong to the caller. This class owns only an
-    owner it rebuilds on open. No accepted physics is rerun to inspect a history.
-    """
-
-    def __init__(self, *args, **kwargs):
-        raise TypeError('RegionalWorkflow is issued by create() or open()')
-
-    @classmethod
-    def _issued(cls, store, owner, sphere, moving, root, budget, owns_owner):
-        self = object.__new__(cls)
-        self._store, self._owner, self._budget = store, owner, budget
-        self._sphere, self._moving, self._root = sphere, moving, _json(root)
-        self._owns_owner, self._closed = owns_owner, False
-        self._head, self._state, self._token = root, owner.initial_state, None
-        self._heat_sources = None
-        return self
-
-    @classmethod
-    def create(cls, store, owner, *, sphere, moving, budget):
-        definition = owner.descriptor()
-        identity = _key('history', owner.owner_id)
-        root = dict(schema=SCHEMA, workflow_id=identity, key=_key('root', identity),
-            kind='root', sequence=0, owner=definition, source_sphere=sphere.descriptor(),
-            source_moving=moving.descriptor(), regional=owner.initial_state.descriptor(),
-            mechanical_heat_receipts=True,
-            ownership='source frozen; selected columns dormant; only regional state evolves')
-        arrays = dict(sphere.arrays())
-        arrays.update(moving.arrays())
-        arrays.update(owner.initial_state.arrays())
-        store.put(root['key'], arrays, root, budget=budget)
-        self = cls._issued(store, owner, sphere, moving, root, budget, False)
-        self._refresh()
-        return self
-
-    @classmethod
-    def open(cls, store, workflow_id, native_plan, *, budget):
-        key = _key('root', workflow_id)
-        root, arrays = store.metadata(key), store.get(key, budget=budget)
-        owner = None
-        try:
-            sphere = S.restore_sphere(root['source_sphere'], arrays, budget=budget)
-            moving = M.restore_moving(root['source_moving'], arrays, sphere, budget=budget)
-            definition = root['owner']
-            physical = definition.get('volume_map')
-            volume_map = (None if physical is None else
-                          RegionalVolumeMap.restore(physical, sphere, moving, budget=budget))
-            allocations = (tuple(CellAllocation(row[0], row[1], Fraction(int(row[2][0]), int(row[2][1])))
-                                 for row in definition['transfer']['allocations']) if volume_map is None else None)
-            reservoirs = None
-            if definition.get('boundary_inventory') is not None:
-                from atlas_tectonics.integration.coupling.regional_inventory import HaloReservoir
-                reservoirs = tuple(HaloReservoir.from_record(row, budget=budget)
-                                   for row in definition['boundary_inventory']['reservoirs'])
-            inventory_args = ({} if reservoirs is None else
-                              {'boundary_reservoirs': reservoirs})
-            if 'component_registry' in definition:
-                from atlas_tectonics.integration.coupling.regional_inventory import ComponentRegistry
-                inventory_args['component_registry'] = ComponentRegistry.from_record(
-                    definition['component_registry'], budget=budget)
-            if 'basal_side' in definition:
-                inventory_args['basal_side'] = definition['basal_side']
-            if definition.get('material_quadrature'):
-                inventory_args['material_quadrature'] = True
-            owner = PreparedRegionalOwner(native_plan, sphere, moving,
-                B.Footprint(**definition['extract']['footprint']), allocations,
-                plate_ids=tuple(definition['layout']['plate_ids']), creep_match=definition['creep_match'],
-                map_source=definition['transfer']['source'], budget=budget, volume_map=volume_map,
-                **inventory_args)
-            self = cls._issued(store, owner, sphere, moving, root, budget, True)
-            self._refresh(_root_arrays=arrays)
-            return self
-        except BaseException:
-            if owner is not None:
-                owner.close()
-            raise
-
-    def _refresh(self, *, _root_arrays=None):
-        token = self._store.change_token()
-        if token == self._token:
-            return
-        previous = json.loads(self._root)
-        while (current := self._store.metadata(_key('successor', previous['key']))) is not None:
-            previous = current
-        # Only the current arrays are needed. Older records are linked by digest;
-        # their payloads remain content-addressed in the existing store.
-        arrays = (_root_arrays if previous['kind'] == 'root' and _root_arrays is not None else
-                  cast(dict, _COMPACT_SPATIAL.workflow_arrays(self._store, previous['key'], budget=self._budget)))
-        if previous['kind'] == 'root':
-            arrays = {k: v for k, v in arrays.items() if k.startswith('regional.')}
-        state = self._owner.restore(previous['regional'], arrays)
-        heat_sources = None
-        if previous['kind'] == 'successor' and 'mechanical_heat' in previous:
-            from atlas_tectonics.integration.heat.mechanical_heat import restore_heat_sources
-            heat_sources = restore_heat_sources(previous['mechanical_heat'], owner=self._owner,
-                state=state, expected_receipt_id=previous['mechanical_heat_id'], budget=self._budget)
-        self._head, self._state, self._token = previous, state, token
-        self._heat_sources = heat_sources
-
-    @property
-    def workflow_id(self):
-        return json.loads(self._root)['workflow_id']
-
-    @property
-    def state(self):
-        self._refresh()
-        return self._state
-
-    @property
-    def mechanical_heat(self):
-        """Actual donor-owned source receipt of the accepted interval, or None at admission.
-
-        Reading and reopening only check the carried exchange. They never rerun
-        mechanics or deposit the interval's heat a second time.
-        """
-        self._refresh()
-        return self._heat_sources
-
-    def inspect(self):
-        self._refresh()
-        return dict(workflow_id=self.workflow_id, head=self._head['key'],
-            intervals=self._head['sequence'], time_s=self._state.native_state.descriptor()['time_s'],
-            source_time_s=self._moving.time_s, source_frozen=True,
-            mechanical_heat_id=None if self._heat_sources is None else self._heat_sources.receipt_id,
-            reservation=self._owner.reservation(), regional=self._state.descriptor())
-
-    def advance(self, duration_s, **driving):
-        self._refresh()
-        parent, state = self._head, self._state
-        from atlas_tectonics.integration.heat.mechanical_heat import mechanical_heat_sources
-        advanced = self._owner.advance(state, duration_s, **driving)
-        heat_sources = mechanical_heat_sources(self._owner, state, advanced, budget=self._budget)
-        self._owner._bound(advanced.state)
-        key = _key('successor', parent['key'])
-        row = dict(schema=SCHEMA, workflow_id=self.workflow_id, key=key, kind='successor',
-            sequence=parent['sequence']+1, parent_key=parent['key'], parent_digest=_hash(parent),
-            regional=advanced.state.descriptor(), mechanical_heat=heat_sources.descriptor(),
-            mechanical_heat_id=heat_sources.receipt_id)
-
-        # Immutable key is the head compare-and-swap. Failure or cancellation
-        # leaves the old accepted state; no source inventory is booked again.
-        cancel = driving.get('cancel')
-        if cancel is not None and not hasattr(cancel, 'is_set'):
-            cancel = SimpleNamespace(is_set=cancel)
-        self._store.put(key, advanced.state.arrays(), row, cancel=cancel, budget=self._budget)
-        self._head, self._state, self._token = row, advanced.state, None
-        self._heat_sources = heat_sources
-        return advanced
-
-    def close(self):
-        if not self._closed and self._owns_owner:
-            self._owner.close()
-        self._closed = True
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_):
-        self.close()
 
 
 @dataclass(frozen=True)
@@ -617,24 +437,12 @@ class CollarWorkflow:
             yield state, exchange
 
     @classmethod
-    def _inputs(cls, store, collar, owner, funding, budget):
-        row = funding.descriptor()
-        basal = owner.descriptor().get('basal_side')
-        if basal is not None:
-            inventory = row.get('basal_inventory')
-            if (collar.mechanics_scope != 'complete-grid' or type(inventory) is not dict or
-                    not inventory.get('reservoirs') or
-                    any(r.get('side') != basal for r in inventory['reservoirs'])):
-                raise RegionalOwnerRefused('natural-base workflow requires its actual carved basal finite support')
-        return row
-
-    @classmethod
     def create(cls, store, collar, owner, funding, *, budget, exterior_owner=None,
                differential_partition=None, current_geometry=None):
-        definition = cls._inputs(store, collar, owner, funding, budget)
+        definition = funding.descriptor()
         exterior_definition = cls._exterior_inputs(exterior_owner, collar, funding, budget)
         arrays = funding.arrays()
-        state = collar.initial_state(owner.initial_state.native_state,
+        state = collar.initial_state(owner.native_state,
             component_mass_kg=arrays['component_mass_kg'], enthalpy_j=arrays['enthalpy_j'],
             material_tracers={k.removeprefix('tracer:'): v for k, v in arrays.items() if k.startswith('tracer:')},
             source_id=funding.funding_id)
@@ -673,7 +481,6 @@ class CollarWorkflow:
     @classmethod
     def open(cls, store, workflow_id, collar, owner, funding, *, budget, exterior_owner=None):
         """Use rebuilt plans/funding identities; never replay an accepted interval."""
-        cls._inputs(store, collar, owner, funding, budget)
         root = store.metadata(cls._key('root', workflow_id))
         owns_exterior = False
         try:
@@ -748,39 +555,36 @@ class CollarWorkflow:
             source_audit = RegionalMechanicalSnapshot(previous['source_audit'], audit_arrays)
         exterior_state, differential_interval, partition, current_geometry = None, None, None, None
         opened_partition = None
-        if self._exterior_owner is not None:
-            if self._is_spatial():
-                from atlas_tectonics._private.codecs.compact_contracts import proving
-                from atlas_tectonics._private.integration import width_gate as WG
+        if self._is_spatial():
+            from atlas_tectonics._private.codecs.compact_contracts import proving
+            from atlas_tectonics._private.integration import width_gate as WG
 
-                state_header = previous['exterior_state']
-                advance_header = previous.get('exterior_advance')
-                prove = proving()
-                exchange_header = advance_header
-                if (advance_header is not None and 'compact_mesh' in state_header
+            state_header = previous['exterior_state']
+            advance_header = previous.get('exterior_advance')
+            prove = proving()
+            exchange_header = advance_header
+            if (advance_header is not None and 'compact_mesh' in state_header
+                    and getattr(self._store, 'scope', None) is not None
+                    and not prove and WG.active(self._store) is None):
+                exchange_header = None
+            with self._spatial_restore_records(state_header, exchange_header,
+                                              record_arrays, self._budget, store=self._store) as (saved, _exchange):
+                if ('compact_mesh' in state_header
                         and getattr(self._store, 'scope', None) is not None
-                        and not prove and WG.active(self._store) is None):
-                    exchange_header = None
-                with self._spatial_restore_records(state_header, exchange_header,
-                                                  record_arrays, self._budget, store=self._store) as (saved, _exchange):
-                    if ('compact_mesh' in state_header
-                            and getattr(self._store, 'scope', None) is not None
-                            and not prove):
-                        exterior_state = _COMPACT_RECORDS.restore_state(self._exterior_owner, saved, exterior_arrays)
-                    else:
-                        exterior_state = self._exterior_owner.restore(saved, exterior_arrays)
-                    if advance_header is not None:
-                        if self._is_differential():
-                            differential_interval = self._restore_differential(previous['differential_geometry'],
-                                                                               geometry_arrays, self._budget, store=self._store,
-                                source_producer=_COMPACT_SPATIAL.producer(self._collar))
-                            # C-1: open B reuses the partition this open already holds (its descriptor decides)
-                            opened_partition = _COMPACT_PARTITION.held_partition(saved['thermal_mesh'])
-                            self._restore_certification(previous['differential_certification'], certification_arrays,
-                                self._budget, store=self._store,
-                                source_producer=_COMPACT_SPATIAL.producer(self._collar))
-            else:
-                exterior_state = self._exterior_owner.restore(previous['exterior_state'], exterior_arrays)
+                        and not prove):
+                    exterior_state = _COMPACT_RECORDS.restore_state(self._exterior_owner, saved, exterior_arrays)
+                else:
+                    exterior_state = self._exterior_owner.restore(saved, exterior_arrays)
+                if advance_header is not None:
+                    if self._is_differential():
+                        differential_interval = self._restore_differential(previous['differential_geometry'],
+                                                                           geometry_arrays, self._budget, store=self._store,
+                            source_producer=_COMPACT_SPATIAL.producer(self._collar))
+                        # C-1: open B reuses the partition this open already holds (its descriptor decides)
+                        opened_partition = _COMPACT_PARTITION.held_partition(saved['thermal_mesh'])
+                        self._restore_certification(previous['differential_certification'], certification_arrays,
+                            self._budget, store=self._store,
+                            source_producer=_COMPACT_SPATIAL.producer(self._collar))
         if self._is_differential():
             partition, current_geometry = self._restore_partition(previous['differential_partition'], partition_arrays,
                 self._funding, self._collar, self._budget, interval=differential_interval, store=self._store,
@@ -853,26 +657,6 @@ class CollarWorkflow:
             scope=('one physically funded native/collar clock; closed outer material interface'
                    if self._exterior_owner is None else
                    'one native/collar and moving funded-exterior clock; no whole-planet acceptance claim'))
-
-    def advance(self, duration_s, *, wall_measures=None, **driving):
-        self._refresh()
-        parent, state = self._head, self._state
-        if 'boundary_stocks' in driving:
-            raise RegionalOwnerRefused('outer material stock requires an issued exterior transfer owner')
-        fields = state.fields
-        tracers = tuple(k.removeprefix('tracer:') for k in fields.array_names if k.startswith('tracer:'))
-        if self._exterior_owner is None:
-            stocks = self._collar._transport.empty_boundary_stocks(
-                fields.array('component_mass_kg').shape[0], tracer_names=tracers)
-            offer = None
-        else:
-            offer = self._exterior_owner.prepare(self._exterior_state, wall_measures)
-            stocks = offer.boundary_stocks
-        result = self._collar.advance(state, duration_s, boundary_stocks=stocks,
-                                      wall_measures=wall_measures, **driving)
-        exterior_advance = (None if offer is None else
-            self._exterior_owner.advance(self._exterior_state, offer, result))
-        return self._publish(parent, result, exterior_advance, cancel=driving.get('cancel'))
 
     def _spatial_wall(self, wall_measures, duration_s):
         from atlas_tectonics._validation import scalar

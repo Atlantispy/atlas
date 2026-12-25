@@ -1274,12 +1274,11 @@ every Atlas solver or assert that the final installed runtime is qualified.
   W07's separate higher-order thermal route must not be used as evidence that
   this operator is already higher order. A sharper replacement needs matched
   spatial/time-error and cost evidence; none is adopted by this documentation.
-- **The regional heat closure shares a cell temperature.** The
-  [mechanical-heat attribution](https://github.com/Atlantispy/atlas/blob/8dcff0167877439f8dffefad3b1f86dc7d1d210d/tectonics/optimisation/composed-r2/src/atlas_tectonics/integration_mechanical_heat.py)
-  assumes common density and caloric law. It assigns each component the same
-  specific heat increment, so its energy share follows its mass fraction. It
-  does not resolve separate constituent temperatures inside one cell. This is a
-  declared model limitation, not permission to discard resolved material history.
+- **The regional heat closure shares a cell temperature.** All components in
+  a cell have the same density, heat capacity and temperature, so each one's
+  share of the energy follows its share of the mass. Atlas doesn't resolve
+  separate constituent temperatures inside one cell. This is a declared model
+  limitation, not permission to discard resolved material history.
 - **Heating.** The regional advance requires viscous heating and the material-labelled heat records account for heat
   already added.
 
@@ -2896,7 +2895,7 @@ or transverse diffusion on an irregular mesh.
 
 The owner explicitly selects implicit first-order transport. The geometry
 producer establishes discrete geometric conservation before transport.
-The legacy wording in [snapshot metadata](../../src/atlas_tectonics/regional/collar3d.py#L583)
+The legacy wording in [snapshot metadata](../../src/atlas_tectonics/regional/collar3d.py#L548)
 is bound into result identity and remains for the next identity revision.
 Docstring changes can still affect source fingerprints.
 
@@ -3516,9 +3515,8 @@ and C-order payload bytes. The heat worker reaches clone selection with its
 standalone encoder, then loads the selected package.
 
 The separate [rigid-support identity rule](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#keep-funding-out-of-rigid-support-identifiers)
-keeps funding as provenance while omitting it from the wall support and
-`PreparedExteriorOwner` cell hashes. The grid cells, trajectory or source
-key/layer/exclusions still define those identifiers. This leaves the spatial
+keeps funding as provenance while omitting it from the wall support hash.
+The grid cells and trajectory still define that identifier. This leaves the spatial
 owner's different recipe and mesh ordering unchanged. Earlier small-collar
 controls contained no wall rows and used one funding per chain; full-chain and
 mixed-funding cache coverage remain open.

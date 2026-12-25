@@ -30,19 +30,6 @@ if TYPE_CHECKING:
 
 
 @dataclass(frozen=True)
-class RigidCollarMotion:
-    angular_velocity_rad_s: tuple
-    source_id: str
-
-    def __post_init__(self):
-        _name(self.source_id, 'rigid exterior source')
-
-    def record(self):
-        return dict(angular_velocity_rad_s=list(self.angular_velocity_rad_s), source_id=self.source_id,
-                    rule='same physical omega cross actual global lever arm; one rigid exterior owner')
-
-
-@dataclass(frozen=True)
 class RegionalCollarState:
     fields: RegionalMechanicalSnapshot
     native_state: RegionalMechanicalSnapshot
@@ -365,7 +352,7 @@ class PreparedRegionalCollar3D:
         The enclosing transaction must reserve its source/remainder once. This
         initialiser neither commits that debit nor refreshes an evolved state.
         """
-        state = owner.initial_state.native_state
+        state = owner.native_state
         fields = funding.arrays()
         return self.initial_state(state, component_mass_kg=fields['component_mass_kg'],
             enthalpy_j=fields['enthalpy_j'],
@@ -512,28 +499,6 @@ class PreparedRegionalCollar3D:
         with self._operation(cancel), self._budget.reserve(self._work_bytes, category='regional-collar-advance'):
             return self._source_flow_stage(state, dt, rigid_motion, wall_measures, cancel, driving)
 
-    def _transport_from_sources(self, stage, boundary_stocks, cancel):
-        self._check_source_flow_stage(stage)
-        donor = {k: stage.inventory.array(k) for k in stage.inventory.array_names}
-        transport = self._transport.advect(donor['component_mass_kg'], donor['enthalpy_j'],
-            {k[7:]: a for k, a in donor.items() if k.startswith('tracer:')}, stage.flow, stage.duration_s,
-            boundary_stocks=boundary_stocks, cancel=cancel)
-        issued = object.__new__(RegionalCollarTransportStage)
-        for key, value in dict(parent=stage.parent, source_stage=stage.source_stage, flow=stage.flow,
-                transport=transport, heat_source_id=stage.heat_source_id, _source_flow_stage=stage, _owner=self,
-                spatial_result=None, spatial_graph=None, finite_proposal=None).items():
-            object.__setattr__(issued, key, value)
-        size = 8192+_result_bytes(transport)
-        size += sum(_result_bytes(v) for rows in (cast(Any, transport).boundary_stocks, cast(Any, transport).exports) for v in rows.values())
-        _retain_result(issued, size, self._budget, 'regional-collar-stage-retained')
-        _cancel(cancel)
-        return issued
-
-    def transport_from_sources(self, stage, *, boundary_stocks, cancel=None):
-        """Apply the declared donor/MUSCL route exactly once to a source stage."""
-        with self._operation(cancel), self._budget.reserve(self._work_bytes, category='regional-collar-advance'):
-            return self._transport_from_sources(stage, boundary_stocks, cancel)
-
     def _spatial_layout(self, source, graph):
         self._check_source_flow_stage(source)
         record = LIVE_COLLAR.graph_rows(graph)
@@ -597,48 +562,6 @@ class PreparedRegionalCollar3D:
                     _retain_result(issued, 8192+transport.nbytes, self._budget, 'regional-collar-stage-retained')
                     _cancel(cancel)
                     return issued
-
-    def _transport_stage(self, state, dt, rigid_motion, boundary_stocks, wall_measures, cancel, driving):
-        source = self._source_flow_stage(state, dt, rigid_motion, wall_measures, cancel, driving)
-        return self._transport_from_sources(source, boundary_stocks, cancel)
-
-    def transport_stage(self, state, duration_s, *, rigid_motion=None, boundary_stocks,
-                        wall_measures=None, cancel=None, **driving):
-        """Donor sources and one full-grid advection; no heat solve or endpoint."""
-        dt = scalar(duration_s, 'duration', positive=True)
-        with self._operation(cancel), self._budget.reserve(self._work_bytes, category='regional-collar-advance'):
-            return self._transport_stage(state, dt, rigid_motion, boundary_stocks, wall_measures, cancel, driving)
-
-    def _heat_from_transport(self, stage, heat_boundaries, exterior_heat, cancel):
-        self._check_transport_stage(stage)
-        state, transport, dt = stage.parent, stage.transport, stage.duration_s
-        exterior = None
-        if exterior_heat is None:
-            heat = self._heat.advance(transport.array('enthalpy_j'), dt, heat_boundaries,
-                0., source_id=stage.heat_source_id, cancel=cancel)
-        else:
-            # Fixed thermal capacities cannot silently represent a material
-            # reservoir whose volume is being consumed or replenished.
-            heat = exterior_heat.advance(transport.array('enthalpy_j'), state.exterior_heat.array('enthalpy_j'),
-                dt, heat_boundaries, 0., source_id=stage.heat_source_id,
-                exterior_state_id=state.exterior_heat.result_id, cancel=cancel)
-            exterior = RegionalMechanicalSnapshot(dict(schema='atlas.regional-collar-exterior-heat.v1',
-                plan_id=exterior_heat.plan_id, source_state_id=heat.result_id,
-                parent_id=state.exterior_heat.result_id,
-                time_s=state.native_state.descriptor()['time_s']+dt),
-                dict(enthalpy_j=heat.array('exterior_enthalpy_j')))
-        issued = object.__new__(RegionalCollarHeatStage)
-        for key, value in dict(transport_stage_id=stage.result_id, heat=heat,
-                               exterior_heat=exterior, _owner=self, joined_result=None, joined_mesh=None).items():
-            object.__setattr__(issued, key, value)
-        _retain_result(issued, 8192+heat.nbytes+(0 if exterior is None else exterior.nbytes), self._budget, 'regional-collar-stage-retained')
-        _cancel(cancel)
-        return issued
-
-    def heat_from_transport(self, stage, heat_boundaries, *, exterior_heat=None, cancel=None):
-        """One existing heat solve from transported enthalpy; no source replay."""
-        with self._operation(cancel), self._budget.reserve(self._work_bytes, category='regional-collar-advance'):
-            return self._heat_from_transport(stage, heat_boundaries, exterior_heat, cancel)
 
     def heat_from_spatial(self, stage, result, mesh, *, cancel=None):
         """Adopt a real joint HMM solve with current transported caloric fields."""
@@ -733,16 +656,6 @@ class PreparedRegionalCollar3D:
     def endpoint_from_transport(self, stage, heated, *, cancel=None):
         """Refresh mechanics using the one completed actual heat result."""
         with self._operation(cancel), self._budget.reserve(self._work_bytes, category='regional-collar-advance'):
-            return self._endpoint_from_transport(stage, heated, cancel)
-
-    def advance(self, state, duration_s, *, rigid_motion=None, boundary_stocks, heat_boundaries,
-                exterior_heat=None, wall_measures=None, cancel=None, **driving):
-        """One source/whole-grid transport/whole-grid conduction/interior refresh."""
-        dt = scalar(duration_s, 'duration', positive=True)
-        with self._operation(cancel), self._budget.reserve(self._work_bytes, category='regional-collar-advance'):
-            self._fields(state)
-            stage = self._transport_stage(state, dt, rigid_motion, boundary_stocks, wall_measures, cancel, driving)
-            heated = self._heat_from_transport(stage, heat_boundaries, exterior_heat, cancel)
             return self._endpoint_from_transport(stage, heated, cancel)
 
     def close(self):

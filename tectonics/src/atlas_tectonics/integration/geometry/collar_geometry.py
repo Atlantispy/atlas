@@ -126,7 +126,6 @@ def fund_full_cells(sphere, moving, collar, owner, *, max_cell_volume_width_m3,
     full cell and share the native density/Cp/k. Unsupported material is refused,
     never supplied as a zero-filled corner or an averaged constitutive law.
     """
-    owner._bound(owner.initial_state)
     definition, layout = collar.descriptor(), owner.layout()
     registry = owner._registry
     keys = (tuple((row['patch_id'], row['sublayer']) for row in layout['components']) if registry is None
@@ -177,7 +176,7 @@ def fund_full_cells(sphere, moving, collar, owner, *, max_cell_volume_width_m3,
         mass = np.zeros((components, *collar.cells))
         energy = np.zeros(collar.cells)
         tracers = {name.removeprefix('tracer:'): np.zeros(collar.cells)
-                   for name in owner.initial_state.native_state.array_names if name.startswith('tracer:')}
+                   for name in owner.native_state.array_names if name.startswith('tracer:')}
         debit = {key: [Q(0)]*4 for key in source}
         projections = {key: [Q(0)]*3 for key in source}
         source_uncertainty = {key: Q(0) for key in source}
@@ -222,10 +221,10 @@ def fund_full_cells(sphere, moving, collar, owner, *, max_cell_volume_width_m3,
             if inner:
                 local = tuple(int(i)-s.start for s, i in zip(collar._inner, at))
                 for i in range(components):
-                    mass[(i, *at)] = owner.initial_state.native_state.array('component_mass_kg')[(i, *local)]
-                energy[at] = owner.initial_state.native_state.array('enthalpy_j')[local]
+                    mass[(i, *at)] = owner.native_state.array('component_mass_kg')[(i, *local)]
+                energy[at] = owner.native_state.array('enthalpy_j')[local]
                 for name in tracers:
-                    tracers[name][at] = owner.initial_state.native_state.array('tracer:'+name)[local]
+                    tracers[name][at] = owner.native_state.array('tracer:'+name)[local]
             projected = (tuple(Q(float(mass[(i, *at)])) for i in range(components)),
                          Q(float(energy[at])), Q(float(tracers['source_kappa'][at])))
             # Component mass has a unique projection. Mixed-cell heat/history
@@ -264,7 +263,7 @@ def fund_full_cells(sphere, moving, collar, owner, *, max_cell_volume_width_m3,
             source=dict(sphere_state_id=sphere.state_id, network_id=sphere.network.network_id,
                         material_id=sphere.material.material_id, moving_id=moving.moving_id),
             owner_id=owner.owner_id, collar_plan_id=collar.plan_id, volume_map_id=definition['volume_map_id'],
-            native_initial_state_id=owner.initial_state.native_state.result_id,
+            native_initial_state_id=owner.native_state.result_id,
             time_s=moving.time_s, cells=list(collar.cells), component_keys=[list(k) for k in keys],
             cell_geometries=[cell.record() for cell in cells], cell_accounts=cell_rows,
             source_accounts=accounts, exterior_remainder=remainder,

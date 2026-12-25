@@ -721,14 +721,6 @@ class PreparedSpatialOwner:
         r = logical_record(state)
         return r
 
-    def validate_parent(self, state, collar_state, *, _migrated_record=None):
-        if _migrated_record is None:
-            self._bound(state)
-        else:
-            from atlas_tectonics._private.integration.geometry.spatial_transfer import bound_migrated_record
-            bound_migrated_record(self, state, _migrated_record)
-        self._collar._fields(collar_state)
-
     def close_graph(self, state, source, bounds):
         """Close actual interval geometry using carried volumes, not a reseed."""
         # The closure only passes the receipts through, so they stay the bytes they are.
@@ -1248,11 +1240,6 @@ class PreparedSpatialOwner:
                     _retain(result, 8192+len(result._record), self._budget)
             del exchange, spatial_graph, transported
             return result
-
-    def restore_compact(self, envelope, arrays, *, compact_mesh, expected_mesh_reference):
-        from atlas_tectonics._private.integration.geometry.spatial_indexed_patch import restore_compact
-        return restore_compact(self, envelope, arrays, compact_mesh=compact_mesh,
-                               expected_mesh_reference=expected_mesh_reference)
 
     def restore(self, record, arrays, *, _validate_only=False):
         """Restore immutable saved fields, never recompute their heat or motion."""

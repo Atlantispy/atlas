@@ -747,7 +747,10 @@ front/inversion treatment is implemented and checked.
    finite strain, heat, weakening and basal accounts, including actual inflow/
    outflow material and per-column history clocks. Apply the lateral-heat rule.
    Return density, strength and admitted rigidity inputs to I04/I08; thermal
-   thickness cannot manufacture an elastic core or pressure history.
+   thickness cannot manufacture an elastic core or pressure history. The first
+   producers of these inputs were retired with the line belts, their only consumer
+   ([Retired code](../../docs/RETIRED.md)). The requirement stays: the next real
+   consumer needs its own producer and checks.
 4. **I05.4 — Carry phase changes and finite energy-bearing supply.** Join the
    selected provider/segregation/energy interfaces, handling supported melting/
    freezing fronts and donor depletion without inventing latent heat or resetting

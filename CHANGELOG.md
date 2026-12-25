@@ -3,6 +3,19 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev772 - 2026-12-25
+
+### Removed
+
+- An earlier way to step a region and its fixed surroundings is gone, with the heating split and saved states that only it used. No Atlas route called it. The current route steps the region and its surroundings together. (#144)
+- The plate balance no longer takes `exterior_angular_rate_basis`, `exterior_constraint_source` or `viscous_only_radial_increment`. Nothing used them. Its results and identities don't change. (#144)
+- Saves are unaffected. The identities that saved runs are checked against don't change. The exact versions are in [Retired code](docs/RETIRED.md). (#144)
+
+### Fixed
+
+- Atlas can again look up a mesh saved in the older `atlas.compact-mesh-store.v2` format. Since `dev519` that failed with an `AttributeError`, because the lookup called a function that had been removed. (#144)
+- Two heat checkpoint tests, `test_auto_checkpoint` and `test_direct_checkpoint_and_predictors`, work again. They had failed since `dev766` because they passed no transport step. Real runs always pass one. (#145)
+
 ## 0.1.0.dev771 - 2026-12-25
 
 ### Fixed

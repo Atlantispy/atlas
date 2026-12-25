@@ -7,7 +7,6 @@ SPDX-License-Identifier: AGPL-3.0-only
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
 from fractions import Fraction
 import hashlib
 import json
@@ -21,7 +20,6 @@ from atlas_tectonics.integration import bridges as B
 from atlas_tectonics.integration import material as M
 from atlas_tectonics.integration import support as U
 from atlas_tectonics.integration.geometry import volume as V
-from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
 from atlas_tectonics.regional.execution3d import PreparedRegionalStokes3D
 from atlas_tectonics.regional.execution3d import _digest_array
 from atlas_tectonics.mechanics.stokes_execution import _factored_scale
@@ -38,29 +36,9 @@ def _exact(q):
     return [str(q.numerator), str(q.denominator)]
 
 
-@dataclass(frozen=True)
-class CellAllocation:
-    """One pure source patch/sublayer in one cell; shares are exact volume shares.
-
-    There is exactly one row per Cartesian cell in x,y,z (z-fastest) order.
-    Shares of a selected patch/layer must sum to exactly one. These are supplied
-    geometric-volume allocations, not positions reconstructed from face means.
-    """
-    patch_id: str
-    sublayer: int
-    share: Fraction
-
-    def record(self):
-        return [self.patch_id, self.sublayer, _exact(self.share)]
-
-
 def _source_binding(sphere, moving):
     return dict(sphere_state_id=sphere.state_id, network_id=sphere.network.network_id,
                 material_id=sphere.material.material_id, moving_id=moving.moving_id)
-
-
-def _native_contract(native, basal_side=None):
-    return native.descriptor()
 
 
 class RegionalVolumeMap:
@@ -157,22 +135,6 @@ class RegionalVolumeMap:
     def record(self):
         return dict(volume_map_id=self.volume_map_id, **json.loads(self._record))
 
-    @classmethod
-    def restore(cls, record, sphere, moving, *, budget):
-        """Rebuild against actual current sources and repeat every proof."""
-        try:
-            request = record['request']
-            rebuilt = cls(sphere, moving, B.Footprint(**request['footprint']),
-                cells=tuple(request['cells']), lengths_m=tuple(request['lengths_m']),
-                origin_local_m=tuple(request['origin_local_m']),
-                cell_sources=tuple(tuple(row) for row in request['cell_sources']),
-                map_source=request['map_source'], budget=budget)
-            return rebuilt
-        except (KeyError, TypeError, ValueError, AttributeError) as exc:
-            if isinstance(exc, RegionalOwnerRefused):
-                raise
-            raise RegionalOwnerRefused('invalid physical volume-map record') from exc
-
     def native_binding(self, native):
         """Require the actual scaled Q2 node path to reproduce this exact box."""
         return self._bind_native(native)
@@ -210,71 +172,19 @@ class RegionalVolumeMap:
                           for row in data['cell_sources']])
 
 
-class RegionalOwnerState:
-    """Detached native depth fields plus their immutable ownership/checkpoint record."""
-    __slots__ = ('native_state', 'exchange', 'inventory', '_metadata', 'owner_state_id')
-
-    def __init__(self, native_state, exchange, metadata, inventory=None):
-        encoded = canonical_json(metadata)
-        object.__setattr__(self, 'native_state', native_state)
-        object.__setattr__(self, 'exchange', exchange)
-        object.__setattr__(self, 'inventory', inventory)
-        object.__setattr__(self, '_metadata', encoded)
-        identity = dict(metadata=metadata,
-            native_state_id=native_state.result_id,
-            exchange_id=None if exchange is None else exchange.result_id)
-        if inventory is not None:
-            identity['inventory_id'] = inventory.result_id
-        object.__setattr__(self, 'owner_state_id', json_sha256(content_record(identity)))
-
-    def __setattr__(self, name, value):
-        raise RegionalOwnerRefused('regional owner states are immutable')
-
-    def descriptor(self):
-        result = dict(metadata=json.loads(self._metadata), native=self.native_state.descriptor(),
-            exchange=None if self.exchange is None else self.exchange.descriptor(),
-            native_state_id=self.native_state.result_id,
-            exchange_id=None if self.exchange is None else self.exchange.result_id,
-            owner_state_id=self.owner_state_id)
-        if self.inventory is not None:
-            result.update(inventory=self.inventory.descriptor(), inventory_id=self.inventory.result_id)
-        return result
-
-    def arrays(self):
-        result = {'regional.native.'+key: self.native_state.array(key)
-                  for key in self.native_state.array_names}
-        if self.exchange is not None:
-            result.update({'regional.exchange.'+key: self.exchange.array(key)
-                           for key in self.exchange.array_names})
-        if self.inventory is not None:
-            result.update({'regional.inventory.'+key: self.inventory.array(key)
-                           for key in self.inventory.array_names})
-        return result
-
-
-@dataclass(frozen=True)
-class RegionalOwnerAdvance:
-    state: RegionalOwnerState
-    native_advance: object
-    exchange: RegionalMechanicalSnapshot
-
-
 class PreparedRegionalOwner:
-    """Own one admitted regional inventory, with no accumulated snapshot cache.
+    """Admit one region's starting material from its source columns.
 
-    Native plan lifetime belongs to the caller. The wrapper reserves its retained
-    definition/initial state and transient record work against the SAME budget.
-    Returned states are caller-owned immutable snapshots, not an unbounded cache.
-    Supported source-bound constitutive declarations and pure initial cells are
-    required. Material walls are impermeable unless explicit physical finite
-    reservoirs fund this owner. Declared boundary heat conduction is allowed.
+    It issues the native starting fields and the identity that later records
+    carry. It does not step them: the collar workflow does. Native plan lifetime
+    belongs to the caller, and the work is booked against the same budget.
+    Pure initial cells and source-bound material laws are required.
     """
 
-    def __init__(self, native_plan, sphere, moving, footprint, allocations=None, *,
-                 plate_ids, creep_match, map_source=None, budget, volume_map=None, boundary_reservoirs=(),
+    def __init__(self, native_plan, sphere, moving, footprint, *,
+                 plate_ids, creep_match, budget, volume_map,
                  component_registry=None, basal_side=None, material_quadrature=False):
         self._guard = None
-        self._funding = None
         self._closed = False
         self._material_quadrature = material_quadrature
         self._basal_side = basal_side
@@ -287,127 +197,20 @@ class PreparedRegionalOwner:
         # into an old slot. Four array-construction copies scale with the actual
         # admitted workload while the caller's WorkBudget remains unchanged.
         amount += 32*max(0, len(native_plan._composition)-16)*math.prod(native_plan.cells)
-        if volume_map is not None:
-            amount += 4*len(volume_map._record)
+        amount += 4*len(volume_map._record)
         self._guard = budget.reserve(amount, category='regional-owner-retained')
         self._guard.__enter__()
         try:
-            self._physical = self._remainder = None
-            if volume_map is None:
-                self._prepare(native_plan, sphere, moving, footprint, allocations, plate_ids=plate_ids,
-                              creep_match=creep_match, map_source=map_source, budget=budget)
-            else:
-                self._prepare_radial(native_plan, sphere, moving, footprint, volume_map, plate_ids=plate_ids,
-                                     creep_match=creep_match, map_source=map_source, budget=budget)
-                if boundary_reservoirs:
-                    self._activate_funding(volume_map, sphere, moving, boundary_reservoirs)
-        except BaseException:
-            self.close()
-            raise
-
-    def _prepare(self, native_plan, sphere, moving, footprint, allocations, *,
-                 plate_ids, creep_match, map_source, budget):
-        self._native, self._budget = native_plan, budget
-        definition = _native_contract(native_plan)
-        extracted = B.extract(sphere, footprint)
-        patches = {p.patch_id: p for p in extracted.material_support.patches}
-        keys = tuple(sorted({(row.patch_id, row.sublayer) for row in allocations}))
-        source_patches = tuple(sorted({p for p, _ in keys}))
-        intervals = sphere.network.step-moving.declared_step
-        physical_columns = M._patch_columns(moving, sphere, source_patches)
-        heat = dict(moving._patch_heat)
-        components, stocks, temperatures = [], [], []
-        mat = native_plan._material
-        for patch_id, layer_index in keys:
-            patch = patches[patch_id]
-            record = moving.cohort(patch.cohort_id)
-            layer = record.sublayers[layer_index]
-            phase = sphere.material.phases.index(layer.phase)
-            _, _, heights, temperature = physical_columns[patch_id]
-            share = Fraction(heights[layer_index])/sum((Fraction(h) for s, h in zip(record.sublayers, heights)
-                                                       if s.phase == layer.phase), Fraction(0))
-            mass = patch.stock[1+phase]*share
-            volume = patch.stock[1+len(sphere.material.phases)+phase]*share
-            q = heat[patch_id][layer_index]
-            absolute = q+mass*Fraction(mat.heat_capacity_j_kg_k)*Fraction(moving.enthalpy_reference_k)
-            components.append(dict(patch_id=patch_id, sublayer=layer_index,
-                plate_id=sphere.network.face_plate(patch.face_id)))
-            stocks.append((volume, mass, q, absolute, Fraction(record.kappa[layer_index])))
-            temperatures.append(temperature[layer_index])
-        transfer = dict(source=map_source, allocations=[a.record() for a in allocations],
-                        source_patches=[patches[p].record() for p in source_patches])
-        layout = dict(schema='atlas.regional-owner-layout.v1', region_id=footprint.region_id,
-            cells=list(native_plan.cells), lengths_m=list(native_plan.lengths_m), plate_ids=list(plate_ids),
-            components=components, native_plan_id=native_plan.plan_id, transfer_id=json_sha256(transfer))
-        binding = dict(sphere_state_id=sphere.state_id, network_id=sphere.network.network_id,
-                       material_id=sphere.material.material_id, moving_id=moving.moving_id)
-        reservation = dict(schema='atlas.regional-source-reservation.v1', source=binding,
-            patch_ids=list(source_patches), region_id=footprint.region_id,
-            status='owned-by-region; spherical source records dormant; no return implemented')
-        base = dict(schema='atlas.regional-owner-plan.v2', layout=layout, transfer=transfer,
-            extract=extracted.record(), creep_match=creep_match, reservation=reservation,
-            native_plan=definition, source_enthalpy_reference_k=moving.enthalpy_reference_k,
-            sampling='one source patch/layer per initial cell; later native cell mixture',
-            physical_column_source='retained physical h/areal heat; never reconstructed from reporting stocks',
-            inventory_guard=dict(method='I05 original piece reference-mass guard', intervals_since_declaration=intervals),
-            admission_projection='source minus native retained separately; not physical mass, heating or plasticity; closed owner only',
-            geometric_scope='declared conservative flat-box volume map, not an isometric spherical deformation')
-        if self._material_quadrature:
-            base['material_quadrature'] = True
-        try:
-            shape = native_plan.cells
-            masses = np.zeros((len(keys), *shape))
-            enthalpy = np.zeros(shape)
-            kappa = np.zeros(shape)
-            residuals = [[Fraction(0) for _ in range(4)] for _ in keys]
-            for flat, allocation in enumerate(allocations):
-                component = keys.index((allocation.patch_id, allocation.sublayer))
-                cell = np.unravel_index(flat, shape)
-                volume, mass, relative, absolute, memory = stocks[component]
-                exact = (volume*allocation.share, mass*allocation.share,
-                         absolute*allocation.share, mass*memory*allocation.share)
-                # Match native initial_state's reference-field arithmetic using
-                # the actual retained physical temperature and passive kappa.
-                # Exact booked stocks remain in the separate signed account.
-                stored = (native_plan._volume, native_plan._mass,
-                          temperatures[component]*(native_plan._mass*mat.heat_capacity_j_kg_k),
-                          float(memory)*native_plan._mass)
-                for j, (value, q) in enumerate(zip(stored, exact)):
-                    if not math.isfinite(value) or (q != 0 and value == 0):
-                        raise RegionalOwnerRefused('source projection overflows or erases a positive inventory')
-                    residuals[component][j] += Fraction(value)-q
-                masses[(component, *cell)] = stored[1]
-                enthalpy[cell], kappa[cell] = stored[2], stored[3]
-            base['admission_accounts'] = [dict(component=i,
-                exact_volume_m3=_exact(stock[0]), exact_mass_kg=_exact(stock[1]),
-                exact_relative_heat_j=_exact(stock[2]), exact_absolute_heat_j=_exact(stock[3]),
-                exact_source_kappa_mass_kg=_exact(stock[1]*stock[4]),
-                physical_temperature_k=temperatures[i],
-                projection_rounding=[_exact(v) for v in residuals[i]]) for i, stock in enumerate(stocks)]
-            projection = [dict(component=i, **{name: _exact(-value) for name, value in zip(
-                ('volume_m3', 'mass_kg', 'absolute_heat_j', 'source_kappa_mass_kg'), residuals[i])})
-                for i in range(len(keys))]
-            base['source_minus_native_projection'] = projection
-            self._projection = canonical_json(projection)
-            self._definition = canonical_json(base)
-            self.owner_id = json_sha256(content_record(base))
-            self._layout, self._reservation = canonical_json(layout), canonical_json(reservation)
-            fields = dict(component_mass_kg=masses, enthalpy_j=enthalpy,
-                **{'tracer:damage': np.zeros(shape), 'tracer:accumulated_strain_ii': np.zeros(shape),
-                   'tracer:source_kappa': kappa})
-            if self._material_quadrature:
-                fields['material_quadrature_m3'] = np.sum(masses, axis=0)/mat.density_kg_m3
-            native = native_plan._state(fields, moving.time_s, self.owner_id, None)
-            native_plan._fields(native)
-            self.initial_state = self._issued(native, None, None, 0)
+            self._prepare_radial(native_plan, sphere, moving, footprint, volume_map, plate_ids=plate_ids,
+                                 creep_match=creep_match, budget=budget)
         except BaseException:
             self.close()
             raise
 
     def _prepare_radial(self, native, sphere, moving, footprint, volume_map, *,
-                        plate_ids, creep_match, map_source, budget):
+                        plate_ids, creep_match, budget):
         self._native, self._budget = native, budget
-        definition = _native_contract(native, self._basal_side)
+        definition = native.descriptor()
         mapped = volume_map.record()
         radial = definition['rheology']['family'] == 'radial-3d-creep-plastic'
         binding = volume_map._bind_native(native, mapped)
@@ -544,10 +347,8 @@ class PreparedRegionalOwner:
             base['basal_side'] = self._basal_side
             base['boundary_scope'] = ('natural normal basal traction; admission only; complete-grid mechanics '
                                       'and actual carved finite basal inventories required for continuation')
-        self._definition = canonical_json(base)
         object.__setattr__(self, 'owner_id', json_sha256(content_record(base)))
-        self._layout, self._reservation = canonical_json(layout), canonical_json(reservation)
-        self._projection, self._physical, self._remainder = canonical_json(residuals), canonical_json(binding), canonical_json(remainders)
+        self._layout = canonical_json(layout)
         fields = dict(component_mass_kg=masses, enthalpy_j=enthalpy,
             **{'tracer:damage': np.zeros(shape), 'tracer:accumulated_strain_ii': np.zeros(shape),
                'tracer:source_kappa': kappa})
@@ -557,136 +358,12 @@ class PreparedRegionalOwner:
             fields['tracer:radial_plastic_kappa'] = np.zeros(shape)
         state = native._state(fields, moving.time_s, self.owner_id, None)
         native._fields(state)
-        self.initial_state = self._issued(state, None, None, 0)
-
-    def _activate_funding(self, volume_map, sphere, moving, reservoirs):
-        from atlas_tectonics.integration.coupling.regional_inventory import RegionalBoundaryFunding
-        self._funding = RegionalBoundaryFunding(volume_map, sphere, moving, self._native,
-            self.layout(), self.physical_remainder(), reservoirs, budget=self._budget)
-        funding = self._funding.descriptor()
-        base = json.loads(self._definition)
-        base.update(schema='atlas.regional-owner-plan.v4', boundary_inventory=funding,
-            physical_remainder=funding['physical_remainder'],
-            accounting='source = native + finite halo reservoirs + physical remainder + separately booked projection',
-            boundary_scope='finite initially homogeneous physical halo reservoirs; no refill or global reinsertion')
-        self._definition = canonical_json(base)
-        object.__setattr__(self, 'owner_id', json_sha256(content_record(base)))
-        self._remainder = canonical_json(funding['physical_remainder'])
-        previous = self.initial_state.native_state
-        native = self._native._state({k: previous.array(k) for k in previous.array_names},
-            previous.descriptor()['time_s'], self.owner_id, None)
-        object.__setattr__(self, 'initial_state', self._issued(native, None, None, 0, self._funding.initial_state))
-
-    def descriptor(self):
-        return dict(owner_id=self.owner_id, **json.loads(self._definition))
-
-    def reservation(self):
-        return json.loads(self._reservation)
+        self.native_state = state
 
     def layout(self):
         return json.loads(self._layout)
 
-    def admission_projection(self):
-        """Exact signed source-minus-native representation account; never a source term."""
-        return json.loads(self._projection)
-
-    def physical_geometry_binding(self):
-        """None for the incompatible legacy flat map; exact physical join otherwise."""
-        return None if self._physical is None else json.loads(self._physical)
-
-    def physical_remainder(self):
-        """Dormant shell-minus-box fields/accounts, not a recyclable inlet supply."""
-        return None if self._remainder is None else json.loads(self._remainder)
-
-    def _issued(self, native, exchange, parent, intervals, inventory=None):
-        metadata = dict(schema='atlas.regional-owner-state.v2',
-            owner_id=self.owner_id, reservation=self.reservation(), layout=self.layout(),
-            source_minus_native_projection=self.admission_projection(),
-            parent_owner_state_id=parent, intervals=intervals)
-        if self._physical is not None:
-            metadata.update(schema='atlas.regional-owner-state.v3',
-                physical_geometry_binding=self.physical_geometry_binding(), physical_remainder=self.physical_remainder())
-        if self._funding is not None:
-            metadata.update(schema='atlas.regional-owner-state.v4', boundary_funding_id=self._funding.funding_id)
-        return RegionalOwnerState(native, exchange, metadata, inventory)
-
-    def _bound(self, state):
-        if self._funding is not None:
-            from atlas_tectonics.integration.coupling.regional_inventory import RegionalBoundaryFunding
-
-            if type(self) is PreparedRegionalOwner and type(self._funding) is RegionalBoundaryFunding:
-                self._funding._bound_owner_fields(state.inventory)
-            else:
-                self._funding._bound(state.inventory)
-        self._native._fields(state.native_state)
-
-    def advance(self, state, duration_s, **driving):
-        """Advance retained fields; source records are checked but NEVER resampled.
-
-        Driving keys are native advance keys except boundary_stocks: this owner
-        supplies empty closed-wall stocks or its retained finite inventory. Return includes native
-        mechanics/transport/conduction and the same-solve exchange, not a second
-        heat deposit for the global column route.
-        """
-        self._bound(state)
-        count = state.descriptor()['metadata']['intervals']
-        from atlas_tectonics.integration.coupling.regional_exchange import regional_exchange
-        with self._budget.reserve(65536+8192*math.prod(self._native.cells), category='regional-owner-advance'):
-            # Empty means zero inventory, not an incomplete transported schema.
-            # Radial plasticity carries its new history separately from original
-            # source kappa; preserve every validated extra tracer even at rest.
-            extra_tracers = tuple(name.removeprefix('tracer:') for name in state.native_state.array_names
-                if name.startswith('tracer:') and name not in
-                ('tracer:damage', 'tracer:accumulated_strain_ii'))
-            funding = self._funding
-            stocks = (self._native.empty_boundary_stocks(extra_tracers) if funding is None else
-                      funding.stocks(state.inventory))
-            result = self._native.advance(state.native_state, duration_s,
-                boundary_stocks=stocks, **driving)
-            exchange = regional_exchange(result, layout=self.layout(), parent_state=state.native_state,
-                                         budget=self._budget)
-            inventory = None
-            current_funding = self._funding
-            if current_funding is not None:
-                if current_funding is funding:
-                    current_funding._bound(state.inventory)
-                    inventory = current_funding._advance_with_stocks(state.inventory, result, state.native_state, stocks)
-                else:
-                    inventory = current_funding.advance(state.inventory, result, state.native_state)
-            next_state = self._issued(result.state, exchange, state.owner_state_id, count+1, inventory)
-            return RegionalOwnerAdvance(next_state, result, exchange)
-
-    def restore(self, record, arrays):
-        """Lossless existing-workflow descriptor/array checkpoint seam, not a file store."""
-        with self._budget.reserve(65536+16384*math.prod(self._native.cells), category='regional-owner-restore'):
-            try:
-                native_arrays = {k.removeprefix('regional.native.'): v for k, v in arrays.items()
-                                 if k.startswith('regional.native.')}
-                native = RegionalMechanicalSnapshot(record['native'], native_arrays)
-                if record['exchange'] is None:
-                    exchange = None
-                else:
-                    exchange_arrays = {k.removeprefix('regional.exchange.'): v for k, v in arrays.items()
-                                       if k.startswith('regional.exchange.')}
-                    from atlas_tectonics.integration.coupling.regional_exchange import restore_exchange
-                    exchange = restore_exchange(record['exchange'], exchange_arrays, budget=self._budget)
-                inventory = None
-                if self._funding is not None:
-                    inventory_arrays = {k.removeprefix('regional.inventory.'): v for k, v in arrays.items()
-                                        if k.startswith('regional.inventory.')}
-                    inventory = self._funding.restore(record['inventory'], inventory_arrays)
-                state = RegionalOwnerState(native, exchange, record['metadata'], inventory)
-                self._bound(state)
-                return state
-            except (KeyError, TypeError, ValueError, AttributeError) as exc:
-                if isinstance(exc, RegionalOwnerRefused):
-                    raise
-                raise RegionalOwnerRefused('malformed or stale regional checkpoint: '+str(exc)) from exc
-
     def close(self):
-        if self._funding is not None:
-            self._funding.close()
-            self._funding = None
         if self._guard is not None:
             self._guard.__exit__(None, None, None)
             self._guard = None

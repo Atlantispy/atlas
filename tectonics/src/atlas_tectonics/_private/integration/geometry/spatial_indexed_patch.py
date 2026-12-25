@@ -350,15 +350,6 @@ def validate_projected_payload(owner, body, arrays, state_id):
     return dict(state_id=state_id, metadata=S._stream_stats(body)[0], arrays=bindings)
 
 
-def _reference(reference, geometry_id):
-    from atlas_tectonics._private.integration import native_transfer as N
-    if isinstance(reference, dict) and reference.get('schema') == 'atlas.compact-mesh-store.v3':
-        return reference
-    N._digest(reference['snapshot_key'], 'compact mesh snapshot')
-    N._digest(geometry_id, 'logical thermal geometry')
-    return reference
-
-
 def _logical_metadata(snapshot):
     from atlas_tectonics._private.integration import native_transfer as N
     from atlas_tectonics._private.integration.geometry import spatial_transfer as S
@@ -388,18 +379,16 @@ def compact_record(state, *, mesh_reference):
     """Explicit persistable envelope, not a legacy full-mesh state record.
 
     Publication must bind the named actual CompactMeshStore root atomically.
-    This function validates spelling and logical identity, not store authority.
     """
     from atlas_tectonics._private.integration import native_transfer as N
     from atlas_tectonics._private.codecs.mesh_tables import OwnedRow, _decode_charge
     snapshot = state._snapshot
-    reference = _reference(mesh_reference, snapshot._mesh.geometry_id)
     allocation = N._Allocation(state._budget, _decode_charge(snapshot._metadata)+
-                               4*N._width(dict(reference))+65536,
+                               4*N._width(dict(mesh_reference))+65536,
                                category='indexed-spatial-record')
     logical = _logical_metadata(snapshot)
     value = dict(schema=SCHEMA, state_id=state.state_id, state=json.loads(snapshot._metadata),
-                 mesh_reference=json.loads(N._json(reference)), logical_metadata=logical)
+                 mesh_reference=json.loads(N._json(mesh_reference)), logical_metadata=logical)
     if snapshot._cells is not None:
         value['state']['cells'] = snapshot._cells.borrow()
     return OwnedRow(value, allocation)
@@ -438,18 +427,4 @@ def restore_reopened(owner, record, arrays, *, body=None):
     object.__setattr__(result, '_snapshot', retained_snapshot(body, selected, state_id, None, allocation,
                                                               owner._budget, compare=False))
     object.__setattr__(result, '_budget', owner._budget)
-    return result
-
-
-def restore_compact(owner, envelope, arrays, *, compact_mesh, expected_mesh_reference):
-    from atlas_tectonics._private.integration import native_transfer as N
-    view = compact_mesh
-    _reference(expected_mesh_reference, view.geometry_id)
-    bounded = dict(envelope, state=_small_body(envelope['state']))
-    scratch = N._Allocation(owner._budget, 65536+3*N._width(bounded), category='indexed-spatial-restore')
-    body = dict(envelope['state'], thermal_mesh=view)
-    # The native restore executes every original scientific/state gate before
-    # issuing an indexed snapshot. The external workflow binds the store root.
-    result = owner.restore(dict(state_id=envelope['state_id'], **body), arrays)
-    _ = scratch
     return result

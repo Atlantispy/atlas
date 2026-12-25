@@ -241,11 +241,11 @@ class FreshReaderTests(unittest.TestCase):
                             receipt_sha256='a'*64, root=dict(preparation_ids={}))
             if method is not None:
                 producer['root']['transport_method'] = method
-            def refuse():
+            def refuse(*_):
                 self.assertTrue(compact_contracts.proving())
                 self.assertIsNotNone(width_gate.current_proofs())
                 raise reader.ReaderRefused('fixture proof failed')
-            case = dict(collar=None, owner=None, funding=NS(descriptor=refuse))
+            case = dict(collar=None, owner=None, funding=None)
             admission = NS(case=case, owner=None, initial_parallel=None)
 
             def admit(*args, **kwargs):
@@ -258,7 +258,8 @@ class FreshReaderTests(unittest.TestCase):
             sources.profile = profile
             sources.module = lambda name: compact_restart_store if name == 'compact_restart_store' else driver
             guard = NS(output=Path(tmp)/'out.json', phase=lambda _: None, check=lambda **kw: None)
-            with (patch.object(F, 'composition', return_value=NS(Workflow=CollarWorkflow)),
+            with (patch.object(CollarWorkflow, '_exterior_inputs', side_effect=refuse),
+                  patch.object(F, 'composition', return_value=NS(Workflow=CollarWorkflow)),
                   patch.object(reader.RUN, '_guard_boundary'), patch.object(reader.SG, 'child_admit', return_value={'gate_bytes': 1})):
                 budget = reader.reopen_fresh_interval(profile, sources=sources, guard=guard, record=record,
                     save=lambda: None, producer=producer, mode='root', full_core=True)

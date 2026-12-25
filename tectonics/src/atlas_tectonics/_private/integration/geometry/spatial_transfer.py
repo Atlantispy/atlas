@@ -123,11 +123,6 @@ def validate_projected_payload(owner, body, arrays, state_id):
     return dict(state_id=state_id, metadata=_stream_stats(body)[0], arrays=bindings)
 
 
-def bound_migrated_record(owner, state, record):
-    """Actual _bound gates plus exact complete-payload binding, no second decode."""
-    return record
-
-
 def validate_current_parent(owner, state, spatial_state):
     """One accounted decode for actual parent validation, never two mesh trees."""
     return None

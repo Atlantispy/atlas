@@ -1,35 +1,24 @@
-"""Finite physical halo funding of an independently retained regional box.
+"""Named components and finite boundary stocks of a regional box.
 
-These homogeneous boundary finite volumes are a declared discretisation, not
-exact swept stream tubes. They are debited once from certified source support;
-there is no refill, global reinsertion or moving-exterior geometry inference.
+Holds the registry that keeps each source's material separate, the finite
+stocks that ridges supply and trenches receive, and the reservoir record.
 SPDX-License-Identifier: AGPL-3.0-only
 """
 from dataclasses import dataclass, field
 from fractions import Fraction as Q
 import hashlib
 import json
-import math
 
 import numpy as np
 
 from atlas_tectonics._exact_runtime import selected
 from atlas_tectonics._validation import TectonicsError
-from atlas_tectonics.integration import material as M, support as U
-from atlas_tectonics.integration.geometry import volume as V
-from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
-from atlas_tectonics.regional.execution3d import SIDES
-from atlas_tectonics.regional.transport3d import FiniteBoundaryStock3D
+from atlas_tectonics.integration import material as M
 from atlas_tectonics.integration.resources import _retain_result, select_budget
 from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.integration.resources import canonical_json
 from atlas_tectonics.integration.reuse import content_record
 from atlas_tectonics.integration.geometry.volume import _encoded as _encoded
-
-
-TRACERS = ('accumulated_strain_ii', 'damage', 'source_kappa')
-FIELDS = ('volume_m3', 'component_mass_kg', 'enthalpy_j')+tuple('tracer:'+k for k in TRACERS)
-ACCOUNT_NAMES = ('volume_m3', 'mass_kg', 'relative_heat_j', 'absolute_heat_j', 'source_kappa_mass_kg')
 
 
 class InventoryRefused(TectonicsError):
@@ -323,229 +312,3 @@ class HaloReservoir:
             except (TypeError, ValueError, ZeroDivisionError) as exc:
                 raise InventoryRefused('invalid exact halo reservoir record') from exc
             return result
-
-
-class RegionalBoundaryFunding:
-    """Prepared finite funding; each successor owns remaining and exported fields."""
-
-    def __init__(self, volume_map, sphere, moving, native, layout, remainder, reservoirs, *, budget):
-        self._guard = None
-        self._budget, self._native = budget, native
-        self._shape = native.cells
-        self._nc = len(layout['components'])
-        self._plastic = native.descriptor()['rheology']['family'] == 'radial-3d-creep-plastic'
-        self._tracers = tuple(sorted(TRACERS+(('radial_plastic_kappa',) if self._plastic else ())))
-        self._fields = ('volume_m3', 'component_mass_kg', 'enthalpy_j')+tuple('tracer:'+k for k in self._tracers)
-        faces = sum(2*math.prod(n for j, n in enumerate(native.cells) if j != i) for i in range(3))
-        exact_width = sum(_width(r.depth_m) for r in reservoirs)+_width(remainder)+len(volume_map._record)
-        self._work = 131072+(self._nc+8)*8192*faces+16*exact_width+4*U.required(sphere.material).workspace_bytes()
-        self._guard = budget.reserve(self._work, category='regional-halo-funding-retained')
-        self._guard.__enter__()
-        try:
-            self._prepare(volume_map, sphere, moving, native, layout, remainder, reservoirs)
-        except BaseException:
-            self.close()
-            raise
-
-    def _prepare(self, volume_map, sphere, moving, native, layout, remainder, reservoirs):
-        mapped = volume_map.record()
-        embedding = mapped['embedding']
-        basis = tuple(tuple(_q(v) for v in row) for row in embedding['basis'])
-        origin = tuple(map(_q, embedding['origin_global_m']))
-        spacing = tuple(map(_q, embedding['spacing_m']))
-        lengths = tuple(Q(v) for v in native.lengths_m)
-        if 'component_registry' in layout:
-            registry = ComponentRegistry.from_record(layout['component_registry'], budget=self._budget)
-            components = {key: i for i, key in enumerate(registry.source_keys)}
-        else:
-            components = {(v['patch_id'], v['sublayer']): i for i, v in enumerate(layout['components'])}
-        patches = {p.patch_id: p for p in U.required(sphere.material).patches}
-        remaining = {(r['patch_id'], r['sublayer']): json.loads(canonical_json(r)) for r in remainder}
-        for row in remaining.values():
-            row['stocks'] = {k: _encoded(_q(q)) for k, q in row['stocks'].items()}
-            row['geometry_volume_enclosure_m3'] = [_encoded(_q(q)) for q in row['geometry_volume_enclosure_m3']]
-            row['physical_temperature_k'] = _encoded(_q(row['physical_temperature_k']))
-            row['source_kappa'] = _encoded(_q(row['source_kappa']))
-        extra_tracers = ('source_kappa', 'radial_plastic_kappa') if self._plastic else ('source_kappa',)
-        stocks = native.empty_boundary_stocks(extra_tracers)
-        arrays = {s: {k: stocks[s].array(k).copy() for k in self._fields} for s in SIDES}
-        rho, cp, ref = Q(native._material.density_kg_m3), Q(native._material.heat_capacity_j_kg_k), Q(moving.enthalpy_reference_k)
-        rows, seen, debits, projections, cones = [], set(), {}, [], {}
-        fields = dict(moving._physical_columns)
-        for spec in sorted(reservoirs, key=lambda r: (SIDES.index(r.side), r.face_index)):
-            address = spec.side, spec.face_index
-            seen.add(address)
-            key = spec.patch_id, spec.sublayer
-            axis = 'xyz'.index(spec.side[0]); end = int(spec.side[1])
-            tangents = tuple(i for i in range(3) if i != axis)
-            lower, upper = [Q(0)]*3, [Q(0)]*3
-            lower[axis], upper[axis] = ((-spec.depth_m, Q(0)) if end == 0 else
-                                       (lengths[axis], lengths[axis]+spec.depth_m))
-            for index, j in zip(spec.face_index, tangents):
-                lower[j], upper[j] = index*spacing[j], (index+1)*spacing[j]
-            cell = V.CartesianCell(tuple(lower), tuple(upper), origin_m=origin, basis=basis, budget=self._budget)
-            patch = patches[spec.patch_id]
-            record = moving.cohort(patch.cohort_id)
-            shell = M.layer_geometry(record, fields[spec.patch_id][0], budget=self._budget)[spec.sublayer]
-            if spec.patch_id not in cones:
-                try:
-                    cones[spec.patch_id] = (V.convex_cone_union(patch.cells, budget=self._budget),)
-                except V.VolumeError:
-                    cones[spec.patch_id] = patch.cells
-            if not any(V.contains_cartesian_cell(shell, cone, cell, budget=self._budget) for cone in cones[spec.patch_id]):
-                raise InventoryRefused('whole halo box is not contained in its actual source cone/radial layer')
-            v = cell.volume_m3
-            previous = debits.get(key, Q(0))
-            # Existing measured-area enclosure is retained; no geometric margin
-            # or area allowance is used to move the physical box.
-            if previous+v > _q(remaining[key]['geometry_volume_enclosure_m3'][0]):
-                raise InventoryRefused('halo debit exceeds the certified outside-native source volume')
-            debits[key] = previous+v
-            temperature, kappa = _q(remaining[key]['physical_temperature_k']), _q(remaining[key]['source_kappa'])
-            mass = rho*v; absolute = mass*cp*temperature
-            ideal = (v, mass, absolute-mass*cp*ref, absolute, mass*kappa)
-            fv, fm, fe, fk = map(_project, (v, mass, absolute, mass*kappa))
-            represented = (Q(fv), Q(fm), Q(fe)-Q(fm)*cp*ref, Q(fe), Q(fk))
-            a = arrays[spec.side]; index = spec.face_index
-            a['volume_m3'][index] = fv
-            a['component_mass_kg'][(components[key], *index)] = fm
-            a['enthalpy_j'][index] = fe
-            a['tracer:source_kappa'][index] = fk
-            projections.append(dict(**spec.record(), **{name: _encoded(x-y) for name, x, y in zip(ACCOUNT_NAMES, ideal, represented)}))
-            for name, value in zip(ACCOUNT_NAMES, ideal):
-                after = _q(remaining[key]['stocks'][name])-value
-                if name != 'relative_heat_j' and after < 0:
-                    raise InventoryRefused('actual source stock cannot fund this halo box')
-                remaining[key]['stocks'][name] = _encoded(after)
-            geometry = remaining[key]['geometry']
-            geometry.setdefault('excluded_halo_cell_ids', []).append(cell.cell_id)
-            rows.append(dict(reservoir=spec.record(), cell=cell.record(), cell_id=cell.cell_id,
-                             ideal_debit={name: _encoded(q) for name, q in zip(ACCOUNT_NAMES, ideal)}))
-        for key, amount in debits.items():
-            remaining[key]['geometry_volume_enclosure_m3'] = [
-                _encoded(_q(q)-amount) for q in remaining[key]['geometry_volume_enclosure_m3']]
-        record = dict(schema='atlas.regional-boundary-funding.v1', volume_map_id=volume_map.volume_map_id,
-            number_encoding='canonical rational-hex for halo funding/remainder and cumulative inventory; original admission accounts retain their codec',
-            native_plan_id=native.plan_id, source=mapped['source'], layout=layout,
-            reservoirs=[r['reservoir'] for r in rows], certified_halo_cells=rows,
-            projection_accounts=projections, physical_remainder=[remaining[k] for k in sorted(remaining)],
-            disjointness='unique grid-face prisms: one coordinate strictly outside native box, others inside; interiors cannot overlap',
-            flux_mapping='one native side/tangential FV face per reservoir; all omitted inlet stocks are zero',
-            model='finite homogeneous boundary finite volumes; proportional withdrawal is the uniform FV law, never a refill',
-            geometry_scope='initial physical halo support; depleted reservoirs are FV inventories, not certified moving swept-tube remainders',
-            global_scope='frozen reference source; no active global exterior draw, no reinsertion, no shared kinematic clock')
-        self._record = canonical_json(record)
-        content = content_record(record)  # the stored record keeps every field; the identifier is content-only
-        self.funding_id = hashlib.sha256(self._record if content is record else canonical_json(content)).hexdigest()
-        self._keys = tuple(f'{side}:{key}' for side in SIDES for key in self._fields)
-        self._array_shapes = {f'{side}:{key}': a.shape for side, values in arrays.items() for key, a in values.items()}
-        initial_arrays = {f'remaining:{side}:{key}': a for side, values in arrays.items() for key, a in values.items()}
-        initial_arrays.update({f'export:{side}:{key}': np.zeros_like(a) for side, values in arrays.items() for key, a in values.items()})
-        exact_exports = {key: [_encoded(Q(0)) for _ in range(math.prod(shape))] for key, shape in self._array_shapes.items()}
-        metadata = dict(schema='atlas.regional-boundary-inventory.v1', funding_id=self.funding_id,
-            intervals=0, parent_inventory_id=None, native_state_id=None, transport_id=None,
-            export_exact=exact_exports, transport_roundoff_accounts={},
-            export_scope='cumulative per-face exported material held by this owner; never silently returned to global source')
-        self.initial_state = RegionalMechanicalSnapshot(metadata, initial_arrays)
-
-    def descriptor(self):
-        return dict(funding_id=self.funding_id, **json.loads(self._record))
-
-    def _bound(self, state):
-        self._validate_snapshot(state)
-
-    def _bound_owner_fields(self, state):
-        return self._validate_snapshot(state, self._owner_fields)
-
-    @staticmethod
-    def _owner_fields(metadata):
-        fields = {key: metadata[key] for key in ('intervals', 'native_state_id', 'transport_id', 'source_audit_id')
-                  if key in metadata}
-        for key in ('native_state_id', 'transport_id', 'source_audit_id'):
-            value = fields.get(key)
-            if value is not None and (type(value) is not str or len(value) > 64):
-                # Preserve the original detached lookup for independently supplied nonstandard IDs.
-                return None
-        return fields
-
-    def _validate_snapshot(self, state, project=None):
-        # Charge retained encoded width BEFORE JSON decode or integer parsing.
-        with self._budget.reserve(65536+32*len(state._metadata), category='regional-halo-inventory-bound'):
-            metadata = state.descriptor()
-            self._bound_values(state, metadata)
-            if project is not None:
-                return project(metadata)
-
-    def _bound_values(self, state, metadata):
-        for key, shape in self._array_shapes.items():
-            for prefix in ('remaining', 'export'):
-                state.array(prefix+':'+key)
-            tuple(map(_q, metadata['export_exact'][key]))
-
-    def stocks(self, state):
-        self._bound(state)
-        return {s: FiniteBoundaryStock3D(state.array(f'remaining:{s}:volume_m3'),
-            state.array(f'remaining:{s}:component_mass_kg'), state.array(f'remaining:{s}:enthalpy_j'),
-            {k: state.array(f'remaining:{s}:tracer:{k}') for k in self._tracers}) for s in SIDES}
-
-    def advance(self, state, result, parent_native):
-        """Capture only the actual accepted native transfers; no second solve."""
-        return self._advance_with_stocks(state, result, parent_native, self.stocks(state))
-
-    def _advance_with_stocks(self, state, result, parent_native, stocks):
-        report = result.transport.descriptor()
-        with self._budget.reserve(self._work+64*len(state._metadata), category='regional-halo-inventory-advance'):
-            previous = state.descriptor(); arrays = {}; exact_exports = {}
-            for side in SIDES:
-                left, exported = result.transport.boundary_stocks[side], result.transport.exports[side]
-                for key in self._fields:
-                    address = side+':'+key
-                    arrays['remaining:'+address] = left.array(key)
-                    values = tuple(_q(q)+Q(float(v)) for q, v in
-                                   zip(previous['export_exact'][address], exported.array(key).flat))
-                    if any(v < 0 for v in values):
-                        raise InventoryRefused('invalid exact exported material account')
-                    exact_exports[address] = [_encoded(v) for v in values]
-                    arrays['export:'+address] = np.asarray([_project(v) for v in values]).reshape(self._array_shapes[address])
-            # These signed exact differences expose floating transport/account
-            # arithmetic. They are not added to physical stocks or heat sources.
-            rounding = dict(previous['transport_roundoff_accounts'])
-            before = dict(component_mass_kg=parent_native.array('component_mass_kg'),
-                enthalpy_j=result.source_audit.array('enthalpy_after_sources_j'),
-                **{'tracer:accumulated_strain_ii': result.source_audit.array('strain_history_after_sources_kg'),
-                   'tracer:damage': parent_native.array('tracer:damage'),
-                   'tracer:source_kappa': parent_native.array('tracer:source_kappa')})
-            if self._plastic:
-                before['tracer:radial_plastic_kappa'] = result.source_audit.array('plastic_history_after_sources_kg')
-            for key, old in before.items():
-                pieces = range(self._nc) if key == 'component_mass_kg' else (None,)
-                for component in pieces:
-                    select = lambda a: a if component is None else a[component]
-                    error = _total(select(old))-_total(select(result.transport.array(key)))
-                    for side in SIDES:
-                        error += _total(select(stocks[side].array(key)))
-                        error -= _total(select(result.transport.boundary_stocks[side].array(key)))
-                        error -= _total(select(result.transport.exports[side].array(key)))
-                    name = key if component is None else key+':'+str(component)
-                    rounding[name] = _encoded(_q(rounding.get(name, ['0', '1']))+error)
-            volume_error = sum((_total(stocks[s].array('volume_m3'))-
-                _total(result.transport.boundary_stocks[s].array('volume_m3'))-
-                _total(result.transport.exports[s].array('volume_m3')) for s in SIDES), Q(0))
-            rounding['volume_m3'] = _encoded(_q(rounding.get('volume_m3', ['0', '1']))+volume_error)
-            metadata = dict(previous, intervals=previous['intervals']+1, parent_inventory_id=state.result_id,
-                native_state_id=result.state.result_id, transport_id=result.transport.result_id,
-                source_audit_id=result.source_audit.result_id, duration_s=result.descriptor()['duration_s'],
-                export_exact=exact_exports, transport_roundoff_accounts=rounding,
-                last_remaining_stock_ids=report['remaining_boundary_stock_ids'], last_export_ids=report['export_ids'])
-            return RegionalMechanicalSnapshot(metadata, arrays)
-
-    def restore(self, record, arrays):
-        with self._budget.reserve(self._work+32*_width(record), category='regional-halo-inventory-restore'):
-            state = RegionalMechanicalSnapshot(record, arrays)
-            self._bound(state)
-            return state
-
-    def close(self):
-        if self._guard is not None:
-            self._guard.__exit__(None, None, None)
-            self._guard = None

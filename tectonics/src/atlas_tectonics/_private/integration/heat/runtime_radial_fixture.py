@@ -199,7 +199,7 @@ def _build_differential_fixture(original, *, budget, reference_pa, pressure_spac
                                      initial_source_plate_ids=tuple(sorted(sphere.network.plate_ids)))
         with O.PreparedRegionalOwner(native, sphere, source[1], source[2], plate_ids=plate_ids,
             creep_match=dict(creep_law_id='test:constant-creep', law=law.record()),
-            map_source=volume_map.record()['request']['map_source'], volume_map=volume_map,
+            volume_map=volume_map,
             basal_side='z0', budget=budget, component_registry=registry,
             material_quadrature=material_quadrature) as owner, \
              PreparedRegionalCollar3D(native, volume_map, ((0, 0),)*3,

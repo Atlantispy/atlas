@@ -60,7 +60,6 @@ def reference(store, key, *, geometry_id, source_producer, budget):
 
 
 def verify_reference(store, expected, *, budget):
-    X._reference(expected, expected.get('geometry_id'))
     if expected['schema'] == 'atlas.compact-mesh-store.v3':
         from atlas_tectonics._private.codecs.compact_contracts import SegmentRef
         from atlas_tectonics._private.codecs.segment_store import SegmentBackend

@@ -632,28 +632,3 @@ def convex_cone_union(cones, *, budget=None):
                 if any(_dot(n, p) < 0 for n in normals for p in canonical):
                     raise VolumeError('an input cell lies outside the proved convex union boundary')
                 return ring
-
-
-def contains_cartesian_cell(layer, cone_vertices, cell, *, budget=None):
-    """Certify the WHOLE box in one actual convex radial patch/layer.
-
-    Vertices must be ordered counterclockwise homogeneous directions in the
-    same sphere-centred Cartesian frame as the cell. Exact boundary equality
-    is admitted. False means this cell is not pure/contained; invalid cone or
-    frame data raises VolumeError. A conforming convex union can first be proved
-    with convex_cone_union; mere vertex membership in a union is not sufficient.
-    """
-    count = len(cone_vertices)
-    # Account the list/row traversal before copying user input.
-    resource = select_budget(budget) if budget is not None else cell._resource
-    with resource.reserve(65536+1024*count+256*count*count, category='i03-volume-cone'):
-        points = tuple(_triple(p, 'cone vertex') for p in cone_vertices)
-        values = (*layer._geometry(), *cell._geometry(), *(v for p in points for v in p))
-        with _work(values, resource) as exact:
-            points = tuple(tuple(exact[21+3*i:24+3*i]) for i in range(count))
-            normals = _cone_normals(points)
-            if any(_dot(n, p) < 0 for p in cell._vertices() for n in normals):
-                return False
-            minimum, maximum = cell._radial_bounds()
-            radius, top, bottom = layer._geometry()
-            return minimum >= (radius-bottom)**2 and maximum <= (radius-top)**2

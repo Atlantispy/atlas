@@ -1094,12 +1094,6 @@ def _patch_column(moving, sphere, patch_id):
     return column(moving, sphere, patch_id)
 
 
-def _patch_columns(moving, sphere, patch_ids):
-    """Batch local columns for boundary/strength adapters, keyed by patch identity."""
-    from atlas_tectonics.integration.heat.patch_heat import columns
-    return columns(moving, sphere, patch_ids)
-
-
 @dataclass(frozen=True)
 class MovingStep:
     """One I05 transaction: the successor moving state and what it did (``summary``)."""
@@ -1110,7 +1104,7 @@ class MovingStep:
 
 def _bound_driving(record):
     """Require the binding fields of an I04 driving record on every commit path: parent, endpoint, motion and interval.
-    Their values are not compared with this step; I04 replays the record on reopen."""
+    Their values are not compared with this step."""
     try:
         record['parent_state_id'], record['endpoint_state_id'], record['motion_id']
         first, last, start_s, end_s = record['interval']

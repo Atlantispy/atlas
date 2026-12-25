@@ -182,7 +182,7 @@ class DirectHeat(unittest.TestCase):
                     return issuer._make_call(meta, arrays, geo, execution, definition, (),
                                              fixture=True, record_scope=scope)
                 with patch.object(issuer, 'bind_owner_call', bind):
-                    live = joined.forward(owner, None, None, boundary=walls, absolute_residual_target=target,
+                    live = joined.forward(owner, SimpleNamespace(graph=None), None, boundary=walls, absolute_residual_target=target,
                                           execution=execution, store=store, coarse_policy=policy)
                 ref = live.reference()
                 if policy is None:

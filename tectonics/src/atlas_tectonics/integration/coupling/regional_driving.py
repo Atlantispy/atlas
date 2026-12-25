@@ -287,15 +287,12 @@ class PreparedRegionalDriving:
     viscosity may change under that same source's declared thermal law.
     """
     def __init__(self, network, forcing, exterior, prepared, lift, *, budget,
-                 pressure_native=None, viscous_only_radial_increment=False,
-                 differential_pressure=None,
-                 exterior_angular_rate_basis=None, exterior_constraint_source=None,
+                 pressure_native=None, differential_pressure=None,
                  global_angular_rate_basis=None, global_constraint_source=None):
         self._guard = None
         self._budget, self._lift = budget, lift
         self._differential_pressure = None
         self._natural_traction_binding = None
-        self._viscous_only = viscous_only_radial_increment
         ld = lift.descriptor()
         plate_ids = network.plate_ids
         n, nv = 3*len(plate_ids), len(lift._points)
@@ -345,9 +342,7 @@ class PreparedRegionalDriving:
             positions = {int(row): i for i, row in enumerate(other)}
             self._other_order = np.array([positions[int(row)] for row in self._solve_rows if int(row) in positions],
                                          dtype=np.int64)
-            self._other_basis = None
             self._global_basis = None
-            exterior_subspace = None
             global_subspace = None
             if global_angular_rate_basis is not None:
                 raw = np.asarray(global_angular_rate_basis, dtype=float)
@@ -360,15 +355,6 @@ class PreparedRegionalDriving:
                     rule='physical pre-solve global constraint; full rejected torques retained; no rate projection')
             elif global_constraint_source is not None:
                 raise TectonicsError('global constraint source requires its explicit angular basis')
-            if exterior_angular_rate_basis is not None:
-                raw = np.asarray(exterior_angular_rate_basis, dtype=float)
-                ordered_raw = raw[self._other_order]
-                D.solve_torque(ordered_raw.T@ordered_raw, np.zeros(raw.shape[1]))
-                _name(exterior_constraint_source)
-                self._other_basis = frozen(raw)
-                exterior_subspace = dict(plate_ids=[p for p in network.plate_ids if p not in lift.plate_ids],
-                    angular_rate_basis=raw.tolist(), constraint_source=exterior_constraint_source,
-                    rule='physical pre-solve constraint; rejected torques retained; no post-solve rate projection')
             Maa = self._matrix[np.ix_(a, a)]
             ba = self._b[a]
             if self._global_basis is not None:
@@ -385,14 +371,8 @@ class PreparedRegionalDriving:
                 Mbb = self._matrix[np.ix_(ordered_other, ordered_other)]
                 Mba = self._matrix[np.ix_(ordered_other, a)]
                 # Each solve retains the existing D1 conditioning/residual gate.
-                if self._other_basis is None:
-                    base = D.solve_torque(Mbb, self._b[ordered_other])[0]
-                    response = np.column_stack([D.solve_torque(Mbb, c)[0] for c in Mba.T])
-                else:
-                    N = ordered_raw
-                    reduced = N.T@Mbb@N
-                    base = N@D.solve_torque(reduced, N.T@self._b[ordered_other])[0]
-                    response = N@np.column_stack([D.solve_torque(reduced, c)[0] for c in (N.T@Mba).T])
+                base = D.solve_torque(Mbb, self._b[ordered_other])[0]
+                response = np.column_stack([D.solve_torque(Mbb, c)[0] for c in Mba.T])
                 Mab = self._matrix[np.ix_(a, ordered_other)]
                 eff, rhs = Maa-Mab@response, ba-Mab@base
                 self._other_base, self._other_response = np.empty_like(base), np.empty_like(response)
@@ -413,8 +393,6 @@ class PreparedRegionalDriving:
                 external_resistance_sha256=_digest_array(self._resistance),
                 method='exact D1 Schur elimination; declared angular-rate subspace; native force coupling',
                 scope='same-time mechanics only; no active material ownership, global clock or heat deposit')
-            if exterior_subspace is not None:
-                described['exterior_angular_subspace'] = exterior_subspace
             if global_subspace is not None:
                 described['global_angular_subspace'] = global_subspace
                 described['method'] = 'declared full global virtual-work basis; native force coupling'
@@ -422,8 +400,6 @@ class PreparedRegionalDriving:
                 described['differential_pressure_partition'] = self._differential_pressure
                 described['time_s'] = self._differential_pressure['forcing']['time_s']
                 described['motion_scope'] = 'actual individual plate trace; interval transport requires its matching differential physical support'
-            if self._viscous_only:
-                described['radial_increment_scope'] = 'viscous-only; zero body and natural traction; no evolution coupling export'
             self._definition = _json(described)
             self.driving_id = hashlib.sha256(self._definition).hexdigest()
         except BaseException:
@@ -510,12 +486,8 @@ class PreparedRegionalDriving:
             dot_error[rows] = gamma*(ordered_matrix@np.abs(ordered_omega))
             del ordered_matrix
             if self._global_basis is None:
-                if self._other_basis is not None:
-                    basis = self._other_basis[self._other_order]
-                other_projected = lambda v: v if self._other_basis is None else basis.T@v[self._other_order]
-                other_admissible = other_projected(residual[self._other])
-                projected = lambda v: np.r_[self._lift._basis.T@v[self._a], other_projected(v[self._other])]
-                admissible = np.r_[self._lift._basis.T@residual[self._a], other_admissible]
+                projected = lambda v: np.r_[self._lift._basis.T@v[self._a], v[self._other]]
+                admissible = projected(residual)
             else:
                 projected = lambda v: basis.T@v[rows]
                 admissible = projected(residual)
@@ -526,14 +498,8 @@ class PreparedRegionalDriving:
             reaction_error = np.zeros_like(resisting); reaction_error[self._a] = pair_error
             residual_error = dot_error+reaction_error+4*eps*(np.abs(exterior_force)+np.abs(resisting)+np.abs(self._b))
             projection_error = (k+7)*eps*np.abs(self._lift._basis.T)@np.abs(residual[self._a])
-            other_error = residual_error[self._other]
-            if self._other_basis is not None:
-                np.abs(basis, out=basis)
-                absolute_basis = basis.T
-                other_error = (absolute_basis@other_error[self._other_order]+
-                    (len(self._other)+2)*eps*(absolute_basis@np.abs(residual[self._other][self._other_order])))
             if self._global_basis is None:
-                bounds = np.r_[np.abs(self._lift._basis.T)@residual_error[self._a]+projection_error, other_error]
+                bounds = np.r_[np.abs(self._lift._basis.T)@residual_error[self._a]+projection_error, residual_error[self._other]]
             else:
                 np.abs(basis, out=basis)
                 absolute_basis = basis.T
@@ -546,7 +512,7 @@ class PreparedRegionalDriving:
                 raise TectonicsError('coupled global torque equations exceed the existing D1 algebra gate')
             # Reaction needed to enforce the declared constraint. At full rank it
             # is just the retained numerical residual, not an external force.
-            constrained = self._lift._basis.shape[1] < 6 or self._other_basis is not None or self._global_basis is not None
+            constrained = self._lift._basis.shape[1] < 6 or self._global_basis is not None
             constraint = residual if constrained else np.zeros_like(residual)
             boundary_work = math.fsum(float(v) for v in (actual*r).flat)
             plate_work = math.fsum(float(v) for v in pair*regional_pair)
@@ -564,7 +530,6 @@ class PreparedRegionalDriving:
                 constraint_torque_n_m=constraint.reshape(-1, 3), torque_equation_residual_n_m=residual.reshape(-1, 3),
                 admissible_torque_residual=admissible, angular_rate_basis=self._lift._basis,
                 physical_boundary_position_m=self._lift._points, native_generalized_rates_s_inv=q)
-            exterior_constraint_account = None
             global_constraint_account = None
             if self._global_basis is not None:
                 arrays['global_angular_rate_basis'] = self._global_basis
@@ -575,18 +540,6 @@ class PreparedRegionalDriving:
                 global_constraint_account = dict(work_w=work, work_operand_sum_w=scale,
                     projected_torque_residual_n_m=admissible.tolist(),
                     scope='declared global kinematic family; linked-plate reactions retained; no heat')
-            if self._other_basis is not None:
-                arrays['exterior_angular_rate_basis'] = self._other_basis
-                external_constraint = np.zeros_like(residual)
-                external_constraint[self._other] = residual[self._other]
-                arrays['exterior_constraint_torque_n_m'] = external_constraint.reshape(-1, 3)
-                # This is a physical constraint, not heat. Its admissible work
-                # is zero up to the already checked projected torque residual.
-                work = math.fsum(float(v) for v in omega[rows]*external_constraint[rows])
-                scale = math.fsum(abs(float(v)) for v in omega[rows]*(np.abs(exterior_force[rows])+np.abs(resisting[rows])+np.abs(self._b[rows])))
-                exterior_constraint_account = dict(work_w=work, work_operand_sum_w=scale,
-                    projected_torque_residual_n_m=other_admissible.tolist(),
-                    scope='declared physical exterior subspace; no heat and no general pole-evolution claim')
             if datum_account is not None:
                 datum_torque = np.zeros_like(resisting); datum_torque[self._a] = datum_pair
                 free_torque = np.zeros_like(resisting); free_torque[self._a] = free_pair
@@ -607,7 +560,6 @@ class PreparedRegionalDriving:
                     pressure_datum_constraint_work_w=float(pair@datum_pair))),
                 **({} if trace_account is None else dict(differential_trace_account=trace_account)),
                 **({} if reservoir_work is None else dict(reservoir_pressure_work=reservoir_work)),
-                **({} if exterior_constraint_account is None else dict(exterior_constraint_account=exterior_constraint_account)),
                 **({} if global_constraint_account is None else dict(global_constraint_account=global_constraint_account)),
                 sign='M omega + regional resisting torque = b + constraint torque',
                 heat='none booked here; exterior resistance is not regional internal heat',
