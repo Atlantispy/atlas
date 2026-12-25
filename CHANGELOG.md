@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev776 - 2026-12-25
+
+### Fixed
+
+- Scaled the HHO `k=2` pair-convergence gate (`hho_k2_solver.py`) per active interior face against its own matched row scale (`max(1e-14 J, 1e-25 * dt * scale_e[::6])`), added matched-row backward-error checking (`local_g2_bw <= 1e-11`, refusing non-zero residual on zero-scale rows) and raised the outer double-double sweep cap from 5 to 8. Small worlds (`dt * scale_e[::6] <= 1e11 J`) keep the exact `1e-14 J` cutoff and identical pass counts. (#145)
+- Replaced the fixed `1e-14 K` local stencil allowance in `hho_k2_finish.py` with a per-cell binary64 rounding allowance (`max(1e-14 K, 2 * ulp(max(|l_i|, |h_i|)) + face_half_ulp_i / c_i)`) while keeping exact global convex-hull bounds `[lower, upper]` and the `4.9171...E-40 J` per-cell conservation residual target unchanged. This resolves `incompatible cyclic choices` at Earth-scale temperatures (`~1,523 K`, worst cell allowance `~7e-13 K`) while leaving small-world fixtures (`T in [1.25, 1.75] K`) bit-for-bit identical. (#145)
+
 ## 0.1.0.dev775 - 2026-12-25
 
 ### Changed

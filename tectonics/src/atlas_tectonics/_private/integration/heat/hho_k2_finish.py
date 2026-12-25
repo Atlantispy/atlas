@@ -384,15 +384,26 @@ class _Finish:
         lo, hi = _box(self.initial, low_T, low_faces, fixed)
         self.lo = np.maximum(lo, self.floor)
         self.hi = np.minimum(hi, self.ceiling)
-        self.box, self.limits, self.projected = [], [], []
-        for c, l, h in zip(cap, self.lo, self.hi, strict=True):
+        face_round = [Q(0)]*len(cap)
+        for (i, j, _), fv in zip(low_faces, self.high, strict=True):
+            half_u = Q(ulp(float(fv)))/2
+            face_round[i] += half_u
+            if j is not None:
+                face_round[j] += half_u
+        self.eps, self.box, self.limits, self.projected = [], [], [], []
+        for i, (c, l, h) in enumerate(zip(cap, self.lo, self.hi, strict=True)):
+            t_ulp = Q(ulp(max(abs(float(l)), abs(float(h)))))
+            own = 2*t_ulp + face_round[i]/c
+            eps_i = own if own > EPS else EPS
+            self.eps.append(eps_i)
             l, h = Q(float(l)), Q(float(h))
             left, right = c*max(l, lower), c*min(h, upper)
             if left > right:
                 raise Refused('empty clamped box')
             self.box.append((left, right))
-            self.limits.append((c*max(l-EPS, lower), c*min(h+EPS, upper)))
-            self.projected.append((float(c*(l-EPS))/float(c), float(c*(h+EPS))/float(c)))
+            self.limits.append((c*max(l-eps_i, lower), c*min(h+eps_i, upper)))
+            self.projected.append((float(c*(l-eps_i))/float(c), float(c*(h+eps_i))/float(c)))
+        self.eps_f = np.array([float(e) for e in self.eps])
         for f, ((i, j, _), amount) in enumerate(zip(low_faces, self.hq, strict=True)):
             if not amount:
                 continue
@@ -422,11 +433,12 @@ class _Finish:
                 return False
         for i, side in active.items():
             c = self.cap[i]
+            eps_i = self.eps[i]
             target = self.box[i][int(side > 0)]/c
             cast = Q(float(stock[i]))/c
             public = Q(float(t[i]))
             envelope = (rounding[i]+abs(Q(float(stock[i]))-stock[i]))/c + abs(public-cast)
-            if abs(ideal[i]/c-target) > EPS or abs(public-target) > EPS+envelope:
+            if abs(ideal[i]/c-target) > eps_i or abs(public-target) > eps_i+envelope:
                 return False
         lo, hi = _box(self.initial, t, self.faces, self.fixed)
         excess = np.maximum(lo-t, t-hi)
@@ -500,7 +512,7 @@ class _Finish:
         l, h = self.box[i]
         bound = l if side < 0 else h
         step = Q(ulp(float(bound)))
-        return bound-side*min(step/16 if self._retry else step, (h-l)/2, self.cap[i]*EPS/2)
+        return bound-side*min(step/16 if self._retry else step, (h-l)/2, self.cap[i]*self.eps[i]/2)
 
     def energies(self, psi):
         out = []
@@ -619,8 +631,9 @@ class _Finish:
                 if not np.array_equal(active, new):
                     active = new
                     break
-                converged = (max(abs(t[on]-target_T[on])) <= 1e-14
-                             and max(max(self.lo-t), max(t-self.hi)) <= 1e-14
+                converged = (bool(np.all(np.abs(t[on]-target_T[on]) <= self.eps_f[on]))
+                             and bool(np.all(self.lo-t <= self.eps_f))
+                             and bool(np.all(t-self.hi <= self.eps_f))
                              and min(t) >= self.floor and max(t) <= self.ceiling)
                 if converged or r1 == (32 if oracle else 5) or solves == 64:
                     if oracle:

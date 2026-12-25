@@ -26,6 +26,9 @@ from .hho_k2_order import factor_entries, region_order
 from .low_geometry_kernel import _check
 
 TOL = 1e-11
+PAIR_ABS_J = 1e-14
+PAIR_REL = 1e-25
+_PAIR_SWEEPS = 8
 _TAU = .20
 _K_MAX = 12
 SPLIT = 134217729.
@@ -2016,6 +2019,17 @@ def _recover(b, xe, job, i, cancel, K, border, m, cd, d, ff, fixed):
     return full,mean[0],bw,y
 
 
+def _pair_gate(r,scale_e,dt):
+    pair_vec = dt*abs(r[::6,0])
+    row_J = dt*scale_e[::6]
+    pair_ok = bool(np.all(pair_vec<=np.maximum(PAIR_ABS_J,PAIR_REL*row_J)))
+    res_abs = abs(r[:,0])
+    zero_scale_bad = bool(np.any((scale_e==0.)&(res_abs!=0.)))
+    local_g2_bw = (math.inf if zero_scale_bad else
+                   float(np.divide(res_abs,scale_e,out=np.zeros_like(res_abs),where=scale_e>0.).max(initial=0.)))
+    return float(pair_vec.max(initial=0.)),pair_ok,float(res_abs.max(initial=0.)),local_g2_bw
+
+
 def _sweep(p,job,x,cancel):
     sides = np.zeros((2,len(x),2))
     scale_e = np.zeros(len(x))
@@ -2045,10 +2059,10 @@ def _sweep(p,job,x,cancel):
         del E
         actions[side,cells.ids_view(i)] = -y[10::6]
     r = dd_rows(*sides)
-    pair = p.dt*abs(r[::6,0]).max(initial=0.)
-    residual_max = abs(r[:,0]).max(initial=0.)
+    max_pair_J,pair_ok,residual_max,local_g2_bw = _pair_gate(r,scale_e,p.dt)
     return NS(r=r,actions=actions,linear_T=linear,local_dd_bw=local_bw,zero_residual=residual_max==0.,
-              max_pair_J=float(pair),g2_bw=float(quotient(residual_max,scale_e.max(initial=0.))))
+              max_pair_J=max_pair_J,pair_ok=pair_ok,
+              g2_bw=float(quotient(residual_max,scale_e.max(initial=0.))),local_g2_bw=local_g2_bw)
 
 
 def _transfer(p,actions):
@@ -2101,11 +2115,12 @@ def solve(prepared,old_energy,source_power,wall_values,*,cancel=None):
         del loads
         x = np.column_stack((initial,np.zeros(p.top.n)))
         del initial
-        for k in range(5):
+        for k in range(_PAIR_SWEEPS):
             state = _sweep(p,job,x,cancel)
-            if state.max_pair_J<=1e-14 and state.g2_bw<=TOL and state.local_dd_bw<=1e-18 and (k or state.zero_residual):
+            if (state.pair_ok and state.g2_bw<=TOL and state.local_g2_bw<=TOL
+                    and state.local_dd_bw<=1e-18 and (k or state.zero_residual)):
                 break
-            if k==4:
+            if k==_PAIR_SWEEPS-1:
                 raise Refused(('pair convergence',state.max_pair_J,state.g2_bw))
             r0 = state.r[:,0]  # Preserve the strided input without retaining the actions.
             state = None

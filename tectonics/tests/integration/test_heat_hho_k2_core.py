@@ -3052,3 +3052,73 @@ else:
                     self.assertEqual(keys(panel, hp), keys(ref_panel, hp))
                     for field in ('A', 'n', 'w', 'y', 'M', 'W', 'project'):
                         self.assertEqual(keys(getattr(got, field), hp), keys(getattr(ref_p, field), hp))
+
+
+class ScaleAwareHeatGates(unittest.TestCase):
+    def test_matched_row_pair_gate_and_opposite_scale_negative_control(self):
+        from atlas_tectonics._private.integration.heat import hho_k2_solver as S
+
+        def eval_gate(r_vals, scale_vals, dt=1.0):
+            r = np.zeros((len(r_vals), 2), dtype=float)
+            r[:, 0] = r_vals
+            _, pair_ok, _, local_g2_bw = S._pair_gate(r, np.asarray(scale_vals, dtype=float), dt)
+            return pair_ok, local_g2_bw
+
+        # 1. Small-world scale (row_J <= 1e11 J) keeps the exact 1e-14 J cutoff.
+        self.assertEqual(eval_gate([1e-14, 0, 0, 0, 0, 0], [1e6] * 6)[0], True)
+        self.assertEqual(eval_gate([1.01e-14, 0, 0, 0, 0, 0], [1e6] * 6)[0], False)
+        # 2. Zero-exchange equilibrium passes cleanly; nonzero residual on zero-scale row is refused.
+        self.assertEqual(eval_gate([0.0] * 6, [0.0] * 6), (True, 0.0))
+        self.assertEqual(eval_gate([1e-30, 0, 0, 0, 0, 0], [0.0] * 6)[1], math.inf)
+        # 3. Earth-scale matched row (row_J = 1e26 J, pair = 0.058 J -> ratio 5.8e-28 <= 1e-25) passes.
+        ok, bw = eval_gate([0.058, 0, 0, 0, 0, 0], [1e26] * 6)
+        self.assertTrue(ok)
+        self.assertLessEqual(bw, S.TOL)
+        # 4. Opposite-scale negative control: 1 J mismatch on a 100 J face beside a healthy 1e20 J face is REFUSED.
+        ok_neg, bw_neg = eval_gate([1.0, 0, 0, 0, 0, 0, 0.0, 0, 0, 0, 0, 0],
+                                   [100.0] * 6 + [1e20] * 6)
+        self.assertFalse(ok_neg)
+        self.assertAlmostEqual(bw_neg, 0.01)
+
+    def test_finish_per_cell_rounding_allowance_preserves_small_worlds_and_global_bounds(self):
+        from atlas_tectonics._private.integration.heat import hho_k2_finish as inward
+        from atlas_tectonics._private.integration.heat import heat_interval_spec as HIS
+
+        # Small world (T in [1.25, 1.75] K): per-cell eps_i equals EPS identically.
+        budget = WorkBudget(1 << 30)
+        with inward.gmp_resources.OwnedWorkspace(budget, 65536, category='test-finish-small') as work:
+            ar = inward.finish_entry_arithmetic.Arithmetic(work, inward.g, inward.gmp_resources, 2, 1, 1075, lambda: False)
+            old = [inward.Q(125, 100), inward.Q(175, 100)]
+            cap = [inward.Q(1), inward.Q(1)]
+            src = [inward.Q(0), inward.Q(0)]
+            low_faces = [(0, 1, inward.Q(0))]
+            step = inward._Finish(ar, old, cap, src, {}, low_faces, np.array([1.25, 1.75]),
+                                  np.array([0.01]), [inward.Q(0), inward.Q(0)])
+            self.assertEqual(step.eps, [inward.EPS, inward.EPS])
+
+        # Earth-scale (T in [1473, 1573] K, large face transfer 1e17 J): eps_i widens to cell rounding,
+        # while global convex-hull limits remain strictly exact and TARGET = 4.9171...E-40 J passes.
+        c_small, c_big = 1.5e13, 5.0e22
+        old_e = [c_small * 1523.0, c_big * 1573.0]
+        cap_e = [c_small, c_big]
+        with inward.gmp_resources.OwnedWorkspace(budget, 65536, category='test-finish-earth') as work:
+            ar = inward.finish_entry_arithmetic.Arithmetic(work, inward.g, inward.gmp_resources, 2, 1, 1075, lambda: False)
+            step = inward._Finish(ar, [inward.Q(v) for v in old_e], [inward.Q(v) for v in cap_e],
+                                  [inward.Q(0), inward.Q(0)], {}, [(0, 1, inward.Q(0))],
+                                  np.array([1523.0, 1573.0]), np.array([1e17]), [inward.Q(0), inward.Q(0)])
+            self.assertGreater(step.eps[0], inward.EPS)
+            self.assertLess(float(step.eps[0]), 1e-11)
+            # Global hull [old_e[0]/c_small, old_e[1]/c_big]: limits stay strictly clamped to global hull.
+            self.assertEqual(step.limits[0][0], inward.Q(old_e[0]))
+            self.assertEqual(step.limits[1][1], inward.Q(old_e[1]))
+        owner, info = inward.finish(
+            old_e, cap_e, 94672800000.0, [0.0, 0.0], {},
+            [inward.Q(v) for v in old_e], [(0, 1, inward.Q(0))], [1.0],
+            np.array([1523.0, 1573.0]), np.array([0.0]), ['f0'],
+            low_residual=[inward.Q(0), inward.Q(0)], target=HIS.TARGET, budget=budget)
+        with owner:
+            rec = owner.value.record()
+            self.assertTrue(rec['exact_bounds_pass'])
+            self.assertTrue(rec['exact_cell_residual_target_pass'])
+            self.assertEqual(info['arm'], 'passthrough')
+        self.assertEqual(budget.reserved_bytes, 0)
