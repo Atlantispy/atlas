@@ -19,6 +19,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 from threadpoolctl import threadpool_limits
 
@@ -181,6 +182,23 @@ class AttachmentTests(Limited):
         metadata, arrays = head.metadata(), dict(store.get(head.key))
         self.assertEqual(M.restored(moving, metadata, arrays, ledger.sphere(root)).moving_id,
                          ledger.moving(head).moving_id)
+
+    def test_a_step_that_a_new_run_would_refuse_still_opens(self):
+        store, ledger, root, moving = self.ledger()
+        state, sphere = ledger.state(root), ledger.sphere(root)
+        piece = I.Continuation(state).advance(state, 1).state
+        motion, _ = X.ledger_plan(0, state.settings.step_s, sphere, moving)
+        faces = X.nodes(sphere.network)
+        at = dict(faces)
+        both = M.MovingAdvance(0, 1, conduction=M.Conduction('solve', faces, patch_nodes=tuple(
+            (p.patch_id, at[p.face_id]) for p in sphere.material.support.patches)))
+        with self.assertRaisesRegex(L.LedgerError, 'face nodes or patch nodes'):
+            ledger.commit(root, (piece,), (motion, both))
+        plain = M._advance_moving
+        with patch.object(M, '_advance_moving', lambda *a, replay, **k: plain(*a, replay=True, **k)):    # as dev725 did
+            head = ledger.commit(root, (piece,), (motion, both))
+        self.assertEqual(M.restored(moving, head.metadata(), dict(store.get(head.key)), sphere).moving_id,
+                         head.metadata()['moving']['moving_id'])
 
 
 class StoredRecordTests(Limited):

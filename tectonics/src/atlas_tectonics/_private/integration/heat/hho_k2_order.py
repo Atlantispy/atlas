@@ -35,6 +35,8 @@ def region_order(a, cancel):
 def factor_entries(cells, left, right, widths, order, check):
     """Entries of L and U together for a matrix with one block for each pair of cells, eliminated in this order.
 
+    Each pair joins two different cells, and the factorisation must not swap rows.
+
     Two pairs are coupled when they share a cell. Eliminating a pair therefore joins its two cells into one group, and
     the pair couples to every pair still touching that group. So counting needs only the groups, not the factor.
     """

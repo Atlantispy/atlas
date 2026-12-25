@@ -240,7 +240,8 @@ class _WindowedCSC:
         self.idx = idx
         self.indices = _IndexSlices(idx)
         self.values = values
-        self.step = max(1,min(_S_WINDOW//8,idx.window_bytes//idx.dtype.itemsize,values.window_bytes//8))
+        self.step = max(1,min(_S_WINDOW//8,idx.window_bytes//idx.dtype.itemsize,values.window_bytes//8,self.nnz))
+        self.window_bytes = self.step*sum(s.dtype.itemsize for s in (idx,values) if not s.is_ram)
 
     def visit(self, first, last, consume):
         ptr = self.indptr
@@ -1352,7 +1353,7 @@ def _pair_modes(acc, d, cancel, candidate=None):
     return k_offsets, piv_data, p_ptr, gather
 
 
-def _coarse_matrix(S,d,packed,inc_ptr,inc_pairs,offset,heights,widths,nz,cancel):
+def _coarse_matrix(S,d,packed,inc_ptr,inc_pairs,offset,heights,widths,pairs,nz,cancel):
     # _topology gives every mode of a pair the same sorted union of both cells' modes.
     idt = np.int64 if max(int(offset[-1]), int(nz)) > _INDEX32_MAX else np.int32
     data = np.empty(nz)
@@ -1364,9 +1365,7 @@ def _coarse_matrix(S,d,packed,inc_ptr,inc_pairs,offset,heights,widths,nz,cancel)
     if single:
         bases = packed.P_data.reshape(len(ov), 6, 1)
     windowed = isinstance(S,_WindowedCSC)
-    order = range(len(packed))
-    if windowed:
-        order = np.argsort(ov.group_faces[ov.group_ptr[:-1]])
+    order = pairs if windowed else range(len(packed))
     with ExitStack() as reading:
         if windowed:
             indices = _SparseCursor(reading,S.idx)
@@ -1422,7 +1421,10 @@ def _coarse_matrix(S,d,packed,inc_ptr,inc_pairs,offset,heights,widths,nz,cancel)
 
 
 def _coarse_factor(C, pairs, offsets):
-    """Factor the coarse matrix with its pairs in this order. The matrix is used up."""
+    """Factor a copy of the coarse matrix with its pairs in this order.
+
+    The matrix is symmetric positive definite, so elimination is stable without row swaps (Higham, Accuracy and Stability
+    of Numerical Algorithms, chapter 10). Swaps would fill entries that factor_entries doesn't count."""
     widths = np.diff(offsets)[pairs]
     order = np.repeat(offsets[pairs]-np.cumsum(widths)+widths, widths)+np.arange(offsets[-1])
     place = np.empty(len(order), C.indices.dtype)
@@ -1430,7 +1432,7 @@ def _coarse_factor(C, pairs, offsets):
     C = C[:, order]
     C.indices = place[C.indices]
     C.has_sorted_indices = False
-    lu = splu(C, permc_spec='NATURAL', diag_pivot_thresh=.001, options=dict(SymmetricMode=True))
+    lu = splu(C, permc_spec='NATURAL', diag_pivot_thresh=0., options=dict(SymmetricMode=True))
 
     def solve(rhs):
         out = np.empty_like(rhs)
@@ -1439,7 +1441,7 @@ def _coarse_factor(C, pairs, offsets):
     return NS(solve=solve, nnz=int(lu.nnz))
 
 
-def _factors(top, cap, dt, stack, cancel, budget, policy, op_lease):
+def _factors(top, cap, dt, stack, cancel, budget, policy, op_lease, later):
     data = _sparse_store(stack, top.ptr[-1], np.float64, budget)
     if data.is_ram:
         with METER.burst(budget, data.nbytes), data.open_window(0, data.shape[0], write=True) as win:
@@ -1458,7 +1460,6 @@ def _factors(top, cap, dt, stack, cancel, budget, policy, op_lease):
     pair_ret.resize(retained)
     width = max(t.e_len for t in top.blocks.templates)
     scratch = size + max(16 << 20, 64 * width ** 2) + ov.group_faces.dtype.itemsize * n
-    root = L2._root_max_bytes(budget)
     null_lease = stack.enter_context(_ResizableLease(budget, category="heat-hho-coarse-bnull"))
     incidence = stack.enter_context(_ResizableLease(budget, category="heat-hho-coarse-work"))
     coarse_meta = stack.enter_context(_ResizableLease(budget, category="heat-hho-coarse-work"))
@@ -1476,17 +1477,10 @@ def _factors(top, cap, dt, stack, cancel, budget, policy, op_lease):
         inc_ptr = np.zeros(nc_cells + 1, np.int64)
         np.cumsum(np.bincount(all_cells, minlength=nc_cells), out=inc_ptr[1:])
         del all_cells, c_ord
-        need_cand = root is not None or bool(policy and policy["force_l2"])
-        if not need_cand:
-            deg = np.diff(inc_ptr)
-            nz_bound = int((deg[ov.left] + deg[ov.right] - 1).sum(dtype=np.int64)) * _K_MAX * _K_MAX
-            need_cand = nz_bound > _INDEX32_MAX
-            del deg
     with _workspace(budget, scratch, "heat-hho-pair-build"):
-        if need_cand:
-            null_lease.resize(8 * min(n, m * _K_MAX))
+        null_lease.resize(8 * min(n, m * _K_MAX))
         with METER.burst(budget, retained + scratch + null_lease.count):
-            candidate = np.empty(null_lease.count // 8) if null_lease.count else None
+            candidate = np.empty(null_lease.count // 8)
             raw_data = np.zeros(int(ov.sq_ptr[-1]), np.float64)
             neumann_data = np.zeros(int(ov.sq_ptr[-1]), np.float64)
             acc = NS(
@@ -1531,8 +1525,13 @@ def _factors(top, cap, dt, stack, cancel, budget, policy, op_lease):
     # The faces are already in nested-dissection order. The pairs follow their first faces.
     with _workspace(budget, 256*(m+nc_cells), 'heat-hho-coarse-work'), METER.burst(budget, 256*(m+nc_cells)):
         pairs = np.argsort(ov.group_faces[ov.group_ptr[:-1]])
-        pred = factor_entries(nc_cells, ov.left, ov.right, np.diff(offsets), pairs, lambda: _check(cancel))
-    route = L2.select_coarse_route(nc,nz,pred,root,policy)
+        pred = factor_entries(nc_cells, ov.left, ov.right, widths, pairs, lambda: _check(cancel))
+    factor = _native_factor_bytes(nc,nz,pred)
+    later += _direct_krylov_bytes(n, S, ov) + (S.window_bytes if isinstance(S,_WindowedCSC) else 0)
+    METER.tick(budget)
+    # The matrix is dropped before the solve starts. The candidate is dropped before a direct factor.
+    route = L2.select_coarse_route(
+        nc, nz, pred, factor+max(32*nz, later), _available(budget, real_room_bytes(budget))+null_lease.count, policy)
     direct = route == 'splu'
     if direct:
         del candidate
@@ -1540,14 +1539,14 @@ def _factors(top, cap, dt, stack, cancel, budget, policy, op_lease):
     else:
         candidate.resize(nc,refcheck=False)
         null_lease.resize(8*nc)
-    amount = _native_factor_bytes(nc,nz,pred) if direct else L2._bytes(nc,nz,8 if max(nc,nz)>_INDEX32_MAX else 4)
+    amount = factor if direct else L2._bytes(nc,nz,8 if max(nc,nz)>_INDEX32_MAX else 4)
     matrix_lease = stack.enter_context(_ResizableLease(budget,category='heat-hho-twolevel-coarse'))
     matrix_lease.resize(amount)
     # The caller's 64*width**2 scratch covers the gather on the ledger. The meter doesn't count that.
     if not isinstance(S,_WindowedCSC):
         gather = 0
     with _workspace(budget,32*nz,'heat-hho-coarse-work'), METER.burst(budget,amount+32*nz+gather):
-        C = _coarse_matrix(S,d,packed,inc_ptr,inc_pairs,offsets,heights,widths,nz,cancel)
+        C = _coarse_matrix(S,d,packed,inc_ptr,inc_pairs,offsets,heights,widths,pairs,nz,cancel)
         del inc_ptr, inc_pairs, heights, widths
         incidence.resize(0)
         coarse_meta.resize(0)
@@ -1604,6 +1603,15 @@ def prepare(assembled,capacity,dt,boundary_kinds,*,cancel=None,coarse_policy=Non
             n_dir += fixed
         with _workspace(a.budget,512*nc+512*nf+256*pairs+65536,'heat-hho-condense'):
             top = _topology(a,mask,stack,cancel,op_lease)
+        if n_dir:
+            stencil_ret = stack.enter_context(_ResizableLease(a.budget,category='heat-hho-operator'))
+            with _workspace(a.budget,8*n_dir+65536,'heat-hho-condense') as work:
+                sten_work = work.enter_context(_ResizableLease(a.budget,category='heat-hho-condense'))
+                stencils = closure.stencils(a,np.flatnonzero(mask),cancel,sten_work,stencil_ret)
+        else:
+            stencils = {}
+        owner = NS(assembly=a,width=width,cap=cap,dt=dt,kinds=kinds,mask=mask,stencils=stencils,top=top,policy=policy)
+        owner.solve_bytes = _solve_bytes(owner)
         # Only eliminated modes need local LU, diagonal and pivots.
         op_lease.resize(op_lease.count+12*top.blocks.total_l+8*top.blocks.total_lu)
         with METER.burst(a.budget, 12*top.blocks.total_l+8*top.blocks.total_lu):
@@ -1616,18 +1624,11 @@ def prepare(assembled,capacity,dt,boundary_kinds,*,cancel=None,coarse_policy=Non
         with _workspace(a.budget,scratch,'heat-hho-condense') as work:
             if top.cursor is not None:
                 work.callback(top.cursor.close)
-            S,d,factors = _factors(top,cap,dt,stack,cancel,a.budget,policy,op_lease)
-        if n_dir:
-            stencil_ret = stack.enter_context(_ResizableLease(a.budget,category='heat-hho-operator'))
-            with _workspace(a.budget,8*n_dir+65536,'heat-hho-condense') as work:
-                sten_work = work.enter_context(_ResizableLease(a.budget,category='heat-hho-condense'))
-                stencils = closure.stencils(a,np.flatnonzero(mask),cancel,sten_work,stencil_ret)
-        else:
-            stencils = {}
+            # The solve opens one window on the cell matrices again. This scratch is released before it.
+            window = 0 if top.cursor is None else min(a.K_store.window_bytes, 8*a.K_store.shape[0])
+            owner.S,owner.d,owner.factors = _factors(top,cap,dt,stack,cancel,a.budget,policy,op_lease,
+                                                     owner.solve_bytes+window-scratch)
         _check(cancel)
-        owner = NS(assembly=a,width=width,cap=cap,dt=dt,kinds=kinds,mask=mask,stencils=stencils,
-                   top=top,S=S,d=d,factors=factors,policy=policy)
-        owner.solve_bytes = _solve_bytes(owner)
         try:
             yield owner
         finally:
@@ -1705,16 +1706,23 @@ class _ZStore(BoundedMappedArray):
         super()._transfer(start, array, write, _on_chunk=lambda: _check(self.cancel))
 
 
-def _solve_schur(p,rhs,cancel,basis_info=None):
-    if not np.any(rhs):
-        return np.zeros_like(rhs),0.
+def _mode_bytes(ov):
+    # Mixed groups share one expanded index across both passes and all iterations.
+    return 0 if len(ov.group_faces) == len(ov) else 6*ov.group_faces.nbytes
+
+
+def _direct_krylov_bytes(n, S, ov):
     # Restart basis plus vectors held by GMRES, preconditioning and residual checks.
     # Residual, denominator, absolute inputs, subtotal/stamps, rebased
     # pointers and a single absolute data window during reference replay.
-    extra = 64*len(rhs)+8*p.S.step if isinstance(p.S,_WindowedCSC) else 0
+    extra = 64*n+8*S.step if isinstance(S,_WindowedCSC) else 0
+    return 8*(41+40)*n+1048576+extra+_mode_bytes(ov)
+
+
+def _solve_schur(p,rhs,cancel,basis_info=None):
+    if not np.any(rhs):
+        return np.zeros_like(rhs),0.
     ov = p.factors.blocks.overlap
-    # Mixed groups share one expanded index across both passes and all iterations.
-    mode_bytes = 0 if len(ov.group_faces) == len(ov) else 6 * ov.group_faces.nbytes
     if p.factors.record['route'] == 'l2-sa-fgmres':
         h = p.factors.coarse
         nc = int(p.factors.offsets[-1])
@@ -1723,6 +1731,7 @@ def _solve_schur(p,rhs,cancel,basis_info=None):
             work += 8*(4*h.total+4*nc)
         if isinstance(p.S,_WindowedCSC):
             work += 8*p.S.step
+        mode_bytes = _mode_bytes(ov)
         from atlas_tectonics.regional import multigrid3d
         budget = p.assembly.budget
         n, r = len(rhs), _KRYLOV_RESTART
@@ -1763,7 +1772,7 @@ def _solve_schur(p,rhs,cancel,basis_info=None):
                 return _krylov(p,rhs,cancel,flexible=True,z_store=z_store,v_store=v_store)
     if basis_info is not None:
         basis_info['v'] = 'ram'
-    with _workspace(p.assembly.budget,8*(41+40)*len(rhs)+1048576+extra+mode_bytes,'heat-hho-krylov'):
+    with _workspace(p.assembly.budget,_direct_krylov_bytes(len(rhs),p.S,ov),'heat-hho-krylov'):
         return _krylov(p,rhs,cancel)
 
 

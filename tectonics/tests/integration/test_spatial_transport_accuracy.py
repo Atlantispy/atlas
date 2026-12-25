@@ -459,6 +459,20 @@ class Stage1PLM(unittest.TestCase):
             advance('conservative-plm-gl3', stock, Q(1, 10**15))
         same, _ = advance('conservative-plm-gl3', [Q(1, 7)*volume]*n)       # one density no binary number holds
         self.assertEqual(set(map(_q, same['exact_face_transfers'][heat])), {Q(1, 7)*q})
+        # A cell that starts empty mixes what crosses it. What leaves and what stays have the mix's one rounded density.
+        kept = Q(1, 7919)
+        cells[0]['end_volume_m3'], cells[13]['end_volume_m3'] = _enc(volume - q*3/2), _enc(volume + q/2 - kept)
+        cells[12].update(start_volume_m3=_enc(Q(0)), end_volume_m3=_enc(kept))
+        transfers[12]['volume_m3'] = _enc(q*3/2 - kept)
+        transfers.append(dict(face_id='second', donor='c00', receiver='c12', volume_m3=_enc(q/2)))
+        stock[12] = Q(0)
+        rec, _ = advance('conservative-plm-gl3', stock)
+        after, rounding = (list(map(_q, rec[key][heat])) for key in ('exact_stocks', 'exact_projection_accounts'))
+        self.assertEqual(sum(after) + sum(rounding), sum(stock))
+        amounts = list(map(_q, rec['exact_face_transfers'][heat]))
+        mixed, density = (amounts[11] + amounts[-1])/(q*3/2), amounts[12]/(q*3/2 - kept)
+        self.assertNotEqual(density, mixed)
+        self.assertEqual((density, after[12]), (Q(float(mixed)), density*kept))
 
     def test_t2_three_sector_ring(self):
         with threadpool_limits(1):

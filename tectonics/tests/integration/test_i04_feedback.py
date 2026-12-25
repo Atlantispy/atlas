@@ -507,7 +507,9 @@ class ProvenanceChain(_Provenance, unittest.TestCase):
         head = ledger.head()
         self.assertEqual(B.find_driving(ledger, head)['status'], B.RECORDED)
         cache = {}
-        replayed = B.verify_driving(ledger, head, cache=cache)         # replays both intervals from the root
+        with patch.object(M, 'advance_moving', wraps=M.advance_moving) as moved:
+            replayed = B.verify_driving(ledger, head, cache=cache)     # replays both intervals from the root
+        self.assertEqual({call.kwargs['_replay'] for call in moved.call_args_list}, {True})   # older steps still open
         self.assertEqual((replayed.status, replayed.text), (B.REPLAYED, produced.text))
         self.assertEqual(len(cache), 2)
         root = ledger.chain()[0]

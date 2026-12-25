@@ -388,9 +388,6 @@ def _restore(store, receipt, owner, parent_spatial_state, parent_collar_state, s
                 bindings=bindings, budget=budget, cancel=cancel))
             view = views.stack.enter_context(R.decoded(saved.value._metadata, budget=budget, cancel=cancel))
         meta = view.value
-        if direct:
-            from .hho_k2_coarse import check_saved
-            check_saved(meta.get('direct_coarse_solver'), policy, budget)
         origin = meta['caller_snapshot']
         if not cold or proving():
             cp = owner._collar._native._material.heat_capacity_j_kg_k

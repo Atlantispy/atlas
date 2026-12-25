@@ -36,24 +36,15 @@ def direct_coarse_policy(*, force_l2=False, leaf_cap=1024, inner_maxiter=0):
     return None
 
 
-def _root_max_bytes(budget):
-    if budget is None:
-        return None
-    while budget._parent is not None:
-        budget = budget._parent
-    return budget.max_bytes
-
-
 def _idx_dtype(*values):
     return np.dtype(np.int64 if max(values) > _LIMIT else np.int32)
 
 
-def select_coarse_route(nc, nz, pred_nnz, root_max_bytes, policy):
+def select_coarse_route(nc, nz, pred_nnz, need_bytes, room_bytes, policy):
+    """Factor directly when SuperLU's 32-bit counts hold and its peak need fits in the memory free now."""
     if not nc:
         return 'empty'
-    if ((policy and policy['force_l2'])
-            or nc > _LIMIT or nz > _LIMIT
-            or (root_max_bytes is not None and 48*pred_nnz > root_max_bytes)):
+    if (policy and policy['force_l2']) or max(nc, nz, pred_nnz) > _LIMIT or need_bytes > room_bytes:
         return 'l2-sa-fgmres'
     return 'splu'
 
@@ -64,23 +55,6 @@ def effective_coarse_inner(nc, n_pairs, policy):
     multi = nc > cap and nc != n_pairs
     inner = policy['inner_maxiter'] if policy is not None else (_AUTO_MULTI_INNER if multi else 0)
     return cap, multi, inner
-
-
-def check_saved(saved, policy, budget):
-    # Historical default snapshots have no dimensions for cross-host routing.
-    if saved is None and policy is None:
-        return
-    if saved is None or saved.get('policy') != policy or saved['route'] != select_coarse_route(
-            saved['nc'], saved['nz'], saved['pred_nnz'], _root_max_bytes(budget), policy):
-        raise ValueError('Saved direct heat coarse solver differs')
-    if saved['route'] == 'l2-sa-fgmres':
-        pairs = saved.get('n_pairs')
-        if type(pairs) is not int or not 1 <= pairs <= saved['nc']:
-            raise ValueError('Saved direct heat coarse solver differs')
-        _, multi, inner = effective_coarse_inner(saved['nc'], pairs, policy)
-        recorded = saved.get('effective_inner')
-        if saved.get('is_multivec') is not multi or type(recorded) is not int or recorded != inner:
-            raise ValueError('Saved direct heat coarse solver differs')
 
 
 def _bytes(rows, entries, idx_bytes=4):

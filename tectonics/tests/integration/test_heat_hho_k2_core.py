@@ -91,16 +91,6 @@ class DirectHeat(unittest.TestCase):
             with self.assertRaises(ValueError):
                 l2.direct_coarse_policy(**knobs)
         large = WorkBudget(1 << 24)
-        child = WorkBudget(1 << 20, parent=large)
-        saved = dict(nc=100, nz=1000, pred_nnz=50000, route='splu', policy=None)
-        l2.check_saved(saved, None, child)
-        l2.check_saved(None, None, large)
-        with self.assertRaises(ValueError):
-            l2.check_saved(None, forced, large)
-        with self.assertRaises(ValueError):
-            l2.check_saved(saved, None, WorkBudget(1 << 20))
-        with self.assertRaises(ValueError):
-            l2.check_saved(dict(saved, route='l2-sa-fgmres'), None, large)
         for prior, current in ((forced, None), (None, forced)):
             plan = dict(boundary={})
             if prior:
@@ -133,24 +123,6 @@ class DirectHeat(unittest.TestCase):
                 (1025, 500, l2.direct_coarse_policy(leaf_cap=256), (256, True, 0)),
                 (1025, 1025, l2.direct_coarse_policy(inner_maxiter=3), (1024, False, 3))):
             self.assertEqual(l2.effective_coarse_inner(n, pairs, policy), expected)
-        tight = WorkBudget(1 << 20)
-        large = WorkBudget(1 << 26)
-        l2.check_saved(dict(route='empty', nc=0, nz=0, pred_nnz=0, policy=None), None, tight)
-        for policy, inner in ((None, 4), (forced, 0)):
-            old = dict(route='l2-sa-fgmres', nc=1025, nz=4096, pred_nnz=50000, policy=policy)
-            with self.assertRaises(ValueError):
-                l2.check_saved(old, policy, tight)
-            saved = dict(old, n_pairs=500, is_multivec=True, effective_inner=inner)
-            l2.check_saved(saved, policy, tight)
-            for change in (dict(n_pairs=True), dict(n_pairs=0), dict(n_pairs=1026),
-                           dict(n_pairs=1025), dict(is_multivec=1), dict(is_multivec=False),
-                           dict(effective_inner=False), dict(effective_inner=3)):
-                with self.assertRaises(ValueError):
-                    l2.check_saved(dict(saved, **change), policy, tight)
-        with self.assertRaises(ValueError):
-            l2.check_saved(saved, None, tight)
-        with self.assertRaises(ValueError):
-            l2.check_saved(dict(saved, policy=None, effective_inner=4), None, large)
 
     def test_auto_multivector_correction(self):
         budget = WorkBudget(1 << 26)
@@ -167,7 +139,7 @@ class DirectHeat(unittest.TestCase):
         self.assertEqual(budget.reserved_bytes, 0)
 
     def test_auto_checkpoint(self):
-        with patch.object(core.L2, '_root_max_bytes', return_value=1):
+        with patch.object(core.L2, 'select_coarse_route', return_value='l2-sa-fgmres'):
             self._checkpoint(False)
             # Retain all six modes per interior face on this tiny grid.
             with patch.object(core, '_TAU', math.inf), patch.object(core.L2, '_LEAF_CAP', 60):
@@ -231,11 +203,10 @@ class DirectHeat(unittest.TestCase):
                     self.assertEqual(set(field.value), keys)
                     self.assertEqual(field.value['route'], route)
                     self.assertEqual(field.value['policy'], issuer._plan_policy(policy))
-                with patch.object(core.L2, 'check_saved', side_effect=AssertionError('live route on detached')):
-                    with joined.CAS.restore(store, receipt, live._call, expected_result_id=live.result_id) as detached:
-                        self.assertEqual(detached.value.result_id, live.result_id)
-                        for key in live.array_names:
-                            self.assertEqual(detached.value.array(key).tobytes(), live.array(key).tobytes())
+                with joined.CAS.restore(store, receipt, live._call, expected_result_id=live.result_id) as detached:
+                    self.assertEqual(detached.value.result_id, live.result_id)
+                    for key in live.array_names:
+                        self.assertEqual(detached.value.array(key).tobytes(), live.array(key).tobytes())
 
                 def context(*args, live=live, ref=ref):
                     return None, None, None, live.plan_descriptor(), ref, geo, DT
@@ -250,22 +221,14 @@ class DirectHeat(unittest.TestCase):
                                             context_for=context, binding_type=cold.RestoredHeatBinding,
                                             collar_value=None, cold=True, coarse_policy=policy)
 
+                # Opening a saved result doesn't depend on which solver this process would choose.
                 with patch.object(cold.B7, '_expected_bindings', fixture), patch.object(
-                        core.L2, 'check_saved', wraps=core.L2.check_saved) as checked:
+                        core.L2, 'select_coarse_route', side_effect=AssertionError('solver chosen for a saved result')):
                     with restore() as opened:
                         self.assertEqual(opened.value.result_id, live.result_id)
-                        checked.assert_called_once()
-                        self.assertIsInstance(checked.call_args.args[0], joined.HEAT_COLD._LedgerObject)
-                    if auto_multi is not None:
-                        with patch.object(core.L2, '_root_max_bytes', return_value=budget.max_bytes):
-                            try:
-                                with restore():
-                                    self.fail('changed host route accepted')
-                            except ValueError as error:
-                                self.assertIn('coarse solver differs', str(error))
-                                _drop_preserved_workspaces(error)
-                        return
-                del checked, opened, detached, live, context, restore
+                if auto_multi is not None:
+                    return
+                del opened, detached, live, context, restore
             # A committed untagged LOW on the default call still enters the legacy geometry stage.
             prior = SAVES.open_saves(default_id)
             prior.save('low', dict(low=_low_view()), budget=budget)
@@ -1739,6 +1702,13 @@ class DirectHeat(unittest.TestCase):
         self.assertLessEqual(taken,core._native_factor_bytes(C.shape[0],C.nnz,expected))
         rhs = np.arange(1.,C.shape[0]+1)
         np.testing.assert_allclose(C@factors[1].solve(rhs),rhs,rtol=1e-9)
+        # Rows of very different size would be swapped by pivoting, which fills more than was counted.
+        scale = core.sparse.diags(np.where(np.arange(C.shape[0])%2,1e-5,1.))
+        C = (scale@C@scale).tocsc()
+        uneven = core._coarse_factor(C,pairs,offsets)
+        self.assertEqual(uneven.nnz,factors[1].nnz)
+        x = uneven.solve(rhs)
+        self.assertLess(np.abs(C@x-rhs).max(),1e-14*np.abs(x).max()*abs(C).sum(axis=1).max())
 
     def test_factor_entries_counts_what_elimination_fills(self):
         rng = np.random.default_rng(3)
@@ -2402,14 +2372,37 @@ class DirectHeat(unittest.TestCase):
         gc.collect()
         self.assertEqual(budget.reserved_bytes, 0)
 
+    def test_the_direct_factor_is_chosen_only_when_the_whole_solve_fits(self):
+        _, geo, cap, _, budget = heat_fixture(10, Q(1, 4))
+        old = np.linspace(290., 310., len(cap))*cap
+
+        def run(limit):
+            child = WorkBudget(limit, parent=budget)
+            with patch.object(core.L2, 'select_coarse_route', wraps=core.L2.select_coarse_route) as choose:
+                with core.assemble(geo, 1., budget=child) as asm, core.prepare(asm, cap, DT, {}) as p:
+                    need, room = choose.call_args.args[3:5]
+                    with core.solve(p, old, np.zeros_like(old), {}) as result:
+                        return p.factors.record['route'], room-need, result.linear_T[0].copy()
+
+        limit = budget.available_bytes
+        for on_disk in (False, True):
+            with self.subTest(on_disk=on_disk), patch.object(core, '_MAP_BYTES', 1 if on_disk else core._MAP_BYTES):
+                _, spare, expected = run(limit)
+                # With just enough room the direct factor is chosen and finishes. With one byte less the other solver finishes.
+                for less, route in ((spare, 'splu'), (spare+1, 'l2-sa-fgmres')):
+                    used, _, temperature = run(limit-less)
+                    self.assertEqual(used, route)
+                    np.testing.assert_allclose(temperature, expected, rtol=1e-12)
+
     def test_opt_h1_int64_routes_and_promotion(self):
         from contextlib import ExitStack
         l2 = core.L2
         self.assertEqual(l2._bytes(10, 20), 284)
         self.assertEqual(l2._bytes(10, 20, 8), 408)
-        self.assertEqual(l2.select_coarse_route(l2._LIMIT + 1, 1, 1, None, None), 'l2-sa-fgmres')
-        self.assertEqual(l2.select_coarse_route(10, l2._LIMIT + 1, 1, None, None), 'l2-sa-fgmres')
-        self.assertEqual(l2.select_coarse_route(10, 20, 1, None, None), 'splu')
+        for counts in ((l2._LIMIT+1, 1, 1), (10, l2._LIMIT+1, 1), (10, 20, l2._LIMIT+1)):
+            self.assertEqual(l2.select_coarse_route(*counts, 1, 1, None), 'l2-sa-fgmres')
+        self.assertEqual(l2.select_coarse_route(10, 20, 1, 1, 1, None), 'splu')
+        self.assertEqual(l2.select_coarse_route(10, 20, 1, 2, 1, None), 'l2-sa-fgmres')
 
         # Wide _combine (bound > lowered _LIMIT, narrowing back to int32) with exact parity & downcast charge.
         budget = WorkBudget(1 << 26)
@@ -2477,8 +2470,7 @@ class DirectHeat(unittest.TestCase):
         _, geo, cap, _, budget2 = heat_fixture(2, Q(1, 4))
         entry2 = budget2.reserved_bytes
         with core.assemble(geo, 1., budget=budget2) as asm:
-            with (patch.object(l2, '_root_max_bytes', return_value=None),
-                  patch.object(l2, '_LIMIT', 30),
+            with (patch.object(l2, '_LIMIT', 30),
                   patch.object(core, '_INDEX32_MAX', 30),
                   patch.object(l2, '_LEAF_CAP', 6)):
                 with core.prepare(asm, cap, DT, {}, coarse_policy=None) as p:
@@ -2488,8 +2480,6 @@ class DirectHeat(unittest.TestCase):
                     old = np.full(len(cap), 300.0)
                     with core.solve(p, old, np.zeros_like(old), {}) as result:
                         self.assertLessEqual(result.schur_back, core.TOL)
-                    # Live restore compatibility check uses the same selector and limit.
-                    l2.check_saved(p.factors.record, None, budget2)
         self.assertEqual(budget2.reserved_bytes, entry2)
 
     def test_opt_h2_compiled_kernels_and_lazy_dtypes(self):

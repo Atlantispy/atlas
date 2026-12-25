@@ -69,7 +69,6 @@ COMPACT_DIRECTORY = 'compact-checkpoint'
 COMPACT_CATALOG = 'interval-catalog.json'
 STORAGE_SCHEMA = 'atlas.prepared-restart-storage.v1'
 MAX_RECEIPT = 64 << 20
-MAX_SNAPSHOTS = 8192
 GROUPS = frozenset(('collar', 'native', 'exterior', 'source_audit', 'full_collar', 'spatial_audit'))
 SPATIAL_AUDIT_PREFIX = 'spatial-audit:'
 PREPARATIONS = frozenset(('owner', 'spatial_owner', 'native', 'collar', 'map', 'funding'))
@@ -1060,12 +1059,8 @@ def _history(store, base, admission, producer, *, W, budget, mode):
         for key, manifest in manifests.items():
             require(historical._manifest(key) == manifest, 'preserved original snapshot manifest changed: '+key)
     with store._read_scope():
-        present = []
-        keys = store.snapshot_keys() if hasattr(store, 'snapshot_keys') else (
-            key for (key,) in store._db.execute('SELECT id FROM snapshots ORDER BY id'))
-        for key in keys:
-            present.append(key)
-            require(len(present) <= MAX_SNAPSHOTS, 'reader snapshot inventory exceeds its bound')
+        present = list(store.snapshot_keys() if hasattr(store, 'snapshot_keys') else (
+            key for (key,) in store._db.execute('SELECT id FROM snapshots ORDER BY id')))
     record = base.record()
     require(historical.metadata(W.workflow_key('successor', record['historical_head_key'])) is None,
             'original chain advanced beyond the admitted migration point')

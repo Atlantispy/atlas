@@ -3,6 +3,24 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev739 - 2026-12-25
+
+### Fixed
+
+- The heat solver now chooses between its two coarse solvers by the memory it needs and the memory free at that moment. It counts the whole factor and the solve that follows. Before, it compared the factor's entries alone with half the memory limit, so it could pick a factor that didn't fit and stop, although the algebraic solver would have finished (#144).
+- A factor with more entries than SuperLU's 32-bit counters hold now goes to the algebraic solver (#144).
+- A saved heat result opens again after the memory limit has changed. It was refused when the new limit would have led to the other coarse solver (#144).
+- An independent check of a restart no longer refuses a save with more than 8,192 snapshots (#141).
+
+### Changed
+
+- SuperLU no longer swaps rows of the coarse heat matrix. The matrix is symmetric positive definite, so elimination is stable without swaps, and swaps could add entries that weren't counted. The solve's own residual limit is unchanged (#144).
+- When the heat matrix is on disk, the solver reserves only as much window as the matrix fills, instead of always 64 MiB (#144).
+
+### Tests
+
+- New or stronger tests cover the rounding error kept when a transported cell mixes two inflows, reopening a saved step that a new run would refuse, and the ledger's replay flag (#138, #144).
+
 ## 0.1.0.dev738 - 2026-12-25
 
 ### Fixed
