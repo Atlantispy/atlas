@@ -35,7 +35,7 @@ from atlas_tectonics._private.codecs.compact_contracts import (ContractError, MA
 from atlas_tectonics._private.codecs.content_cache import ChargeSpec
 from atlas_shared.execution.save_points import durable_move, flush_file
 from atlas_tectonics._private.integration.interval_admission import admitted
-from atlas_tectonics._private.codecs.interval_catalog import (RANGE_SCHEMA, CatalogEntry, canonical, check_cancel,
+from atlas_tectonics._private.codecs.interval_catalog import (RANGE_SCHEMA, CatalogEntry, _ranges, canonical, check_cancel,
                               digest, extended, file_token, publication_lock,
                               publish_catalog, read_catalog, relative_file, safe_path, tagged)
 from atlas_tectonics._private.integration import sealed_guard_set
@@ -53,7 +53,7 @@ WRITER_CHARGE = LIMITS.sqlite_cache_bytes + 65536 + (1 << 20)
 # Peak memory / catalog bytes. Measured: read 4-5x, or 12x with a gap after every referenced interval, and rewrite
 # 2-4x. A file of nothing but single-interval ranges ("[100,100],", about 176 bytes parsed) would need 19x.
 CATALOG_TRANSIENT_FACTOR = 20
-SEAL_SCHEMA = 'atlas.interval-seal.v1'
+SEAL_SCHEMA = 'atlas.interval-seal.v2'         # its references are ranges; v1 lists each interval with its seal
 QUARANTINE_SCHEMA = 'atlas.interval-quarantine.v1'
 # Step 9(a): identity of a read-only view of the accepted catalog plus one
 # pending sealed file (open_pending). It is never a catalog file's digest, so
@@ -590,7 +590,7 @@ def _seal_metadata(entry, workflow_id):
     return {'schema': SEAL_SCHEMA, 'workflow_id': workflow_id,
             'interval': entry.interval, 'logical_seal': entry.logical_seal,
             'parent_seal': entry.parent_seal,
-            'references': [list(p) for p in entry.references]}
+            'references': _ranges(entry.reference_intervals())}
 
 
 def _manifest_bytes(key, metadata, arrays=None):
@@ -1102,12 +1102,14 @@ class IntervalStoreSet:
                 except KeyError:
                     raise ContractError("pending file does not carry this workflow's seal "
                                         'for the next interval') from None
-                metadata = native._parse(body).get('metadata')
-                pairs = metadata.get('references') if type(metadata) is dict else None
+                metadata = native._parse(body)['metadata']
+                pairs = metadata['references']
+                if metadata['schema'] == SEAL_SCHEMA:
+                    pairs = [(i, self._entry(i).logical_seal) for first, last in pairs for i in range(first, last + 1)]
                 entry = CatalogEntry(interval, name, expected_sha256, expected_logical_seal,
                                      interval - 1 if interval else None, parent_seal, head,
                                      producer_identity, runtime_identity,
-                                     tuple(tuple(p) for p in cast(list, pairs)))
+                                     tuple(map(tuple, pairs)))
                 del metadata, pairs, body
                 self._check_pending_head(verifier, entry, cancel)
                 verifier._check_identity()

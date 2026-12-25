@@ -30,7 +30,6 @@ else:
 
 SCHEMA = 'atlas.interval-result-summary.v1'
 MAX_SUMMARY = 64 << 10
-MAX_RECORD = 1 << 20
 PROVENANCE = ('exporter_version', 'workflow_id', 'state_id', 'producer_identity', 'runtime_identity',
               'catalog_sha256')
 KEYS = {'schema', 'interval', 'time_s', 'duration_s', 'plate_angular_velocity_rad_s', 'temperature_k',
@@ -112,11 +111,11 @@ def export(store_directory):
                 raise bridge.ReadError('NO_INTERVAL', 'This store holds only the starting state; no interval has finished.')
             # The adoption record names the exact runner record and catalogue it accepted; the chain's own reader checks both.
             try:
-                adopted = fresh.read_record(bridge._path(fresh.adopted_path(directory, interval), maximum=MAX_RECORD),
+                adopted = fresh.read_record(bridge._path(fresh.adopted_path(directory, interval)),
                                             schema=fresh.ADOPTED_SCHEMA)
                 if not is_sha256(adopted.get('runner_record_sha256')):           # read_record reads unpinned when given None
                     raise bridge.ReadError('NOT_ADOPTED', 'The adoption record names no runner record.')
-                runner = fresh.read_record(bridge._path(fresh.runner_record_path(directory, interval), maximum=MAX_RECORD),
+                runner = fresh.read_record(bridge._path(fresh.runner_record_path(directory, interval)),
                                            schema=fresh.RUNNER_RECORD_SCHEMA,
                                            expected_sha256=adopted['runner_record_sha256'])
             except fresh.FreshRefused as error:

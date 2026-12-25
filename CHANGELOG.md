@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev717 - 2026-12-25
+
+### Fixed
+
+- **A save can now follow more than about 14,700 earlier intervals.** The last record in each interval's file listed every earlier interval it depends on, with a 64-character identity each, and a record can't pass 1 MiB. It now lists them as ranges, as the run's catalogue has done since dev704, and the catalogue holds the identities. On made-up histories of small intervals, saving and reopening worked after 14,700 and 20,000 intervals. Other steps of a run still slow down and use more memory as it gets longer, so this alone doesn't make a run that long possible (#144).
+- Files sealed by older versions still open, and one that was waiting to be adopted still can be. If a run's intervals depend on earlier ones with many gaps, the list is longer: with a gap after every one, the limit is near 150,000 intervals.
+- Exporting a result no longer refuses a run or adoption record over 1 MiB. A run record passes that near 3,000 intervals.
+
 ## 0.1.0.dev716 - 2026-12-25
 
 ### Fixed

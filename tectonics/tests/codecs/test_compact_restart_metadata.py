@@ -213,6 +213,45 @@ class EarlierBlockTests(unittest.TestCase):
                     os.chmod(file, stat.S_IWRITE | stat.S_IREAD)
 
 
+class PendingSealTests(unittest.TestCase):
+    def test_a_sealed_interval_is_adopted_from_either_record(self):
+        """Earlier intervals saved as ranges with a gap, or, as before dev717, each with its seal."""
+        def pairs(entry, workflow_id):
+            return {'schema': 'atlas.interval-seal.v1', 'workflow_id': workflow_id, 'interval': entry.interval,
+                    'logical_seal': entry.logical_seal, 'parent_seal': entry.parent_seal,
+                    'references': [list(p) for p in entry.references]}
+        run = dict(producer_identity=key('producer'), runtime_identity=key('runtime'))
+        block = N._json({'count': 64, 'dtype': '|u1'})
+        for name, saved in (('ranges', IS._seal_metadata), ('pairs', pairs)):
+            with self.subTest(name), tempfile.TemporaryDirectory(prefix='crs-pending-') as folder, \
+                    closing(create_retained_scope(WorkBudget(512 << 20), process_epoch='crs-pending')) as scope, \
+                    closing(CRS.CompactRestartStore.create_migration(
+                        Path(folder) / 'catalog.json', workflow_id=key('workflow'), scope=scope, **run)) as store:
+                later = store
+                for interval in range(5):
+                    if interval:
+                        later = store.begin_interval(**run)
+                    for reused in ((), (), (), (), (0, 1, 3))[interval]:       # not interval 2
+                        later.candidate.put_chunk(block, bytes([reused]) * 64)
+                    later.candidate.put_chunk(block, bytes([interval]) * 64)
+                    later.put(key('record%d' % interval), {}, {'at': interval})
+                    if interval < 4:
+                        later.seal_and_promote(key('record%d' % interval))
+                        if interval:
+                            later.close()
+                with patch.object(IS, '_seal_metadata', saved):
+                    sealed = later.seal_pending(key('record4'), record_head=lambda head: None)
+                entry = IS.CatalogEntry.from_wire(sealed['entry'])
+                self.assertEqual([i for i, _ in entry.references], [0, 1, 3])
+                adopted = later.store_set.adopt_and_promote(
+                    expected_sha256=entry.file_sha256, expected_logical_seal=entry.logical_seal, head=entry.head,
+                    expected_catalog_digest=sealed['expected_catalog_digest'], **run)
+                self.assertEqual(adopted.to_wire(), sealed['entry'])
+                later.close()
+                for file in Path(folder).iterdir():
+                    os.chmod(file, stat.S_IWRITE | stat.S_IREAD)
+
+
 class ReadArraysTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='crs-arrays-')

@@ -18,11 +18,11 @@ python -B tools/atlas.py report interval export --store-directory STORE --out in
 python -B tools/atlas.py report interval read --file interval.json
 ```
 
-The [exporter](../tectonics/tools/report/interval_result.py#L92) uses the checkout’s engine and the memory `ATLAS_RESOURCES` allows: by default, the machine’s free memory less 2 GiB. It selects the highest interval in the catalogue, checks that interval’s adoption and pinned runner record, then reads the endpoint. A Root-only store has no completed advance to export. If the newest entry is pending, export refuses instead of silently selecting an older interval.
+The [exporter](../tectonics/tools/report/interval_result.py#L91) uses the checkout’s engine and the memory `ATLAS_RESOURCES` allows: by default, the machine’s free memory less 2 GiB. It selects the highest interval in the catalogue, checks that interval’s adoption and pinned runner record, then reads the endpoint. A Root-only store has no completed advance to export. If the newest entry is pending, export refuses instead of silently selecting an older interval.
 
 The file contains the interval number, time and duration in seconds, angular velocity vectors in radians per second in plate order, and the thermal cell count, minimum, mean and maximum in kelvin. The mean averages cells equally. Counts also cover plates, network vertices, arrays and their byte total. The provenance identifies the exporter, workflow, state, producer, runtime and catalogue.
 
-The recipient needs only the JSON file and the reporting tool. The [reader](../tectonics/tools/report/interval_result.py#L59) accepts the `atlas.interval-result-summary.v1` schema, checks the fields, shapes, finite numbers and content digest, and limits input to 64 KiB. Exporter version is provenance. A successful read establishes internal consistency. The file contains neither the original arrays nor the evidence needed to authenticate the producer or resume the job. A reported command failure returns exit code 2.
+The recipient needs only the JSON file and the reporting tool. The [reader](../tectonics/tools/report/interval_result.py#L58) accepts the `atlas.interval-result-summary.v1` schema, checks the fields, shapes, finite numbers and content digest, and limits input to 64 KiB. Exporter version is provenance. A successful read establishes internal consistency. The file contains neither the original arrays nor the evidence needed to authenticate the producer or resume the job. A reported command failure returns exit code 2.
 
 ## Interpret a verdict
 
