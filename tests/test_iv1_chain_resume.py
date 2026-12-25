@@ -5278,5 +5278,577 @@ class CarriedScripts(unittest.TestCase):
                 iv1_chain.carry_scripts(config(), folder, save)
 
 
+class JournalEventsArchive(unittest.TestCase):
+    def _make_chain(self, tmp, *, intervals=5, archive_disabled=False):
+        root = Path(tmp)
+        journal_dir = root / 'journal'
+        journal_dir.mkdir(parents=True, exist_ok=True)
+        c = object.__new__(iv1_chain.Chain)
+        c.config = {
+            'python': sys.executable,
+            'environment': {},
+            'capture': False,
+            'intervals': intervals,
+            'record_failed_steps': False,
+        }
+        c.profile = {}
+        c.move = None
+        c.home_admission = None
+        c.attempt = root / 'attempt'
+        c.store = root / 'store'
+        c.queries = root / 'queries'
+        c.journal_dir = journal_dir
+        c.earlier = None
+        c.launched = False
+        c.source_selection = None
+        c.package_change = None
+        c.mixed_restart = None
+        c.continuation = False
+        c.source_intervals = None
+        c.reusable = {}
+        c.whole = None
+        c.pause_proved = False
+        c.brand_checked = False
+        c.written = {}
+        c.events = []
+
+        class _Log:
+            def event(self_log, level, event, *, utc=None, step=None, detail=None):
+                c.events.append((level, event, step, detail))
+
+        c.run_log = _Log()
+        c._archived_through = -1
+        c._archive_disabled = archive_disabled
+        c._events_stream = None
+        c._events_hasher = None
+        c._events_bytes = 0
+        c.journal = {
+            'schema': iv1_chain.JOURNAL_SCHEMA,
+            'config_sha256': 'a' * 64,
+            'profile_sha256': 'b' * 64,
+            'intervals': intervals,
+            'steps': [],
+            'status': 'RUNNING',
+            'driver_identity': {'pid': os.getpid()},
+            'child_identities': [],
+        }
+        c.write_checkpoint = lambda entry: entry.setdefault('checkpoint', {'step': entry['step']})
+        return c
+
+    def _populate_interval(self, c, k, *, overlap=False, pad_bytes=0, reused=False):
+        mode = iv1_chain.stage_name(k)
+        pad = {'pad': 'x' * pad_bytes} if pad_bytes else {}
+        if overlap:
+            c.journal['steps'].append({'step': f'{k*4+1}-{mode}-overlap', 'wait_spec': {'interval': k}, **pad})
+            if reused:
+                c.journal['resume']['reused'].append(f'{k*4+1}-{mode}-overlap')
+        for name in iv1_chain.interval_steps(k):
+            entry = {'step': name, 'exit': 0, 'status': 'PASS', 'outputs': {}, **pad}
+            c.journal['steps'].append(entry)
+            if reused:
+                c.journal['resume']['reused'].append(name)
+            if name.endswith('-producer') and k >= 1:
+                c.journal[iv1_chain.check3_key(k)] = {'status': 'RECORDED', 'k': k, 'heat_peak_below_reread_peak': True}
+            if name.endswith('-reader'):
+                # Simulate same-interval pair mutation of producer checkpoint before archiving.
+                c.journal['steps'][-2]['checkpoint'] = {'interval': k, 'pair': True}
+            c.passed(entry)
+
+    def test_multi_interval_archive_overlap_resume_and_materialise(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            c = self._make_chain(tmp, intervals=5)
+            c.journal['resume'] = {'from': {'path': str(c.journal_dir / 'prev.json'), 'sha256': 'c' * 64},
+                                   'reused': [], 'rerun_from': '13-interval3-producer', 'reason': None}
+            j_path = c.journal_dir / 'CHAIN-JOURNAL.json'
+            ev_path = c.journal_dir / iv1_chain.JOURNAL_EVENTS_NAME
+            expected_steps = []
+            expected_check3 = {}
+            expected_reused = []
+
+            for k in range(6):
+                self._populate_interval(c, k, overlap=(k == 1), reused=(k in (0, 1)))
+                mode = iv1_chain.stage_name(k)
+                if k == 1:
+                    expected_steps.append(f'{k*4+1}-{mode}-overlap')
+                    expected_reused.append(f'{k*4+1}-{mode}-overlap')
+                for name in iv1_chain.interval_steps(k):
+                    expected_steps.append(name)
+                    if k in (0, 1):
+                        expected_reused.append(name)
+                if k >= 1:
+                    expected_check3[iv1_chain.check3_key(k)] = {'status': 'RECORDED', 'k': k, 'heat_peak_below_reread_peak': True}
+                if k == 2:
+                    head, _ = iv1_chain.read_json(j_path)
+                    self.assertIn('events', head)
+                    self.assertEqual(head['events']['name'], iv1_chain.JOURNAL_EVENTS_NAME)
+                    live_ks = {iv1_chain.step_interval(s['step']) for s in head['steps']}
+                    self.assertEqual(live_ks, {1, 2})
+                    self.assertIn('check3', head)
+                    self.assertIn('check3_interval2', head)
+                    self.assertTrue(ev_path.is_file())
+                    lines = ev_path.read_bytes().splitlines()
+                    self.assertEqual(len(lines), 1)
+                    self.assertEqual(json.loads(lines[0])['k'], 0)
+                elif k == 3:
+                    head, _ = iv1_chain.read_json(j_path)
+                    live_ks = {iv1_chain.step_interval(s['step']) for s in head['steps']}
+                    self.assertEqual(live_ks, {2, 3})
+                    self.assertNotIn('check3', head)
+                    self.assertIn('check3_interval2', head)
+                    self.assertIn('check3_interval3', head)
+                    ev_lines = [json.loads(line) for line in ev_path.read_bytes().splitlines()]
+                    self.assertEqual([r['k'] for r in ev_lines], [0, 1])
+                    self.assertEqual(len(ev_lines[1]['steps']), 5)
+                    self.assertIn('check3', ev_lines[1])
+                    full, _ = iv1_chain.read_journal(j_path)
+                    self.assertNotIn('events', full)
+                    self.assertEqual([s['step'] for s in full['steps']], expected_steps[:17])
+                    self.assertEqual(full['resume']['reused'], expected_reused)
+                    self.assertEqual(full['steps'][0]['checkpoint'], {'interval': 0, 'pair': True})
+
+            # Exit materialisation via execute_admitted removes events pointer and writes canonical full r7 journal.
+            c._close_events()
+            c_exit = self._make_chain(Path(tmp) / 'exit_run', intervals=3)
+            c_exit.journal['resume'] = {'from': {'path': str(c_exit.journal_dir / 'prev.json'), 'sha256': 'c' * 64},
+                                        'reused': [], 'rerun_from': None, 'reason': None}
+            c_exit.launched = True
+
+            def fake_stage(mode, seed=None, parent=None):
+                k = iv1_chain.stage_index(mode)
+                self._populate_interval(c_exit, k, overlap=(k == 1), reused=(k == 0))
+                if k == 0:
+                    return {'published_root': {}, 'initial_measurement_store': {'sha256': 'd' * 64, 'filename': 'm'}}, 'e' * 64
+                c_exit.store.mkdir(parents=True, exist_ok=True)
+                (c_exit.store / f'adopted-interval-{k:04d}.json').write_bytes(b'{}')
+                c_exit.journal['steps'][-1]['outputs'][str(c_exit.store / f'adopted-interval-{k:04d}.json')] = 'f' * 64
+                return {}, 'e' * 64
+
+            with (
+                mock.patch.object(iv1_chain, 'install_checks', return_value={}),
+                mock.patch.object(iv1_chain, 'child_environment', return_value={}),
+                mock.patch.object(c_exit, 'stage', side_effect=fake_stage),
+            ):
+                rc = c_exit.execute_admitted('off')
+            self.assertEqual(rc, 0)
+            exit_j = c_exit.journal_dir / 'CHAIN-JOURNAL.json'
+            raw_exit, _ = iv1_chain.read_json(exit_j)
+            self.assertEqual(raw_exit['schema'], iv1_chain.JOURNAL_SCHEMA)
+            self.assertNotIn('events', raw_exit)
+            self.assertEqual(raw_exit['status'], 'PASS')
+            self.assertEqual([s['step'] for s in raw_exit['steps']], expected_steps[:17])
+            for ck, val in list(expected_check3.items())[:3]:
+                self.assertEqual(raw_exit[ck], val)
+            self.assertEqual(raw_exit['resume']['reused'], expected_reused[:4])
+
+            # brand_resume archives reused intervals through first_k - 2 once before launching.
+            c_br = self._make_chain(Path(tmp) / 'brand_resume', intervals=5)
+            c_br.earlier = {'status': 'STOPPED', 'steps': []}
+            c_br.journal['resume'] = {'from': {'path': str(c_br.journal_dir / 'prev.json'), 'sha256': 'c' * 64},
+                                      'reused': [], 'rerun_from': '17-interval4-producer', 'reason': None}
+            for k in range(4):
+                mode = iv1_chain.stage_name(k)
+                for name in iv1_chain.interval_steps(k):
+                    c_br.journal['steps'].append({'step': name, 'exit': 0, 'status': 'PASS', 'outputs': {}})
+                    c_br.journal['resume']['reused'].append(name)
+                if k >= 1:
+                    c_br.journal[iv1_chain.check3_key(k)] = {'status': 'RECORDED', 'k': k, 'heat_peak_below_reread_peak': True}
+            with mock.patch.object(c_br, 'stop_kind', return_value='pause'):
+                c_br.brand_resume()
+            c_br._close_events()
+            br_head, _ = iv1_chain.read_json(c_br.journal_dir / 'CHAIN-JOURNAL.json')
+            self.assertEqual({iv1_chain.step_interval(s['step']) for s in br_head['steps']}, {3})
+            self.assertEqual([iv1_chain.step_interval(n) for n in br_head['resume']['reused']], [3, 3, 3, 3])
+            br_full, _ = iv1_chain.read_journal(c_br.journal_dir / 'CHAIN-JOURNAL.json')
+            self.assertEqual(len(br_full['steps']), 16)
+            self.assertEqual(len(br_full['resume']['reused']), 16)
+
+            # Reused step in run() emits zero saves during replay.
+            c_rep = self._make_chain(Path(tmp) / 'replay', intervals=2)
+            with (
+                mock.patch.object(c_rep, 'reuse', return_value={'step': '1-root-producer', 'exit': 0, 'outputs': {}}),
+                mock.patch.object(c_rep, 'save') as mock_save,
+            ):
+                c_rep.run('1-root-producer', ['x'], [])
+            mock_save.assert_not_called()
+
+    def test_synthetic_byte_reduction_matches_n_minus_2_design(self):
+        orig_save = iv1_chain.save_journal
+        n_intervals = 20
+
+        def measure(archive_enabled):
+            head_bytes = [0]
+            with tempfile.TemporaryDirectory() as tmp:
+                c = self._make_chain(tmp, intervals=n_intervals, archive_disabled=not archive_enabled)
+                c.journal['header_pad'] = 'h' * 17000
+
+                def counting_save(path, journal, replace):
+                    orig_save(path, journal, replace)
+                    head_bytes[0] += Path(path).stat().st_size
+
+                with mock.patch.object(iv1_chain, 'save_journal', side_effect=counting_save):
+                    for k in range(n_intervals):
+                        for name in iv1_chain.interval_steps(k):
+                            entry = {'step': name, 'exit': 0, 'status': 'PASS', 'outputs': {}, 'pad': 'x' * 3000}
+                            c.journal['steps'].append(entry)
+                            c.save()  # launch
+                            c.save()  # identity
+                            c.save()  # end
+                            if name.endswith('-producer'):
+                                if k >= 1:
+                                    c.save()  # entry check3
+                                    c.journal[iv1_chain.check3_key(k)] = {'status': 'RECORDED', 'k': k}
+                                    c.save()  # journal check3
+                                    if not archive_enabled:
+                                        c.save()  # old duplicate save before fix
+                                else:
+                                    c.save()
+                            c.passed(entry)
+                    c._close_events()
+                    if 'events' in c.journal:
+                        c.journal = iv1_chain._replay_events(c.journal_dir / 'CHAIN-JOURNAL.json', c.journal, save=None)
+                        c.save()
+                ev_path = c.journal_dir / iv1_chain.JOURNAL_EVENTS_NAME
+                ev_bytes = ev_path.stat().st_size if ev_path.is_file() else 0
+                return head_bytes[0], ev_bytes
+
+        r6_head, r6_ev = measure(False)
+        r7_head, r7_ev = measure(True)
+        self.assertEqual(r6_ev, 0)
+        self.assertGreater(r7_ev, 0)
+        self.assertLess(r7_head + r7_ev, r6_head // 3)
+
+    def test_torn_tail_ignored_tamper_refused_and_legacy_schemas_open(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            c = self._make_chain(tmp, intervals=3)
+            for k in range(3):
+                self._populate_interval(c, k)
+            c._close_events()
+            j_path = c.journal_dir / 'CHAIN-JOURNAL.json'
+            ev_path = c.journal_dir / iv1_chain.JOURNAL_EVENTS_NAME
+            base_bytes = ev_path.read_bytes()
+            base_head, base_sha = iv1_chain.read_json(j_path)
+            expected_full, _ = iv1_chain.read_journal(j_path, base_sha)
+
+            # Torn UTF-8 + complete uncommitted line past events.bytes are ignored read-only.
+            extra_line = b'{"k":99,"steps":[{"step":"397-interval99-producer"}]}\n'
+            ev_path.write_bytes(base_bytes + b'{"k":1,\xff' + extra_line)
+            after_bytes = ev_path.read_bytes()
+            got_full, got_sha = iv1_chain.read_journal(j_path, base_sha)
+            self.assertEqual(got_sha, base_sha)
+            self.assertEqual(got_full, expected_full)
+            self.assertEqual(ev_path.read_bytes(), after_bytes)
+
+            # Flip 1 byte inside committed prefix -> refused.
+            flipped = bytearray(base_bytes)
+            flipped[0] ^= 0x01
+            ev_path.write_bytes(bytes(flipped))
+            with self.assertRaisesRegex(iv1_chain.ChainStop, 'sha256'):
+                iv1_chain.read_journal(j_path, base_sha)
+
+            # Truncate below events.bytes -> refused.
+            ev_path.write_bytes(base_bytes[:-1])
+            with self.assertRaisesRegex(iv1_chain.ChainStop, 'shorter'):
+                iv1_chain.read_journal(j_path, base_sha)
+
+            # Delete events log -> ChainStop naming CHAIN-JOURNAL.events.jsonl.
+            ev_path.unlink()
+            with self.assertRaisesRegex(iv1_chain.ChainStop, 'CHAIN-JOURNAL\\.events\\.jsonl'):
+                iv1_chain.read_journal(j_path, base_sha)
+
+            # chain_restart._launch_staged_chain degrades ChainStop to journal_data=None.
+            fake_proc = types.SimpleNamespace(returncode=1, stdout='{"status":"STOPPED","stop":"from-stdout"}\n', stderr='')
+            with mock.patch.object(chain_restart.subprocess, 'run', return_value=fake_proc):
+                res = {'journal': str(j_path)}
+                chain_restart._launch_staged_chain(
+                    {'python': sys.executable}, {'path': 'cfg', 'sha256': '0' * 64}, res, '1-root-producer',
+                )
+            self.assertEqual(res['status'], 'STOPPED')
+            self.assertEqual(res['reason'], 'from-stdout')
+
+            # Tampered events.name and bool events.bytes -> refused.
+            ev_path.write_bytes(base_bytes)
+            bad_name = copy.deepcopy(base_head)
+            bad_name['events']['name'] = '../other.jsonl'
+            bad_name_p = _write_json(c.journal_dir / 'bad_name.json', bad_name)['path']
+            with self.assertRaisesRegex(iv1_chain.ChainStop, 'invalid events reference'):
+                iv1_chain.read_journal(bad_name_p)
+
+            bad_bool = copy.deepcopy(base_head)
+            bad_bool['events']['bytes'] = True
+            bad_bool_p = _write_json(c.journal_dir / 'bad_bool.json', bad_bool)['path']
+            with self.assertRaisesRegex(iv1_chain.ChainStop, 'invalid events reference'):
+                iv1_chain.read_journal(bad_bool_p)
+
+            # Missing trailing newline and duplicate JSON key inside log (even when SHA-256 matches head).
+            no_nl = base_bytes.rstrip(b'\n')
+            ev_path.write_bytes(no_nl)
+            no_nl_head = copy.deepcopy(base_head)
+            no_nl_head['events'] = {'name': iv1_chain.JOURNAL_EVENTS_NAME, 'bytes': len(no_nl),
+                                    'sha256': hashlib.sha256(no_nl).hexdigest()}
+            no_nl_p = _write_json(c.journal_dir / 'no_nl.json', no_nl_head)['path']
+            with self.assertRaisesRegex(iv1_chain.ChainStop, 'newline'):
+                iv1_chain.read_journal(no_nl_p)
+
+            dup_line = b'{"k":0,"k":0,"steps":[]}\n'
+            ev_path.write_bytes(dup_line)
+            dup_head = copy.deepcopy(base_head)
+            dup_head['events'] = {'name': iv1_chain.JOURNAL_EVENTS_NAME, 'bytes': len(dup_line),
+                                  'sha256': hashlib.sha256(dup_line).hexdigest()}
+            dup_p = _write_json(c.journal_dir / 'dup.json', dup_head)['path']
+            with self.assertRaisesRegex(iv1_chain.ChainStop, 'duplicate JSON member names'):
+                iv1_chain.read_journal(dup_p)
+
+            # Legacy r4-r6 single-file journals return directly without touching any events log.
+            ev_path.unlink()
+            for schema in ('atlas.iv1-chain-journal.r4', 'atlas.iv1-chain-journal.r5', 'atlas.iv1-chain-journal.r6'):
+                leg = {'schema': schema, 'steps': [{'step': '1-root-producer'}], 'status': 'PASS'}
+                leg_ref = _write_json(c.journal_dir / f'{schema}.json', leg)
+                got, sha = iv1_chain.read_journal(leg_ref['path'], leg_ref['sha256'])
+                self.assertEqual(got, leg)
+                self.assertEqual(sha, leg_ref['sha256'])
+
+    def test_oserror_mid_append_fallback_keeps_all_intervals_inline(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # 1) open('xb') raises OSError on first archive -> no events key, everything stays inline.
+            c_open = self._make_chain(Path(tmp) / 'open_fail', intervals=4)
+            real_open = Path.open
+
+            def fail_events_open(path_self, *args, **kwargs):
+                if path_self.name == iv1_chain.JOURNAL_EVENTS_NAME:
+                    raise OSError('disk full')
+                return real_open(path_self, *args, **kwargs)
+
+            with mock.patch.object(Path, 'open', autospec=True, side_effect=fail_events_open):
+                for k in range(3):
+                    self._populate_interval(c_open, k)
+            self.assertTrue(c_open._archive_disabled)
+            self.assertNotIn('events', c_open.journal)
+            self.assertEqual({iv1_chain.step_interval(s['step']) for s in c_open.journal['steps']}, {0, 1, 2})
+            self.assertTrue(any(ev == 'journal_archive_disabled' and lvl == 'WARNING' for lvl, ev, _, _ in c_open.events))
+
+            # 2) k=0 succeeds, fsync fails on k=1 -> k=0 stays pinned, k=1..3 stay inline, log untouched after failure.
+            c = self._make_chain(Path(tmp) / 'fsync_fail', intervals=4)
+            ev_path = c.journal_dir / iv1_chain.JOURNAL_EVENTS_NAME
+            j_path = c.journal_dir / 'CHAIN-JOURNAL.json'
+            for k in range(3):
+                self._populate_interval(c, k)
+            bytes_after_k0 = ev_path.read_bytes()
+            events_after_k0 = copy.deepcopy(c.journal['events'])
+            real_fsync = os.fsync
+
+            def fail_events_fsync(fd):
+                if c._events_stream is not None and fd == c._events_stream.fileno():
+                    raise OSError('I/O error')
+                return real_fsync(fd)
+
+            with mock.patch.object(os, 'fsync', side_effect=fail_events_fsync):
+                self._populate_interval(c, 3)
+            self.assertTrue(c._archive_disabled)
+            self.assertIsNone(c._events_stream)
+            self.assertEqual(c.journal['events'], events_after_k0)
+            bytes_after_fail = ev_path.read_bytes()
+            self.assertTrue(bytes_after_fail.startswith(bytes_after_k0))
+            self.assertGreater(len(bytes_after_fail), len(bytes_after_k0))
+            self.assertEqual({iv1_chain.step_interval(s['step']) for s in c.journal['steps']}, {1, 2, 3})
+
+            # Subsequent intervals stay inline without touching events.jsonl; replay ignores the uncommitted tail.
+            self._populate_interval(c, 4)
+            self.assertEqual(ev_path.read_bytes(), bytes_after_fail)
+            full, _ = iv1_chain.read_journal(j_path)
+            self.assertEqual({iv1_chain.step_interval(s['step']) for s in full['steps']}, {0, 1, 2, 3, 4})
+            self.assertEqual(len(full['steps']), 20)
+
+    def test_exit_fallback_preserves_final_status_when_log_unreadable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            c = self._make_chain(tmp, intervals=3)
+            ev_path = c.journal_dir / iv1_chain.JOURNAL_EVENTS_NAME
+            j_path = c.journal_dir / 'CHAIN-JOURNAL.json'
+
+            def fake_stage(mode, seed=None, parent=None):
+                for k in range(3):
+                    self._populate_interval(c, k)
+                self.assertTrue(ev_path.is_file())
+                c._close_events()
+                ev_path.unlink()
+                raise iv1_chain.ChainStop('synthetic stop after archive')
+
+            with (
+                mock.patch.object(iv1_chain, 'install_checks', return_value={}),
+                mock.patch.object(iv1_chain, 'child_environment', return_value={}),
+                mock.patch.object(c, 'stage', side_effect=fake_stage),
+            ):
+                rc = c.execute_admitted('off')
+            self.assertEqual(rc, 1)
+            saved, _ = iv1_chain.read_json(j_path)
+            self.assertEqual(saved['status'], 'STOPPED')
+            self.assertEqual(saved['stop'], 'synthetic stop after archive')
+            self.assertIn('ended_utc', saved)
+            self.assertIn('events', saved)
+            self.assertTrue(any(ev == 'journal_materialise_failed' and lvl == 'WARNING' for lvl, ev, _, _ in c.events))
+            with self.assertRaisesRegex(iv1_chain.ChainStop, 'CHAIN-JOURNAL\\.events\\.jsonl'):
+                iv1_chain.read_journal(j_path)
+
+    def test_recover_accepts_r6_unchanged_and_preserves_r7_events(self):
+        class _RecoveryRequired(Exception):
+            pass
+
+        class _FakeAccess:
+            def __init__(self, ref):
+                self._ref = ref
+
+            def pending(self):
+                return self._ref
+
+            def require_exclusive(self):
+                pass
+
+            def clear_pending(self):
+                self._ref = None
+
+        class _FakeCtx:
+            def __init__(self, store, access):
+                self._store = store
+                self._access = access
+
+            def __enter__(self):
+                return {self._store: self._access}
+
+            def __exit__(self, *args):
+                return False
+
+        class _FakeModule:
+            RecoveryRequired = _RecoveryRequired
+
+            def __init__(self, store, access):
+                self._store = store
+                self._access = access
+                self.shared_entered = False
+
+            def canonical_store(self, store):
+                return Path(store).resolve()
+
+            def durable_replace(self, src, dst):
+                os.replace(src, dst)
+
+            def admitted(self, stores, *, exclusive=False, recovery=False):
+                if not exclusive and not self.shared_entered:
+                    self.shared_entered = True
+                    raise _RecoveryRequired()
+                return _FakeCtx(self._store, self._access)
+
+        def _fake_owner(access, journal_path, journal, intent, begin, *, check_receipt=None):
+            begin()
+            return {'checkpoint': 'ok'}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = (root / 'store').resolve()
+            store.mkdir()
+
+            # 1) Interrupted r6 rollback finishes and keeps schema == r6.
+            j6_path = (root / 'r6' / 'CHAIN-JOURNAL.json').resolve()
+            j6_path.parent.mkdir()
+            intent6 = {
+                'action': 'park', 'store': str(store), 'journal': str(j6_path),
+                'disposition': {'interval': 2}, 'step': '9-interval2-producer',
+            }
+            j6_doc = {
+                'schema': 'atlas.iv1-chain-journal.r6',
+                'steps': [{'step': '1-root-producer'}],
+                'status': 'RUNNING',
+                'protected_transition': {'intent': intent6, 'phase': 'pending'},
+                'resume': {'mixed': {'committed': []}},
+            }
+            j6_ref = _write_json(j6_path, j6_doc)
+            ref6 = {'journal': str(j6_path), 'intent_sha256': iv1_chain.intent_digest(intent6), 'store': str(store)}
+            mod6 = _FakeModule(store, _FakeAccess(ref6))
+            adm6 = iv1_chain.DriverHomeAdmission(mod6, store, _fake_owner)
+            got_path, before, after = adm6.recover({'resume_from': j6_ref})
+            self.assertEqual(got_path, j6_path)
+            self.assertEqual(before, j6_ref['sha256'])
+            self.assertNotEqual(before, after)
+            rec6, _ = iv1_chain.read_json(j6_path)
+            self.assertEqual(rec6['schema'], 'atlas.iv1-chain-journal.r6')
+            self.assertEqual(rec6['protected_transition']['phase'], 'complete')
+            self.assertEqual(len(rec6['resume']['mixed']['committed']), 1)
+
+            # 2) Live r7 journal with events + torn trailing bytes leaves events log untouched and preserves pointer.
+            c7 = self._make_chain(root / 'r7', intervals=3)
+            for k in range(3):
+                self._populate_interval(c7, k)
+            c7._close_events()
+            j7_path = (c7.journal_dir / 'CHAIN-JOURNAL.json').resolve()
+            ev7_path = c7.journal_dir / iv1_chain.JOURNAL_EVENTS_NAME
+            torn_bytes = ev7_path.read_bytes() + b'{"k":99,\xff'
+            ev7_path.write_bytes(torn_bytes)
+            j7_doc, _ = iv1_chain.read_json(j7_path)
+            intent7 = {
+                'action': 'park', 'store': str(store), 'journal': str(j7_path),
+                'disposition': {'interval': 2}, 'step': '9-interval2-producer',
+            }
+            j7_doc['protected_transition'] = {'intent': intent7, 'phase': 'pending'}
+            j7_doc['resume'] = {'mixed': {'committed': []}}
+            j7_ref = _write_json(j7_path, j7_doc)
+            events_pointer = copy.deepcopy(j7_doc['events'])
+            ref7 = {'journal': str(j7_path), 'intent_sha256': iv1_chain.intent_digest(intent7), 'store': str(store)}
+            mod7 = _FakeModule(store, _FakeAccess(ref7))
+            adm7 = iv1_chain.DriverHomeAdmission(mod7, store, _fake_owner)
+            adm7.recover({'resume_from': j7_ref})
+            self.assertEqual(ev7_path.read_bytes(), torn_bytes)
+            rec7_head, _ = iv1_chain.read_json(j7_path)
+            self.assertEqual(rec7_head['events'], events_pointer)
+            self.assertEqual(rec7_head['protected_transition']['phase'], 'complete')
+            rec7_full, _ = iv1_chain.read_journal(j7_path)
+            self.assertEqual(len(rec7_full['steps']), 12)
+
+    def test_imported_save_ordinary_file_containment_on_events_log(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            save_root = root / 'save'
+            journal_dir = save_root / 'attempts' / 'a1' / 'journal'
+            outside_dir = root / 'outside'
+            outside_dir.mkdir()
+            c = self._make_chain(save_root / 'attempts' / 'a1', intervals=3)
+            self.assertEqual(c.journal_dir, journal_dir)
+            for k in range(3):
+                self._populate_interval(c, k)
+            c._close_events()
+            j_path = journal_dir / 'CHAIN-JOURNAL.json'
+            ev_path = journal_dir / iv1_chain.JOURNAL_EVENTS_NAME
+            _, j_sha = iv1_chain.read_json(j_path)
+
+            # Normal imported read inside save_root succeeds.
+            full, _ = iv1_chain.read_journal(j_path, j_sha, save=save_root)
+            self.assertEqual(len(full['steps']), 12)
+
+            # Wrong save root refuses containment.
+            with self.assertRaisesRegex(iv1_chain.ChainStop, 'not inside'):
+                iv1_chain.read_journal(j_path, j_sha, save=outside_dir)
+
+            # Replace events log with a symlink or directory junction pointing outside save_root -> refused.
+            ev_bytes = ev_path.read_bytes()
+            outside_ev = outside_dir / iv1_chain.JOURNAL_EVENTS_NAME
+            outside_ev.write_bytes(ev_bytes)
+            ev_path.unlink()
+            created = False
+            try:
+                os.symlink(outside_ev, ev_path)
+                created = True
+            except OSError:
+                if os.name == 'nt':
+                    import _winapi
+                    _winapi.CreateJunction(str(outside_dir), str(ev_path))
+                    created = True
+            self.assertTrue(created)
+            try:
+                with self.assertRaisesRegex(iv1_chain.ChainStop, 'reparse point'):
+                    iv1_chain.read_journal(j_path, j_sha, save=save_root)
+            finally:
+                if os.name == 'nt' and ev_path.is_dir():
+                    os.rmdir(ev_path)
+                else:
+                    ev_path.unlink(missing_ok=True)
+
+
 if __name__ == '__main__':
     unittest.main()

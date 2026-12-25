@@ -656,7 +656,7 @@ def _load_common_inputs(
 
     journal_path = Path(os.path.abspath(source_journal))
     _require(journal_path.is_file(), f'source journal not found: {journal_path}')
-    earlier, earlier_sha = imported[2:4] if imported is not None else chain.read_json(journal_path, source_journal_sha256)
+    earlier, earlier_sha = imported[2:4] if imported is not None else chain.read_journal(journal_path, source_journal_sha256)
     _require(isinstance(earlier, dict) and earlier.get('schema') in chain.EARLIER_SCHEMAS
              and isinstance(earlier.get('steps'), list)
              and all(isinstance(s, dict) and isinstance(s.get('step'), str) for s in earlier['steps']),
@@ -843,7 +843,7 @@ def _imported_defaults(journal_path, source_journal_sha256=None, *, route='data'
     _require(len(now.parts) > depth, f'no save folder holds the journal: {journal_path}')
     save = now.parents[depth - 1]
     chain.ordinary_file(journal_path, save)
-    earlier, earlier_sha = chain.read_json(journal_path, source_journal_sha256)
+    earlier, earlier_sha = chain.read_journal(journal_path, source_journal_sha256, save=save)
     _require(isinstance(earlier, dict), 'source_journal is not a valid chain journal')
     template_path = chain.ordinary_file(now.parent / 'CHAIN-CONFIG.json', save)
     template, template_sha = chain.read_json(template_path)     # (a duplicate key at any depth is refused)
@@ -965,8 +965,8 @@ def _launch_staged_chain(staged_config, config_ref, result, predicted_first_step
     journal_data = None
     if chain_journal_path.is_file():
         try:
-            journal_data = json.loads(chain_journal_path.read_text(encoding='utf-8'))
-        except (OSError, ValueError):
+            journal_data = chain.read_journal(chain_journal_path)[0]
+        except (OSError, ValueError, chain.ChainStop):
             journal_data = None
     status = (journal_data or {}).get('status') or printed.get('status') or ('PASS' if completed.returncode == 0 else 'STOPPED')
     reason = (journal_data or {}).get('stop') or printed.get('stop') or printed.get('error')

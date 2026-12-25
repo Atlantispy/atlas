@@ -412,9 +412,11 @@ CHECK3_MEASURED = {'heat_peak_tree_rss_bytes', 'heat_samples', 'reread_peak_tree
 RETAINED = ('1-root-producer', '2-root-reader', '3-root-finalise', '4-root-adopt', '5-interval-producer')
 UPGRADE = 'cross_version_upgrade'        # a package_change record's mode: an older save on an updated build
 REVIEWED = 'REVIEWED'                                                  # K2: the issue record status F3 accepts
-JOURNAL_SCHEMA = 'atlas.iv1-chain-journal.r6'
+JOURNAL_SCHEMA = 'atlas.iv1-chain-journal.r7'
+JOURNAL_EVENTS_NAME = 'CHAIN-JOURNAL.events.jsonl'
 CHAIN_VALIDITY = {'production_acceptance': False, 'scientific_acceptance': False, 'experimental': True}
-EARLIER_SCHEMAS = ('atlas.iv1-chain-journal.r4', 'atlas.iv1-chain-journal.r5', JOURNAL_SCHEMA)   # r4 has no checkpoints, so nothing is reused
+EARLIER_SCHEMAS = ('atlas.iv1-chain-journal.r4', 'atlas.iv1-chain-journal.r5', 'atlas.iv1-chain-journal.r6',
+                   JOURNAL_SCHEMA)   # r4 has no checkpoints, so nothing is reused
 PLACEHOLDER = '0'*64                     # run B's seed in its pre-launch call before run A exists (_seed checks form)
 DRY_STATUS = 'SOURCE_BOUND_COMMAND_ONLY_NOT_ADMISSION'                 # run_fresh_interval.py:1549
 WORKERS_SITE = 'atlas_tectonics/_private/integration/fresh_interval_driver.py'  # width configuration site
@@ -694,6 +696,60 @@ def read_json(path, pin=None):
     digest = hashlib.sha256(raw).hexdigest()
     require(pin is None or digest == pin, f'{path} sha256 {digest} differs from its pin {pin}')
     return json.loads(raw, object_pairs_hook=_unique), digest
+
+
+def _replay_events(path, head, *, save=None):
+    require(head.get('schema') == JOURNAL_SCHEMA, f'{path}: events require schema {JOURNAL_SCHEMA}')
+    ev = head['events']
+    require(type(ev) is dict and ev.get('name') == JOURNAL_EVENTS_NAME
+            and type(ev.get('bytes')) is int and ev['bytes'] >= 0 and is_sha(ev.get('sha256')),
+            f'{path}: invalid events reference')
+    ev_path = Path(os.path.abspath(path)).parent / JOURNAL_EVENTS_NAME
+    require(os.path.lexists(ev_path), f'{ev_path} is missing')
+    ev_path = ordinary_file(ev_path, save) if save is not None else check3_ordinary_file(ev_path)
+    total = ev['bytes']
+    digest = hashlib.sha256()
+    chunks = []
+    with open(ev_path, 'rb') as stream:
+        size = os.fstat(stream.fileno()).st_size
+        require(size >= total, f'{ev_path} is shorter ({size}) than recorded events.bytes ({total})')
+        left = total
+        while left > 0:
+            block = stream.read(min(65536, left))
+            require(bool(block), f'{ev_path} ended before recorded events.bytes ({total})')
+            digest.update(block)
+            chunks.append(block)
+            left -= len(block)
+    actual = digest.hexdigest()
+    require(actual == ev['sha256'], f'{ev_path} sha256 {actual} differs from recorded {ev["sha256"]}')
+    raw = b''.join(chunks)
+    del chunks
+    require(total == 0 or raw.endswith(b'\n'), f'{ev_path} committed prefix does not end with a newline')
+    archived_steps = []
+    archived_reused = []
+    archived_check3 = {}
+    for line in (raw.split(b'\n')[:-1] if total else ()):
+        rec = json.loads(line, object_pairs_hook=_unique)
+        archived_steps.extend(rec['steps'])
+        if 'check3' in rec:
+            archived_check3[check3_key(rec['k'])] = rec['check3']
+        if 'reused' in rec:
+            archived_reused.extend(rec['reused'])
+    merged = {k: v for k, v in head.items() if k != 'events'}
+    merged['steps'] = archived_steps + list(head.get('steps') or [])
+    merged.update(archived_check3)
+    if archived_reused:
+        resume = dict(head.get('resume') or {})
+        resume['reused'] = archived_reused + list(resume.get('reused') or [])
+        merged['resume'] = resume
+    return merged
+
+
+def read_journal(path, pin=None, *, save=None):
+    head, digest = read_json(path, pin)
+    if type(head) is not dict or 'events' not in head:
+        return head, digest
+    return _replay_events(path, head, save=save), digest
 
 
 def retained_receipt_fields(path, receipt, expected):
@@ -2101,6 +2157,11 @@ class Chain:
         self.trees = {'attempt': self.attempt, 'store': self.store, 'queries': self.queries}
         self.launched, self.checkpoint, self.earlier, self.reusable, self.copied = False, None, None, {}, False
         self.written = {}                               # the last step checkpoint this journal wrote, which the next is listed against
+        self._archived_through = -1
+        self._archive_disabled = False
+        self._events_stream = None
+        self._events_hasher = None
+        self._events_bytes = 0
         self.released = False
         self.overlap_stages = config['overlap']['stages'] if 'overlap' in config else []   # o4
         self.whole = None                               # o4: the pair whose producer was reused; its reader must be too
@@ -2121,7 +2182,7 @@ class Chain:
         self.source_intervals = validate_continuation(self.continuation, config.get('intervals', 1))
         resume = config['resume_from']
         if resume is not None:
-            earlier, digest = read_json(resume['path'], resume['sha256'])
+            earlier, digest = read_journal(resume['path'], resume['sha256'], save=self.imported_save())
             if self.move is None and type(earlier) is dict and earlier.get('save_roots'):   # #126: moved back home
                 self.move = save_move(config, self.raw_profile, earlier)
             if self.move is not None:       # #126: the history of where this save was written, then here
@@ -2310,7 +2371,7 @@ class Chain:
         require(not self.key_differs and self.home_admission is not None and self.home_admission.owner.assigned(),
                 'pending mixed history requires its matching diagnostic home and admitting owner')
         origin = record['origin']
-        original, _ = read_json(origin['path'], origin['sha256'])
+        original, _ = read_journal(origin['path'], origin['sha256'], save=self.imported_save())
         original = moved(self.move, original, written_root(self.move, original))      # #126
         damaged = self.earlier
         try:
@@ -2656,6 +2717,9 @@ class Chain:
                                  'package_tree_sha256': member(pre, 'package', 'tree_sha256'),
                                  'interpreter_tree_sha256': member(pre, 'interpreter', 'tree_sha256'),
                                  'digests_equal_to_earlier_start': True}
+        first_k = step_interval(first) if first and _parse_step(first, allow_overlap=True) is not None else -1
+        if first_k >= 2:
+            self._archive_through(first_k - 2)
         self.save()
 
     def heat_of_passed_step(self):
@@ -3052,6 +3116,10 @@ class Chain:
             for step in self.journal['steps']:
                 step['checkpoint'] = self.checkpoint
         self.journal.pop('unfinished_step', None)
+        if entry['step'].endswith('-adopt'):
+            k = step_interval(entry['step'])
+            if k >= 2:
+                self._archive_through(k - 2)
         self.save()
 
     def save_points_module(self):
@@ -3299,7 +3367,7 @@ class Chain:
             require(same_path(path, parent_node['path']) or sha_file(path) == p_sha,
                     f'{path} sha256 differs from its pin {p_sha}')
         else:
-            doc, _ = read_json(path, p_sha)
+            doc, _ = read_journal(path, p_sha)
             parent_node = _journal_node(path, p_sha, moved(self.move, doc, written_root(self.move, doc)))   # #126
             lineage[p_sha] = parent_node
         edge = (child_node['sha256'], p_sha)
@@ -3522,6 +3590,82 @@ class Chain:
         replace = self.home_admission.module.durable_replace if durable else os.replace
         save_journal(self.journal_dir/'CHAIN-JOURNAL.json', self.journal, replace)
 
+    def _close_events(self):
+        stream, self._events_stream = self._events_stream, None
+        if stream is not None:
+            try:
+                stream.close()
+            except OSError:
+                pass
+
+    def _archive_through(self, through_k):
+        """Move finished intervals through ``through_k`` into the companion NDJSON log before the next head save."""
+        if self._archive_disabled or through_k <= self._archived_through:
+            return
+        buckets = {}
+        kept_steps = []
+        for step in self.journal['steps']:
+            k = step_interval(step['step'])
+            if self._archived_through < k <= through_k:
+                buckets.setdefault(k, []).append(step)
+            else:
+                kept_steps.append(step)
+        if not buckets:
+            self._archived_through = through_k
+            return
+        resume = self.journal.get('resume')
+        reused = resume.get('reused') if type(resume) is dict and type(resume.get('reused')) is list else None
+        reused_by_k = {}
+        kept_reused = None
+        if reused is not None:
+            kept_reused = []
+            for name in reused:
+                k = step_interval(name)
+                if k in buckets:
+                    reused_by_k.setdefault(k, []).append(name)
+                else:
+                    kept_reused.append(name)
+        lines = []
+        popped_check3 = []
+        for k in sorted(buckets):
+            rec = {'k': k, 'steps': buckets[k]}
+            if k >= 1:
+                ck = check3_key(k)
+                if ck in self.journal:
+                    rec['check3'] = self.journal[ck]
+                    popped_check3.append(ck)
+            if k in reused_by_k:
+                rec['reused'] = reused_by_k[k]
+            lines.append(json.dumps(rec, separators=(',', ':'), sort_keys=True, ensure_ascii=True) + '\n')
+        payload = ''.join(lines).encode('utf-8')
+        try:
+            if self._events_stream is None:
+                self._events_stream = (self.journal_dir / JOURNAL_EVENTS_NAME).open('xb')
+                self._events_hasher = hashlib.sha256()
+                self._events_bytes = 0
+            self._events_stream.write(payload)
+            self._events_stream.flush()
+            os.fsync(self._events_stream.fileno())
+        except OSError as error:
+            self._close_events()
+            self._archive_disabled = True
+            self.log_event('WARNING', 'journal_archive_disabled',
+                           detail={'through_k': through_k, 'error': f'{type(error).__name__}: {error}'})
+            return
+        self._events_hasher.update(payload)
+        self._events_bytes += len(payload)
+        self.journal['events'] = {
+            'name': JOURNAL_EVENTS_NAME,
+            'bytes': self._events_bytes,
+            'sha256': self._events_hasher.hexdigest(),
+        }
+        self.journal['steps'] = kept_steps
+        for ck in popped_check3:
+            self.journal.pop(ck)
+        if kept_reused is not None:
+            resume['reused'] = kept_reused
+        self._archived_through = through_k
+
     def command(self, route, mode):
         spec = self.config['routes'][route]
         k = stage_index(mode)
@@ -3583,7 +3727,6 @@ class Chain:
         entry = self.reuse(name, argv, outputs)                  # K43: no profile hash or probe before each launch
         if entry is not None:                                    # R1: only the launch is skipped
             self.journal['steps'].append(entry)
-            self.save()
             self.log_reused(entry)
             return entry
         require(self.whole is None, f'{name}: a pair is reused whole or launched whole: {self.whole} share one checkpoint')
@@ -3644,7 +3787,6 @@ class Chain:
             if entry is None:
                 return self.overlap_stage(mode, seed, expected_outputs)
             self.journal['steps'].append(entry)
-            self.save()
             self.log_reused(entry)
         else:
             entry = self.run(name, argv, expected_outputs, peak,
@@ -3741,7 +3883,7 @@ class Chain:
             require(not find_key(receipt, 'initial_parallel'),
                     'run A records an initial_parallel report: its condition-4 check must be reviewed for this build')
             entry['initial_parallel'] = 'NOT RECORDED (fresh_interval_driver.py:131 only yields it)'
-        self.save()
+            self.save()
         return receipt, producer_sha
 
     def reader_steps(self, mode, receipt, producer_sha, entry=None, gate_sha=None, pair=None):
@@ -4096,6 +4238,15 @@ class Chain:
         except OSError as error:
             self.journal['storage_error'] = f'{type(error).__name__}: {error}'
         self.journal['ended_utc'] = utc()
+        self._close_events()
+        if 'events' in self.journal:
+            try:
+                materialised = _replay_events(self.journal_dir/'CHAIN-JOURNAL.json', self.journal, save=None)
+            except (OSError, ValueError, ChainStop) as error:
+                self.log_event('WARNING', 'journal_materialise_failed',
+                               detail={'error': f'{type(error).__name__}: {error}'})
+            else:
+                self.journal = materialised
         self.save(durable=not admitted)
         status = self.journal['status']
         code = PAUSED_EXIT if status == 'PAUSED' else 0 if status in ('PASS', 'STEP_LIMIT_REACHED') else 1
@@ -4956,7 +5107,7 @@ class ProtectedTransitionOwner:
         origin = member(journal, 'resume', 'mixed', 'origin')
         require(previous == (origin if origin is not None else journal['resume']['from']),
                 'protected transition names a different producing journal')
-        producing_journal, _ = read_json(previous['path'], previous['sha256'])
+        producing_journal, _ = read_journal(previous['path'], previous['sha256'])
         identities, unknown = recorded_identities(producing_journal)
         require(not unknown and not any(process_alive(identity) for identity in identities),
                 'protected transition still has an earlier driver or step process owner')
@@ -5106,7 +5257,7 @@ class DriverHomeAdmission:
             if pinned_resume is not None and same_path(path, pinned_resume['path']):
                 require(before == pinned_resume['sha256'], 'pending resume journal differs from its configured pin')
             saved = journal.get('protected_transition')
-            require(journal.get('schema') == JOURNAL_SCHEMA and type(saved) is dict and
+            require(journal.get('schema') in ('atlas.iv1-chain-journal.r6', JOURNAL_SCHEMA) and type(saved) is dict and
                     intent_digest(saved.get('intent')) == reference['intent_sha256'],
                     'pending transition does not bind its journal intent')
             self.complete(access, path, journal, saved['intent'])

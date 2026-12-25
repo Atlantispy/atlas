@@ -3,6 +3,19 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev757 - 2026-12-25
+
+### Changed
+
+- While a chain runs, `CHAIN-JOURNAL.json` (`atlas.iv1-chain-journal.r7`) now keeps only the two most recent intervals live and appends older finished intervals (`k <= n - 2`, including overlap entries, CHECK3 records and matching `resume.reused` names) once to `CHAIN-JOURNAL.events.jsonl` beside it, pinned by byte length and SHA-256. At completion, pause or stop, Atlas writes the full self-contained `CHAIN-JOURNAL.json` once without the `events` pointer; if the log cannot be read back at exit, it saves the final status and stop reason with the `events` pointer preserved and logs a warning so a later restart still refuses damaged history. Resuming also archives reused intervals through `first_k - 2` once before launching. On synthetic journals matching the `17 KB` header and `3 KB`/step shape, total bytes written fell from `55.37 MB` to `17.71 MB` (`3.13x`) across 20 intervals and from `320.80 MB` to `45.35 MB` (`7.07x`) across 50 intervals, with identical closed journal sizes (`272,899 B` and `656,861 B`). Earlier `r4`–`r6` single-file journals open as before; an Atlas from before `0.1.0.dev757` cannot read or continue an `r7` journal (#144).
+- Removed the duplicate unconditional journal save after interval CHECK3 recording in `producer_checks()` and removed per-step journal saves during reuse replay in `run()` and `stage()`.
+- Recovery of an interrupted rollback (`DriverHomeAdmission.recover()`) accepts both `r6` and `r7` journals, leaving an `r6` journal's schema unchanged and keeping an `r7` journal's `events` reference untouched without reading, truncating or appending the log.
+
+### Fixed
+
+- If opening, writing, flushing or syncing `CHAIN-JOURNAL.events.jsonl` raises `OSError`, archiving disables itself for the rest of that run, records stay inline in `CHAIN-JOURNAL.json`, and a warning is logged so no data is lost and nothing appends past a partial write.
+- Post-launch summary reading in `tools/runs/chain_restart.py` now reads journals via `read_journal()` and catches `ChainStop` so a torn or damaged live log degrades cleanly to the stdout summary instead of aborting.
+
 ## 0.1.0.dev756 - 2026-12-25
 
 ### Fixed
