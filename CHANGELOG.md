@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev770 - 2026-12-25
+
+### Fixed
+
+- Adding intervals to a finished run needs only that run's last checkpoint file, which is now a full list of the files. Since dev745, one missing or damaged earlier file could stop it. A stopped run, or a restart that repeats earlier steps, still needs the earlier files. Older saves open as before (#144).
+
 ## 0.1.0.dev769 - 2026-12-25
 
 ### Fixed

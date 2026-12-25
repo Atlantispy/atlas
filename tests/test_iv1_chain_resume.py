@@ -3999,6 +3999,9 @@ class ChainRestartTests(unittest.TestCase):
         rc2, out2 = _run_chain_inprocess(env2['config_ref'], env2)
         self.assertEqual(rc2, 0, out2)
         self.assertEqual(out2['status'], 'PASS')
+        for path in Path(out2['journal']).parent.glob('*.checkpoint.json'):     # a finished run needs only its last one
+            if path.name != '12-interval2-adopt.checkpoint.json':
+                path.unlink()
         j2_path = Path(out2['journal'])
         j2_sha = _sha_file(j2_path)
         adopted2_sha = _sha_file(env2['home'] / 'store' / 'adopted-interval-0002.json')

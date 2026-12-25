@@ -3153,6 +3153,8 @@ class Chain:
         sp = self.save_points_module()
         step_cost = sp.WriteCost()
         path = self.journal_dir/f'{entry["step"]}.checkpoint.json'
+        if entry['step'] == interval_steps(self.config.get('intervals', 1))[-1]:
+            self.written.clear()                    # the run's last list is a full one, so continuing it needs no earlier file
         entry['checkpoint'] = self.checkpoint = live_checkpoint(self.trees, path, write_cost=step_cost, since=self.written)
         if self.checkpoint_cost is None:
             self.checkpoint_cost = sp.WriteCost()
