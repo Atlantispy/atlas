@@ -1957,7 +1957,11 @@ the solver's working vectors, if any, were held in memory or on disk.
    a cell they are measured from the mesh's own point, which every face can see.
    Their integrals and weights use 160-bit arithmetic, and they don't share
    matrices.
-   Once the stored matrices reach 16 MiB, the solver maps a temporary file.
+   Each matrix is symmetric, so Atlas keeps half of it, 16 rows at a time, and
+   rebuilds the whole matrix each time it is read. In ordinary arithmetic the
+   two halves round differently by a few units in the last place, and the
+   upper half is used for both. When the stored halves need more than about a
+   quarter of the free memory, they go to a temporary file instead.
    Each prepared operator stores the projected first row and column per cell
    for the binary64 equations. Recovery and residual checks insert these
    values into the rows they use. The two-word matrix action still reads

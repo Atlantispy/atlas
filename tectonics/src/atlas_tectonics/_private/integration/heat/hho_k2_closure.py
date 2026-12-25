@@ -705,6 +705,29 @@ _PARENTS_PREV = _ro(np.array([prev for prev,_ in parents],np.int64))
 _PARENTS_AXIS = _ro(np.array([axis for _,axis in parents],np.int64))
 
 
+def _half_size(n):
+    """Entries kept for a symmetric n x n matrix: _BLOCK rows at a time, each from its diagonal block to the right."""
+    whole,rest = divmod(n,_BLOCK)
+    return _BLOCK*(whole*n-_BLOCK*(whole*(whole-1)//2))+rest*rest
+
+
+def _half(K):
+    """The kept rows of K, in order."""
+    return (K[s:s+_BLOCK,s:] for s in range(0,len(K),_BLOCK))
+
+
+def _whole(kept,n):
+    """K again, read-only. What was not kept is the mirror of what was."""
+    K,start = np.empty((n,n)),0
+    for s in range(0,n,_BLOCK):
+        rows = min(_BLOCK,n-s)
+        part = kept[start:start+rows*(n-s)].reshape(rows,n-s)
+        K[s:,s:s+rows] = part.T
+        K[s:s+rows,s:] = part
+        start += part.size
+    return _ro(K)
+
+
 class _CellView:
     """Borrow a single cell outside the assembly and solve loops."""
     __slots__ = ('table', 'i')
@@ -722,7 +745,7 @@ class _CellView:
 
 
 class _CellTable(_Table):
-    """Flat per-cell arrays. Stiffness blocks stay in the bound store."""
+    """Flat per-cell arrays. Half of each symmetric stiffness block stays in the bound store."""
 
     def __init__(self, nc, inc_total, max_degree):
         self.inc_total, self.max_degree = inc_total, max_degree
@@ -752,11 +775,14 @@ class _CellTable(_Table):
     def K_view(self, i, cursor=None):
         start = int(self.k_off[i])
         n = 10+6*int(self.ids_ptr[i+1]-self.ids_ptr[i])
+        stop = start+_half_size(n)
         if self.ram is not None:
-            return self.ram[start:start+n*n].reshape(n, n)
-        if cursor is not None:
-            return cursor.block(start, n)
-        return self.store.read_slice(start, start+n*n, max_copy_bytes=8*n*n).reshape(n, n)
+            kept = self.ram[start:stop]
+        elif cursor is not None:
+            kept = cursor.block(start, stop)
+        else:
+            kept = self.store.read_slice(start, stop, max_copy_bytes=8*(stop-start))
+        return _whole(kept, n)
 
 
 def _build(geometry,conductivity,append,keys,budget,cancel,quad_live,wall_lease,cells,arms):

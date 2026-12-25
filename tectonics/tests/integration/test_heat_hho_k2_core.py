@@ -1014,8 +1014,9 @@ class DirectHeat(unittest.TestCase):
                 with core.assemble(geo,1.,budget=budget) as a:
                     if n == 4:
                         # Two translated interior boxes with different temperatures.
-                        left,right = (a.cells[np.ravel_multi_index((1,j,1),(n,n,n))] for j in (1,2))
-                        self.assertTrue(np.shares_memory(left.K,right.K))
+                        at = [np.ravel_multi_index((1,j,1),(n,n,n)) for j in (1,2)]
+                        left,right = (a.cells[i] for i in at)
+                        self.assertEqual(*a.cells.k_off[at])
                         self.assertFalse(left.K.flags.writeable)
                         self.assertFalse(np.array_equal(left.c,right.c))
                         self.assertFalse(np.array_equal(left.ids,right.ids))
@@ -1131,12 +1132,12 @@ class DirectHeat(unittest.TestCase):
         budget = WorkBudget(256 << 20)
         owned = [np.flatnonzero((first == i) | (last == i)) for i in range(4)]
         cells = core.closure._CellTable(4, sum(map(len, owned)), max(map(len, owned)))
-        data = np.concatenate([np.eye(10+6*len(ids)).ravel() for ids in owned])
+        data = np.concatenate([part.ravel() for ids in owned for part in core.closure._half(np.eye(10+6*len(ids)))])
         for i, ids in enumerate(owned):
             start = cells.ids_ptr[i]
             cells.ids_ptr[i+1] = start+len(ids)
             cells.ids_data[start:start+len(ids)] = ids
-            cells.k_off[i] = sum((10+6*len(v))**2 for v in owned[:i])
+            cells.k_off[i] = sum(core.closure._half_size(10+6*len(v)) for v in owned[:i])
         cells.m[:] = np.eye(10)[0]
         data.flags.writeable = False
         cells.bind(core.NS(is_ram=True, shape=data.shape, ram_view=lambda lo, hi: data[lo:hi]))
@@ -1540,9 +1541,9 @@ class DirectHeat(unittest.TestCase):
         if meter is None:
             self.skipTest('requires a supported heat process meter')
         try:
-            for nc, reuse in ((45, False), (45, True)):
+            for nc, reuse in ((90, False), (90, True)):
                 geo = geometry(nc, 150)
-                size = 910*910
+                size = core.closure._half_size(910)
                 self.assertGreater(8*nc*size, METER.MARGIN)
                 with patch.object(core.closure, 'build', build(reuse)), core.assemble(geo, 1., budget=budget) as a:
                     self.assertTrue(a.K_store.is_ram and a.K_store.readonly)
@@ -1621,6 +1622,20 @@ class DirectHeat(unittest.TestCase):
         S[6, 1] = S[1, 6] = 1.
         self._pairs(S, [[0]])
         self._pairs(S[:6, :6], [[0]])
+
+    def test_half_of_each_stiffness_block(self):
+        rng = np.random.default_rng(1)
+        for n in (10, 16, 17, 46, 910):
+            K = rng.random((n, n))
+            K += K.T
+            K[-1, 0] = np.nextafter(K[0, -1], 9.)       # the two halves of an ordinary block round apart
+            kept = np.concatenate([part.ravel() for part in core.closure._half(K)])
+            self.assertEqual(len(kept), core.closure._half_size(n))
+            self.assertLessEqual(2*len(kept), n*(n+core.closure._BLOCK))
+            whole = core.closure._whole(kept, n)
+            np.testing.assert_array_equal(np.triu(whole), np.triu(K))
+            if n > core.closure._BLOCK:
+                self.assertEqual(whole[-1, 0], K[0, -1])
 
     def test_split_stiffness_blocks(self):
         _,geo,cap,_,budget = heat_fixture(2,Q(1,4))

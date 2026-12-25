@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev761 - 2026-12-25
+
+### Changed
+
+- The heat solver now keeps half of each cell's matrix. These matrices are symmetric, and Atlas used to store both halves. On a saved run with 1,224 thermal cells, the stored matrices take 479 MiB instead of 923 MiB. The heat solve's peak memory fell from 3,634 to 3,188 MiB. Atlas rebuilds a full matrix each time it needs one, by mirroring the kept half. In most cells the two halves differed in the last digit or so, so results can change by rounding. In that run, no cell's temperature changed by more than 5 parts in 10^14. Rebuilding all the matrices once takes 0.1 to 0.2 seconds, and a solve does that five or six times. In one run of each version, the solve took 57.9 seconds before and 64.8 after; most of that difference isn't explained by this change. (#145)
+
 ## 0.1.0.dev760 - 2026-12-25
 
 ### Changed

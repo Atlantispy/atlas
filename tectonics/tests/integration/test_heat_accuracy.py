@@ -255,7 +255,7 @@ class HeatAccuracyTests(unittest.TestCase):
         build = 2*pairs*6**2*8 + (4+4+8)*rows + 16*pairs + 65536 + (16 << 20)
         packed = 8*rows  # One retained mode per pair.
         # Six faces a cell: assembled blocks of width 10+6*6, local factors of length 10+6*3.
-        assembled = 8*cells*46**2
+        assembled = 8*cells*hho_k2_solver.closure._half_size(46)
         local_blocks = 12*cells*28 + 8*cells*28**2
         correction = 8*pairs*6**2
         inward = 256*(cells+2*36)+1024*cells  # Twelve shared and 24 outer faces.

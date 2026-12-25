@@ -52,13 +52,13 @@ class _KCursor:
             self.window.close()
             self.window = None
 
-    def block(self, start, n):
-        stop = start+n*n
-        split = lambda: self.store.read_slice(start, stop, max_copy_bytes=8*n*n).reshape(n,n)
+    def block(self, start, stop):
+        size = stop-start
+        split = lambda: self.store.read_slice(start, stop, max_copy_bytes=8*size)
         if self.window is None or not self.start <= start <= stop <= self.stop:
             self.close()
             count = self.store.window_bytes//8
-            if n*n > count:
+            if size > count:
                 return split()
             # Nearby pairs often revisit an earlier cell in the same window.
             self.start = start - start%count
@@ -66,7 +66,7 @@ class _KCursor:
                 return split()
             self.stop = min(self.start+count, self.store.shape[0])
             self.window = self.store.open_window(self.start, self.stop)
-        return self.window.array[start-self.start:stop-self.start].reshape(n,n)
+        return self.window.array[start-self.start:stop-self.start]
 
 
 def _face_count(faces):
@@ -101,7 +101,7 @@ def assemble(geometry,conductivity,*,budget,cancel=None):
         degree = len(cell[2])
         width = max(width,10+6*degree)
         inc_total += degree
-        bound += (10+6*degree)**2      # block entries if no cell reuses a template
+        bound += closure._half_size(10+6*degree)      # block entries if no cell reuses a template
     pairs,nw = _face_counts(nf,inc_total)
     # Cell table, owner arrays and wall records. Stiffness blocks have their own lease.
     retained = 4096 + 256*nc + 32*nf + 8*inc_total + 12288*nw
@@ -130,11 +130,12 @@ def assemble(geometry,conductivity,*,budget,cancel=None):
         def append(K):
             nonlocal used
             start = used
-            used += K.size
-            if stream is None:
-                store.write_slice(start, K.ravel())
-            else:
-                stream.write(K.ravel())
+            for part in closure._half(K):
+                if stream is None:
+                    store.write_slice(used, part.ravel())
+                else:
+                    stream.write(part.ravel())
+                used += part.size
             return start
 
         walls_excess = stack.enter_context(_ResizableLease(budget,category='heat-hho-blocks'))
@@ -1622,7 +1623,8 @@ def prepare(assembled,capacity,dt,boundary_kinds,*,cancel=None,coarse_policy=Non
         op_lease.resize(op_lease.count+12*top.blocks.total_l+8*top.blocks.total_lu)
         with METER.burst(a.budget, 12*top.blocks.total_l+8*top.blocks.total_lu):
             top.blocks.allocate()
-        local_stage = 0 if not hasattr(a, 'K_store') or a.K_store.is_ram else 8*width**2
+        # The whole matrix of one cell, and its kept half where that is read from a file.
+        local_stage = 8*width**2 + (0 if not hasattr(a, 'K_store') or a.K_store.is_ram else 8*closure._half_size(width))
         # Row unions are streamed, resident arrays and live mappings pay
         # their own leases. Scatter and projection staging do not overlap.
         stage = max(_FILL_STAGE_BYTES,_S_WINDOW//8)
