@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev771 - 2026-12-25
+
+### Fixed
+
+- Removed the unused `P26ReceivingCapture.FLOWS` constant left in `prepared_interval_driver.py` after `dev769` removed its only loop (#144).
+
 ## 0.1.0.dev770 - 2026-12-25
 
 ### Fixed

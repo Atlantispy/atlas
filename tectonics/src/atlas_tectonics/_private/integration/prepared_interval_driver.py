@@ -53,7 +53,6 @@ class P26ReceivingCapture:
     SCHEMA = 'atlas.plan26.live-receiving-preimages.r1'
     SNAPSHOTS = ('native_inventory', 'native_driving', 'initial_mechanics',
                  'native_source_audit', 'collar_inventory', 'heat_call')
-    FLOWS = ('native_flow', 'collar_flow')
     RECORDS = ('native_stage', 'source_flow')
 
     @staticmethod
