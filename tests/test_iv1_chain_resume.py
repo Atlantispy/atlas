@@ -1880,6 +1880,20 @@ class ChainRestartTests(unittest.TestCase):
         self.assertEqual(d3['resume']['mixed']['reopen_asides'], [str(mixed['home'] / 'a2')])
         self.assertIn('trailing_archived', d3['resume']['mixed'])
         self.assertFalse((mixed['home'] / 'completed-heat' / 'face.bin').exists())   # (the rerun step wrote its own)
+        # ... and a finished later interval reruns although it made the interface log longer, since every interval adds to
+        # that one log: the log goes back to its size before the interval, also when the restart is reopened
+        grown, j_grown = first_run('grown', fail=None, intervals=2)
+        log = grown['home'] / 'queries' / 'shared.interfaces.log'
+        first = log.read_bytes()
+        log.write_bytes(first + b'old build')
+        _refresh_delivery_and_config(grown, logic_tag='logic-v2')
+        s4, code, _ = restart(j_grown, grown, '--earliest-affected-step', '9-interval2-producer', fail='9-interval2-producer')
+        self.assertEqual((code, log.read_bytes()), (1, first))
+        log.write_bytes(first + b'new build')
+        _, code, d5 = restart(Path(s4['journal']), grown)
+        self.assertEqual((code, d5['status'], log.read_bytes()), (0, 'PASS', first), d5.get('stop'))
+        self.assertEqual([(grown['home'] / name / 'queries' / 'shared.interfaces.log.tail').read_bytes() for name in ('a1', 'a2')],
+                         [b'old build', b'new build'])
         # 4e) A family is kept across an update only when asked, with its reason
         asked, j_asked = first_run('asked')
         _refresh_delivery_and_config(asked, logic_tag='logic-v2')

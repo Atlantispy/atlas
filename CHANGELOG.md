@@ -3,11 +3,17 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev755 - 2026-12-25
+
+### Fixed
+
+- After an update, you can rerun a finished later interval even when the restart discards saved query results. The restart used to stop, because it took the shared interface log's normal growth for damage. It now cuts the log back to its size before that interval and keeps the removed part in the set-aside folder. A restart that was interrupted while setting files aside also no longer meets a name already in use there (#144).
+
 ## 0.1.0.dev754 - 2026-12-25
 
 ### Fixed
 
-- From the second interval on, Atlas recognises more geometric pieces that only touch, and drops them. This applies where a plate has kept turning about the same axis. In a saved second interval, the corrected check keeps 17,042 of 36,410 pieces, including all 1,216 that hold material. The effect on a whole interval's time hasn't been measured (#145).
+- From the second interval on, Atlas recognises more geometric pieces that only touch, and drops them. This applies where a plate has kept turning about the same axis. In a saved second interval, the corrected check keeps 17,042 of 36,410 pieces, including all 1,216 that hold material. In one matched run of that interval, its main step took 704 seconds instead of 914, and peak memory fell from 5.32 to 4.20 GB. Results changed only by rounding (#145).
 
 ## 0.1.0.dev753 - 2026-12-25
 

@@ -1492,6 +1492,24 @@ def passed_in(entry):
     return type(entry) is dict and entry.get('exit') == 0 and entry.get('status') == accepted(entry.get('step'))
 
 
+def grown_logs(before, now):
+    """The interface logs that only got longer: every interval adds to the same log, so growth is no damage."""
+    return {name: {'was': was, 'now': now[name]} for name, was in before.items()
+            if name.endswith('.interfaces.log') and type(was) is int and now.get(name, 0) > was}
+
+
+def cut_log(path, size, target):
+    """Cut a log back to its earlier size. The rest is safely in the new file `target` before the log changes."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with path.open('r+b') as log, target.open('xb') as tail:
+        log.seek(size)
+        shutil.copyfileobj(log, tail)
+        tail.flush()
+        os.fsync(tail.fileno())
+        log.truncate(size)
+        os.fsync(log.fileno())
+
+
 def leftover_units(root, before):
     """Outermost names under root that hold no file of the checkpoint (before: posix name -> sha256)."""
     kept = {'/'.join(name.split('/')[:i]) for name in before for i in range(1, name.count('/')+1)}
@@ -3145,15 +3163,13 @@ class Chain:
                                if not (name in ('interval-catalog.json', 'interval-catalog.json.lock') and name in now)]
                 # A stopped producer leaves its interface log longer. The next producer checks that whole log and trims
                 # an unfinished last write when it opens it (FramedLog.open). Leftovers a restart discards are cut off here.
-                grown_logs = {name: {'was': kept[name], 'now': now[name]} for name in changed
-                              if label == 'queries' and not final and name.endswith('.interfaces.log')
-                              and type(kept[name]) is int and now.get(name, 0) > kept[name]}
-                changed = [name for name in changed if name not in grown_logs]
+                grown = grown_logs(kept, now) if label == 'queries' and not final else {}
+                changed = [name for name in changed if name not in grown]
                 require(not changed, f'{label} files changed or vanished since the last reused step: {changed[:5]}')
-                if grown_logs and not keep_queries_eligible:
-                    cut = grown_logs
-                elif grown_logs:
-                    self.journal['grown_query_logs'] = grown_logs
+                if grown and not keep_queries_eligible:
+                    cut = grown
+                elif grown:
+                    self.journal['grown_query_logs'] = grown
                     self.save()
                 found = {unit: {name: size for name, size in now.items() if name == unit or name.startswith(unit+'/')}
                          for unit in leftover_units(root, kept)}
@@ -3237,15 +3253,7 @@ class Chain:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 os.rename(Path(self.trees[label])/unit if unit else self.trees.get(label, heat), target)
         for name, size in cut.items():
-            target = aside/'queries'/(name+'.tail')
-            target.parent.mkdir(parents=True, exist_ok=True)
-            with (Path(self.trees['queries'])/name).open('r+b') as log, target.open('xb') as tail:
-                log.seek(size['was'])
-                shutil.copyfileobj(log, tail)
-                tail.flush()
-                os.fsync(tail.fileno())
-                log.truncate(size['was'])
-                os.fsync(log.fileno())
+            cut_log(Path(self.trees['queries'])/name, size['was'], aside/'queries'/(name+'.tail'))
         self.journal['resume']['leftovers']['moved'] = True
         self.save()
 
@@ -4656,9 +4664,6 @@ class MixedRestart:
             top = rel.split('/', 1)[0]
             require(top in trailing_attempt_prefixes, f'earlier attempt has unassigned outputs: {rel}')
             trailing_attempt_units.setdefault(top, {})[rel] = active_attempt[rel]
-        kept_queries_before = {}
-        if target_interval > 0:         # copied, and before the steps after it: the next read changes the list in place
-            kept_queries_before = dict(read(accepted[target_interval*4 - 1]['checkpoint']).get('queries') or {})
         store_files = {'interval-catalog.json'}
         optional_store_files = {'interval-catalog.json.lock'}
         preceding = None
@@ -4700,8 +4705,7 @@ class MixedRestart:
         require(not disallowed_extra,
                 f'active interval store ownership differs, extra {disallowed_extra[:5]}')
         require(number % 4 == 1, 'the first affected protected group must start at its interval producer')
-        trailing = {'attempt': trailing_attempt_units, 'store': extra_store,
-                    'kept_queries_before': kept_queries_before}
+        trailing = {'attempt': trailing_attempt_units, 'store': extra_store}
         return cls(chain, aside, groups, intervals, chain.journal['resume']['from'], chain.earlier, trailing=trailing)
 
     @staticmethod
@@ -4804,10 +4808,10 @@ class MixedRestart:
         again = []
 
         def place(*parts):
-            """Where a leftover goes: this restart's archive, or, when a reopened upgrade finds that place taken by
-            what the first parking set aside, one fresh folder beside it (the first stays as it is)."""
+            """Where a leftover goes: this restart's archive, or, when a reopened restart finds that place taken by
+            what an earlier parking set aside, one fresh folder beside it (the first stays as it is)."""
             dst = self.aside.joinpath(*parts)
-            if not (c.upgrading() and os.path.lexists(dst)):
+            if not os.path.lexists(dst):
                 return dst
             if not again:
                 again.append(free_aside(c.attempt.parent))
@@ -4822,11 +4826,19 @@ class MixedRestart:
             os.rename(heat, dst)
             archived['completed-heat'] = ['']
         if not (c.package_change['keeps_queries'] or c.package_change['keeps_enclosure']) and os.path.lexists(c.queries):
-            kept_q = self.trailing.get('kept_queries_before') or {}
+            # The files the last interval kept had left, from the original journal, so a reopened restart keeps them too.
+            first = min(map(step_interval, self.groups))
+            kept_q = first and read_checkpoint(self.original_doc['steps'][first*4 - 1]['checkpoint'], seen={},
+                                               save=c.imported_save()).get('queries') or {}
             if kept_q:
                 now_q = tree_inventory(c.queries, hashed=False)[2]
-                changed_q = [n for n, sz in kept_q.items() if type(sz) is int and now_q.get(n) != sz]
+                grown = grown_logs(kept_q, now_q)
+                changed_q = [n for n, sz in kept_q.items() if type(sz) is int and now_q.get(n) != sz and n not in grown]
                 require(not changed_q, f'queries files from an earlier interval changed in place: {changed_q[:5]}')
+                for name, size in grown.items():
+                    dst = place('queries', name+'.tail')
+                    cut_log(c.queries / name, size['was'], dst)
+                    archived.setdefault('queries', []).append(dst.name)
             for unit in leftover_units(c.queries, kept_q):
                 dst = place('queries', unit)
                 dst.parent.mkdir(parents=True, exist_ok=True)
