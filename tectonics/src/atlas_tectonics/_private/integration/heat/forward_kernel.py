@@ -271,7 +271,7 @@ def _direct(geometry, old, capacity, dt, source, boundary, k, target, budget, ch
         stage('heat-hho-assemble')
         with high.assemble(geometry, k, budget=budget, cancel=beside.check(check)) as assembly:
             beside.join(check)
-            if release_cells and beside.done:
+            if release_cells and beside.done and FUNCTIONS.PARALLEL.strict():   # else LOW may yet be computed here
                 geometry._release_cells()
             kinds = {fid: kind for fid, (kind, _) in boundary.items()}
             values = {fid: val for fid, (_, val) in boundary.items()}
@@ -292,8 +292,6 @@ def _direct(geometry, old, capacity, dt, source, boundary, k, target, budget, ch
         stage('prepare-issued-metric-low')
         low = beside.take(budget, keep, check)
         if low is None:
-            if geometry._cells is None:
-                raise RuntimeError('heat low-beside result unreadable after geometry cells released')
             prepared = keep(GEOMETRY.prepare_low(geometry, k, boundary, budget=budget, cancel=check)).value
             if release_cells:
                 geometry._release_cells()
@@ -304,6 +302,8 @@ def _direct(geometry, old, capacity, dt, source, boundary, k, target, budget, ch
                                         prepared['face_ids'])
             temperature = low['temperature']
         else:
+            if release_cells:
+                geometry._release_cells()
             stage('heat-low-predictor')
             for at, count in enumerate(low['report'][0].values()):
                 LOW._solves[at] += count

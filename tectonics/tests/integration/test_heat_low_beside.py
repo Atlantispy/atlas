@@ -177,6 +177,19 @@ class LowBeside(unittest.TestCase):
                                  (expected, 'inline', admitted, False))
                 self.assertIn(reason, info['low_beside']['reason'])
                 self.left_clean()
+        # An issued call gives its cells back, but keeps them until LOW is known, here too.
+        _, geometry, capacity, walls, _ = self.fixture
+        budget, source = self.budget, [0.]*len(OLD)
+        with mock.patch.object(FP._LowBeside, 'take', unreadable), \
+                F.advance(geometry, OLD, capacity, DT, source, walls, conductivity=1.,
+                          absolute_residual_target=HIS.TARGET, budget=budget,
+                          _issued_inputs=F._IssuedInputs((geometry, OLD, capacity, DT, source, walls, 1., HIS.TARGET,
+                                                          budget))) as owner:
+            result, info = owner.value
+            self.assertEqual((json.dumps(result.record(), sort_keys=True, default=str), info['low_beside']['mode']),
+                             (expected, 'inline'))
+        self.assertIsNone(geometry._cells)
+        self.fixture = _fixture(2, Q(0))
         with mock.patch.object(FP, 'START_SECONDS', 0.), mock.patch.dict(os.environ, {'ATLAS_HEAT_WORKERS_STRICT': '1'}):
             with self.assertRaisesRegex(RuntimeError, 'low-beside worker required') as raised:
                 self.step(2)
@@ -526,7 +539,7 @@ class GeometryCellRelease(unittest.TestCase):
         self.assertLess(budget.reserved_bytes, before_serial)
         del geom_serial
 
-        # Issued beside path releases _cells BEFORE high.prepare runs (before the heat solve peak).
+        # A strict issued beside path releases _cells BEFORE high.prepare runs (before the heat solve peak).
         geom_beside = MimeticGeometry(record, budget=budget)
         seen_cells_at_prepare = []
         orig_prepare = high.prepare
@@ -540,7 +553,7 @@ class GeometryCellRelease(unittest.TestCase):
             try:
                 issued_beside = F._IssuedInputs((geom_beside, OLD, capacity, DT, src, walls, 1., HIS.TARGET, budget))
                 with (mock.patch.object(FP, 'LOW_MIN_CELLS', 1),
-                      mock.patch.dict(os.environ, {'ATLAS_HEAT_WORKERS_STRICT': ''}),
+                      mock.patch.dict(os.environ, {'ATLAS_HEAT_WORKERS_STRICT': '1'}),
                       mock.patch.object(high, 'prepare', spy_prepare)):
                     with F.advance(geom_beside, OLD, capacity, DT, src, walls, conductivity=1.,
                                    absolute_residual_target=HIS.TARGET, budget=budget,
