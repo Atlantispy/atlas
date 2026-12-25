@@ -507,10 +507,11 @@ class _Finish:
 
         The smallest change of the transfers that keeps every cell in its box is a convex problem in the potentials
         psi: psi >= 0 where a cell is held low, psi <= 0 where it is held high. It starts from the quick search's last
-        potentials. Every step lowers the same convex function, so no set of held cells comes back: it solves for the
-        held cells and releases those whose potential would change sign, all together if that lowers the function,
-        otherwise the first to reach zero. Then it also holds the cells outside their box on one side. The operator is
-        an M-matrix, so their potentials start in the right direction.
+        potentials. Every step lowers the same convex function, so no set of held cells comes back. If rounding ever
+        brought one back, the search would stop with a refusal. Each step solves for the held cells and releases those
+        whose potential would change sign, all together if that lowers the function, otherwise the first to reach zero.
+        Then it also holds the cells outside their box on one side. The operator is an M-matrix, so their potentials
+        start in the right direction.
         """
         op = self.op
         psi = {i: v for i, v in self.psi.items() if v*self.sides[i] < 0}
@@ -532,7 +533,8 @@ class _Finish:
                 full[op.labels[side == 0]] = False
                 for group in np.flatnonzero(full):
                     cells = [i for i in psi if op.labels[i] == group]
-                    way = 1 if sum(rest[i] for i in cells) >= 0 else -1
+                    need = sum(rest[i] for i in cells)
+                    way = 1 if need > 0 or (need == 0 and any(side[i] == 1 for i in cells)) else -1
                     shift = min((abs(psi[i]) for i in cells if side[i] == way), default=None)
                     if shift is None:
                         raise Refused('fully active floating component')
@@ -559,6 +561,10 @@ class _Finish:
                     break
             t = self.public(energy)
             off = np.where(side, 0, self.membership(t))
+            # Dividing by the capacity can round a cell past its limit when its energy already meets the target.
+            for i in map(int, np.flatnonzero(off)):
+                if off[i]*(self.target(i, off[i])-energy[i]) >= 0:
+                    off[i] = 0
             if not off.any():
                 return side
             if side.tobytes() in seen:
@@ -656,6 +662,8 @@ class _Finish:
                     self.stats['arm'] = 'exact_Q_flux' if oracle else 'issued_F'
                     return result
                 error = Refused('no admissible inward issue')
+            if not active.any():
+                break       # nothing to hold, so the slower search would find the same
         raise error
 
 

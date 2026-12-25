@@ -22,7 +22,7 @@ from atlas_tectonics.regional.multigrid3d import _native_factor_bytes
 from . import geometry_inventory, hho_k2_closure as closure
 from .hho_k2_closure import Refused, _Table, _ro
 from . import hho_k2_coarse as L2
-from .hho_k2_order import region_order
+from .hho_k2_order import factor_entries, region_order
 from .low_geometry_kernel import _check
 
 TOL = 1e-11
@@ -1421,6 +1421,24 @@ def _coarse_matrix(S,d,packed,inc_ptr,inc_pairs,offset,heights,widths,nz,cancel)
     return sparse.csc_matrix((data,idx,ptr),shape=(len(ptr)-1,)*2)
 
 
+def _coarse_factor(C, pairs, offsets):
+    """Factor the coarse matrix with its pairs in this order. The matrix is used up."""
+    widths = np.diff(offsets)[pairs]
+    order = np.repeat(offsets[pairs]-np.cumsum(widths)+widths, widths)+np.arange(offsets[-1])
+    place = np.empty(len(order), C.indices.dtype)
+    place[order] = np.arange(len(order), dtype=place.dtype)
+    C = C[:, order]
+    C.indices = place[C.indices]
+    C.has_sorted_indices = False
+    lu = splu(C, permc_spec='NATURAL', diag_pivot_thresh=.001, options=dict(SymmetricMode=True))
+
+    def solve(rhs):
+        out = np.empty_like(rhs)
+        out[order] = lu.solve(rhs[order])
+        return out
+    return NS(solve=solve, nnz=int(lu.nnz))
+
+
 def _factors(top, cap, dt, stack, cancel, budget, policy, op_lease):
     data = _sparse_store(stack, top.ptr[-1], np.float64, budget)
     if data.is_ram:
@@ -1510,7 +1528,10 @@ def _factors(top, cap, dt, stack, cancel, budget, policy, op_lease):
     nz = int(heights @ widths)
     coarse_meta.resize(16*m + 4096)
     _check(cancel)
-    pred = max(4*nz,int(2.*1.58*nc**1.39))
+    # The faces are already in nested-dissection order. The pairs follow their first faces.
+    with _workspace(budget, 256*(m+nc_cells), 'heat-hho-coarse-work'), METER.burst(budget, 256*(m+nc_cells)):
+        pairs = np.argsort(ov.group_faces[ov.group_ptr[:-1]])
+        pred = factor_entries(nc_cells, ov.left, ov.right, np.diff(offsets), pairs, lambda: _check(cancel))
     route = L2.select_coarse_route(nc,nz,pred,root,policy)
     direct = route == 'splu'
     if direct:
@@ -1535,11 +1556,10 @@ def _factors(top, cap, dt, stack, cancel, budget, policy, op_lease):
         _check(cancel)
         if direct:
             try:
-                coarse = splu(C,permc_spec='MMD_AT_PLUS_A',diag_pivot_thresh=.001,
-                              options=dict(SymmetricMode=True))
+                coarse = _coarse_factor(C,pairs,offsets)
             except RuntimeError as err:
                 raise Refused('coarse factor') from err
-            matrix_lease.resize(_native_factor_bytes(nc,nz,int(coarse.nnz)))
+            matrix_lease.resize(_native_factor_bytes(nc,nz,coarse.nnz))
             del C
     if not direct:
         inputs = [candidate,C]
@@ -1549,7 +1569,7 @@ def _factors(top, cap, dt, stack, cancel, budget, policy, op_lease):
     if not direct:
         record.update(n_pairs=coarse.n_pairs,is_multivec=coarse.is_multivec,effective_inner=coarse.inner)
     return S,d,NS(blocks=packed,offsets=offsets,coarse=coarse,record=record,
-                  actual_lu_nnz=int(coarse.nnz) if direct else None)
+                  actual_lu_nnz=coarse.nnz if direct else None)
 
 
 @contextmanager

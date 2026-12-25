@@ -1975,7 +1975,9 @@ the solver's working vectors, if any, were held in memory or on disk.
 
    Each GMRES iteration combines independent pair solves with a correction
    from the coarse system. Normally SuperLU factors that system once per
-   prepared operator. When predicted factor storage exceeds half the root
+   prepared operator, in the nested-dissection order that the faces already
+   have. The factor's size in that order is counted first, so its memory is
+   booked before SuperLU claims any. When it exceeds half the root
    memory budget, or a direct call requests it, the [algebraic solver](../../src/atlas_tectonics/_private/integration/heat/hho_k2_coarse.py)
    groups strongly coupled pairs, smooths their constant modes and factors
    only the last level. With one mode per pair, flexible GMRES uses a
@@ -1989,7 +1991,7 @@ the solver's working vectors, if any, were held in memory or on disk.
    default. A non-default policy (for example, `force_l2=True`) retains
    its requested limit, including zero, which may fail to converge.
    The hierarchy must shrink below 85% at each step
-   and reach the leaf limit within 16 levels. The estimate selects a route
+   and reach the leaf limit within 16 levels. The count selects a route
    without guaranteeing admission or convergence.
 
    Live restore compares explicit direct policies before lookup and the

@@ -2,6 +2,7 @@
 from concurrent.futures import CancelledError
 from contextlib import nullcontext
 from fractions import Fraction as Q
+import math
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -186,22 +187,26 @@ class InwardFinish(unittest.TestCase):
             self.assertEqual(replay[0], replay[1])
 
     def test_the_slower_search_finishes_what_the_quick_one_cannot(self):
-        # The quick search repeats itself on the first chain of cells and holds every cell of the second.
-        chains = {
+        # The quick search repeats itself on the first group of cells and holds every cell of the others. In the last,
+        # the slower search must move every potential of the group together.
+        groups = {
             'repeats': ([256., 14., 52.], [128., 8., 32.], [.5, 2.], [7., -6.]),
-            'all held': ([32., 22., 256.], [16., 16., 256.], [8., 64.], [-24., 60.])}
-        for name, (old, capacity, conductance, high) in chains.items():
+            'all held': ([32., 22., 256.], [16., 16., 256.], [8., 64.], [-24., 60.]),
+            'moves together': ([72., .0018310546875, .1171875], [64., .0009765625, .0625], [.015625, 1., 1.],
+                               [-.00390625, -.00048828125, .09375])}
+        for name, (old, capacity, conductance, high) in groups.items():
+            faces = [(0, 1, 0), (1, 2, 0), (0, 2, 0)][:len(high)]
             with self.subTest(name):
                 a = np.diag(capacity)
-                for i, k in enumerate(conductance):
-                    a[i:i+2, i:i+2] += [[k, -k], [-k, k]]
+                for (i, j, _), k in zip(faces, conductance, strict=True):
+                    a[np.ix_([i, j], [i, j])] += [[k, -k], [-k, k]]
                 low = np.linalg.solve(a, old)
                 seals, budget = [], WorkBudget(1 << 30)
                 owner, info = inward.finish(
                     old=old, capacity=capacity, dt=1., source=[0.]*3, normalized_boundary={},
                     low_energy=list(low*capacity), low_T=list(low), low_residual=[0]*3,
-                    low_faces=[(0, 1, 0), (1, 2, 0)], low_conductances=conductance, high_F=high,
-                    face_ids=['a', 'b'], target=TARGET, budget=budget, _sealed_output=seals)
+                    low_faces=faces, low_conductances=conductance, high_F=high,
+                    face_ids=['a', 'b', 'c'][:len(faces)], target=TARGET, budget=budget, _sealed_output=seals)
                 with owner:
                     try:
                         energy = seals[0].corrected_energy_exact
@@ -213,6 +218,24 @@ class InwardFinish(unittest.TestCase):
                     finally:
                         finish_issue_owned._clear_sealed_output(seals)
                 self.assertEqual(budget.reserved_bytes, 0)
+
+    def test_a_cell_that_only_rounding_puts_past_its_limit_is_left_alone(self):
+        # Cell 0 has the energy its lower limit asks for, but dividing by the capacity rounds it just below.
+        low, capacity = 494.0316966010584, [1309800.1809817848, 1e9, 100., 100.]
+        old = [float(Q(capacity[0])*(Q(low)+1)), 498.5e9, 50000., 50000.]
+        limit = Q(capacity[0])*Q(low)
+        target = limit+min(Q(math.ulp(float(limit))), Q(capacity[0])*inward.EPS/2)
+        self.assertLess(float(target)/capacity[0], low)
+        low_T, budget = [low, 499., 500., 500.], WorkBudget(1 << 30)
+        owner, info = inward.finish(
+            old=old, capacity=capacity, dt=1., source=[0.]*4, target=TARGET, budget=budget,
+            normalized_boundary={'w': ('temperature', low), 'x': ('temperature', 499.)},
+            low_energy=[Q(c)*Q(t) for c, t in zip(capacity, low_T, strict=True)], low_T=low_T, low_residual=[0]*4,
+            low_faces=[(0, None, 0), (1, None, 0), (0, 1, 0), (2, 3, 0)], low_conductances=[1.]*4,
+            high_F=[0., 0., math.nextafter(float(Q(old[0])-target), -math.inf), 1.], face_ids=['w', 'x', 'a', 'b'])
+        with owner:
+            self.assertTrue(info['active_ok'])
+        self.assertEqual(budget.reserved_bytes, 0)
 
     def test_parallel_edges_and_incompatible_ties(self):
         stats = dict(nodes=0, trees=0, cycles=0)

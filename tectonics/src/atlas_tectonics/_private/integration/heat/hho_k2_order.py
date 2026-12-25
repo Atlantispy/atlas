@@ -30,3 +30,42 @@ def region_order(a, cancel):
                 _check(cancel)
             order.append(face)
     return np.asarray(order, dtype=np.int32)
+
+
+def factor_entries(cells, left, right, widths, order, check):
+    """Entries of L and U together for a matrix with one block for each pair of cells, eliminated in this order.
+
+    Two pairs are coupled when they share a cell. Eliminating a pair therefore joins its two cells into one group, and
+    the pair couples to every pair still touching that group. So counting needs only the groups, not the factor.
+    """
+    left, right, widths = left.tolist(), right.tolist(), widths.tolist()
+    group, touching, load = list(range(cells)), [[] for _ in range(cells)], [0]*cells
+    for j, ends in enumerate(zip(left, right, strict=True)):
+        for c in ends:
+            touching[c].append(j)
+            load[c] += widths[j]
+
+    def find(c):
+        while group[c] != c:
+            group[c] = c = group[group[c]]
+        return c
+
+    total = 0
+    for step, j in enumerate(order.tolist()):
+        if step % 1024 == 0:
+            check()
+        u, v, width = find(left[j]), find(right[j]), widths[j]
+        widths[j] = 0
+        load[u] -= width
+        if u != v:
+            load[v] -= width
+            if len(touching[u]) < len(touching[v]):
+                u, v = v, u
+            rest = [k for k in touching[v] if widths[k]]
+            # A pair that joins the two groups is in both loads.
+            load[u] += load[v]-sum(widths[k] for k in rest if find(left[k]) == u or find(right[k]) == u)
+            group[v] = u
+            touching[u] += rest
+            touching[v] = None
+        total += width*(width+1+2*load[u])
+    return total

@@ -3,6 +3,21 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev736 - 2026-12-25
+
+### Fixed
+
+- The heat solver now counts the exact size of its coarse factor before SuperLU claims any memory. The old estimate was up to five times too low on large 3D grids, so a run could pass its memory limit partway through a step. A factor too big for half the memory limit now goes to the algebraic solver from the start (#144).
+- The heat step's slower search no longer refuses when only rounding puts a cell past its temperature limit (#144).
+
+### Changed
+
+- The coarse heat matrix is factored in the order that its faces already have, not in one that SuperLU works out. Whole heat solves on test grids give identical temperatures and heat flows (#144).
+
+### Performance
+
+- Conduction on patches works out each column's heat capacity once, and skips a reference column it didn't use (#144).
+
 ## 0.1.0.dev735 - 2026-12-25
 
 Provisional slice G6 review fixes rebased onto `0.1.0.dev734`.

@@ -1716,20 +1716,44 @@ class DirectHeat(unittest.TestCase):
 
     def test_coarse_factor_reservation_covers_superlu(self):
         import psutil
-        side = 16
-        line = core.sparse.diags([-1.,2.,-1.],[-1,0,1],shape=(side,side))
-        eye = core.sparse.eye(side)
-        near = (abs(line)+eye).tocsc()
-        C = core.sparse.kron(core.sparse.kron(near,near),near,format='csc')
-        C = (core.sparse.diags(np.asarray(C.sum(axis=1)).ravel()+1.)-C).tocsc()
+        # A cube of cells whose pairs are numbered at random, with two modes a pair.
+        side, k = 12, 2
+        cells = np.arange(side**3).reshape((side,)*3)
+        ends = [np.stack((a[:-1].ravel(),a[1:].ravel()),1) for a in (np.moveaxis(cells,x,0) for x in range(3))]
+        left,right = np.random.default_rng(1).permutation(np.concatenate(ends)).T
+        pairs = core.region_order(core.NS(cells=range(side**3),first=left,last=right),None)
+        m = len(left)
+        offsets = k*np.arange(m+1)
+        at = core.sparse.csr_matrix((np.ones(2*m),(np.tile(np.arange(m),2),np.concatenate((left,right)))))
+        C = -core.sparse.kron(at@at.T,np.ones((k,k)),format='csc')
+        C = (C+core.sparse.diags(1.-2*np.asarray(C.sum(axis=1)).ravel())).tocsc()
+        expected = core.factor_entries(side**3,left,right,np.diff(offsets),pairs,lambda: None)
         process,factors = psutil.Process(),[]
         for _ in range(2):              # the first also takes the libraries' own one-off memory
             before = process.memory_info().vms
-            factors.append(core.splu(C,permc_spec='MMD_AT_PLUS_A',diag_pivot_thresh=.001,
-                                     options=dict(SymmetricMode=True)))
+            factors.append(core._coarse_factor(C.copy(),pairs,offsets))
             taken = process.memory_info().vms-before
-        # What is booked before the factor's size is known.
-        self.assertLessEqual(taken,core._native_factor_bytes(C.shape[0],C.nnz,4*C.nnz))
+        # SuperLU pads its columns a little.
+        self.assertTrue(expected <= factors[1].nnz <= 1.05*expected)
+        self.assertGreater(expected,8*C.nnz)
+        self.assertLessEqual(taken,core._native_factor_bytes(C.shape[0],C.nnz,expected))
+        rhs = np.arange(1.,C.shape[0]+1)
+        np.testing.assert_allclose(C@factors[1].solve(rhs),rhs,rtol=1e-9)
+
+    def test_factor_entries_counts_what_elimination_fills(self):
+        rng = np.random.default_rng(3)
+        for cells in range(2,14):
+            left,right = np.nonzero(rng.random((cells,cells)) < .3)
+            left,right = left[left != right],right[left != right]
+            widths,order = rng.integers(1,5,len(left)),rng.permutation(len(left))
+            touch = [{int(a),int(b)} for a,b in zip(left[order],right[order],strict=True)]
+            filled = np.array([[bool(a & b) for b in touch] for a in touch],bool).reshape((len(touch),)*2)
+            total = 0
+            for j,w in enumerate(widths[order].tolist()):
+                later = j+1+np.flatnonzero(filled[j,j+1:])
+                filled[np.ix_(later,later)] = True
+                total += w*(w+1+2*int(widths[order][later].sum()))
+            self.assertEqual(core.factor_entries(cells,left,right,widths,order,lambda: None),total)
 
     def test_leases_masks_and_refusals(self):
         _,geo,cap,walls,budget = heat_fixture(2,Q(1,4))

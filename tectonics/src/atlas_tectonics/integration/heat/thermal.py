@@ -912,14 +912,16 @@ def conducted_patches(endpoint, records, patch_heat, reference, parent, step, co
     with select_budget(budget).reserve(65536+8192*count+U.required(endpoint.material).workspace_bytes(),
                                       category='patch-column-conduction'):
         contacts = _patch_contacts(endpoint, records, conduction, budget, physical_columns)
-        dt, cache, columns = duration/conduction.substeps, {}, []
+        dt, cache, columns, areal = duration/conduction.substeps, {}, [], []
         for patch in patches:
             piece = U.piece_of(patch, endpoint.material.phases)
             record = records[patch.cohort_id]
-            thickness, capacity = column_of(record, piece, endpoint.material.phases, budget=budget)
-            if physical_columns is not None:
+            if physical_columns is None:
+                thickness, capacity = column_of(record, piece, endpoint.material.phases, budget=budget)
+            else:
                 thickness = list(physical_columns[patch.patch_id][0])
-                capacity = [float(c)*piece.area_m2 for c in P.capacity_area(record, thickness, budget=budget)]
+                areal.append(P.capacity_area(record, thickness, budget=budget))
+                capacity = [float(c)*piece.area_m2 for c in areal[-1]]
             thermal, propagator = _prepared(record, thickness, dt, cache, budget=budget, fixed_step=True)
             columns.append((record, piece, thickness, capacity, thermal, propagator))
         del cache
@@ -931,8 +933,8 @@ def conducted_patches(endpoint, records, patch_heat, reference, parent, step, co
                      for values, col in zip(exact, columns)]
         else:
             theta = [np.array([math.fsum((float(u/c), reference, -float(s)))
-                       for u, c, s in zip(fields[p.patch_id][1], P.capacity_area(col[0], col[2], budget=budget), col[4].steady_k)])
-                     for p, col in zip(patches, columns)]
+                       for u, c, s in zip(fields[p.patch_id][1], heat, col[4].steady_k)])
+                     for p, col, heat in zip(patches, columns, areal)]
         temperature = [col[4].steady_k+t for col, t in zip(columns, theta)]
         bounds = [float(t) for values in temperature for t in values]+[col[0].surface_temperature_k for col in columns]
         bounds += [col[0].base_temperature_k for col in columns if col[0].base_temperature_k is not None]
