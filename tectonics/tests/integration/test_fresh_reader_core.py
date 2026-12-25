@@ -3,6 +3,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 """
 from contextlib import closing, nullcontext, redirect_stdout
 import ctypes
+from hashlib import sha256
 from io import StringIO
 import json
 from pathlib import Path
@@ -14,6 +15,7 @@ from unittest.mock import patch
 import numpy as np
 
 from atlas_shared.execution.budgets import WorkBudget
+from atlas_shared.execution.save_points import relocate_profile
 from atlas_tectonics._private.codecs import compact_contracts, compact_restart_store, interval_store_set
 from atlas_tectonics._private.integration import reopen_fresh_restart as reader, width_gate
 from atlas_tectonics._private.integration.heat import heat_interval_spec as spec
@@ -22,6 +24,28 @@ from atlas_tectonics.integration.coupling.regional_workflow import CollarWorkflo
 F = reader.F
 _IDS = dict(producer_identity='2'*64, runtime_identity='3'*64)
 _WORKFLOW = '1'*64
+
+
+class MovedSaveTests(unittest.TestCase):
+    def test_a_moved_save_finds_its_historical_inputs_from_another_package(self):
+        pin = '4'*64
+        raw = json.dumps(dict(
+            historical_relative='old', historical_native_relative='old/native-r1',
+            reviewed_original=dict(metadata_sources=[[name, pin] for name in 'abc'],
+                                   evidence=[[name, pin] for name in 'abcde'], database_name='d', database_sha256=pin),
+            initial_cache=dict(relative_to_original_source_directory='c', sha256=pin))).encode()
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            (root/'now/ac').mkdir(parents=True)
+            (root/'site').mkdir()
+            (root/'now/ac/inputs.json').write_bytes(raw)
+            row = dict(workspace=str(root/'was'), native_root='native',
+                       historical_inputs=dict(path='ac/inputs.json', sha256=sha256(raw).hexdigest()))
+            moved = relocate_profile(row, str(root/'was'), str(root/'now'), str(root/'site/native'))
+            got = reader.RUN.load_historical_inputs(Path(moved['workspace']), moved['historical_inputs'])
+            self.assertEqual((got.path, got.workspace), (root/'now/ac/inputs.json', root/'site'))
+            with self.assertRaisesRegex(reader.RUN.RestartRefused, 'SHA-256 mismatch'):
+                reader.RUN.load_historical_inputs(root/'site', dict(moved['historical_inputs'], sha256=pin))
 
 
 def _scope():

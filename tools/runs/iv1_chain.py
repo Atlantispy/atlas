@@ -448,6 +448,7 @@ CAPTURE_FAILURE = 'thermal-mesh-failure-01.json.gz'      # JC:406: the joined co
 CAPTURE_ERROR = 'issued closure or partition identity differs'          # PRV:151: the provider's own id refusal
 AUDITED = ('ATLAS_', 'RUNQ_', 'OMP_', 'OPENBLAS_', 'MKL_', 'NUMEXPR_', 'PYTHONHASHSEED')  # journaled child environment
 AUDITED_EXACT = ('NUMBA_DISABLE_JIT', 'NUMBA_CACHE_DIR')
+THREADS = ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS')      # the run queue sets each to 1
 PROBE = ('import json, os, site, sys; u = site.getusersitepackages(); print(json.dumps({'
          '"executable": sys.executable, "prefix": sys.prefix, "base_prefix": sys.base_prefix, "path": sys.path[1:], '
          '"hash_randomization": sys.flags.hash_randomization, "dont_write_bytecode": sys.flags.dont_write_bytecode, '
@@ -2689,16 +2690,8 @@ class Chain:
 
     def data_only_import(self):
         """A save continued as data on this machine's Atlas (chain_restart's default): diagnostic only, branded in its
-        own journal, with what was not checked named. D1: a finished save is extended this way only where the
-        admission modules are the earlier run's (a reviewed package change, P-1, has its own test)."""
-        package = self.config['package']
+        own journal, with what was not checked named."""
         require(diagnostic_profile(self.profile), 'data_only needs a diagnostic profile')
-        require(self.source_intervals is None or self.package_change is not None and not self.upgrading()
-                or extension_admission(package['root'], package['top_level'], _package_tree[package['root']][1],
-                                       member(self.journal['pre_checks'], 'package', 'tree_sha256') !=
-                                       member(self.earlier.get('pre_checks'), 'package', 'tree_sha256')) == 'matched',
-                'a finished save continued as data is extended only on the package tree it was written with, where '
-                'that tree holds its resource admission modules; on a changed package it needs a reviewed package change')
         self.journal['data_only'] = True
         self.brand_recorded('data-only-import')
         self.journal['not_scientifically_permissible'].update(delivery='not_checked', layout_check='not_checked')
@@ -3991,6 +3984,9 @@ class Chain:
             else:
                 require(profile_tool is None, '--profile-tool needs --run-profile tree')
             self.env = child_environment(self.config['environment'])
+            for name in THREADS:            # a continued save keeps its own thread counts where this launch sets none
+                if type(then := member(self.earlier, 'environment', name)) is str:
+                    self.env.setdefault(name, then)
             self.journal['environment'] = {k: v for k, v in sorted(self.env.items())
                                            if k.upper().startswith(AUDITED) or k.upper() in AUDITED_EXACT}
             adopted_parent = self.config.get('adopted_interval_one_sha256')
@@ -4182,7 +4178,7 @@ ADMISSION_MODULES = ('atlas_shared/machine/resources_monitor.py', 'atlas_shared/
 def extension_admission(root, top_level, members, package_changed):
     """'matched' where the resource admission modules (monitor and gate) are known to be the earlier run's: the hashed
     package holds them and is the tree that run hashed. A checkout takes them from its sibling shared/src, which no
-    journal records: 'not_compared'. D1: a finished save continued as data is extended only on 'matched'."""
+    journal records: 'not_compared'. An upgrade records which; neither stops it."""
     return ('matched' if not package_changed and 'atlas_shared' in top_level
             and all(name in members for name in ADMISSION_MODULES)
             and (Path(root).name, Path(root).parent.name) != ('src', 'tectonics') else 'not_compared')

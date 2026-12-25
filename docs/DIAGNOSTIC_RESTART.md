@@ -48,14 +48,14 @@ python -B tools/runs/chain_restart.py --source-journal JOURNAL --extend-to 3 --b
 
 [Continuation](../tools/runs/chain_restart.py#L1197) requires a sequential `PASS` with checkpoints and adoption records for Root and every completed interval. Unfinished steps, recorded items, post-check failures, overlap and stop-after templates block this route. Earlier bookings are preserved. The first new producer takes the previous adoption digest. Across several continuations the driver follows the journal that produced each earlier step, including its CHECK3 selection.
 
-A finished save taken as data is extended only on the package tree it was written with, in a packaged install that holds the resource admission modules; a checkout, or a changed package, is refused. A changed package on this route requires a diagnostic source profile, a reviewed issue record, the earlier package and a named affected step beyond the adopted prefix. To revisit an adopted interval, use the restart route. The driver accepts positive interval counts. Execution budgets and scientific limits still apply.
+A finished save taken as data can be extended on a newer Atlas, from a checkout or a packaged install. The finished intervals stay as they are and the new ones run on the new build. The journal records the change as `cross_version_upgrade` and marks the run as not scientifically permissible. It also records whether the code that decides how much memory and how many workers a run may use could be compared with the earlier run's. The source profile must be diagnostic and the issue record `REVIEWED`. With `--earlier-package-root` the change is recorded file by file instead; that also needs the names of the people who read it and a first affected step after the finished intervals. To revisit an adopted interval, use the restart route. The driver accepts positive interval counts. Execution budgets and scientific limits still apply.
 
 ## What survives a stop
 
 | Saved work | How the producer uses it |
 | --- | --- |
 | Root measurements | The diagnostic measurement option controls reuse separately. |
-| Completed queries and moving interfaces | Eligible work can survive a failed producer. The [settlement scan](../tools/runs/iv1_chain.py#L820) checks the old boundary and current end of a grown interface log in one pass. A non-empty saved prefix and the new end must each close a batch. Ordinary query logs have no growth exception. |
+| Completed queries and moving interfaces | Eligible work can survive a failed producer. The [settlement scan](../tools/runs/iv1_chain.py#L821) checks the old boundary and current end of a grown interface log in one pass. A non-empty saved prefix and the new end must each close a batch. Ordinary query logs have no growth exception. |
 | Pressure, trace, partition support and transport | Committed units allow the producer to resume within the calculation. Trace and partition support can commit in groups. An unfinished group can require further work. |
 | Enclosure and solution | A saved final trace and exact closure can supply the solution and closed graph. Their reuse follows the enclosure choice. |
 | Thermal mesh | Builds without an endpoint provider can restore the complete mesh. A compact restore counts when the mesh is usable. The qualification END provider has its own route. |

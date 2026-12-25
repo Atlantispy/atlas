@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev721 - 2026-12-25
+
+### Fixed
+
+- **A finished interval run can be extended after updating Atlas.** `chain_restart.py --extend-to` refused a finished save on a newer version, or on a checkout, unless you still had the old package and a reviewed record of every changed file. An unfinished save could already continue. Now both can: the finished intervals stay as they are, and the new ones run on the new version. The journal records the update and marks the run as diagnostic (#144).
+- **A moved save that carries its own package can continue on another copy of Atlas.** Atlas noted the full path of the save's historical-inputs file, then refused to read it because the path wasn't relative (#144).
+- **A continued save keeps its own thread counts.** Runs started by the queue record one maths thread per process. Continuing one outside the queue stopped, because the new launch didn't name those settings (#144).
+
 ## 0.1.0.dev720 - 2026-12-25
 
 ### Fixed

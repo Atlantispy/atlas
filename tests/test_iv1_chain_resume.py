@@ -1496,7 +1496,8 @@ class ChainRestartTests(unittest.TestCase):
             return dict(made, home=there), there / journal.relative_to(made['home'])
 
         # 1) The identity probe, run for real with no .pth: it imports the selected package (and a checkout's shared/src)
-        pull, j_pull = first_run('pull')
+        with mock.patch.dict(os.environ, dict.fromkeys(iv1_chain.THREADS, '3')):
+            pull, j_pull = first_run('pull')
         self.assertEqual(iv1_chain.selected_pythonpath_roots(pull['pkg']),
                          [str(pull['pkg'].resolve()), str((pull['tmp'] / 'shared' / 'src').resolve())])
         probed = iv1_chain.identity_check(pull['config'], iv1_chain.child_environment(pull['config']['environment']))
@@ -1508,8 +1509,12 @@ class ChainRestartTests(unittest.TestCase):
         leftovers(pull['home'], 'old build')
         _refresh_delivery_and_config(pull, logic_tag='logic-v2', runtime_tag='rt-v2')
         manifest(pull['tmp'], '0.2.0')
-        staged, code, doc = restart(j_pull, pull)
+        with mock.patch.dict(os.environ):       # this launch names no thread counts: the save keeps its own
+            for name in iv1_chain.THREADS:
+                os.environ.pop(name, None)
+            staged, code, doc = restart(j_pull, pull)
         self.assertEqual((code, doc['status']), (0, 'PASS'), doc.get('stop'))
+        self.assertEqual([doc['environment'].get(name) for name in iv1_chain.THREADS], ['3']*3)
         self.assertEqual((doc['resume']['reused'], doc['resume']['rerun_from']), (four, '5-interval-producer'))
         change = doc['resume']['package_change']
         self.assertEqual((change['mode'], change['upgrade']['changed'], change['upgrade']['admission_dependencies']),
@@ -1690,45 +1695,45 @@ class ChainRestartTests(unittest.TestCase):
         staged, code, doc = restart(j_limit, limit)
         self.assertEqual((code, doc['resume']['reused'], doc['status']), (0, ['1-root-producer'], 'PASS'), doc.get('stop'))
         self.assertNotIn('stop_after', json.loads(Path(staged['config']['path']).read_bytes()))
-        # 4b) A moved save: continued on the updated build. A finished one on a checkout is not extended as data, even on
-        # the same build (D1: a checkout's admission modules are outside the hashed package)
+        # 4b) A moved save: continued on the updated build. A finished one is extended on a
+        # checkout too
         gone_far, j_far = moved_to(*first_run('far'), 'far_moved')
         _refresh_delivery_and_config(gone_far, logic_tag='logic-v2')
         _, code, doc = restart(j_far, gone_far)
         self.assertEqual((code, doc['resume']['reused'], doc['resume']['package_change']['upgrade']['admission_dependencies']),
                          (0, four, 'not_compared'), doc.get('stop'))
         done, j_done = moved_to(*first_run('done', fail=None), 'done_moved')
-        refused, _, _ = restart(j_done, done, '--extend-to', '2', '--bookings-json', two)
-        self.assertIn('reviewed package change', refused['reason'])
-        # 4c) Extending a finished save across an update: refused on a checkout before any packet is written (its
-        # admission modules are outside the hashed package); allowed for a packaged tree that holds them and is equal
+        _, code, doc = restart(j_done, done, '--extend-to', '2', '--bookings-json', two)
+        self.assertEqual((code, doc['resume']['rerun_from']), (0, '9-interval2-producer'), doc.get('stop'))
+        # 4c) Extending a finished save across an update: the new intervals run on the new build, which the journal
+        # records, with whether the resource admission modules could be compared
         flat, j_flat = first_run('flat', fail=None)
         _refresh_delivery_and_config(flat, logic_tag='logic-v2')
-        packets = sorted(path.name for path in (flat['home'] / 'attempts').iterdir())
-        refused, _, _ = restart(j_flat, flat, '--extend-to', '2', '--bookings-json', two)
-        self.assertIn('reviewed package change', refused['reason'])
-        self.assertEqual(sorted(path.name for path in (flat['home'] / 'attempts').iterdir()), packets)
+        _, code, doc = restart(j_flat, flat, '--extend-to', '2', '--bookings-json', two)
+        change = doc['resume']['package_change']
+        self.assertEqual((code, doc['status'], doc['resume']['rerun_from'], change['mode'], change['upgrade']['changed'],
+                          change['upgrade']['admission_dependencies'], change['earliest_affected_step']),
+                         (0, 'PASS', '9-interval2-producer', 'cross_version_upgrade', ['package'], 'not_compared',
+                          '9-interval2-producer'), doc.get('stop'))
+        self.assertEqual(doc['not_scientifically_permissible']['upgrade'], change['upgrade'])
         packed, j_packed = first_run('packed', fail=None, native_root='installed_site')
         _write_lf(packed['interp_dir'] / 'new_library.txt', 'newer\n')
         _, code, doc = restart(j_packed, packed, '--extend-to', '2', '--bookings-json', two)
         change = doc['resume']['package_change']
         self.assertEqual((code, change['upgrade']['changed'], change['upgrade']['admission_dependencies'],
                           change['keeps_measurements']), (0, ['interpreter'], 'matched', False), doc.get('stop'))
-        # ... that update with an issue record that is not REVIEWED, and an unchanged checkout with an earlier package
-        # named: both refused before any packet is written; a configuration beside the journal that is not the one
+        # ... that update with an issue record that is not REVIEWED: refused before any packet is written; a
+        # configuration beside the journal that is not the one
         # the journal was written with supplies nothing
         unrev, j_unrev = first_run('unrev', fail=None, native_root='installed_site')
         _write_lf(unrev['interp_dir'] / 'new_library.txt', 'newer\n')
         record = json.loads(Path(unrev['config']['issue_record']['path']).read_bytes())
         draft = _write_json(self.root / 'unreviewed-record.json', dict(record, status='DRAFT'))
         plain, j_plain = first_run('unchanged', fail=None)
-        for made, journal, more, reason in (
-                (unrev, j_unrev, ('--issue-record', draft['path']), 'requires a REVIEWED issue record'),
-                (plain, j_plain, ('--earlier-package-root', str(plain['pkg'])), 'reviewed package change')):
-            packets = sorted(path.name for path in (made['home'] / 'attempts').iterdir())
-            refused, _, _ = restart(journal, made, '--extend-to', '2', '--bookings-json', two, *more)
-            self.assertIn(reason, refused['reason'])
-            self.assertEqual(sorted(path.name for path in (made['home'] / 'attempts').iterdir()), packets)
+        packets = sorted(path.name for path in (unrev['home'] / 'attempts').iterdir())
+        refused, _, _ = restart(j_unrev, unrev, '--extend-to', '2', '--bookings-json', two, '--issue-record', draft['path'])
+        self.assertIn('requires a REVIEWED issue record', refused['reason'])
+        self.assertEqual(sorted(path.name for path in (unrev['home'] / 'attempts').iterdir()), packets)
         beside = j_plain.parent.parent / 'CHAIN-CONFIG.json'
         beside.write_bytes(beside.read_bytes() + b'\n')
         refused, _, _ = restart(j_plain, plain, run=False)
@@ -1736,7 +1741,7 @@ class ChainRestartTests(unittest.TestCase):
         beside.write_bytes(b'{"python": "a", "python": "b"}')       # ... and one with a key given twice is not read
         refused, _, _ = restart(j_plain, plain, run=False)
         self.assertIn('duplicate JSON member names', refused['reason'])
-        # ... the same packaged tree and the same Python: extended with no package change; that tree changed: refused
+        # ... the same packaged tree and the same Python: extended with no package change; that tree changed: recorded
         same, j_same = first_run('same', fail=None, native_root='installed_site')
         staged, code, doc = restart(j_same, same, '--extend-to', '2', '--bookings-json', two)
         self.assertEqual((code, staged['package_change'], doc['resume']['rerun_from'], doc['data_only']),
@@ -1748,8 +1753,8 @@ class ChainRestartTests(unittest.TestCase):
             iv1_chain._journal_node(Path(staged['journal']), '0' * 64, bare)
         cross, j_cross = first_run('cross', fail=None, native_root='installed_site')
         _refresh_delivery_and_config(cross, logic_tag='logic-v2')
-        refused, _, _ = restart(j_cross, cross, '--extend-to', '2', '--bookings-json', two)
-        self.assertIn('reviewed package change', refused['reason'])
+        _, code, doc = restart(j_cross, cross, '--extend-to', '2', '--bookings-json', two)
+        self.assertEqual((code, doc['resume']['package_change']['upgrade']['changed']), (0, ['package']), doc.get('stop'))
         # 4d) A rollback across adopted intervals under an update, interrupted, then reopened on the same build: what
         # the new build's step left behind goes to a fresh folder and the first parking stays as it was
         mixed, j_mixed = first_run('mixed', fail='11-interval2-finalise', intervals=2)

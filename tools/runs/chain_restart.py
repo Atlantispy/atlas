@@ -1266,15 +1266,6 @@ def stage_continuation(
         chain.profile_source_selection(check_config, source_profile)
         package_tree, has_pkg_change, upgrade = _plan_build(
             check_config, earlier, source_profile, pkg_root, imported, earlier_package_root, here)
-        # D1, one condition (iv1_chain.extension_admission, as package_change_checks takes it): a finished save named
-        # by its journal alone is extended only on the package tree it was written with, where that tree holds the
-        # resource admission modules; on a changed package only as a reviewed package change. Refused here, before
-        # any packet is written.
-        _require(not here['data_only'] or (earlier_package_root is not None and has_pkg_change) or chain.extension_admission(
-            pkg_root, check_config['package']['top_level'], package_tree[3], has_pkg_change) == 'matched',
-                 'a finished save is extended on this machine\'s Atlas only where the package tree is the one the save '
-                 'was written with and holds its resource admission modules (a packaged install, not a checkout); '
-                 'on a changed package it needs a reviewed package change (--earlier-package-root, a REVIEWED record)')
         _verify_source_settled(check_config, source_profile, earlier, earlier_sha, source_trees, here['copied'], upgrade)
 
         keeps = None if keeps is None else _parse_json_mapping(keeps, 'keeps')     # read once: what was asked for
