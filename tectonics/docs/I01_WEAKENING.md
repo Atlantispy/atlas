@@ -157,8 +157,17 @@ e   = sum_i A_i d^-m_i s^n_i exp[-(E_i + P V_i)/(R T)] + max(s - Y, 0)/(2 eta_p)
   - Brackets start from the kernel's argument. Because the pressure closure moves
     branch roots, each bracket end is also checked by evaluation; the upper end
     doubles until bracketed.
-  - For compressive creep with an activation volume, the rate must stay monotone:
-    `n - s V/(R T) > 0` at the upper bracket, or the input is refused.
+  - Compression raises the pressure, so creep with an activation volume is fastest
+    at the stress `n R T/V` and slows beyond it. If creep reaches the rate before
+    that stress, the answer is the lowest stress that does. If creep can't reach
+    the rate at any stress up to the plastic limit, the rock yields, and there is
+    one answer. Anything else is refused as not monotone.
+  - At very slow rates one floating-point step of the stress moves the plastic
+    rate by more than the tolerance. The stress just above the yield stress is then
+    the answer to the last digit, and the plastic rate is what creep leaves over.
+  - A column's strength can jump by a few per cent at one rate, when a sample depth
+    changes from creep to yield. Two cells that need a strength inside the jump have
+    no common answer and are refused.
   - **Restart precision correction (30 September 2026).** Near a stiff plastic
     branch, adjacent floating-point log-stress values can bracket the answer yet
     both miss the residual tolerance. A cold solve then fails although a warm

@@ -700,8 +700,8 @@ def refusal_control(spec, deadline=None):
     expect("stale_preparation", lambda: evolve(prep, law, kappa0, steps=2, inputs=stale, **common))
     expect("window_beyond_small_strain", lambda: force_envelope(prep, law, kappa0, (camp["rate_s"],)*2, 1e15, .05))
     r = camp["refusal"]
-    single = dict(spec["layers"][2], thickness_m=1000., creep=[dict(spec["layers"][2]["creep"][0],
-                                                                    volume_m3_mol=r["compressive_volume_m3_mol"])])
+    single = dict(spec["layers"][2], thickness_m=1000., plastic_viscosity_pa_s=None,
+                  creep=[dict(spec["layers"][2]["creep"][0], volume_m3_mol=r["compressive_volume_m3_mol"])])
     tiny = prepare([single], 2, closure=LITHOSTATIC, gravity=spec["representation"]["gravity_m_s2"])
     expect("compressive_nonmonotone_creep", lambda: respond(tiny, OFF, np.zeros(2), -1e-12))
     strained = run(spec, prep, law, kappa0, steps=r["steps"], strain=r["total_strain"], deadline=deadline)

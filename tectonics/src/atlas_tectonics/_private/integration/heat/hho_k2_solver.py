@@ -1519,7 +1519,7 @@ def _factors(top, cap, dt, stack, cancel, budget, policy, op_lease):
     else:
         candidate.resize(nc,refcheck=False)
         null_lease.resize(8*nc)
-    amount = _native_factor_bytes(nc,nz,4*nz) if direct else L2._bytes(nc,nz,8 if max(nc,nz)>_INDEX32_MAX else 4)
+    amount = _native_factor_bytes(nc,nz,pred) if direct else L2._bytes(nc,nz,8 if max(nc,nz)>_INDEX32_MAX else 4)
     matrix_lease = stack.enter_context(_ResizableLease(budget,category='heat-hho-twolevel-coarse'))
     matrix_lease.resize(amount)
     # The caller's 64*width**2 scratch covers the gather on the ledger. The meter doesn't count that.

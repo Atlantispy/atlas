@@ -307,6 +307,7 @@ def _plm_geometry_provider(geometry, needed_transfers, *, differential_partition
         with localcontext() as ctx:
             ctx.prec = 80
             first_share = (1 - (Decimal(3) / 5).sqrt()) / 2
+    tolerance = CM._dec(volume_tolerance)
     supports = None if differential_partition is None else differential_partition.supports
     compact_view = getattr(supports, 'view', None) if supports is not None else None
     has_support_index = compact_view is not None and hasattr(compact_view, 'support_index')
@@ -422,7 +423,7 @@ def _plm_geometry_provider(geometry, needed_transfers, *, differential_partition
                     dt_d = CM._dec(dt)
                     lo, hi = CM._dec(d_lo), CM._dec(d_hi)
                     mid = (lo + hi) / 2
-                    allowed = mid * CM._dec(volume_tolerance) + (hi - lo) / 2
+                    allowed = mid * tolerance + (hi - lo) / 2
                     a_d, b_d = CM._dec(a_t), CM._dec(b_t)
                     sx, sy = map(CM._dec, shift)
                     # A cut that enters or leaves the face during the step bends its flow in time: take shorter panels.

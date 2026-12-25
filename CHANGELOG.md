@@ -3,6 +3,21 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev732 - 2026-12-25
+
+### Fixed
+
+- Belts that move very slowly, or that are compressed, are no longer refused when they have an answer. Of 2,870 test belts, 2,786 now solve, up from 1,687. Belts that already solved change by at most 2 parts in 10^11. The solver's search went past the stress where creep is fastest, and it couldn't settle where one floating-point step of the stress changes the rate by more than the tolerance. The 84 belts still refused have two columns under compression: either several stresses might fit, or the strength jumps past the one they need (#138).
+
+### Changed
+
+- The heat solver books its coarse factor from the size estimate that chose the solver, not from a second one (#144).
+- The dev731 change to the volume check also covers `conservative-plm` (#138).
+
+### Performance
+
+- Conduction no longer works out reference columns in two more places where it already has the physical ones (#144).
+
 ## 0.1.0.dev731 - 2026-12-25
 
 ### Fixed

@@ -243,9 +243,23 @@ class RefusalTests(Base):
         r = SPEC["campaign"]["refusal"]
         single = dict(SPEC["layers"][2], thickness_m=1000.,
                       creep=[dict(SPEC["layers"][2]["creep"][0], volume_m3_mol=r["compressive_volume_m3_mol"])])
-        tiny = w.prepare([single], 2, closure=w.LITHOSTATIC, gravity=9.81)
+        stiff = w.prepare([dict(single, plastic_viscosity_pa_s=None)], 2, closure=w.LITHOSTATIC, gravity=9.81)
         with self.assertRaisesRegex(ValueError, "not monotone"):
-            w.respond(tiny, w.OFF, np.zeros(2), -1e-12)
+            w.respond(stiff, w.OFF, np.zeros(2), -1e-12)
+        # The same lid with a yield stress yields: creep can't reach this rate at any stress. A scan of the law finds
+        # one root, and the solver returns it.
+        tiny = w.prepare([single], 2, closure=w.LITHOSTATIC, gravity=9.81)
+        rate = 1e-12
+        got = w.stresses(tiny, w.OFF.factors(np.zeros(2)), -rate)["stress"]
+        s = np.geomspace(1e3, 1e10, 200001)[:, None]
+        yield_pa = (tiny.cohesion_pa*np.cos(tiny.friction_rad)
+                    + (tiny.reference_pa-tiny.pore_pa+s)*np.sin(tiny.friction_rad))
+        total = (np.exp(tiny.log_c[:, 0]-tiny.volume_rt[:, 0]*s)*s**tiny.exponent[:, 0]
+                 + np.maximum(s-yield_pa, 0.)/(2*tiny.eta))
+        for i in range(2):
+            crossed = np.flatnonzero(np.diff(total[:, i] >= rate))
+            self.assertEqual(len(crossed), 1)
+            self.assertTrue(s[crossed[0], 0] <= got[i] <= s[crossed[0]+1, 0])
 
 
 if __name__ == "__main__":

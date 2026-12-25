@@ -1728,7 +1728,8 @@ class DirectHeat(unittest.TestCase):
             factors.append(core.splu(C,permc_spec='MMD_AT_PLUS_A',diag_pivot_thresh=.001,
                                      options=dict(SymmetricMode=True)))
             taken = process.memory_info().vms-before
-        self.assertLessEqual(taken,core._native_factor_bytes(C.shape[0],C.nnz,factors[-1].nnz))
+        # What is booked before the factor's size is known.
+        self.assertLessEqual(taken,core._native_factor_bytes(C.shape[0],C.nnz,4*C.nnz))
 
     def test_leases_masks_and_refusals(self):
         _,geo,cap,walls,budget = heat_fixture(2,Q(1,4))

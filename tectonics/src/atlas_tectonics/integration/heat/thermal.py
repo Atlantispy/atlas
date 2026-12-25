@@ -596,10 +596,11 @@ def conducted(endpoint, records, heat, reference, parent, step, conduction, budg
     cache, columns = {}, []
     for index, piece in enumerate(pieces):
         record = records[piece.cohort_id]
-        thickness, capacity = column_of(record, piece, phases, budget=budget)
         if physical:
             thickness = list(physical_columns[(piece.face_id, piece.cohort_id)][0])
             capacity = [float(c)*piece.area_m2 for c in PH.capacity_area(record, thickness, budget=budget)]
+        else:
+            thickness, capacity = column_of(record, piece, phases, budget=budget)
         thermal, propagator = _prepared(record, thickness, dt, cache, budget=budget, fixed_step=physical)
         columns.append((record, piece, thickness, capacity, thermal, propagator))
     del cache
@@ -852,13 +853,12 @@ def _patch_contacts(endpoint, records, conduction, budget=None, physical_columns
             raise ThermalRefused('patch node line crosses outside the actual contact', NONORTHOGONAL, (left, right))
         pi, pj = (U.piece_of(by_id[p], endpoint.material.phases) for p in (left, right))
         ri, rj = records[pi.cohort_id], records[pj.cohort_id]
-        ti, _ = column_of(ri, pi, endpoint.material.phases, budget=budget)
-        tj, _ = column_of(rj, pj, endpoint.material.phases, budget=budget)
-        if physical_columns is not None:
+        if physical_columns is None:
+            ti, _ = column_of(ri, pi, endpoint.material.phases, budget=budget)
+            tj, _ = column_of(rj, pj, endpoint.material.phases, budget=budget)
+        else:
             ti, tj = (physical_columns[key][0] for key in (left, right))
         ai, aj = np.cumsum(ti), np.cumsum(tj)
-        if ri.volume_convention != 'reference_prism':
-            pass
         if len(ti) != len(tj) or np.any(np.abs(ai-aj) > _sphere.RELATIVE_TOLERANCE*np.maximum(ai, aj)):
             raise ThermalRefused('actual patch columns have different sublayer depths', NONORTHOGONAL, (left, right))
         theta = math.fsum(sphere.angle_scalar(a, b) for a, b in edges)

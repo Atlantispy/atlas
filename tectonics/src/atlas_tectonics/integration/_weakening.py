@@ -196,11 +196,10 @@ def history_array(prep, kappa):
 
 # ----------------------------------------------------------------------------- constitutive response
 
-def _evaluate(prep, x, le, sign, cc, sp, inv, *, stress=None, base=None, slope_min=False):
+def _evaluate(prep, x, le, sign, cc, sp, inv, *, stress=None, base=None):
     """Scaled total rate/e and its log-stress derivative at every point; no clipping.
 
-    ``base`` may carry the caller's already computed reference_pa-pore_pa (the same elementwise subtraction);
-    ``slope_min`` is computed only when the caller reads it.
+    ``base`` may carry the caller's already computed reference_pa-pore_pa (the same elementwise subtraction).
     """
     s = np.exp(x) if stress is None else stress
     expo = prep.log_c+prep.exponent*x[:, None]-le
@@ -227,7 +226,7 @@ def _evaluate(prep, x, le, sign, cc, sp, inv, *, stress=None, base=None, slope_m
     plastic = np.where(yielding, over*inv, 0.)
     dplastic = np.where(yielding, s*(1.-dy)*inv, 0.)
     return dict(s=s, creep=creep, plastic=plastic, total=creep+plastic, derivative=dcreep+dplastic,
-                yield_pa=y, slope_min=np.where(prep.active, slope, np.inf).min(axis=1) if slope_min else None)
+                yield_pa=y)
 
 
 def _refine_stress(prep, x, lo, hi, out, le, sign, cc, sp, inv, remaining, base=None):
@@ -235,8 +234,11 @@ def _refine_stress(prep, x, lo, hi, out, le, sign, cc, sp, inv, remaining, base=
 
     Adjacent log-stress floats can map to stresses tens of stress ulps apart. Near a plastic yield surface that
     spacing can exceed the fixed rate tolerance even though a stress inside the bracket resolves the same root.
-    Evaluate the same law at that stress directly; log(stress) is still used for the creep powers. No residual is
-    accepted on the strength of a small bracket: every point must meet TOL, including the refined ones.
+    Evaluate the same law at that stress directly; log(stress) is still used for the creep powers.
+
+    At slow rates one step of the stress itself moves the plastic rate by more than TOL. The root then lies between two
+    neighbouring stresses, and the upper one, which yields, is the answer to the last digit. Its overstress s - Y has
+    lost its digits, so the plastic rate is what creep leaves of the total. Any other point must meet TOL.
     """
     lo, hi, stress = np.exp(lo), np.exp(hi), out["s"]
     for used in range(1, remaining+1):
@@ -244,13 +246,22 @@ def _refine_stress(prep, x, lo, hi, out, le, sign, cc, sp, inv, remaining, base=
         open_ = np.abs(residual) > TOL
         hi = np.where(open_ & (residual > 0), stress, hi)
         lo = np.where(open_ & (residual <= 0), stress, lo)
+        settled = open_ & (np.nextafter(lo, hi) >= hi) & (out["plastic"] > 0) & (residual > 0)
+        if np.all(settled | ~open_):
+            out["plastic"] = np.where(settled, np.maximum(1.-out["creep"], 0.), out["plastic"])
+            return x, out, used
+        # A step or a midpoint may round back to the same stress. Try the neighbouring stress in the required direction;
+        # unlike the log neighbour it may still satisfy TOL. If even stress cannot move, keep the explicit refusal.
+        beside = np.nextafter(stress, np.where(residual > 0, lo, hi))
         trial = stress-residual*stress/out["derivative"]
+        # Below yield the slope is creep's alone and says nothing about a plastic root: go to the yield stress.
+        trial = np.where(prep.plastic & (residual <= 0) & (out["plastic"] == 0),
+                         np.nextafter(out["yield_pa"], np.inf), trial)
+        trial = np.where(trial == stress, beside, trial)
         candidate = np.where((trial > lo) & (trial < hi), trial, lo+(hi-lo)/2)
-        # A midpoint may round back to one end. Try the neighbouring stress in the required direction; unlike the
-        # log neighbour it may still satisfy TOL. If even stress cannot move, keep the existing explicit refusal.
-        candidate = np.where(open_ & (candidate == stress),
-                             np.nextafter(stress, np.where(residual > 0, lo, hi)), candidate)
-        if np.any(open_ & (candidate == stress)):
+        candidate = np.where(open_ & (candidate == stress), beside, candidate)
+        candidate = np.where(settled, stress, candidate)
+        if np.any(open_ & ~settled & (candidate == stress)):
             raise ValueError("stress resolution exhausted before convergence")
         stress = np.where(open_, candidate, stress)
         x = np.where(open_, np.log(stress), x)
@@ -286,6 +297,43 @@ def _yield_bounds(prep, le, cc, sp):
     return inv, lo, hi, base
 
 
+def _bracket(prep, lo, hi, le, sign, cc, sp, inv, base):
+    """The log-stress bracket (lo, hi) of the root, from the kernel's own; caller sets np.errstate.
+
+    Compression (sign < 0) raises the pressure with the stress, so a creep mechanism with an activation volume is
+    fastest at s = n R T/(-sign V) and slows beyond it. The root is below the first such crest if the rate is reached
+    there. If no stress up to the plastic limit lets creep carry the rate, the point yields: it has one root, between
+    the crest and that limit. Anything else could have several roots and is refused.
+    """
+    rise = -sign*prep.volume_rt
+    peak = np.where(prep.active & (rise > 0), prep.exponent/rise, np.inf)
+    crest = np.log(peak.min(axis=1))-1e-12
+    hi = np.minimum(hi, crest)
+    lo = np.minimum(lo, hi)
+    for _ in range(64):
+        short = _evaluate(prep, hi, le, sign, cc, sp, inv, base=base)["total"] < 1.
+        if not np.any(short & (hi < crest)):
+            break
+        hi = np.where(short, np.minimum(hi+math.log(2), crest), hi)
+    else:
+        raise ValueError("no upper stress bracket within the supported range")
+    if short.any():
+        hardening = 1.+min(sign, 0.)*sp                        # d(s - Y)/ds
+        limit = (cc+np.maximum(base, 0.)*sp+1./inv)/hardening*(1.+1e-14)
+        fastest = np.minimum(peak, limit[:, None])
+        creep = np.exp(prep.log_c+prep.exponent*np.log(fastest)-le-rise*fastest)
+        yields = prep.plastic & (creep.sum(axis=1) < 1.) & ((creep*rise).sum(axis=1) < inv*hardening)
+        if not np.all(yields | ~short):
+            raise ValueError("creep rate is not monotone in stress under the compressive pressure closure")
+        lo, hi = np.where(short, hi, lo), np.where(short, np.log(limit), hi)
+    for _ in range(64):
+        long = _evaluate(prep, lo, le, sign, cc, sp, inv, base=base)["total"] > 1.
+        if not long.any():
+            return lo, hi
+        lo = np.where(long, lo-math.log(2), lo)
+    raise ValueError("no lower stress bracket within the supported range")
+
+
 def stresses(prep, factors, rate, guess=None):
     """Vectorised safeguarded Newton in log stress, one independent root per material point."""
     rate = number(rate, "signed axial rate")
@@ -296,25 +344,7 @@ def stresses(prep, factors, rate, guess=None):
     cc, sp = _yield_terms(prep, factors)
     with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
         inv, lo, hi, base = _yield_bounds(prep, le, cc, sp)
-        # Validate both bracket ends by evaluation; pressure feedback can move a branch root.
-        for _ in range(64):
-            out = _evaluate(prep, hi, le, sign, cc, sp, inv, base=base, slope_min=True)
-            short = out["total"] < 1.
-            if not short.any():
-                break
-            hi = np.where(short, hi+math.log(2), hi)
-        else:
-            raise ValueError("no upper stress bracket within the supported range")
-        if np.any(out["slope_min"] <= 0):
-            raise ValueError("creep rate is not monotone in stress under the compressive pressure closure")
-        for _ in range(64):
-            out = _evaluate(prep, lo, le, sign, cc, sp, inv, base=base)
-            long = out["total"] > 1.
-            if not long.any():
-                break
-            lo = np.where(long, lo-math.log(2), lo)
-        else:
-            raise ValueError("no lower stress bracket within the supported range")
+        lo, hi = _bracket(prep, lo, hi, le, sign, cc, sp, inv, base)
         x = hi.copy() if guess is None else np.where((guess > lo) & (guess < hi), guess, hi)
         done = np.zeros(prep.size, dtype=bool)
         for iteration in range(column.POLICY["iterations"]):

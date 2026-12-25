@@ -349,24 +349,7 @@ def oblique_stresses(prep, factors, e, c, guess=None):
     try:
         with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
             inv, lo, hi, base = _weak._yield_bounds(prep, le, cc, sp)
-            for _ in range(64):
-                out = _weak._evaluate(prep, hi, le, c, cc, sp, inv, base=base, slope_min=True)
-                short = out["total"] < 1.
-                if not short.any():
-                    break
-                hi = np.where(short, hi+math.log(2), hi)
-            else:
-                raise ValueError("no upper stress bracket within the supported range")
-            if np.any(out["slope_min"] <= 0):
-                raise ValueError("creep rate is not monotone in stress under the compressive pressure closure")
-            for _ in range(64):
-                out = _weak._evaluate(prep, lo, le, c, cc, sp, inv, base=base)
-                long = out["total"] > 1.
-                if not long.any():
-                    break
-                lo = np.where(long, lo-math.log(2), lo)
-            else:
-                raise ValueError("no lower stress bracket within the supported range")
+            lo, hi = _weak._bracket(prep, lo, hi, le, c, cc, sp, inv, base)
             x = hi.copy() if guess is None else np.where((guess > lo) & (guess < hi), guess, hi)
             done = np.zeros(prep.size, dtype=bool)
             for iteration in range(ITERATIONS):
@@ -427,21 +410,25 @@ def resultant(prep, factors, e, c, guess=None):
 def invert_resultant(prep, factors, target, c, guess, first=None):
     """(e, S, dS/de, dS/dc, points) with S(e; c) = target: safeguarded Newton in log e from the rate ``guess`` (S is
     strictly increasing in e where the kernel's monotonicity checks pass), to the column's relative tolerance. A step
-    towards a side with no bracket yet is at most a factor of ten. ``first``: resultant() at ``guess``, if known."""
+    towards a side with no bracket yet is at most a factor of ten. ``first``: resultant() at ``guess``, if known.
+
+    A yielding column's S hardly depends on e, so S can meet the tolerance with e still far from it: one more step then."""
     target = _real(target, 'resultant', positive=True)
-    x, lo, hi, decade = math.log(guess), -math.inf, math.inf, math.log(10.)
+    x, lo, hi, decade, close = math.log(guess), -math.inf, math.inf, math.log(10.), False
     for _ in range(ITERATIONS):
         rate = guess if first else math.exp(x)
         value, slope, sensitivity, local = first or resultant(prep, factors, rate, c)
         first = None
         residual = value/target-1.
+        trial = x+(target-value)/(slope*rate)
         if abs(residual) <= TOL:
-            return rate, value, slope, sensitivity, local
+            if close or abs(trial-x) <= TOL:
+                return rate, value, slope, sensitivity, local
+            close = True
         if residual > 0:
             hi = x
         else:
             lo = x
-        trial = x+(target-value)/(slope*rate)
         if math.isinf(hi-lo):
             trial = max(x-decade, min(x+decade, trial))
         elif not lo < trial < hi:

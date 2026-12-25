@@ -306,12 +306,12 @@ class SlowBelts(unittest.TestCase):
         cls.line = G.build_line(state.network, P.trace_support(state.network), cls.strength,
                                 Z.declaration(), F4.datum().gravity_m_s2, 0)
 
-    def solve(self, speed_mm_yr, histories):
-        """The response at c = 0.5, and each cell's kernel resultant at the rate the solve gave it."""
+    def solve(self, speed_mm_yr, histories, c=.5):
+        """The response at closure c, and each cell's kernel resultant at the rate the solve gave it."""
         u = speed_mm_yr*1e3/F.MYR_S
-        response = G.solve_line(self.line, u*(.5*self.line.normal+2*math.sqrt(.75)*self.line.tangent),
+        response = G.solve_line(self.line, u*(c*self.line.normal+2*math.sqrt(1-c*c)*self.line.tangent),
                                 history=histories)
-        self.assertLessEqual(abs(response['c']-.5), 4*G.EPS)
+        self.assertLessEqual(abs(response['c']-c), 4*G.EPS)
         return u, response, [G.resultant(cell.prep, factors, e, response['c'])[0] for cell, factors, e in
                              zip(self.line.cells, response['factors'], response['rates'], strict=True)]
 
@@ -344,6 +344,20 @@ class SlowBelts(unittest.TestCase):
         self.assertLessEqual(abs((strong*lengths[0]+weak*lengths[1])/u-1), 1e-9)
         for value in shared:
             self.assertLessEqual(abs(value/response['resultant']-1), 2*G.TOL)
+
+    def test_very_slow_and_compressing_belts_solve(self):
+        """One step of the stress can move the plastic rate by more than its tolerance, and creep has a fastest stress
+        under compression."""
+        history = [np.full(cell.prep.size, kappa) for cell, kappa in zip(self.line.cells, (0., 3.), strict=True)]
+        lengths = [cell.cell.length_m for cell in self.line.cells]
+        for c in (.5, -1.):
+            for speed in (.01, .1, 10.):
+                with self.subTest(c=c, speed=speed):
+                    u, response, shared = self.solve(speed, history, c)
+                    moved = math.fsum(map(math.prod, zip(response['rates'], lengths, strict=True)))
+                    self.assertLessEqual(abs(moved/u-1), 1e-9)
+                    for value in shared:
+                        self.assertLessEqual(abs(value/response['resultant']-1), 2*G.TOL)
 
 
 class Refusals(unittest.TestCase):

@@ -411,10 +411,10 @@ def homogeneous_setup(ctx, order):
 
 
 def compressive_column(ctx, volume):
-    """Retained pressure-branch fixture: a 1 km lid whose creep volume makes compressive creep non-monotone."""
+    """Retained pressure-branch fixture: a 1 km lid that can't yield and whose creep volume makes compressive creep non-monotone."""
     weak = ctx["weak"]
     lid = weak["layers"][2]
-    single = dict(lid, thickness_m=1000., creep=[dict(lid["creep"][0], volume_m3_mol=volume)])
+    single = dict(lid, thickness_m=1000., plastic_viscosity_pa_s=None, creep=[dict(lid["creep"][0], volume_m3_mol=volume)])
     tiny = weakening.prepare([single], 2, closure=weakening.LITHOSTATIC, gravity=weak["representation"]["gravity_m_s2"])
     ends = dict(top=dict(type="temperature", value_k=lid["temperature_k"][0]),
                 bottom=dict(type="temperature", value_k=lid["temperature_k"][1]))
