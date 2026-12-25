@@ -53,14 +53,16 @@ class _PackWidthScan(WG.OptionalScan):
 _compiled_pack_bytes: Any = None
 
 
-def _pack_graph_bytes(graph, *, scope, check):
+def _pack_graph_bytes(graph, *, scope, check, budget=None):
     """Pack canonical bytes without reserving any inputs borrow."""
     pack_bytes = _compiled_pack_bytes
-    if (pack_bytes is not None and type(getattr(graph, '_json', None)) is bytes
-            and scope is not None and LIVE_COMPOSITE.ENABLED):
-        return pack_bytes(
-            graph._json, record_schema='atlas.spatial-working-record.v1',
-            scope=scope, check=check, scan_widths=WG.collecting())
+    if pack_bytes is not None and scope is not None and LIVE_COMPOSITE.ENABLED:
+        from atlas_tectonics._private.integration.geometry import live_spatial_patch
+        if live_spatial_patch.has_bytes(graph):
+            with live_spatial_patch.bytes_payload(graph, budget=budget) as raw:
+                return pack_bytes(
+                    raw, record_schema='atlas.spatial-working-record.v1',
+                    scope=scope, check=check, scan_widths=WG.collecting())
     return None
 
 

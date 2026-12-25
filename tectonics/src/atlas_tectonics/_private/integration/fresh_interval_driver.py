@@ -679,9 +679,9 @@ def retain_closed_graph(artifacts, record, sequence, budget):
         from atlas_shared.execution import byte_frames
         if problem is not None:
             raise RuntimeError('the closed graph could not be held: '+problem)
+        from atlas_tectonics._private.integration.geometry import live_spatial_patch as LIVE_SPATIAL
         graph = None if held is None else held()
-        raw = getattr(graph, '_json', None)
-        if type(raw) is not bytes:
+        if not LIVE_SPATIAL.has_bytes(graph):
             record['closed_graph_capture'] = dict(written=False, interval=sequence,
                 reason='the closed graph is not held as bytes' if graph is not None else 'no closed graph was held')
             return
@@ -695,8 +695,9 @@ def retain_closed_graph(artifacts, record, sequence, budget):
         from uuid import uuid4
         final = 'closed-graph-%s.json%s' % (wanted, byte_frames.SUFFIX)
         target = Path(artifacts)/('closed-graph-%s.staged-%s.json%s' % (wanted, uuid4().hex[:16], byte_frames.SUFFIX))
-        with budget.reserve(byte_frames.scratch_bytes(threads), category='closed-graph-capture'):
-            written = byte_frames.write(target, raw, threads=threads)
+        with LIVE_SPATIAL.bytes_payload(graph, budget=budget) as payload, budget.reserve(
+                byte_frames.scratch_bytes(threads), category='closed-graph-capture'):
+            written = byte_frames.write(target, payload, threads=threads)
         record['closed_graph_capture'] = dict(written=True, interval=sequence, file=target.name,
             status='staged; published on adoption', publishes_as=final,
             graph_bytes=written['raw_bytes'], graph_sha256=written['raw_sha256'], stored_bytes=written['stored_bytes'],

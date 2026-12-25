@@ -132,7 +132,11 @@ class _ProposalChunks:
         return (self.head, *(p if type(p) is bytes else view[p[0]:p[1]] for p in self.graph_chunks), self.tail)
 
     def join(self):
-        return b''.join(self.parts())
+        if self.base_graph._json is not None:
+            return b''.join(self.parts())
+        with LIVE_SPATIAL.bytes_payload(self.base_graph) as raw:
+            view = memoryview(raw)
+            return b''.join((self.head, *(p if type(p) is bytes else view[p[0]:p[1]] for p in self.graph_chunks), self.tail))
 
 
 def _graph_parts(graph, base):

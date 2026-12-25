@@ -196,7 +196,7 @@ def heat_inputs(stage, mesh):
     held = L.open_record(graph)
     if held is not None:
         geometry = held
-    elif type(getattr(graph, '_json', None)) is bytes:
+    elif L.has_bytes(graph):
         # The heat adoption reads the graph's cells alone: a graph kept as bytes is not decoded whole for them.
         geometry = transport_stack.enter_context(L.cells_only(graph))
     else:

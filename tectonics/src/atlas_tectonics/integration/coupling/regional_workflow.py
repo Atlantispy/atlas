@@ -969,12 +969,14 @@ class CollarWorkflow:
             self._r3_after_heat_checkpoint(_r3_mark)
         else:
             heat = self._exterior_owner.heat(step, mesh, boundary=heat_boundary, cancel=cancel)
-        adopted_heat = self._collar.heat_from_spatial(transport, heat, mesh, cancel=cancel)
-        result = self._collar.endpoint_from_transport(transport, adopted_heat, cancel=cancel)
-        if private_heat:
-            exterior = self._exterior_owner.finish(step, mesh, heat, result, cancel=cancel)
-        else:
-            exterior = self._exterior_owner.finish(step, mesh, heat, result)
+        # Share one read of an evicted closed graph across heat adoption and finish; drop before publish.
+        with _LIVE_SPATIAL.shared_bytes(graph):
+            adopted_heat = self._collar.heat_from_spatial(transport, heat, mesh, cancel=cancel)
+            result = self._collar.endpoint_from_transport(transport, adopted_heat, cancel=cancel)
+            if private_heat:
+                exterior = self._exterior_owner.finish(step, mesh, heat, result, cancel=cancel)
+            else:
+                exterior = self._exterior_owner.finish(step, mesh, heat, result)
         return self._publish(parent, result, exterior, differential_interval=differential_interval,
                              differential_partition=differential_partition,
                              differential_solution=differential_solution, cancel=cancel)

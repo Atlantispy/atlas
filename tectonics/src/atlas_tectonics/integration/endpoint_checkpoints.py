@@ -1399,6 +1399,8 @@ class EndpointCheckpoints:
             self._check()
             result = restore(index['solution'].encode('ascii'), index['audit'].encode('ascii'), graph,
                              index['graph_id'])
+            from atlas_tectonics._private.integration.geometry.live_spatial_patch import bind_graph_frame
+            bind_graph_frame(result.graph, self, graph_path, size)
             del graph
         self.solution = dict(status='restored', key=key, graph_bytes=size)
         self._solution = None
@@ -1442,6 +1444,8 @@ class EndpointCheckpoints:
                 # The index is written last: a graph frame without it is never read as a save.
                 self._used += byte_frames.write(index_path, index, digest=False)['stored_bytes']
                 self._entries += 1
+                from atlas_tectonics._private.integration.geometry.live_spatial_patch import bind_graph_frame
+                bind_graph_frame(solution.graph, self, graph_path, len(graph))
         except CancelledError:
             raise
         except Exception as error:

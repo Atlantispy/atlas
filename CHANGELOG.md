@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev766 - 2026-12-25
+
+### Changed
+
+- Atlas now drops the closed spatial graph's canonical JSON bytes from memory during the heat solve when that graph is already saved in the active checkpoint frame, and reloads it from the frame afterwards without computing an extra SHA-256 on same-run read-back (`geometry_id` is cached before eviction). On a saved 1,224-cell interval, heat-phase peak private memory fell by 451 MiB (3,326 to 2,874 MiB); in isolated warm-codec finish replay on the 447 MiB graph, single-read finish took 3.96 s vs 3.77 s resident (+0.19 s) with a transient 1,030 vs 763 MiB decompression peak and identical outputs (#145).
+- Post-heat `heat_from_spatial`, `endpoint_from_transport` and `finish` now share one read of an evicted closed graph (`live_spatial_patch.shared_bytes`), and `bytes_payload` shrinks its reservation from `65536 + 2 * size` down to `4096 + size` as soon as the frame is decompressed so decompression scratch is released before callers run (#145).
+
 ## 0.1.0.dev765 - 2026-12-25
 
 ### Documentation

@@ -9,7 +9,7 @@ import weakref
 
 import numpy as np
 
-from atlas_shared.execution.budgets import _workspace
+from atlas_shared.execution.budgets import _ResizableLease, _workspace
 from atlas_tectonics._private.codecs.compact_contracts import ContractError
 from atlas_tectonics._private.codecs.content_cache import ChargeSpec
 from atlas_tectonics.integration.resources import canonical_json, json_sha256
@@ -87,6 +87,7 @@ from atlas_tectonics._private.integration.geometry import spatial_validation_pat
 
 _ACTIVE = ContextVar('live-spatial-construction', default=None)
 _LEGACY_READS = ContextVar('live-spatial-lexical-legacy-reads', default=())
+_SHARED_BYTES: ContextVar = ContextVar('_SHARED_BYTES', default=())
 _UNSPECIFIED = object()
 # Step 8 early releases: the transport advance tail drops its exact rational
 # tables once the metadata holds them encoded, and finish releases transport
@@ -159,19 +160,75 @@ def release_bounds(bounds):
     bounds._retained_lease()
 
 
+def bind_graph_frame(graph, store, path, size):
+    """Only committed solution-graph frames, immutable under their request key, may back issued graphs."""
+    from atlas_tectonics.integration.coupling.spatial_ale import SpatialALEGraph
+    if type(graph) is SpatialALEGraph:
+        object.__setattr__(graph, '_backing', (path, size, weakref.ref(store)))
+
+
+def release_graph(graph):
+    backing = getattr(graph, '_backing', None)
+    if backing is None or graph._json is None:
+        return
+    store = backing[2]()
+    lease = getattr(graph, '_retained_lease', None)
+    if store is None or not store._active or lease is None:
+        return
+    # Cache geometry_id before dropping bytes; do not compute a full-byte SHA-256 on eviction.
+    holder_content_identity(graph)
+    object.__setattr__(graph, '_json', None)
+    lease()
+
+
+def has_bytes(holder):
+    """True when holder carries canonical JSON bytes, resident or evicted to a backing frame."""
+    raw = getattr(holder, '_json', None)
+    return type(raw) is bytes or (raw is None and getattr(holder, '_backing', None) is not None)
+
+
 @contextmanager
 def bytes_payload(holder, *, budget=None):
-    """Borrow resident bytes or fund a transient read of the committed enclosure."""
+    """Borrow resident bytes or fund a transient read of the committed frame."""
     if holder._json is not None:
         yield holder._json
         return
+    for item in reversed(_SHARED_BYTES.get()):
+        if item[0] is holder:
+            yield item[1]
+            return
     from atlas_shared.execution import byte_frames
     path, size, _ = holder._backing
-    with workspace(holder._resource if budget is None else budget, 65536 + 2 * size):
+    target = holder._resource if budget is None else budget
+    with _ResizableLease(target, category='spatial-bytes-read') as lease:
+        lease.resize(65536 + 2 * size)
         raw = byte_frames.read(path, expect=size)
-        if sha256(raw).hexdigest() != holder._bytes_sha256:
+        expected_sha = getattr(holder, '_bytes_sha256', None)
+        if expected_sha is not None and sha256(raw).hexdigest() != expected_sha:
             raise ContractError('saved enclosure differs from issued bounds')
-        yield raw
+        lease.resize(4096 + size)
+        try:
+            yield raw
+        finally:
+            del raw
+
+
+@contextmanager
+def shared_bytes(holder, *, budget=None):
+    """Read an evicted frame once for nested bytes_payload callers, dropping scratch immediately."""
+    if holder._json is not None or getattr(holder, '_backing', None) is None:
+        yield
+        return
+    for item in reversed(_SHARED_BYTES.get()):
+        if item[0] is holder:
+            yield
+            return
+    with bytes_payload(holder, budget=budget) as raw:
+        token = _SHARED_BYTES.set(_SHARED_BYTES.get() + ((holder, raw),))
+        try:
+            yield
+        finally:
+            _SHARED_BYTES.reset(token)
 
 
 def holder_identity(holder):
@@ -731,8 +788,7 @@ def cells_access(holder, *, scope=_UNSPECIFIED, times=None):
     the bytes it is. ``times`` are the record's (start_time_s, end_time_s), from a reader that had it open;
     they sort after the largest member, so they are not looked for here. Any other holder is record_access.
     """
-    payload = getattr(holder, '_json', None)
-    if type(payload) is not bytes and not (payload is None and getattr(holder, '_backing', None) is not None):
+    if not has_bytes(holder):
         with record_access(holder, scope=scope) as record:
             yield record
         return

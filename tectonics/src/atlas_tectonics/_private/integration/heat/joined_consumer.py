@@ -113,6 +113,7 @@ def forward(owner, step, mesh, *, boundary, absolute_residual_target, execution,
     call = I.bind_owner_call(owner, step, mesh, boundary=boundary,
         absolute_residual_target=absolute_residual_target, execution=execution, cancel=cancel, coarse_policy=coarse_policy)
     TIMING.checkpoint('heat-owner-call-bound')
+    LIVE_SPATIAL.release_graph(step.graph)
     result = I.advance(call, cancel=cancel)
     receipt = CAS.save(store, result, call, cancel=cancel)
     with HEAT_COLD.ledger_access(result._snapshot, budget=call._budget, cancel=cancel, resources=R) as decoded:
@@ -196,14 +197,15 @@ The heat result remains private; this is not whole-method resource admission.
         pack_scope: Any = None
         prepacked: Any = None
         if (EXCHANGE_RECORD._compiled_pack_bytes is not None
-                and type(getattr(step.graph, '_json', None)) is bytes
+                and LIVE_SPATIAL.has_bytes(step.graph)
                 and EXCHANGE_RECORD.LIVE_COMPOSITE.ENABLED):
             pack_scope = req_scope if req_scope is not None else LIVE_SPATIAL.active_scope(owner._budget)
             if pack_scope is not None:
                 # Narrow fallback catch strictly before _bind_packed_graph touches _live_inputs.
                 try:
                     prepacked = EXCHANGE_RECORD._pack_graph_bytes(
-                        step.graph, scope=pack_scope, check=lambda: R.check(cancel))
+                        step.graph, scope=pack_scope, check=lambda: R.check(cancel),
+                        budget=owner._budget)
                 except MemoryLimitError as exc:
                     cur: BaseException | None = exc
                     while cur is not None:

@@ -194,6 +194,103 @@ class SavedSolution(unittest.TestCase):
         self._run(None)
         self.assertEqual(self.calls, 2)
 
+    def test_graph_backing_evicts_and_reloads_without_sha256(self):
+        import os
+        from unittest import mock
+        from atlas_tectonics._private.integration import fresh_interval_driver as FID
+        from atlas_tectonics._private.integration.geometry import live_spatial_patch as live
+
+        # Safe no-op without backing.
+        unbacked = A._issue(A.SpatialALEGraph, {'schema': 'closed', 'cells': [3, 4]}, self.budget)
+        unbacked_raw = unbacked._json
+        live.release_graph(unbacked)
+        self.assertEqual(unbacked._json, unbacked_raw)
+        del unbacked
+
+        first = self._saves()
+        made = self._run(first)
+        raw = made.graph._json
+        expected_id = made.graph.geometry_id
+        expected_lease = 8192 + 4 * len(raw)
+        self.assertIsNotNone(made.graph._backing)
+        self.assertIsNotNone(made.graph._retained_lease)
+
+        before_evict = self.budget.reserved_bytes
+        with mock.patch.object(live, 'sha256', side_effect=AssertionError('sha256 must not run')):
+            live.release_graph(made.graph)
+            self.assertIsNone(made.graph._json)
+            self.assertEqual(before_evict - self.budget.reserved_bytes, expected_lease)
+            self.assertEqual(made.graph.geometry_id, expected_id)
+            self.assertEqual(live.holder_bytes(made.graph), len(raw))
+            with live.bytes_payload(made.graph, budget=self.budget) as reloaded:
+                self.assertEqual(reloaded, raw)
+            # Optional closed-graph capture reloads an evicted graph cleanly.
+            record = {}
+            with mock.patch.dict(os.environ, {FID.CLOSED_GRAPH_INTERVAL_ENV: '2'}):
+                FID.hold_closed_graph(made)
+                FID.retain_closed_graph(self.directory, record, 2, self.budget)
+            self.assertTrue(record['closed_graph_capture']['written'])
+            self.assertEqual(record['closed_graph_capture']['graph_bytes'], len(raw))
+            # live_collar_patch.heat_inputs reads evicted graph bytes via cells_only, not graph.record().
+            from atlas_tectonics._private.integration import live_collar_patch as LC
+            self.assertFalse(live.has_bytes(NS(_json=object(), _backing=('x', 1, None))))
+            stage = NS(spatial_graph=made.graph,
+                       spatial_result=NS(_snapshot=NS(_metadata=b'{}'), _budget=self.budget,
+                                         record=lambda: {'cells': []}))
+            mesh = NS(is_compact=False, record=lambda: {'cells': []})
+            before_heat = self.budget.reserved_bytes
+            with mock.patch.object(live, 'cells_only', wraps=live.cells_only) as cells_only, \
+                    mock.patch.object(A.SpatialALEGraph, 'record',
+                                      side_effect=AssertionError('graph.record must not run')):
+                with LC.heat_inputs(stage, mesh) as (geometry, transport, thermal):
+                    self.assertEqual(geometry, {'cells': [1, 2]})
+                    self.assertEqual(transport, {'cells': []})
+                    self.assertEqual(thermal, {'cells': []})
+            self.assertEqual(cells_only.call_count, 1)
+            self.assertEqual(self.budget.reserved_bytes, before_heat)
+            # shared_bytes reads an evicted frame once across heat_inputs and bytes_payload, dropping scratch early.
+            with mock.patch.object(byte_frames, 'read', wraps=byte_frames.read) as read_frame:
+                with live.shared_bytes(made.graph):
+                    self.assertEqual(self.budget.reserved_bytes, before_heat + 4096 + len(raw))
+                    with LC.heat_inputs(stage, mesh) as (geometry, transport, thermal):
+                        self.assertEqual(geometry, {'cells': [1, 2]})
+                        self.assertEqual(transport, {'cells': []})
+                        self.assertEqual(thermal, {'cells': []})
+                    with live.bytes_payload(made.graph) as shared_raw:
+                        self.assertEqual(shared_raw, raw)
+            self.assertEqual(read_frame.call_count, 1)
+            self.assertEqual(self.budget.reserved_bytes, before_heat)
+
+        # Restored graph from solution_before also evicts with zero sha256 calls.
+        again = self._saves()
+        restored = self._run(again)
+        self.assertIsNotNone(restored.graph._backing)
+        self.assertIsNotNone(restored.graph._retained_lease)
+        before_restored = self.budget.reserved_bytes
+        with mock.patch.object(live, 'sha256', side_effect=AssertionError('sha256 must not run')):
+            live.release_graph(restored.graph)
+            self.assertIsNone(restored.graph._json)
+            self.assertEqual(before_restored - self.budget.reserved_bytes, expected_lease)
+            self.assertEqual(restored.graph.geometry_id, expected_id)
+            with live.bytes_payload(restored.graph, budget=self.budget) as reloaded:
+                self.assertEqual(reloaded, raw)
+
+        # Safe no-op when the backing store is inactive.
+        fresh_store = self._saves()
+        extra = A._restore(A.SpatialALEGraph, raw, self.budget, content_id=expected_id)
+        (graph_path,) = Path(self.directory).glob('*.solution-graph*')
+        live.bind_graph_frame(extra, fresh_store, graph_path, len(raw))
+        fresh_store.__exit__(None, None, None)
+        self.open = None
+        self.assertFalse(fresh_store._active)
+        live.release_graph(extra)
+        self.assertEqual(extra._json, raw)
+
+        del stage, cells_only, read_frame, made, restored, extra
+        import gc
+        gc.collect()
+        self.assertEqual(self.budget.reserved_bytes, 0)
+
     def test_an_unreadable_save_stops(self):
         # Written whole, so an index without its graph is not a miss to redo: the interval stops.
         self._run(self._saves())
@@ -215,7 +312,7 @@ class Wiring(unittest.TestCase):
 
     @unittest.skipIf(SEEDED, 'already seeded')
     def test_seeded_run(self):
-        assert_seeded_run(self, f'{__name__}.SavedSolution', 7)
+        assert_seeded_run(self, f'{__name__}.SavedSolution', 8)
 
 
 if __name__ == '__main__':

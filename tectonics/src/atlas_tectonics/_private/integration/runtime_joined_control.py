@@ -514,13 +514,14 @@ def _advance_current_interval(_fresh_mode, /, test, case, workflow, *, current, 
             if folder:
                 try:
                     target = Path(folder)/('joint-advance-failure-%02d.json.gz' % (before_head['intervals']+1))
+                    from atlas_tectonics._private.integration.geometry.live_spatial_patch import holder_bytes
                     if _fresh_mode:
                         mesh_part, mesh_bytes = _PUBLISH_MESH.failure_mesh_operand(mesh)
                         parts = dict(error=str(error), closed_graph=solution.graph.record, thermal_mesh=mesh_part)
-                        size = len(solution.graph._json)+mesh_bytes
+                        size = holder_bytes(solution.graph)+mesh_bytes
                     else:
                         parts = dict(error=str(error), closed_graph=solution.graph.record, thermal_mesh=mesh.record)
-                        size = len(solution.graph._json)+len(mesh._json)
+                        size = holder_bytes(solution.graph)+len(mesh._json)
                     _retain_failure(target, budget, size, category='test-joint-advance-failure-encode', **parts)
                     print('Joint advance replay retained:', target.name, flush=True)
                 except Exception as capture_error:

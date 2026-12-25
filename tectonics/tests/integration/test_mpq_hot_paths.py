@@ -512,6 +512,131 @@ class MpqHelperAndTrapTests(unittest.TestCase):
         gc.collect()
         self.assertEqual(budget.reserved_bytes, 0)
 
+    def test_joined_consumer_evicts_graph_in_forward_and_reloads_in_finish(self):
+        import tempfile
+        from pathlib import Path
+        from atlas_shared.execution import byte_frames
+        from atlas_tectonics._private.codecs.record_tables import RecordCodec
+        from atlas_tectonics.integration.coupling import spatial_ale as SA
+        from atlas_tectonics.integration.coupling import spatial_reservoir as SR
+
+        names = ('component_mass_kg:0', 'enthalpy_j')
+        budget = WorkBudget(64 << 20)
+        scope = create_retained_scope(budget, process_epoch='jc-evict-reload')
+        graph_record = dict(
+            cells=[dict(cell_id='c0', kind='exterior', source_key=['p0', 0],
+                        end_volume_m3=MH._enc(Q(1, 2)), geometry_volume_error_m3=[MH._enc(Q(0)), MH._enc(Q(0))])],
+            end_time_s=MH._enc(Q(1, 1)), end_support_id='sup-1', trajectory_id='traj-1',
+            trajectory={'segments': []}, grid_id='grid-1',
+        )
+        raw_graph = json.dumps(graph_record, sort_keys=True, separators=(',', ':')).encode('ascii')
+        with tempfile.TemporaryDirectory() as tmp:
+            frame_path = Path(tmp) / 'graph.frame'
+            byte_frames.write(frame_path, raw_graph, digest=False)
+            class _Store:
+                _active = True
+
+            store = _Store()
+
+            resident_graph = SA._restore(SA.SpatialALEGraph, raw_graph, budget)
+            evicted_graph = SA._restore(SA.SpatialALEGraph, raw_graph, budget)
+            expected_id = evicted_graph.geometry_id
+            self.assertEqual(resident_graph.geometry_id, expected_id)
+            LIVE_SPATIAL.bind_graph_frame(evicted_graph, store, frame_path, len(raw_graph))
+
+            seen = {}
+            fake_call = SimpleNamespace(_budget=budget, _plan=b'{"original_target":{}}',
+                                        _snapshot=SimpleNamespace(_metadata=b'{}', _fields=()))
+            fake_res = SimpleNamespace(result_id='hr-1', _plan_definition=None,
+                                       _snapshot=SimpleNamespace(_metadata=b'{}', _fields=()))
+            fake_receipt = dict(metadata=dict(bindings=dict(runtime={}, fixture_status='test')))
+            fake_meta = {k: 'v' for k in JC._HEADER}
+
+            def fake_advance(call, *, cancel=None, _g=evicted_graph, _res=fake_res):
+                seen['json_at_advance'] = _g._json
+                seen['reserved_at_advance'] = budget.reserved_bytes
+                seen['id_at_advance'] = _g.geometry_id
+                return _res
+
+            before_forward = budget.reserved_bytes
+            with mock.patch.object(JC.HEAT_LEDGER, 'require_candidate', lambda *_a, **_kw: None), \
+                 mock.patch.object(JC.I, 'bind_owner_call', lambda *_a, _c=fake_call, **_kw: _c), \
+                 mock.patch.object(JC.I, 'advance', side_effect=fake_advance), \
+                 mock.patch.object(JC.CAS, 'save', lambda *_a, **_kw: fake_receipt), \
+                 mock.patch.object(JC.HEAT_COLD, 'ledger_access',
+                                   lambda *_a, **_kw: nullcontext(SimpleNamespace(value=fake_meta))), \
+                 mock.patch.object(LIVE_SPATIAL, 'sha256', side_effect=AssertionError('sha256 must not run')):
+                heat_val = JC.forward(
+                    None, SimpleNamespace(graph=evicted_graph), None,
+                    boundary={}, absolute_residual_target=Q(1), execution=None, store=store,
+                )
+            self.assertIsNone(seen['json_at_advance'])
+            self.assertEqual(seen['id_at_advance'], expected_id)
+            self.assertGreaterEqual(before_forward - seen['reserved_at_advance'], 8192 + 4 * len(raw_graph))
+            del heat_val, fake_call, fake_res
+
+            packed_inputs = []
+
+            def fake_pack_bytes(data, *, record_schema, scope, check, scan_widths):
+                packed_inputs.append(bytes(data))
+                packed = RecordCodec().pack_record(json.loads(data), record_schema=record_schema,
+                                                   scope=scope, check=check)
+                return packed, None, None, None
+
+            def run_finish(graph):
+                transported = dict(
+                    result_id='tr-1', cell_ids=['c0'],
+                    exact_projection_accounts={k: [MH._enc(Q(0))] for k in names},
+                    exact_stocks={k: [MH._enc(Q(1))] for k in names},
+                )
+                metric = dict(cells=[dict(logical_cell_id='c0')])
+                old = dict(intervals=0, projection_accounts={k: MH._enc(Q(0)) for k in names})
+                owner = object.__new__(SO.PreparedSpatialOwner)
+                owner.owner_id, owner._names, owner._budget = 'o1', names, budget
+                owner._funding, owner._finite, owner._measure_policy = SimpleNamespace(funding_id='f1'), None, {'s': 1}
+                owner._record_scope, owner._bound = scope, lambda _s: old
+                owner._issue = lambda rec, _projected_fields=None: SimpleNamespace(
+                    state_id=json.dumps(rec, sort_keys=True, separators=(',', ':'),
+                                        default=lambda o: o.identity().sha256))
+                step = SimpleNamespace(
+                    parent=SimpleNamespace(state_id='p0'), graph=graph,
+                    result=SimpleNamespace(result_id='tr-1', _snapshot=SimpleNamespace(_metadata=transported)),
+                    source=SimpleNamespace(result_id='s1', source_stage=SimpleNamespace(source_audit=SimpleNamespace(result_id='a1'))),
+                    finite_proposal=None, measure_audit=b'{}',
+                )
+                heat = SimpleNamespace(result_id='hr-1', array=lambda _k: np.array([1.0], dtype=np.float64),
+                                       reference=lambda: {}, plan_descriptor=lambda: {})
+                collar = SimpleNamespace(state=SimpleNamespace(
+                    result_id='col1',
+                    fields=SimpleNamespace(array=lambda _k: np.array([1.0], dtype=np.float64)),
+                ))
+                with mock.patch.object(JC.EXCHANGE_RECORD, '_compiled_pack_bytes', fake_pack_bytes), \
+                     mock.patch.object(LIVE_SPATIAL, 'transport_access', lambda *_a, **_kw: nullcontext(transported)), \
+                     mock.patch.object(JC.INDEXED, 'mesh_rows', lambda _m: metric), \
+                     mock.patch.object(JC.INDEXED, 'stored_mesh', lambda _m: {'mesh': 'm'}), \
+                     mock.patch.object(JC, '_grouped_account_records',
+                                       lambda *_a, **_kw: nullcontext(SimpleNamespace(value={'account': ('0x0', '0x1'), 'proof': {'rule': 'r'}}))), \
+                     mock.patch.object(JC.EXCHANGE_RECORD, 'build_advance',
+                                       lambda _cls, st, ex, *_a, **_kw: (
+                                           st.state_id, ex['spatial_graph_id'], ex['spatial_graph'].identity().sha256)), \
+                     mock.patch.object(LIVE_SPATIAL, 'sha256', side_effect=AssertionError('sha256 must not run')):
+                    return JC.finish(owner, step, SimpleNamespace(geometry_id='m1'), heat, collar)
+
+            res_out = run_finish(resident_graph)
+            ev_out = run_finish(evicted_graph)
+            self.assertEqual(packed_inputs, [raw_graph, raw_graph])
+            self.assertEqual(ev_out, res_out)
+
+            # _ProposalChunks.join reloads cleanly from evicted base_graph.
+            res_chunks = SR._ProposalChunks(b'{"a":1,"graph":', (b'{', (1, len(raw_graph) - 1), b'}'), b'}',
+                                            (0, 0), {}, resident_graph, len(raw_graph), 0)
+            ev_chunks = SR._ProposalChunks(b'{"a":1,"graph":', (b'{', (1, len(raw_graph) - 1), b'}'), b'}',
+                                           (0, 0), {}, evicted_graph, len(raw_graph), 0)
+            self.assertEqual(ev_chunks.join(), res_chunks.join())
+            del resident_graph, evicted_graph, res_chunks, ev_chunks
+            scope.close()
+        self.assertEqual(budget.reserved_bytes, 0)
+
 
 if __name__ == '__main__':
     unittest.main()

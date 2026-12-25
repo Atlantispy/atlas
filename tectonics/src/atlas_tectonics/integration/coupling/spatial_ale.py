@@ -81,7 +81,7 @@ def _hold(cls, encoded, budget):
         object.__setattr__(result, '_json', encoded)
         object.__setattr__(result, '_resource', budget)
         fin = weakref.finalize(result, lease.__exit__, None, None, None)
-        if cls is SpatialALEBounds:
+        if cls in (SpatialALEBounds, SpatialALEGraph):
             object.__setattr__(result, '_retained_lease', fin)
         return result
     except BaseException:
@@ -124,6 +124,8 @@ class SpatialALEGraph:
     _resource: object = field(repr=False, compare=False)
     _physical_surfaces: object = field(default=None, repr=False, compare=False)
     _content_id: object = field(default=None, repr=False, compare=False)
+    _retained_lease: object = field(default=None, repr=False, compare=False)
+    _backing: object = field(default=None, repr=False, compare=False)
 
     def __init__(self, *args, **kwargs):
         raise TypeError('closed spatial graphs are issued by close_spatial_ale()')
