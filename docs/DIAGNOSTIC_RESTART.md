@@ -50,6 +50,10 @@ python -B tools/runs/chain_restart.py --source-journal JOURNAL --extend-to 3 --b
 
 A finished save taken as data can be extended on a newer Atlas, from a checkout or a packaged install. The finished intervals stay as they are and the new ones run on the new build. The journal records the change as `cross_version_upgrade` and marks the run as not scientifically permissible. The source profile must be diagnostic. On an upgrade, the journal also records whether the code that decides memory and worker counts could be compared with the earlier run's. The issue record must be `REVIEWED`. Changes to a checkout's `shared/src` are not detected. With `--earlier-package-root` the change is recorded file by file instead; that also needs the names of the people who read it and a first affected step after the finished intervals. To revisit an adopted interval, use the restart route. The driver accepts positive interval counts. Execution budgets and scientific limits still apply.
 
+## Checkpoint files
+
+After each step the driver writes `<step>.checkpoint.json` beside the journal, so that a restart can tell which files changed since. The first in a journal folder lists every file in the attempt, store and queries folders with its size. Each later one lists only what changed since the one before, and names that one with its SHA-256. A restart needs all of them back to the first, so keep the whole journal folder. If one is missing or damaged, the restart stops and names it. Earlier saves, where every file is a full list, open as before. An Atlas from before `0.1.0.dev745` can't continue a save that has the shorter files.
+
 ## What survives a stop
 
 | Saved work | How the producer uses it |

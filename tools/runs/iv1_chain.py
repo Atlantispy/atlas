@@ -2068,6 +2068,7 @@ class Chain:
         self.key_differs = False                        # S-1: the resume key differed (stop_reuse from resume_key)
         self.trees = {'attempt': self.attempt, 'store': self.store, 'queries': self.queries}
         self.launched, self.checkpoint, self.earlier, self.reusable, self.copied = False, None, None, {}, False
+        self.written = {}                               # the last step checkpoint this journal wrote, which the next is listed against
         self.released = False
         self.overlap_stages = config['overlap']['stages'] if 'overlap' in config else []   # o4
         self.whole = None                               # o4: the pair whose producer was reused; its reader must be too
@@ -3031,7 +3032,7 @@ class Chain:
         sp = self.save_points_module()
         step_cost = sp.WriteCost()
         path = self.journal_dir/f'{entry["step"]}.checkpoint.json'
-        entry['checkpoint'] = self.checkpoint = live_checkpoint(self.trees, path, write_cost=step_cost)
+        entry['checkpoint'] = self.checkpoint = live_checkpoint(self.trees, path, write_cost=step_cost, since=self.written)
         if self.checkpoint_cost is None:
             self.checkpoint_cost = sp.WriteCost()
         self.checkpoint_cost.bytes += step_cost.bytes
@@ -3044,7 +3045,7 @@ class Chain:
         if self.continuation is True:                                   # K1: checked once at the start instead
             return
         before = (dict.fromkeys(self.trees) if self.checkpoint is None else
-                  read_json(self.checkpoint['path'], self.checkpoint['sha256'])[0])
+                  read_checkpoint(self.checkpoint))
         # A child can report success before driver acceptance stops. R4 journals predate checkpoints.
         stopped_journal = self.earlier.get('status') == 'STOPPED' and self.earlier.get('schema') != CONTINUE_FROM
         produced = [Path(path) for step in self.earlier['steps']
@@ -4443,14 +4444,59 @@ def intent_digest(intent):
     return hashlib.sha256(json.dumps(intent, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()).hexdigest()
 
 
-def live_checkpoint(roots, path, *, replace=None, write_cost=None):
+def read_checkpoint(ref, seen=None):
+    """The full list a checkpoint stands for. ``seen`` carries the last list read to the next call, which changes it in place."""
+    seen = {} if seen is None else seen
+    path, digest, later = Path(ref['path']), ref['sha256'], []
+    while digest not in seen:
+        record = read_json(path, digest)[0]
+        if 'since' not in record:
+            seen[digest] = record
+        else:
+            later.append((digest, record))
+            path, digest = path.parent/record['since']['name'], record['since']['sha256']
+    trees = seen[digest]
+    for digest, record in reversed(later):
+        for label, files in record['changed'].items():
+            if files is None or trees[label] is None:
+                trees[label] = files
+            else:
+                trees[label].update(files)
+        for label, names in record['gone'].items():
+            for name in names:
+                del trees[label][name]
+    seen.clear()
+    seen[digest] = trees
+    return trees
+
+
+def checkpoint_change(before, now):
+    """What a checkpoint lists when an earlier one lists the rest. A tree that appears is given whole, one that disappears as null."""
+    changed, gone = {}, {}
+    for label, files in now.items():
+        old = before[label]
+        if files is None or old is None:
+            if files != old:
+                changed[label] = files
+            continue
+        if new := {name: size for name, size in files.items() if old.get(name) != size}:
+            changed[label] = new
+        if left := sorted(old.keys()-files.keys()):
+            gone[label] = left
+    return {'changed': changed, 'gone': gone}
+
+
+def live_checkpoint(roots, path, *, replace=None, write_cost=None, since=None):
+    """``since``: the last checkpoint written to the same folder, empty before the first. Only changes from it are listed."""
     trees, members = {}, {}
     for label, root in roots.items():
         trees[label] = members[label] = None
         if os.path.lexists(root):
             count, size, members[label] = tree_inventory(root, hashed=False)
             trees[label] = {'files': count, 'bytes': size}
-    raw = json.dumps(members, sort_keys=True, separators=(',', ':')).encode('utf-8')
+    record = (dict(checkpoint_change(since['trees'], members), since={'name': since['name'], 'sha256': since['sha256']})
+              if since else members)
+    raw = json.dumps(record, sort_keys=True, separators=(',', ':')).encode('utf-8')
     digest = hashlib.sha256(raw).hexdigest()
     step_cost = None
     if replace is not None and path.exists():
@@ -4460,14 +4506,15 @@ def live_checkpoint(roots, path, *, replace=None, write_cost=None):
         target = path if replace is None else path.with_suffix('.tmp')
         with target.open('xb' if replace is None else 'wb') as stream:
             stream.write(raw)
-            if replace is not None:
-                stream.flush()
-                os.fsync(stream.fileno())
+            stream.flush()
+            os.fsync(stream.fileno())           # every later checkpoint in the journal needs this one
         if replace is not None:
             replace(target, path)
         if write_cost is not None:
             write_cost.add(len(raw), began)
             step_cost = write_cost.record()
+    if since is not None:
+        since.update(name=path.name, sha256=digest, trees=members)
     result = {'path': str(path), 'sha256': digest, 'trees': trees}
     if step_cost is not None:
         result['write_cost'] = step_cost
@@ -4567,7 +4614,8 @@ class MixedRestart:
         aside = free_aside(chain.attempt.parent)
         groups, intervals = {}, []
         active_attempt = tree_inventory(chain.attempt, hashed=False)[2]
-        previous_attempt = checkpoint_attempt(accepted[-1])
+        seen = {}
+        previous_attempt = checkpoint_attempt(accepted[-1], seen)
         missing_attempt = sorted(k for k, v in previous_attempt.items() if active_attempt.get(k) != v)
         require(not missing_attempt, f'earlier adopted attempt changed or vanished: {missing_attempt[:5]}')
         total_intervals = max(chain.config.get('intervals', 1) + 1, (len(old) + 3) // 4)
@@ -4583,6 +4631,9 @@ class MixedRestart:
             top = rel.split('/', 1)[0]
             require(top in trailing_attempt_prefixes, f'earlier attempt has unassigned outputs: {rel}')
             trailing_attempt_units.setdefault(top, {})[rel] = active_attempt[rel]
+        kept_queries_before = {}
+        if target_interval > 0:         # copied, and before the steps after it: the next read changes the list in place
+            kept_queries_before = dict(read_checkpoint(accepted[target_interval*4 - 1]['checkpoint'], seen).get('queries') or {})
         store_files = {'interval-catalog.json'}
         optional_store_files = {'interval-catalog.json.lock'}
         preceding = None
@@ -4608,7 +4659,7 @@ class MixedRestart:
                     name = step['step']
                     if step_number(name) >= number:
                         groups[name] = cls.attempt_moves(chain.attempt, aside/'attempt', mode, step,
-                                                         active_attempt)
+                                                         active_attempt, seen)
             preceding = adoption['catalog_digest'], pins[adopted.name]
         actual = set(tree_inventory(chain.store, hashed=False)[2])
         missing_store = sorted(store_files - actual)
@@ -4624,10 +4675,6 @@ class MixedRestart:
         require(not disallowed_extra,
                 f'active interval store ownership differs, extra {disallowed_extra[:5]}')
         require(number % 4 == 1, 'the first affected protected group must start at its interval producer')
-        kept_queries_before = {}
-        if target_interval > 0:
-            prev_cp_ref = accepted[target_interval*4 - 1]['checkpoint']
-            kept_queries_before = read_json(prev_cp_ref['path'], prev_cp_ref['sha256'])[0].get('queries') or {}
         trailing = {'attempt': trailing_attempt_units, 'store': extra_store,
                     'kept_queries_before': kept_queries_before}
         return cls(chain, aside, groups, intervals, chain.journal['resume']['from'], chain.earlier, trailing=trailing)
@@ -4640,7 +4687,7 @@ class MixedRestart:
                 for step, owned in zip(steps, names, strict=True) for stem in owned}
 
     @staticmethod
-    def attempt_moves(attempt, archive, mode, step, active):
+    def attempt_moves(attempt, archive, mode, step, active, seen):
         phase = step['step'].rsplit('-', 1)[-1]
         reader = folder('reader', mode)
         if phase in ('producer', 'reader'):
@@ -4650,7 +4697,7 @@ class MixedRestart:
             names = (reader+'/reopen-final.json',)
         else:
             names = ()
-        checkpoint = checkpoint_attempt(step)
+        checkpoint = checkpoint_attempt(step, seen)
         result = []
         for relative_name in names:
             path = attempt/relative_name
@@ -4805,10 +4852,8 @@ def move_digest(path, directory, excluded):
     return intent_digest(sizes)
 
 
-def checkpoint_attempt(step):
-    ref = step['checkpoint']
-    record, _ = read_json(ref['path'], ref['sha256'])
-    attempt = record['attempt']
+def checkpoint_attempt(step, seen):
+    attempt = read_checkpoint(step['checkpoint'], seen)['attempt']
     require(type(attempt) is dict and all(type(size) is int and size >= 0 for size in attempt.values()),
             f'{step["step"]} lacks a producing attempt size inventory')
     return attempt

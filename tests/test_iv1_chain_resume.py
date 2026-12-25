@@ -1139,6 +1139,58 @@ class ChainRestartTests(unittest.TestCase):
         proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
         return proc.returncode, json.loads(proc.stdout.strip().splitlines()[-1])
 
+    def test_checkpoints_list_only_what_changed(self):
+        roots = {label: self.root/'cp'/label for label in ('attempt', 'store', 'queries')}
+        folder = self.root/'cp'/'journal'
+        folder.mkdir(parents=True)
+
+        def put(name, text):
+            path = self.root/'cp'/name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+
+        turns = (lambda: put('attempt/a.txt', 'one'),
+                 lambda: roots['queries'].mkdir(),                                      # appears empty
+                 lambda: (put('attempt/run/b.txt', 'two'), put('queries/q', 'x')),
+                 lambda: (put('attempt/a.txt', 'longer'), (roots['attempt']/'run'/'b.txt').unlink()),
+                 lambda: None,
+                 lambda: (put('store/s', 'y'), shutil.rmtree(roots['queries'])),        # appears full, disappears
+                 lambda: put('queries/r', 'z'))
+        written, refs, lists = {}, [], []
+        for turn, act in enumerate(turns):
+            act()
+            refs.append(iv1_chain.live_checkpoint(roots, folder/f'{turn}.checkpoint.json', since=written))
+            lists.append({label: iv1_chain.tree_inventory(root, hashed=False)[2] if root.exists() else None
+                          for label, root in roots.items()})
+        self.assertEqual(json.loads(Path(refs[0]['path']).read_bytes()), lists[0])      # the first stays a full list
+        self.assertEqual(json.loads(Path(refs[4]['path']).read_bytes()),
+                         {'changed': {}, 'gone': {}, 'since': {'name': '3.checkpoint.json', 'sha256': refs[3]['sha256']}})
+        for ref, full in zip(refs, lists, strict=True):
+            self.assertEqual(iv1_chain.read_checkpoint(ref), full)
+        moved = shutil.copytree(folder, self.root/'cp'/'moved')
+        self.assertEqual(iv1_chain.read_checkpoint(dict(refs[6], path=str(moved/'6.checkpoint.json'))), lists[6])
+
+        # As a mixed restart reads them: the last, the one before the first step undone, then each step undone.
+        seen, reader = {}, iv1_chain.read_json
+        with mock.patch.object(iv1_chain, 'read_json', side_effect=reader) as reads:
+            for turn in (6, 2, 3, 4, 5, 6):
+                self.assertEqual(iv1_chain.read_checkpoint(refs[turn], seen), lists[turn])
+        self.assertEqual(reads.call_count, 7+3+4)
+
+        with open(moved/'2.checkpoint.json', 'ab') as stream:
+            stream.write(b' ')
+        with self.assertRaisesRegex(iv1_chain.ChainStop, '2.checkpoint.json'):
+            iv1_chain.read_checkpoint(dict(refs[6], path=str(moved/'6.checkpoint.json')))
+
+        # Longer than Python lets a function call itself.
+        name, sha = Path(refs[0]['path']).name, refs[0]['sha256']
+        for turn in range(1100):
+            raw = json.dumps({'since': {'name': name, 'sha256': sha}, 'changed': {'store': {'s': turn}}, 'gone': {}}).encode()
+            name, sha = f'long-{turn}', hashlib.sha256(raw).hexdigest()
+            (folder/name).write_bytes(raw)
+        self.assertEqual(iv1_chain.read_checkpoint({'path': str(folder/name), 'sha256': sha}),
+                         dict(lists[0], store={'s': 1099}))
+
     def test_chain_switch_names_and_capture_arguments(self):
         from atlas_shared.execution.run_settings import SUPPORTED_VARIABLES
 
