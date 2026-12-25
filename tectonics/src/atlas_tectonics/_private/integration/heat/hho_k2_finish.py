@@ -404,6 +404,7 @@ class _Finish:
         self.stock = [e+r for e, r in zip(load, residual, strict=True)]
         self.op = None
         self.psi, self.sides = {}, {}      # the quick search's last potentials and held sides
+        self._decay, self._retry = None, False
         self.stats = dict(solves=0, trees=0, cycles=0, nodes=0, flips=0, fallbacks=0,
                           active=0, factor=(0, 0, 0), slow_bytes=0)
 
@@ -411,6 +412,8 @@ class _Finish:
         return np.array(energies, float)/self.capacity
 
     def admissible(self, stock, active, ideal, rounding, *, raw=False):
+        if not raw:
+            self._decay = None
         t = self.public(stock)
         if not np.isfinite(t).all():
             return False
@@ -431,6 +434,8 @@ class _Finish:
         if raw and misses:
             return False
         signs = _decay(self.ar, self.old, stock, self.cap, t) if self.closed else []
+        if not raw and self.closed:
+            self._decay = signs
         if not all(signs):
             return False
         self.stats.update(issued_1A=True, active_ok=True, active=len(active),
@@ -493,7 +498,8 @@ class _Finish:
     def target(self, i, side):
         l, h = self.box[i]
         bound = l if side < 0 else h
-        return bound-side*min(Q(ulp(float(bound))), (h-l)/2, self.cap[i]*EPS/2)
+        step = Q(ulp(float(bound)))
+        return bound-side*min(step/16 if self._retry else step, (h-l)/2, self.cap[i]*EPS/2)
 
     def energies(self, psi):
         out = []
@@ -664,6 +670,17 @@ class _Finish:
                 error = Refused('no admissible inward issue')
             if not active.any():
                 break       # nothing to hold, so the slower search would find the same
+        if self.closed and self._decay == [True, False, False]:
+            # ulp(bound)/16 lets the saved value round back to the old one while exact energy drops past what the remainder can add.
+            self._retry = True
+            try:
+                result = self.arm(True, self.descend())
+            except Refused:
+                pass
+            else:
+                if result is not None:
+                    self.stats['arm'] = 'exact_Q_flux'
+                    return result
         raise error
 
 

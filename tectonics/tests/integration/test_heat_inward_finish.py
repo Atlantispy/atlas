@@ -237,6 +237,89 @@ class InwardFinish(unittest.TestCase):
             self.assertTrue(info['active_ok'])
         self.assertEqual(budget.reserved_bytes, 0)
 
+    def test_closed_decay_retry_with_nonzero_residual(self):
+        # Balanced ~1e-41 J residuals make margin=0 fail rounded decay, while ulp(bound)/16 passes on the same matrix.
+        residual = [Q(0), Q(-7, 10**41), Q(-9, 10**41), Q(16, 10**41)]
+        args = dict(
+            old=[0.001708984375, 0.00042724609375, 128.0, 0.203125],
+            capacity=[0.0009765625, 0.000244140625, 64.0, 0.125],
+            dt=1.0, source=[0.0]*4, normalized_boundary={},
+            low_energy=[0.0019487001598483364, 0.000488110740681329, 127.95566327384425, 0.24716114572397843],
+            low_T=[1.9954689636846965, 1.9993015938307235, 1.9993072386538164, 1.9772891657918275],
+            low_residual=residual,
+            low_faces=[(0, 1, 0), (0, 2, 0), (1, 2, 0), (2, 3, 0)],
+            low_conductances=[0.03125, 0.03125, 32.0, 2.0],
+            high_F=[0.000152587890625, 0.00390625, 0.000335693359375, -0.1015625],
+            face_ids=['f0', 'f1', 'f2', 'f3'],
+            target=TARGET)
+        orig_target = inward._Finish.target
+        orig_laplacian = inward._Laplacian
+
+        def no_margin(self, i, side):
+            if self._retry:
+                return self.box[i][int(side > 0)]
+            return orig_target(self, i, side)
+
+        budget = WorkBudget(1 << 30)
+        with patch.object(inward._Finish, 'target', no_margin):
+            with self.assertRaisesRegex(inward.Refused, 'no admissible inward issue') as caught:
+                inward.finish(**args, budget=budget)
+            _drop_preserved_workspaces(caught.exception)
+        self.assertEqual(budget.reserved_bytes, 0)
+
+        builds = 0
+
+        def count_laplacian(*a, **kw):
+            nonlocal builds
+            builds += 1
+            return orig_laplacian(*a, **kw)
+
+        seals = []
+        with patch.object(inward, '_Laplacian', count_laplacian):
+            owner, info = inward.finish(**args, budget=budget, _sealed_output=seals)
+        with owner:
+            try:
+                self.assertEqual(builds, 1)
+                self.assertEqual(info['arm'], 'exact_Q_flux')
+                self.assertEqual(info['decay'], [True, True, True])
+                self.assertTrue(info['issued_1A'] and info['active_ok'])
+                bundle = seals[0]
+                net = [Q(0)]*4
+                for i, j, v in bundle.physical_faces:
+                    net[i] += Q(v)
+                    net[j] -= Q(v)
+                self.assertEqual(sum(net), 0)
+                for i, e in enumerate(bundle.corrected_energy_exact):
+                    self.assertEqual(Q(e)-Q(args['old'][i])+net[i], residual[i])
+                    self.assertEqual(Q(bundle.exact_cell_residual[i]), residual[i])
+            finally:
+                finish_issue_owned._clear_sealed_output(seals)
+        self.assertEqual(budget.reserved_bytes, 0)
+
+    def test_closed_zero_conductance_case_solves_via_retry(self):
+        # Previously refused in test_invalid_states because ulp(1.0) failed rounded decay.
+        case = _case() | dict(high_F=[200., 0., 0.], low_conductances=[1., 0., 0.])
+        budget = WorkBudget(1 << 30)
+        seals = []
+        owner, info = inward.finish(**case, budget=budget, _sealed_output=seals)
+        with owner:
+            try:
+                self.assertEqual(info['arm'], 'exact_Q_flux')
+                self.assertEqual(info['decay'], [True, True, True])
+                self.assertTrue(info['issued_1A'] and info['active_ok'])
+                bundle = seals[0]
+                net = [Q(0)]*len(case['old'])
+                for i, j, v in bundle.physical_faces:
+                    net[i] += Q(v)
+                    net[j] -= Q(v)
+                self.assertEqual(sum(net), 0)
+                for i, e in enumerate(bundle.corrected_energy_exact):
+                    self.assertEqual(Q(e)-Q(case['old'][i])+net[i], case['low_residual'][i])
+                    self.assertEqual(Q(bundle.exact_cell_residual[i]), case['low_residual'][i])
+            finally:
+                finish_issue_owned._clear_sealed_output(seals)
+        self.assertEqual(budget.reserved_bytes, 0)
+
     def test_parallel_edges_and_incompatible_ties(self):
         stats = dict(nodes=0, trees=0, cycles=0)
         # Exactly one of two parallel faces must move for both owners.
@@ -253,7 +336,6 @@ class InwardFinish(unittest.TestCase):
     def test_invalid_states(self):
         for change, reason in [
             (dict(low_conductances=[0., 0., 1.]), 'floating'),
-            (dict(high_F=[200., 0., 0.], low_conductances=[1., 0., 0.]), 'no admissible inward issue'),
             (dict(normalized_boundary={'a': ('power', 1.)}), 'outward power'),
             (dict(source=[200.]*4), 'empty clamped box')]:
             budget = WorkBudget(1 << 30)

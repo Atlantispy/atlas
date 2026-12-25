@@ -2048,7 +2048,13 @@ the solver's working vectors, if any, were held in memory or on disk.
    changed active set still exits the inner loop without that test. The
    correction uses one step (h = 1). Closed source-free steps require
    non-increase of the quadratic measure for exact, rounded-stock and exposed
-   values. Failure to find an admissible ledger (including an exact
+   values. When a closed step fails every primary search solely on the rounded
+   and exposed decay checks (`[True, False, False]`), the solver retries once
+   from the slower convex search with `exact_Q_flux`, reusing the same
+   Laplacian and holding active cells at `ulp(bound) / 16` inside their bounds
+   (capped by half the box width and `cap * EPS / 2`); primary and non-closed
+   steps keep `ulp(bound)`, and no admissibility, conservation or decay
+   tolerance is relaxed. Failure to find an admissible ledger (including an exact
    consecutive-float lattice gap) stops the solve. The issuer seals the selected
    paired transfers, stocks and retained residual for projection and checkpoint
    storage.
