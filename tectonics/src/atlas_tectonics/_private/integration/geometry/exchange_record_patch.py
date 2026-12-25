@@ -131,7 +131,7 @@ def finish_proposal(proposal, budget, inputs, *, spatial_graph=None, origin=None
                     pieces = {key: raw[start+a:start+b] for key, (a, b) in spans.items()}
                 parts = (outer, *pieces.values())
                 charge = sum(_decode_charge_funded(part, budget) for part in parts)
-                inputs.enter_context(budget.reserve(charge, category='spatial-exchange-finite-proposal'))
+                inputs.enter_context(_workspace(budget, charge, 'spatial-exchange-finite-proposal'))
                 with _workspace(budget, max(map(_decode_workspace, parts)), 'spatial-exchange-finite-proposal-decode'):
                     overlay = live_spatial_patch.remaining(spatial_graph, spans)
                     for child in overlay.values():
@@ -144,8 +144,8 @@ def finish_proposal(proposal, budget, inputs, *, spatial_graph=None, origin=None
         if chunks is not None:
             inputs.enter_context(_workspace(budget, chunks.total_bytes, 'spatial-exchange-proposal-join'))
         encoded = proposal._encoded
-        inputs.enter_context(budget.reserve(_decode_charge_funded(encoded, budget),
-                                            category='spatial-exchange-finite-proposal'))
+        inputs.enter_context(_workspace(budget, _decode_charge_funded(encoded, budget),
+                                        'spatial-exchange-finite-proposal'))
         with _workspace(budget, _decode_workspace(encoded), 'spatial-exchange-finite-proposal-decode'):
             return dict(proposal_id=proposal.proposal_id, **json.loads(encoded))
     result = proposal.record()

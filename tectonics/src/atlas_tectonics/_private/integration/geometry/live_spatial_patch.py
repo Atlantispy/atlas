@@ -9,12 +9,10 @@ import weakref
 
 import numpy as np
 
+from atlas_shared.execution.budgets import _workspace
 from atlas_tectonics._private.codecs.compact_contracts import ContractError
 from atlas_tectonics._private.codecs.content_cache import ChargeSpec
-from atlas_tectonics.integration.resources import _close_consumed_stack, canonical_json, json_sha256
-
-
-input_stack = _close_consumed_stack
+from atlas_tectonics.integration.resources import canonical_json, json_sha256
 
 
 class _FloatSequence:
@@ -485,7 +483,7 @@ def transport_identity(value, budget, cancel=None):
 def transport_access(result, *, scope=_UNSPECIFIED):
     if not is_transport_snapshot(result._snapshot):
         from atlas_tectonics._private.codecs.mesh_tables import _decode_charge
-        with workspace(result._budget, _decode_charge(result._snapshot._metadata)):
+        with _workspace(result._budget, _decode_charge(result._snapshot._metadata), 'record-workspace'):
             record = result.record()
             yield record
             del record
@@ -704,7 +702,7 @@ def record_access(holder, *, scope=_UNSPECIFIED):
         with ExitStack() as held:
             with bytes_payload(holder) as raw:
                 charge = _held_charge(holder) if payload is not None else _decode_charge_funded(raw, holder._resource)
-                held.enter_context(workspace(holder._resource, charge))
+                held.enter_context(_workspace(holder._resource, charge, 'record-workspace'))
                 record = _held_record(holder) if payload is not None else json.loads(raw)
                 del raw
             token = _LEGACY_READS.set(current+((holder, payload, holder._resource, record),))

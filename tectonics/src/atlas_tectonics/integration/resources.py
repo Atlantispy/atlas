@@ -100,17 +100,6 @@ def require(condition, text, error):
         raise error(text)
 
 
-@contextmanager
-def _close_consumed_stack():
-    stack = ExitStack()
-    try:
-        yield stack
-    except BaseException:
-        raise
-    else:
-        stack.close()
-
-
 def _retain_result(obj, size, budget, category):
     lease = budget.reserve(size, category=category)
     lease.__enter__()

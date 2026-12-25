@@ -4,6 +4,7 @@
 the hash of the bytes the issue step writes. Fixture: the one-cell analytical case of
 tools/e4_collar_finite_adoption.py.
 """
+from contextlib import ExitStack
 from fractions import Fraction
 import unittest
 
@@ -79,7 +80,7 @@ class FinishRecordTests(unittest.TestCase):
             partial = owner.finish_record(proposal, result)
             from atlas_tectonics.integration.coupling import spatial_ale as ale
             issued = ale._issue(ale.SpatialALEGraph, graph, budget)
-            with LIVE_SPATIAL.input_stack() as inputs:
+            with ExitStack() as inputs:
                 joined, _, _ = owner._prepare_joined(owner.initial(), graph, donor, [exchange],
                     source_stage_id='source', transport_parent_id='spatial-parent', inputs=inputs, base_graph=issued)
                 chunks = joined._chunks

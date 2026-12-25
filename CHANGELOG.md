@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev724 - 2026-12-25
+
+### Fixed
+
+- **A transport or finish step that fails or is cancelled no longer leaves memory reserved.** The memory is still counted while the error is held, because the failed code still has the data. It is given back when the error is dropped. In one test, a transport step stopped in the solver used to leave 44 MB reserved for good (#145).
+- After such a failure, a record opened for the step is closed at once. Before, it could stay marked as open. Steps that succeed, and their results, don't change (#145).
+
 ## 0.1.0.dev723 - 2026-12-25
 
 ### Fixed

@@ -25,6 +25,7 @@ from atlas_tectonics.regional.caloric import component_sum as _component_sum, co
 from atlas_tectonics._exact_runtime import selected
 from atlas_tectonics._validation import TectonicsError
 from atlas_shared.exact.exact_arithmetic import CarrySum, tree_sum
+from atlas_shared.execution.budgets import _workspace
 from atlas_tectonics.integration.geometry.collar_geometry import _partition
 from atlas_tectonics.integration.heat.mimetic_heat import EXTREMUM, MimeticGeometry, PreparedMimeticHeat3D, _enc, _q
 from atlas_tectonics.integration.coupling.regional_inventory import ComponentRegistry, _width, _project
@@ -293,7 +294,7 @@ def _read_receipt(record, certificate, names, face_names):
 
 def _plm_geometry_provider(geometry, needed_transfers, *, differential_partition, budget, gl3=False):
     from decimal import Decimal, localcontext
-    from atlas_shared.execution.budgets import _ResizableLease, _workspace
+    from atlas_shared.execution.budgets import _ResizableLease
     from atlas_tectonics.integration.geometry import circular_moments as CM
     from atlas_tectonics.integration.geometry import differential_geometry as G
     from atlas_tectonics.integration.geometry import volume_bounds as B
@@ -939,7 +940,8 @@ class PreparedSpatialOwner:
                 transport_request, self._budget, _restore_transport)
             if restored is not None:
                 return restored
-        with LIVE_SPATIAL.input_stack() as inputs, LIVE_SPATIAL.record_access(graph, scope=getattr(self, '_record_scope', None)) as g:
+        # A failed step keeps what the finite proposal reserved while its error is held, then gives it back.
+        with _workspace(self._budget, 0, 'spatial-transport-inputs') as inputs, LIVE_SPATIAL.record_access(graph, scope=getattr(self, '_record_scope', None)) as g:
             r = self._bound(state)
             previous = _carried_start_cells(r, g)
             donor = {k: source.inventory.array(k) for k in source.inventory.array_names}
@@ -1107,7 +1109,7 @@ class PreparedSpatialOwner:
             return J.forward(self, step, mesh, boundary=boundary,
                 absolute_residual_target=absolute_residual_target, execution=execution,
                 store=checkpoint_store, cancel=cancel)
-        with LIVE_SPATIAL.input_stack() as _live_inputs, LIVE_SPATIAL.cells_access(step.graph, scope=getattr(self, '_record_scope', None)) as g:
+        with ExitStack() as _live_inputs, LIVE_SPATIAL.cells_access(step.graph, scope=getattr(self, '_record_scope', None)) as g:
             t = _live_inputs.enter_context(LIVE_SPATIAL.transport_access(step.result, scope=getattr(self, '_record_scope', None)))
             m = LIVE_SPATIAL.mesh_input(mesh)
             with LIVE_SPATIAL.workspace(self._budget, 65536+1024*(
@@ -1142,7 +1144,7 @@ class PreparedSpatialOwner:
             from atlas_tectonics._private.integration.heat import joined_consumer as J
             return J.finish(self, step, mesh, heat, collar_advance, cancel=cancel)
         scope = _EXCHANGE_RECORD.required_scope(self)
-        with LIVE_SPATIAL.input_stack() as _live_inputs, LIVE_SPATIAL.input_stack() as graph_stack:
+        with ExitStack() as _live_inputs, ExitStack() as graph_stack:
             graph = graph_stack.enter_context(LIVE_SPATIAL.record_access(step.graph, scope=scope))
             if scope is None:
                 scope = LIVE_SPATIAL.active_scope(self._budget)

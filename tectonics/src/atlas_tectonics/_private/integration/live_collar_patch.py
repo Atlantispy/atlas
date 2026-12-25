@@ -5,10 +5,7 @@ from itertools import islice
 from atlas_tectonics._private.codecs.record_views import RecordRef
 from atlas_tectonics._private.integration.geometry import live_spatial_patch as L
 from atlas_tectonics._private.integration.geometry import spatial_validation_patch as V
-from atlas_tectonics.integration.resources import _close_consumed_stack, json_sha256
-
-
-proposal_stack = _close_consumed_stack
+from atlas_tectonics.integration.resources import json_sha256
 
 
 class _Rows(V._Rows):

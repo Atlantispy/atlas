@@ -14,6 +14,7 @@ the companion patch is opt-in and unapplied.
 JSON views follow resources r4. A decoded heat record, and what was borrowed
 from it, is dropped before its view is released.
 """
+from contextlib import ExitStack
 from dataclasses import dataclass
 import json
 from typing import TYPE_CHECKING, Any, cast
@@ -149,7 +150,7 @@ def forward(owner, step, mesh, *, boundary, absolute_residual_target, execution,
 
 def grouped_account(value, owner, step, mesh, *, cancel=None):
     """Owned canonical global projection; complete ledger remains on value."""
-    with LIVE_SPATIAL.input_stack() as _live_inputs, LIVE_SPATIAL.record_access(step.graph, scope=EXCHANGE_RECORD.required_scope(owner)) as graph:
+    with ExitStack() as _live_inputs, LIVE_SPATIAL.record_access(step.graph, scope=EXCHANGE_RECORD.required_scope(owner)) as graph:
         transported = _live_inputs.enter_context(LIVE_SPATIAL.transport_access(step.result, scope=EXCHANGE_RECORD.required_scope(owner)))
         metric = INDEXED.mesh_rows(mesh)
         prior = owner._bound(step.parent)['projection_accounts']['enthalpy_j']
@@ -191,7 +192,7 @@ The heat result remains private; this is not whole-method resource admission.
 """
     from atlas_tectonics.integration.coupling import spatial_owner as O
     req_scope = EXCHANGE_RECORD.required_scope(owner)
-    with LIVE_SPATIAL.input_stack() as _live_inputs, LIVE_SPATIAL.input_stack() as graph_stack:
+    with ExitStack() as _live_inputs, ExitStack() as graph_stack:
         pack_scope: Any = None
         prepacked: Any = None
         if (EXCHANGE_RECORD._compiled_pack_bytes is not None

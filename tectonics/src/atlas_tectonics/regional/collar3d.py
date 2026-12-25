@@ -5,7 +5,7 @@ cut-cell or multi-plate junction law. Initial funding and global transactions
 belong to the source owner. No artificial normal-flux repair is performed.
 SPDX-License-Identifier: AGPL-3.0-only
 """
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from fractions import Fraction
 import math
@@ -549,7 +549,7 @@ class PreparedRegionalCollar3D:
     def transport_from_spatial(self, source, result, graph, *, method, finite_proposal=None, cancel=None):
         """Adopt one explicitly selected issued joint solve; never advect again."""
         from atlas_tectonics.integration.coupling.regional_inventory import _width
-        with LIVE_COLLAR.proposal_stack() as _collar_proposal:
+        with ExitStack() as _collar_proposal:
             data = _collar_proposal.enter_context(LIVE_SPATIAL.transport_access(result))
             with self._operation(cancel), LIVE_SPATIAL.workspace(self._budget, self._work_bytes+8*LIVE_COLLAR.width(data, _width)):
                 with LIVE_COLLAR.layout(self, source, graph) as (geometry, indices):
