@@ -8,6 +8,7 @@ from fractions import Fraction as Q
 from hashlib import sha256
 import json
 import os
+import re
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -83,6 +84,9 @@ def end_octant(budget):
     return funding, bounds, support
 
 
+SEEDED = os.environ.get('PYTHONHASHSEED') == '0' and sys.flags.hash_randomization == 0
+
+
 def assert_seeded_run(case, target, expected_count):
     """Run a seeded unittest target in a fresh PYTHONHASHSEED=0 subprocess and assert exact test count."""
     env = dict(os.environ, PYTHONHASHSEED='0',
@@ -90,4 +94,5 @@ def assert_seeded_run(case, target, expected_count):
     done = subprocess.run([sys.executable, '-B', '-m', 'unittest', '-q', target],
                           env=env, capture_output=True, text=True, timeout=600)
     case.assertEqual(done.returncode, 0, done.stderr[-2000:])
-    case.assertIn(f'Ran {expected_count} test', done.stderr)
+    case.assertRegex(done.stderr, rf'\bRan {expected_count} tests?\b')
+    case.assertNotIn('skipped=', done.stderr)

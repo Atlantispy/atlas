@@ -1,7 +1,5 @@
 """#91 Slice 3: the final trace and exact closure are a save game (PreparedDifferentialIteration.saved_certify)."""
 import json
-import os
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -14,11 +12,9 @@ from atlas_tectonics.integration.coupling import spatial_ale as A
 from atlas_tectonics.integration.geometry import differential_coupling as DC
 from atlas_tectonics.integration.geometry import differential_trace as T
 if __package__ == 'integration':
-    from fixtures.differential_fixtures import assert_seeded_run
+    from fixtures.differential_fixtures import SEEDED, assert_seeded_run
 else:
-    from ..fixtures.differential_fixtures import assert_seeded_run
-
-SEEDED = os.environ.get('PYTHONHASHSEED') == '0' and sys.flags.hash_randomization == 0
+    from ..fixtures.differential_fixtures import SEEDED, assert_seeded_run
 SURFACES = {'face-a': (1, 'top')}
 SETTINGS = ['64', '1/10', '1/100', [10, 0, 3], 10000, 10000]
 

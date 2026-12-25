@@ -4,9 +4,7 @@ from copy import deepcopy
 from fractions import Fraction as Q
 import gc
 import json
-import os
 from pathlib import Path
-import sys
 import traceback
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace as NS
@@ -22,11 +20,9 @@ from atlas_tectonics.integration.geometry import differential_ale as ALE
 from atlas_tectonics.integration.geometry import differential_geometry as D
 from atlas_tectonics.integration.parallel import profile as PF
 if __package__ == 'integration':
-    from fixtures.differential_fixtures import assert_seeded_run, ident as _ident, octant, qenc as _qenc
+    from fixtures.differential_fixtures import SEEDED, assert_seeded_run, ident as _ident, octant, qenc as _qenc
 else:
-    from ..fixtures.differential_fixtures import assert_seeded_run, ident as _ident, octant, qenc as _qenc
-
-SEEDED = os.environ.get('PYTHONHASHSEED') == '0' and sys.flags.hash_randomization == 0
+    from ..fixtures.differential_fixtures import SEEDED, assert_seeded_run, ident as _ident, octant, qenc as _qenc
 
 
 def _rows(budget):

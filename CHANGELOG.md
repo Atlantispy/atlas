@@ -3,6 +3,17 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev738 - 2026-12-25
+
+### Fixed
+
+- `differential_fixtures.py` now exports `SEEDED`, matches `\bRan {expected_count} tests?\b`, and rejects `'skipped='` in `assert_seeded_run` stderr; all five seeded test modules import `SEEDED` from it instead of duplicating the definition (`#141`).
+- `test_finite_finish_record.py` adds `CancelledError` failure tests on `finish_record` and on `PreparedSpatialOwner.finish` (including `finish_proposal`, for direct and compact proposals) confirming reserved bytes return to the starting balance after dropping the escaping error (`#145`).
+- `test_regional_solver_selection3d.py` adds a positive `evolution.prepare(mechanics_method='multigrid', pressure_space='q1-p0')` check, and `test_regional_multigrid3d.py` asserts exact equality with `multigrid3d.CELL_PRESSURE_SCHUR` (`#138`).
+- `test_i04_feedback.py` removes stale `P2(e)` / `P1(3)` docstring labels and exercises `B.commit` plus `B.verify_driving` refusal (`STALE`, `'endpoint'`) on an interval solved without its parent (`#144`).
+- `test_i03_transfer.py` checks `i03-overlap-rows` peak reservations against row, deformed/sweep and pair counts, checks `T._restored_step` matches the `i03-sphere-step` peak, and runs tight-budget (`limit - 1` refusal and exact `limit` success with `reserved_bytes == 0`) checks on a mesh motion and on `T._restored_step` (`#141`).
+- `docs/SHARED_ENGINEERING.md` updates the `differential_fixtures.py` row to document `SEEDED`, the `'skipped='` check, and which test modules call `assert_seeded_run`.
+
 ## 0.1.0.dev737 - 2026-12-25
 
 ### Fixed

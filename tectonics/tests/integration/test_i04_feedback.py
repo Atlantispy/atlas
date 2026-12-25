@@ -445,7 +445,7 @@ class IssuedResultProvenance(unittest.TestCase):
 
 
 class _Provenance:
-    """Rulings P1 and P2(e) on an I02 ledger: the coupled route reads and replays the parent commit's record itself
+    """Ruling P1 on an I02 ledger: the coupled route reads and replays the parent commit's record itself
     (``step``), and ``verify_driving`` solves each committed interval again from its verified parent and compares the
     endpoint. A malformed record refuses by name; an interval that does not converge commits nothing.
     Multi-interval chains use the one-sided belt on the carrier (mid-build ruling, 4 October 2026). Split into five
@@ -564,7 +564,7 @@ class ProvenanceChain(_Provenance, unittest.TestCase):
 
 class ProvenanceForged(_Provenance, unittest.TestCase):
     def test_an_honest_cache_never_certifies_forged_fields(self):
-        """Ruling P1(3): the plain path accepts a record with forged labels, cumulative strain, heat bound or P5, but
+        """The plain path accepts a record with forged labels, cumulative strain, heat bound or P5, but
         a cache from an honest ledger never certifies it."""
         honest = self.first.advance.declared_driving()
         edits = (('labels', lambda r: r.update(labels=[])),
@@ -619,6 +619,17 @@ class ProvenanceRefusals(_Provenance, unittest.TestCase):
         self.assertEqual(ledger.head().key, head.key)
         outcome = self.plain(ledger, orphan)
         self.assertEqual(outcome.status, K.COMPLETED, outcome.reason)
+        # B.commit also accepts an interval solved without its parent (same head), while verify_driving refuses replay.
+        committed = self.make('dropped-commit')
+        B.commit(committed, self.first, deadline=time.perf_counter()+600.)
+        head = committed.head()
+        orphan = B.coupled_interval(committed.sphere(head), committed.moving(head), self.inputs,
+                                    interval=B.next_interval(committed))
+        verified = B.commit(committed, orphan, deadline=time.perf_counter()+600.)
+        self.assertEqual(verified.status, B.PRODUCED)
+        with self.assertRaises(B.FeedbackRefused) as caught:
+            B.verify_driving(committed, committed.head())
+        self.assertEqual((caught.exception.code, caught.exception.detail), (B.STALE, 'endpoint'))
 
     def test_a_malformed_record_refuses_by_name(self):
         honest = self.first.advance.declared_driving()

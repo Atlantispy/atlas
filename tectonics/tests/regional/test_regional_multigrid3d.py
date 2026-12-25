@@ -282,7 +282,7 @@ class MultigridPlanTests(unittest.TestCase):
                     plan.with_viscosity(eta, material_source='changed') as changed:
                 self.assertTrue(changed.statistics()['geometry_reused'])
                 self.assertEqual(changed.plan_id, fresh.plan_id)
-                self.assertNotEqual(fresh.descriptor()['solver']['schur'], multigrid3d.SETTINGS['schur'])
+                self.assertEqual(fresh.descriptor()['solver']['schur'], multigrid3d.CELL_PRESSURE_SCHUR)
                 exact, cold, reused = (reference.solve(p, force=force) for p in (direct, fresh, changed))
             for name in cold.array_names:
                 assert_array_equal(reused.array(name), cold.array(name))

@@ -39,11 +39,9 @@ from atlas_tectonics.integration.geometry import (
 )
 from atlas_tectonics.regional.execution3d import PreparedRegionalStokes3D, SIDES
 if __package__ == 'integration':
-    from fixtures.differential_fixtures import assert_seeded_run
+    from fixtures.differential_fixtures import SEEDED, assert_seeded_run
 else:
-    from ..fixtures.differential_fixtures import assert_seeded_run
-
-SEEDED = os.environ.get('PYTHONHASHSEED') == '0' and sys.flags.hash_randomization == 0
+    from ..fixtures.differential_fixtures import SEEDED, assert_seeded_run
 
 
 class _Stop(Exception):

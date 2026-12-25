@@ -325,6 +325,9 @@ class AdmissionPredictionTests(unittest.TestCase):
         with reference.prepare(method='multigrid', budget=named, **options) as plan:
             self.assertEqual(plan.method, 'multigrid')
             self.assertEqual(record['admission']['multigrid']['bytes'], named.peak_reserved_bytes)
+        with evolution.prepare(mechanics_method='multigrid', budget=WorkBudget(limit), **options) as plan:
+            self.assertEqual(plan.descriptor()['mechanics_method'], 'multigrid')
+            self.assertEqual(plan.descriptor()['pressure_space'], 'q1-p0')
         # At 5³ the multigrid estimate fits 112 MiB but enriched GMRES does not.
         tight = WorkBudget(112 << 20)
         with self.assertRaisesRegex(MemoryLimitError, 'gmres is not admitted'):

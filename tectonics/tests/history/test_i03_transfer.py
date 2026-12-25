@@ -1245,6 +1245,62 @@ class ResourceTests(unittest.TestCase):
         restored = T.restored(self.state, metadata, arrays, budget=budget)
         self.assertEqual(restored.state_id, step.state.state_id)
         self.assertEqual(budget.reserved_bytes, 0)
+        # Combined motion_rows + mesh_rows + completed_rows and _restored_step under a tight budget.
+        face = next(f for f in step.state.network.faces if len(f.vertex_ids) == 4)
+        a, b, c, d = face.vertex_ids
+        faces = tuple(item for item in step.state.network.faces if item.face_id != face.face_id)
+        mesh = T.Mesh(faces+(S.Face(face.face_id+'-a', face.plate_id, (a, b, c)),
+                             S.Face(face.face_id+'-b', face.plate_id, (a, c, d))))
+        motion = F.one_plate_motion(TURN, mesh=mesh)
+        mesh_budget = F.budget()
+        mesh_step = T.advance(self.state, motion, end_time_s=MYR, budget=mesh_budget)
+        mesh_meta, mesh_arrays = {'sphere': mesh_step.record(), 'transfers': []}, mesh_step.arrays()
+        # Independent i03-overlap-rows peaks from row, deformed/sweep and pair counts.
+        moved = T._moved(self.state.network, motion, None)
+        by_plate = {}
+        for fid, plate in moved.deformed:
+            by_plate.setdefault(plate, []).append(fid)
+        last_plate, last_ids = sorted(by_plate.items())[-1]
+        last_quads = sum(1 for _, owner, _ in moved.swept if owner == last_plate)
+        last_idx = {fid: i for i, fid in enumerate(self.state.network.face_ids)}[last_ids[-1]]
+        map_donor = mesh_arrays['sphere.map_donor']
+        map_rows = len(map_donor)
+        remap_pairs = len(mesh_arrays['sphere.remap_donor'])
+        rows_on_last = sum(1 for x in map_donor if x == last_idx)
+        expected_adv_overlap = (
+            (map_rows - rows_on_last + len(last_ids) + last_quads) * T.ROW_BYTES
+            + remap_pairs * T.PAIR_BYTES
+            + map_rows * T.ROW_BYTES
+        )
+        expected_res_overlap = map_rows * T.ROW_BYTES
+        adv_peaks = mesh_budget.statistics()['category_peaks']
+        self.assertEqual(adv_peaks['i03-overlap-rows'], expected_adv_overlap)
+        for operation in ('advance', 'restore_step'):
+            if operation == 'advance':
+                limit = mesh_budget.peak_reserved_bytes
+            else:
+                probe = F.budget()
+                T._restored_step(self.state, mesh_meta, mesh_arrays, budget=probe)
+                res_peaks = probe.statistics()['category_peaks']
+                self.assertEqual(res_peaks['i03-overlap-rows'], expected_res_overlap)
+                self.assertEqual(res_peaks['i03-sphere-step'], adv_peaks['i03-sphere-step'])
+                limit = probe.peak_reserved_bytes
+            with self.subTest(mesh_operation=operation):
+                small = WorkBudget(limit-1)
+                with self.assertRaises(MemoryLimitError):
+                    if operation == 'advance':
+                        T.advance(self.state, motion, end_time_s=MYR, budget=small)
+                    else:
+                        T._restored_step(self.state, mesh_meta, mesh_arrays, budget=small)
+                self.assertEqual(small.reserved_bytes, 0)
+                exact = WorkBudget(limit)
+                if operation == 'advance':
+                    got = T.advance(self.state, motion, end_time_s=MYR, budget=exact)
+                    self.assertEqual(got.state.state_id, mesh_step.state.state_id)
+                else:
+                    got, _ = T._restored_step(self.state, mesh_meta, mesh_arrays, budget=exact)
+                    self.assertEqual(got.state.state_id, mesh_step.state.state_id)
+                self.assertEqual(exact.reserved_bytes, 0)
 
     def test_cancellation_stops_a_step_at_any_poll_and_issues_nothing(self):
         cancel = threading.Event()

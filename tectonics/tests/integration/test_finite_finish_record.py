@@ -4,16 +4,19 @@
 the hash of the bytes the issue step writes. Fixture: the one-cell analytical case of
 tools/e4_collar_finite_adoption.py.
 """
+from concurrent.futures import CancelledError
 from contextlib import ExitStack
 from fractions import Fraction
+import gc
 import unittest
+from unittest import mock
 
 from threadpoolctl import threadpool_limits
 
 from atlas_tectonics.integration.coupling.spatial_reservoir import PreparedFiniteStocks
 from atlas_tectonics.integration.coupling.spatial_transport import PreparedSpatialTransport
 from atlas_tectonics.integration.heat.mimetic_heat import _enc
-from atlas_shared.execution.budgets import WorkBudget
+from atlas_shared.execution.budgets import WorkBudget, _drop_preserved_workspaces
 
 NAMES = ('component_mass_kg:0', 'component_mass_kg:1', 'enthalpy_j', 'tracer:damage', 'tracer:accumulated_strain_ii')
 NONNEGATIVE = tuple(name for name in NAMES if name != 'enthalpy_j')
@@ -120,6 +123,141 @@ class FinishRecordTests(unittest.TestCase):
         finally:
             scope.close()
         self.assertEqual(compact_budget.reserved_bytes, 0)
+
+    def test_failed_finish_record_releases_reservations(self):
+        from atlas_tectonics._private.codecs.content_cache import create_retained_scope
+        from atlas_tectonics._private.integration.geometry import live_spatial_patch as LIVE_SPATIAL
+
+        graph = dict(cells=[dict(cell_id='physical', kind='exterior', start_volume_m3=_enc(1), end_volume_m3=_enc(2))],
+                     transfers=[], source='independently declared analytical one-cell fixture',
+                     physical_measure_receipts=[{'source_sha256': 'a' * 64}])
+        stock = dict(stock_id='ridge', kind='source', lineage=dict(source='declared analytical stock:ridge'),
+                     volume_m3=_enc(1), exact=dict(zip(NAMES, map(_enc, (3, 1, -2, 0, 0)), strict=True)))
+        donor = {name: (amount,) for name, amount in
+                 zip(NAMES, (Fraction(3, 2), Fraction(1, 2), Fraction(3), Fraction(0), Fraction(0)), strict=True)}
+        exchange = dict(stock_id='ridge', physical_cell_id='physical', direction='supply', face_id='ridge:wall',
+                        volume_m3=_enc(1), physical_certificate_id='analytic unit wall')
+        for compact in (False, True):
+            with self.subTest(compact=compact):
+                budget = WorkBudget(64 << 20)
+                scope = create_retained_scope(budget, process_epoch=f'finish-fail-{compact}') if compact else None
+                try:
+                    with PreparedFiniteStocks('finish registry', [stock], field_names=NAMES,
+                                              nonnegative_fields=NONNEGATIVE, budget=budget) as owner:
+                        ctx = LIVE_SPATIAL.construction(scope, budget=budget) if compact else ExitStack()
+                        with ctx:
+                            proposal = owner.prepare(owner.initial(), graph, donor, [exchange],
+                                                     source_stage_id='source', transport_parent_id='spatial-parent')
+                            augmented, stocks = proposal._transport_inputs()
+                            with threadpool_limits(1), PreparedSpatialTransport(augmented, budget=budget) as operator:
+                                result = operator.advance(stocks, state_id='spatial-parent', source_stage_id='source',
+                                                          max_projection_errors=dict.fromkeys(NAMES, Fraction(1, 10**11)),
+                                                          nonnegative_fields=NONNEGATIVE)
+                        with mock.patch.object(owner, '_finished_record', side_effect=CancelledError('stopped')):
+                            with self.assertRaises(CancelledError) as caught:
+                                owner.finish_record(proposal, result)
+                        exc = caught.exception
+                        del proposal, result, augmented, stocks
+                finally:
+                    if scope is not None:
+                        scope.close()
+                _drop_preserved_workspaces(exc)
+                del exc, caught
+                gc.collect()
+                self.assertEqual(budget.reserved_bytes, 0)
+
+    def test_failed_spatial_owner_finish_releases_reservations(self):
+        from types import SimpleNamespace
+        import numpy as np
+        from atlas_tectonics._private.codecs.content_cache import create_retained_scope
+        from atlas_tectonics._private.integration.geometry import exchange_record_patch as ER
+        from atlas_tectonics._private.integration.geometry import live_spatial_patch as LIVE_SPATIAL
+        from atlas_tectonics.integration.coupling import spatial_ale as ale
+        from atlas_tectonics.integration.coupling import spatial_owner as SO
+
+        graph = dict(cells=[dict(cell_id='physical', kind='exterior', source_key=['p0', 0],
+                                 start_volume_m3=_enc(1), end_volume_m3=_enc(2))],
+                     transfers=[], source='independently declared analytical one-cell fixture',
+                     physical_measure_receipts=[{'source_sha256': 'a' * 64}],
+                     end_time_s=_enc(1), end_support_id='sup-1', trajectory_id='traj-1',
+                     trajectory={'segments': []}, grid_id='grid-1')
+        stock = dict(stock_id='ridge', kind='source', lineage=dict(source='declared analytical stock:ridge'),
+                     volume_m3=_enc(1), exact=dict(zip(NAMES, map(_enc, (3, 1, -2, 0, 0)), strict=True)))
+        donor = {name: (amount,) for name, amount in
+                 zip(NAMES, (Fraction(3, 2), Fraction(1, 2), Fraction(3), Fraction(0), Fraction(0)), strict=True)}
+        exchange = dict(stock_id='ridge', physical_cell_id='physical', direction='supply', face_id='ridge:wall',
+                        volume_m3=_enc(1), physical_certificate_id='analytic unit wall')
+        metric = {'cells': [{'logical_cell_id': 'physical'}]}
+        mesh = SimpleNamespace(geometry_id='mesh-1')
+        heat = SimpleNamespace(
+            result_id='h-1',
+            descriptor=lambda: {'exact_cell_storage_residual_j': [_enc(0)]},
+            plan_descriptor=lambda: {},
+            array=lambda _k: np.array([1.0], dtype=np.float64),
+        )
+        collar = SimpleNamespace(
+            state=SimpleNamespace(result_id='col-1', fields=SimpleNamespace(array=lambda _k: np.array([0.0])))
+        )
+        for compact in (False, True):
+            with self.subTest(compact=compact):
+                budget = WorkBudget(64 << 20)
+                scope = create_retained_scope(budget, process_epoch=f'so-finish-fail-{compact}') if compact else None
+                try:
+                    with PreparedFiniteStocks('finish registry', [stock], field_names=NAMES,
+                                              nonnegative_fields=NONNEGATIVE, budget=budget) as finite:
+                        ctx = LIVE_SPATIAL.construction(scope, budget=budget) if compact else ExitStack()
+                        with ctx:
+                            proposal = finite.prepare(finite.initial(), graph, donor, [exchange],
+                                                      source_stage_id='source', transport_parent_id='spatial-parent')
+                            augmented, stocks = proposal._transport_inputs()
+                            with threadpool_limits(1), PreparedSpatialTransport(augmented, budget=budget) as operator:
+                                result = operator.advance(stocks, state_id='spatial-parent', source_stage_id='source',
+                                                          max_projection_errors=dict.fromkeys(NAMES, Fraction(1, 10**11)),
+                                                          nonnegative_fields=NONNEGATIVE)
+                            issued_graph = ale._issue(ale.SpatialALEGraph, graph, budget)
+                        owner = object.__new__(SO.PreparedSpatialOwner)
+                        owner.owner_id, owner._names, owner._budget = 'owner-1', NAMES, budget
+                        owner._funding, owner._finite = SimpleNamespace(funding_id='f-1'), finite
+                        owner._measure_policy, owner._heat_label = {'schema': 'v1'}, 'hybrid-mimetic'
+                        if compact:
+                            owner._record_scope = scope
+                        owner._bound = lambda _s: dict(intervals=0, projection_accounts={k: _enc(0) for k in NAMES})
+                        owner._issue = lambda rec: SimpleNamespace(state_id='st-1', record=rec)
+                        step = SimpleNamespace(
+                            parent=SimpleNamespace(state_id='p-0'),
+                            graph=issued_graph,
+                            result=result,
+                            source=SimpleNamespace(
+                                result_id='src-1',
+                                source_stage=SimpleNamespace(source_audit=SimpleNamespace(result_id='a-1')),
+                            ),
+                            finite_proposal=proposal,
+                            measure_audit=b'{}',
+                        )
+                        base = budget.reserved_bytes
+                        stop = (mock.patch.object(SO._EXCHANGE_RECORD, 'build_advance',
+                                                  side_effect=CancelledError('stopped'))
+                                if compact else
+                                mock.patch.object(ER, 'json',
+                                                  SimpleNamespace(loads=mock.Mock(side_effect=CancelledError('stopped')))))
+                        with mock.patch.object(LIVE_SPATIAL, 'mesh_input', lambda _m: metric), \
+                             mock.patch.object(LIVE_SPATIAL, 'mesh_value', lambda _m, _met: {'mesh': 'm'}), \
+                             stop:
+                            with self.assertRaises(CancelledError) as caught:
+                                owner.finish(step, mesh, heat, collar)
+                        exc = caught.exception
+                        held = budget.reserved_bytes
+                        self.assertGreater(held, base)
+                        _drop_preserved_workspaces(exc)
+                        del exc, caught
+                        gc.collect()
+                        self.assertEqual(budget.reserved_bytes, base)
+                        del step, issued_graph, proposal, result, augmented, stocks
+                finally:
+                    if scope is not None:
+                        scope.close()
+                gc.collect()
+                self.assertEqual(budget.reserved_bytes, 0)
 
 
 if __name__ == '__main__':

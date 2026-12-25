@@ -1,7 +1,5 @@
 """#91 Slice 1 part A: the END mesh's certified measures save to, and resume from, the completed-query store."""
 from fractions import Fraction as Q
-import os
-import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -10,11 +8,9 @@ from atlas_shared.execution import budgets as R
 from atlas_tectonics.integration import endpoint_checkpoints as EC
 from atlas_tectonics.integration.geometry import differential_mesh as H
 if __package__ == 'integration':
-    from fixtures.differential_fixtures import assert_seeded_run, end_octant
+    from fixtures.differential_fixtures import SEEDED, assert_seeded_run, end_octant
 else:
-    from ..fixtures.differential_fixtures import assert_seeded_run, end_octant
-
-SEEDED = os.environ.get('PYTHONHASHSEED') == '0' and sys.flags.hash_randomization == 0
+    from ..fixtures.differential_fixtures import SEEDED, assert_seeded_run, end_octant
 
 
 class _Stop(Exception):
