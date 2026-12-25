@@ -747,20 +747,17 @@ class PreparedSpatialOwner:
                 errors = {key: tuple(map(_q, row['geometry_volume_error_m3']))
                           for key, row in carried.items()}
                 errors.update({row['cell_id']: (Q(0), Q(0)) for row in b['cells'] if row['kind'] == 'collar'})
-                dual = {}
-                if self._measure_policy is not None:
-                    booked = {}
-                    for row in b['cells']:
-                        key = row['cell_id']
-                        if row['kind'] == 'algebraic-port':
-                            continue
-                        starts.setdefault(key, Q(0))
-                        booked[key] = (_q(r['native_material_quadrature_m3'][row['index']])
-                            if row['kind'] == 'collar' else
-                            _q(carried[key]['exact'][B_NAME]) if key in carried else Q(0))
-                    dual['material_quadrature_m3'] = booked
-                return close_differential_ale(bounds, starts, retained,
-                    geometry_volume_errors=errors, budget=self._budget, **dual)
+                booked = {}
+                for row in b['cells']:
+                    key = row['cell_id']
+                    if row['kind'] == 'algebraic-port':
+                        continue
+                    starts.setdefault(key, Q(0))
+                    booked[key] = (_q(r['native_material_quadrature_m3'][row['index']])
+                        if row['kind'] == 'collar' else
+                        _q(carried[key]['exact'][B_NAME]) if key in carried else Q(0))
+                return close_differential_ale(bounds, starts, retained, budget=self._budget,
+                    geometry_volume_errors=errors, material_quadrature_m3=booked)
             return close_spatial_ale(bounds, starts, budget=self._budget)
 
     def transport(self, state, source, graph, *, finite_exchanges=None, cancel=None,

@@ -3,11 +3,17 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev719 - 2026-12-25
+
+### Removed
+
+- **The older way of choosing cell volumes, whose exact numbers grew with every interval.** Atlas used it only for a world with no separate record of material volume. Every interval run has kept that record since it was first published, so no run could reach the older code. Interval runs already use the route whose numbers stay short, so their results don't change (#144).
+
 ## 0.1.0.dev718 - 2026-12-25
 
 ### Performance
 
-- **The check before each interval no longer slows down as a run gets longer.** From the third interval on, Atlas read every earlier interval's records again and kept them all in memory, once before calculating and again in the check afterwards. Each interval passed this check when the next one started, so Atlas now reads only the previous interval's records and the starting state's run record. With 500 made-up intervals that each depend on all earlier ones, one check went from 7.3 s and 160 MB to 0.02 s and 0.4 MB. The first two intervals work as before (#144).
+- **The check before each interval no longer rereads every earlier interval.** From the third interval on, Atlas read every earlier interval's records again and kept them all in memory, once before calculating and again in the check afterwards. Each interval passed this check when the next one started, so Atlas now reads only the previous interval's records and the starting state's run record. With 500 made-up intervals that each depend on all earlier ones, one check went from 7.3 s and 160 MB to 0.02 s and 0.4 MB. The first two intervals work as before (#144).
 - Each interval's run record now links to the starting state and the previous interval, not to every interval between them. Records from older versions still work.
 
 ## 0.1.0.dev717 - 2026-12-25
@@ -22,7 +28,7 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 
 ### Fixed
 
-- **Exporting an interval's result no longer stops near 9,000 intervals.** The exporter had a fixed 256 MiB to read with, and opening a long run's catalogue needs more. It now uses the memory `ATLAS_RESOURCES` allows: by default, the machine's free memory less 2 GiB. It still has 256 MiB where the optional `psutil` package isn't installed. If the `ATLAS_RESOURCES` value isn't valid, the export says so (#144).
+- **Exporting an interval's result no longer stops near 9,000 intervals.** The exporter had a fixed 256 MiB to read with, and opening a long run's catalogue needs more. It now uses the memory `ATLAS_RESOURCES` allows: by default, the machine's free memory less 2 GiB. It still has 256 MiB where the optional `psutil` package isn't installed. With `psutil` installed, the export also says when the `ATLAS_RESOURCES` value isn't valid (#144).
 - **Atlas can run and restart from a deeper Windows folder.** A saved geometry file was first written under a temporary name longer than its own, and a restart moved leftovers into a folder with a long name, `resume-aside-1`. Both names are now short. The longest path a run needs is 100 characters below the Atlas home, down from 112, the same as the bundled Python needs. So a home of up to 158 characters works without Windows' long-path setting, up from 146 (#144).
 - A restart's leftovers now go into `a1`, `a2` and so on in the Atlas home. Folders named `resume-aside-1` by older versions stay where they are, and a restart that was already using one still finds it. Saved files keep their names.
 
@@ -41,7 +47,7 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - **The older boundary-force calculation now counts its memory before using it.** Since dev711 it has had no limit on boundary edges, and nothing counted the memory it used. It now books memory for the whole mesh and the boundary before the large tables are built: the material trace, layer columns, strength rows, belt columns and responses, and the plate matrices. If the budget is too small, it stops with a memory error, and what it had booked is given back once that error has been handled. In every small and medium test world tried, real memory stayed below the booking, and the results were identical. No Earth-scale world was run (#144).
 - An interval no longer keeps the last belt tables while it builds the next ones. On a small test world, that cut its real peak memory from 17.7 to 12.4 MB.
 - `coupled_interval`, `step` and `verify_driving` accept a `budget`. Without one, they now use the memory `ATLAS_RESOURCES` allows: by default, the machine's free memory less 2 GiB. Before, the mesh step inside an interval had a fixed 256 MiB, which would have stopped a case of about 6,000 material patches. A saved history opened without a budget now works the same way. The result they return isn't counted. Interval runs don't use this calculation.
-- The 256 MiB still applies where the optional `psutil` package isn't installed, because Atlas can't read the free memory without it. To lift it there, install the `acceptance` extra or pass a `budget`. An `ATLAS_RESOURCES` value that isn't valid now stops these calls with a message; before, they ignored it.
+- The 256 MiB still applies where the optional `psutil` package isn't installed, because Atlas can't read the free memory without it. To lift it there, install the `acceptance` extra or pass a `budget`. With `psutil` installed, an `ATLAS_RESOURCES` value that isn't valid now stops these calls with a message; before, they ignored it.
 
 ## 0.1.0.dev713 - 2026-12-24
 

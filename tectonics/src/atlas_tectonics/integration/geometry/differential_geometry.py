@@ -36,7 +36,6 @@ from time import perf_counter
 from typing import Any, cast
 from atlas_tectonics._exact_runtime import selected as _exact_backend
 from atlas_tectonics._private.integration.geometry import live_spatial_patch as LIVE_SPATIAL
-from atlas_tectonics._private.integration.geometry import live_finite_patch as LIVE_FINITE
 from itertools import chain, pairwise, product
 from contextlib import ExitStack, closing, contextmanager, nullcontext
 
@@ -6142,196 +6141,10 @@ def _close_dual_differential_record(record, start_volumes_m3, material_quadratur
     return closed
 
 
-def _close_differential_record(record, start_volumes_m3, stock_record, budget, geometry_volume_errors=None,
-                                material_quadrature_m3=None, physical_surfaces=None):
-    """Select physical and finite-inventory volumes in ONE circulation.
-
-    This is the private arithmetic seam, not a geometry issuer. Source stock
-    end volume is in [0, V_start]; sink end volume is in [V_start,
-    V_start+sum(incoming upper bounds)]. Thus finite exhaustion constrains the
-    same choice as every physical endpoint and face bound. No closed physical
-    graph is produced first, and no subsequent source addition repairs it.
-    An end enclosure containing zero is not evidence of disappearance. Never
-    release booked material beyond its certified physical stream intervals.
-    """
-    if material_quadrature_m3 is not None:
-        return _close_dual_differential_record(record, start_volumes_m3, material_quadrature_m3,
-            stock_record, budget, geometry_volume_errors, physical_surfaces=physical_surfaces)
-    from atlas_tectonics.integration.coupling import spatial_ale as A
-    rows = stock_record['stocks']
-    stocks = {r['stock_id']: r for r in rows}
-    stock_keys = {'finite-stock:' + key: A._stock_physical_key(row['lineage'])
-                  for key, row in stocks.items()}
-    physical = {r['cell_id'] for r in record['cells'] if r['kind'] != 'algebraic-port'}
-    augmented = LIVE_FINITE.clone_mutable(record, ('cells', 'face_intervals', 'finite_exchange_intervals'), budget=budget)
-    exchanges = augmented.pop('finite_exchange_intervals', [])
-    starts = dict(start_volumes_m3)
-    geometric_starts, decoded = {}, []
-    if geometry_volume_errors is not None:
-        # A true volume is not a booked stock. Preserve its signed interval
-        # relative to the chosen FV representative, rather than resampling it.
-        widths = {key: Q(0) for key in physical}
-        for face in record['face_intervals']:
-            lo, hi = map(W._decode, face['volume_bounds_m3'])
-            for key in (face['donor'], face['receiver']):
-                if key in widths:
-                    widths[key] += hi-lo
-        for face in exchanges:
-            lo, hi = map(W._decode, face['volume_bounds_m3'])
-            decoded.append((lo, hi))
-            widths[face['physical_cell_id']] += hi-lo
-        for row in augmented['cells']:
-            key = row['cell_id']
-            if key not in physical:
-                continue
-            value = Q(starts.get(key, 0))
-            raw = geometry_volume_errors.get(key)
-            if raw is None:
-                raw = (Q(0), Q(0))
-            low, high = map(W._q, raw)
-            true_start = tuple(map(W._decode, row['start_volume_bounds_m3']))
-            low, high = max(low, true_start[0]-value), min(high, true_start[1]-value)
-            geometric_starts[key] = (low, high)
-            true_end = tuple(map(W._decode, row['end_volume_bounds_m3']))
-            row['true_start_volume_bounds_m3'] = row['start_volume_bounds_m3']
-            row['true_end_volume_bounds_m3'] = row['end_volume_bounds_m3']
-            row['start_geometry_volume_error_m3'] = list(map(_qtext, (low, high)))
-            row['start_volume_bounds_m3'] = [_qtext(value)]*2
-            # For any selected face within [l,u], |Ftrue-Fchosen| <= u-l.
-            # This is an outer feasibility range, not a wider physical bound.
-            bound = widths[key]
-            row['end_volume_bounds_m3'] = list(map(_qtext,
-                (max(Q(0), true_end[0]-high-bound), max(Q(0), true_end[1]-low+bound))))
-            if row['kind'] == 'collar':
-                row['end_volume_bounds_m3'] = row['true_end_volume_bounds_m3']
-    maxima, used, face_ids = {}, set(), {r['face_id'] for r in record['face_intervals']}
-    for index, row in enumerate(exchanges):
-        stock = stocks.get(row['stock_id'])
-        direction = row['direction']
-        lo, hi = decoded[index] if decoded else map(W._decode, row['volume_bounds_m3'])
-        stock_id = row['stock_id']; node = 'finite-stock:'+stock_id
-        used.add(stock_id); face_ids.add(row['face_id'])
-        if direction == 'export':
-            maxima[stock_id] = maxima.get(stock_id, Q(0))+hi
-        a, b = (node, row['physical_cell_id']) if direction == 'supply' else (row['physical_cell_id'], node)
-        augmented['face_intervals'].append(dict(face_id=row['face_id'], donor=a, receiver=b,
-            volume_bounds_m3=row['volume_bounds_m3'], finite_exchange=True,
-            physical_certificate_id=row['physical_certificate_id']))
-    for stock_id in sorted(used):
-        stock = stocks[stock_id]; value = W._decode(stock['volume_m3'])
-        if value < 0:
-            raise V.VolumeError('negative retained finite stock volume')
-        node = 'finite-stock:'+stock_id
-        starts[node] = value
-        end = ((Q(0), value) if stock['kind'] == 'source' else
-               (Q(0) if stock['kind'] == 'reservoir' else value, value+maxima.get(stock_id, Q(0))))
-        augmented['cells'].append(dict(cell_id=node, kind='finite-inventory', stock_id=stock_id,
-            start_volume_bounds_m3=[_qtext(value)]*2, end_volume_bounds_m3=list(map(_qtext, end))))
-    # The circulation is a selection inside the certified family. The heat
-    # solve gives a cell to every component with a booked end volume and
-    # needs a certified positive subset of it, so a member is sought that
-    # books no end volume into a component whose certified end volume has no
-    # positive lower bound: first for every such component, then only for
-    # those that also carry no start volume, then in the complete family.
-    # A trial only removes members: a closure found in it belongs to the
-    # original family, and every certificate below is the same.
-    true_end = 'true_end_volume_bounds_m3' if geometry_volume_errors is not None else 'end_volume_bounds_m3'
-    unwitnessed = [row['cell_id'] for row in augmented['cells'] if row['cell_id'] in physical and
-                   not W._decode(row[true_end][0]) and not W._decode(row['end_volume_bounds_m3'][0]) and
-                   W._decode(row['end_volume_bounds_m3'][1])]
-    trials = (unwitnessed, [key for key in unwitnessed if not Q(starts.get(key, 0))])
-    # A component asked to end empty must pass on its whole start volume and
-    # whatever its faces are certified to bring in. Where the certified upper
-    # ends of its outgoing faces cannot carry that, the trial has no member
-    # and is not run: every trial that is run is one complete circulation.
-    incoming, outgoing = {}, {}
-    if unwitnessed:
-        for face in augmented['face_intervals']:
-            low, high = map(W._decode, face['volume_bounds_m3'])
-            incoming[face['receiver']] = incoming.get(face['receiver'], Q(0))+low
-            outgoing[face['donor']] = outgoing.get(face['donor'], Q(0))+high
-    blocked = lambda key: Q(starts.get(key, 0))+incoming.get(key, Q(0)) > outgoing.get(key, Q(0))
-    closed = member = None
-    circulations = 0
-    for number, empty in enumerate(trials):
-        if not empty or number and empty == trials[0] or any(map(blocked, empty)):
-            continue
-        chosen = set(empty)
-        trial = dict(augmented, cells=[dict(row, end_volume_bounds_m3=[row['end_volume_bounds_m3'][0]]*2)
-                                       if row['cell_id'] in chosen else row for row in augmented['cells']])
-        circulations += 1
-        try:
-            closed = A._close_record(trial, starts, budget, stock_keys=stock_keys,
-                                     physical_surfaces=physical_surfaces)
-        except A.GCLInfeasible:
-            continue
-        outer = {row['cell_id']: row['end_volume_bounds_m3'] for row in augmented['cells'] if row['cell_id'] in chosen}
-        for row in closed['cells']+closed['inactive_zero_measure_cells']:
-            if row['cell_id'] in outer:
-                row['end_volume_bounds_m3'] = outer[row['cell_id']]
-        member = ('every component without a certified positive end volume',
-                  'every such component that carries no start volume')[number]
-        break
-    if closed is None:
-        circulations += 1
-        closed = A._close_record(augmented, starts, budget, stock_keys=stock_keys,
-                                 physical_surfaces=physical_surfaces)
-    if unwitnessed:
-        # Present only when such components exist, so other graphs keep their identity.
-        closed['booked_end_selection'] = dict(
-            components_without_certified_positive_end_volume=len(unwitnessed),
-            zero_end_volume_booked_in=member or 'none: the certified family has no such member',
-            circulations=circulations,
-            rule='a member of the same certified circulation family; no bound, stream or volume is changed')
-    if geometry_volume_errors is not None:
-        errors = {key: list(pair) for key, pair in geometric_starts.items()}
-        ports = {r['cell_id']: r['collar_cell_id'] for r in augmented['cells'] if r['kind'] == 'algebraic-port'}
-        for face in closed['selected_face_representatives']:
-            if face.get('partition_total'):
-                continue
-            low, high = map(W._decode, face['volume_bounds_m3'])
-            chosen = W._decode(face['volume_m3'])
-            low, high = low-chosen, high-chosen
-            # Algebraic ports carry no material. Resolve them to the same
-            # physical native owner as the conservative transport does.
-            donor, receiver = ports.get(face['donor'], face['donor']), ports.get(face['receiver'], face['receiver'])
-            if donor in errors:
-                errors[donor][0] -= high; errors[donor][1] -= low
-            if receiver in errors:
-                errors[receiver][0] += low; errors[receiver][1] += high
-        for row in closed['cells']+closed['inactive_zero_measure_cells']:
-            key = row['cell_id']
-            if key not in errors:
-                continue
-            value = W._decode(row['end_volume_m3'])
-            physical_end = tuple(map(W._decode, row['true_end_volume_bounds_m3']))
-            low, high = W._outward_own((max(errors[key][0], physical_end[0]-value),
-                                        min(errors[key][1], physical_end[1]-value)))
-            row['geometry_volume_error_m3'] = list(map(_qtext, (low, high)))
-        closed['geometry_error_method'] = 'true-minus-booked volume; carried signed start error plus original directed stream intervals, intersected with true endpoint geometry'
-    selected = {r['face_id']: r for r in closed['selected_face_representatives']}
-    issued = []
-    for row in exchanges:
-        chosen = selected[row['face_id']]['volume_m3']
-        if W._decode(chosen):
-            issued.append({k: row[k] for k in ('stock_id', 'physical_cell_id', 'direction',
-                                              'face_id', 'physical_certificate_id')} | {'volume_m3': chosen})
-    finite_cells = [r for r in closed['cells']+closed['inactive_zero_measure_cells'] if r['kind'] == 'finite-inventory']
-    closed['cells'] = [r for r in closed['cells'] if r['kind'] != 'finite-inventory']
-    closed['inactive_zero_measure_cells'] = [r for r in closed['inactive_zero_measure_cells'] if r['kind'] != 'finite-inventory']
-    closed['transfers'] = [r for r in closed['transfers'] if not r.get('finite_exchange')]
-    closed.update(finite_exchanges=issued, finite_exchange_intervals=exchanges,
-        finite_state_id=stock_record['state_id'], finite_owner_id=stock_record['owner_id'],
-        selected_finite_inventory_volumes=finite_cells,
-        physical_outer_boundary='open only at issued finite supply/export interfaces; exact GCL includes retained finite inventories',
-        inventory_selection='finite source caps and sink storage included in the same exact bounded circulation')
-    return closed
-
-
 def _circulation_failure(bounds_id, record, stock_record, start_volumes_m3, geometry_volume_errors, error):
     """Failure-only replay operands of the private closure seam.
 
-    They are the already issued inputs of ``_close_differential_record`` and
+    They are the already issued inputs of ``_close_dual_differential_record`` and
     the exact cut it reported. Nothing is repaired, widened or admitted from
     them; replaying them reproduces the same refusal without native mechanics.
     """
@@ -6346,16 +6159,15 @@ def _circulation_failure(bounds_id, record, stock_record, start_volumes_m3, geom
         outgoing_upper_m3=_qtext(error.outgoing_upper_m3), unsatisfied_m3=_qtext(error.unsatisfied_m3))
 
 
-def close_differential_ale(bounds, start_volumes_m3, finite_stock_state, *, budget,
-                           geometry_volume_errors=None, material_quadrature_m3=None):
+def close_differential_ale(bounds, start_volumes_m3, finite_stock_state, *, budget, geometry_volume_errors,
+                           material_quadrature_m3):
     """Close an issued interval against actual carried geometry and inventory.
 
     Returned graph keeps the physical prefix only. Its immutable selected
     ``finite_exchanges`` is precisely what PreparedFiniteStocks.prepare must
     attach and verify; inventories have already constrained that selection.
-    Explicit material_quadrature_m3 selects the dual route: start_volumes_m3
-    is G, retained errors are true-minus-G and material quadrature B is an
-    independent extensive field. Omission preserves the legacy route.
+    start_volumes_m3 is G, retained errors are true-minus-G and material
+    quadrature B is an independent extensive field.
     """
     from atlas_tectonics.integration.coupling import spatial_ale as A
     with LIVE_SPATIAL.record_access(bounds) as record:
@@ -6364,16 +6176,15 @@ def close_differential_ale(bounds, start_volumes_m3, finite_stock_state, *, budg
         with LIVE_SPATIAL.workspace(budget, 65536+4*(LIVE_SPATIAL.holder_bytes(bounds)-borrowed)
                                     +4*len(finite_stock_state._encoded)):
             try:
-                result = _close_differential_record(record, start_volumes_m3, finite_stock_state.record(), budget,
-                    geometry_volume_errors=geometry_volume_errors, material_quadrature_m3=material_quadrature_m3,
+                result = _close_dual_differential_record(record, start_volumes_m3, material_quadrature_m3,
+                    finite_stock_state.record(), budget, geometry_volume_errors,
                     physical_surfaces=getattr(bounds, '_physical_surfaces', None))
             except A.GCLInfeasible as error:
                 try:
                     failure = _circulation_failure(bounds.bounds_id, record,
                         finite_stock_state.record(), start_volumes_m3, geometry_volume_errors, error)
-                    if material_quadrature_m3 is not None:
-                        failure['material_quadrature_m3'] = {
-                            key: _qtext(Q(value)) for key, value in material_quadrature_m3.items()}
+                    failure['material_quadrature_m3'] = {
+                        key: _qtext(Q(value)) for key, value in material_quadrature_m3.items()}
                     error.circulation_failure = failure
                 except MemoryLimitError:
                     error.add_note('circulation replay omitted: shared memory budget exhausted')

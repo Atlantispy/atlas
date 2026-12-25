@@ -1515,8 +1515,7 @@ def _assemble_graph(record, starts, edges, chosen, *, copy_bounds=False):
     return result
 
 
-def _close_record(record, start_volumes_m3, budget, *,
-                  stock_keys=None, physical_surfaces=None):
+def _close_record(record, start_volumes_m3, budget, *, physical_surfaces=None):
     """Private arithmetic seam; production entry requires issued bounds."""
     rows = record['cells']; transfers = record['face_intervals']
     reservoir = 'volume-endpoint-reservoir'
@@ -1539,13 +1538,13 @@ def _close_record(record, start_volumes_m3, budget, *,
     # is the existing 1024-byte container policy, not a measured heap bound.
     from atlas_tectonics.integration.coupling.regional_inventory import _width
     order_bytes = 65536 + 1024 * (16 * len(rows) + 8 * len(transfers))
-    order_bytes += 8 * _width((stock_keys, physical_surfaces)) + 8 * _physical_region_width(record)
+    order_bytes += 8 * _width(physical_surfaces) + 8 * _physical_region_width(record)
     order_bytes += 8 * sum(_width(r.get('stock_lineage')) for r in rows)
     with LIVE_SPATIAL.workspace(budget, order_bytes) as order_workspace:
         def canonical_choice(order_arena):
             surface_cache = dict(physical_surfaces or {})
-            physical, resolved_ports = _physical_cell_keys(record, stock_keys=stock_keys,
-                physical_surfaces=surface_cache, arena=order_arena, _validated_transfers=True)
+            physical, resolved_ports = _physical_cell_keys(record, physical_surfaces=surface_cache,
+                arena=order_arena, _validated_transfers=True)
             ordered = _physical_order(record, physical, surface_cache, order_arena, edges)
             if ordered is not None:
                 node_order, edge_order = ordered

@@ -96,8 +96,9 @@ def _snap_depth(constraint):
 def _close_graph(bounds, budget):
     """The owner's closure over one carried cell and no finite stock."""
     stock = NS(record=lambda: dict(stocks=[], state_id=_ident('state'), owner_id=_ident('owner')), _encoded=b'')
-    carried = dict(cell_id=_ident('ext0'), volume_m3=_qenc(Q(1, 3)), geometry_volume_error_m3=[_qenc(-1), _qenc(1)])
-    owner = NS(_bound=lambda _: dict(cells=[carried], finite_stock_state=None), _measure_policy=None,
+    carried = dict(cell_id=_ident('ext0'), volume_m3=_qenc(Q(1, 3)), geometry_volume_error_m3=[_qenc(-1), _qenc(1)],
+                   exact=dict(material_quadrature_m3=_qenc(Q(1, 3))))
+    owner = NS(_bound=lambda _: dict(cells=[carried], finite_stock_state=None),
                _finite=NS(restore=lambda _: stock), _budget=budget)
     return PreparedSpatialOwner.close_graph(owner, None, None, bounds)
 
