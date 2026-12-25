@@ -32,7 +32,7 @@ def write(path, raw, *, threads=1, level=LEVEL, digest=True):
     if target.exists():
         raise FileExistsError(target.name)    # early and cheap; the publication below is what decides
     digest = sha256() if digest else None
-    handle, name = tempfile.mkstemp(prefix='.'+target.name+'-', suffix='.tmp', dir=target.parent)
+    handle, name = tempfile.mkstemp(prefix='.', suffix='.tmp', dir=target.parent)     # short: a long path may just fit
     os.close(handle)
     pending = Path(name)
     try:

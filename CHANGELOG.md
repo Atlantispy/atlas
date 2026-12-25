@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev716 - 2026-12-25
+
+### Fixed
+
+- **Exporting an interval's result no longer stops near 9,000 intervals.** The exporter had a fixed 256 MiB to read with, and opening a long run's catalogue needs more. It now uses the memory `ATLAS_RESOURCES` allows: by default, the machine's free memory less 2 GiB (#144).
+- **Atlas can run and restart from a deeper Windows folder.** A saved geometry file was first written under a temporary name longer than its own, and a restart moved leftovers into a folder with a long name, `resume-aside-1`. Both names are now short. The longest path is 100 characters below the Atlas home, down from 112, the same as the bundled Python needs. So a home of up to 158 characters works without Windows' long-path setting, up from 146 (#144).
+- A restart's leftovers now go into `a1`, `a2` and so on in the Atlas home. Folders named `resume-aside-1` by older versions stay where they are, and a restart that was already using one still finds it. Saved files keep their names.
+
 ## 0.1.0.dev715 - 2026-12-24
 
 ### Changed

@@ -321,7 +321,7 @@ Fast-loop r1 (W1+W2), driver only:
          execution identity and audited environment equal the earlier journal's. The acceptance after each step
          runs unchanged on the bytes on disk; only the launch is skipped. Before the first launch the trees must
          hold every checkpointed file unchanged; anything else is a leftover: journaled with digests, then renamed
-         out of the trees into <attempt parent>/resume-aside-N. Never deleted or rewritten. Resume refuses (a
+         out of the trees into <attempt parent>/aN (resume-aside-N before dev716). Never deleted or rewritten. Resume refuses (a
          person decides) if a leftover is an adoption or verdict file or an output of a step journaled as passed,
          or if the earlier journal is RUNNING or INTERRUPTED (step processes may still run).
 
@@ -385,6 +385,7 @@ import ctypes
 import gzip
 import hashlib
 import importlib.util                                    # r39: monitor and gate
+import itertools
 import json
 import math                                              # o4: overlap config
 import os
@@ -1360,6 +1361,12 @@ def _identities_in(value):
     elif type(value) is list:
         for item in value:
             yield from _identities_in(item)
+
+
+def free_aside(home):
+    """The first free folder for a restart's leftovers. Its name is short, so that their long names still fit in a
+    Windows path."""
+    return next(path for index in itertools.count(1) if not os.path.lexists(path := Path(home)/f'a{index}'))
 
 
 def recorded_identities(earlier):
@@ -3239,10 +3246,7 @@ class Chain:
             return
         if not units:
             return
-        number = 1
-        while os.path.lexists(self.attempt.parent/f'resume-aside-{number}'):
-            number += 1
-        aside = self.attempt.parent/f'resume-aside-{number}'
+        aside = free_aside(self.attempt.parent)
         require(not any(inside(aside, root) for root in self.trees.values()), 'the aside folder lies inside a tree')
         manifest = self.journal_dir/'leftovers.json'
         with manifest.open('x', encoding='utf-8') as stream:
@@ -4592,8 +4596,7 @@ class MixedRestart:
         identities, unknown = recorded_identities(chain.earlier)
         require(not unknown and not any(process_alive(identity) for identity in identities),
                 'earlier driver or child still owns the passed output groups')
-        aside = next(path for index in range(1, 10000)
-                     if not os.path.lexists(path := chain.attempt.parent/f'resume-aside-{index}'))
+        aside = free_aside(chain.attempt.parent)
         groups, intervals = {}, []
         active_attempt = tree_inventory(chain.attempt, hashed=False)[2]
         previous_attempt = checkpoint_attempt(accepted[-1])
@@ -4767,8 +4770,7 @@ class MixedRestart:
             if not (c.upgrading() and os.path.lexists(dst)):
                 return dst
             if not again:
-                again.append(next(path for index in range(1, 10000) if not os.path.lexists(
-                    path := c.attempt.parent/f'resume-aside-{index}')))
+                again.append(free_aside(c.attempt.parent))
                 record.setdefault('reopen_asides', []).append(str(again[0]))
             return again[0].joinpath(*parts)
         heat = c.attempt.parent / 'completed-heat'
@@ -4921,7 +4923,7 @@ class ProtectedTransitionOwner:
         home = Path(self.trees['attempt']).parent
         require(same_path(aside.parent, home) and same_path(archive.parent, aside) and
                 not any(inside(aside, root) or inside(root, aside) for root in (*self.trees.values(), access.control)) and
-                aside.name.startswith('resume-aside-'),
+                re.fullmatch(r'(?:a|resume-aside-)\d+', aside.name),
                 'protected archive is outside its assigned aside')
         action = intent['action']
         if action == 'park':

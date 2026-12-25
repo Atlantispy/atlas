@@ -31,7 +31,6 @@ else:
 SCHEMA = 'atlas.interval-result-summary.v1'
 MAX_SUMMARY = 64 << 10
 MAX_RECORD = 1 << 20
-READ_BUDGET = 256 << 20
 PROVENANCE = ('exporter_version', 'workflow_id', 'state_id', 'producer_identity', 'runtime_identity',
               'catalog_sha256')
 KEYS = {'schema', 'interval', 'time_s', 'duration_s', 'plate_angular_velocity_rad_s', 'temperature_k',
@@ -95,12 +94,12 @@ def export(store_directory):
     directory = bridge._path(store_directory, directory=True)
     catalog_path = bridge._path(directory/'interval-catalog.json')
     import atlas_tectonics           # first: a plain checkout finds atlas_shared through it
-    from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
+    from atlas_shared.execution.budgets import MemoryLimitError
     from atlas_tectonics._private.codecs.compact_restart_store import CompactRestartStore
     from atlas_tectonics._private.integration import run_fresh_interval as fresh
     from atlas_tectonics._private.integration.run_prepared_restart import new_retained_scope
-    from atlas_tectonics.integration.resources import is_sha256
-    scope = new_retained_scope(WorkBudget(READ_BUDGET))
+    from atlas_tectonics.integration.resources import is_sha256, machine_budget
+    scope = new_retained_scope(machine_budget(None))
     try:
         with CompactRestartStore.open_catalog(catalog_path, scope=scope) as store:
             interval = store.store_set.head.interval
@@ -126,7 +125,7 @@ def export(store_directory):
             key = endpoint['head']
             metadata, arrays = store.metadata(key), store.get(key)
     except MemoryLimitError as error:
-        raise bridge.ReadError('RESOURCE_LIMIT', 'The store needs more memory than the report tool may use.') from error
+        raise bridge.ReadError('RESOURCE_LIMIT', 'The store needs more memory than this machine has free, or than ATLAS_RESOURCES allows.') from error
     finally:
         scope.close()                                                    # the store closes only its own share
     if arrays is None:

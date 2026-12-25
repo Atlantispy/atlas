@@ -1516,7 +1516,7 @@ class ChainRestartTests(unittest.TestCase):
                          ('cross_version_upgrade', ['package', 'version', 'runtime'], 'not_compared'))
         self.assertEqual([change[f'keeps_{family}'] for family in chain_restart.KEEPS_FAMILIES], [False] * 4)
         self.assertEqual((staged['kept_saves'], change['files']), ([], []))
-        self.assertEqual((pull['home'] / 'resume-aside-1' / 'completed-heat' / 'face.bin').read_text(encoding='utf-8'), 'old build')
+        self.assertEqual((pull['home'] / 'a1' / 'completed-heat' / 'face.bin').read_text(encoding='utf-8'), 'old build')
         self.assertTrue((pull['home'] / iv1_chain.BRAND_FILE).is_file())
         self.assertEqual(doc['not_scientifically_permissible']['upgrade'], change['upgrade'])
         # ... and with nothing changed since, a finished save has nothing to continue
@@ -1757,14 +1757,14 @@ class ChainRestartTests(unittest.TestCase):
         _refresh_delivery_and_config(mixed, logic_tag='logic-v2')
         s2, code, d2 = restart(j_mixed, mixed, '--earliest-affected-step', '5-interval-producer', fail='5-interval-producer')
         self.assertEqual(code, 1)
-        self.assertEqual((mixed['home'] / 'resume-aside-1' / 'queries' / 'q_collide' / 'unit.bin').read_text(encoding='utf-8'), 'old build')
+        self.assertEqual((mixed['home'] / 'a1' / 'queries' / 'q_collide' / 'unit.bin').read_text(encoding='utf-8'), 'old build')
         leftovers(mixed['home'], 'new build')
         s3, code, d3 = restart(Path(s2['journal']), mixed)
         self.assertEqual((code, d3['status']), (0, 'PASS'), d3.get('stop'))
         for unit in ('completed-heat/face.bin', 'queries/q_collide/unit.bin'):
-            self.assertEqual((mixed['home'] / 'resume-aside-1' / unit).read_text(encoding='utf-8'), 'old build')
-            self.assertEqual((mixed['home'] / 'resume-aside-2' / unit).read_text(encoding='utf-8'), 'new build')
-        self.assertEqual(d3['resume']['mixed']['reopen_asides'], [str(mixed['home'] / 'resume-aside-2')])
+            self.assertEqual((mixed['home'] / 'a1' / unit).read_text(encoding='utf-8'), 'old build')
+            self.assertEqual((mixed['home'] / 'a2' / unit).read_text(encoding='utf-8'), 'new build')
+        self.assertEqual(d3['resume']['mixed']['reopen_asides'], [str(mixed['home'] / 'a2')])
         self.assertIn('trailing_archived', d3['resume']['mixed'])
         self.assertFalse((mixed['home'] / 'completed-heat' / 'face.bin').exists())   # (the rerun step wrote its own)
         # 4e) A family is kept across an update only when asked, with its reason
@@ -2029,7 +2029,7 @@ class ChainRestartTests(unittest.TestCase):
         j_new = json.loads(Path(out['journal']).read_bytes())
         self.assertEqual(j_new['resume']['partial_unit_ineligible'], 'unreadable producer or guard receipt')
         self.assertTrue((heat_dir / 'saved.faces').read_text(encoding='utf-8').endswith('face-0\n'))   # taken by the resume
-        self.assertFalse((env['home'] / 'resume-aside-1' / 'completed-heat').exists())
+        self.assertFalse((env['home'] / 'a1' / 'completed-heat').exists())
 
     def _same_package_stopped(self, name, *, step='5-interval-producer', earlier_extra=None):
         """The step failed with an unreadable receipt, a saved query and heat face left; restaged on the same package."""
@@ -2138,15 +2138,15 @@ class ChainRestartTests(unittest.TestCase):
                 live_procs=[{'p': os.getpid(), 'q': 0, 't': 1, 'c': 'python.exe'}])
             self.assertEqual(rc, 1)
             self.assertIn('is an output of a step journaled as passed', out.get('stop', ''), (staged, out))
-            self.assertFalse((env['home'] / 'resume-aside-1').exists())
+            self.assertFalse((env['home'] / 'a1').exists())
 
     def test_unclean_stop_keeps_saves_and_brands(self):
         """#9642: on the same package an unreadable receipt is recorded, the saves are taken, and the run is branded."""
         env, j_new = self._same_package_stopped('unclean_keep')
         self.assertEqual(j_new['resume']['partial_unit_ineligible'], 'unreadable producer or guard receipt')
         self.assertGreater(j_new.get('kept_query_leftovers', 0), 0)
-        self.assertFalse((env['home'] / 'resume-aside-1' / 'queries').exists())
-        self.assertFalse((env['home'] / 'resume-aside-1' / 'completed-heat').exists())
+        self.assertFalse((env['home'] / 'a1' / 'queries').exists())
+        self.assertFalse((env['home'] / 'a1' / 'completed-heat').exists())
         hits = json.loads((env['home'] / 'outputs' / 'run-interval' / 'run.json').read_bytes())['saved_hits']
         self.assertEqual((hits['queries'], hits['heat_faces']), (1, 1))
         self.assertIn('query leftovers', j_new['resume']['brand_rule']['taken'])
@@ -2199,8 +2199,8 @@ class ChainRestartTests(unittest.TestCase):
                                                 earlier_extra={'post_check_failure': 'bad'})
         self.assertEqual(j_new['resume']['rerun_from'], '1-root-producer')
         self.assertNotIn('kept_query_leftovers', j_new)
-        self.assertTrue((env['home'] / 'resume-aside-1' / 'queries' / 'shared.queries.log').is_file())
-        self.assertTrue((env['home'] / 'resume-aside-1' / 'completed-heat' / 'saved.faces').is_file())
+        self.assertTrue((env['home'] / 'a1' / 'queries' / 'shared.queries.log').is_file())
+        self.assertTrue((env['home'] / 'a1' / 'completed-heat' / 'saved.faces').is_file())
         hits = json.loads((env['home'] / 'outputs' / 'run-interval' / 'run.json').read_bytes())['saved_hits']
         self.assertEqual((hits['queries'], hits['heat_faces']), (0, 0))
 
@@ -2259,8 +2259,8 @@ class ChainRestartTests(unittest.TestCase):
         self.assertEqual(j_new['retained_checks']['identity'],
                          j_old['pre_checks']['execution_identity']['execution_identity'])
         self.assertGreater(j_new.get('kept_query_leftovers', 0), 0)
-        self.assertFalse((env['home'] / 'resume-aside-1' / 'queries').exists())
-        self.assertFalse((env['home'] / 'resume-aside-1' / 'completed-heat').exists())
+        self.assertFalse((env['home'] / 'a1' / 'queries').exists())
+        self.assertFalse((env['home'] / 'a1' / 'completed-heat').exists())
         iv_receipt = json.loads((env['home'] / 'outputs' / 'run-interval' / 'run.json').read_bytes())
         self.assertEqual(iv_receipt['saved_hits']['queries'], 1)
         self.assertEqual(iv_receipt['saved_hits']['interfaces'], 1)
@@ -2268,7 +2268,7 @@ class ChainRestartTests(unittest.TestCase):
         self.assertEqual(iv_receipt['saved_hits']['prior_families'], ['enclosure', 'query'])
         self.assertTrue((env['home'] / iv1_chain.BRAND_FILE).is_file())
 
-        # 2) keeps_*=False -> moves queries and completed-heat into resume-aside-N, zero hits
+        # 2) keeps_*=False -> moves queries and completed-heat into aN, zero hits
         env_no = _build_home(self.root / 'iv_drop')
         rc, _ = _run_chain_inprocess(env_no['config_ref'], env_no,
                                      env_override={'TEST_CHAIN_FAIL_STEP': '5-interval-producer'})
@@ -2293,8 +2293,8 @@ class ChainRestartTests(unittest.TestCase):
             keeps={'queries': (False, None), 'enclosure': (False, None), 'heat_faces': (False, None)},  # the explicit discard
         )
         self.assertEqual(rc, 0, out)
-        self.assertTrue((env_no['home'] / 'resume-aside-1' / 'queries' / 'shared.queries.log').is_file())
-        self.assertTrue((env_no['home'] / 'resume-aside-1' / 'completed-heat' / 'saved.faces').is_file())
+        self.assertTrue((env_no['home'] / 'a1' / 'queries' / 'shared.queries.log').is_file())
+        self.assertTrue((env_no['home'] / 'a1' / 'completed-heat' / 'saved.faces').is_file())
         iv_receipt_no = json.loads((env_no['home'] / 'outputs' / 'run-interval' / 'run.json').read_bytes())
         self.assertEqual(iv_receipt_no['saved_hits']['queries'], 0)
         self.assertEqual(iv_receipt_no['saved_hits']['interfaces'], 0)
@@ -2375,9 +2375,9 @@ class ChainRestartTests(unittest.TestCase):
         self.assertTrue(j_new['resume']['reason'].startswith('5-interval-producer:'))
         self.assertNotIn('torn_outputs', j_new['resume'])
         self.assertIn('mixed', j_new['resume'])
-        self.assertTrue((env['home'] / 'resume-aside-1' / 'protected-0001').is_dir())
-        self.assertTrue((env['home'] / 'resume-aside-1' / 'trailing' / 'attempt' / 'run-interval-0002').is_dir())
-        self.assertTrue((env['home'] / 'resume-aside-1' / 'trailing' / 'attempt' / 'reader-interval-0002').is_dir())
+        self.assertTrue((env['home'] / 'a1' / 'protected-0001').is_dir())
+        self.assertTrue((env['home'] / 'a1' / 'trailing' / 'attempt' / 'run-interval-0002').is_dir())
+        self.assertTrue((env['home'] / 'a1' / 'trailing' / 'attempt' / 'reader-interval-0002').is_dir())
         # Mixed protected transition checkpoint also carries SP.WriteCost in journal without polluting file
         mixed_cp = j_new['resume']['mixed']['committed'][0]['checkpoint']
         self.assertIn('write_cost', mixed_cp)
@@ -2407,7 +2407,7 @@ class ChainRestartTests(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         j_un_new = json.loads(Path(out['journal']).read_bytes())
         self.assertEqual(j_un_new['resume']['rerun_from'], '5-interval-producer')
-        self.assertTrue((env_un['home'] / 'resume-aside-1' / 'store' / 'reader-verdict-interval-0001.json').is_file())
+        self.assertTrue((env_un['home'] / 'a1' / 'store' / 'reader-verdict-interval-0001.json').is_file())
 
     def test_s3_s4_recovery_and_tamper_refusals(self):
         # 1) S-3 interrupted during 7-interval-finalise (verdict written, reopen-final.json partial)
@@ -2449,7 +2449,7 @@ class ChainRestartTests(unittest.TestCase):
                          ['step-boundary', 'before-seal', 'saving-units unproved'])
         self.assertIn('not_scientifically_permissible', j3_new)
         self.assertIn('reader-verdict-interval-0001.json', j3_new['resume']['kept']['store'])
-        self.assertTrue((env3['home'] / 'resume-aside-1' / 'attempt' / 'reader-interval' / 'reopen-final.json').is_file())
+        self.assertTrue((env3['home'] / 'a1' / 'attempt' / 'reader-interval' / 'reopen-final.json').is_file())
 
         # 2) S-4 interrupted during 8-interval-adopt (sub-state A: catalog [0, 1] promoted before adopted file written)
         j4_path = Path(out3['journal'])
@@ -2957,7 +2957,7 @@ class ChainRestartTests(unittest.TestCase):
         self.assertEqual(j_new['resume']['rerun_from'], '5-interval-producer')
         self.assertEqual(j_new['resume']['reused'],
                          ['1-root-producer', '2-root-reader', '3-root-finalise', '4-root-adopt'])
-        self.assertTrue((env['home'] / 'resume-aside-1' / 'protected-0001').is_dir())
+        self.assertTrue((env['home'] / 'a1' / 'protected-0001').is_dir())
         cat, _ = _read_real_catalog(env['home'] / 'store' / 'interval-catalog.json')
         self.assertEqual(len(cat.entries), 3)
         if short_str is not None:
@@ -3672,8 +3672,8 @@ class ChainRestartTests(unittest.TestCase):
         self.assertEqual(j_mix['resume']['reused'], list(iv1_chain.chain_steps(1)))
         parked_intervals = [row['interval'] for row in j_mix['resume']['mixed']['committed'] if row['action'] == 'park']
         self.assertEqual(parked_intervals, [3, 2])
-        self.assertTrue((env['home'] / 'resume-aside-1' / 'protected-0003').is_dir())
-        self.assertTrue((env['home'] / 'resume-aside-1' / 'protected-0002').is_dir())
+        self.assertTrue((env['home'] / 'a1' / 'protected-0003').is_dir())
+        self.assertTrue((env['home'] / 'a1' / 'protected-0002').is_dir())
 
         new_adopted2_sha = _sha_file(env['home'] / 'store' / 'adopted-interval-0002.json')
         self.assertNotEqual(new_adopted2_sha, old_adopted2_sha)
@@ -4326,7 +4326,7 @@ class ChainRestartTests(unittest.TestCase):
             self.assertIn('uncheckpointed leftovers in attempt', out_uo['stop'])
             self.assertTrue(unowned_iv3_dir.is_dir())
             self.assertTrue((unowned_iv3_dir / 'stray.txt').is_file())
-            self.assertFalse((env['home'] / 'resume-aside-1').exists())
+            self.assertFalse((env['home'] / 'a1').exists())
         finally:
             shutil.rmtree(unowned_iv3_dir, ignore_errors=True)
 
@@ -4344,7 +4344,7 @@ class ChainRestartTests(unittest.TestCase):
             self.assertEqual(out_qs['status'], 'STOPPED')
             self.assertIn('uncheckpointed leftovers in queries', out_qs['stop'])
             self.assertTrue(stray_query.is_file())
-            self.assertFalse((env['home'] / 'resume-aside-1').exists())
+            self.assertFalse((env['home'] / 'a1').exists())
         finally:
             stray_query.unlink(missing_ok=True)
 
@@ -4371,7 +4371,7 @@ class ChainRestartTests(unittest.TestCase):
         j_ord_res = json.loads(Path(out_ord_res['journal']).read_bytes())
         self.assertEqual(j_ord_res.get('kept_query_leftovers'), 1)
         self.assertTrue(ord_q_file.is_file())
-        self.assertFalse((env_ord_q['home'] / 'resume-aside-1' / 'queries').exists())
+        self.assertFalse((env_ord_q['home'] / 'a1' / 'queries').exists())
 
         # Disallowed leftover (OWNED file in queries/) with keep_query_leftovers=True refused before keep_queries_eligible!
         owned_in_queries = env['home'] / 'queries' / 'adopted-interval-0003.json'
@@ -5080,7 +5080,7 @@ class ChainRestartTests(unittest.TestCase):
             self.assertEqual(rc_res, 0, out_res)
             self.assertEqual(out_res['status'], 'PASS', out_res)
             self.assertTrue(mesh_file.is_file())
-            self.assertFalse((env['home'] / 'resume-aside-1' / 'completed-heat').exists())
+            self.assertFalse((env['home'] / 'a1' / 'completed-heat').exists())
             self.assertFalse((env['home'] / iv1_chain.BRAND_FILE).exists())
             j_res = json.loads(Path(out_res['journal']).read_bytes())
             self.assertNotIn('not_scientifically_permissible', j_res)
