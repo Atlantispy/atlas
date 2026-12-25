@@ -165,12 +165,15 @@ class EarlierBlockTests(unittest.TestCase):
                         def fail(reader, *args, **options):
                             seen.append(reader)
                             if len(seen) == 2:
-                                raise MemoryLimitError('second file')
+                                raise OSError('second file')
                             return read(reader, *args, **options)
 
-                        with patch.object(IS.ReadOnlyNative, 'saved_ids', fail), self.assertRaises(MemoryLimitError):
+                        with patch.object(IS.ReadOnlyNative, 'saved_ids', fail), self.assertRaises(OSError):
                             candidate.find_manifest(key('twice'))
                         self.assertEqual(listed_bytes(budget), 0)
+                        with patch.object(IS.ReadOnlyNative, 'saved_ids', side_effect=MemoryLimitError):   # ask the files
+                            self.assertEqual(candidate.find_manifest(key('twice')).interval, 0)
+                        candidate._drop_ids()
                     with patch.object(WorkBudget, 'try_reserve', reserve if interval == 2 else admit):
                         # One new block an interval; every earlier one is offered again and found where it was first saved.
                         owners = [candidate.put_chunk(block, bytes([i]) * 64)[0] for i in range(interval + 1)]
@@ -185,6 +188,19 @@ class EarlierBlockTests(unittest.TestCase):
                                     self.assertEqual(candidate.put_chunk(block, b'n' * 64)[0], 2)
                                 self.assertEqual(listed_bytes(budget), 0)
                                 self.assertEqual(candidate.put_chunk(block, bytes([1]) * 64)[0], 1)
+                                candidate._drop_ids()       # listed again, then the save's own booking is refused
+                                declined.clear()
+                                candidate.find_manifest(key('new'))
+                                self.assertGreater(listed_bytes(budget), 0)
+                                resize = CRS._ResizableLease.resize
+
+                                def short(lease, count):
+                                    if listed_bytes(budget):
+                                        raise MemoryLimitError('one byte short')
+                                    return resize(lease, count)
+                                with patch.object(CRS._ResizableLease, 'resize', short):
+                                    later.put(key('short'), {'values': np.arange(5)}, {})
+                                self.assertEqual(candidate.find_manifest(key('short')).interval, 2)
                         later.put(key('record%d' % interval), {'values': np.arange(9 + interval)}, {'at': interval})
                     entry = later.seal_and_promote(key('record%d' % interval))
                     self.assertEqual(set(entry.reference_intervals()), set(range(interval)))

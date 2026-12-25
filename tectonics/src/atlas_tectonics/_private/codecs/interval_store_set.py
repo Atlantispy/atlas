@@ -28,7 +28,7 @@ from typing import cast
 import numpy as np
 
 from atlas_tectonics.codecs import storage as native
-from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget, _workspace
+from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget, _drop_preserved_workspaces, _workspace
 from atlas_tectonics._private.codecs.compact_contracts import (ContractError, MAX_OPEN_FILES, NATIVE_CHUNK_BYTES,
                                SEGMENT_MANIFEST_BYTES,
                                SnapshotLocator, _sha)
@@ -458,15 +458,11 @@ class ReadOnlyNative:
             self._memo_put(key, body)
         return body
 
-    def contains_chunk(self, key, descriptor):
+    def contains(self, table, key):
         self._check_identity()
-        _sha(key, 'chunk identity')
-        row = self._db.execute('SELECT 1 FROM chunks WHERE id=?', (key,)).fetchone()
-        if row is None:
-            self._check_identity()
-            return False
+        row = self._db.execute(f'SELECT 1 FROM {table} WHERE id=?', (key,)).fetchone()
         self._check_identity()
-        return True
+        return row is not None
 
     def saved_ids(self, budget, held, *, cancel=None):
         """This file's chunk and snapshot ids as sorted 32-byte arrays, booked in ``held``; None when memory is declined."""
@@ -1305,27 +1301,24 @@ class UnlistedCandidate:
         _sha(snapshot_key, 'snapshot identity')
         if self._db.execute('SELECT 1 FROM snapshots WHERE id=?', (snapshot_key,)).fetchone():
             return SnapshotLocator(self.workflow_id, self.interval, snapshot_key)
-
-        def holds(reader):
-            try:
-                reader.manifest(snapshot_key)
-            except KeyError:
-                return False
-            return True
-        owner = self._earliest_holder('snapshots', snapshot_key, holds, cancel)
+        owner = self._earliest_holder('snapshots', snapshot_key, cancel)
         return None if owner is None else SnapshotLocator(self.workflow_id, owner, snapshot_key)
 
-    def _earliest_holder(self, table, key, holds, cancel):
+    def _earliest_holder(self, table, key, cancel):
         """Earliest sealed interval that saved this id, now referenced; None when it is new.
 
         Only a few files stay open, so asking each file about each id would reopen them all every time. Every file's
         ids are merged once per candidate into one sorted list instead. Without memory for that, each file's own list
-        is searched, and ``holds`` asks a file whose list was declined.
+        is searched, and a file whose list was declined is asked. Whoever reads the entry authenticates it.
         """
         # An array, not a scalar: NumPy drops trailing zero bytes from a scalar, and it would then match nothing.
         wanted = np.array([bytes.fromhex(key)], 'S32')
         if self.interval and self._index is None and not self._saved_ids:
-            self._list_ids(cancel)
+            try:
+                self._list_ids(cancel)
+            except MemoryLimitError as error:
+                _drop_preserved_workspaces(error)
+                self._saved_ids = [None] * self.interval
         if self._index is not None:
             ids, owners = self._index[table]
             at = ids.searchsorted(wanted)[0]
@@ -1337,7 +1330,7 @@ class UnlistedCandidate:
         for owner, listed in enumerate(self._saved_ids):
             check_cancel(cancel)
             if listed is None:
-                found = holds(self.stores._handle(owner, cancel=cancel, validate=False).value)
+                found = self.stores._handle(owner, cancel=cancel, validate=False).value.contains(table, key)
             else:
                 ids = listed[table]
                 at = ids.searchsorted(wanted)[0]
@@ -1376,24 +1369,29 @@ class UnlistedCandidate:
             try:
                 held.enter_context(_workspace(self.scope.run_budget, count, category))
             except MemoryLimitError:
-                if self._index is None and not any(self._saved_ids):
+                if not self.give_up_ids():
                     raise
-                self._drop_ids()
-                self._saved_ids = [None] * self.interval
                 held.enter_context(_workspace(self.scope.run_budget, count, category))
             yield
+
+    def give_up_ids(self):
+        """Give the id lists' memory back and ask the files from now on. False when the lists hold none."""
+        if self._index is None and not any(self._saved_ids):
+            return False
+        self._drop_ids()
+        self._saved_ids = [None] * self.interval
+        return True
 
     def _drop_ids(self):
         self._index, self._saved_ids = None, []
         self._held.close()
 
-    def _find_chunk_location(self, chunk_id, descriptor, *, cancel=None):
+    def _find_chunk_location(self, chunk_id, *, cancel=None):
         # Current candidate first, then deterministic earliest sealed ancestor.
         # Location is only a hint; whoever reads the block authenticates its decoded bytes.
         if self._db.execute('SELECT 1 FROM chunks WHERE id=?', (chunk_id,)).fetchone():
             return self.interval
-        return self._earliest_holder('chunks', chunk_id,
-                                     lambda reader: reader.contains_chunk(chunk_id, descriptor), cancel)
+        return self._earliest_holder('chunks', chunk_id, cancel)
 
     @_serial
     def put_chunk(self, descriptor, raw, *, cancel=None):
@@ -1402,7 +1400,7 @@ class UnlistedCandidate:
         if dt.kind == 'f' and not np.isfinite(np.frombuffer(raw, dtype=dt)).all():
             raise ContractError('nonfinite native chunk values')
         key = chunk_id(descriptor, raw)
-        owner = self._find_chunk_location(key, descriptor, cancel=cancel)
+        owner = self._find_chunk_location(key, cancel=cancel)
         if owner is not None:
             return owner, key
         with self._room(LIMITS.codec_workspace_bytes + 32 * NATIVE_CHUNK_BYTES, 'interval-chunk-encode'):

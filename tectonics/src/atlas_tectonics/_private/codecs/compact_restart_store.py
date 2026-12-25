@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections import deque
 from contextlib import ExitStack, contextmanager
+from functools import partial
 from hashlib import sha256
 import math
 from threading import RLock
@@ -16,7 +17,7 @@ from typing import TYPE_CHECKING, cast
 
 import numpy as np
 
-from atlas_shared.execution.budgets import _ResizableLease
+from atlas_shared.execution.budgets import MemoryLimitError, _ResizableLease, _drop_preserved_workspaces
 from atlas_shared.execution.run_logging import emit
 from atlas_tectonics.codecs import storage as N
 from atlas_tectonics._private.codecs.compact_contracts import (ContractError, LogicalIdentity, SegmentRef,
@@ -363,6 +364,17 @@ class CompactRestartStore:
     put_incremental = N.ArrayStore.put_incremental
 
     def put(self, invocation, arrays, metadata=None, *, publication_check=None, cancel=None, budget=None):
+        save = partial(self._put, invocation, arrays, metadata, publication_check=publication_check, cancel=cancel,
+                       budget=budget)
+        try:
+            return save()
+        except MemoryLimitError as error:       # undone; the memory of the lists of earlier ids may be enough
+            if not cast(UnlistedCandidate, self.candidate).give_up_ids():
+                raise
+            _drop_preserved_workspaces(error)
+        return save()
+
+    def _put(self, invocation, arrays, metadata, *, publication_check, cancel, budget):
         for name in arrays:
             if type(name) is not str or not name or len(name.encode('utf-8')) > 256:
                 raise N.StoreError('short nonempty UTF-8 array names required')
