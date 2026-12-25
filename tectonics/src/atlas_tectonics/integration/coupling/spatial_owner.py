@@ -40,7 +40,7 @@ from atlas_tectonics.integration.reuse import content_record
 from atlas_tectonics.integration.geometry.dual_measures import B_NAME, policy_record, transport_audit
 
 TRANSPORT_SAVE_SCHEMA = 'private.completed-spatial-transport.v1'
-TRANSPORT_SAVE_CONTRACT = 'atlas.spatial-transport-save.v1'
+TRANSPORT_SAVE_CONTRACT = 'atlas.spatial-transport-save.v2'
 
 
 

@@ -14,9 +14,11 @@ from threadpoolctl import threadpool_limits
 
 from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics._validation import TectonicsError
+from atlas_tectonics.integration.coupling import spatial_transport as ST
 from atlas_tectonics.integration.coupling.spatial_ale import _stock_physical_key
 from atlas_tectonics.integration.coupling.spatial_reservoir import PreparedFiniteStocks
 from atlas_tectonics.integration.coupling.spatial_transport import PreparedSpatialTransport
+from atlas_tectonics.integration.geometry import dual_measures as DM
 from atlas_tectonics.integration.heat.mimetic_heat import _enc, _q
 if __package__ == 'integration':
     from fixtures.differential_fixtures import SEEDED, assert_seeded_run
@@ -474,6 +476,55 @@ class Stage1PLM(unittest.TestCase):
         mixed, density = (amounts[11] + amounts[-1])/(q*3/2), amounts[12]/(q*3/2 - kept)
         self.assertNotEqual(density, mixed)
         self.assertEqual((density, after[12]), (Q(float(mixed)), density*kept))
+
+    def test_moved_amounts_stop_the_accounts_growing(self):
+        for value in (Q(0), Q(1, 3), Q(-7, 3), Q(5, 2**140*3), Q(2**200+1, 7), Q(3, 8), Q(2**127+1, 2**90)):
+            for kind in {Q, ST._MPQ or Q}:
+                near, up, down = (_q(_enc(ST._short(kind(value.numerator, value.denominator), way))) for way in (None, True, False))
+                self.assertTrue(down <= value <= up and down <= near <= up)
+                self.assertLessEqual(up-down, abs(value)/2**128)
+                self.assertEqual(near.denominator & (near.denominator-1), 0)
+        self.assertEqual(ST._short(Q(3, 8)), Q(3, 8))
+
+        def step(volumes, ends, flows, stocks, allowed):
+            graph = dict(cells=[dict(cell_id=str(i), kind='collar', index=i, start_volume_m3=_enc(a), end_volume_m3=_enc(b))
+                                for i, (a, b) in enumerate(zip(volumes, ends, strict=True))],
+                         transfers=[dict(face_id='%d-%d' % (i, j), donor=str(i), receiver=str(j), volume_m3=_enc(v))
+                                    for i, j, v in flows])
+            with PreparedSpatialTransport(graph, budget=WorkBudget(64 << 20)) as op:
+                rec = op.advance(stocks, state_id='s', source_stage_id='flow', nonnegative_fields=tuple(stocks),
+                                 max_projection_errors=dict.fromkeys(stocks, allowed)).record()
+            at = [rec['cell_ids'].index(str(i)) for i in range(len(volumes))]
+            return graph, rec, {k: [_q(rec['exact_stocks'][k][i]) for i in at] for k in stocks}, {
+                k: [_q(rec['exact_projection_accounts'][k][i]) for i in at] for k in stocks}
+
+        # A source that empties into two moving cells. Each cell's account is added up over six intervals.
+        volumes, stocks = [Q(9), Q(1), Q(1)], {'enthalpy_j': [Q(27), Q(2), Q(5)]}
+        totals = [Q(0)]*3
+        for turn in range(6):
+            a, b, c = Q(1, 7+2*turn), Q(2, 9+4*turn), Q(1, 31+6*turn)
+            ends = [volumes[0]-a-b if turn < 5 else Q(0), volumes[1]+a-c, volumes[2]+b+c]
+            if turn == 5:
+                a, b = Q(1, 3), volumes[0]-Q(1, 3)
+                ends = [Q(0), volumes[1]+a-c, volumes[2]+b+c]
+            _, _, stocks, account = step(volumes, ends, [(0, 1, a), (0, 2, b), (1, 2, c)], stocks, Q(1, 10**9))
+            totals = [x+y for x, y in zip(totals, account['enthalpy_j'], strict=True)]
+            volumes = ends
+            # An account and its stock add up to what the cell began with and what moved: binary numbers only.
+            for x, y in zip(totals, stocks['enthalpy_j'], strict=True):
+                self.assertEqual((x+y).denominator & ((x+y).denominator-1), 0)
+            self.assertEqual(sum(stocks['enthalpy_j'])+sum(totals), 34)
+        self.assertEqual(stocks['enthalpy_j'][0], 0)
+
+        # A donor at exactly 1 feeds one cell that ends too full and one that ends too empty.
+        e, field = Q(1, 2**40), ST._QUADRATURE_FIELD
+        starts, ends = [Q(3)+Q(1, 7)+Q(1, 3), Q(2)-Q(1, 7), Q(2)-Q(1, 3)], [Q(3), Q(2), Q(2)]
+        policy = dict(max_relative_material_error=_enc(Q(1, 10**6)), max_l1_material_error_m3=_enc(Q(1, 10**3)),
+                      max_relative_rebase=_enc(Q(1, 10**6)), max_l1_rebase_m3=_enc(Q(1, 10**3)))
+        for tilt in (0, e, -e):
+            graph, rec, _, _ = step(starts, ends, [(0, 1, Q(1, 7)), (0, 2, Q(1, 3))],
+                                    {field: [starts[0]*(1+tilt), starts[1]*(1+e), starts[2]*(1-e)]}, Q(1, 10**9))
+            DM._transport_audit(graph, rec, {str(i): v for i, v in enumerate(starts)}, policy)
 
     def test_t2_three_sector_ring(self):
         with threadpool_limits(1):

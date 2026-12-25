@@ -3,6 +3,16 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev744 - 2026-12-25
+
+### Fixed
+
+- The saved rounding accounts no longer get longer because of the amounts that `implicit-upwind` transport moves. Each moved amount is rounded to a power-of-two step of at most 2^-128 of itself before it leaves one cell and enters the next. The accounts still balance exactly, and material volume is rounded so that its check needs no tolerance (#144).
+
+### Changed
+
+- A transport step saved part-way by an earlier version is worked out again. Finished intervals open and continue as before (#144).
+
 ## 0.1.0.dev743 - 2026-12-25
 
 ### Fixed

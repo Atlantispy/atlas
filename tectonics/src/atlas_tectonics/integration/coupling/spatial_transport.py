@@ -74,6 +74,18 @@ _lib = selected.library()
 _MPQ = None if _lib is None else _lib.mpq
 
 
+def _short(value, up=None):
+    """``value`` on a binary step at most 2**-128 of itself: to the nearest, or towards plus or minus infinity."""
+    n, d = value.numerator, value.denominator
+    if not n:
+        return value
+    shift = 128+1+d.bit_length()-abs(n).bit_length()
+    n, d = n << max(shift, 0), d << max(-shift, 0)
+    units = (2*n+d)//(2*d) if up is None else -(-n//d) if up else n//d
+    kind = type(value)
+    return kind(units << max(-shift, 0))/(1 << max(shift, 0))
+
+
 def _exact_scalar(value, exact):
     kind = type(value)
     if kind is bool:
@@ -1464,7 +1476,11 @@ class PreparedSpatialTransport:
                         if name in nonnegative_fields and any(c < 0 for c in concentration):
                             raise TectonicsError('negative implicit concentration; no clipping permitted')
                         new = tuple(v*c for v, c in zip(self._end, concentration))
-                        moved = tuple(volume*concentration[i] for i, _, volume in self._transfers)
+                        # Exact, these widen the running accounts with every interval. Material volume is
+                        # rounded away from concentration 1, so its audit still holds without a tolerance.
+                        moved = tuple(_short(volume*concentration[i],
+                                             concentration[i] >= 1 if name == _QUADRATURE_FIELD else None)
+                                      for i, _, volume in self._transfers)
                         residual = [a-b for a, b in zip(old, new)]
                         for (i, j, _), amount in zip(self._transfers, moved):
                             residual[i] -= amount; residual[j] += amount

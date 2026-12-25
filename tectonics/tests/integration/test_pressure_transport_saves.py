@@ -1562,7 +1562,7 @@ class PressureAndTransportSaves(unittest.TestCase):
         )
         with EC.EndpointCheckpoints(t_dir, context=ctx, budget=budget) as saves:
             self.assertIsNone(saves.blob_before(
-                'transport', 'private.completed-spatial-transport.v1', 'atlas.spatial-transport-save.v1',
+                'transport', 'private.completed-spatial-transport.v1', 'atlas.spatial-transport-save.v2',
                 t_req, budget, restore_ok))
             self.assertTrue(saves.blob_after('transport', good_t_meta, t_data, budget))
         (t_idx_path,) = t_dir.glob('*.transport-index*')
