@@ -1,4 +1,5 @@
 """CollarWorkflow reads each saved interval once: it walks on from the head it holds."""
+import importlib
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -6,6 +7,9 @@ from unittest.mock import patch
 from atlas_tectonics._private.integration import workflow_transfer
 from atlas_tectonics.integration.coupling import regional_workflow as W
 from atlas_tectonics.integration.resources import canonical_json
+
+# Loaded first so it keeps the real snapshot class; setUp's mock would otherwise stay in it for later tests.
+importlib.import_module('atlas_tectonics.regional.collar3d')
 
 
 class Store:

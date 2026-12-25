@@ -63,7 +63,9 @@ def _upper_twice(K):
 
 def _direct_fixture():
     grid, _, cap, walls, budget = heat_fixture(2, Q(1, 4))
-    geo = MH.MimeticGeometry(grid, budget=budget)
+
+    def fresh():
+        return MH.MimeticGeometry(grid, budget=budget)
     target = heat_interval_spec.TARGET
     from atlas_tectonics._private.integration.heat import native_issuer as issuer
     meta = dict(schema='atlas.private.composed-owner-call.r1', state_id='state-0',
@@ -72,11 +74,11 @@ def _direct_fixture():
     arrays = dict(enthalpy_j=300.*np.asarray(cap), capacity_j_k=np.asarray(cap),
                   source_w=np.zeros(len(cap)))
     plan = dict(schema='atlas.private.composed-heat-plan.r1', method_id=issuer.METHOD,
-                geometry_id=geo.geometry_id, conductivity_w_m_k=[1.]*len(cap),
+                geometry_id=fresh().geometry_id, conductivity_w_m_k=[1.]*len(cap),
                 absolute_residual_target=issuer._enc(Q(target)), absolute_residual_target_decimal=target,
                 original_target=issuer._target_provenance(target), boundary={key: list(v) for key, v in walls.items()},
                 endpoint_face_trace_status=issuer.N.A.TRACE_STATUS)
-    return geo, budget, target, meta, arrays, plan
+    return fresh, budget, target, meta, arrays, plan
 
 
 class DirectHeat(unittest.TestCase):
@@ -159,7 +161,7 @@ class DirectHeat(unittest.TestCase):
         from atlas_tectonics._private.integration.heat import restored_binding as cold
         from atlas_tectonics.integration.reuse import ExecutionContext
 
-        geo, budget, target, meta, arrays, plan = _direct_fixture()
+        fresh, budget, target, meta, arrays, plan = _direct_fixture()
         issuer = joined.I
         walls = plan['boundary']
         with (_faces_folder() as folder, ExecutionContext('scipy') as execution, proofs(False),
@@ -174,8 +176,9 @@ class DirectHeat(unittest.TestCase):
             if auto_multi is not None:
                 cases = ((None, 'l2-sa-fgmres'),)
             for policy, route in cases:
+                geo = fresh()    # as in a run: an issued solve gives its geometry's cells back
                 # Substitute only the spatial caller and its fixture status. Use the real issuer and store.
-                def bind(*args, coarse_policy, **kwargs):
+                def bind(*args, coarse_policy, geo=geo, **kwargs):
                     definition = dict(plan)
                     if coarse_policy:
                         definition['direct_coarse_policy'] = issuer._plan_policy(coarse_policy)
@@ -208,7 +211,7 @@ class DirectHeat(unittest.TestCase):
                     for key in live.array_names:
                         self.assertEqual(detached.value.array(key).tobytes(), live.array(key).tobytes())
 
-                def context(*args, live=live, ref=ref):
+                def context(*args, live=live, ref=ref, geo=geo):
                     return None, None, None, live.plan_descriptor(), ref, geo, DT
 
                 expected = cold.B7._expected_bindings
@@ -235,7 +238,7 @@ class DirectHeat(unittest.TestCase):
             with (patch.object(issuer.F, '_direct', side_effect=AssertionError('ignored LOW')),
                   patch.object(issuer.F.GEOMETRY, 'prepare', side_effect=CancelledError)):
                 try:
-                    issuer.F._run(geo, arrays['enthalpy_j'], arrays['capacity_j_k'], DT,
+                    issuer.F._run(fresh(), arrays['enthalpy_j'], arrays['capacity_j_k'], DT,
                                   arrays['source_w'], walls, 1., target, budget, lambda: False,
                                   lambda name: None, None, saves=prior)
                 except CancelledError as error:

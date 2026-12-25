@@ -86,7 +86,7 @@ class InwardFinish(unittest.TestCase):
         def stalled(op, on, rhs):
             # The one active diagonal is 1. Leave a fixed inward error
             # inside the loaded hull but beyond the ideal endpoint tolerance.
-            return {0: rhs[0]+5*inward.EPS}
+            return {0: rhs[0]+5*max(inward.EPS, 2*Q(math.ulp(300.)))}
 
         with patch.object(inward._Laplacian, 'solve', stalled), \
                 patch.object(finish_issue_owned, 'issue', side_effect=AssertionError) as issue:

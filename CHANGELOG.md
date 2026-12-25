@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev781 - 2026-12-25
+
+### Fixed
+
+- Tests only. The direct heat checkpoint test builds a new geometry for each solve, as a run does, because a solve gives its cells back since dev775. A stand-in geometry in `test_heat_speed_r1.py` has the `cell_count` that dev775 reads. The inward finish test puts its error beyond the per-cell tolerance added in dev776. (#145)
+- `test_collar_refresh.py` no longer leaves a mock snapshot class in `collar3d`, which made later tests in the same worker fail depending on the order they ran in. (#138)
+
 ## 0.1.0.dev780 - 2026-12-25
 
 ### Changed

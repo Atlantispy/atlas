@@ -520,7 +520,7 @@ class IssuedBundleTemperatureReservation(unittest.TestCase):
         faces = [(0, None, G.mpq(0)), (0, 1, G.mpq(-5)), (1, None, G.mpq(0))]
         face_ids = ['f_ext0', 'f_int', 'f_ext1']
         new, retained, target = [G.mpq(305), G.mpq(615)], [G.mpq(0), G.mpq(0)], G.mpq(1, 10**12)
-        geom = SimpleNamespace(_cells=[0, 1], _face_ids=face_ids,
+        geom = SimpleNamespace(_cells=[0, 1], cell_count=2, _face_ids=face_ids,
                                _incidence=[((0, 1),), ((0, 1), (1, -1)), ((1, 1),)])
         issue_budget = WorkBudget(1 << 30)
         sealed_output = []
