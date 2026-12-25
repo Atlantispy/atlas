@@ -344,6 +344,10 @@ class PreparedRegionalStokes3D:
                 # stored-entry count for the same realised-factor check instead.
                 if 12*self._factor.nnz+8*(self._factor.shape[0]+1) > allowance:
                     raise MemoryLimitError('realised factor exceeded admitted factor allowance')
+                self._Hw = self._wHw = None
+                if method == 'gmres' and self._gauge and pressure_space == 'q1-p0':
+                    self._Hw = conservative3d.inverse_diagonal_map(mesh.np, self._pd, self._w)
+                    self._wHw = float(self._w@self._Hw)
                 self._P = LinearOperator(self._K.shape, matvec=self._precondition, dtype=float) if method == 'gmres' else None
             self._stats['factorizations'] = 1
             self._shared = _SharedPreparation(key, mesh, self._B if method == 'multigrid' else None,
@@ -586,7 +590,14 @@ class PreparedRegionalStokes3D:
         nf, np_ = len(self._free), self._pressure_dofs
         zv = self._factor.solve(rhs[:nf])
         rp = rhs[nf:nf+np_]-self._Bf@zv
-        if self._gauge:
+        if self._pressure_space == 'q1-p0':
+            zp = -conservative3d.inverse_diagonal_map(self._mesh.np, self._pd, rp)
+            if self._gauge:
+                lam = (rhs[-1]-self._w@zp)/self._wHw
+                zp = zp+lam*self._Hw
+            else:
+                lam = None
+        elif self._gauge:
             wdiv = self._w/self._pd
             lam = (rhs[-1]+wdiv@rp)/(wdiv@self._w)
             zp = (self._w*lam-rp)/self._pd

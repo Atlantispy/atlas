@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev791 - 2026-12-25
+
+### Changed
+
+- Enriched regional 3D Stokes (`pressure_space='q1-p0'`) with `method='gmres'` now uses the symmetric all-cells diagonal pressure preconditioner map in the omitted-last-cell basis (retaining one precomputed pressure-length gauge vector on closed boxes). On the high-contrast test cases, enriched GMRES completes `8 x 2 x 8` (`10,000x` aligned jump, open and closed, matching direct solves on that grid) and `8 x 8 x 8` (`1,000x` smooth, open, meeting all solver gates) without changing the discrete equations, basis, version-independent plan definitions, admission reservations, `direct` results, or `q1` results. Iteration counts still grow with grid size, and coarse-grid discretisation errors remain unchanged. (#138)
+
 ## 0.1.0.dev790 - 2026-12-25
 
 ### Changed

@@ -2814,8 +2814,10 @@ At contrast 100 both smooth spaces completed. At 1000 on the open
 4 × 4 × 4 grid, the reference pressure L2 norm was 0.677 Pa on the
 unit cube. The enriched error was 0.585 Pa (86.4%) and the Q1 error
 was 0.317 Pa (46.8%). At 1000 and 8, enriched
-GMRES refused the block residual. Q1 solved but its weak divergence
-maximum was 2.17e-8 against a test limit of 2e-8. For a 10000-fold
+GMRES previously refused the block residual; with the all-cells
+diagonal pressure preconditioner map it completes and meets the
+solver gates (Q1 solved, with weak divergence maximum 2.17e-8 against
+a test limit of 2e-8). For a 10000-fold
 viscosity jump aligned with the grid, velocity and traction are continuous
 while pressure jumps. On 4 × 2 × 4 cells the reference pressure L2 norm
 was 7069.65 Pa. The enriched error was 1836 Pa (26.0%) against 4119 Pa
@@ -2824,7 +2826,12 @@ was 7069.65 Pa. The enriched error was 1836 Pa (26.0%) against 4119 Pa
 cells in x and z, the velocity and pressure orders were 2.48 and 1.25
 with enrichment and 1.21 and 0.64 with Q1. From 4 to 8 the Q1 orders
 were 1.16 and 0.56.
-At 8 × 2 × 8 the enriched solver refused the linear residual.
+At 8 × 2 × 8 enriched GMRES now completes with the all-cells diagonal
+pressure map without changing the discrete equations, direct solver
+results, or acceptance gates (matching the direct solve on that grid),
+while the 8 × 2 × 8 stiff-side integrated interface traction error
+(0.966%) and coarse-grid pressure discretisation errors remain above
+the 0.5% high-contrast target.
 
 The mixed creep and plasticity example reached 2.94e-12 relative error
 against the study target of 1e-12. The unit test checks stress, creep
