@@ -315,10 +315,8 @@ class PreparedRegionalStokes3D:
                 physical_mean_pressure_pa = scalar(physical_mean_pressure_pa, 'physical mean pressure')
             self._physical = not self._gauge or physical_mean_pressure_pa is not None
             self._mean = physical_mean_pressure_pa
-            self._w = self._pw/np.sum(self._pw)
-            if pressure_space == 'q1-p0':
-                # Physical integral of a function, not a sum of coefficients.
-                self._w = self._pw/np.sum(self._pw[:mesh.np])
+            # q1-p0: the physical integral of a function, not a sum of coefficients.
+            self._w = self._pw/np.sum(self._pw[:mesh.np] if pressure_space == 'q1-p0' else self._pw)
             if method == 'multigrid':
                 self._prepare_multigrid(eta, pattern, projected, _shared, cancel)
             else:

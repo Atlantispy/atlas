@@ -162,17 +162,15 @@ class P26ReceivingCapture:
                          source_flow=dict(identity=source.result_id, preimage=source_record)))
 
     @classmethod
-    def certification(cls, solution, *, output_directory, limits, bounds_chunks, bounds_identity=None):
+    def certification(cls, solution, *, output_directory, limits, bounds_chunks):
         import hashlib
         import os
         from pathlib import Path
-        from atlas_tectonics._private.integration.geometry.live_spatial_patch import holder_identity
         proposal = solution.proposal
         faces = proposal.native_faces
         # Stream the issuer's original immutable bytes. Decoding here would
         # create an unowned full copy retained by the caller's run record.
         native_raw = faces._json
-        native_id = hashlib.sha256(native_raw).hexdigest()
         budget = faces._resource
         output=Path(output_directory)
         cls._ordinary(output,directory=True)
@@ -188,11 +186,7 @@ class P26ReceivingCapture:
         with budget.reserve(65536+_SIDECAR_BUFFER, category='plan26-certification-sidecar'):
             folder.mkdir();cls._ordinary(folder,directory=True)
             captured={}
-            if bounds_identity is None:
-                bounds_identity = holder_identity(solution.bounds)
-            for role,chunks,expected in (
-                    ('native_measure',(memoryview(native_raw),),native_id),
-                    ('bounds',bounds_chunks,bounds_identity)):
+            for role,chunks in (('native_measure',(memoryview(native_raw),)), ('bounds',bounds_chunks)):
                 path=paths[role];digest=hashlib.sha256();size=0
                 with path.open('xb', buffering=_SIDECAR_BUFFER) as stream:
                     for chunk in chunks:
@@ -223,8 +217,7 @@ class P26ReceivingCapture:
         with (live.record_access(bounds) if packed else live.bytes_payload(bounds)) as payload:
             chunks = iter_logical_json(live.reference(payload)) if packed else (memoryview(payload),)
             record['receiving_certification'] = cls.certification(solution,
-                output_directory=output_directory, limits=limits,
-                bounds_identity=identity, bounds_chunks=chunks)
+                output_directory=output_directory, limits=limits, bounds_chunks=chunks)
 
 
 def _require(condition, message):

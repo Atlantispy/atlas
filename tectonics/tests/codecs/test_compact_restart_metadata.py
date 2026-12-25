@@ -12,6 +12,7 @@ import unittest
 from contextlib import closing, nullcontext
 from dataclasses import replace
 from hashlib import sha256
+from functools import partial
 from pathlib import Path
 from unittest.mock import patch
 
@@ -19,7 +20,7 @@ import numpy as np
 
 from atlas_tectonics.codecs import storage as N
 from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
-from atlas_tectonics._private.codecs import compact_restart_store as CRS, interval_store_set as IS
+from atlas_tectonics._private.codecs import compact_restart_store as CRS, interval_catalog as IC, interval_store_set as IS
 from atlas_tectonics._private.codecs.content_cache import create_retained_scope
 
 
@@ -254,6 +255,35 @@ class PendingSealTests(unittest.TestCase):
                 self.assertIs(type(extended.call_args.args[3].references), IS.References if name == 'ranges' else tuple)
                 self.assertEqual(adopted.to_wire(), sealed['entry'])
                 later.close()
+                for file in Path(folder).iterdir():
+                    os.chmod(file, stat.S_IWRITE | stat.S_IREAD)
+
+    def test_one_open_store_adopts_two_intervals_in_either_catalogue_format(self):
+        run = dict(producer_identity=key('producer'), runtime_identity=key('runtime'))
+        block = N._json({'count': 64, 'dtype': '|u1'})
+        create = IS.IntervalStoreSet.create_migration
+        for schema in (IC.CATALOG_SCHEMA, IC.RANGE_SCHEMA):
+            with self.subTest(schema), tempfile.TemporaryDirectory(prefix='crs-adopt-') as folder, \
+                    closing(create_retained_scope(WorkBudget(512 << 20), process_epoch='crs-adopt')) as scope, \
+                    patch.object(IS.IntervalStoreSet, 'create_migration', partial(create, schema=schema)), \
+                    closing(CRS.CompactRestartStore.create_migration(
+                        Path(folder) / 'catalog.json', workflow_id=key('workflow'), scope=scope, **run)) as store:
+                store.candidate.put_chunk(block, bytes(64))
+                store.put(key('record0'), {}, {'at': 0})
+                store.seal_and_promote(key('record0'))
+                for at in (1, 2):
+                    with closing(CRS.CompactRestartStore.open_catalog(Path(folder) / 'catalog.json', scope=scope)) as own:
+                        later = own.begin_interval(**run)
+                        for value in (at - 1, at):              # the first is the previous interval's
+                            later.candidate.put_chunk(block, bytes([value]) * 64)
+                        later.put(key('record%d' % at), {}, {'at': at})
+                        sealed = later.seal_pending(key('record%d' % at), record_head=lambda head: None)
+                        later.close()
+                    entry = IS.CatalogEntry.from_wire(sealed['entry'])
+                    adopted = store.store_set.adopt_and_promote(
+                        expected_sha256=entry.file_sha256, expected_logical_seal=entry.logical_seal, head=entry.head,
+                        expected_catalog_digest=sealed['expected_catalog_digest'], **run)
+                    self.assertEqual(adopted.to_wire(), sealed['entry'])
                 for file in Path(folder).iterdir():
                     os.chmod(file, stat.S_IWRITE | stat.S_IREAD)
 

@@ -801,7 +801,6 @@ def verify_driving(ledger, commit, *, cache=None, budget=None):
                                  interval=interval, parent=parent, replay=True, budget=budget)
     except TectonicsError as exc:
         raise FeedbackRefused('the interval does not replay: %s' % exc, STALE, 'replay') from None
-    rerun.advance.declared_driving()
     if ledger.sphere(commit).state_id != rerun.step.state.state_id or \
             ledger.moving(commit).moving_id != rerun.moving.moving_id:
         raise FeedbackRefused('the restored endpoint is not the replayed endpoint', STALE, 'endpoint')

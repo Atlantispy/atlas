@@ -3,6 +3,22 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev725 - 2026-12-25
+
+### Fixed
+
+- The opt-in second-order transport methods, `conservative-plm` and `conservative-plm-gl3`, reserved 16 times the size of every exact number they hold. They now reserve twice its size, which still covers what was measured. A `conservative-plm-gl3` step on 20,000 cells reserves 26,607 bytes a cell instead of 66,415, and uses about 1,700. The gain is smaller with more materials, and none with very long numbers, because saving the result then needs the most. Preparing the step still reserves more than the step does. Results don't change (#138).
+
+### Performance
+
+- The belt-strength solve starts from the answer it already has at the average rate, and doesn't work it out again. In two test files that is 12,300 column solves instead of 16,676, and 6.3 s instead of 8.3 s. Results can differ in the last digits, by up to 3.0e-15 of their value in those tests. The solver's own tolerance is 2e-11 (#138).
+- The SHA-256 of intervals waiting to join a run is about five times faster to work out: 0.05 s instead of 0.23 s for 20,000 intervals. dev723 had made it slower. The SHA-256 is the same (#144).
+- Pressure solves work out one set of weights once, not twice. Saving a prepared interval no longer works out two SHA-256s that nothing used, and replaying a coupled interval no longer reads its driving record an extra time. Results don't change (#138, #144).
+
+### Tests
+
+- Two new tests: uneven heat in `conservative-plm-gl3`, where the rounding correction matters, and adding two intervals through one open store in both catalogue formats (#138, #144).
+
 ## 0.1.0.dev724 - 2026-12-25
 
 ### Fixed

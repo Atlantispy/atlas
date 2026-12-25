@@ -415,6 +415,40 @@ class Stage1PLM(unittest.TestCase):
                 swept_binary64=float(swept_c), remainder_binary64=float(rem_c),
             )), flush=True)
 
+    def test_gl3_uneven_heat(self):
+        """Rounding the heat densities moves the answer by rounding only, loses no heat and books little more."""
+        heat, n, volume, q = 'enthalpy_j', 24, Q(1, 3), Q(1, 7)
+        ids = [f'c{i:02d}' for i in range(n)]
+        cells = [dict(cell_id=k, kind='collar', index=i, start_volume_m3=_enc(volume),
+                      end_volume_m3=_enc(volume - q*(i == 0) + q*(i == n-1))) for i, k in enumerate(ids)]
+        pairs = list(zip(ids[:-1], ids[1:], strict=True))
+        transfers = [dict(face_id=a+b, donor=a, receiver=b, volume_m3=_enc(q)) for a, b in pairs]
+        mesh = _make_mesh([dict(cell_id=k, kind='collar', volume_m3=volume, centroid_m=(Q(i), Q(0), Q(0)))
+                           for i, k in enumerate(ids)], pairs)
+        geometry = {a+b: dict(kind='collar_box', uniform_normal_velocity=True, face_centre_m=_mesh_pt((x, 0, 0)),
+                              displacement_m=_mesh_pt((Q(1, 5), 0, 0)),
+                              face_bounds_m=[_mesh_pt((x, -1, -1)), _mesh_pt((x, 1, 1))])
+                    for i, (a, b) in enumerate(pairs) for x in [Q(2*i+1, 2)]}
+        stock = [Q(1000 + 7919*i % 997, 3 + i % 11) for i in range(n)]
+        moved, peak = {}, {}
+        for method in ('conservative-plm', 'conservative-plm-gl3'):
+            budget = WorkBudget(64 << 20)
+            with threadpool_limits(1), PreparedSpatialTransport(
+                dict(cells=cells, transfers=transfers), budget=budget, method=method, start_mesh=mesh,
+                transfer_geometry=geometry,
+            ) as op:
+                rec = op.advance({heat: stock}, state_id='s', source_stage_id='flow',
+                                 max_projection_errors={heat: Q(1, 10**9)}, nonnegative_fields=(heat,)).record()
+            after, rounding = (list(map(_q, rec[key][heat])) for key in ('exact_stocks', 'exact_projection_accounts'))
+            self.assertEqual(sum(after) + sum(rounding), sum(stock))
+            moved[method] = list(map(_q, rec['exact_face_transfers'][heat]))
+            peak[method] = budget.peak_reserved_bytes
+        plain, gl3 = moved.values()
+        self.assertNotEqual(gl3, plain)
+        for a, b in zip(gl3, plain, strict=True):
+            self.assertLess(abs(a/b - 1), Q(1, 10**15))
+        self.assertLess(peak['conservative-plm-gl3'], peak['conservative-plm'] + 4096*n)
+
     def test_t2_three_sector_ring(self):
         with threadpool_limits(1):
             def run_ring(order_ids, reverse=False):

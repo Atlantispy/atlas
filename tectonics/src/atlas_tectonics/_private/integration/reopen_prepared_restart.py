@@ -692,7 +692,7 @@ def storage_inventory(catalog, *, budget=None, check=lambda: None):
     """
     path = _ordinary(catalog, directory=False)
     size = path.stat().st_size
-    allowance = budget.reserve(65536+20*size,       # as interval_store_set.CATALOG_TRANSIENT_FACTOR
+    allowance = budget.reserve(IC.catalog_transient_charge(size),
                                 category='reopen-storage-inventory') if budget else nullcontext()
     with allowance:
         check()

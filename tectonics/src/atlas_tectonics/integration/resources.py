@@ -5,7 +5,7 @@ The ledger itself (WorkBudget and its leases) is atlas_shared.execution.budgets.
 from __future__ import annotations
 from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget as _WorkBudget
 from concurrent.futures import CancelledError
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
 import hashlib
 import json
 import math

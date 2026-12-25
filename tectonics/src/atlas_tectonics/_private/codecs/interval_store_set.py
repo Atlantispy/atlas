@@ -35,7 +35,8 @@ from atlas_tectonics._private.codecs.compact_contracts import (ContractError, MA
 from atlas_tectonics._private.codecs.content_cache import ChargeSpec
 from atlas_shared.execution.save_points import durable_move, flush_file
 from atlas_tectonics._private.integration.interval_admission import admitted
-from atlas_tectonics._private.codecs.interval_catalog import (RANGE_SCHEMA, CatalogEntry, References, _ranges, canonical, check_cancel,
+from atlas_tectonics._private.codecs.interval_catalog import (RANGE_SCHEMA, CatalogEntry, References, _ranges, canonical,
+                              catalog_transient_charge, check_cancel,
                               digest, extended, file_token, publication_lock,
                               publish_catalog, read_catalog, relative_file, safe_path, tagged)
 from atlas_tectonics._private.integration import sealed_guard_set
@@ -50,9 +51,6 @@ LIMITS = native.StoreLimits(chunk_bytes=65536, max_array_bytes=512 << 20,
 HANDLE_CHARGE = LIMITS.sqlite_cache_bytes + (192 << 10)
 # Writer candidate owner: unchanged booking (measured 2,077,496 B held).
 WRITER_CHARGE = LIMITS.sqlite_cache_bytes + 65536 + (1 << 20)
-# Peak memory / catalog bytes. Measured: read 4-5x, or 12x with a gap after every referenced interval, and rewrite
-# 2-4x. A file of nothing but single-interval ranges ("[100,100],", about 176 bytes parsed) would need 19x.
-CATALOG_TRANSIENT_FACTOR = 20
 SAVED_IDS_FILE_BYTES = 2048                    # what one earlier file's id lists keep besides the ids
 SEAL_SCHEMA = 'atlas.interval-seal.v2'         # its references are ranges; v1 lists each interval with its seal
 QUARANTINE_SCHEMA = 'atlas.interval-quarantine.v1'
@@ -128,10 +126,6 @@ def catalog_retained_charge(catalog):
     return (size * 5) // 4 + 16384
 
 
-def catalog_transient_charge(size):
-    return CATALOG_TRANSIENT_FACTOR * size + 65536
-
-
 def _publication_boundary():
     # B13: source verification immediately before a seal or catalog publication
     # (strict: the entered contexts).
@@ -155,7 +149,7 @@ def pending_view_digest(accepted_catalog_digest, entry):
     h = hashlib.sha256(PENDING_VIEW_SCHEMA.encode('ascii') + b'\0' + head + b'"references":')
     mark = b'['
     for pair in entry.references:
-        h.update(mark + canonical(list(pair)))
+        h.update(mark + b'[%d,"%s"]' % (pair[0], pair[1].encode('ascii')))     # as canonical() writes it
         mark = b','
     h.update((b'[' if mark == b'[' else b'') + b']' + end)
     return h.hexdigest()
@@ -1094,9 +1088,10 @@ class IntervalStoreSet:
     def _verify_pending(self, *, expected_sha256, expected_logical_seal, head,
                         producer_identity, runtime_identity, cancel=None):
         check_cancel(cancel)
-        interval = len(self._entries())
+        entries = self._entries()
+        interval = len(entries)
         name = f'interval-{interval:04d}.sqlite'
-        listed = {os.path.normcase(entry.filename) for entry in self._entries()}
+        listed = {os.path.normcase(entry.filename) for entry in entries}
         other = _other_unlisted_interval_file(self.catalog_path.parent, listed, os.path.normcase(name), cancel)
         if other is not None:
             raise ContractError(f'refusing: another unlisted interval file or sidecar is present ({other!r})')
@@ -1115,7 +1110,6 @@ class IntervalStoreSet:
                                         'for the next interval') from None
                 metadata = native._parse(body)['metadata']
                 if metadata['schema'] == SEAL_SCHEMA:       # ranges stay ranges, however long the run
-                    entries = self._entries()
                     seals = (entries[-1].references.seals if entries and self._schema == RANGE_SCHEMA
                              else [e.logical_seal for e in entries])
                     references = References(metadata['references'], seals)

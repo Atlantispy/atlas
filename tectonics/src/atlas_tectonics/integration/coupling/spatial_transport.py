@@ -482,6 +482,12 @@ def _rational_storage(bits):
     return 64 + sum(_integer_storage(n) for n in bits)
 
 
+def _held(bits):
+    """What a step books for one exact number it holds. The number takes no more than _rational_storage (measured from
+    40 to 4,000 bits); twice that also covers its place in a table and its working copy."""
+    return 2 * _rational_storage(bits)
+
+
 def _rational_encoding_storage(bits):
     return 128 + sum(96 + (n + 3) // 4 for n in bits)
 
@@ -1582,8 +1588,7 @@ class PreparedSpatialTransport:
 
         def heat_space(stock_bits, volume_bits):
             product = _mul_bits(volume_bits, float_bits)
-            return 16 * (_rational_storage(float_bits) + _rational_storage(product)
-                         + _rational_storage(_difference_bits(stock_bits, product)))
+            return _held(float_bits) + _held(product) + _held(_difference_bits(stock_bits, product))
 
         with self._operation(cancel, allowance) as leases:
             live_lease = leases.enter_context(_ResizableLease(self._budget, category='spatial-transport-step'))
@@ -1616,9 +1621,9 @@ class PreparedSpatialTransport:
                 for i in range(nc):
                     sb = start_bits[i]
                     if sb is not None and exact_old[name][i] != zero:
-                        conc_est += 16 * _rational_storage(_div_bits(_exact_bits(exact_old[name][i]), sb))
+                        conc_est += _held(_div_bits(_exact_bits(exact_old[name][i]), sb))
                     else:
-                        conc_est += 16 * _rational_storage((1, 1))
+                        conc_est += _held((1, 1))
             live_lease.resize(conc_est)
             # Skip divisions on transit nodes (including positive-start transit cells).
             conc = {
@@ -1630,7 +1635,7 @@ class PreparedSpatialTransport:
                 for name in field_names
             }
             conc_live_bytes = sum(
-                16 * _rational_storage(_exact_bits(v))
+                _held(_exact_bits(v))
                 for col in conc.values() for v in col
             )
             live_lease.resize(conc_live_bytes)
@@ -1703,14 +1708,14 @@ class PreparedSpatialTransport:
                     _cancel(cancel)
                     f_bits = _exact_bits(vol)
                     for name in field_names:
-                        const_bytes += 16 * _rational_storage(_mul_bits(const_bits[name], f_bits))
+                        const_bytes += _held(_mul_bits(const_bits[name], f_bits))
                 live_lease.resize(conc_live_bytes + const_bytes)
                 for fi, (_, _, vol) in enumerate(transfers):
                     _cancel(cancel)
                     for name in field_names:
                         val = vol * const_val[name]
                         moved[name][fi] = val
-                        flux_live_bytes += 16 * _rational_storage(_exact_bits(val))
+                        flux_live_bytes += _held(_exact_bits(val))
                         zero_corr_vol[name].add(vol)
                     zero_corr_all.add(vol)
                 del conc, densities, const_val
@@ -1738,14 +1743,14 @@ class PreparedSpatialTransport:
                             val = exact_old[ck][j]
                             if val != zero:
                                 _add_profile(m_prof, _exact_bits(val))
-                        mass_est += 16 * _rational_storage(_sum_profile_bits(m_prof))
+                        mass_est += _held(_sum_profile_bits(m_prof))
                     live_lease.resize(conc_live_bytes + mass_est)
                     for j in sorted_spec_cells:
                         _cancel(cancel)
                         mass_i[j] = tree_sum(
                             len(comp_keys), lambda m, j=j: exact_old[comp_keys[m]][j], zero, check,
                         )
-                    mass_live_bytes = sum(16 * _rational_storage(_exact_bits(v)) for v in mass_i.values())
+                    mass_live_bytes = sum(_held(_exact_bits(v)) for v in mass_i.values())
                     active_spec_cells = set()
                     for i in donor_cells:
                         if mass_i[i] > zero:
@@ -1762,9 +1767,9 @@ class PreparedSpatialTransport:
                                     val_bits = (_mul_bits(_exact_bits(self._start[j]), _exact_bits(conc[name][j]))
                                                 if name == heat and start_error is not None and start_error[j] != zero
                                                 else _exact_bits(val))
-                                    spec_est += 16 * _rational_storage(_div_bits(val_bits, mass_actual_bits[j]))
+                                    spec_est += _held(_div_bits(val_bits, mass_actual_bits[j]))
                                 else:
-                                    spec_est += 16 * _rational_storage((1, 1))
+                                    spec_est += _held((1, 1))
                         live_lease.resize(conc_live_bytes + mass_live_bytes + spec_est)
                         for name in spec_keys:
                             _cancel(cancel)
@@ -1777,7 +1782,7 @@ class PreparedSpatialTransport:
                             specific[name] = tbl
                         del tbl
                         spec_live_bytes = sum(
-                            16 * _rational_storage(_exact_bits(v))
+                            _held(_exact_bits(v))
                             for tbl in specific.values() for v in tbl.values()
                         )
                     live_lease.resize(conc_live_bytes + mass_live_bytes + spec_live_bytes)
@@ -1794,14 +1799,14 @@ class PreparedSpatialTransport:
                         for fi in flist:
                             f_bits = _exact_bits(transfers[fi][2])
                             for name in field_names:
-                                donor_add += 16 * _rational_storage(_mul_bits(_exact_bits(conc[name][i]), f_bits))
+                                donor_add += _held(_mul_bits(_exact_bits(conc[name][i]), f_bits))
                         live_lease.resize(base_live + flux_live_bytes + donor_add)
                         for fi in flist:
                             vol = transfers[fi][2]
                             for name in field_names:
                                 val = vol * conc[name][i]
                                 moved[name][fi] = val
-                                flux_live_bytes += 16 * _rational_storage(_exact_bits(val))
+                                flux_live_bytes += _held(_exact_bits(val))
                                 zero_corr_vol[name].add(vol)
                             zero_corr_all.add(vol)
                         live_lease.resize(base_live + flux_live_bytes)
@@ -1809,7 +1814,7 @@ class PreparedSpatialTransport:
                     v_start = self._start[i]
                     v_rem = v_start - v_out_all[i]
                     nbrs, pinv_w = stencils[i]
-                    dc_scratch = 16 * len(field_names) * len(elig) * 2 * _rational_storage(float_bits)
+                    dc_scratch = 2 * len(field_names) * len(elig) * _held(float_bits)
                     live_lease.resize(base_live + flux_live_bytes + dc_scratch)
                     # Step 1 & 2: raw binary64 gradient/step-back, quantised FIRST to exact dyadic rationals.
                     dc = {name: {} for name in field_names}
@@ -1839,31 +1844,31 @@ class PreparedSpatialTransport:
                                 dc[name][only_f] = zero
                         else:
                             dc_live_bytes = sum(
-                                16 * _rational_storage(_exact_bits(dc[name][fi]))
-                                + 16 * _rational_storage(_exact_bits(dc_u[name][fi]))
+                                _held(_exact_bits(dc[name][fi]))
+                                + _held(_exact_bits(dc_u[name][fi]))
                                 for name in field_names for fi in elig
                             )
                             f_prof = [1, 1, 0]
                             for fi in elig:
                                 _add_profile(f_prof, _exact_bits(transfers[fi][2]))
-                            f_elig_est = 16 * _rational_storage(_sum_profile_bits(f_prof))
+                            f_elig_est = _held(_sum_profile_bits(f_prof))
                             live_lease.resize(base_live + flux_live_bytes + dc_live_bytes + f_elig_est)
                             f_elig = tree_sum(len(elig), lambda k, el=elig: transfers[el[k]][2], zero, check)
                             f_elig_bits = _exact_bits(f_elig)
-                            f_elig_bytes = 16 * _rational_storage(f_elig_bits)
+                            f_elig_bytes = _held(f_elig_bits)
                             for name in field_names:
                                 if is_const[name]:
                                     continue
                                 old_name_bytes = sum(
-                                    16 * _rational_storage(_exact_bits(dc[name][fi])) for fi in elig
+                                    _held(_exact_bits(dc[name][fi])) for fi in elig
                                 )
                                 num_bits = _weighted_sum_bits(elig, lambda fi, nm=name: dc[nm][fi])
                                 dbar_bits = _div_bits(num_bits, f_elig_bits)
                                 new_name_bytes = sum(
-                                    16 * _rational_storage(_difference_bits(_exact_bits(dc[name][fi]), dbar_bits))
+                                    _held(_difference_bits(_exact_bits(dc[name][fi]), dbar_bits))
                                     for fi in elig
                                 )
-                                dbar_scratch = 16 * (_rational_storage(num_bits) + _rational_storage(dbar_bits))
+                                dbar_scratch = _held(num_bits) + _held(dbar_bits)
                                 live_lease.resize(
                                     base_live + flux_live_bytes + dc_live_bytes
                                     + f_elig_bytes + dbar_scratch + new_name_bytes
@@ -1877,7 +1882,7 @@ class PreparedSpatialTransport:
                                 for fi in elig:
                                     val = dc[name][fi] - dbar
                                     dc[name][fi] = val
-                                    actual_new_name_bytes += 16 * _rational_storage(_exact_bits(val))
+                                    actual_new_name_bytes += _held(_exact_bits(val))
                                 dc_live_bytes += actual_new_name_bytes - old_name_bytes
                                 del dbar
                                 live_lease.resize(base_live + flux_live_bytes + dc_live_bytes + f_elig_bytes)
@@ -1892,7 +1897,7 @@ class PreparedSpatialTransport:
                                 val = dc[ck][fi]
                                 if val != zero:
                                     _add_profile(dm_prof, _exact_bits(val))
-                            dm_est += 16 * _rational_storage(_sum_profile_bits(dm_prof))
+                            dm_est += _held(_sum_profile_bits(dm_prof))
                         if v_rem > zero:
                             for fi in elig:
                                 dmu_prof = [1, 1, 0]
@@ -1900,7 +1905,7 @@ class PreparedSpatialTransport:
                                     val = dc_u[ck][fi]
                                     if val != zero:
                                         _add_profile(dmu_prof, _exact_bits(val))
-                                dm_est += 16 * _rational_storage(_sum_profile_bits(dmu_prof))
+                                dm_est += _held(_sum_profile_bits(dmu_prof))
                         live_lease.resize(base_live + flux_live_bytes + dc_live_bytes + dm_est)
                         dm = {
                             fi: tree_sum(len(comp_keys), lambda m, fi=fi: dc[comp_keys[m]][fi], zero)
@@ -1912,8 +1917,8 @@ class PreparedSpatialTransport:
                             if v_rem > zero else {}
                         )
                         dc_live_bytes += (
-                            sum(16 * _rational_storage(_exact_bits(v)) for v in dm.values())
-                            + sum(16 * _rational_storage(_exact_bits(v)) for v in dm_u.values())
+                            sum(_held(_exact_bits(v)) for v in dm.values())
+                            + sum(_held(_exact_bits(v)) for v in dm_u.values())
                         )
                         live_lease.resize(base_live + flux_live_bytes + dc_live_bytes)
                     # Step 4: exact shared theta_i in [0, 1] across constraints 1-6.
@@ -1921,7 +1926,7 @@ class PreparedSpatialTransport:
                     rem_m = zero
                     if v_rem > zero:
                         rem_est = sum(
-                            16 * _rational_storage(_weighted_sum_bits(elig, lambda fi, nm=name: dc[nm][fi]))
+                            _held(_weighted_sum_bits(elig, lambda fi, nm=name: dc[nm][fi]))
                             for name in field_names
                         )
                         live_lease.resize(base_live + flux_live_bytes + dc_live_bytes + rem_est)
@@ -1933,17 +1938,17 @@ class PreparedSpatialTransport:
                             )
                             for name in field_names
                         }
-                        rem_live_bytes = sum(16 * _rational_storage(_exact_bits(v)) for v in rem_k.values())
+                        rem_live_bytes = sum(_held(_exact_bits(v)) for v in rem_k.values())
                         if comp_keys:
                             rem_m_prof = [1, 1, 0]
                             for ck in comp_keys:
                                 val = rem_k[ck]
                                 if val != zero:
                                     _add_profile(rem_m_prof, _exact_bits(val))
-                            rem_m_est = 16 * _rational_storage(_sum_profile_bits(rem_m_prof))
+                            rem_m_est = _held(_sum_profile_bits(rem_m_prof))
                             live_lease.resize(base_live + flux_live_bytes + dc_live_bytes + rem_live_bytes + rem_m_est)
                             rem_m = tree_sum(len(comp_keys), lambda m: rem_k[comp_keys[m]], zero)
-                            rem_live_bytes += 16 * _rational_storage(_exact_bits(rem_m))
+                            rem_live_bytes += _held(_exact_bits(rem_m))
                         dc_live_bytes += rem_live_bytes
                         live_lease.resize(base_live + flux_live_bytes + dc_live_bytes)
                     theta_no_a = one
@@ -2046,12 +2051,12 @@ class PreparedSpatialTransport:
                         f_bits = _exact_bits(transfers[fi][2])
                         if fi not in elig_set:
                             for name in field_names:
-                                donor_add += 16 * _rational_storage(_mul_bits(_exact_bits(conc[name][i]), f_bits))
+                                donor_add += _held(_mul_bits(_exact_bits(conc[name][i]), f_bits))
                         else:
                             for name in field_names:
                                 corr_bits = _mul_bits(th_bits, _exact_bits(dc[name][fi]))
                                 sum_bits = _difference_bits(_exact_bits(conc[name][i]), corr_bits)
-                                donor_add += 16 * _rational_storage(_mul_bits(f_bits, sum_bits))
+                                donor_add += _held(_mul_bits(f_bits, sum_bits))
                     live_lease.resize(base_live + flux_live_bytes + dc_live_bytes + donor_add)
                     for fi in flist:
                         vol = transfers[fi][2]
@@ -2059,7 +2064,7 @@ class PreparedSpatialTransport:
                             for name in field_names:
                                 val = vol * conc[name][i]
                                 moved[name][fi] = val
-                                flux_live_bytes += 16 * _rational_storage(_exact_bits(val))
+                                flux_live_bytes += _held(_exact_bits(val))
                                 zero_corr_vol[name].add(vol)
                             zero_corr_all.add(vol)
                             continue
@@ -2068,7 +2073,7 @@ class PreparedSpatialTransport:
                             corr = theta * dc[name][fi]
                             val = vol * (conc[name][i] + corr)
                             moved[name][fi] = val
-                            flux_live_bytes += 16 * _rational_storage(_exact_bits(val))
+                            flux_live_bytes += _held(_exact_bits(val))
                             if corr == zero:
                                 zero_corr_vol[name].add(vol)
                             else:
@@ -2091,7 +2096,7 @@ class PreparedSpatialTransport:
                         _add_profile(vol_prof, _exact_bits(self._start[u]))
                     for fi in in_f:
                         _add_profile(vol_prof, _exact_bits(transfers[fi][2]))
-                    vol_scratch = 16 * _rational_storage(_sum_profile_bits(vol_prof))
+                    vol_scratch = _held(_sum_profile_bits(vol_prof))
                     live_lease.resize(flux_live_bytes + vol_scratch)
                     avail_vol = tree_sum(
                         1 + len(in_f),
@@ -2101,7 +2106,7 @@ class PreparedSpatialTransport:
                     if avail_vol <= zero:
                         raise TectonicsError('transit cell has non-positive available volume')
                     actual_vol_bits = _exact_bits(avail_vol)
-                    vol_scratch = 16 * _rational_storage(actual_vol_bits)
+                    vol_scratch = _held(actual_vol_bits)
                     fan_f_bits = [_exact_bits(transfers[fi][2]) for fi in out_f]
                     for name in field_names:
                         st_prof = [1, 1, 0]
@@ -2114,8 +2119,8 @@ class PreparedSpatialTransport:
                         if name == heat and start_error is not None:
                             heat_lease.resize(heat_bytes + heat_space(st_bits, actual_vol_bits))
                             ctr_bits = (max(ctr_bits[0], float_bits[0]), max(ctr_bits[1], float_bits[1]))
-                        fan_add = sum(16 * _rational_storage(_mul_bits(fb, ctr_bits)) for fb in fan_f_bits)
-                        field_scratch = vol_scratch + 16 * (_rational_storage(st_bits) + _rational_storage(ctr_bits))
+                        fan_add = sum(_held(_mul_bits(fb, ctr_bits)) for fb in fan_f_bits)
+                        field_scratch = vol_scratch + _held(st_bits) + _held(ctr_bits)
                         live_lease.resize(flux_live_bytes + field_scratch + fan_add)
                         avail_stock = tree_sum(
                             1 + len(in_f),
@@ -2127,13 +2132,13 @@ class PreparedSpatialTransport:
                             rounded = heat_density(c_tr)
                             if rounded != c_tr:
                                 start_error[u] = avail_stock - avail_vol * rounded
-                                heat_bytes += 16 * _rational_storage(_exact_bits(start_error[u]))
+                                heat_bytes += _held(_exact_bits(start_error[u]))
                             c_tr = rounded
                             del rounded
                         for fi in out_f:
                             val = transfers[fi][2] * c_tr
                             moved[name][fi] = val
-                            flux_live_bytes += 16 * _rational_storage(_exact_bits(val))
+                            flux_live_bytes += _held(_exact_bits(val))
                             zero_corr_vol[name].add(transfers[fi][2])
                         del avail_stock, c_tr
                         live_lease.resize(flux_live_bytes + vol_scratch)
@@ -2164,7 +2169,7 @@ class PreparedSpatialTransport:
                     if db > max_f_db:
                         max_f_db = db
                     total_f_bytes += _rational_encoding_storage(bits)
-                    mv_bytes_name += 16 * _rational_storage(bits)
+                    mv_bytes_name += _held(bits)
                 est_field_bytes = 0
                 for i in range(nc):
                     in_prof = [1, 1, 0]
@@ -2184,14 +2189,9 @@ class PreparedSpatialTransport:
                         shift_bits = _exact_bits(shifts[i])
                         working = _difference_bits(ne_bits, shift_bits)
                         end_error = _difference_bits(res_bits, shift_bits)
-                        est_field_bytes += 16 * (
-                            _rational_storage(working) + _rational_storage(_div_bits(working, _exact_bits(self._end[i])))
-                            + _rational_storage(end_error) + _rational_storage(_difference_bits(end_error, shift_bits))
-                        )
-                    est_field_bytes += 16 * (
-                        _rational_storage(ne_bits) + _rational_storage(ni_bits)
-                        + _rational_storage(res_bits) + _rational_storage(proj_bits)
-                    )
+                        est_field_bytes += (_held(working) + _held(_div_bits(working, _exact_bits(self._end[i])))
+                                            + _held(end_error) + _held(_difference_bits(end_error, shift_bits)))
+                    est_field_bytes += _held(ne_bits) + _held(ni_bits) + _held(res_bits) + _held(proj_bits)
                 live_lease.resize(flux_live_bytes + results_bytes + est_field_bytes)
                 for i in range(nc):
                     in_f = in_faces[i]
@@ -2237,10 +2237,12 @@ class PreparedSpatialTransport:
                 binary_residual[name] = projection
                 # Account cumulatively across all simultaneously retained fields (matching v1:1187).
                 flux_live_bytes = max(0, flux_live_bytes - mv_bytes_name)
-                results_bytes += 16 * sum(map(_width, (old, new, moved_t, residual, projection)))
+                results_bytes += mv_bytes_name
                 meta_enc_pre += 4 * total_f_bytes
                 for vec in (old, new, residual, projection):
-                    meta_enc_pre += sum(4 * _rational_encoding_storage(_exact_bits(v)) for v in vec)
+                    for bits in map(_exact_bits, vec):
+                        results_bytes += _held(bits)
+                        meta_enc_pre += 4 * _rational_encoding_storage(bits)
                 # Round only the two reports, then book their actual encodings.
                 reported = exact(_project(error))
                 del error

@@ -424,14 +424,15 @@ def resultant(prep, factors, e, c, guess=None):
             math.fsum(w*closure_sensitivity(prep, factors, e, c, local)), local)
 
 
-def invert_resultant(prep, factors, target, c, guess):
+def invert_resultant(prep, factors, target, c, guess, first=None):
     """(e, S, dS/de, dS/dc, points) with S(e; c) = target: safeguarded Newton in log e from the rate ``guess`` (S is
     strictly increasing in e where the kernel's monotonicity checks pass), to the column's relative tolerance. A step
-    towards a side with no bracket yet is at most a factor of ten."""
+    towards a side with no bracket yet is at most a factor of ten. ``first``: resultant() at ``guess``, if known."""
     target = _real(target, 'resultant', positive=True)
     x, lo, hi, decade = math.log(guess), -math.inf, math.inf, math.log(10.)
     for _ in range(ITERATIONS):
-        value, slope, sensitivity, local = resultant(prep, factors, math.exp(x), c)
+        value, slope, sensitivity, local = first or resultant(prep, factors, math.exp(x), c)
+        first = None
         residual = value/target-1.
         if abs(residual) <= TOL:
             return math.exp(x), value, slope, sensitivity, local
@@ -832,17 +833,17 @@ def solve_line(line, dv, *, history=None):
 
     def compatibility(x):
         if x not in cache:
-            rows = [invert_resultant(cell.prep, f, math.exp(x), c, mean_rate)
-                    for cell, f in zip(line.cells, factors)]
+            rows = [invert_resultant(cell.prep, f, math.exp(x), c, mean_rate, first)
+                    for cell, f, first in zip(line.cells, factors, at_mean, strict=True)]
             cache[x] = (math.fsum(dy*row[0] for dy, row in zip(lengths, rows)), rows)
         return cache[x][0]
     width = math.fsum(lengths)
     mean_rate = u/width
     # S rises with rate in every cell: at the least S(mean_rate) no cell runs faster than the mean rate, at the greatest
     # none slower, so the two bracket the answer (and are the answer where the cells are equal).
-    at_mean = [math.log(resultant(cell.prep, f, mean_rate, c)[0])
-               for cell, f in zip(line.cells, factors, strict=True)]
-    lo, hi = min(at_mean), max(at_mean)
+    at_mean = [resultant(cell.prep, f, mean_rate, c) for cell, f in zip(line.cells, factors, strict=True)]
+    logs = [math.log(row[0]) for row in at_mean]
+    lo, hi = min(logs), max(logs)
     x = hi
     for _ in range(ITERATIONS):
         compatibility(x)

@@ -23,8 +23,15 @@ from atlas_tectonics.integration.resources import canonical_json as canonical
 
 CATALOG_SCHEMA = 'atlas.interval-catalog.v1'      # each entry lists every (interval, seal) it depends on
 RANGE_SCHEMA = 'atlas.interval-catalog.v2'        # each entry lists inclusive interval ranges; new runs
+# Peak memory / catalog bytes. Measured: read 4-5x, or 12x with a gap after every referenced interval, and rewrite
+# 2-4x. A file of nothing but single-interval ranges ("[100,100],", about 176 bytes parsed) would need 19x.
+CATALOG_TRANSIENT_FACTOR = 20
 _BASENAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,199}\.sqlite\Z')
 _RESERVED = {'CON', 'PRN', 'AUX', 'NUL', *(f'COM{i}' for i in range(1, 10)), *(f'LPT{i}' for i in range(1, 10))}
+
+
+def catalog_transient_charge(size):
+    return CATALOG_TRANSIENT_FACTOR * size + 65536
 
 
 def digest(raw):
