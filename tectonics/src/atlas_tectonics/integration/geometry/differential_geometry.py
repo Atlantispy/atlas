@@ -2596,7 +2596,7 @@ def _material_frame_vector(vector, omega, past):
 
     Turns about one axis add up exactly, so a direction that has only moved with the material comes out as stored:
     posing its past turn and the frame's apart would round each and lose that equality. One along the axis never
-    moves: its velocity is None.
+    moves.
     """
     direction, velocity, history = vector
     if any(O._cross(velocity, omega)) or any(O._cross(velocity, past)):
@@ -2608,7 +2608,7 @@ def _material_frame_vector(vector, omega, past):
     if any(any(O._cross(axis, w)) for w in vectors):
         turns = (*history, (tuple(-q for q in past), Q(1))) if any(past) else history
     elif not any(O._cross(axis, direction)):
-        return direction, None, ()
+        return direction, (Q(0),)*3, ()
     else:
         total = tuple(sum((w[j]*dt for w, dt in history), -past[j]) for j in range(3))
         turns = ((total, Q(1)),) if any(total) else ()
@@ -2622,38 +2622,28 @@ def _earlier_turn(rays, fans, omega):
     return (Q(0),)*3 if turn is None or any(O._cross(turn, omega)) else turn
 
 
-def _plane_vectors(constraint):
-    """The normal, or the two rays, of a plane through the centre as (direction, velocity, history); else None."""
-    kind = constraint['kind']
-    if kind == 'rotated-normal':
-        return (_load_vec(constraint['normal']), _load_vec(constraint['angular_velocity_rad_s']), ()),
-    if kind == 'moving-ray-edge':
-        return tuple(map(_ray_key, constraint['rays']))
-    if kind == 'snapshot-rotated':
-        vectors = _plane_vectors(constraint['constraint'])
-        if vectors is None:
-            return None
-        dt, velocity = W._decode(constraint['snapshot_offset_s']), _load_vec(constraint['angular_velocity_rad_s'])
-        return tuple((direction, velocity, (*history, (old, dt))) for direction, old, history in vectors)
-    return None
+def _on_axis(direction, velocity, history):
+    """Do all these turns leave ``direction`` where it is?"""
+    return not any(any(O._cross(direction, w)) for w in (velocity, *(w for w, _ in history)))
 
 
 def _material_frame_constraint(constraint, omega, past):
     """Change an angular predicate's frame, not its physical support."""
-    vectors = _plane_vectors(constraint)
+    vectors = _constraint_edge_ray_paths(constraint, normals=True)
     if vectors is None:
         return None
     vectors = tuple(_material_frame_vector(vector, omega, past) for vector in vectors)
     if None in vectors:
         return None
-    motions = {vector[1:] for vector in vectors if vector[1] is not None}
-    if len(motions) > 1:
+    # A plane turns with one of its vectors if the other has the same motion, or if both motions leave it in place.
+    motion = next((motion for _, *motion in vectors if all(own == motion or
+                   _on_axis(direction, *own) and _on_axis(direction, *motion) for direction, *own in vectors)), None)
+    if motion is None:
         return dict(kind='moving-ray-edge', rays=[dict(direction=_store_vec(direction),
             angular_velocity_rad_s=_store_vec(velocity), prior_rotations=_history_record(history))
             for direction, velocity, history in vectors])
-    # Rays that turn together, or one that turns with one on the axis, carry their plane with them.
     normal = vectors[0][0] if len(vectors) == 1 else O._cross(vectors[0][0], vectors[1][0])
-    velocity, history = motions.pop() if motions else ((Q(0),)*3, ())
+    velocity, history = motion
     rates = *(w for w, _ in history), velocity
     result = dict(kind='rotated-normal', normal=_store_vec(normal), angular_velocity_rad_s=_store_vec(rates[0]))
     for (_, dt), rate in zip(history, rates[1:], strict=True):
@@ -2761,7 +2751,7 @@ def _angular_possible(literals, constraints, omega, duration, arena, cache, owne
                            if decoded_rays is None else (_ray_parts(decoded_rays[name]) for name in owner_ray_ids)))
             if None in framed:
                 return True
-            generators = tuple(_ray_box(direction, velocity or (Q(0),)*3, Q(0), duration, 0, scratch, history)[:2]
+            generators = tuple(_ray_box(direction, velocity, Q(0), duration, 0, scratch, history)[:2]
                                for direction, velocity, history in framed)
         if cache is not None and context_key not in entries and _optional_keep(owner, 128+2*len(context_key)+V._keep_bytes(
                 tuple(q for point, error in generators for q in (*point, error)), 1+2*len(generators)),
@@ -6442,8 +6432,11 @@ def _coaxial_edge_pair_zero_volume(cell, literals, constraints, a, b, level, are
     return None
 
 
-def _constraint_edge_ray_paths(constraint, *, decoded_key=None):
-    """Exact ray paths underlying a homogeneous edge, including snapshots."""
+def _constraint_edge_ray_paths(constraint, *, decoded_key=None, normals=False):
+    """Exact ray paths underlying a homogeneous edge, including snapshots.
+
+    ``normals``: a plane stored by its normal gives that normal's one path instead of None.
+    """
     if decoded_key is not None:
         kind = decoded_key[0]
         if kind == 3:
@@ -6456,10 +6449,11 @@ def _constraint_edge_ray_paths(constraint, *, decoded_key=None):
                              for direction, old_omega, prior in paths)
         return None
     if constraint['kind'] == 'moving-ray-edge':
-        return tuple((_load_vec(ray['direction']), _load_vec(ray['angular_velocity_rad_s']),
-                      _history(ray.get('prior_rotations', ()))) for ray in constraint['rays'])
+        return tuple(map(_ray_key, constraint['rays']))
+    if normals and constraint['kind'] == 'rotated-normal':
+        return (_load_vec(constraint['normal']), _load_vec(constraint['angular_velocity_rad_s']), ()),
     if constraint['kind'] == 'snapshot-rotated':
-        paths = _constraint_edge_ray_paths(constraint['constraint'])
+        paths = _constraint_edge_ray_paths(constraint['constraint'], normals=normals)
         if paths is not None:
             offset = W._decode(constraint['snapshot_offset_s'])
             omega = _load_vec(constraint['angular_velocity_rad_s'])

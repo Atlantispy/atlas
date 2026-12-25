@@ -1037,6 +1037,21 @@ class EarlierTurns(unittest.TestCase):
         # Turned back about z, the corner passes into the neighbour that the fixed corner only touches.
         self.assertTrue(self.possible((corner, a, b), (self.ray((3, 1, 2), (Q(0), Q(0), Q(1, 4))), c, d), self.PAST))
 
+    def test_a_corner_that_turned_about_its_own_axis_does_not_tilt_its_edge(self):
+        # Neither corner ever left its place: one lies on the present axis, the other on the axis of its earlier turn.
+        pole, turned, moved, *fan = (dict(self.ray(direction), prior_rotations=[]) for direction in
+                                     ((0, 0, 1), (1, 0, 0), (1, 1, 0), (1, 1, 1), (1, 1, 2), (2, 1, 1)))
+        for ray in (turned, moved):
+            ray['prior_rotations'] = DG._history_record((((Q(-1), Q(0), Q(0)), Q(1)),))
+        edge = dict(kind='moving-ray-edge', rays=[pole, turned])
+        for side in (1, -1):                     # the fan lies wholly on the edge's positive side, y > 0
+            with self.subTest(side=side), B._Arena(WorkBudget(1 << 30)) as arena:
+                self.assertEqual(DG._angular_possible([('edge', side)], dict(edge=edge), self.NOW, Q(1), arena, None, fan),
+                                 side == 1)
+        # A corner off that axis did move, so the edge has no single motion and both corners keep their own.
+        edge = DG._material_frame_constraint(dict(edge, rays=[pole, moved]), self.NOW, (Q(0),)*3)
+        self.assertEqual(edge['kind'], 'moving-ray-edge')
+
 
 class DifferentialGeometryResidentParity(unittest.TestCase):
     """#68: 3-site differential_geometry B._resident() parity (GMP vs pure-Python fallback)."""

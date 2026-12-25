@@ -238,7 +238,8 @@ interval. That proof uses a frame that moves with the plate, including the
 turns it made about the same axis in earlier intervals. Turns about one axis add up
 exactly, so planes that have only moved with the plate return to their stored
 form without rounding, and two pieces that share just a corner or a side are
-seen to have no overlap. A corner that moves differently from the plate keeps
+seen to have no overlap. An edge gets a single motion only when that motion is
+right for both its corners. A corner that moves differently from the plate keeps
 its rounded bounds, so a piece it might sweep into is kept.
 
 When many of those rows are missing, worker processes can compute them. From

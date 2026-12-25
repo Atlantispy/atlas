@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev763 - 2026-12-25
+
+### Fixed
+
+- Atlas could drop a geometric piece that really overlaps. The check added in dev754 gave an edge between two corners the motion of only one of them when the other sat on the plate's present axis. If the first corner had earlier turned about a different axis, the edge came out tilted. An edge now gets one motion only when it is right for both corners. Edges whose corners have only ever turned about one axis move as before (#145).
+
 ## 0.1.0.dev762 - 2026-12-25
 
 ### Changed
@@ -66,7 +72,7 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 
 ### Fixed
 
-- From the second interval on, Atlas recognises more geometric pieces that only touch, and drops them. This applies where a plate has kept turning about the same axis. In a saved second interval, the corrected check keeps 17,042 of 36,410 pieces, including all 1,216 that hold material. In one matched run of that interval, its main step took 704 seconds instead of 914, and peak memory fell from 5.32 to 4.20 GB. Results changed only by rounding (#145).
+- From the second interval on, Atlas recognises more geometric pieces that only touch, and drops them. This applies where a plate has kept turning about the same axis. In a saved second interval, the corrected check keeps 17,042 of 36,410 pieces, including all 1,216 that hold material. In one matched run of that interval, its main step took 704 seconds instead of 914, and peak memory fell from 5.32 to 4.20 GB. Of 239 saved arrays, 222 were identical. The largest temperature difference was 4.1e-14 K (#145).
 
 ## 0.1.0.dev753 - 2026-12-25
 
