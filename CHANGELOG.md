@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev768 - 2026-12-25
+
+### Fixed
+
+- Removed the three leftover arguments (`1 << 20, 768, 320`) in `compiled_record_codec._load_cached_entrypoints` that stopped the compiled record codec from loading since `dev699` (commit `b8279a23`, `#141`), when `_parse_and_pack_step` dropped those parameters. Cold disk-cache installation now loads all 8 compiled entrypoints and activates `compiled:numba-canonical-bytes` instead of failing with a `TypeError`. (#145)
+- `numba_cache.install_cached_route` now maps only `FileNotFoundError` (the cache-miss error raised under `cache_load_only`) to `unavailable:cache_miss`. Other loader errors such as `TypeError` clear the hook and propagate with their real type so callers report e.g. `unavailable:TypeError` instead of mislabeling coding errors as cache misses. (#145)
+
 ## 0.1.0.dev767 - 2026-12-25
 
 ### Removed

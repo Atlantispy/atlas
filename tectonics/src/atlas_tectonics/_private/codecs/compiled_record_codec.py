@@ -2926,7 +2926,6 @@ def _load_cached_entrypoints() -> None:
         wt_i, wt_i, wt_i, wt_i, wt_i, wt_u1, wt_i,
         0, 1, 2, 4, 5, 6, 7, 8, 9,
         100, 128, 1024, 1024, 65536,
-        1 << 20, 768, 320,
     )
 
     tok_raw = np.frombuffer(b'"a"', dtype=np.uint8)

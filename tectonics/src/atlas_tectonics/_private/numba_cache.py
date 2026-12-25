@@ -524,7 +524,7 @@ def install_cached_route(
                 try:
                     with cache_load_only(dispatchers, label=label):
                         load_entrypoints()
-                except Exception as err:
+                except FileNotFoundError as err:
                     raise RouteError('cache_miss', f'{label} Numba cache miss during load') from err
                 try:
                     disable_compile(dispatchers, entrypoints, label=label, require_entrypoints=True)
