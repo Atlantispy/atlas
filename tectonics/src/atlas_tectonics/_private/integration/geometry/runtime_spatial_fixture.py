@@ -54,18 +54,15 @@ def projection_allowances(totals, created_tracers=()):
     return {k: (mass if k in created and not q else q)/Q(10**10) for k, q in totals.items()}
 
 @contextmanager
-def initial_spatial_owner(case, partition, bounds, mesh, *, created_tracers=(), measure_policy=None,
+def initial_spatial_owner(case, partition, bounds, mesh, *, measure_policy, created_tracers=(),
                           heat_method='hybrid-mimetic', transport_method='implicit-upwind'):
     budget, funding = case['budget'], case['funding']
-    dual = measure_policy is not None
-    if dual:
-        policy_record(measure_policy)  # All six limits exist before owner preparation.
+    policy_record(measure_policy)  # All six limits exist before owner preparation.
     arrays = funding.arrays()
     count = len(case['registry'].rows)
     names = tuple('component_mass_kg:'+str(i) for i in range(count))
     names += ('enthalpy_j',)+tuple(sorted(k for k in arrays if k.startswith('tracer:')))
-    if dual:
-        names += (B_NAME,)
+    names += (B_NAME,)
     positive = tuple(k for k in names if k != 'enthalpy_j')
     totals = {k: Q(0) for k in names}
     for i in range(count):
@@ -73,16 +70,14 @@ def initial_spatial_owner(case, partition, bounds, mesh, *, created_tracers=(), 
     for name in names:
         if not name.startswith('component_mass_kg:') and name != B_NAME:
             totals[name] += sum((abs(Q(float(v))) for v in arrays[name].flat), Q(0))
-    if dual:
-        totals[B_NAME] = sum((abs(Q(float(v))) for v in case['state'].fields.array(B_NAME).flat), Q(0))
+    totals[B_NAME] = sum((abs(Q(float(v))) for v in case['state'].fields.array(B_NAME).flat), Q(0))
     keys = tuple(map(tuple, funding.descriptor()['component_keys']))
     for row in funding.exterior_remainder():
         at = keys.index((row['patch_id'], row['sublayer'])); stock = row['stocks']
         totals['component_mass_kg:'+str(at)] += abs(W._decode(stock['mass_kg']))
         totals['enthalpy_j'] += abs(W._decode(stock['enthalpy_j']))
         totals['tracer:source_kappa'] += abs(W._decode(stock['source_kappa_mass_kg']))
-        if dual:
-            totals[B_NAME] += abs(W._decode(stock['volume_m3']))
+        totals[B_NAME] += abs(W._decode(stock['volume_m3']))
     for row in case['finite_rows']:
         for name in names:
             totals[name] += abs(W._decode(row['exact'][name]))

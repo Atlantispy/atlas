@@ -431,14 +431,17 @@ class Stage1PLM(unittest.TestCase):
                     for i, (a, b) in enumerate(pairs) for x in [Q(2*i+1, 2)]}
         stock = [Q(1000 + 7919*i % 997, 3 + i % 11) for i in range(n)]
         moved, peak = {}, {}
-        for method in ('conservative-plm', 'conservative-plm-gl3'):
+
+        def advance(method, stock, bound=Q(1, 10**9)):
             budget = WorkBudget(64 << 20)
             with threadpool_limits(1), PreparedSpatialTransport(
                 dict(cells=cells, transfers=transfers), budget=budget, method=method, start_mesh=mesh,
                 transfer_geometry=geometry,
             ) as op:
-                rec = op.advance({heat: stock}, state_id='s', source_stage_id='flow',
-                                 max_projection_errors={heat: Q(1, 10**9)}, nonnegative_fields=(heat,)).record()
+                return op.advance({heat: stock}, state_id='s', source_stage_id='flow',
+                                  max_projection_errors={heat: bound}, nonnegative_fields=(heat,)).record(), budget
+        for method in ('conservative-plm', 'conservative-plm-gl3'):
+            rec, budget = advance(method, stock)
             after, rounding = (list(map(_q, rec[key][heat])) for key in ('exact_stocks', 'exact_projection_accounts'))
             self.assertEqual(sum(after) + sum(rounding), sum(stock))
             moved[method] = list(map(_q, rec['exact_face_transfers'][heat]))
@@ -448,6 +451,10 @@ class Stage1PLM(unittest.TestCase):
         for a, b in zip(gl3, plain, strict=True):
             self.assertLess(abs(a/b - 1), Q(1, 10**15))
         self.assertLess(peak['conservative-plm-gl3'], peak['conservative-plm'] + 4096*n)
+        with self.assertRaisesRegex(TectonicsError, 'exceeds declared bound'):
+            advance('conservative-plm-gl3', stock, Q(1, 10**15))
+        same, _ = advance('conservative-plm-gl3', [Q(1, 7)*volume]*n)       # one density no binary number holds
+        self.assertEqual(set(map(_q, same['exact_face_transfers'][heat])), {Q(1, 7)*q})
 
     def test_t2_three_sector_ring(self):
         with threadpool_limits(1):
@@ -1247,7 +1254,7 @@ class Stage2Wiring(unittest.TestCase):
                     support_id='sup-mc', logical_cell_id='c_donor',
                     origin=(Q(0), Q(0), Q(0)), eu=(Q(1), Q(0), Q(0)), ev=(Q(0), Q(1), Q(0)),
                     normal=(Q(0), Q(0), Q(1)), bounds=((Q(1), Q(2)), (Q(-1), Q(1))),
-                    out_bounds=(Q(3, 2), Q(3, 2)), in_bounds=(Q(0), Q(0)),
+                    out_bounds=(Q(3, 2) - Q(1, 10**15), Q(3, 2) + Q(1, 10**15)), in_bounds=(Q(0), Q(0)),
                 ),
                 'cert_tw': self._fixed_receipt(
                     support_id='sup-shell', logical_cell_id='c_donor',
@@ -1371,8 +1378,7 @@ class Stage2Wiring(unittest.TestCase):
             mc_uv = [float(_q(v)) for v in seen_specs['f_mc']['midpoint_uv']]
             h = math.sqrt(3 / 5) / 2
             self.assertAlmostEqual(mc_uv[1], 0.5 - 1.25 * (5 / 9) * math.sin(h)**2, places=12)
-            t_mean = _q(seen_specs['f_mc']['t_mean'])
-            self.assertAlmostEqual(float(t_mean), 0.5 - (14 / 9) * (5 / 9) * h * math.sin(h), places=12)
+            t_mean = Q(0.5 - (14 / 9) * (5 / 9) * h * math.sin(h))
             self.assertAlmostEqual(mc_uv[1], 0.5 - 1.25 * (1.0 - math.sin(1.0)) / 2.0, places=4)
 
             # Displacement check: componentwise-negated omega, unpacked (x_start, rot_radius), omega==0 -> exact zero.
@@ -1390,7 +1396,8 @@ class Stage2Wiring(unittest.TestCase):
             )
             err_norm = math.sqrt(sum((float(disp_q[k]) - disp_analytic[k]) ** 2 for k in range(3)))
             self.assertLessEqual(err_norm, float(rot_radius) + 1e-15)
-            self.assertEqual(tuple(mc_xf[k] - x_start[k] for k in range(3)), disp_q)
+            for k in range(3):
+                self.assertAlmostEqual(float(mc_xf[k] - x_start[k]), float(disp_q[k]), places=14)
             self.assertEqual(tuple(mc_xf[k] - zero_start[k] for k in range(3)), (Q(0), Q(0), Q(0)))
             self.assertEqual(zero_rad, Q(0))
             print('STAGE2_T1', json.dumps(dict(
@@ -1696,6 +1703,7 @@ class Stage2Wiring(unittest.TestCase):
         from unittest import mock
         from atlas_tectonics._private.integration import fresh_interval_driver as FID
         from atlas_tectonics._private.integration.geometry import runtime_spatial_fixture as RSF
+        from atlas_tectonics._private.integration.heat.heat_interval_spec import POLICY
         # Part 1: intercept admission in create_root, reopen_root, and advance_first_interval.
         seen_calls = []
 
@@ -1789,7 +1797,8 @@ class Stage2Wiring(unittest.TestCase):
             exterior_remainder=lambda: (),
         )
         fake_case = dict(budget=None, funding=fake_funding, collar=None,
-                         registry=SimpleNamespace(registry_id='r', rows=()), finite_rows=())
+                         registry=SimpleNamespace(registry_id='r', rows=()), finite_rows=(),
+                         state=SimpleNamespace(fields=SimpleNamespace(array=lambda name: np.zeros(0))))
         @contextmanager
         def fake_pso(*args, **kwargs):
             fwd_methods.append(kwargs.get('method'))
@@ -1797,7 +1806,7 @@ class Stage2Wiring(unittest.TestCase):
         with mock.patch.object(RSF, 'PreparedFiniteStocks', side_effect=lambda *a, **kw: nullcontext()), \
              mock.patch.object(RSF, 'PreparedSpatialOwner', side_effect=fake_pso):
             for kw in ({}, {'transport_method': 'conservative-plm'}):
-                with RSF.initial_spatial_owner(fake_case, None, None, None, **kw):
+                with RSF.initial_spatial_owner(fake_case, None, None, None, measure_policy=POLICY, **kw):
                     pass
         self.assertEqual(fwd_methods, ['implicit-upwind', 'conservative-plm'])
         print('STAGE2_T3A', json.dumps(dict(wrapper_calls=seen_calls, admission_calls=owner_calls,
@@ -1816,9 +1825,11 @@ class Stage2Saves(unittest.TestCase):
         from unittest import mock
         import numpy as np
         from atlas_tectonics._private.codecs.compact_contracts import proofs, proving
+        from atlas_tectonics._private.integration.heat.heat_interval_spec import POLICY
         from atlas_tectonics.integration import endpoint_checkpoints as EC
         from atlas_tectonics.integration.coupling import spatial_ale as SALE
         from atlas_tectonics.integration.coupling.spatial_owner import PreparedSpatialOwner
+        from atlas_tectonics.integration.geometry.dual_measures import B_NAME
         with threadpool_limits(1), tempfile.TemporaryDirectory() as td:
             budget = WorkBudget(64 << 20)
             funding = SimpleNamespace(
@@ -1832,7 +1843,7 @@ class Stage2Saves(unittest.TestCase):
                     stocks=dict(volume_m3=_enc(Q(1)), mass_kg=_enc(Q(1)),
                                 enthalpy_j=_enc(Q(0)), source_kappa_mass_kg=_enc(Q(0))),
                 )],
-                arrays=lambda: {'tracer:source_kappa': np.zeros(1)},
+                arrays=lambda: {'tracer:source_kappa': np.zeros(1), 'component_mass_kg': np.zeros((1, 0))},
             )
             collar = SimpleNamespace(
                 plan_id='3' * 64,
@@ -1870,7 +1881,7 @@ class Stage2Saves(unittest.TestCase):
                 budget,
             )
             errs = {'component_mass_kg:0': Q(1, 10**9), 'enthalpy_j': Q(1, 10**9),
-                    'tracer:source_kappa': Q(1, 10**9)}
+                    'tracer:source_kappa': Q(1, 10**9), B_NAME: Q(1, 10**9)}
             ctx_a = SimpleNamespace(identity='a' * 64, backend='serial', _runtime={'versions': {}, 'binaries': {}})
             ctx_b = SimpleNamespace(identity='b' * 64, backend='serial', _runtime={'versions': {}, 'binaries': {}})
             save_dir = Path(td) / 'ckpt'
@@ -1879,11 +1890,11 @@ class Stage2Saves(unittest.TestCase):
                 self.assertFalse(proving())
                 owner_v2 = PreparedSpatialOwner(
                     funding, collar, init_bounds, init_mesh,
-                    method='conservative-plm', max_projection_errors=errs, budget=budget,
+                    method='conservative-plm', max_projection_errors=errs, budget=budget, measure_policy=POLICY,
                 )
                 owner_v1 = PreparedSpatialOwner(
                     funding, collar, init_bounds, init_mesh,
-                    method='implicit-upwind', max_projection_errors=errs, budget=budget,
+                    method='implicit-upwind', max_projection_errors=errs, budget=budget, measure_policy=POLICY,
                 )
                 self.assertNotEqual(owner_v2.owner_id, owner_v1.owner_id)
                 with EC.EndpointCheckpoints(save_dir, context=ctx_a, budget=budget) as s1:

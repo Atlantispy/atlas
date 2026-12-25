@@ -179,6 +179,10 @@ class MovingTransport(unittest.TestCase):
         error = refused(self, M.DIVERGENCE, M.advance_moving, self.moving, self.state, step,
                         X.advance(increments=varied))
         self.assertEqual(error.detail, 'inherited-A')
+        short = tuple((key, values[:-1]) for key, values in uniform)
+        error = refused(self, M.INCOMPATIBLE, M.advance_moving, self.moving, self.state, step,
+                        X.advance(increments=short))
+        self.assertEqual(error.detail, 'inherited-A')
 
     def test_divergent_increments_split_the_cohort_and_commit_once_each(self):
         """The two-pass P6 flow: advance, take per-piece increments, split, advance again, commit."""

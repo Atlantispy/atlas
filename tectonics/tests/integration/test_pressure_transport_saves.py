@@ -1552,14 +1552,15 @@ class PressureAndTransportSaves(unittest.TestCase):
         t_snap = RegionalMechanicalSnapshot(json.loads(t_meta_bytes), {'arr': np.zeros((16, 16))})
         prop_bytes = SP.canonical({'schema': 'atlas.finite-spatial-stock-proposal.v1', 'graph': {'cells': []},
                                    'pad': 'p' * (64 << 10)})
-        t_manifest, t_data = EC.pack_blob_parts({'metadata': t_snap._metadata, 'finite_proposal': prop_bytes},
+        t_manifest, t_data = EC.pack_blob_parts({'metadata': t_snap._metadata, 'finite_proposal': prop_bytes,
+                                                'measure_audit': b'{}'},
                                                 t_snap._fields)
         t_req = dict(parent_state_id='s' * 64, source_id='r' * 64, graph_id='g' * 64,
                      owner_id='o' * 64, finite_exchanges_sha256=None)
         good_t_meta = dict(
             result_id=t_snap.result_id, has_finite_proposal=True, proposal_id='p' * 64,
             proposal_graph_content_id=None, proposal_graph_span=None, proposal_parent_span=None,
-            proposal_delta_spans=None, has_measure_audit=False, graph_times=None, manifest=t_manifest,
+            proposal_delta_spans=None, graph_times=None, manifest=t_manifest,
         )
         with EC.EndpointCheckpoints(t_dir, context=ctx, budget=budget) as saves:
             self.assertIsNone(saves.blob_before(
@@ -1570,7 +1571,6 @@ class PressureAndTransportSaves(unittest.TestCase):
         good_t_idx = json.loads(byte_frames.read(t_idx_path, limit=EC.MAX_ENCLOSURE_INDEX))
         fake_owner = object.__new__(PreparedSpatialOwner)
         fake_owner._finite = object()
-        fake_owner._measure_policy = None
         fake_owner._budget = budget
         fake_owner.owner_id = 'o' * 64
         fake_state = SimpleNamespace(state_id='s' * 64)

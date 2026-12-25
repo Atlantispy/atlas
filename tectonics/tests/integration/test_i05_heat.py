@@ -456,7 +456,18 @@ class HeatTests(unittest.TestCase):
         with self.assertRaises(H.ThermalRefused) as caught:    # no plate turns, but the split changes the contacts
             M.advance_moving(moving_whole, whole, split, advance)
         self.assertEqual(caught.exception.detail, 'omit')
-        M.advance_moving(moving_whole, whole, split, advance, replay=True)     # dev90 to dev705 could save this step
+        M.advance_moving(moving_whole, whole, split, advance, _replay=True)     # dev90 to dev705 could save this step
+        faces = X.nodes(network)
+        at = dict(faces)
+        patches = tuple((p.patch_id, at[p.face_id]) for p in step.state.material.support.patches)
+        for declared, code in ((M.Conduction('omit', patch_nodes=patches), 'omit'),
+                               (M.Conduction('solve', faces, patch_nodes=patches), 'patch_nodes')):
+            both = M.MovingAdvance(0, 1, conduction=declared)
+            with self.assertRaises((H.ThermalRefused, M.TransportRefused)) as caught:
+                M.advance_moving(moving, state, step, both)
+            self.assertEqual(caught.exception.detail, code)
+            solved = M.advance_moving(moving, state, step, both, _replay=True)  # dev709 and dev725 could save these
+            self.assertNotEqual(solved.state._patch_heat, moving._patch_heat)
         with self.assertRaises(H.ThermalRefused) as caught:    # the born ridge faces declare no node
             M.advance_moving(X.moving(plates), plates, turning, X.advance(conduction=M.Conduction(
                 'solve', X.nodes(moving_world))))
@@ -615,7 +626,7 @@ class HeatRepairs(unittest.TestCase):
             self.assertEqual(caught.exception.code, H.MISSING)
         # A stored step that dev90 to dev705 accepted is replayed when its save is opened.
         for bounds in (['0']*len(order), [], adequate[:-1], adequate+[1.]):
-            M.advance_moving(moving, state, step, M.MovingAdvance(0, 1, conduction=with_bounds(bounds)), replay=True)
+            M.advance_moving(moving, state, step, M.MovingAdvance(0, 1, conduction=with_bounds(bounds)), _replay=True)
         M.advance_moving(moving, state, step, M.MovingAdvance(0, 1, conduction=with_bounds(adequate)))
 
     def test_omission_error_bound_is_carried_across_intervals(self):

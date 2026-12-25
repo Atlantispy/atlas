@@ -327,9 +327,8 @@ The heat result remains private; this is not whole-method resource admission.
             if owner._finite is not None:
                 record['finite_stock_state'] = owner._finite.finish_record(step.finite_proposal, step.result,
                                                                             _result_record=transported)
-            if owner._measure_policy is not None:
-                record['measure_policy'] = owner._measure_policy
-                record['native_material_quadrature_m3'] = [O._enc(q_type(float(v))) for v in native.array(O.B_NAME).flat]
+            record['measure_policy'] = owner._measure_policy
+            record['native_material_quadrature_m3'] = [O._enc(q_type(float(v))) for v in native.array(O.B_NAME).flat]
             state = owner._issue(record, _projected_fields=projected_fields)
             del record, cells, old, metric, thermal, native, exact, projected_fields, logical_ids, heat_enthalpy
             exchange = dict(schema=EXCHANGE_SCHEMA, owner_id=owner.owner_id,
@@ -344,8 +343,7 @@ The heat result remains private; this is not whole-method resource admission.
             if step.finite_proposal is not None:
                 exchange['finite_proposal'] = EXCHANGE_RECORD.finish_proposal(step.finite_proposal, owner._budget, _live_inputs,
                     spatial_graph=spatial_graph, origin=step.graph)
-            if step.measure_audit is not None:
-                exchange['dual_measure_audit'] = json.loads(step.measure_audit)
+            exchange['dual_measure_audit'] = json.loads(step.measure_audit)
             result = EXCHANGE_RECORD.build_advance(O.SpatialExteriorAdvance, state, exchange,
                 step.result, heat, scope=scope,
                 check=lambda: R.check(cancel))

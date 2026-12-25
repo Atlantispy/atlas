@@ -3,6 +3,28 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev727 - 2026-12-25
+
+### Fixed
+
+- Preparing a transport step reserves less memory. The tables that put its cells in order were counted at 41 KB a cell and use 1.8 KB at most. On 20,000 cells the second-order methods now reserve 66,134 bytes a cell to prepare instead of 85,590, and `implicit-upwind` 11,073 instead of 30,529. They use about 4,000 and 2,200. Results don't change (#138).
+- `conservative-plm-gl3` no longer keeps working memory reserved for every cell that sends heat. It reserves enough for one cell, plus the rounding errors it keeps: 173 bytes a cell instead of 2,618 (#138).
+- `conservative-plm-gl3` compares a face's volume with its limits to 60 digits. Before, both were rounded to 16 digits, so a face just outside its limits could be missed. This affects a count in the report only (#138).
+- A conduction step that names both face nodes and patch nodes is refused. The face nodes used to be ignored. Steps already saved that way still open (#144).
+- Plastic history increments with the wrong number of layers are refused. The extra layers used to be dropped (#144).
+- A belt that fails while it is being built gives its memory back at once. Without a given limit, it uses the computer's own limit, not a fixed 256 MB (#144).
+- A continued run also keeps its earlier `NUMEXPR_NUM_THREADS` when the new launch doesn't set it. Resume no longer takes a folder named `a0` or `a01` for one of its own (#144).
+
+### Removed
+
+- The transport owner always has its volume limits (`measure_policy`), so they are now a required argument. The branches for an owner without them are gone (#144).
+- The `t_mean` entry in the report of `conservative-plm-gl3`, which nothing read. This changes the identity of that unreleased method's reports, not its results (#138).
+
+### Changed
+
+- `advance_moving` and `coupled_interval` take `_replay`, not `replay`: it is only for rebuilding a saved step (#144).
+- The first estimate of a belt's strain rate is used exactly as given, not rounded through a logarithm. In two test files the answers differ by up to 1.5e-14 of their value. The solver's own tolerance is 2e-11 (#138).
+
 ## 0.1.0.dev726 - 2026-12-25
 
 ### Fixed
@@ -28,12 +50,12 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 
 ### Fixed
 
-- The opt-in second-order transport methods, `conservative-plm` and `conservative-plm-gl3`, reserved 16 times the size of every exact number they hold. They now reserve twice its size, which still covers what was measured. A `conservative-plm-gl3` step on 20,000 cells reserves 26,607 bytes a cell instead of 66,415, and uses about 1,700. The gain is smaller with more materials, and none with very long numbers, because saving the result then needs the most. Preparing the step still reserves more than the step does. Results don't change (#138).
+- The opt-in second-order transport methods, `conservative-plm` and `conservative-plm-gl3`, reserved 16 times the size of every exact number they hold. They now reserve twice its size, which still covers what was measured. A `conservative-plm-gl3` step on 20,000 cells reserves 26,607 bytes a cell instead of 66,415, and uses about 1,700. The gain is smaller with more materials (146,759 instead of 171,023 with five). Preparing the step still reserves more than the step does. Results don't change (#138).
 
 ### Performance
 
 - The belt-strength solve starts from the answer it already has at the average rate, and doesn't work it out again. In two test files that is 12,300 column solves instead of 16,676, and 6.3 s instead of 8.3 s. Results can differ in the last digits, by up to 3.0e-15 of their value in those tests. The solver's own tolerance is 2e-11 (#138).
-- The SHA-256 of intervals waiting to join a run is about five times faster to work out: 0.05 s instead of 0.23 s for 20,000 intervals. dev723 had made it slower. The SHA-256 is the same (#144).
+- The SHA-256 of intervals waiting to join a run is about eight times faster to work out: 0.004 s instead of 0.035 s for 20,000 intervals. dev723 had made it slower. The SHA-256 is the same (#144).
 - Pressure solves work out one set of weights once, not twice. Saving a prepared interval no longer works out two SHA-256s that nothing used, and replaying a coupled interval no longer reads its driving record an extra time. Results don't change (#138, #144).
 
 ### Tests

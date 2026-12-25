@@ -1093,26 +1093,21 @@ class MovingStep:
     summary: dict
 
 
-def _bound_driving(record, sphere, step):
+def _bound_driving(record):
     """Require the binding fields of an I04 driving record on every commit path: parent, endpoint, motion and interval.
     Their values are not compared with this step; I04 replays the record on reopen."""
     try:
-        interval = record['interval']
-        # Reading the fields keeps the kept MISSING refusal; the bound-to-step compare (C08431) was cut.
-        _ = (('parent_state_id', record['parent_state_id'] == sphere.state_id),
-                  ('endpoint_state_id', record['endpoint_state_id'] == step.state.state_id),
-                  ('motion_id', record['motion_id'] == step.motion.motion_id),
-                  ('interval', len(interval) == 4 and int(interval[0]) == step.motion.start_step
-                   and int(interval[1]) == step.motion.end_step and float(interval[2]) == sphere.network.time_s
-                   and float(interval[3]) == step.state.network.time_s))
-    except (KeyError, TypeError, ValueError, IndexError):
+        record['parent_state_id'], record['endpoint_state_id'], record['motion_id']
+        first, last, start_s, end_s = record['interval']
+        int(first), int(last), float(start_s), float(end_s)
+    except (KeyError, TypeError, ValueError):
         raise TransportRefused('the driving record lacks its binding fields', MISSING, 'driving') from None
 
 
-def advance_moving(parent, sphere, step, advance, *, budget=None, replay=False):
+def advance_moving(parent, sphere, step, advance, *, budget=None, _replay=False):
     """Advance physical patch columns and their exact accounts over the accepted material routes.
 
-    ``replay`` rebuilds a stored step: omission declarations that dev90 to dev705 accepted still open.
+    ``_replay`` rebuilds a stored step: omission declarations that dev90 to dev705 accepted still open.
     """
     from atlas_tectonics.integration.resources import select_budget
     from atlas_tectonics.integration.heat import patch_heat as PH
@@ -1124,7 +1119,7 @@ def advance_moving(parent, sphere, step, advance, *, budget=None, replay=False):
     existing = dict(parent._physical_columns or ())
     with select_budget(budget).reserve(PH.field_workspace(existing)+PH.LAYER_WORKSPACE*count,
                                        category='i05-physical-column-advance'):
-        return _advance_moving(parent, sphere, step, advance, budget=budget, replay=replay)
+        return _advance_moving(parent, sphere, step, advance, budget=budget, replay=_replay)
 
 
 def _advance_moving(parent, sphere, step, advance, *, budget=None, replay=False):
@@ -1138,7 +1133,7 @@ def _advance_moving(parent, sphere, step, advance, *, budget=None, replay=False)
     if (advance.start_step, advance.end_step) != (step.motion.start_step, step.motion.end_step):
         raise TransportRefused('the moving advance declares another interval than the step', STALE, 'interval')
     if advance.driving is not None:
-        _bound_driving(advance.declared_driving(), sphere, step)
+        _bound_driving(advance.declared_driving())
     records, result, supplied, born, physical = _transported(parent, sphere, step, advance, budget)
     from atlas_tectonics.integration.heat import patch_heat as _patch_heat
     endpoint = step.state
@@ -1207,6 +1202,9 @@ def _advance_moving(parent, sphere, step, advance, *, budget=None, replay=False)
         lateral_error = None
     elif advance.conduction.patch_nodes:
         from atlas_tectonics.integration.heat import thermal as _thermal
+        if advance.conduction.nodes and not replay:                    # dev725 and earlier ignored the face nodes
+            raise TransportRefused('conduction declares face nodes or patch nodes, not both', INCOMPATIBLE,
+                                   'patch_nodes')
         if advance.conduction.lateral != 'solve' and not replay:       # dev709 and earlier solved it instead
             raise _thermal.ThermalRefused('lateral conduction cannot be omitted with patch nodes: the omission check '
                                           'covers whole pieces only', 'unsupported', 'omit')
@@ -1305,7 +1303,10 @@ def _incremented(records, increments):
             raise TransportRefused('the increments of cohort %r differ between its pieces: split the cohort in this '
                                    'interval first; raw history is never averaged' % cohort, DIVERGENCE, cohort)
         increment = next(iter(values))
-        records[cohort] = replace(record, kappa=tuple(k+i for k, i in zip(record.kappa, increment)))
+        if len(increment) != len(record.kappa):
+            raise TransportRefused('cohort %r keeps %d history values; its increments have %d'
+                                   % (cohort, len(record.kappa), len(increment)), INCOMPATIBLE, cohort)
+        records[cohort] = replace(record, kappa=tuple(k+i for k, i in zip(record.kappa, increment, strict=True)))
         applied[cohort] = list(increment)
     return records, applied
 
@@ -1415,5 +1416,5 @@ def restored(parent, metadata, arrays, sphere, *, budget=None):
         parent = restore_moving(_state_record(parent[0]['moving']), parent[1], sphere, budget=budget)
     step, _ = _transfer._restored_step(sphere, metadata, arrays, budget=budget)
     advance = MovingAdvance.from_record(record['advance'])
-    out = advance_moving(parent, sphere, step, advance, budget=budget, replay=True)
+    out = advance_moving(parent, sphere, step, advance, budget=budget, _replay=True)
     return out.state

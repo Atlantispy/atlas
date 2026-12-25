@@ -8,6 +8,7 @@ from itertools import pairwise
 import math
 import tracemalloc
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -412,6 +413,11 @@ class Refusals(unittest.TestCase):
         with self.assertRaises(G.StrengthRefused) as caught:
             G.BeltTerm(sibling, support, strength_of(state, moving), declaration, datum, sibling_moving)
         self.assertEqual((caught.exception.code, caught.exception.detail), (G.STALE, 'support_id'))
+        budget = WorkBudget(1 << 28)
+        with mock.patch.object(G.BeltTerm, '_coverage', side_effect=G.StrengthRefused('late', G.UNRESOLVED_BELT)), \
+                self.assertRaises(G.StrengthRefused) as caught:
+            G.BeltTerm(state, support, strength_of(state, moving), declaration, datum, moving, budget=budget)
+        self.assertEqual(budget.reserved_bytes, 0)          # while the refusal still holds the half-built term
 
 
 class Linear:

@@ -361,7 +361,7 @@ def admit_migrated_spatial_owner(*, collar, native_transfer, funding_record, fun
     owner._closed, owner._guard, owner._initial = False, None, None
     owner._finite, owner._owns_finite = None, False
     owner._initial_geometry = None
-    owner._measure_policy = None if 'measure_policy' not in original else policy_record(original['measure_policy'])
+    owner._measure_policy = policy_record(original['measure_policy'])
     owner._heat_label = original['heat_method']
     owner._funding, owner._collar, owner._budget = funding, collar, collar._budget
     owner._migration_retained_owner = allocation

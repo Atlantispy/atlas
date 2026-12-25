@@ -1514,7 +1514,7 @@ class ChainRestartTests(unittest.TestCase):
                 os.environ.pop(name, None)
             staged, code, doc = restart(j_pull, pull)
         self.assertEqual((code, doc['status']), (0, 'PASS'), doc.get('stop'))
-        self.assertEqual([doc['environment'].get(name) for name in iv1_chain.THREADS], ['3']*3)
+        self.assertEqual([doc['environment'].get(name) for name in iv1_chain.THREADS], ['3']*len(iv1_chain.THREADS))
         self.assertEqual((doc['resume']['reused'], doc['resume']['rerun_from']), (four, '5-interval-producer'))
         change = doc['resume']['package_change']
         self.assertEqual((change['mode'], change['upgrade']['changed'], change['upgrade']['admission_dependencies']),

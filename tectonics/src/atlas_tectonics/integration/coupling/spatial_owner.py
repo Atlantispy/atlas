@@ -26,7 +26,6 @@ from atlas_tectonics._exact_runtime import selected
 from atlas_tectonics._validation import TectonicsError
 from atlas_shared.exact.exact_arithmetic import CarrySum, tree_sum
 from atlas_shared.execution.budgets import _workspace
-from atlas_tectonics.integration.geometry.collar_geometry import _partition
 from atlas_tectonics.integration.heat.mimetic_heat import EXTREMUM, MimeticGeometry, PreparedMimeticHeat3D, _enc, _q
 from atlas_tectonics.integration.coupling.regional_inventory import ComponentRegistry, _width, _project
 from atlas_tectonics.integration.coupling.spatial_ale import SpatialALEGraph, close_spatial_ale
@@ -158,7 +157,7 @@ class SpatialOwnerTransport:
     graph: SpatialALEGraph
     result: SpatialTransportResult
     finite_proposal: object = field(repr=False, compare=False)
-    measure_audit: bytes | None = field(repr=False, compare=False)
+    measure_audit: bytes = field(repr=False, compare=False)
     _owner: object = field(repr=False, compare=False)
     _graph_times: object = field(default=None, repr=False, compare=False)
 
@@ -304,7 +303,8 @@ def _plm_geometry_provider(geometry, needed_transfers, *, differential_partition
     if gl3:
         with localcontext() as ctx:
             ctx.prec = 80
-            first_node = Q((1 - (Decimal(3) / 5).sqrt()) / 2)
+            first_share = (1 - (Decimal(3) / 5).sqrt()) / 2
+        first_node = Q(first_share)
     supports = None if differential_partition is None else differential_partition.supports
     compact_view = getattr(supports, 'view', None) if supports is not None else None
     has_support_index = compact_view is not None and hasattr(compact_view, 'support_index')
@@ -407,20 +407,21 @@ def _plm_geometry_provider(geometry, needed_transfers, *, differential_partition
                 inner_r2 = layer.bottom_radius_m ** 2 - offset2
                 raw = record_sup['constraints']
                 cuts = component['constraints']
-                cut_bytes = 16 * sum(_width(raw[name]) for name, _ in cuts)
+                cut_bytes = 2 * sum(_width(raw[name]) for name, _ in cuts)
                 with _workspace(budget, cut_bytes, 'plm-face-constraints'), localcontext() as ctx:
                     constraints = [(G._decode_constraint_inputs(raw[name], retain_history=False), sign)
                                    for name, sign in cuts]
                     # A stationary cut has the same moments at every node.
-                    nodes = ((dt / 2, 18),)
+                    nodes = ((dt / 2, Decimal('.5'), 18),)
                     if gl3 and any(c[0] != 'fixed-plane' for c, _ in constraints):
                         first = dt * first_node
-                        nodes = ((first, 5), (dt / 2, 8), (dt - first, 5))
+                        nodes = ((first, first_share, 5), *((t, s, 8) for t, s, _ in nodes),
+                                 (dt - first, 1 - first_share, 5))
                     ctx.prec = 80
                     a_d, b_d = CM._dec(a_t), CM._dec(b_t)
                     sx, sy = map(CM._dec, shift)
                     flux = mu = mv = mt = Decimal(0)
-                    for time, weight in nodes:
+                    for time, share, weight in nodes:
                         with B._Arena(budget) as arena:
                             poly = W._rectangle(bounds_q)
                             for constraint, sign in constraints:
@@ -457,12 +458,12 @@ def _plm_geometry_provider(geometry, needed_transfers, *, differential_partition
                             flux += f
                             mu += weight * (a_d * mxx + b_d * mxy) - sx * f
                             mv += weight * (a_d * mxy + b_d * myy) - sy * f
-                            mt += CM._dec(time) * f
+                            mt += share * f
                     if flux <= 0:
                         skip_reason = 'midpoint_empty'
                     elif skip_reason is None:
                         u_c_q, v_c_q = Q(float(mu / flux)), Q(float(mv / flux))
-                        rotation_time = Q(float(mt / flux)) if gl3 else dt
+                        rotation_time = Q(float(CM._dec(dt) * mt / flux)) if gl3 else dt
                         x_f = W._point(face_tuple, (u_c_q, v_c_q))
                         with B._Arena(budget) as arena:
                             x_start, _ = W._rotated_normal(
@@ -484,9 +485,10 @@ def _plm_geometry_provider(geometry, needed_transfers, *, differential_partition
                                 displacement_m=[_enc(q) for q in disp_q],
                             )
                             if gl3:
-                                estimate = float(CM._dec(dt) * flux / 18)
-                                spec.update(t_mean=_enc(rotation_time),
-                                            flux_mismatch=not float(d_lo) <= estimate <= float(d_hi))
+                                # Compared to 60 of the 80 digits: equal volumes stay equal, any real gap shows.
+                                ctx.prec = 60
+                                lo, estimate, hi = +CM._dec(d_lo), CM._dec(dt) * flux / 18, +CM._dec(d_hi)
+                                spec.update(flux_mismatch=not lo <= estimate <= hi)
                     # Drop the last loop aliases as well as the list before releasing the workspace.
                     arena = centred = poly = constraints = constraint = box = offset = normal = line = None
                 raw = cuts = None
@@ -510,14 +512,14 @@ class PreparedSpatialOwner:
     All numerical projection allowances are caller supplied in field units.
     """
     def __init__(self, funding, collar, initial_bounds, initial_mesh, *,
-                 method, max_projection_errors, budget, finite_stocks=None, measure_policy=None,
+                 method, max_projection_errors, budget, measure_policy, finite_stocks=None,
                  heat_method='hybrid-mimetic'):
         from atlas_tectonics.integration.geometry.differential_geometry import DifferentialInitialBounds
         self._closed, self._guard = False, None
         self._heat_label = HEAT_METHODS[heat_method][0]
         self._finite, self._owns_finite = None, False
         self._initial_geometry = None
-        self._measure_policy = None if measure_policy is None else policy_record(measure_policy)
+        self._measure_policy = policy_record(measure_policy)
         static = type(initial_bounds) is DifferentialInitialBounds
         f, b, mesh = funding.descriptor(), initial_bounds.record(), initial_mesh.record()
         support_id = b['support_id'] if static else b['start_support_id']
@@ -546,14 +548,11 @@ class PreparedSpatialOwner:
                 # producer. This selects within each enclosure, never fills a
                 # geometric gap or changes the original finite source total.
                 key_bounds = 'volume_bounds_m3' if static else 'start_volume_bounds_m3'
-                if self._measure_policy is None:
-                    volumes = _partition([tuple(map(_q, r[key_bounds])) for r in rows], total)
-                else:
-                    from atlas_tectonics.integration.geometry.dual_geometry import initial_allocation
-                    admitted = initial_allocation({r['cell_id']: tuple(map(_q, r[key_bounds])) for r in rows}, total,
-                        relative_limits={r['cell_id']: _q(self._measure_policy['initial_relative_error']) for r in rows},
-                        max_total_width=_q(self._measure_policy['max_initial_width_m3']), budget=budget)
-                    volumes = tuple(admitted['booked'][r['cell_id']] for r in rows)
+                from atlas_tectonics.integration.geometry.dual_geometry import initial_allocation
+                admitted = initial_allocation({r['cell_id']: tuple(map(_q, r[key_bounds])) for r in rows}, total,
+                    relative_limits={r['cell_id']: _q(self._measure_policy['initial_relative_error']) for r in rows},
+                    max_total_width=_q(self._measure_policy['max_initial_width_m3']), budget=budget)
+                volumes = tuple(admitted['booked'][r['cell_id']] for r in rows)
                 for row, volume in zip(rows, volumes):
                     if volume == 0:
                         continue
@@ -563,8 +562,7 @@ class PreparedSpatialOwner:
                     fields['component_mass_kg:'+str(self._keys.index(key))] = _q(stock['mass_kg'])*volume/total
                     fields['enthalpy_j'] = _q(stock['enthalpy_j'])*volume/total
                     fields['tracer:source_kappa'] = _q(stock['source_kappa_mass_kg'])*volume/total
-                    if self._measure_policy is not None:
-                        fields[B_NAME] = volume
+                    fields[B_NAME] = volume
                     allocated[row['cell_id']] = dict(cell_id=row['cell_id'], source_key=row['source_key'],
                         volume_m3=_enc(volume), exact={k: _enc(v) for k, v in fields.items()})
                     if static:
@@ -579,15 +577,14 @@ class PreparedSpatialOwner:
                 projection_accounts={k: _enc(0) for k in self._names})
             if self._finite is not None:
                 initial['finite_stock_state'] = self._finite.initial().record()
-            if self._measure_policy is not None:
-                initial['measure_policy'] = self._measure_policy
-                arrays = funding.arrays()
-                represented = arrays['component_mass_kg']
-                with _component_workspace(represented.shape[1:], represented.shape[0], budget) as (scratch, _scratch_owner):
-                    native_b = _component_sum(represented, out=np.empty(represented.shape[1:]), scratch=scratch)
-                    del scratch, _scratch_owner
-                np.divide(native_b, collar._native._material.density_kg_m3, out=native_b)
-                initial['native_material_quadrature_m3'] = [_enc(Q(float(v))) for v in native_b.flat]
+            initial['measure_policy'] = self._measure_policy
+            arrays = funding.arrays()
+            represented = arrays['component_mass_kg']
+            with _component_workspace(represented.shape[1:], represented.shape[0], budget) as (scratch, _scratch_owner):
+                native_b = _component_sum(represented, out=np.empty(represented.shape[1:]), scratch=scratch)
+                del scratch, _scratch_owner
+            np.divide(native_b, collar._native._material.density_kg_m3, out=native_b)
+            initial['native_material_quadrature_m3'] = [_enc(Q(float(v))) for v in native_b.flat]
             self._initial = self._issue(initial)
             # The decoded funding/bounds tables above are construction scratch,
             # not retained owner state. Funding, mesh and issued inventories have
@@ -609,8 +606,7 @@ class PreparedSpatialOwner:
         self._component_count = len(self._registry.rows) if self._registry is not None else len(self._keys)
         self._names = tuple('component_mass_kg:'+str(i) for i in range(self._component_count))
         self._names += ('enthalpy_j',)+tuple(sorted(k for k in self._funding.arrays() if k.startswith('tracer:')))
-        if self._measure_policy is not None:
-            self._names += (B_NAME,)
+        self._names += (B_NAME,)
         self._nonnegative = tuple(k for k in self._names if k != 'enthalpy_j')
         self._finite = finite_stocks
 
@@ -632,8 +628,7 @@ class PreparedSpatialOwner:
         if self._initial_geometry is not None:
             definition['initial_geometry'] = self._initial_geometry
             definition['scope'] = 'finite funded differential exterior and complete regional grid; explicit supported motion family'
-        if self._measure_policy is not None:
-            definition['measure_policy'] = self._measure_policy
+        definition['measure_policy'] = self._measure_policy
         return definition
 
     @classmethod
@@ -655,8 +650,7 @@ class PreparedSpatialOwner:
         self._closed, self._guard, self._initial = False, None, None
         self._finite, self._owns_finite = None, False
         self._initial_geometry = None
-        self._measure_policy = (None if 'measure_policy' not in definition else
-                                policy_record(definition['measure_policy']))
+        self._measure_policy = policy_record(definition['measure_policy'])
         # The saved definition names its heat discretisation; an unknown one is
         # refused, never mapped to a default.
         self._heat_label = definition.get('heat_method')
@@ -792,11 +786,9 @@ class PreparedSpatialOwner:
 
             def _restore_transport(meta, data):
                 if (type(meta) is not dict or type(meta.get('result_id')) is not str
-                        or type(meta.get('has_finite_proposal')) is not bool
-                        or type(meta.get('has_measure_audit')) is not bool):
+                        or type(meta.get('has_finite_proposal')) is not bool):
                     raise EC.CheckpointRefused('saved transport index metadata is invalid')
-                if (meta['has_finite_proposal'] != (self._finite is not None)
-                        or meta['has_measure_audit'] != (self._measure_policy is not None)):
+                if meta['has_finite_proposal'] != (self._finite is not None):
                     raise EC.CheckpointRefused('saved transport owner capabilities disagree with index')
                 raw_gt = meta.get('graph_times')
                 if raw_gt is not None and (type(raw_gt) is not list or len(raw_gt) != 2):
@@ -804,12 +796,10 @@ class PreparedSpatialOwner:
                 parts, raw_fields = EC.unpack_blob_parts(meta.get('manifest'), data)
                 meta_view = parts.pop('metadata', None)
                 proposal_view = parts.pop('finite_proposal', None)
-                audit_view = parts.pop('measure_audit', None)
+                audit_view = parts.pop('measure_audit')
                 del parts
                 if meta_view is None:
                     raise EC.CheckpointRefused('saved transport blob lacks metadata payload')
-                if meta['has_measure_audit'] and audit_view is None:
-                    raise EC.CheckpointRefused('saved transport blob lacks measure_audit payload')
 
                 expected_prop_id = meta.get('proposal_id')
                 gcid = meta.get('proposal_graph_content_id')
@@ -921,14 +911,10 @@ class PreparedSpatialOwner:
                 graph_times = (tuple(raw_gt) if raw_gt is not None and type(getattr(graph, '_json', None)) is bytes
                                else None)
                 step = object.__new__(SpatialOwnerTransport)
-                measure_audit = None
-                if audit_view is not None:
-                    with self._budget.reserve(65536 + len(audit_view), category='transport-checkpoint-audit'):
-                        measure_audit = bytes(audit_view)
-                        del audit_view
-                        _retain(step, 4096 + len(measure_audit), self._budget)
-                else:
-                    _retain(step, 4096, self._budget)
+                with self._budget.reserve(65536 + len(audit_view), category='transport-checkpoint-audit'):
+                    measure_audit = bytes(audit_view)
+                    del audit_view
+                    _retain(step, 4096 + len(measure_audit), self._budget)
                 for k, v in dict(parent=state, source=source, graph=graph, result=transport_result,
                                  finite_proposal=finite_proposal, measure_audit=measure_audit, _owner=self,
                                  _graph_times=graph_times).items():
@@ -1007,18 +993,16 @@ class PreparedSpatialOwner:
                         max_projection_errors=self._errors, nonnegative_fields=self._nonnegative, cancel=cancel)
                 del stock_keys, construct, prepared, stocks
             del key_workspace
-            measure_audit = None
-            if self._measure_policy is not None:
-                prior = {}
-                inventory = {} if self._finite is None else {
-                    'finite-stock:'+v['stock_id']: v for v in r['finite_stock_state']['stocks']}
-                for row in transport_graph['cells']:
-                    key = row['cell_id']
-                    prior[key] = (_q(inventory[key]['volume_m3']) if key in inventory else
-                        _q(previous[key]['volume_m3']) if key in previous else
-                        _q(row['start_volume_m3']) if row['kind'] == 'collar' else Q(0))
-                measure_audit = _json(transport_audit(transport_graph, result.record(), prior, self._measure_policy,
-                                                    budget=self._budget))
+            prior = {}
+            inventory = {} if self._finite is None else {
+                'finite-stock:'+v['stock_id']: v for v in r['finite_stock_state']['stocks']}
+            for row in transport_graph['cells']:
+                key = row['cell_id']
+                prior[key] = (_q(inventory[key]['volume_m3']) if key in inventory else
+                    _q(previous[key]['volume_m3']) if key in previous else
+                    _q(row['start_volume_m3']) if row['kind'] == 'collar' else Q(0))
+            measure_audit = _json(transport_audit(transport_graph, result.record(), prior, self._measure_policy,
+                                                  budget=self._budget))
             del transport_graph
             step = object.__new__(SpatialOwnerTransport)
             for k, v in dict(parent=state, source=source, graph=graph, result=result,
@@ -1029,7 +1013,7 @@ class PreparedSpatialOwner:
                              if type(graph._json) is bytes and 'start_time_s' in g and 'end_time_s' in g
                              else None).items():
                 object.__setattr__(step, k, v)
-            _retain(step, 4096+(0 if measure_audit is None else len(measure_audit)), self._budget)
+            _retain(step, 4096+len(measure_audit), self._budget)
             if endpoint_checkpoints is not None:
                 from atlas_tectonics.integration import endpoint_checkpoints as EC
                 snap = step.result._snapshot
@@ -1042,8 +1026,7 @@ class PreparedSpatialOwner:
                               prop_chunks.total_bytes if prop_chunks is not None else
                               len(proposal._raw) if not compact_prop else
                               proposal._raw.identity().canonical_bytes)
-                audit_bytes = 0 if step.measure_audit is None else len(step.measure_audit)
-                data_bytes = snap_bytes + prop_bytes + audit_bytes
+                data_bytes = snap_bytes + prop_bytes + len(step.measure_audit)
                 copy_bytes = (snap_bytes if compact_snap else 0) + (prop_bytes if compact_prop else 0)
                 pack_bytes = 65536 + data_bytes + copy_bytes
                 with endpoint_checkpoints.blob_pack_room('transport', data_bytes, pack_bytes, self._budget) as pack_lease:
@@ -1080,8 +1063,7 @@ class PreparedSpatialOwner:
                                     root._feed_json(prop_buf.extend, raw=True)
                                 parts['finite_proposal'] = bytes(prop_buf)
                                 del prop_buf
-                        if step.measure_audit is not None:
-                            parts['measure_audit'] = step.measure_audit
+                        parts['measure_audit'] = step.measure_audit
                         manifest, data = EC.pack_blob_parts(parts, field_triples)
                         del parts, field_triples
                         pack_lease.resize(65536 + len(data))
@@ -1093,7 +1075,6 @@ class PreparedSpatialOwner:
                             proposal_graph_span=proposal_gspan,
                             proposal_parent_span=proposal_pspan,
                             proposal_delta_spans=proposal_dspans,
-                            has_measure_audit=step.measure_audit is not None,
                             graph_times=None if step._graph_times is None else list(step._graph_times),
                             manifest=manifest,
                         )
@@ -1225,9 +1206,8 @@ class PreparedSpatialOwner:
             if self._finite is not None:
                 record['finite_stock_state'] = self._finite.finish_record(step.finite_proposal, step.result,
                                                                            _result_record=transported)
-            if self._measure_policy is not None:
-                record['measure_policy'] = self._measure_policy
-                record['native_material_quadrature_m3'] = [_enc(q_type(float(v))) for v in native.array(B_NAME).flat]
+            record['measure_policy'] = self._measure_policy
+            record['native_material_quadrature_m3'] = [_enc(q_type(float(v))) for v in native.array(B_NAME).flat]
             state = self._issue(record)
             del record, cells, old, metric, thermal, native, exact
             exchange = dict(schema='atlas.spatial-exterior-advance.v1', owner_id=self.owner_id,
@@ -1241,8 +1221,7 @@ class PreparedSpatialOwner:
             if step.finite_proposal is not None:
                 exchange['finite_proposal'] = _EXCHANGE_RECORD.finish_proposal(step.finite_proposal, self._budget, _live_inputs,
                     spatial_graph=spatial_graph, origin=step.graph)
-            if step.measure_audit is not None:
-                exchange['dual_measure_audit'] = json.loads(step.measure_audit)
+            exchange['dual_measure_audit'] = json.loads(step.measure_audit)
             if scope is not None:
                 result = _EXCHANGE_RECORD.build_advance(SpatialExteriorAdvance, state, exchange,
                     step.result, heat, scope=scope, check=lambda: LIVE_SPATIAL.check_cancel(cancel))
@@ -1263,8 +1242,6 @@ class PreparedSpatialOwner:
         body = {k: v for k, v in record.items() if k != 'state_id'}
         if self._finite is not None:
             self._finite.restore(body.get('finite_stock_state'))
-        if self._measure_policy is None and ('measure_policy' in body or 'native_material_quadrature_m3' in body):
-            raise TectonicsError('dual-measure state requires its explicitly declared owner')
         if _validate_only:
             return None
         result = self._issue(body)
@@ -1298,18 +1275,17 @@ class PreparedSpatialOwner:
                 if self._finite is not None:
                     finite = exchange.get('finite_proposal')
                     self._finite.validate_saved(r['finite_stock_state'], finite, exchange['transport'])
-                if self._measure_policy is not None:
-                    audit = exchange.get('dual_measure_audit')
-                    graph = (exchange['finite_proposal']['graph'] if self._finite is not None
-                             else exchange['spatial_graph'])
-                    transport_audit(graph, exchange['transport'],
-                        {k: _q(v) for k, v in cast(dict, audit)['prior_geometry_m3'].items()}, self._measure_policy,
-                        budget=self._budget)
-                    positions = {k: i for i, k in enumerate(exchange['transport']['cell_ids'])}
-                    transported_b = exchange['transport']['exact_stocks'][B_NAME]
-                    for cell in exchange['spatial_graph']['cells']:
-                        if cell['kind'] == 'collar':
-                            _enc(Q(_project(_q(transported_b[positions[cell['cell_id']]]))))
+                audit = exchange['dual_measure_audit']
+                graph = (exchange['finite_proposal']['graph'] if self._finite is not None
+                         else exchange['spatial_graph'])
+                transport_audit(graph, exchange['transport'],
+                    {k: _q(v) for k, v in audit['prior_geometry_m3'].items()}, self._measure_policy,
+                    budget=self._budget)
+                positions = {k: i for i, k in enumerate(exchange['transport']['cell_ids'])}
+                transported_b = exchange['transport']['exact_stocks'][B_NAME]
+                for cell in exchange['spatial_graph']['cells']:
+                    if cell['kind'] == 'collar':
+                        _enc(Q(_project(_q(transported_b[positions[cell['cell_id']]]))))
 
     def close(self):
         if not self._closed:

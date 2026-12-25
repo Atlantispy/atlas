@@ -40,7 +40,7 @@ from atlas_tectonics.integration import ports as P
 from atlas_tectonics.integration.geometry import sphere as S
 from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics._validation import _coded_refusal
-from atlas_tectonics.integration.resources import select_budget
+from atlas_tectonics.integration.resources import machine_budget
 from atlas_tectonics.materials.materials import _json
 
 SCHEMA = 'atlas.i04-strength-declaration.v1'
@@ -431,16 +431,17 @@ def invert_resultant(prep, factors, target, c, guess, first=None):
     target = _real(target, 'resultant', positive=True)
     x, lo, hi, decade = math.log(guess), -math.inf, math.inf, math.log(10.)
     for _ in range(ITERATIONS):
-        value, slope, sensitivity, local = first or resultant(prep, factors, math.exp(x), c)
+        rate = guess if first else math.exp(x)
+        value, slope, sensitivity, local = first or resultant(prep, factors, rate, c)
         first = None
         residual = value/target-1.
         if abs(residual) <= TOL:
-            return math.exp(x), value, slope, sensitivity, local
+            return rate, value, slope, sensitivity, local
         if residual > 0:
             hi = x
         else:
             lo = x
-        trial = x+(target-value)/(slope*math.exp(x))
+        trial = x+(target-value)/(slope*rate)
         if math.isinf(hi-lo):
             trial = max(x-decade, min(x+decade, trial))
         elif not lo < trial < hi:
@@ -1058,7 +1059,7 @@ class BeltTerm:
         if (strength.header.support_id != _properties.piece_support_id(sphere)
                 or tuple(strength.pieces) != tuple((p.face_id, p.cohort_id) for p in sphere.material.pieces())):
             raise StrengthRefused('P2 is not on this state\'s piece support', STALE, 'support_id')
-        lease = _GrowingLease(select_budget(budget))      # each cell's column and responses, before they are built
+        lease = _GrowingLease(machine_budget(budget))      # each cell's column and responses, before they are built
         release = weakref.finalize(self, lease.__exit__, None, None, None)
         self.network_id, self.state_id = network.network_id, sphere.state_id
         self.boundaries = frozenset(dict(declaration.belts))
@@ -1079,14 +1080,14 @@ class BeltTerm:
                                               bonds=bonds, lease=lease)
                                    for e in range(support.edges)
                                    if support.boundary_ids[int(support.edge_boundary[e])] in self.boundaries)
+            self.histories = tuple(line_history(line) for line in self.lines)
+            self.sides = tuple(tuple(self.order[p] for p in support.plates[line.edge]) for line in self.lines)
+            self.strength = strength
+            self.piece_areas = tuple(p.area_m2 for p in sphere.material.pieces())
+            self._coverage(network, support, _base=base)
         except BaseException:
             release()           # now, not when the caller drops the exception that holds this half-built term
             raise
-        self.histories = tuple(line_history(line) for line in self.lines)
-        self.sides = tuple(tuple(self.order[p] for p in support.plates[line.edge]) for line in self.lines)
-        self.strength = strength
-        self.piece_areas = tuple(p.area_m2 for p in sphere.material.pieces())
-        self._coverage(network, support, _base=base)
         self.last = None
 
     def _coverage(self, network, support, *, _base=False):

@@ -143,7 +143,7 @@ def _snapshot_bundle(streamed=False):
         result=SimpleNamespace(result_id='tr-1', _snapshot=SimpleNamespace(_metadata=transported)),
         source=SimpleNamespace(result_id='src-1', source_stage=SimpleNamespace(source_audit=SimpleNamespace(result_id='audit-1'))),
         finite_proposal=None,
-        measure_audit=None,
+        measure_audit=b'{}',
     )
     scope = create_retained_scope(budget, process_epoch='mpq-test') if streamed else None
     try:
@@ -153,7 +153,7 @@ def _snapshot_bundle(streamed=False):
         owner._funding = SimpleNamespace(funding_id='funding-1')
         owner._budget = budget
         owner._finite = None
-        owner._measure_policy = {'schema': 'dual-v1'} if not streamed else None
+        owner._measure_policy = {'schema': 'dual-v1'}
         owner._heat_label = 'hybrid-mimetic'
         owner._bound = lambda _state: old_state_record
         if streamed:

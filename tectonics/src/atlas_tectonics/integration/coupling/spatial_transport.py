@@ -860,8 +860,9 @@ class PreparedSpatialTransport:
         plm = method in PLM_METHODS
         plan_bytes, plan_scratch = _transport_plan_capacity(rows, faces, budget, plm=plm)
         # Physical declarations and ordering tables are call-local; they never
-        # enter the persistent graph or its existing encoded identity.
-        ordering_bytes = 65536 + 1024 * (16 * len(rows) + 8 * len(faces))
+        # enter the persistent graph or its existing encoded identity. The most
+        # measured is 1.8 KB a cell, for collars with one port each.
+        ordering_bytes = 65536 + 1024 * (4 * len(rows) + len(faces))
         ordering_bytes += 8 * _width((stock_keys, physical_surfaces)) + 8 * _physical_region_width(geometry)
         if plm:
             plm_extra = _plm_geometry_capacity(start_mesh, transfer_geometry)
@@ -1663,11 +1664,13 @@ class PreparedSpatialTransport:
             gl3 = self._method == PLM_GL3
             if gl3 and nonuniform_heat:
                 heat_lease = leases.enter_context(_ResizableLease(self._budget, category='spatial-transport-step'))
-                heat_bytes = 128 + 32 * nc + sum(
+                heat_bytes = 128 + 32 * nc
+                # Room for the widest cell's working values, beside the errors kept so far.
+                heat_work = max((
                     heat_space(_exact_bits(exact_old[heat][i]), _exact_bits(self._start[i]))
                     for i in range(nc) if out_faces[i] and conc[heat][i] != zero
-                )
-                heat_lease.resize(heat_bytes)
+                ), default=0)
+                heat_lease.resize(heat_bytes + heat_work)
                 start_error = [zero] * nc
                 densities.pop(heat)
                 h = list(conc[heat])
@@ -1680,10 +1683,14 @@ class PreparedSpatialTransport:
                     rounded = heat_density(h[i])
                     if rounded != h[i]:
                         start_error[i] = exact_old[heat][i] - self._start[i] * rounded
+                        heat_bytes += _held(_exact_bits(start_error[i]))
+                        if heat_bytes + heat_work > heat_lease.count:       # in blocks: a resize a cell costs 14%
+                            heat_lease.resize(heat_bytes + heat_work + 65536)
                         h[i] = rounded
                     del rounded
                 conc[heat] = tuple(h)
                 del h
+                heat_lease.resize(heat_bytes)
             # Keep B-G deviation reporting separate so positive-start transit nodes are still reported.
             b_ne_g_cells = 0
             max_abs_b_m1 = zero
@@ -2189,7 +2196,9 @@ class PreparedSpatialTransport:
                         shift_bits = _exact_bits(shifts[i])
                         working = _difference_bits(ne_bits, shift_bits)
                         end_error = _difference_bits(res_bits, shift_bits)
-                        est_field_bytes += (_held(working) + _held(_div_bits(working, _exact_bits(self._end[i])))
+                        est_field_bytes += (_held(working)
+                                            + (_held(_div_bits(working, _exact_bits(self._end[i])))
+                                               if self._end[i] > zero else 0)
                                             + _held(end_error) + _held(_difference_bits(end_error, shift_bits)))
                     est_field_bytes += _held(ne_bits) + _held(ni_bits) + _held(res_bits) + _held(proj_bits)
                 live_lease.resize(flux_live_bytes + results_bytes + est_field_bytes)

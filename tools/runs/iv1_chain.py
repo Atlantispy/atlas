@@ -448,7 +448,7 @@ CAPTURE_FAILURE = 'thermal-mesh-failure-01.json.gz'      # JC:406: the joined co
 CAPTURE_ERROR = 'issued closure or partition identity differs'          # PRV:151: the provider's own id refusal
 AUDITED = ('ATLAS_', 'RUNQ_', 'OMP_', 'OPENBLAS_', 'MKL_', 'NUMEXPR_', 'PYTHONHASHSEED')  # journaled child environment
 AUDITED_EXACT = ('NUMBA_DISABLE_JIT', 'NUMBA_CACHE_DIR')
-THREADS = ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS')      # the run queue sets each to 1
+THREADS = ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS', 'NUMEXPR_NUM_THREADS')
 PROBE = ('import json, os, site, sys; u = site.getusersitepackages(); print(json.dumps({'
          '"executable": sys.executable, "prefix": sys.prefix, "base_prefix": sys.base_prefix, "path": sys.path[1:], '
          '"hash_randomization": sys.flags.hash_randomization, "dont_write_bytecode": sys.flags.dont_write_bytecode, '
@@ -4919,7 +4919,7 @@ class ProtectedTransitionOwner:
         home = Path(self.trees['attempt']).parent
         require(same_path(aside.parent, home) and same_path(archive.parent, aside) and
                 not any(inside(aside, root) or inside(root, aside) for root in (*self.trees.values(), access.control)) and
-                re.fullmatch(r'(?:a|resume-aside-)\d+', aside.name),
+                re.fullmatch(r'(?:a|resume-aside-)[1-9][0-9]*', aside.name),
                 'protected archive is outside its assigned aside')
         action = intent['action']
         if action == 'park':

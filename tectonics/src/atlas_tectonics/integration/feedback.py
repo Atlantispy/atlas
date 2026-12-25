@@ -294,7 +294,7 @@ def _advance(sphere, moving, motion, inputs, increments, interval, replay=False,
         counts = dict(distinct=len({v for v in increments.values()}), sub_cohorts=len(child_of))
     advance = M.MovingAdvance(interval[0], interval[1], births=inputs.births, conduction=inputs.conduction,
                               increments=final)
-    out = M.advance_moving(moving, sphere, step, advance, budget=budget, replay=replay)
+    out = M.advance_moving(moving, sphere, step, advance, budget=budget, _replay=replay)
     return step, advance, out.state, parent_of, counts
 
 
@@ -431,14 +431,14 @@ def accumulate_strain(inherited, added):
     return total
 
 
-def coupled_interval(sphere, moving, inputs, *, interval, parent=None, outer_iterations=OUTER_ITERATIONS, replay=False,
+def coupled_interval(sphere, moving, inputs, *, interval, parent=None, outer_iterations=OUTER_ITERATIONS, _replay=False,
                      budget=None):
     """Solve one interval at its endpoint; returns a CoupledInterval or refuses (nothing is committed).
 
     ``parent`` is the parent interval: the CoupledInterval this process produced for it, or the Verified record of the
     parent commit (``step`` reads and replays it on a ledger); None only for a first interval. It fixes the warm start,
     the inherited labels, the cumulative belt strain and the heat-omission bound, and its record's digest is recorded.
-    ``outer_iterations`` may lower the cap (a refusal test); it never raises it. ``replay`` is for a stored interval
+    ``outer_iterations`` may lower the cap (a refusal test); it never raises it. ``_replay`` is for a stored interval
     (M.advance_moving). ``budget`` (default: ``machine_budget``) must cover the work; the returned result isn't charged."""
     budget = machine_budget(budget)
     interval = tuple(interval)
@@ -451,7 +451,7 @@ def coupled_interval(sphere, moving, inputs, *, interval, parent=None, outer_ite
     increments, ceilings, history, changes = {}, {}, [], []
     for k in range(outer_iterations):
         trial = _motion_port(sphere, inputs, interval, omega, balance_id, None)
-        step, advance, end_moving, parent_of, counts = _advance(sphere, moving, trial, inputs, increments, interval, replay,
+        step, advance, end_moving, parent_of, counts = _advance(sphere, moving, trial, inputs, increments, interval, _replay,
                                                                  budget)
         price = _solve_bytes(step.state, end_moving)
         result, term, strength, columns = solve_at(step.state, end_moving, inputs, interval=interval,
@@ -798,7 +798,7 @@ def verify_driving(ledger, commit, *, cache=None, budget=None):
         inputs = Inputs(forcing, declaration, datum, template, advance.births, advance.conduction,
                         balance.get('water_regime'), balance.get('water_density_kg_m3'))
         rerun = coupled_interval(ledger.sphere(parent_commit), ledger.moving(parent_commit), inputs,
-                                 interval=interval, parent=parent, replay=True, budget=budget)
+                                 interval=interval, parent=parent, _replay=True, budget=budget)
     except TectonicsError as exc:
         raise FeedbackRefused('the interval does not replay: %s' % exc, STALE, 'replay') from None
     if ledger.sphere(commit).state_id != rerun.step.state.state_id or \
