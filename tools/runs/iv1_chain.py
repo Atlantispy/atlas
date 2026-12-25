@@ -1552,7 +1552,7 @@ def passed_in(entry):
 
 
 def grown_logs(before, now):
-    """The interface logs that only got longer: every interval adds to the same log, so growth is no damage."""
+    """The interface caches that only got longer: every interval adds to the same file, so growth is no damage."""
     return {name: {'was': was, 'now': now[name]} for name, was in before.items()
             if name.endswith(('.interfaces.cache', '.interfaces.log')) and type(was) is int and now.get(name, 0) > was}
 
@@ -3089,25 +3089,45 @@ class Chain:
         """#126: where a step's CHECK3 receiving was written: by the run that received it, else where the step ran."""
         return written_root(self.move, entry, 'check3_written_at') if 'check3_written_at' in entry else             written_root(self.move, entry)
 
+    def shared_pycache_dir(self):
+        """#147: one user-owned shared bytecode cache via numba_cache.default_cache_root('pycache')."""
+        pkg_root = Path(os.path.abspath(self.config['package']['root']))
+        nc = load_module('atlas_tectonics._private.numba_cache',
+                         pkg_root / 'atlas_tectonics' / '_private' / 'numba_cache.py')
+        return Path(nc.default_cache_root('pycache'))
+
+    def bytecode_words(self):
+        return ['-X', f'pycache_prefix={self.shared_pycache_dir()}']
+
+    def _strip_own_bytecode(self, argv, origin=None):
+        """Strip this chain's own bytecode option (-B or authorised shared/legacy pycache_prefix), else return None."""
+        if type(argv) is not list or len(argv) < 2:
+            return None
+        if argv[1] == '-B':
+            return [argv[0], *argv[2:]]
+        if len(argv) > 2 and argv[1] == '-X' and type(argv[2]) is str and argv[2].startswith('pycache_prefix='):
+            prefix = moved(self.move, argv[2][len('pycache_prefix='):], origin)
+            journal_dirs = [self.journal_dir, self.resume_dir]
+            if self.mixed_restart is not None:
+                journal_dirs.append(Path(self.mixed_restart.origin['path']).parent)
+            if (same_path(prefix, self.shared_pycache_dir())
+                    or (Path(prefix).name == 'pycache' and Path(prefix).parent.name == 'atlas')
+                    or any(same_path(prefix, Path(jdir) / 'pycache') for jdir in journal_dirs if jdir is not None)
+                    or (Path(prefix).name == 'pycache' and Path(prefix).parent.name == 'journal'
+                        and inside(prefix, self.home()))):
+                return [argv[0], *argv[3:]]
+        return None
+
     def same_command(self, name, then, now, origin=None):
         """R1's command test; under RP (P-3) equal once the profile words are set aside, J1's being the earlier profile's.
         o4: an overlap reader's --overlap-spec value (this launcher's process and nonce) is set aside too."""
         then, now = spec_aside(then), spec_aside(now)
-        if (type(now) is list and len(now) > 2 and now[1] == '-X'
-                and now[2] == f'pycache_prefix={self.journal_dir / "pycache"}'):
-            if (type(then) is list and len(then) > 2 and then[1] == '-X'
-                    and type(then[2]) is str and then[2].startswith('pycache_prefix=')):
-                # #126: a '-X pycache_prefix=' word is not a path, so the journal keeps it as the step wrote it
-                then_prefix = moved(self.move, then[2][len('pycache_prefix='):], origin)
-                journal_dirs = [self.resume_dir]
-                if self.mixed_restart is not None:
-                    journal_dirs.append(Path(self.mixed_restart.origin['path']).parent)
-                if (any(same_path(then_prefix, Path(jdir) / 'pycache') for jdir in journal_dirs if jdir is not None)
-                        or (Path(then_prefix).name == 'pycache' and Path(then_prefix).parent.name == 'journal'
-                            and inside(then_prefix, self.home()))):
-                    then = list(then)
-                    now = list(now)
-                    then[2] = now[2] = None
+        own = self.bytecode_words()
+        if type(now) is list and now[1:1 + len(own)] == own:
+            stripped_then = self._strip_own_bytecode(then, origin)
+            if stripped_then is not None:
+                then = stripped_then
+                now = [now[0], *now[1 + len(own):]]
         if self.package_change is None or (self.mixed_restart is not None and not self.mixed_restart.deferred(name)
                                            and self.mixed_restart.resuming):
             return _commands_match(then, now)
@@ -3249,6 +3269,14 @@ class Chain:
             if kept is None:
                 found = {'': now}
             else:
+                if label == 'queries':
+                    retired_q = (_retired_queries_in_doc(self.earlier)
+                                 | (_retired_queries_in_doc(self.mixed_restart.original_doc)
+                                    if self.mixed_restart is not None else set()))
+                    if retired_q:
+                        kept = {name: was for name, was in kept.items() if name not in retired_q}
+                        if type(self.journal.get('resume')) is dict:
+                            self.journal['resume']['retired_queries'] = sorted(retired_q)
                 changed = sorted(name for name, was in kept.items()
                                  if name not in now or type(was) is int and now[name] != was)   # a str is an older driver's digest
                 if label == 'store' and s4_hold is not None:
@@ -3695,7 +3723,7 @@ class Chain:
     def command(self, route, mode):
         spec = self.config['routes'][route]
         k = stage_index(mode)
-        return [self.config['python'], '-X', f'pycache_prefix={self.journal_dir / "pycache"}',
+        return [self.config['python'], *self.bytecode_words(),
                 self.config['entries'][spec['entry']]['path'], *spec['words'],
                 '--profile', self.profile_path, '--profile-sha256', self.profile_sha,
                 *([] if self.move is None else ['--save-root', self.move[2]]), '--mode', stage_mode(mode)] + (
@@ -3969,9 +3997,83 @@ class Chain:
                                           else entry['outputs'][str(adopted_path)]) and
                 type(printed.get('adopted')) is str and same_path(printed['adopted'], adopted_path), f'{mode} adoption is not the recorded file')
         entry['status'] = ADOPTED
+        if 'reused_from' not in entry and not self.recorded_step(entry['step']):
+            self.retire_adopted_interval_scratch(mode, receipt, entry)
         self.save()
         self.passed(entry)
         return receipt, producer_sha
+
+    def retire_adopted_interval_scratch(self, mode, receipt, entry):
+        """Retire within-interval producer resume caches once the interval is durably adopted.
+        Root's start mesh stays until interval 1 adopts, because interval 1 restores it.
+        Each interval's end-carry cache stays until the next interval adopts, because interval n+1 reads it."""
+        n = stage_index(mode)
+        to_retire_q = []
+        seen_paths = set()
+        if os.path.lexists(self.queries) and not os.path.islink(self.queries) and self.queries.is_dir():
+            if n >= 1:
+                for path in sorted(self.queries.iterdir()):
+                    if (_RETIRED_QUERY_CACHE_RE.fullmatch(path.name)
+                            and path.is_file() and not path.is_symlink() and path not in seen_paths):
+                        seen_paths.add(path)
+                        to_retire_q.append(path)
+            if n >= 2:
+                prev_adopt = next(
+                    (s for s in (*reversed(self.journal['steps']),
+                                 *reversed((self.earlier or {}).get('steps') or ()))
+                     if step_interval(s['step']) == n - 1 and s['step'].endswith('-adopt')
+                     and type(s.get('checkpoint')) is dict),
+                    None,
+                )
+                if prev_adopt is not None:
+                    prev_q = read_checkpoint(prev_adopt['checkpoint'], save=self.imported_save()).get('queries') or {}
+                    for name in sorted(prev_q):
+                        if _RETIRED_END_CARRY_RE.fullmatch(name):
+                            path = self.queries / name
+                            if path.is_file() and not path.is_symlink() and path not in seen_paths:
+                                seen_paths.add(path)
+                                to_retire_q.append(path)
+        prior_retired = {
+            name for name in (member(self.journal, 'resume', 'retired_queries') or ())
+            if type(name) is str and not os.path.lexists(self.queries / name)
+        }
+        if to_retire_q or prior_retired:
+            planned = sorted(prior_retired | {p.relative_to(self.queries).as_posix() for p in to_retire_q})
+            entry['retired_queries'] = planned
+            self.save(durable=self.home_admission is not None)  # durable before unlinking for crash safety
+            retired_ok = set(prior_retired)
+            for path in to_retire_q:
+                if _try_unlink(path):
+                    retired_ok.add(path.relative_to(self.queries).as_posix())
+            if retired_ok:
+                entry['retired_queries'] = sorted(retired_ok)
+            else:
+                entry.pop('retired_queries', None)
+        if n >= 1:
+            heat = self.attempt.parent / 'completed-heat'
+            if os.path.lexists(heat) and not os.path.islink(heat) and heat.is_dir():
+                keys = set()
+                if type(receipt) is dict and type(receipt.get('mesh_saves')) is list:
+                    for item in receipt['mesh_saves']:
+                        key = item.get('key') if type(item) is dict else None
+                        if is_sha(key):
+                            keys.add(key)
+                for s in self.journal['steps']:
+                    if type(s.get('pending_heat_retire')) is list:
+                        keys.update(k for k in s['pending_heat_retire'] if is_sha(k))
+                still_locked = []
+                for key in sorted(keys):
+                    for path in sorted(heat.glob(f'{key}.mesh-*')):
+                        if path.is_file() and not path.is_symlink() and not _try_unlink(path):
+                            still_locked.append(key)
+                            break
+                if still_locked:
+                    entry['pending_heat_retire'] = still_locked
+                try:
+                    if not any(heat.iterdir()):
+                        heat.rmdir()
+                except OSError:
+                    pass
 
     def overlap_stage(self, mode, seed, expected_outputs):
         """o4 (chain_overlap_r4.py:953-1072): the producer and an admitted-ahead reader, each through its entry's own
@@ -4650,6 +4752,47 @@ def intent_digest(intent):
     return hashlib.sha256(json.dumps(intent, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()).hexdigest()
 
 
+_RETIRED_QUERY_CACHE_RE = re.compile(
+    r'^[0-9a-f]{64}\.(?:(?:\d{4}\.(?:queries|psup|trace|walls)|interfaces)\.(?:log|cache)|[a-z0-9_-]+\.b2frame)$'
+)
+_RETIRED_END_CARRY_RE = re.compile(r'^[0-9a-f]{64}\.\d{4}\.end-carry\.(?:log|cache)$')
+
+
+def _try_unlink(path, *, tries=3, delay=0.02):
+    for attempt in range(tries):
+        try:
+            path.unlink(missing_ok=True)
+            return True
+        except PermissionError:
+            if attempt == tries - 1:
+                return False
+            time.sleep(delay)
+        except OSError:
+            return False
+    return False
+
+
+def _retired_queries(steps):
+    out = set()
+    for step in steps or ():
+        if type(step) is dict and type(step.get('step')) is str and step['step'].endswith('-adopt'):
+            if passed_in(step) or step.get('status') == ADOPTED:
+                rq = step.get('retired_queries')
+                if type(rq) is list:
+                    out.update(name for name in rq if type(name) is str)
+    return out
+
+
+def _retired_queries_in_doc(doc):
+    if type(doc) is not dict:
+        return set()
+    out = _retired_queries(doc.get('steps'))
+    carry = member(doc, 'resume', 'retired_queries')
+    if type(carry) is list:
+        out.update(name for name in carry if type(name) is str)
+    return out
+
+
 def read_checkpoint(ref, seen=None, save=None):
     """The full list a checkpoint stands for. ``seen`` carries the last list read to the next call, which changes it in place.
     ``save``: the folder of a save that came from elsewhere (Chain.imported_save). The first file read must be one of its own, each other beside it."""
@@ -5009,6 +5152,10 @@ class MixedRestart:
                     break
                 last = step
             kept_q = last and read_checkpoint(last['checkpoint'], seen={}, save=c.imported_save()).get('queries') or {}
+            retired_q = (_retired_queries_in_doc(c.earlier)
+                         | _retired_queries_in_doc(self.original_doc))
+            if retired_q and kept_q:
+                kept_q = {name: sz for name, sz in kept_q.items() if name not in retired_q}
             if kept_q:
                 now_q = tree_inventory(c.queries, hashed=False)[2]
                 grown = grown_logs(kept_q, now_q)

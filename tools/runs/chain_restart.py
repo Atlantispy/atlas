@@ -353,12 +353,25 @@ def _resolve_earlier_profile(earlier, journal_path, template, within=None):
     written_in = {Path(argv[2][len('pycache_prefix='):]).parent for argv in (s.get('argv') for s in earlier.get('steps', ()))
                   if isinstance(argv, list) and len(argv) > 2 and isinstance(argv[2], str)
                   and argv[2].startswith('pycache_prefix=')}
+    checkpoint_dirs = {Path(cp['path']).parent for cp in (s.get('checkpoint') for s in earlier.get('steps', ()))
+                       if isinstance(cp, dict) and isinstance(cp.get('path'), str)}
     if within is not None:
         # #126: a selected save folder is searched first and, unless its journal shows it was written here (in
         # place), alone: a shared or moved save is never looked for where it used to be
         inner = [str(Path(within).joinpath(*parts[-k:])) for parts in (Path(c).parts for c in candidates)
                  for k in range(1, len(parts))]
-        in_place = any(chain.same_path(d, journal_path.parent) for d in written_in)
+        in_place = (any(chain.same_path(d, journal_path.parent) for d in written_in | checkpoint_dirs)
+                    or (not checkpoint_dirs and any(
+                        chain.inside(p, within)
+                        for s in earlier.get('steps', ())
+                        if isinstance(s, dict)
+                        for p in (
+                            *(s.get('outputs') or ()),
+                            *(s['argv'][s['argv'].index('--profile') + 1:s['argv'].index('--profile') + 2]
+                              if isinstance(s.get('argv'), list) and '--profile' in s['argv'] else ()),
+                        )
+                        if isinstance(p, str)
+                    )))
         if not in_place or earlier.get('save_roots'):   # a moved save's reused steps may name where it was
             candidates = [c for c in candidates if in_place and chain.inside(c, within)]
         candidates = inner + candidates

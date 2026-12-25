@@ -117,6 +117,7 @@ def _make_standin_package(pkg_root: Path, *, version: str = '0.1.0', runtime_tag
     # Copy pure-stdlib real codecs & admission from the repo (zero duplicated catalog parsing).
     for rel in (
         'integration/resources.py',
+        '_private/numba_cache.py',
         '_private/codecs/compact_contracts.py',
         '_private/codecs/interval_catalog.py',
         '_private/integration/interval_admission.py',
@@ -6031,6 +6032,387 @@ class JournalEventsArchive(unittest.TestCase):
                     os.rmdir(ev_path)
                 else:
                     ev_path.unlink(missing_ok=True)
+
+
+class AdoptedScratchRetirement(unittest.TestCase):
+    def _make_chain(self, root: Path, *, intervals: int = 2):
+        journal_dir = root / 'journal'
+        journal_dir.mkdir(parents=True, exist_ok=True)
+        c = object.__new__(iv1_chain.Chain)
+        c.config = {
+            'python': sys.executable,
+            'environment': {},
+            'capture': False,
+            'intervals': intervals,
+            'record_failed_steps': False,
+        }
+        c.profile = {}
+        c.move = None
+        c.home_admission = None
+        c.attempt = root / 'attempt'
+        c.store = root / 'store'
+        c.queries = root / 'queries'
+        c.attempt.mkdir(parents=True, exist_ok=True)
+        c.store.mkdir(parents=True, exist_ok=True)
+        c.queries.mkdir(parents=True, exist_ok=True)
+        c.trees = {'attempt': c.attempt, 'store': c.store, 'queries': c.queries}
+        c.journal_dir = journal_dir
+        c.earlier = None
+        c.launched = False
+        c.source_selection = None
+        c.package_change = None
+        c.mixed_restart = None
+        c.continuation = False
+        c.source_intervals = None
+        c.reusable = {}
+        c.whole = None
+        c.pause_proved = False
+        c.brand_checked = False
+        c.written = {}
+        c.checkpoint = None
+        c.checkpoint_cost = None
+        c.key_differs = False
+        c.torn = False
+        c.run_log = None
+        c._archived_through = -1
+        c.archived_reused = []
+        c._archive_disabled = True
+        c._events_stream = None
+        c._events_hasher = None
+        c._events_bytes = 0
+        c.journal = {'schema': iv1_chain.JOURNAL_SCHEMA, 'started_utc': '2026-12-25T00:00:00Z', 'steps': []}
+        c.save_points_module = lambda: SP
+        return c
+
+    def test_retire_adopted_interval_scratch_across_root_iv1_iv2(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            c = self._make_chain(root, intervals=2)
+            heat = root / 'completed-heat'
+            heat.mkdir()
+
+            k_root = '1' * 64
+            k_iv1 = '2' * 64
+            k_iv2 = '3' * 64
+            k_iface = '4' * 64
+            k_carry = '5' * 64
+            k_q1 = '6' * 64
+            k_p1 = '7' * 64
+            k_t1 = '8' * 64
+            k_w1 = '9' * 64
+            k_e1, k_s1, k_pr1, k_tr1 = 'a' * 64, 'b' * 64, 'c' * 64, 'd' * 64
+            k_e2, k_s2, k_pr2, k_tr2 = 'e' * 64, 'f' * 64, '0' * 64, '10' * 32
+
+            # Root produces start mesh; 4-root-adopt must KEEP it so interval 1 can restore it.
+            (heat / f'{k_root}.mesh-r1.z').write_bytes(b'root-mesh')
+            root_entry = {'step': '4-root-adopt', 'status': iv1_chain.ADOPTED}
+            c.journal['steps'].append(root_entry)
+            c.retire_adopted_interval_scratch('root', {'mesh_saves': [{'key': k_root, 'status': 'saved'}]}, root_entry)
+            c.passed(root_entry)
+            self.assertTrue((heat / f'{k_root}.mesh-r1.z').is_file())
+            self.assertNotIn('retired_queries', root_entry)
+
+            # Interval 1 writes b2frames, numbered family logs, end-carry.0001, interfaces, and end mesh.
+            (heat / f'{k_iv1}.mesh-r1.json').write_bytes(b'iv1-mesh')
+            for fname in (
+                f'{k_e1}.enclosure-bounds.b2frame', f'{k_e1}.enclosure-index.b2frame',
+                f'{k_s1}.solution-graph.b2frame', f'{k_s1}.solution-index.b2frame',
+                f'{k_pr1}.pressure-data.b2frame', f'{k_pr1}.pressure-index.b2frame',
+                f'{k_tr1}.transport-data.b2frame', f'{k_tr1}.transport-index.b2frame',
+                f'{k_q1}.0001.queries.log', f'{k_p1}.0001.psup.log',
+                f'{k_t1}.0001.trace.log', f'{k_w1}.0001.walls.log',
+                f'{k_carry}.0001.end-carry.log', f'{k_iface}.interfaces.log', 'owner.lock',
+            ):
+                (c.queries / fname).write_bytes(b'payload:' + fname.encode('ascii'))
+            # Checkpoint at producer/finalise (simulating mid-interval pause before adopt): everything still present.
+            prod1 = {'step': '5-interval-producer', 'status': 'SEALED'}
+            c.journal['steps'].append(prod1)
+            c.passed(prod1)
+            self.assertEqual(len(list(c.queries.iterdir())), 15)
+            self.assertEqual(len(list(heat.iterdir())), 2)
+
+            # Interval 1 adopts: retires b2frames, queries/psup/trace/walls/interfaces logs, and both meshes; keeps end-carry.0001 + owner.lock.
+            receipt1 = {
+                'completed_queries': {'enclosure': k_e1, 'solution': k_s1, 'pressure': k_pr1, 'transport': k_tr1},
+                'mesh_saves': [{'key': k_root, 'status': 'restored'}, {'key': k_iv1, 'status': 'saved'}],
+            }
+            adopt1 = {'step': '8-interval-adopt', 'status': iv1_chain.ADOPTED}
+            c.journal['steps'].append(adopt1)
+            c.retire_adopted_interval_scratch('interval', receipt1, adopt1)
+            c.passed(adopt1)
+            self.assertFalse(heat.exists())
+            self.assertEqual(sorted(p.name for p in c.queries.iterdir()),
+                             sorted([f'{k_carry}.0001.end-carry.log', 'owner.lock']))
+            self.assertEqual(len(adopt1['retired_queries']), 13)
+            adopt1_trees = iv1_chain.read_checkpoint(adopt1['checkpoint'])
+            self.assertEqual(sorted(adopt1_trees['queries']),
+                             sorted([f'{k_carry}.0001.end-carry.log', 'owner.lock']))
+
+            # Interval 2 writes new b2frames, seq-reset 0001 family logs, interfaces.log, end-carry.0002, and new compressed mesh.
+            heat.mkdir()
+            (heat / f'{k_iv2}.mesh-r1.z').write_bytes(b'iv2-mesh')
+            for fname in (
+                f'{k_e2}.enclosure-bounds.b2frame', f'{k_s2}.solution-graph.b2frame',
+                f'{k_pr2}.pressure-data.b2frame', f'{k_tr2}.transport-data.b2frame',
+                f'{k_q1}.0001.queries.log', f'{k_p1}.0001.psup.log',
+                f'{k_iface}.interfaces.log', f'{k_carry}.0002.end-carry.log',
+            ):
+                (c.queries / fname).write_bytes(b'iv2:' + fname.encode('ascii'))
+            receipt2 = {
+                'completed_queries': {'enclosure': k_e2, 'solution': k_s2, 'pressure': k_pr2, 'transport': k_tr2},
+                'mesh_saves': [{'key': k_iv2, 'status': 'saved'}],
+            }
+            adopt2 = {'step': '12-interval2-adopt', 'status': iv1_chain.ADOPTED}
+            c.journal['steps'].append(adopt2)
+            c.retire_adopted_interval_scratch('interval2', receipt2, adopt2)
+            c.passed(adopt2)
+            self.assertFalse(heat.exists())
+            # Only interval 2's end-carry.0002 and owner.lock remain (strictly O(1)).
+            self.assertEqual(sorted(p.name for p in c.queries.iterdir()),
+                             sorted([f'{k_carry}.0002.end-carry.log', 'owner.lock']))
+            self.assertIn(f'{k_carry}.0001.end-carry.log', adopt2['retired_queries'])
+
+    def test_shared_pycache_command_and_legacy_compatibility(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pkg = root / 'pkg'
+            (pkg / 'atlas_tectonics' / '_private').mkdir(parents=True)
+            shutil.copyfile(TECTONICS_SRC / 'atlas_tectonics' / '_private' / 'numba_cache.py',
+                            pkg / 'atlas_tectonics' / '_private' / 'numba_cache.py')
+
+            c = self._make_chain(root / 'run1', intervals=1)
+            c.config['package'] = {'root': str(pkg)}
+            c.config['routes'] = {'producer': {'entry': 'prod', 'words': ['--w']}}
+            c.config['entries'] = {'prod': {'path': str(pkg / 'atlas_tectonics' / 'a.py')}}
+            c.profile_path = str(root / 'profile.json')
+            c.profile_sha = 'a' * 64
+            c.resume_dir = root / 'run1' / 'attempts' / 'a0' / 'journal'
+
+            with mock.patch.dict(os.environ, {'LOCALAPPDATA': str(root / 'localappdata')}):
+                expected_shared = (root / 'localappdata' / 'atlas' / 'pycache').resolve()
+                self.assertEqual(c.shared_pycache_dir(), expected_shared)
+                self.assertEqual(c.bytecode_words(), ['-X', f'pycache_prefix={expected_shared}'])
+                cmd = c.command('producer', 'root')
+                self.assertEqual(cmd[1:3], ['-X', f'pycache_prefix={expected_shared}'])
+                self.assertNotIn(str(c.journal_dir / 'pycache'), cmd[2])
+
+                # same_command() accepts legacy journal/pycache, cross-user atlas/pycache, and legacy -B, while rejecting unrelated_cache.
+                legacy_cmd = [cmd[0], '-X', f'pycache_prefix={c.resume_dir / "pycache"}', *cmd[3:]]
+                self.assertTrue(c.same_command('1-root-producer', legacy_cmd, cmd))
+                other_user_cmd = [cmd[0], '-X', f'pycache_prefix={root / "other" / "atlas" / "pycache"}', *cmd[3:]]
+                self.assertTrue(c.same_command('1-root-producer', other_user_cmd, cmd))
+                b_cmd = [cmd[0], '-B', *cmd[3:]]
+                self.assertTrue(c.same_command('1-root-producer', b_cmd, cmd))
+                bad_cmd = [cmd[0], '-X', f'pycache_prefix={root / "unrelated_cache"}', *cmd[3:]]
+                self.assertFalse(c.same_command('1-root-producer', bad_cmd, cmd))
+
+    def test_shared_pycache_real_reuse_invalidation_and_concurrency(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / 'pkg'
+            src.mkdir()
+            mod = src / 'sample_mod.py'
+            mod.write_text('VALUE = 1\n', encoding='utf-8')
+            shared = root / 'localappdata' / 'atlas' / 'pycache'
+            probe = f'import sys; sys.path.insert(0, {str(src)!r}); import sample_mod; print(sample_mod.VALUE)'
+            base_cmd = [sys.executable, '-X', f'pycache_prefix={shared}', '-s', '-c', probe]
+
+            # Attempt 1 writes .pyc once into shared cache (0 __pycache__ inside src).
+            r1 = subprocess.run(base_cmd, capture_output=True, text=True, check=True)
+            self.assertEqual(r1.stdout.strip(), '1')
+            self.assertFalse((src / '__pycache__').exists())
+            pycs_1 = list(shared.rglob('sample_mod.*.pyc'))
+            self.assertEqual(len(pycs_1), 1)
+            st1 = pycs_1[0].stat()
+
+            # Attempt 2 reuses the exact same .pyc without rewriting or duplicating bytes.
+            r2 = subprocess.run(base_cmd, capture_output=True, text=True, check=True)
+            self.assertEqual(r2.stdout.strip(), '1')
+            pycs_2 = list(shared.rglob('sample_mod.*.pyc'))
+            self.assertEqual(len(pycs_2), 1)
+            st2 = pycs_2[0].stat()
+            self.assertEqual((st2.st_size, st2.st_mtime_ns), (st1.st_size, st1.st_mtime_ns))
+
+            # Source invalidation: editing sample_mod.py transparently recompiles and returns the new value.
+            mod.write_text('VALUE = 42  # updated source\n', encoding='utf-8')
+            os.utime(mod, (st1.st_mtime + 5, st1.st_mtime + 5))
+            r3 = subprocess.run(base_cmd, capture_output=True, text=True, check=True)
+            self.assertEqual(r3.stdout.strip(), '42')
+
+            # Concurrent attempts sharing the same pycache_prefix both succeed with zero corruption.
+            procs = [subprocess.Popen(base_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for _ in range(2)]
+            for proc in procs:
+                out, err = proc.communicate(timeout=30)
+                self.assertEqual(proc.returncode, 0, err)
+                self.assertEqual(out.strip(), '42')
+            self.assertEqual(len(list(shared.rglob('sample_mod.*.pyc'))), 1)
+
+    def test_settle_allows_retired_queries_on_reader_rollback_and_rejects_unretired(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            c = self._make_chain(root, intervals=2)
+            k_e1, k_q1, k_carry = 'a' * 64, 'b' * 64, 'c' * 64
+            b2 = f'{k_e1}.enclosure-bounds.b2frame'
+            qlog = f'{k_q1}.0001.queries.log'
+            carry = f'{k_carry}.0001.end-carry.log'
+            (c.queries / b2).write_bytes(b'old-b2frame')
+            (c.queries / qlog).write_bytes(b'old-qlog')
+            (c.queries / carry).write_bytes(b'kept-end-carry')
+
+            # Producer checkpoint recorded before adopt (lists b2, qlog, carry).
+            prod_step = {'step': '5-interval-producer', 'status': 'SEALED'}
+            c.journal['steps'].append(prod_step)
+            c.passed(prod_step)
+
+            # Later adopt retired b2 and qlog; interval 2 even recreated qlog with a different size.
+            (c.queries / b2).unlink()
+            (c.queries / qlog).write_bytes(b'new-interval2-qlog-different-size')
+            adopt_step = {
+                'step': '8-interval-adopt',
+                'status': iv1_chain.ADOPTED,
+                'checkpoint': prod_step['checkpoint'],
+                'retired_queries': [b2, qlog],
+            }
+            c.earlier = {'schema': iv1_chain.JOURNAL_SCHEMA, 'status': 'PASS', 'steps': [prod_step, adopt_step]}
+            c.checkpoint = prod_step['checkpoint']
+            c.journal['resume'] = {'rerun_from': '6-interval-reader'}
+            c.settle()  # Must not raise 'queries files changed or vanished'
+
+            # Multi-hop crashed rollback: j2 stopped before re-adopting; j3 resumes from j2 and still settles cleanly.
+            self.assertEqual(c.journal['resume']['retired_queries'], sorted([b2, qlog]))
+            c3 = self._make_chain(root / 'hop3', intervals=2)
+            c3.attempt, c3.store, c3.queries = c.attempt, c.store, c.queries
+            c3.trees = {'attempt': c3.attempt, 'store': c3.store, 'queries': c3.queries}
+            c3.earlier = {'schema': iv1_chain.JOURNAL_SCHEMA, 'status': 'STOPPED',
+                          'steps': [prod_step], 'resume': copy.deepcopy(c.journal['resume'])}
+            c3.checkpoint = prod_step['checkpoint']
+            c3.journal['resume'] = {'rerun_from': '6-interval-reader'}
+            c3.settle()
+
+            # Negative control: vanishing an UNRETIRED file (end-carry.log) still raises ChainStop.
+            (c.queries / carry).unlink()
+            with self.assertRaisesRegex(iv1_chain.ChainStop, 'queries files changed or vanished'):
+                c.settle()
+
+    def test_end_carry_framed_log_entries_survive_adoption_retirement(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            c = self._make_chain(root, intervals=2)
+            k_carry, k_q1, k_iface = '5' * 64, '6' * 64, '4' * 64
+            carry_path = c.queries / f'{k_carry}.0001.end-carry.log'
+            qlog_path = c.queries / f'{k_q1}.0001.queries.log'
+            iface_path = c.queries / f'{k_iface}.interfaces.log'
+            marks = dict(magic=b'ATEC001\n', commit_magic=b'ATCCMT1\n',
+                         max_binding=4096, max_payload=65536)
+            expected = {
+                f'{{"carry":{idx}}}'.encode('ascii'): (f'{{"value":{idx}}}'.encode('ascii') * 200)
+                for idx in range(12)
+            }
+            log = SP.FramedLog(carry_path, **marks).open()
+            try:
+                for binding, payload in expected.items():
+                    log.append(binding, payload)
+                log.flush()
+            finally:
+                log.close()
+            qlog_path.write_bytes(b'within-interval-queries')
+            iface_path.write_bytes(b'within-interval-interfaces')
+
+            adopt1 = {'step': '8-interval-adopt', 'status': iv1_chain.ADOPTED}
+            c.journal['steps'].append(adopt1)
+            c.retire_adopted_interval_scratch('interval', {}, adopt1)
+            c.passed(adopt1)
+
+            self.assertFalse(qlog_path.exists())
+            self.assertFalse(iface_path.exists())
+            self.assertTrue(carry_path.is_file())
+            found = {}
+            count, _, tail = SP.FramedLog.scan_entries(
+                carry_path, on_entry=lambda key, *place: found.update({key: place}), **marks)
+            self.assertEqual(count, len(expected))
+            self.assertEqual(tail, 0)
+            for binding, payload in expected.items():
+                key = hashlib.sha256(binding).digest()
+                self.assertEqual(
+                    SP.FramedLog.read_entry(carry_path, *found[key], binding, key, verify=True, **marks),
+                    payload,
+                )
+
+    def test_retire_leaves_locked_file_without_failing_adopted_interval(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            c = self._make_chain(root, intervals=1)
+            k_q1, k_iface = '6' * 64, '4' * 64
+            locked = c.queries / f'{k_q1}.0001.queries.log'
+            unlocked = c.queries / f'{k_iface}.interfaces.log'
+            locked.write_bytes(b'locked')
+            unlocked.write_bytes(b'unlocked')
+            real_unlink = Path.unlink
+
+            def flaky_unlink(self_path, missing_ok=False):
+                if self_path == locked:
+                    raise PermissionError('transient lock')
+                return real_unlink(self_path, missing_ok=missing_ok)
+
+            adopt1 = {'step': '8-interval-adopt', 'status': iv1_chain.ADOPTED}
+            c.journal['steps'].append(adopt1)
+            with mock.patch.object(Path, 'unlink', flaky_unlink):
+                c.retire_adopted_interval_scratch('interval', {}, adopt1)
+            c.passed(adopt1)
+            self.assertTrue(locked.is_file())
+            self.assertFalse(unlocked.exists())
+            self.assertEqual(adopt1['retired_queries'], [unlocked.name])
+
+            # Transient lock clears before interval 2 adopts: next-adopt sweep retries and removes it.
+            adopt2 = {'step': '12-interval2-adopt', 'status': iv1_chain.ADOPTED}
+            c.journal['steps'].append(adopt2)
+            c.retire_adopted_interval_scratch('interval2', {}, adopt2)
+            c.passed(adopt2)
+            self.assertFalse(locked.exists())
+            self.assertIn(locked.name, adopt2['retired_queries'])
+
+    def test_interruption_just_after_adopt_mid_cleanup_resumes_and_completes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            c = self._make_chain(root, intervals=1)
+            k_q1, k_p1, k_carry = '6' * 64, '7' * 64, '5' * 64
+            f1 = c.queries / f'{k_q1}.0001.queries.cache'
+            f2 = c.queries / f'{k_p1}.0001.psup.log'
+            carry = c.queries / f'{k_carry}.0001.end-carry.cache'
+            f1.write_bytes(b'cache-1')
+            f2.write_bytes(b'legacy-log-2')
+            carry.write_bytes(b'keep-carry')
+
+            # Finalise checkpoint before adopt lists all three files.
+            fin_step = {'step': '7-interval-finalise', 'status': 'PASS_INTERVAL_INDEPENDENT_REOPEN'}
+            c.journal['steps'].append(fin_step)
+            c.passed(fin_step)
+
+            # Simulate crash right after durable pre-unlink save + unlinking f1, BEFORE f2 unlinked & BEFORE passed().
+            f1.unlink()
+            crashed_adopt = {
+                'step': '8-interval-adopt',
+                'status': iv1_chain.ADOPTED,
+                'retired_queries': [f1.name, f2.name],
+            }
+            c2 = self._make_chain(root / 'resume', intervals=1)
+            c2.attempt, c2.store, c2.queries = c.attempt, c.store, c.queries
+            c2.trees = {'attempt': c2.attempt, 'store': c2.store, 'queries': c2.queries}
+            c2.earlier = {'schema': iv1_chain.JOURNAL_SCHEMA, 'status': 'INTERRUPTED',
+                          'steps': [fin_step, crashed_adopt]}
+            c2.checkpoint = fin_step['checkpoint']
+            c2.journal['resume'] = {'rerun_from': '8-interval-adopt'}
+            c2.settle()  # Must allow f1 already unlinked
+
+            # Resume finishes retiring f2 and preserves both f1 & f2 in adopt['retired_queries'].
+            adopt_resume = {'step': '8-interval-adopt', 'status': iv1_chain.ADOPTED}
+            c2.journal['steps'].append(adopt_resume)
+            c2.retire_adopted_interval_scratch('interval', {}, adopt_resume)
+            c2.passed(adopt_resume)
+            self.assertFalse(f1.exists())
+            self.assertFalse(f2.exists())
+            self.assertTrue(carry.is_file())
+            self.assertEqual(adopt_resume['retired_queries'], sorted([f1.name, f2.name]))
 
 
 if __name__ == '__main__':

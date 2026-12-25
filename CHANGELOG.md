@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev780 - 2026-12-25
+
+### Changed
+
+- The chain driver now removes each interval's disposable resume caches once that interval is durably adopted (`completed-heat` meshes owned by `mesh_saves` from interval 1 onward, within-interval `.b2frame` query caches, numbered `queries`/`psup`/`trace`/`walls` caches, `interfaces` caches, and the preceding interval's `end-carry` cache) while keeping the newly adopted interval's `end-carry` cache for the next interval and retrying locked files on later adoptions without failing an adopted interval. (#147)
+- The chain driver no longer generates a duplicate `journal/pycache` tree per attempt: it shares `numba_cache.default_cache_root('pycache')` (`%LOCALAPPDATA%/atlas/pycache` on Windows) outside the sealed trees and run folders, while keeping restart compatibility with older `journal/pycache` and `-B` journals. (#147)
+- Restart settlement and mixed-restart parking record retired cache names so a rollback to an earlier step of an adopted interval remains resumable across one or more interrupted restarts. (#147)
+
 ## 0.1.0.dev779 - 2026-12-25
 
 ### Changed
