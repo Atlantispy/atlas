@@ -259,6 +259,49 @@ class FinishRecordTests(unittest.TestCase):
                 gc.collect()
                 self.assertEqual(budget.reserved_bytes, 0)
 
+    def test_failed_spatial_owner_transport_releases_reservations(self):
+        from types import SimpleNamespace
+        from atlas_tectonics.integration.coupling import spatial_ale as ale
+        from atlas_tectonics.integration.coupling import spatial_owner as SO
+
+        graph = dict(cells=[dict(cell_id='physical', kind='exterior', source_key=['p0', 0],
+                                 start_volume_m3=_enc(1), end_volume_m3=_enc(2))],
+                     transfers=[], source='independently declared analytical one-cell fixture',
+                     physical_measure_receipts=[{'source_sha256': 'a' * 64}])
+        stock = dict(stock_id='ridge', kind='source', lineage=dict(source='declared analytical stock:ridge'),
+                     volume_m3=_enc(1), exact=dict(zip(NAMES, map(_enc, (3, 1, -2, 0, 0)), strict=True)))
+        exchange = dict(stock_id='ridge', physical_cell_id='physical', direction='supply', face_id='ridge:wall',
+                        volume_m3=_enc(1), physical_certificate_id='analytic unit wall')
+        budget = WorkBudget(64 << 20)
+        with PreparedFiniteStocks('finish registry', [stock], field_names=NAMES,
+                                  nonnegative_fields=NONNEGATIVE, budget=budget) as finite:
+            issued_graph = ale._issue(ale.SpatialALEGraph, graph, budget)
+            owner = object.__new__(SO.PreparedSpatialOwner)
+            owner.owner_id, owner._names, owner._budget = 'owner-1', NAMES, budget
+            owner._component_count, owner._finite = 2, finite
+            owner._definition = {'method': 'implicit-upwind'}
+            owner._errors = dict.fromkeys(NAMES, Fraction(1, 10**11))
+            owner._nonnegative = NONNEGATIVE
+            owner._bound = lambda _s: dict(cells=[], finite_stock_state=finite.initial().record())
+            state = SimpleNamespace(state_id='p-0')
+            source = SimpleNamespace(result_id='src-1',
+                                     inventory=SimpleNamespace(array_names=(), array=lambda _k: None))
+            base = budget.reserved_bytes
+            with mock.patch.object(SO.PreparedSpatialTransport, 'advance',
+                                   side_effect=CancelledError('stopped')):
+                with self.assertRaises(CancelledError) as caught:
+                    owner.transport(state, source, issued_graph, finite_exchanges=[exchange])
+            exc = caught.exception
+            held = budget.reserved_bytes
+            self.assertGreater(held, base)
+            _drop_preserved_workspaces(exc)
+            del exc, caught
+            gc.collect()
+            self.assertEqual(budget.reserved_bytes, base)
+            del issued_graph
+        gc.collect()
+        self.assertEqual(budget.reserved_bytes, 0)
+
 
 if __name__ == '__main__':
     unittest.main()

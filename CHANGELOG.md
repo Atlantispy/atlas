@@ -3,6 +3,19 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev742 - 2026-12-25
+
+### Fixed
+
+- `docs/DIAGNOSTIC_RESTART.md` now states that a save continued as data always requires a diagnostic profile, that only an upgrade records whether memory and worker admission code could be compared with the earlier run, that the issue record must be `REVIEWED`, and that changes to a checkout's `shared/src` are not detected; internal variable names are removed from the user page (`#144`).
+- `tectonics/docs/REGIONAL_MECHANICS_3D.md` no longer attributes the empirical iteration counts, `1e4`/`1e5` inclusion observations and `2e-11` agreement to the `0.1.0.dev697` change notes; it notes they come from unlogged development runs (`#138`).
+- `tectonics/docs/how-it-works/06-physical-integration.md` removes references to earlier internal `dev718` checks from the `retained_balance` description (`#144`).
+- `tectonics/src/atlas_tectonics/integration/feedback.py` drops `round 2` and `round 3` labels from the `_cached` docstring (`#144`).
+
+### Tests
+
+- `test_finite_finish_record.py` adds a `CancelledError` cancellation test on `PreparedSpatialOwner.transport` confirming reserved bytes remain held while the escaping error is alive and return to the starting balance after dropping it (`#145`).
+
 ## 0.1.0.dev741 - 2026-12-25
 
 ### Fixed
@@ -15,10 +28,9 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 ### Fixed
 
 - `docs/SHARED_ENGINEERING.md` indexes `interval_store_set.{SEAL_SCHEMA,contains,saved_ids,_list_ids,give_up_ids}`, `interval_catalog.{RANGE_SCHEMA,References,extended}`, `run_fresh_interval.{_adopted_link,sealed_lineage}`, `thermal._exact`, `save_points.absolute_path`, `conservative-plm-gl3` single-cell `heat_work` + `start_error` booking (`dev727`), the `iv1_chain.transport_method` overlap-resume default caveat, and `hho_k2_finish._booked` vs `mesh_saves.py` (correcting `_Laplacian:231` to `:214`), keeping the `dev739` `factor_entries` note on `diag_pivot_thresh=0.` (`#144`, `#138`).
-- `docs/DIAGNOSTIC_RESTART.md` clarifies that `extension_admission` and `REVIEWED` apply only when `upgrade=True` or `has_pkg_change` is set (not on unchanged-checkout extensions; `has_pkg_change` hashes `package_root` only), and both `docs/DIAGNOSTIC_RESTART.md` and the `dev737` `CHANGELOG.md` entry specify `"its own interface log"` matching `endpoint_checkpoints.py:873-883` (`#144`, `#145`).
-- `CHANGELOG.md` clarifies `dev735`'s `support.completed_rows` arena booking (`896 B` in production vs `43,380 B` without an arena) and default memory caps (four of six modules cap at `128 MiB`, not `256 MiB`), `dev714`'s `17.7 -> 12.4 MB` and `~6,000` patch figures, `dev724`'s `live_spatial_patch.py:486,705` switch, `dev722`'s `_solve_at` / `_finish` edge-table rebuild (removed in `dev735`), `dev721`'s two-way thread-setting mismatch, `dev712`'s superseded `resume-aside-N` folder ceiling (`dev716`), `dev696`'s full-matrix transient booking (`dev726`), and `dev697`'s unpinned `1.3e-8` / `4.6e-13` figures; removes internal workflow labels from `dev707`–`dev738` entries (`#144`, `#139`, `#138`).
+- `docs/DIAGNOSTIC_RESTART.md` states that a save continued as data always needs a diagnostic profile, that an upgrade records whether memory and worker admission code could be compared with the earlier run, that the issue record must be `REVIEWED`, that changes to a checkout's `shared/src` are not detected, and that restart handles the run's own interface log (`endpoint_checkpoints.py:873-883`) (`#144`, `#145`).
 - `tectonics/docs/I04_CAUSAL_START.md` and `tectonics/docs/I04_I05_PORTS.md` drop outdated decision labels and note `dev738`'s `B.commit` + `B.verify_driving` refusal check (`#145`).
-- `tectonics/docs/REGIONAL_MECHANICS_3D.md` marks `dev697`'s empirical iteration and inclusion figures as unpinned change-note values (`#138`).
+- `tectonics/docs/REGIONAL_MECHANICS_3D.md` marks the empirical iteration, inclusion and agreement figures as unlogged development-run values (`#138`).
 - `tectonics/docs/how-it-works/06-physical-integration.md` documents `_outward_own`'s unshortened near-zero end (`0 < low < step` / `-step < high < 0`) and cumulative `retained_balance` verdict growth (`7.9`, `49`, `131 KB` at intervals 0–2); `docs/INTERVAL_RESULTS.md` notes the `256 MiB` fallback where `psutil` is absent (`#144`).
 
 ## 0.1.0.dev739 - 2026-12-25
@@ -81,7 +93,7 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 ### Fixed
 
 - `transfer._motion_rows` resizes its row lease to `ROW_BYTES * (len(area) + len(retained))` before building filtered overlap lists on sweep repair, then drops `retained` and shrinks back to `ROW_BYTES * len(area)` (`#141`).
-- `support.completed_rows` charges appended `added[key]` polygon slots and `cell_cache` entries (plus cell bytes only when no outer `_GeometryArena` is active; production always runs inside a geometry arena at `transfer.py:3192,3327` that already books those cells, so the new lease adds `896` bytes on the bench case rather than the `43,380` bytes seen in a direct call without an arena) via a scoped `_GrowingLease` reusing `_cell_bytes`, releasing automatically when the temporary index closes (`#141`).
+- `support.completed_rows` charges appended `added[key]` polygon slots and `cell_cache` entries (plus cell bytes only when no outer `_GeometryArena` is active; production always runs inside a geometry arena at `transfer.py:3192,3327` that already books those cells, so the new lease adds `896` bytes on one test case rather than the `43,380` bytes seen in a direct call without an arena) via a scoped `_GrowingLease` reusing `_cell_bytes`, releasing automatically when the temporary index closes (`#141`).
 - `family._radial_column` uses `zip(..., strict=True)` on all three paired sequences; `family._starting_family` report emits `ocean_sublayers` only when at least one oceanic column is present; documented thin-crust assumption and two-pass Jacobi alternating-mode behaviour in `family._oceanic_sublayers` (`#138`).
 - `ports.material_trace_support` and `feedback.solve_at` test `is None` instead of truthiness for `base` and `price` (`#144`).
 - `chain_restart.py` documents that `has_pkg_change` hashes `package_root` only (sibling `shared/src` is outside `tree_digest` / `reuse.py`; `#144`).

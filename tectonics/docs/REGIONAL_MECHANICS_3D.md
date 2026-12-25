@@ -637,10 +637,8 @@ of 1e4, enriched multigrid took about 1,460 iterations, against 556 to 626 for Q
 alone. At a contrast of 1e5 it solved the closed box and refused the one with an
 open top. This is why `auto` doesn't choose it.
 
-(The iteration counts, 1e4/1e5 inclusion observations and 2e-11 agreement above
-are quoted from the `0.1.0.dev697` change notes; no pinned probe logs are stored
-in the repository, and unprobed cases remain
-unverified.)
+(These figures come from development runs whose logs are not kept in the
+repository. Other cases are unverified.)
 
 Admission cannot guarantee convergence. Enriched GMRES refused two
 [high-contrast examples](how-it-works/06-physical-integration.md#measure-regional-stokes-accuracy).

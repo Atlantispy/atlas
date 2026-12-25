@@ -734,9 +734,9 @@ def commit(ledger, coupled, *, deadline=None):
 
 def _cached(ledger, commit, cache, budget, chain, index, first):
     """A cache hit certifies what a miss does. It is accepted only for an issued verification of this very record and
-    endpoint (the cache is keyed by the positional commit key, which another ledger of the same identity shares;
-    round 2), and only when the chain behind it is this ledger's: the parent commit is validated through the same path
-    (a validated hit, or verify_driving on a miss; round 3). The chain behind ``commit`` is checked once at entry."""
+    endpoint (the cache is keyed by the positional commit key, which another ledger of the same identity shares),
+    and only when the chain behind it is this ledger's: the parent commit is validated through the same path
+    (a validated hit, or verify_driving on a miss). The chain behind ``commit`` is checked once at entry."""
     cached = cache[commit.key]
     found = find_driving(ledger, commit)
     if (not _trusted(cached) or cached.commit_key != commit.key or found is None

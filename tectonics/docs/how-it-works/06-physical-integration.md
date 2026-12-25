@@ -3721,8 +3721,7 @@ approval for adoption. A reader pass alone cannot establish accuracy.
 
 Both fresh readers now save `retained_balance` by default in the reader
 receipt and its pinned verdict (the payload grows cumulatively across
-intervals — observed 7.9, 49 and 131 KB at intervals 0–2 in an earlier `dev718`
-check — separately from `dev718`'s constant-work lineage loop). The root supplies the baseline. Each
+intervals — observed 7.9, 49 and 131 KB at intervals 0–2). The root supplies the baseline. Each
 successor adds an `interval_balance` for that step. The saved physical
 and accounted totals include each component mass, their sum and enthalpy
 as exact hexadecimal numerator and denominator pairs. The root owner
