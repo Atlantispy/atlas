@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev756 - 2026-12-25
+
+### Fixed
+
+- Some closed heat steps that still stopped on the rounded energy-decay checks after the second try now finish, and already-passing steps do not change. After adjacent face flips fail only those two checks, Atlas makes one deterministic pass over the remaining opposite-rounding face choices in ascending face order, keeping each flip that stays within cell energy limits and lowers both rounded quadratic energies, then re-checks admissibility once. Adjacent flips also now update their stored reverse choice so flipping a face back preserves exact conservation. No tolerance is relaxed and no extra matrix is built (#138).
+
 ## 0.1.0.dev755 - 2026-12-25
 
 ### Fixed

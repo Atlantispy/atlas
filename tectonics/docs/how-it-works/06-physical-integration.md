@@ -2065,7 +2065,15 @@ the solver's working vectors, if any, were held in memory or on disk.
    Laplacian and holding active cells at `ulp(bound) / 16` inside their bounds
    (capped by half the box width and `cap * EPS / 2`); primary and non-closed
    steps keep `ulp(bound)`, and no admissibility, conservation or decay
-   tolerance is relaxed. Failure to find an admissible ledger (including an exact
+   tolerance is relaxed. When adjacent flips on that second try still leave the
+   last tested candidate failing only rounded and exposed decay
+   (`[True, False, False]`), one deterministic pass walks the opposite-rounding
+   face choices in ascending face index order, keeping every flip that stays
+   within `self.limits` and strictly lowers both rounded two-cell quadratic
+   energy terms (`Phi_1` and `Phi_2`), and calls `admissible` once at the end if
+   any flip was kept; `adjacent` updates each flipped face's stored choice to
+   its exact inverse so toggling a face back keeps per-cell conservation intact.
+   Failure to find an admissible ledger (including an exact
    consecutive-float lattice gap) stops the solve. The issuer seals the selected
    paired transfers, stocks and retained residual for projection and checkpoint
    storage.

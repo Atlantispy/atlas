@@ -484,13 +484,16 @@ class _Finish:
                 rows[i] = row
         flips = _adjacent(rows, self.stats, self.check)
         for f in flips:
+            prev = flux[f]
             flux[f], delta, change = choices[f]
+            choices[f] = (prev, -delta, -change)
             i, j, _ = self.faces[f]
             stock[i] -= delta
             stock[j] += delta
             rounding[i] += change
             rounding[j] += change
         self.stats['flips'] = len(flips)
+        return flips
 
     def membership(self, t):
         return (t > self.hi).astype(int)-(t < self.lo).astype(int)
@@ -624,13 +627,37 @@ class _Finish:
                 if converged or r1 == (32 if oracle else 5) or solves == 64:
                     if oracle:
                         state = self.rebuild(psi, alternatives=True)
-                    flux, stock, ideal, rounding, _ = state
+                    flux, stock, ideal, rounding, choices = state
                     if self.admissible(stock, sides, ideal, rounding):
                         return flux, stock
                     if oracle:
-                        self.adjacent(state)
+                        flipped = set(self.adjacent(state))
                         if self.admissible(stock, sides, ideal, rounding):
                             return flux, stock
+                        if self._retry and self.closed and self._decay == [True, False, False]:
+                            # shortcut: single pass skips per-flip exact d0 check; if real steps overshoot to [F, T, T], try single flips
+                            kept = 0
+                            for f in sorted(choices):
+                                self.check()
+                                alt, delta, change = choices[f]
+                                i, j, _ = self.faces[f]
+                                ei, ej = stock[i], stock[j]
+                                ni, nj = ei - delta, ej + delta
+                                if not (self.limits[i][0] <= ni <= self.limits[i][1]
+                                        and self.limits[j][0] <= nj <= self.limits[j][1]):
+                                    continue
+                                ci, cj = self.cap[i], self.cap[j]
+                                fci, fcj = float(ci), float(cj)
+                                if not ((Q(float(ni))**2 - Q(float(ei))**2)/ci + (Q(float(nj))**2 - Q(float(ej))**2)/cj < 0
+                                        and ci*(Q(float(ni)/fci)**2 - Q(float(ei)/fci)**2) + cj*(Q(float(nj)/fcj)**2 - Q(float(ej)/fcj)**2) < 0):
+                                    continue
+                                flux[f], stock[i], stock[j] = alt, ni, nj
+                                rounding[i] += change
+                                rounding[j] += change
+                                self.stats['flips'] += -1 if f in flipped else 1
+                                kept += 1
+                            if kept and self.admissible(stock, sides, ideal, rounding):
+                                return flux, stock
                     return None
                 r1 += 1
         return None
