@@ -3,6 +3,16 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev778 - 2026-12-25
+
+### Fixed
+
+- An installation from the Git source now includes `wp10_zstd.dll`, its source, licences and build record. The library was listed as package data but had never been committed, and the build does not report a listed file that is missing, so the first interval failed with `FileNotFoundError`. (#146)
+
+### Added
+
+- `tools/check_native_package.py` loads and uses both native libraries from an installed package. CI runs it on a clean installation; run it after installing and before a long run. (#146)
+
 ## 0.1.0.dev777 - 2026-12-25
 
 ### Changed

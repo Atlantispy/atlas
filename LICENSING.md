@@ -14,8 +14,8 @@ terms. In particular, PB2002 remains ODC-By 1.0; see
 [tectonics/THIRD_PARTY_NOTICES.md](tectonics/THIRD_PARTY_NOTICES.md).
 
 Scientific publications cited as the basis of equations are not redistributed
-as part of this grant. Installed third-party libraries are not bundled. Their
-licences remain their own. Fictional-world text, artwork, brands and other
+as part of this grant. Third-party libraries are not bundled, except the Windows
+Zstandard library, whose notices ship beside it. Their licences remain their own. Fictional-world text, artwork, brands and other
 non-code creative content are not licensed by this code notice unless explicitly
 identified separately. Software output is not automatically relicensed merely
 because Atlas produced it; input/content and applicable licence terms matter.

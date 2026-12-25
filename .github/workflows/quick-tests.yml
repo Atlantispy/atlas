@@ -93,6 +93,14 @@ jobs:
           cache-dependency-path: ${{ env.REQUIREMENTS }}
       - name: Install the pinned dependencies (wheels only)
         run: python -m pip install --disable-pip-version-check -r "$env:REQUIREMENTS"
+      # Installed as a user would, from the checkout: the tests below import the source tree and cannot see a file
+      # that the packages leave out.
+      - name: Installed packages load their native libraries
+        run: |
+          python -m pip install --disable-pip-version-check --no-deps --target "$env:RUNNER_TEMP/installed" ./shared ./tectonics
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:PYTHONPATH = "$env:RUNNER_TEMP/installed"
+          python -B "$env:TOOLS/check_native_package.py"
       - name: Tectonics tests
         run: |
           python -I -B -c "import numpy, threadpoolctl; print(threadpoolctl.threadpool_info())"

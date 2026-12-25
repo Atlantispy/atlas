@@ -35,6 +35,13 @@ the original `PB2002_steps.dat.txt` and its field description are included. The
 README stays byte-for-byte as pinned in the source manifest, so the link is left as
 published and no substitute file is supplied.
 
+## Zstandard library
+
+`src/atlas_tectonics/_private/native/wp10_zstd.dll` is Zstandard 1.5.7 with a small Atlas wrapper, built for
+64-bit Windows with Zig 0.15.2 and the mingw-w64 runtime. The [notices folder](src/atlas_tectonics/_private/native/wp10_notices/)
+holds the wrapper source, the Zstandard, Zig and mingw-w64 licences and a
+[build record](src/atlas_tectonics/_private/native/wp10_notices/provenance.json) with source addresses, digests and flags.
+
 ## Material knowledge and external software
 
 `earth_material_data.py` and the material-library records retain property sources,
@@ -44,7 +51,7 @@ not vendor those publications. Do not reinterpret a property source as a general
 hot/high-pressure constitutive law or an independent validation result.
 
 Scientific libraries declared in `pyproject.toml` are installed separately; their
-binaries are not bundled in this source delivery. Their own licences continue to
+binaries are not bundled in this source delivery (the Zstandard library above is separate). Their own licences continue to
 apply. This inventory is not a legal audit of every historical Atlas directory,
 which remains outside the isolated tectonics package.
 

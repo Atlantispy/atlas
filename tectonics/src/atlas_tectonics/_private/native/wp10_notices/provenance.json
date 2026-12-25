@@ -1,0 +1,27 @@
+{
+  "status": "BINARY_SOURCE_AND_NOTICES_INCLUDED",
+  "dll_sha256": "a40c24ad328da37a42c7f69e434c576254f11fde4097cd5de7416f8f78444f28",
+  "source_archive": {
+    "zig_version": "0.15.2",
+    "zig_url": "https://ziglang.org/download/0.15.2/zig-x86_64-windows-0.15.2.zip",
+    "zig_sha256": "3a0ed1e8799a2f8ce2a6e6290a9ff22e6906f8227865911fb7ddedc3cc14cb0c",
+    "zstd_version": "1.5.7",
+    "zstd_source_url": "https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-1.5.7.tar.gz",
+    "zstd_source_sha256": "eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3"
+  },
+  "files": {
+    "COPYING.mingw-w64": "99a69660981156c21336fdb5661f89341b013c94e4bf9e1c7467b4745718397f",
+    "LICENSE.zstd": "7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8",
+    "wp10_zstd.c": "8bf0e498046af34f9d93f336b4790ff8958a7980779b2b563acfc4ebae72f7f7",
+    "wp10_zstd.h": "d384225f85cb68d3cea77b5e5830356361e3ebf83cc21c5dd5fcd93b0f7a245e"
+  },
+  "build_flags": [
+    "-target x86_64-windows-gnu",
+    "-O2",
+    "-fstack-usage",
+    "-DZSTD_DISABLE_ASM",
+    "-DZSTD_LEGACY_SUPPORT=0",
+    "-shared"
+  ],
+  "notices": "Original Zstandard and mingw-w64 notices accompany binary distribution; no edits to their text."
+}
