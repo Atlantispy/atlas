@@ -190,10 +190,6 @@ unchanged.
 The registry was measured at `30a79e6`: wall time per test, or per class fixture, of at least
 `SLOW_TEST_THRESHOLD_SECONDS` (30 s) in a full parallel run (14 workers on 16 logical CPUs, so under load). Add or
 remove entries only from a new measurement, recording the run; never to make a run pass.
-The additional `test_i04_controls.ResolvedCaseB` entry uses the ED-7 measurement of 2760.8 s on 5 October 2026
-for its single-test class. It stays in default/full discovery without an environment-controlled skip. Other I04
-controls need recorded per-test or per-class timings before they can enter this registry; a whole-module duration
-does not establish those individual durations.
 
 ## Debug runs: `--run-profile`
 

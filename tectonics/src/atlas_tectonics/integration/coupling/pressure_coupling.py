@@ -10,18 +10,15 @@ from dataclasses import dataclass
 from fractions import Fraction as Q
 import heapq
 import json
-import math
 from atlas_tectonics.integration.resources import _retain_result
 import sys
 
 import numpy as np
-from atlas_tectonics.regional.caloric import component_sum as _component_sum, component_workspace as _component_workspace
 
 from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics.integration.geometry import volume as V
 from atlas_tectonics.mechanics import pressure_midpoint_values as MV
 from atlas_tectonics.integration.geometry import volume_overlap as O
-from atlas_tectonics.integration.heat import patch_heat as PH
 from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
 from atlas_tectonics.mechanics.stokes_execution import _factored_scale
 from atlas_tectonics.mechanics.pressure_midpoint_values import (_grid_product, _grid_square_product,
@@ -1248,72 +1245,6 @@ def _wall_sides(contact):
     return (contact,) if contact is not None else (0, 1)
 
 
-def wall_integrals(first, second, profiles, cells, densities, owned_box, *, gravity,
-                   support_radius, width, max_leaves, budget):
-    """Bound current-minus-archived global torque and current owned wall torque.
-
-    Profiles are exact (bottom radius, top radius, density, top pressure) rows,
-    left then right. This kernel has no authority to invent an ownership map.
-    Its issued high-level caller supplies the actual disjoint funded grid.
-    """
-    a, b = tuple(map(Q, first)), tuple(map(Q, second))
-    gravity, rc, width = Q(gravity), Q(support_radius), Q(width)
-    active = []
-    for cell, density in zip(cells, densities):
-        poly, side = wall_polygon(cell, a, b)
-        if poly:
-            sides = tuple((s, _HALF) for s in _wall_sides(side))
-            active.append((cell, Q(density), poly, sides, O._box_planes(cell)))
-    native_poly, native_side = wall_polygon(owned_box, a, b)
-    owned_sides = _wall_sides(native_side)
-    allowance = width/max(1, len(active)+1)
-    delta = [_ZERO_PAIR for _ in range(3)]
-    leaves = 0
-    for cell, density, poly, sides, _ in active:
-        def anomaly(points, radial, moment):
-            difference = _ZERO_PAIR
-            for side, weight in sides:
-                old = _density_range(profiles[side], radial)
-                difference = _add(difference, _scale((density-old[1], density-old[0]), weight))
-            if difference[0] == difference[1]:
-                average = _radial_linear_mean(points, radial, O._cross(a, b), rc=rc)
-                return tuple(_scale(v, -gravity*difference[0]/3) for v in average)
-            kernel = radial[0]-rc**3/radial[0]**2, radial[1]-rc**3/radial[1]**2
-            return tuple(_scale(_mul(_mul(difference, kernel), v), -gravity/3) for v in moment)
-        bounded, used = _integrate(poly, a, b, anomaly, width=allowance, max_leaves=max_leaves, budget=budget)
-        delta = [_add(v, w) for v, w in zip(delta, bounded)]; leaves += used
-    def pressure(points, radial, moment):
-        base = [_ZERO_PAIR for _ in range(3)]
-        centre = tuple(sum(p[j] for p in points)/3 for j in range(3))
-        linear = O._cross(O._cross(a, b), centre)
-        average = _radial_linear_mean(points, radial, O._cross(a, b))
-        for side in owned_sides:
-            profile = profiles[side]
-            row = next((row for row in profile if row[0] <= radial[0] and row[1] >= radial[1]), None)
-            if row is not None:
-                _, top, rho, ptop = row
-                for j in range(3):
-                    constant = (ptop+gravity*rho*top)*linear[j]/2
-                    base[j] = _add(base[j], _add((constant, constant), _scale(average[j], -gravity*rho/2)))
-            else:
-                interval = _pressure(profile, radial[1], gravity)/2, _pressure(profile, radial[0], gravity)/2
-                base = [_add(v, _mul(interval, w)) for v, w in zip(base, moment)]
-        changed = _ZERO_PAIR
-        for _, density, _, sides, planes in active:
-            for side, weight in sides:
-                if side not in owned_sides:
-                    continue
-                for bottom, top, rho, _ in profiles[side]:
-                    if density == rho:
-                        continue
-                    length = _ray_length(planes, points, radial, bottom, top)
-                    changed = _add(changed, _scale(length, gravity*weight*(density-rho)))
-        return tuple(_scale(_add(v, _mul(changed, w)), -1) for v, w in zip(base, moment))
-    removed, used = _integrate(native_poly, a, b, pressure, width=allowance,
-                                max_leaves=max_leaves, budget=budget)
-    return tuple(delta), removed, leaves+used
-
-
 def reference_torque(native, lift):
     """The SAME native discrete pressure reaction, in actual plate virtual work."""
     if native._pressure_reference is None:
@@ -1321,28 +1252,6 @@ def reference_torque(native, lift):
     reaction = _factored_scale(native._pressure_reference['reaction'].reshape(-1, 3),
         (native._eta0, native._scales.velocity_m_s, native._scales.length_m), (), 'reference reaction')
     return np.einsum('aij,ij->a', lift._full, reaction).reshape(2, 3)
-
-
-@dataclass(frozen=True, slots=True, weakref_slot=True, init=False)
-class OwnedPressureCorrection:
-    _snapshot: RegionalMechanicalSnapshot
-    _resource: object
-
-    def __init__(self, *args, **kwargs):
-        raise TypeError('OwnedPressureCorrection is issued from current funded collar state')
-
-    @property
-    def correction_id(self):
-        return self._snapshot.result_id
-
-    def descriptor(self):
-        return dict(correction_id=self.correction_id, **self._snapshot.descriptor())
-
-    def array(self, name):
-        return self._snapshot.array(name)
-
-    def arrays(self):
-        return {k: self._snapshot.array(k) for k in self._snapshot.array_names}
 
 
 @dataclass(frozen=True, slots=True, weakref_slot=True, init=False)
@@ -1390,101 +1299,4 @@ def radial_gravity_field(collar, datum, *, budget):
         object.__setattr__(out, '_snapshot', snapshot)
         object.__setattr__(out, '_resource', budget)
         _retain_result(out, 8192+2*snapshot.nbytes, budget, 'owned-radial-gravity-retained')
-        return out
-
-
-def owned_pressure_correction(sphere, moving, support, base_port, funding, collar, state,
-                              *, max_torque_width_n_m, max_leaves, budget):
-    """Current fixed-grid density replaces its archived source, spatially.
-
-    The unextracted CSG remainder retains the supplied source geometry/field.
-    Rotated or thermally changed remainder needs a new current geometry/field
-    producer; this function never treats a fresh funding record as its advance.
-    """
-    from atlas_tectonics.materials.constitutive import boussinesq_response
-    funded, plan = funding.descriptor(), collar.descriptor()
-    binding = dict(sphere_state_id=sphere.state_id, network_id=sphere.network.network_id,
-                   material_id=sphere.material.material_id, moving_id=moving.moving_id)
-    native, datum = collar._native, base_port.datum
-    material = native._material
-    count = math.prod(collar.cells)
-    with budget.reserve(262144+16384*(count+support.edges)+8*len(base_port._record)+16*count,
-                        category='owned-pressure-source'):
-        fields, mass, temperature = collar._fields(state, _caloric=True)
-        cells = collar.cell_geometries()
-        if [c.record() for c in cells] != funded['cell_geometries']:
-            raise PressureCouplingRefused('current cell geometry differs from the funded CSG exclusion union')
-        with _component_workspace(collar.cells, len(native._composition), budget) as (scratch, _scratch_owner):
-            composition = _component_sum(fields['component_mass_kg'], out=np.empty(collar.cells),
-                                         scratch=scratch, weights=native._composition)
-            np.divide(composition, mass, out=composition)
-            del scratch, _scratch_owner
-        response = boussinesq_response(material, temperature, composition, np.zeros(3),
-                                      np.zeros((*collar.cells, 3)), budget=budget)
-        density = material.density_kg_m3+response['density_anomaly_kg_m3']
-        # Actual cell-centred constitutive evaluation; never a whole-patch mean.
-        density = tuple(Q(float(v)) for v in density.flat)
-        inner = [c for i, c in enumerate(cells) if all(s.start <= int(j) < s.stop
-                 for s, j in zip(collar._inner, np.unravel_index(i, collar.cells)))]
-        owned = V.CartesianCell(tuple(min(c.lower_m[j] for c in inner) for j in range(3)),
-            tuple(max(c.upper_m[j] for c in inner) for j in range(3)), inner[0].origin_m,
-            inner[0].basis, budget=budget)
-        rows = base_port.record()['layer_rows']
-        offsets = base_port.layer_offsets
-        profiles = [tuple(tuple(PH._rational(row[k]) for k in
-                    ('bottom_radius_m', 'top_radius_m', 'effective_density_kg_m3', 'pressure_top_pa'))
-                    for row in rows[int(offsets[i]):int(offsets[i+1])]) for i in range(base_port.points)]
-        order = {p: i for i, p in enumerate(sphere.network.plate_ids)}
-        delta = [[_ZERO_PAIR for _ in range(3)] for _ in order]
-        removed = [[_ZERO_PAIR for _ in range(3)] for _ in order]
-        total_leaves = 0
-        outer = V.CartesianCell(tuple(min(c.lower_m[j] for c in cells) for j in range(3)),
-            tuple(max(c.upper_m[j] for c in cells) for j in range(3)), cells[0].origin_m,
-            cells[0].basis, budget=budget)
-        edges = [e for e in range(support.edges) if wall_polygon(outer, support.start[e], support.end[e])[0]]
-        width = Q(max_torque_width_n_m)/max(1, len(edges))
-        for e in edges:
-            d, w, leaves = wall_integrals(support.start[e], support.end[e], profiles[2*e:2*e+2],
-                cells, density, owned, gravity=datum.gravity_m_s2, support_radius=datum.support_radius_m,
-                width=width, max_leaves=max_leaves, budget=budget)
-            total_leaves += leaves
-            for side, sign in ((0, 1), (1, -1)):
-                plate = order[support.plates[e][side]]
-                delta[plate] = [_add(a, _scale(b, sign)) for a, b in zip(delta[plate], d)]
-                removed[plate] = [_add(a, _scale(b, sign)) for a, b in zip(removed[plate], w)]
-        def project(bounds):
-            values = np.asarray([[float((a+b)/2) for a, b in row] for row in bounds])
-            residual = [[V._encoded(Q(float(value))-(a+b)/2) for value, (a, b) in zip(row, exact)]
-                        for row, exact in zip(values, bounds)]
-            return values, residual
-        def encode(bounds):
-            return [[list(map(V._encoded, pair)) for pair in row] for row in bounds]
-        exact_combined = [[(a[0]-b[1], a[1]-b[0]) for a, b in zip(da, re)]
-                          for da, re in zip(delta, removed)]
-        projections = {name: project(bounds) for name, bounds in
-            (('density_update_torque_n_m', delta), ('removed_wall_torque_n_m', removed),
-             ('physical_exterior_correction_n_m', exact_combined))}
-        arrays = {name: pair[0] for name, pair in projections.items()}
-        arrays['current_cell_density_kg_m3'] = np.asarray(list(map(float, density))).reshape(collar.cells)
-        metadata = dict(schema='atlas.owned-radial-pressure-correction.v1', source=binding,
-            base_port_id=base_port.port_id, support_id=support.support_id, datum_id=datum.datum_id,
-            funding_id=funding.funding_id, collar_plan_id=collar.plan_id, collar_state_id=state.result_id,
-            native_state_id=state.native_state.result_id, time_s=state.native_state.descriptor()['time_s'],
-            native_plan_id=native.plan_id, plate_ids=list(sphere.network.plate_ids),
-            volume_map_id=plan['volume_map_id'], owned_box=owned.record(),
-            density_update_bounds_n_m=encode(delta), removed_wall_bounds_n_m=encode(removed),
-            physical_exterior_correction_bounds_n_m=encode(exact_combined),
-            binary64_minus_enclosure_midpoint_n_m={name: pair[1] for name, pair in projections.items()},
-            request=dict(max_torque_width_n_m=V._encoded(Q(max_torque_width_n_m)), max_leaves=max_leaves),
-            integration_leaves=total_leaves, source_shadow='old owned density subtracted before current density added',
-            remainder='unchanged source cone/shell minus the exact funded cell exclusion union',
-            pressure='hydrostatic force reference, not solved material mean stress',
-            partition='b_exterior=b_D1+delta_density-actual_owned_wall; native Q1 reference counterterm is separate',
-            owned_wall_coplanar_rule='side-half-weight',
-            scope='current fixed-grid material; unchanged exterior CSG geometry and source field only')
-        snapshot = RegionalMechanicalSnapshot(metadata, arrays)
-        out = object.__new__(OwnedPressureCorrection)
-        object.__setattr__(out, '_snapshot', snapshot)
-        object.__setattr__(out, '_resource', budget)
-        _retain_result(out, 8192+2*snapshot.nbytes, budget, 'owned-pressure-retained')
         return out

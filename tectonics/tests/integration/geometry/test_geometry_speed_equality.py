@@ -581,7 +581,7 @@ class IntervalTables(unittest.TestCase):
 
 
 class PressureCouplingReferenceParity(unittest.TestCase):
-    """P3: wall_integrals, _integrate_radial_shell and _integrate_radial_pressure vs polar Gauss quadrature."""
+    """P3: _integrate_radial_shell and _integrate_radial_pressure vs polar Gauss quadrature."""
 
     @staticmethod
     def _polar_integrate(poly, a, b, radial_knots, eval_r, extra_polys=()):
@@ -663,7 +663,7 @@ class PressureCouplingReferenceParity(unittest.TestCase):
             self.assertLessEqual(float(lo) - 1e-9, float(target))
             self.assertGreaterEqual(float(hi) + 1e-9, float(target))
 
-    def test_radial_shell_pressure_and_wall_integrals_match_reference(self):
+    def test_radial_shell_and_pressure_match_reference(self):
         from atlas_tectonics.integration.coupling import pressure_coupling as PC
 
         budget = WorkBudget(1 << 30)
@@ -701,45 +701,6 @@ class PressureCouplingReferenceParity(unittest.TestCase):
 
         ref_p = self._polar_integrate(poly, a3, b3, [1.0, 3.0, 4.0, 4.5, 5.0, 10.0], eval_p, extra_polys=(tri, poly))
         self._assert_encloses(got_p, ref_p, w_press)
-
-        side_cells = [V.CartesianCell((3, 0, 0), (4, 1, 1), budget=budget),
-                      V.CartesianCell((3, -1, 1), (4, 0, 2), budget=budget)]
-        owned = V.CartesianCell((3, -Q(1, 2), 0), (4, Q(1, 2), 2), budget=budget)
-        densities = [3000, Q(5201, 2)]
-        g_w, rc_w, w_wall = Q(98, 10), Q(1, 2), Q(3 * 10**5)
-        delta, removed, _ = PC.wall_integrals(a3, b3, [p0, p1], side_cells, densities, owned,
-                                              gravity=g_w, support_radius=rc_w, width=w_wall, max_leaves=256, budget=budget)
-        ref_delta = [0.0, 0.0, 0.0]
-        active_polys = []
-        for cell, rho_c in zip(side_cells, densities, strict=True):
-            poly_c, side = PC.wall_polygon(cell, a3, b3)
-            active_polys.append((poly_c, float(rho_c), side))
-            prof = [p0, p1][side]
-            knots = sorted({float(x) for row in prof for x in row[:2]})
-            part = self._polar_integrate(
-                poly_c, a3, b3, knots,
-                lambda r, _, pf=prof, rc_v=float(rc_w), rv=float(rho_c), gv=float(g_w):
-                    (-gv * (rv - next(float(rho) for b, t, rho, _ in pf if float(b) <= r <= float(t))) * 0.5 / 3.0)
-                    * (r - (rc_v ** 3) / (r * r)))
-            ref_delta = [a + b for a, b in zip(ref_delta, part, strict=True)]
-        owned_poly, _ = PC.wall_polygon(owned, a3, b3)
-        knots_p = sorted({float(x) for prof in (p0, p1) for row in prof for x in row[:2]})
-
-        def eval_rem(r, spans):
-            p = sum(0.5 * next(float(ptop) + float(g_w) * float(rho) * (float(t) - r)
-                               for b, t, rho, ptop in prof if float(b) <= r <= float(t)) for prof in (p0, p1))
-            for (_, rv, side), (er0, er1) in zip(active_polys, spans, strict=True):
-                for b, t, rho_old, _ in [p0, p1][side]:
-                    lo, hi = max(r, float(b), er0), min(float(t), er1)
-                    if hi > lo and rv != float(rho_old):
-                        p += 0.5 * float(g_w) * (rv - float(rho_old)) * (hi - lo)
-            return -p
-
-        ref_removed = self._polar_integrate(owned_poly, a3, b3, knots_p, eval_rem,
-                                            extra_polys=tuple(p for p, _, _ in active_polys))
-        self._assert_encloses(delta, ref_delta, w_wall)
-        self._assert_encloses(removed, ref_removed, w_wall)
-
 
 
 class LeafSumEquality(unittest.TestCase):

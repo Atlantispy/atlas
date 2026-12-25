@@ -22,7 +22,7 @@ import numpy as np
 
 from atlas_tectonics import (PeriodicFlexure, PeriodicGrid1D, FlexureParameters,
                             ThermalParameters, half_space_temperature)
-from atlas_tectonics.integration.resources import DEFAULT_BUDGET
+from atlas_tectonics.integration.resources import DEFAULT_BUDGET, machine_budget
 from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError, reserve_budgets
 from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits, StoreError
 from atlas_tectonics.integration.parallel.execution import KernelExecutor, ExecutionPolicy
@@ -176,6 +176,26 @@ class FinalizerReleaseTests(unittest.TestCase):
         with budget.reserve(MIB):                  # the whole envelope is admissible again
             self.assertEqual(budget.reserved_bytes, MIB)
         self.assertEqual(budget.reserved_bytes, 0)
+
+
+class DefaultBudget(unittest.TestCase):
+    def test_the_default_budget_is_the_memory_a_run_may_use(self):
+        machine = dict(physical_cores=8, available_bytes=20 << 30, total_bytes=32 << 30)
+        with mock.patch('atlas_shared.machine.resources_monitor.reading', return_value=machine):
+            for given, expected in (('', 18 << 30), ('manual,cores=4,memory_gib=5', 5 << 30)):
+                with self.subTest(given), mock.patch.dict('os.environ', ATLAS_RESOURCES=given):
+                    self.assertEqual(machine_budget(None).max_bytes, expected)
+        machine['available_bytes'] = (2 << 30)+(128 << 20)      # less free than the shared default: not exceeded
+        with mock.patch('atlas_shared.machine.resources_monitor.reading', return_value=machine), \
+                mock.patch.dict('os.environ', ATLAS_RESOURCES=''):
+            self.assertEqual(machine_budget(None).max_bytes, 128 << 20)
+            machine['available_bytes'] = 2 << 30
+            with self.assertRaisesRegex(MemoryLimitError, 'no memory is free'):
+                machine_budget(None)
+        with mock.patch.dict('sys.modules', psutil=None):            # not installed: memory can't be read
+            self.assertEqual(machine_budget(None).max_bytes, 256 << 20)
+        own = WorkBudget(1)
+        self.assertIs(machine_budget(own), own)
 
 
 class CombinedResourcesTests(unittest.TestCase):

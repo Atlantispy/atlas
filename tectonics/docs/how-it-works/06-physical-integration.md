@@ -6,7 +6,7 @@
 
 Tectonic processes affect one another. Temperature changes rock strength; strength affects motion; motion changes thickness, heating and the forces driving the next interval. I01 establishes the physical rules needed to connect these effects without losing material, inventing heat or counting a force twice. I02–I05 develop bounded shared-state, spherical-history and coupled-motion routes under those rules.
 
-**I01's method choices, contracts and bounded feasibility are complete; full physical integration remains work for later increments.** I02 connects one real finite-strain column through shared state, coupled advancement, atomic state-and-exchange commits, one accepted clock, and saved-state continuation (section 8). I04 Part A (reviewed and locally integrated) adds a declared starting family on the shared network ([New World chapter §2](04-new-worlds.md#2-supply-crust-materials-and-inherited-structure)) and a force balance, with reviewed reduced-belt feedback, that calculates plate rotations from gravitational driving, slab pull and resistance on it (sections 2 and 4 here). I03 places one closed spherical network beside that history and moves it under supplied plate rotations, carrying its rock (sections 1 and 5). Its regional bridges return results only to the support and forcing for which they were calculated. Supplied plate splits, merges and ridge jumps commit with their interval, and explicitly supplied compatible junction paths can generate curved boundary ends. New rock that crosses from ridge to trench within one interval is supplied and consumed without inventing rock at the endpoint. These are joined prescribed-history mechanisms, not a physical motion/event producer. The sections below follow physical dependencies, not implementation dates. Source-bound controls and their successors were archived in [current evidence at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md) (retired with `tectonics/evidence/` in #111); completion and platform coverage live in [current status](../../../docs/CURRENT_STATE.md). The [integration architecture](../INTEGRATION_PLAN.md#4-architecture-one-evolving-physical-state) distinguishes this joined route from later physical-event work. The [experimental dynamics route](05-experimental-dynamics.md) remains separate.
+**I01's method choices, contracts and bounded feasibility are complete; full physical integration remains work for later increments.** I02 connects one real finite-strain column through shared state, coupled advancement, atomic state-and-exchange commits, one accepted clock, and saved-state continuation (section 8). I04 Part A (reviewed and locally integrated) adds a declared starting family on the shared network ([New World chapter §2](04-new-worlds.md#2-supply-crust-materials-and-inherited-structure)) and a force balance that calculates plate rotations from gravitational driving, slab pull and resistance on it (sections 2 and 4 here). I03 places one closed spherical network beside that history and moves it under supplied plate rotations, carrying its rock (sections 1 and 5). Its regional bridges return results only to the support and forcing for which they were calculated. Supplied plate splits, merges and ridge jumps commit with their interval, and explicitly supplied compatible junction paths can generate curved boundary ends. New rock that crosses from ridge to trench within one interval is supplied and consumed without inventing rock at the endpoint. These are joined prescribed-history mechanisms, not a physical motion/event producer. The sections below follow physical dependencies, not implementation dates. Source-bound controls and their successors were archived in [current evidence at `1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/docs/CURRENT_EVIDENCE.md) (retired with `tectonics/evidence/` in #111); completion and platform coverage live in [current status](../../../docs/CURRENT_STATE.md). The [integration architecture](../INTEGRATION_PLAN.md#4-architecture-one-evolving-physical-state) distinguishes this joined route from later physical-event work. The [experimental dynamics route](05-experimental-dynamics.md) remains separate.
 
 The [I01 closure matrix](../I01_CLOSURE_MATRIX.md) binds these physical choices to the promised user routes and owners. The research links below come from the existing method records. They explain the chosen methods; this chapter adds no research campaign, numerical run or scientific acceptance.
 
@@ -362,13 +362,6 @@ spherical bending solver.
 which is reproduced exactly and compared bitwise. Its boundary form and
 error formula are derived in the [I04 method](../I04_CAUSAL_START.md#r4-2-gpe-on-the-sphere).
 
-**At the end of a coupled interval (I04.4).** When motion and the rock's
-state are solved together, the columns are read from the candidate end state of the
-interval rather than from its start. Where a cell holds several pieces of
-identical layering, I05 gives their enthalpy-consistent mean column, and the
-balance now records which boundary points used such a mean, so a reopened history
-can check them.
-
 ## 3. Calculate resistance and where deformation concentrates
 
 The [column law](../I01_COLUMN.md) calculates how each material creeps or yields, then integrates resistance through depth. Simultaneous creep mechanisms share stress and contribute different deformation rates. The [pressure/temperature control](../I01_STRENGTH.md) also recalculates frictional strength as deformation changes pressure: confinement strengthens the frictional response, while pore pressure reduces effective confinement.
@@ -376,102 +369,6 @@ The [column law](../I01_COLUMN.md) calculates how each material creeps or yields
 These choices use explicit stress conventions and material laws informed by [ASPECT's continental-extension example](https://aspect-documentation.readthedocs.io/en/latest/user/cookbooks/cookbooks/continental_extension/doc/continental_extension.html). Independent conversions and analytical stress solutions check that laboratory coefficients have not acquired the wrong units or numerical factors. Example parameters are not universal planetary defaults.
 
 The [weakening adapter](../I01_WEAKENING.md) carries accumulated plastic deformation and uses it to reduce cohesion and friction. A uniform column cannot locate a rift. The separate [two-dimensional localisation probe](../I01_FAULT2D.md) tests how deformation concentrates using a declared physical length, informed by [Duretz et al.'s regularisation study](https://agupubs.onlinelibrary.wiley.com/doi/full/10.1029/2022GC010675). Refining the grid should resolve that length rather than make a fault arbitrarily narrower. Spatial and timestep refinement, orientation controls and force/work balance support this numerical claim; they do not establish calibrated faults or rupture.
-
-### Belts that resist plate motion on the shared network (I04.3)
-
-[I04's reduced belt](../I04_CAUSAL_START.md#r4-4-d2-on-the-sphere)
-([`integration_strength.py`](../../src/atlas_tectonics/integration/coupling/strength.py))
-lets a declared plate boundary resist the plates' relative motion with the
-strength of the rock it crosses.
-
-**What happens.**
-1. **A line of rock across the boundary.** At each boundary edge, Atlas draws a
-   short line at right angles to the boundary, as wide as the declared belt (for
-   example 100 km), and splits it where it crosses the network's cells. Each piece
-   is a column of the rock occupying that cell, read from I05's strength state:
-   temperatures (changing evenly from top to bottom of each layer), the weight of the
-   rock above, pore pressure, and the weakening
-   history.
-2. **The columns share the load.** The pieces lie side by side across the boundary,
-   so they carry one common force and one common direction of deformation; only
-   their deformation rates differ. Atlas finds the force at which the pieces'
-   combined deformation matches the plates' relative motion. Opening, closing and
-   sliding boundaries are exact cases; an oblique boundary is a labelled
-   approximation.
-3. **Weakening spreads over a physical length.** Accumulated deformation lowers
-   cohesion and friction. It is smoothed along the line over a declared length
-   (5 km here), so a finer grid resolves the zone rather than making it
-   arbitrarily narrow.
-4. **What it returns.** The force on each plate (for the plate balance below),
-   how fast that force changes with the motion, the increase of each piece's
-   weakening history, and the energy dissipated.
-
-The force bracket asks the existing column kernel for the slope bound it actually
-uses. Rounded area, coverage, torque, tangent and product contributions are summed
-once per quantity without changing their individual products. The retained
-external local checks and killed old-area-sum control do not establish the whole coupled solve: plate
-ordering and the actual returned outer history have their own comparison below.
-The four real product sums and positive-bulge sum still lack a discriminating
-stored-case witness.
-
-**Labels and refusals.** Every result is labelled as a reduced-model claim: the
-thin-sheet assumption behind the belt is not established at these widths. Atlas
-refuses rather than guesses when a line crosses another boundary, when a depth lies
-below a crossed column's base, when a cell is counted more than once (or missed),
-when the rock's bond is broken, or when the declared yield rule is not the one I01
-supports. A belt too coarse for the cells is labelled, and the label is carried
-forward.
-
-**Checks.** The force solve reproduces the existing column solve bit for bit for
-opening and closing, and the supplied-pressure column for pure sliding. Its
-derivatives match finite differences. The smoothing step reproduces the existing
-second-order operator. Each increase stays within its bound, and the belt's power
-equals the work done inside its columns to the derived tolerance. Changing the
-declared length changes the width of the weakening profile. These checks establish
-the reduced belt's numerics, not a physical belt width or realistic faults.
-
-**Sources.** All inherited: the [weakening adapter](../I01_WEAKENING.md), the column
-kernel, the closures check's width metric and the package's nonlocal operator. No
-paper was newly read for this step.
-
-### Couple motion and the rock's state over one interval (I04.4)
-
-This is a feedback loop: motion weakens rock, and weakened rock changes the motion.
-It is closed with the plate balance of section 4 and the history carried in
-section 5.
-
-**What happens.** One interval is solved implicitly at its end
-([`integration_feedback.py`](../../src/atlas_tectonics/integration/feedback.py), route
-`d1d2_endpoint_fixed_point_v2`). A first guess of the plate rotations comes from the
-balance with the belts at the start state. Each iteration moves the network and
-the rock's strain history with the current rotations, evaluates the belt
-resistance at the resulting end state, and solves the balance there again by
-Newton's method with the exact tangent
-([`integration_driving.py`](../../src/atlas_tectonics/integration/coupling/driving.py)). The
-interval is accepted when the rotations and strain increments stop changing (relative
-change `1e-8`, at most 40 iterations); it refuses if the change grows twice in a row.
-Nothing is committed on refusal.
-
-**Inputs and outputs.** Inputs are the accepted parent state, the declared forcing and
-belts, the shared datum, the network's supplies and sinks, I05's births and conduction,
-and the parent interval's own record. Outputs are the interval's motion and moving
-advance with its `driving` record for an ordinary I02 commit, the end-state balance and
-a coupling report. Cumulative belt strain is carried from interval to interval and an
-interval that takes it above the unchanged I01 guard of `0.05` refuses. Dissipated
-energy is not yet converted to heat: its pointwise temperature bound is recorded and the
-temperatures are labelled as heat-omitted.
-
-**What the checks establish.** The [Part B controls](../I04_CAUSAL_START.md#part-b-controls-i043-and-i044)
-show that the coupled ports close their power and energy accounts, that a committed
-interval replays bit for bit from its verified parent, that the scheme is first order
-in time on a reduced belt, and that the coupled feedback is resolved under step
-halving on the layered column. They are reduced-model numerical checks. Coupled
-feedback runs only on a one-sided transform belt; symmetric, ridge and trench belts
-refuse by name ([limits](../I04_CAUSAL_START.md#6-limits-and-what-remains)).
-
-**Sources.** All inherited from I01, I03, I04a and I05a; SciPy's DOP853 is used as
-the time reference. No source was newly consulted for this step
-([sources](../I04_CAUSAL_START.md#8-sources)).
 
 ## 4. Solve motion against the calculated resistance
 
@@ -515,11 +412,9 @@ A missing force refuses; it is never read as zero.
 
 **Keep names out of the arithmetic order.** The same rounded edge, face and force
 terms are summed once per component. A prepared geometric order gathers both
-matrix axes and the matching torques for the ordinary and nonlinear solves,
-then returns rates to the network's original slots. Newton keeps that order
-through its iterations while belt callbacks still use network axes. Partition
-sensitivities reuse the accepted matrix or matrix-plus-tangent and solve each
-new RHS separately. Solver gates, force signs and the original work-residual
+matrix axes and the matching torques for the solve, then returns rates to the
+network's original slots. Partition sensitivities reuse the accepted matrix and
+solve each new RHS separately. Solver gates, force signs and the original work-residual
 grouping are unchanged; these coordinate keys do not claim bit equality across
 arbitrary rotations of the declared frame.
 
@@ -530,18 +425,6 @@ moving mantle.
 
 **Interfaces.** A boundary may carry a simple interface resistance or a regional
 model's reaction, never both.
-
-The separate [boundary-reaction torque reader](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#sum-each-owned-reaction-torque-on-both-plate-sides)
-forms each original rounded `R*L*cross(midpoint, traction)` product once and
-keeps left/right incidences in edge order. Finite components use restartable
-accurate reduction; exceptional components and nonplain products retain the
-ordered NumPy paths. Power and the four positional arguments are unchanged.
-Optional admission and cancellation cover the live scratch work; exception
-frames may retain arrays after its lease exits. Local controls accept the
-six-edge optional API fixture, including its caller's 256 KiB traceback
-allowance; the whole belt regression also passes. The two north/south physical input differences,
-general traceback lifetime, production active-parent and coupled-trajectory
-qualification remain open.
 
 **Checks.** The retained I01 two-hemisphere control is repeated on the network's cells,
 covering:
@@ -563,77 +446,9 @@ GPE and mantle-drag methods of
 consulted, but none of their fitted coefficients is adopted. Method:
 [I04 D1 on the sphere](../I04_CAUSAL_START.md#r4-1-d1-on-changing-spherical-geometry).
 
-**With belts (I04.3).** When boundaries carry belts, their forces depend
-on the motion, so the balance becomes nonlinear. Atlas solves it by Newton's method
-with the belts' exact rate of change, checks that the belts only ever resist
-motion, and records the work the belts dissipate on its own line of the power
-account. With no driving force, every plate stays exactly at rest.
-
-The reported sensitivity to how gravitational forcing is shared across a boundary
-also includes that belt resistance. It uses the same local response calculated by
-Newton, without another physical solve. This predicts a small change with the rock
-held fixed, not the result of a large change or later weakening. Where a stationary
-belt has no supported finite derivative, the sensitivity is marked unavailable,
-rather than treating its resistance as absent.
-
-**Over one interval (I04.4;
-[`integration_feedback.py`](../../src/atlas_tectonics/integration/feedback.py)).**
-Following the [method](../I04_CAUSAL_START.md#r4-7-first-feedback-coupling):
-1. Guess the motion from the start of the interval.
-2. Move the plates and carry the rock with that motion, adding the weakening it
-   caused (sections 5 and its history split).
-3. Re-read the rock at the end of the interval and solve the balance there.
-4. Repeat until the motion and the weakening both stop changing (to one part in
-   10^8), within 40 tries; otherwise refuse and commit nothing.
-
-The result is an ordinary saved step. It carries a record of the forces, the
-solution, its labels and the record of the interval before it. The next interval
-takes its starting motion, labels and running totals only from that saved record,
-never from whoever calls it. A reopened history solves each saved interval again
-from the one before, and refuses it if the replayed end state differs from the saved
-one. The other parts of the record are not compared. A step solved for another
-interval cannot be saved. Belt intervals saved under the earlier route are taken as
-saved, not replayed. A reopened history is therefore replayed once before it
-continues, one solve per interval, back to the latest of those or to the start. Atlas also reports the boundary's reaction
-force for a later regional model.
-
-Saving takes the solver's result as it stands. Atlas first checks that it starts from the
-latest saved state. Afterwards it checks that the saved end state is the one that was
-solved. It does not look for edits made in between, so the result must be passed on
-unchanged.
-
-**Checks.** On a two-hemisphere world with a sliding equatorial belt:
-- the speed responds the predeclared way to stronger rock, warmer rock, more
-  inherited weakness and more force. Doubling the force, however, lowered the share
-  of work done by yielding, against the predeclared expectation, so that check
-  failed and the expectation was withdrawn as an authored error: the creeping rock's
-  work grows faster with speed, and the faster interval's localised weakening lowers
-  the yielding work further;
-- a tilted copy of the world gives the tilted motion;
-- refining the belt's rows changes the force and speed by less than 1%, but the
-  largest single increase of weakening by 7.8% between 4 and 8 rows, over the
-  predeclared 3%: that check failed. The rows were still coarser than the smoothing
-  length and the inherited weakness was sampled at row centres; a finer level,
-  reported only, changed it by 1.8%. A separate 42/84-row check was then fixed in
-  advance from the physical smoothing-length requirement. Its largest change was
-  0.0556%, passing the same 3% limit. The coarse failure remains recorded; no limit
-  was relaxed to make it pass;
-- on a uniform one-row, single-layer belt, the interval's time error falls at first
-  order against a high-order integration of the same reduced equations (the
-  package's own balance as the right-hand side); the layered belt's orders are
-  reported, not gated;
-- a history saved, reopened and continued in a fresh process reaches the same state.
-
-These checks establish the coupled numerics on fixture worlds, not realistic plate
-motion or a converged physical belt width.
-
-**Limits.** Coupled feedback runs only on the sliding fixture, with the belt placed
-on the side that carries the boundary (a declared assumption), until the owner
-decides how cells should keep their histories apart. Opening belts refuse at their
-first coupled interval (the belt over newly formed ridge cells is counted more than
-once); closing belts with these materials refuse already at the start balance.
-Dissipated work is not yet heat: each state after such an interval is labelled
-with a bound on the warming left out.
+An earlier route let declared line belts resist the plates and solved motion and rock state together over an interval.
+Nothing used it outside its own tests, so it is [retired](../../../docs/RETIRED.md). The solved three-dimensional region
+below now returns the resistance at the boundary it replaces.
 
 ### Solve a three-dimensional region and return its resistance
 
@@ -930,9 +745,7 @@ Shared edges use the same subdivision on both sides. A later step carries the
 old corner with its rock instead of dragging it back with the fault. The first
 control uses an exact equatorial transform joining two offset meridian ridges,
 including half-and-half spreading and tilted axes. Material checks pass over three
-steps. A symmetric paired fixture also passes two genuinely coupled force/deformation
-steps, plain and tilted, without straightening either offset; only its transform
-belts supply deformation resistance. General small-circle boundaries remain separate.
+steps. General small-circle boundaries remain separate.
 If the caller explicitly redraws the mesh, ordinary conservative remapping may mix
 material in a cell. Its age and inventory survive, but that is not an exact preserved
 sub-cell interface; the existing unresolved-column check still applies.
@@ -1100,19 +913,7 @@ three parts:
       or end. Because only those two moments are sampled, a certificate covers its interval in exactly one window.
     - The bound carries over from one interval to the next. After an interval with no conduction it is unknown, and
       no omission may follow.
-- **Properties.** From the same state, at the same moment, I05 returns two things:
-  - the columns that the plate balance reads at plate boundaries;
-  - a strength state for each piece.
-
-  [Coupled feedback](../../src/atlas_tectonics/integration/feedback.py) uses exact material traces to
-  identify the material on each side of a boundary. If the trace leaves several pieces unresolved,
-  the [property port](../../src/atlas_tectonics/integration/properties.py) refuses the column by default.
-
-  Legacy controls can request a cell mean with `allow_cell_mean=True` only when the pieces have
-  bitwise-equal layer structure. The column is then labelled as an enthalpy-consistent cell mean.
-  The pieces retain their separate histories.
-
-  Heating rock makes it lighter and its surface higher, while its reference mass stays exactly the same.
+- **Properties.** Heating rock makes it lighter and its surface higher, while its reference mass stays exactly the same.
 
 **Inputs and outputs.**
 - **In:**
@@ -1123,9 +924,7 @@ three parts:
   - for each interval, how heat is conducted. That means the column nodes for lateral exchange, or an omission
     certificate.
 - **Out:**
-  - the next moving state, with exact heat accounts;
-  - the boundary columns and per-piece strength state;
-  - the carried elastic core.
+  - the next moving state, with exact heat accounts.
 
 The spatial heat connection first adds each cell's exact represented component
 masses, projects that total once to binary64, then multiplies by the existing
@@ -1168,8 +967,7 @@ mixed funding, a complete pressure/collar route or a joined scientific run.
     per piece (315 of 319) after four intervals and one per piece after six.
   - Under real relative motion between plates, pieces of different history pile up in the faces near a trench: their
     number per face grew quadratically with the number of intervals.
-  - Such mixed cells are refused by lateral conduction, and by the boundary columns unless their pieces share their
-    layering.
+  - Such mixed cells are refused by lateral conduction.
   - Only trench consumption and the existing work and memory limits bound the growth, and later checks report it
     every interval.
   - The lasting fix is an open owner decision: tracking material points, adding geometry within a face, or faces that
@@ -1184,16 +982,13 @@ fresh process ends with exactly the same state as the uninterrupted run.
 - unchanged rock under rigid motion;
 - conduction that closes its energy;
 - the mixture of two ocean ages averaged at each piece's own age, never at the mean age;
-- property changes in the expected direction;
 - refusal wherever the geometry or inputs are not supported.
 
 Adversarial verifications of the first build, and then the coordinator's review, found faults in the heat steps,
 certificates, saved records, property checks and basal transfers. Each was repaired with a test that failed first,
 and their claims were corrected.
 
-These component checks do not show whole-world convergence or melting. The
-separate reduced I04 feedback connection in section 4 exercises the joined plate
-balance within its stated fixture scope. The [method document](../I05_MOVING_STATE.md)
+These component checks do not show whole-world convergence or melting. The [method document](../I05_MOVING_STATE.md)
 records the equations, inputs, checks, limits and sources.
 
 New undirected line poles use physical conditioning ties and a fixed sign/zero
@@ -1485,19 +1280,8 @@ every Atlas solver or assert that the final installed runtime is qualified.
   specific heat increment, so its energy share follows its mass fraction. It
   does not resolve separate constituent temperatures inside one cell. This is a
   declared model limitation, not permission to discard resolved material history.
-- **Heating depends on the route.** The newer regional advance requires viscous
-  heating and the material-labelled heat records account for heat already added.
-  The legacy [I04 feedback](https://github.com/Atlantispy/atlas/blob/8dcff0167877439f8dffefad3b1f86dc7d1d210d/tectonics/optimisation/composed-r2/src/atlas_tectonics/integration_feedback.py) still labels its
-  dissipation `HEAT_NOT_CONVERTED`. The [regional exchange](https://github.com/Atlantispy/atlas/blob/8dcff0167877439f8dffefad3b1f86dc7d1d210d/tectonics/optimisation/composed-r2/src/atlas_tectonics/integration_regional_exchange.py)
-  is a different representation and does not book that heat again. I09 must
-  reconcile any still-applicable legacy return once; it must not heat the newer
-  regional work a second time. It is incorrect to say all Atlas dissipation
-  heating is missing.
-- **Resolved material traces are the default.** The
-  [property interface](../../src/atlas_tectonics/integration/properties.py) defaults to
-  `allow_cell_mean=False`; coupled feedback uses positioned material traces.
-  The explicitly selected cell-mean test control does not describe the normal
-  physical interface.
+- **Heating.** The regional advance requires viscous heating and the material-labelled heat records account for heat
+  already added.
 
 These limitations require local as well as global balance checks, front-shape
 and position checks, and mesh/time/coupling convergence for the claimed setting.
@@ -1895,7 +1679,6 @@ owns its scoped verification and measured storage/recovery overhead; the
 coverage. These results complete I02 for its declared bounded case, rather than
 the whole-planet lifecycle. Source integration, current byte-bound evidence,
 installed delivery and scientific acceptance remain separate.
-
 
 ### Prepare an independent reader while a private producer runs
 

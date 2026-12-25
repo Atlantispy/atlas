@@ -419,8 +419,6 @@ class GPEOnTheSphere(unittest.TestCase):
         self.assertLess(rel(delta, np.linalg.solve(prepared.matrix, rhs.reshape(-1)).reshape(2, 3)), ALGEBRA)
         self.assertGreater(peak, 0)
         self.assertIn('explicit', result.evaluation)
-        self.assertIsNone(result.partition_motion_evaluation)
-        self.assertNotIn('partition_motion_evaluation', result.record())
 
     def test_linear_gamma_challenge(self):
         network = X.hemispheres(32)

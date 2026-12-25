@@ -146,13 +146,6 @@ def _stored_array(self, key):
     raise TectonicsError(self._missing_array)
 
 
-def _coded_refusal(self, message, code, detail=None):
-    if code not in self._allowed_codes:
-        raise ValueError(self._unknown_code % code)
-    TectonicsError.__init__(self, message)
-    self.code, self.detail = code, detail
-
-
 _PLANAR_ROUNDOFF = float(128*np.finfo(float).eps)
 _PLANAR_MAP_ERROR = 1e-10
 

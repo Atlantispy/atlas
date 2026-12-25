@@ -31,8 +31,7 @@ exact 3-vector products and edge-pose certification, and exact pair counting for
 ## Callers
 
 - The heat solver's `region_order` assigns six degrees of freedom per interior face, combines repeated pairs and expands each ordered edge back into the original face ordinals.
-- [`driving.py`](../../tectonics/src/atlas_tectonics/integration/coupling/driving.py) and
-  [`strength.py`](../../tectonics/src/atlas_tectonics/integration/coupling/strength.py) use the sphere angles.
+- [`driving.py`](../../tectonics/src/atlas_tectonics/integration/coupling/driving.py) uses the sphere angles.
 - [`differential_geometry.py`](../../tectonics/src/atlas_tectonics/integration/geometry/differential_geometry.py)
   uses `geometry_pose` and `PairQueryCounter`.
 

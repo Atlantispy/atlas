@@ -4,10 +4,11 @@
 - The coordinator's rulings on the decisions proposal (3 October 2026) are written in below. They approved the
   proposal with conditions and replaced the boundary-kind rule, first by F6 and then, after F6 proved degenerate
   on the development seeds, by F6′.
-- **Part B (I04b), reviewed and repaired 4 October 2026: accepted within the documented scope and limits.** It adds
-  I04.3, the material-dependent boundary response (D2 reduced belts on the sphere, R4-4), and I04.4, the first
-  property/motion feedback (R4-7), under the coordinator's rulings on the I04b decisions proposal (approved with
-  conditions; rulings 4, 7 and 12 replaced) and its mid-build ruling on a declared one-sided belt.
+- **Part B (I04b) is retired.** Its reduced line belts (I04.3) and their endpoint feedback (I04.4) had no caller
+  outside their own tests. The solved three-dimensional region now returns boundary resistance
+  ([resolved region](how-it-works/06-physical-integration.md#solve-a-three-dimensional-region-and-return-its-resistance)).
+  The method, controls and results, including the failed controls, are in the
+  [last published version](https://github.com/Atlantispy/atlas/blob/c9e05349fada3dbd346dbc1e3b6b59897788b1ff/tectonics/docs/I04_CAUSAL_START.md). See [Retired code](../../docs/RETIRED.md).
 - [Current state](../../docs/CURRENT_STATE.md) owns delivery status. This page explains the method and what its
   checks establish.
 
@@ -52,21 +53,6 @@ This document covers
    interval, network, frame, forcing and datum. The finite stage rotations for an I03 `Motion` are taken from that P5
    value, so their duration is its interval. I03 advances the network only within its supported kinematic
    classes.
-5. **Resist motion at declared belts (Part B, I04.3;
-   [`integration_strength.py`](../src/atlas_tectonics/integration/coupling/strength.py)).** A boundary declared to carry a
-   reduced belt resists relative plate motion through the I01 weakening column (D2), evaluated on a line of belt cells
-   normal to each trace edge from the P2 strength state. The belt adds its torques and their exact tangent to the D1
-   balance, and returns raw-history increments (P6) and energies (P7) for I05 (R4-4).
-6. **Couple motion and properties at the endpoint (Part B, I04.4;
-   [`integration_feedback.py`](../src/atlas_tectonics/integration/feedback.py)).** One interval is solved implicitly
-   at its endpoint: each iterate advances I03 and I05 with the current rotations and increments, re-evaluates P1/P2
-   and D1 with the belts at the candidate endpoint, and repeats until both stop changing. The converged interval is an
-   ordinary I02 commit whose `MovingAdvance` carries the D1/D2 provenance record, replayed on reopen (R4-7). P9
-   returns the belt's boundary reaction for I07/I09.
-
-   The starting family (step 1) is not yet the coupled route's input: I04b's controls run on the twin-hemisphere and
-   lune fixtures, which I03 supports under D1 output.
-
 ## 2. Research decisions
 
 ### R4-1. D1 on changing spherical geometry
@@ -149,18 +135,12 @@ The prepared plate order is geometric: each plate is keyed by its least face key
 and a face key contains its sorted stored vertex-coordinate triples, including
 holes. In that declared frame, both axes of the matrix and the matching force
 rows are gathered together. Ordinary and complete Newton calculations use those
-physical axes, then restore the published network slots. Belt evaluations still
-receive network-order rates; returned torque and both tangent axes are gathered
-back. Native mode columns and directed pair rows retain their authored meaning;
+physical axes, then restore the published network slots. Native mode columns and directed pair rows retain their authored meaning;
 a generic mode matrix is not mistaken for a plate matrix.
 
-The linear partition sensitivity reuses the physical matrix already used by the
-accepted solve. The nonlinear sensitivity reuses the accepted assembled `M+J`;
-each sensitivity still solves its own RHS. At rest, the unavailable tangent stays
-unavailable. The unbalanced-work residual retains the grouping
-`(M @ omega - known) - belt_torque`, rather than rounding `known + belt_torque`
-first. Prepared maps, accepted residuals and projections are reused; live gather
-scratch is charged to existing reservations without raising a cap.
+The partition sensitivity reuses the physical matrix already used by the accepted solve; each one still solves its own
+RHS. Prepared maps and accepted residuals are reused; live gather scratch is charged to existing reservations without
+raising a cap.
 
 **Frame and nullspace.**
 - Every plate needs `D > 0`, which makes `M` symmetric positive definite and anchors the declared mantle frame.
@@ -280,17 +260,9 @@ depends only on `U` along its boundary. Jumps inside the plate are included exac
 
 **Published sensitivity** (rulings A3.3 and A3.4). Each boundary reports
 `J_b = dtau_L/dw = -(L0/L) R^2 sum_e (U_R - U_L)(b - a)`, with `nu_L` the left plate's outward conormal; `tau_R`
-changes by `-J_b`. Without D2 belts, the exact half-unit partition response is
+changes by `-J_b`. The exact half-unit partition response is
 `delta_omega_b = M^-1 (J_b on L, -J_b on R)/2`, from one back-solve.
-With belts, the diagnostic instead uses the converged tangent `M + J_belt`, already
-calculated by Newton. Its `partition_motion_evaluation` labels a local linearisation
-with material held fixed, scaled to a half-unit partition perturbation, not a solution
-at that finite new partition. The peak speed is `max |delta_omega| R` in either case.
-If any belt is at rest, a finite tangent is unsupported and the diagnostic is explicitly
-unavailable; this does not invalidate the production balance or its zero-motion solution.
-The regression uses genuine nonlinear belts and central partition perturbations with
-the existing tangent-check tolerance. Neither the production equations nor their
-converged velocity changed in this repair.
+The peak speed is `max |delta_omega| R`.
 
 In the reviewers' check, `|J_b|` reached twice a plate's whole GPE torque, so torque alone understates it. Rigid-plate
 torques at weak or broken boundaries receive `V` through the same trace, which answers `I01_WATER_GPE.md` §11 and
@@ -332,138 +304,6 @@ These are owner-level choices, decided by the coordinator for Part A.
   - A slab on a boundary that is not a trench refuses.
 - There is no universal slab length.
 
-### R4-4. D2 on the sphere
-
-**Part B (I04.3), route `atlas.nonlocal-weakening-candidate.v1` with the reduced belt `atlas.i04-reduced-belt.v1`**
-([`integration_strength.py`](../src/atlas_tectonics/integration/coupling/strength.py)). D2 is the I01 weakening method
-([I01_WEAKENING.md](I01_WEAKENING.md)): plane-strain Drucker–Prager plasticity with a plastic viscosity, the layered
-creep laws, and strain weakening from a nonlocal history `kappa_bar`. Here it is evaluated on the I03 sphere for each
-boundary that a `Declaration` names, and it returns forces to D1 and history increments to I05. The coordinator's
-rulings B1–B5 (4 October 2026) and the mid-build ruling on `Belt.side` are written in below.
-
-**Inputs.** The I05 moving state's P2 at the evaluated state (temperature, the lithostatic vertical stress at each
-sublayer's top and bottom, pore pressure, material and creep-law IDs, raw `kappa`); a `Declaration` per belted
-boundary: the physical width `w` and the D2 length `ell`, each with provenance, the healing law (only
-`atlas.i04-healing-none.v1`), and the side (`both`, or `left`/`right`); per layer a `BeltMaterial` (cohesion, friction,
-plastic viscosity, grain size, weakening interval and factors, yield convention, source) and a `CreepLaw`; the Gauss
-order per layer. Against the declared geotherm at fixed slip (1 to 90 mm/yr), **order 16 kept all 14 sampled
-continental columns within 0.1%** (0.029% at worst); order 8 did not (0.125%). **The 4 sampled ocean columns missed
-0.1% at either order:** 1.5% at worst, down from 13.0% with one temperature per layer. A
-control column with 10 km rows reached 0.41% at order 16 and 0.45% at order 8. The coupled result has not been measured
-against 0.1%.
-
-1. **The belt line.** At each trace edge the belt is the normal great-circle segment through the edge's midpoint:
-   `y` in `[-w/2, w/2]`, or `y` in `[0, w]` wholly within one plate's margin when a side is declared. It is walked face
-   by face with exact great-circle intersections; each crossed face's piece is a belt cell of length `dy`. `w` is a
-   declared physical shear-zone width, never derived. Refusals: a line that re-crosses any trace (`unresolved belt`,
-   `trace`); a half-width reaching a quarter of the sphere.
-2. **The column of each cell** is the I01 lithostatic column built from P2. Layer densities are `(sigma_bottom -
-   sigma_top)/(g t)`, checked against P2's stresses to `4 n eps sigma`. Materials, creep laws and weakening factors
-   come from the declaration. Only the I01 plane-strain-matched Drucker–Prager convention (`C cos phi + P sin phi` on
-   the invariant, `atlas.i01-plane-strain-drucker-prager.v1`) is admitted; any other `yield_convention` refuses
-   `unsupported`. A crossed face's pieces must carry bitwise-identical P2 content (never grouped within a tolerance).
-   P2 must lie on the evaluated state's piece support and come from the moving state whose bonds are read; at an
-   endpoint its header must name the interval's parent and interval (otherwise `stale identity`).
-   A belt cohort whose bond is BROKEN refuses `unsupported` (broken-surface sliding has zero cohesion; treating it as
-   intact would be implicit rewelding, IN-04); UNRESOLVED bonds are reported. D2 never changes a bond latch.
-3. **Oblique closure.** In a cell with normal rate `a` and shear rate `g` the invariant is `e = sqrt(a^2 + g^2)` and
-   the obliquity `c = a/e`. The yield pressure is `P = sigma_v - c s`, so `_integration_weakening`'s pure-shear
-   closure is reused with its sign replaced by `c`. This is exact at `c` in `{-1, 0, 1}` (checked bit for bit against
-   the package solve at `c = +-1`, and against the supplied-pressure column at `c = 0`). For `0 < |c| < 1` it is the
-   declared Lode-angle-free approximation, labelled.
-4. **Series reduction.** Under thin-sheet equilibrium the cells are in series: series equilibrium plus an isotropic
-   flow rule force one shared obliquity `c` and one shared deviatoric resultant `S`, whatever the rheology (the
-   coordinator's checkers confirmed this with a two-cell general solve, `c1 = c2 = 0.8` to `1e-16`). With the velocity
-   jump `dv` across the edge, `U = sqrt(dv_n^2 + (dv_t/2)^2)` and `c = dv_n/U`, the scalar equation `sum_k dy_k
-   e_k(S; c) = U` fixes `S` (Newton in `ln S`, stopping at `|d ln S| <= 2e-11`, the kernel's rate tolerance; bracketed
-   by the least and greatest of the cells' own `S` at the mean rate `U/w`). The traction on the left plate is `f = (S/U) A dv` with `A = 2 nu nu^T + t t^T/2`, and the power
-   is `f . dv = 2 S U`. `U = 0` is the continuous zero limit: `f = 0`, `S = 0`, no increment, and no kernel call
-   (`c = 0/0` is never formed).
-5. **Nonlocal history.** `kappa_bar - ell^2 kappa_bar'' = kappa` on the belt line, cell-centred finite volumes with
-   zero flux at the belt's ends, at each Gauss depth. It is well balanced (a uniform history stays exactly uniform on
-   unequal cells) and second order (the closures check's 40/80/160-cell ratio window). Raw `kappa` is never written.
-   A Gauss depth below the base of any crossed cell refuses `unresolved belt` (`depth`): `kappa_j(z)` is then
-   undefined and is not extrapolated. Sublayer membership uses half-open depth intervals, so the rule passes only for
-   pieces of one cohort or of identical declarations; belts between differently layered cohorts (ridge births, trench
-   belts) refuse by name.
-6. **The exact tangent.** `dS/dU` and `dS/dc` at fixed `U` come from the same kernel terms: per point, `d(total)/dc =
-   s V/(R T) (scaled creep) + s sin(phi) inv` where the point yields with positive effective pressure, and in series
-   `dS/dc|U = -(sum dy de_k/dc|S)/(sum dy de_k/dS)`. The traction tangent `df/d(dv)` is non-symmetric wherever
-   `dS/dc` is not zero (ruling C1(1)).
-7. **Coverage and labels.** The line quadrature deposits each cell into its piece with weight `dy L_e / A`. Per face,
-   `beta = sum dy L_e / A_face`. The tolerance for `beta = 1` is derived from the face geometry before any test:
-   `(1/cos h - 1) + sum over the face's edges of L R (the edge's great-circle excess beyond its endpoints' distance
-   from the trace)/A + 1e-12`, with `h = w/2R` (both sides) or `w/R` (one side). (The bulge term was re-derived on 4
-   October 2026 after a 1.15% bulge of a south row was found while checking a case, before any criterion test ran; the
-   first form counted only the excess beyond `w/2`.) `beta > 1 + tol` refuses `unresolved belt`, as does a face of the
-   belt's plate within `h` of the trace that no line crosses. For a one-sided belt,
-   that missed-face check also requires the face centre to lie on the declared
-   geometric side of the directed trace (using the existing attachment band).
-   Plate identity alone is insufficient where a plate wraps around a ridge/transform
-   corner. The point-to-arc endpoint caps and beta tolerance are unchanged.
-   `beta < 1 - tol` labels the whole coupled result COARSE
-   (a diluted line-quadrature deposit, persisted and inherited). The deposit is a line quadrature, not a consistent
-   finite-volume discretisation; orientation independence is claimed only for aligned belts with `beta` within its
-   tolerance and is withdrawn on non-aligned production meshes (no exact piece–strip overlap deposit is implemented).
-   Every result carries "thin-sheet validity not established (I01_WEAKENING §8); reduced-model numerical claim only";
-   `0 < |c| < 1` adds the Lode label (classified with a 64 eps band, labels only); a side other than `both` adds
-   "declared one-sided shear-zone placement (I03 cannot carry history in sheared non-carrier rows)".
-8. **Products for I05.** Per piece and sublayer, the raw-history increment is the sublayer mean of `2 dt e_p` at the
-   Gauss points (the depth discretisation of raw history; the sublayer count is reported), deposited by `dy L_e/A` and
-   checked against `0 <= dkappa <= sum (dy L_e/A) 2 dt e_k (1 + 2e-11 + 4 eps)`. Creep and plastic energies (J/m³) come
-   from the same integration. Deeper sublayers that only creep do not weaken.
-9. **Reports.** Per boundary: dissipation as `f . dv L` and as column work, peak resultant, plastic share, the `c`
-   and `beta` ranges, resolution, `w/H`, the raw-history width over `H` (the closures metric `2 sqrt(second moment)`
-   applied to raw `kappa`, so mostly the inherited profile: a uniform belt gives the mesh's uniform-profile second
-   moment, `w/2` with one row per side, whatever `kappa0` or the response), the localisation width of the interval's
-   increment (the same metric on the depth-mean plastic rate, as the closures tool applies it to history grown from
-   zero; reported, not gated), the within-belt GPE omission ratio `max_k |int sigma_v,k dz - mean| / S` (the series
-   equates deviatoric resultants only), the `U` residual, unresolved bonds, and the side. Per edge, the symmetric
-   tangent margins (reported, not gated).
-10. **Events.** None is admitted. A fully yielded opening belt reports the CM-07 separation refusal and a closing one
-    the CM-11 initiation refusal; a transform (`|c|` within the same 64 eps band as the Lode label) suggests no event.
-    Nothing edits the network (rulings P4, I04.4 events below).
-11. **Rate support.** The column kernel's rate support sets a floor on the belt's relative speed: the layered belt
-    refuses below about 0.06 mm/yr and the single-layer belt below about 6.3 mm/yr (measured by the coordinator's
-    review). These are nonzero-rate support limits. Exact zero forcing retains the
-    zero-motion limit; its finite local tangent diagnostic is unavailable, not
-    represented as a zero derivative.
-
-**Upper bracket and rounded-term reductions.** The oblique stress solve explicitly
-requests `slope_min=True` from the existing weakening kernel at its upper-bracket
-evaluation, before reading that value. Lower-bracket/Newton calls, brackets,
-iteration limits and constitutive laws are unchanged. The direct pure-shear
-parent control detects the former missing request; this is not evidence that an
-unrelated `advance_spatial` route executes the oblique solve. Follow the actual
-`solve_at -> BeltTerm -> balance/_belt_newton -> solve_line/resultant` binding.
-
-Both face-area consumers share one reduction of the original rounded piece-area
-terms. Coverage, ring bulge, missed-face centre, each plate torque component and
-each tangent-block component likewise use one `math.fsum` of the same rounded
-terms. Each of the four history/energy/bound products retains its original
-left-associated multiplication before reduction; the scalar rate bound is still
-broadcast to the layers. Feedback's keyed last-write map is unchanged. These
-changes preserve the existing coverage, monotonicity, product and outer gates.
-
-Retained external upper-bracket and discriminating face-area/centre/torque/
-tangent qualification fixtures are distinct from a complete outer solve. The isolated Strength outer comparison failed despite
-matching mapped products and a common convergence decision. Real four-product
-and positive-bulge sums on that fixed twin were non-discriminating; a stored
-two-interval coverage case and physical threshold-edge incidence remain open.
-
-**What the reduced belt means at ridges.** I03 accommodates opening by accreting birth columns, while the belt resists
-it as pure-shear stretching of fixed columns. That is what the reduced representation means, not necking.
-
-**Predeclared refusals (fixed before running, `i04_controls_v1.json` part_b).** Normal belts in multi-interval
-feedback (the cumulative strain guard or `unresolved column`); convergent belts with the I01 weakening-case dry olivine
-(the monotonicity check inside the inherited bracket search at `c = -1`, which fires at rates the search visits,
-not at the root; never relaxed); three plates with belts (the uncarried B|C
-transform once D1 drags B and C unequally); a locked belt whose rates leave the kernel's support. Found by the
-feasibility probes and added before any control ran: the symmetric belt on the twin transform at interval 2
-(`unresolved column`), and ridge belts at the first coupled interval (`unresolved belt`, beta aliasing on a birth
-strip; section 5, Part B results). The belt solve no longer has that bracket search. It starts at the belt's mean
-rate `U/w`, and the same check refuses the belt there if it fails.
-
 ### R4-5. Material inputs versus scenario assumptions
 
 | Coefficient | Class | Part A value and status |
@@ -502,92 +342,9 @@ code were not obtained.
 
 See section 3.
 
-### R4-7. First feedback coupling
+### R4-7. When the balance is evaluated
 
-Part A is an explicit start-of-interval evaluation (port record D-P3).
-
-**Part B (I04.4), route `d1d2_endpoint_fixed_point_v2`**
-([`integration_feedback.py`](../src/atlas_tectonics/integration/feedback.py), with the belt solve inside
-[`integration_driving.py`](../src/atlas_tectonics/integration/coupling/driving.py)); coordinator rulings C1–C3 and P1–P7.
-
-**Inputs.** The accepted parent state `S0` and its moving state; the D1 `Forcing` (which names the belted boundaries,
-exclusively owned against interface `k` and regional reactions); the D2 `Declaration`; the shared datum; an I03
-template holding only supplies and sinks (a mesh replacement is not replayable from a commit in v1 and refuses by
-name); I05 births and conduction; and the parent interval, either the CoupledInterval this process produced for it or
-the Verified record of the parent commit (never a caller's record). **Outputs.** The interval's `Motion` and
-`MovingAdvance` (with the `driving` record) for an ordinary I02 commit, the endpoint balance, the coupled P5, P6, P7,
-P9 and a coupling report.
-
-1. **Predictor.** D1 with the belts at `S0` by the inner solve, warm-started from the parent interval's committed
-   omega (the first interval starts from the belt-free balance). Its omega is the first iterate `omega^0`; its balance
-   identity is recorded (`start_balance_id`) and replayed.
-2. **Iterate `k`.** I03 advances from `S0` with `omega^k`, the rotations taken only from the coupled P5 through the
-   bound helper; I05 commits `dkappa^k` through its two-pass split flow (sub-cohorts named by a pure function of
-   cohort, increment and interval). That gives the candidate endpoint `E^k`.
-3. **Endpoint balance.** P1 (when GPE is on) and P2 are evaluated at `E^k`; D1 with the belts is solved there,
-   warm-started from `omega^k`. The same integration gives `omega^(k+1)`, `dkappa^(k+1)` and the energies.
-4. **Inner solve.** `M omega = b + tau_belt(omega)` by Newton on omega with the exact tangent: each step solves
-   `(M + J) d = -R` by a general solve whose SVD condition must stay at or below `1e12`. Stop at the relative residual
-   `||M omega - b - tau||_2 / max(||M omega||, ||b||, ||tau||) <= 1e-10`, with the relative omega increment at most
-   `1e-10` or `cond(M + J) 1e-10 <= 1e-9`, else `unresolved inner solve`. Backtracking halves a step at most 64 times,
-   inside a 96-iteration cap (the halving cap refuses `nonconverged balance` with detail `halvings`); a trial outside
-   the kernel's support is halved, except a tangent that is not representable near `U = 0`, which refuses by name
-   (detail `tangent`); a singular or ill-conditioned `M + J` refuses. At the accepted solution the symmetric
-   part of `M + J` must be positive semidefinite, else `non-monotone belt response`. Zero forcing returns `omega = 0`
-   exactly, with the belt evaluated there at `U = 0` (no kernel call).
-5. **Power.** The belt's dissipation and column work are booked on their own lines; the closure bound is derived
-   from the solve hierarchy: inner residual `1e-10` + the belt's `U` residual + the kernel's work partition `4e-11`
-   (ruling C2(3)). Regional-reaction work has its own line, outside the driving power.
-6. **Outer convergence.** Relative changes of omega and of `dkappa` (on pass-1 keys) at or below `1e-8`, cap 40 (the
-   regional-strength Picard precedent). It refuses `nonconverged coupling` when the change grows in two consecutive
-   iterates after the second. (At return every earlier change exceeded `1e-8`, so the last contraction is below 1 by
-   construction; there is no separate `rho >= 1` refusal.) The committed iterate's error is estimated as
-   `Delta/(1 - rho)`.
-   A changed endpoint support between iterates refuses `unresolved endpoint support` (increments are never
-   remapped). Nothing is committed on refusal.
-7. **Cumulative small strain.** Per boundary, `E_b = sum over intervals of max_k |a_k| dt` (`a_k = c e_k`) is carried
-   in the driving record and inherited only from the parent interval's own record; an interval taking it above the
-   unchanged I01 guard `0.05` refuses `unsupported` before commit (ruling B4). A transform (`c = 0`) adds zero to
-   rounding. **P7 closure:** the energies booked per piece and sublayer (`E_l t_l A`) must equal the belt's column work
-   over the interval within the derived bound (the belt's `U` residual + the kernel's partition `4e-11`), else
-   `nonconverged coupling` (`p7 closure`).
-8. **Heat.** v1 converts no dissipation to heat. Per interval and per piece the pointwise adiabatic bound `dT <=
-   max_l E_l/(rho_l cp_l t_l A)` of the omitted energy is recorded (`heat_omission.per_piece_k`), with its maximum and
-   the cumulative sum of maxima, beside I05's declared lateral-omission allowance when lateral heat is omitted. The
-   temperatures of any state after a D1/D2 interval are labelled by `omission_labels` (HEAT_OMITTED, the cumulative
-   bound and the lateral allowance) (ruling P4). The label is carried by the history, not inside I05's arrays.
-9. **Provenance.** The `driving` record holds the applied P5, the start and endpoint balances, the forcing and
-   declaration records, the coupling report, the labels, the cumulative strain and heat bound, the P6/P7/P9
-   identities, and the digest of the parent interval's record (`parent_driving_sha256`).
-   - **On a ledger:** `step(ledger, inputs)` reads the head commit's own record,
-     replays it (or accepts the Verified value `commit` returned for that head) and inherits from it; `commit(ledger,
-     coupled)` takes the solver's result unedited. Before writing, it requires the parent state to be the head's and
-     the coupled history to be unbroken. Afterwards it requires the head's endpoint to be the solved one; a
-     mismatch refuses, but the head may already have moved. I05 requires the record's binding fields to be present.
-     Neither compares the record's interval or inheritance with the ledger, and neither detects an edited result.
-   - In v1 a coupled history must be unbroken: a non-coupled interval after a coupled one, and any committed I03
-     topology event, refuse by name (`chain`, `events`): E_b and the labels are not carried across them.
-   - The cache accepts only Verified values issued in this process by `verify_driving` or `commit` (a module-private
-     registry); a hand-built value in it refuses by name. A cache hit is accepted only for an issued verification of the
-     very record and endpoint stored at that commit, because the cache key is positional and another ledger of the
-     same identity shares it (otherwise `stale identity`, `cache`), and only when the chain behind it is this
-     ledger's: the parent commit is validated the same way. A valid cache costs comparisons, no solves.
-   - `find_driving` labels a found record "recorded, not replayed". `verify_driving` replays it by verifying the
-     parent commit's record first and then solving the whole interval again from the parent commit's restored states
-     (forcing and declaration from the record, supplies and sinks from the committed motion, births and conduction
-     from the committed advance). The replayed endpoint states must be the committed ones. A record with belts from
-     the earlier route `d1d2_endpoint_fixed_point_v1` is taken as saved instead, and the next interval continues from
-     it ([port record](I04_I05_PORTS.md#4-persistence-and-later-requirements)); it is neither solved nor cached, so
-     nothing before it is solved either. Every other record is verified once per call and cached by its commit key
-     (`cache`): without a record taken as saved, verifying commit k solves its k intervals once each, and verifying a
-     whole chain of n intervals with one shared cache solves n intervals (as long as solving them did: 13–23 s each on
-     the fixtures). Verifying every commit separately without a shared cache would cost n(n+1)/2 solves (port record section 4).
-
-**Time accuracy.** The scheme is first order. Its order is gated only on an oracle control (below); coupled cases
-report orders without gating them and gate step-halving changes (ruling C3).
-
-**Events.** None is admitted. Template rotations, events, regional returns, junction paths and history splits refuse
-by name, and so do ridge jump, subduction polarity reversal, slab breakoff and continental collision (CM-12, I07).
+The balance is an explicit start-of-interval evaluation (port record D-P3).
 
 ### R4-8. Package ownership of the tool-resident I01 helpers
 
@@ -708,7 +465,7 @@ sublayer `l`.
 
 **Weaknesses, slabs and land.**
 - **Weaknesses.** Up to two inherited sutures cross each major continental province, each with an origin and unknown
-  strength (IN-04, Part B).
+  strength (IN-04).
   - Each suture is a great-circle chord between two outline vertices `i` and `j`.
   - Its span `j − i` lies in `[K/4, 3K/4]` with `K = 64`, a declared scenario prior approved in round 1: neither
     side of the chord keeps less than a quarter of the outline, so no sliver part forms.
@@ -847,80 +604,6 @@ kinematics from D1 motion. It also reports:
 
 **These checks do not establish** realistic Earth motions, generated events, morphology acceptance (case H), I09
 coupled convergence, planetary runtime or Linux behaviour.
-
-### Part B controls (I04.3 and I04.4)
-
-Fixed in `i04_controls_v1.json` `part_b` before any dependent control ran (with the sizing probes recorded there),
-and amended before the dependent runs for the mid-build `Belt.side` ruling, the re-derived beta tolerance, the time
-spans and the feasibility findings. Fixtures: the twin hemispheres (an equatorial transform carried by the south
-plate, with belt rows at `+-w/2R`, refined rows, and a one-sided variant with rows at `-w/2R` and `-w/R`) and the I03
-lune world (ridge `m00`, trench `m04`) with its zigzag variant. That original delivery
-left the staircase criterion unmet; the genuine repair control below now covers it.
-
-| Control | Criterion | Establishes |
-| --- | --- | --- |
-| Oblique column solve at `c = +-1`; at `c = 0` | bit for bit against the package solve and `respond`; equal to the supplied-pressure column | the closure reuses the I01 kernel exactly at the end members |
-| Inverse, `dS/dc`, traction tangent | `2e-11`; central differences to `1e-4` | the series solve and the exact Newton tangent (non-symmetric) |
-| Line operator | package parity; the 40/80/160 ratio window `(3.8, 4.2)`; uniform stays uniform | the nonlocal step is the existing second-order operator, well balanced |
-| Geometry and refusals | `sum dy = w`; re-crossing, depth, yield convention, BROKEN bond, `U = 0` (no kernel call), COARSE, a missed face, `beta > 1 + tol`, P2 binding; inner-solve refusals on synthetic terms; events on a fully yielding belt | the belt line and its named refusals |
-| Depth order 8 against 16 | `<= 0.003` on the belt force | the I01 layered Gauss gate on the belt |
-| Single balance | inner residual `<= 1e-10`; increment or condition rule; PSD symmetric part; derived power closure; increments within the D-P1 bound | the inner solve and its accounts |
-| Coupled interval | coupled P5 header and residual `<= 1e-8`; P6 = applied increments; P7 heat rule and closure on the column work; per-piece heat bound; P9 power and torques `1e-11` | the coupled ports |
-| P9 swap | `omega_swap = omega* - M^-1 r(omega*)`, `1e-11` | the reaction port enters D1 as exactly the belt torques |
-| Zero forcing; caps; strain guard | exact zero; named refusals; byte-level non-commit | the zero branch and refusals |
-| Tilted pole (oblique `0 < |c| < 1`) | Newton converges; tangent non-symmetric; monotone | the non-symmetric control (C1(3)) |
-| fv-cell-mean | one coupled balance with GPE on `s00-merged` records its trace indices | the P7(2) obligation |
-| Provenance on an I02 ledger (round 1) | inheritance from the parent commit (`step`/`commit`); found = "recorded, not replayed"; the whole interval replayed and its endpoint compared; a malformed record refuses by name; a cache from another ledger never certifies a forged record | D1 provenance after reopen |
-| Case A frame | tilted world: rotated omega, same increments within `cond(M+J) 1e-10 + 2e-11` | frame invariance |
-| Case B direction | cohesion x2 slower; +100 K faster; kappa0 2.5 faster; torque x2 faster. The original larger-plastic-share expectation was withdrawn as an authored error (Part B results) | the supported direction controls, retaining the failed historical expectation |
-| Case B rows 2/4/8 | change 4 to 8 `<= 0.03` (peak force, speed, kappa gain, width_2sigma (the raw-history width)) | coarse peak increment fails; the separately predeclared 42/84-row successor passes all four unchanged 3% comparisons (reviewed repairs below). This is reduced-model numerical refinement, not a physical width |
-| Case B length | `ell` 2500 against 5000 m, cells under 2500 m: width differs by more than 50 m | the declared length acts |
-| w and side disclosures | reported, not gated | dependence on authored assumptions |
-| Time oracle | orders in `[0.8, 1.2]` against DOP853 (uniform one-row single-layer belt, one-sided) | first-order time accuracy of the scheme on that belt, against a high-order integration of the same reduced equations (the package's balance as right-hand side); not of the layered, localising belt |
-| Coupled time | step-halving `<= 0.03`; feedback `>= 10 x` its halving change; iteration/time `<= 1e-3` | resolved coupled feedback on the layered column |
-| Reopen parity | a fresh process continues to the same head and records | provenance supports continue/reopen |
-| Lune ridge, zigzag, trench | start balance (COARSE); coupled refusals by name | the predeclared refusals, not worked around |
-
-### Ridge/transform staircase repair control (4 October 2026)
-
-Atlan authorised the necessary I03 material-seam extension, rather than accepting
-the earlier oblique ridge as a staircase. The inputs and checks are recorded before
-execution in `cases/i04_staircase_v1.json`. This is a manufactured integration
-control, not a generated-world realism result.
-
-Two equatorial ridge-transform-ridge offsets are related by a half-turn about the
-Euler axis. Each is a true 20-degree transform between offset ridges. The same A/B
-plate identifiers deliberately describe rigid multipart plates. Their geometry,
-columns and two transform belts share that half-turn symmetry, so a constant axial
-authored torque can produce coaxial motion through the full six-component D1/D2
-balance. No solved velocity is projected onto an axis, and no forcing is fitted to
-an endpoint result. This isolates the supported slip-parallel geometry without
-claiming a mechanism for a general off-equator transform.
-
-The control requires two nonzero `coupled_interval` calls, retained offset corners,
-positive ridge births, positive belt work, exact material-account closure and the
-unchanged inner/outer convergence checks. Spreading is ordinary 50/50 accretion.
-Only the two transform belts supply D2 resistance. Ridge and trench resistance,
-GPE, mantle traction and slab pull are explicitly omitted in the forcing record;
-this must not be reported as acceptance of ridge or trench D2 coupling. The
-standalone I03 checks separately cover endpoint fractions, tilted axes, three
-intervals and restoration.
-
-**Measured repair checks.** Both two-step coupled histories passed, plain and
-tilted: three plain/coverage checks took 13.982 s and the tilted check 11.982 s.
-Each tilted step converged in four outer iterations, with maximum residual
-`3.01e-12` against the unchanged `1e-8` bound. Maximum cumulative transform
-slip was `1.87e-16 rad`, and offset error was at most `1.67e-16 rad`.
-The tilted steps produced approximately `8.2521e9` and `8.2531e9 m²` of
-crust and `9.4555e11` and `9.4507e11 W` of positive belt dissipation.
-The positive raw-history increments were about `0.0032545` and `0.0032548`.
-These are fixture results, not calibrated planet predictions or speed comparisons.
-
-The joined check exposed and now covers a missed-face bug in a one-sided belt:
-a plate can wrap around a transform endpoint, so its newborn crust on the opposite
-geometric side must not count as missing belt coverage. The signed-side repair
-retains the existing band, footprint distance, endpoint caps and beta bound.
-An intentionally omitted face on the selected side still refuses.
 
 ## 5. Results
 
@@ -1091,156 +774,21 @@ Atlas desktop process ran, but Codex desktop processes were present.
 - **Interactive limits.** New World's interactive limits (1024 cells, 256 MiB, 120 s) are quoted for information
   only; they are not a promise for evolved worlds.
 
-### Part B results (I04b)
-
-Executed in the scratch candidate on Windows/CPython 3.12.14, on 4 October 2026, after the rulings, and again on the
-round-1 sources after the coordinator's verification (the numbers below are the round-1 run's; every physics number
-is bit-identical between the two). These are candidate results, not acceptance. **Two predeclared controls failed**,
-and the failures stand recorded: Case B plastic share ("expectation withdrawn as an authored error") and Case B
-refinement of the peak increment ("pre-asymptotic, h/ell = 1.25; 16-row information only"). The second assertion is
-unchanged and is kept as an expected failure, as I03 keeps its historical ones.
-
-**Note of 24 December 2026.** The figures in this section were measured with one temperature per rock layer. From
-`0.1.0.dev700` a layer's temperature changes evenly from top to bottom, which changes belt results. Case B's plastic
-share, run again on both versions:
-
-| Version | Base | Torque x2 |
-| --- | --- | --- |
-| `0.1.0.dev698` | 0.702 | 0.676 |
-| New layers | 0.621 | 0.694 |
-
-The share now rises on this fixture. The expectation that it must rise stays withdrawn, so its test is removed rather
-than made a requirement. The fixed control file still describes it as an expected failure, because the file's bytes
-are part of an identity; this note replaces that wording. The relative speeds still move the expected way: base 97.3
-mm/yr, cohesion x2 88.9, +100 K 247.9, kappa0 2.5 186.4 and torque x2 444.7.
-
-**Unit and coupled tests.** `test_i04_strength.py` 25 tests OK; `test_i04_feedback.py` 25 tests OK. Measured within
-them:
-- the oblique solve equals the package solve bit for bit at `c = +-1` and the supplied-pressure column at `c = 0`;
-  `dS/dc` and the traction tangent match central differences to `1e-4`; depth order 8 against 16 changes the belt
-  force by less than 0.003;
-- a single balance on the twin transform (torque `1e28` N m, `kappa0 = 1.5`): Newton in 4–5 steps, closure
-  `1.9e-12` against its derived bound `1.5e-10`;
-- one coupled interval: 8 outer iterations, coupling residual `1.33e-9`; the P9 power equals the belt dissipation to
-  `2.2e-16`, its torques the belt term to `1.5e-32`, and `-sum omega.tau` the dissipation to `2.2e-16`; the P9 swap
-  gives `omega* - M^-1 r(omega*)` to `1.4e-16`;
-- the tilted pole (10 degrees): `c` in `[-0.185, 0.185]`, Newton in 5 steps, a non-symmetric tangent (relative
-  asymmetry `2.4e-2`), positive definite symmetric part;
-- zero forcing: omega, increments, dissipation and P9 exactly zero in one outer iterate;
-- on an I02 ledger (round 1): a chain inherits through `step` and `commit` (the second record carries the first's
-  digest, its labels and its cumulative heat and strain), and `verify_driving` replays both intervals exactly with one
-  cache; forged labels, cumulative strain, heat bound and P5 omega (one part in `10^6`), each committed through the
-  plain path, are never certified by an honest ledger's cache (`stale identity`, `cache`); a record with only its
-  binding fields refuses `missing value`; a record without them is refused inside the commit by I05, the head
-  unchanged. Commit accepts an interval solved without its parent, and replay does not compare those fields (`test_i04_feedback.py` exercises both `self.plain` and, since `0.1.0.dev738`, `B.commit` followed by `B.verify_driving` refusing `STALE`/`'endpoint'`); a coupled
-  interval with GPE replays; a forced cap of 1 refuses with the ledger head, chain and store file unchanged;
-- the inner-solve refusals (non-monotone, the 64-halving cap, unresolved inner solve) and the outer ones (stopped
-  contracting, a changed endpoint support) fire by name; a missed face refuses `missed` and a doubled line `beta`; on
-  a fully yielding single-layer belt the transform suggests no event and an opening belt reports CM-07; the P7
-  energies close on the column work within the derived bound; E_b on the 10-degree oblique belt equals `max_k |c
-  e_k| dt` and accumulates from 0.049 to the guard.
-
-**Finish controls** (`test_i04_controls.py`, round 1: 12 tests, 23.3 min; 10 passed, and the 2 failed predeclared
-controls were kept as expected failures; see the note above for the one since removed):
-
-| Control | Result |
-| --- | --- |
-| Case A frame (tilted twin) | omega `3.8e-16`, increments `2.0e-14` relative, bound `8.9e-10` (`cond = 8.7`): **pass** |
-| Case B direction | relative speed 96.0 mm/yr; cohesion x2 87.1 (slower), +100 K 254.4 (faster), kappa0 2.5 184.2 (faster), torque x2 438.0 (faster): **pass**. Torque x2 plastic share 0.676 against 0.702: **FAILED predeclared control; expectation withdrawn as an authored error** (coordinator ruling b1). At fixed history the creep layers' work grows as `U^(1+1/n)` while the plastic layers' stress rises less (a factor of 1.38 against 1.45 for the creep layers at 4.5 times the speed; about -0.011), and the localised weakening during the faster interval lowers the plastic work further (about -0.014); the split depends on the path taken (43/57 or 22/78). I01 §7 does not imply the expectation |
-| Case B rows 2/4/8 | 4 to 8 rows: peak force 0.11%, speed 0.29%, raw-history width 0.58% (pass; that width is the inherited profile plus one increment, so it mostly measures the authored input); peak increment 0.286 to 0.310, 7.8% against 3%: **FAILED predeclared control; pre-asymptotic, h/ell = 1.25** (ruling b2). Causes: the inherited kappa0 is sampled at row centres (its peak moves 2.8% from 4 to 8 rows), and the cells are coarser than `ell` (h/ell = 5, 2.5, 1.25), whereas I01's 0.03 was set for h/ell <= 0.25. **16-row information only** (the coordinator's review run, not predeclared): 0.316000, 1.82% from 8 to 16, difference ratios 3.55 and 4.20, Richardson 0.3178. The increment's localisation width (reported, not gated): 40.2, 37.7 and 38.2 km |
-| Case B length | the increment profile's width 40.92 km (`ell` 2500 m) and 42.35 km (5000 m): 1427 m wider, more than 50 m: **pass** |
-| w disclosure | w: 96.0 mm/yr, peak force 1.557e13 N/m, max dkappa 0.094; 2w: 117.2 mm/yr, 1.467e13 N/m, 0.057 (reported) |
-| Side disclosure | both: 96.0015 mm/yr, 1.5568e13 N/m, max dkappa 0.0938, omega_z north 1.397980e-15 and south 9.204875e-16 rad/s; carrier side: 96.0118, 1.5567e13, 0.0978, omega_z 1.398005e-15 and 9.204618e-16 (differences +0.010 mm/yr, -4.3e8 N/m, +0.0040, omega_z +2.57e-20 and -2.57e-20 rad/s; off-axis components at rounding) (reported) |
-| Time oracle (uniform one-row belt, single layer, T = 0.2 Myr) | DOP853 gain 0.70712, rotation 0.011359 rad (182 evaluations, all yielding); errors at N = 4, 8, 16: gain 4.02e-3, 2.00e-3, 1.00e-3; rotation 6.46e-5, 3.21e-5, 1.60e-5; orders 1.008, 1.004 (both): **pass** |
-| Coupled time (layered, one-sided, T = 0.4 Myr) | step-halving 8 to 16: gain 1.1%, rotation 0.95%, final speed 0.26%; orders reported 1.10 (gain) and 1.07 (rotation); feedback effect 89 x its halving change; iteration/time `4.0e-6` (round 1: the committed iterate's `Delta/(1 - rho)`, over N = 8 and 16; it was `1.4e-7` with `Delta rho/(1 - rho)` at N = 16 only): **pass**. Feedback stiffness, recorded after the run: `|lambda| dt = 0.067` at N = 4 |
-| Reopen parity | through `step` and `commit`: the fresh process replays the saved head's record, continues, and reaches the uninterrupted head (sha256, state, sphere, moving and driving digests equal); every record of the uninterrupted chain replays with one cache: **pass** |
-| Lune and zigzag ridges | start balance COARSE (`beta` at most 0.043), `c = 1` (lune) and `[0.992, 1]` (zigzag); coupled: `unresolved belt` (`beta` 1.0115 on a birth strip): **pass** (predeclared refusal) |
-| Lune trench | `unsupported` at the start balance ("not monotone", the monotonicity check inside the bracket search): **pass** (predeclared refusal) |
-
-- **Pieces per face** stayed 1 in every interval of every control. Distinct increments and new sub-cohorts per
-  interval are recorded (for example 19 and 18, then 24 and 5, 23 and 1, 25 and 0 over the N = 4 coupled run):
-  fragmentation from exact grouping, falling as sub-cohorts stop splitting.
-- **D1 axis tilt** `|omega_xy|/|omega|` stayed below `7.1e-17` in every interval (the transform band is 64 eps).
-- **The first oracle attempt errored.** Its two-row fixture let the weaker row localise the shear; at t = 4.3e12 s
-  the stronger row left yield and the kernel refused. That broke ruling C3(1)'s precondition, so it measured nothing.
-  It was replaced by the uniform one-row belt the ruling names, with T, N and the window unchanged, and the amendment
-  is recorded in part_b before the corrected run. The first run's two failures recurred in the final run with
-  identical values; the final run used the finished sources.
-- **Outer support stability:** `unresolved endpoint support` never fired.
-
-**Measured cost** (fresh process; first call, then the median of warm repeats; Windows/CPython 3.12.14; Codex desktop
-processes were present, no other Python):
-
-| Kernel | Cold | Warm | Peak traced memory |
-| --- | --- | --- | --- |
-| Oblique column solve (layered, order 8) | 0.5 ms | 0.4 ms | — |
-| Resultant with `dS/de`, `dS/dc` | 0.4 ms | 0.4 ms | — |
-| Inverse resultant | 2.6 ms | 2.6 ms | — |
-| Belt line solve (2 cells) | 39 ms | 38 ms | — |
-| Belt term build (12 edges) | 73 ms | 72 ms | — |
-| Belt term evaluation (12 edges) | 0.42 s | 0.42 s | — |
-| Belt balance at the start (P2, belts, Newton) | 2.15 s | 2.13 s | 1.0 MB |
-| Coupled interval, twin, both sides | 13.3 s | 13.2 s | 2.6 MB |
-| Coupled interval, twin, one-sided | 15.8 s | 15.8 s | — |
-| Ledger route, one-sided, one 0.198 Myr ledger step (round 1): `step` | 23.3 s | — | — |
-| `commit` | 0.29 s | — | — |
-| `verify_driving` (one exact replay of that interval) | 23.4 s | 23.0 s | — |
-
-Most of a coupled interval is its outer iterates (8–11), each an I03/I05 advance and an endpoint belt balance. A
-replay costs what solving the interval cost; the ledger fixture's longer step needs more outer iterates.
-
-### Reviewed repairs and resolved refinement, 4 October 2026
-
-The result-provenance repair passed 19 focused checks; the nonlinear partition
-sensitivity repair passed 14. Existing valid broader evidence was reused. The
-staircase and signed-side coverage results are recorded above, including real
-motion, new crust, deformation history, offset preservation and restart.
-
-The separately predeclared resolved successor uses 42/84 rows per side at the same
-physical width, `ell=5000 m`, forcing and 0.1 Myr interval. The first grid comes
-from `ceil(40/cos(15 degrees))=42`, allowing for the great-circle row-edge bulge
-before running. Measured maximum cell sizes at both start and endpoint were
-1232.471642/616.235822 m: `h/ell=0.246494328/0.123247164`.
-
-| Quantity | Relative change, 42 to 84 rows |
-| --- | ---: |
-| Peak raw-history increment | 0.0556096% |
-| Peak force resultant | 0.00213208% |
-| Relative plate speed | 0.00548303% |
-| Raw-history width | 0.0108494% |
-
-All four pass the unchanged 3% limit. The peak increment was
-`0.3175702755808601 -> 0.31774697333945223`. Both solves needed 16 outer
-iterations. Actual times were 934.645081 and 1826.100926 s, 2760.770 s for the
-focused test overall. The original coarse failed assertion remains unchanged.
-
-The [observational refinement report](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i04-resolved-refinement-r1.json)
-records the results and reuse boundary. No complete launch source manifest was
-captured. Its test/case/fixture were fixed before execution; later changes were
-an issuance guard, a ridge/transform corner path absent from this twin, and a
-one-sided coverage filter absent from its both-sided belts. Those changed paths
-were tested separately. This is assessed reuse of unchanged numerical work,
-not a claim that the long test executed the final package's exact bytes.
-
 ## 6. Limits and what remains
 
 - **The family is a prior, not a mechanism.** Its province shapes, anchors and kinds are labelled scenario
-  assumptions. Physical boundary evolution belongs to Part B and later stages.
+  assumptions. Physical boundary evolution belongs to later stages.
 - **I03 junction classes.** I03 advances junctions only in its supported kinematic classes, or with a supplied
   `JunctionPath`. No family world is advanced with D1 output in Part A, and no junction-direction law is invented. The
   regional velocity bridge refuses every motion with junction paths.
 - **Explicit interval.** `omega` is solved at the start of the interval and held over it, with no temporal-accuracy
-  or convergence claim. This is the Part-A route; the implemented Part-B endpoint
-  coupling is described in R4-7, and I09 owns final coupled acceptance.
+  or convergence claim. I09 owns final coupled acceptance.
 - **Trace partition.** The symmetric partition at plate boundaries is declared, and `J_b` and `delta_omega_b`
   publish its sensitivity. An admitted interface law would replace it.
 - **Mixed faces after an advance.** A P1 producer that reads an I03 state (I05) must refuse `unresolved column` for a
   trace point whose adjacent face holds several cohort pieces it cannot place. This is a rule for that producer; Part A
   has no such producer and does not code it. The lasting exact fix is conforming
-  faces (I04.1) or sub-face geometry. The primary I05 route separately admits
-  labelled equal-structure `fv-cell-mean` columns; the composed successor uses
-  material-resolved traces and exact-default extraction. These distinct routes
-  are recorded in [the shared ports](I04_I05_PORTS.md#d-p2-mapping-i04-supports-to-i05-material-points).
+  faces (I04.1) or sub-face geometry.
 - **Finite-rigidity water loading** is refused until an elastic core and a spherical flexure producer exist.
 - **Plate count.** N = 2 and 3 are not supported by the v1 family. At sampling level 0, I03 refuses some small-N
   worlds on chart conditioning; levels 1 and above build them.
@@ -1260,44 +808,6 @@ not a claim that the long test executed the final package's exact bytes.
 - **Slab column.** The slab of an F6′ trench uses the oceanic-site plate's ocean column, even where the trench crosses
   continental crust. That is consistent with the rulings, and it is a labelled prior.
 
-**Part B limits (I04b).**
-- **Reduced model only.** Every belt result is labelled thin-sheet validity not established: the control's
-  `w/H = 1` is outside I01_WEAKENING §8. Peak force, speed and the raw-history width meet 3% between 4 and 8 rows; the
-  peak increment does not (7.8%): the original coarse control remains failed
-  (`h/ell = 1.25` at 8 rows). The separately predeclared 42/84-row successor above
-  satisfies actual `h/ell <= 0.25` and passes all four unchanged 3% comparisons.
-  That closes this reduced-model numerical check, not physical thin-sheet validity,
-  general mesh-orientation independence or a physical belt-width calibration.
-- **Coupled feedback only on the transform, one-sided.** The symmetric belt refuses `unresolved column` at
-  interval 2 (non-carrier rows shear every interval; tied to the open splits-1 owner decision); a declared one-sided
-  belt on the carrier is required (labelled). Ridge belts refuse at their first coupled interval (beta aliasing on birth
-  strips: the midpoint-line deposit, with no exact piece–strip overlap); trench belts refuse already at the start
-  balance (the kernel's monotonicity check). On the two-plate lune only the ridge belts' start balance runs. Splits-1
-  fragmentation (one sub-cohort per piece from ulp-level differences) is reported and never grouped within a
-  tolerance.
-- **Orientation independence** is claimed only for aligned belts with beta within tolerance.
-- **No heat from dissipation** (v1): the omitted energy's pointwise bound is reported per interval and accumulated.
-- **No events**: fully yielded belts only report the CM-07/CM-11 refusal text.
-- **The staircase finish rule now has a genuine coupled control.** The owner-authorised
-  I03 extension admits the two-record great-circle ridge/transform corner.
-  The predeclared C2 manufactured fixture above passes two D1/D2 intervals in plain
-  and tilted frames without straightening its offsets. The old oblique ridge is
-  not used as a substitute. This admits transform belts on the stated geometry,
-  not arbitrary small-circle traces, ridge/trench belts or a generated-world history.
-- **The starting family is not yet the coupled route's input**, and New World is not connected (I10).
-- **Lode-angle-free oblique belts.** Exactness is claimed only at `c` in `{-1, 0, 1}`.
-- **Within-belt GPE** redistribution is omitted and reported as a ratio; the net left/right GPE is D1's.
-- **Rate support floor.** The layered belt refuses below about 0.06 mm/yr of relative motion and the single-layer
-  belt below about 6.3 mm/yr (the column kernel's rate support).
-- **Provenance (v1).** A coupled history must be unbroken (no non-coupled interval after a coupled one, no committed
-  I03 topology event); a declared mesh replacement is not replayable and refuses. Replay is exact and re-solves:
-  each record is verified once and cached by commit key, so a chain of n intervals costs n coupled solves (13–23 s
-  each on the fixtures) with one shared cache, and n(n+1)/2 if each commit is verified with a fresh cache. Nothing
-  is persisted, so the first `step` after a reopen replays the whole coupled history from a cold cache: one solve per
-  coupled interval (about 1.6 to 2.3 h for 256 intervals). Replay stops at a belted record from the earlier route,
-  which is taken as saved. The heat-omission label is carried by the history
-  (`omission_labels`), not inside I05's arrays.
-
 ## 7. Evidence effects
 
 - Adding three package modules changes the whole-package execution identity.
@@ -1309,14 +819,6 @@ not a claim that the long test executed the final package's exact bytes.
   `integration_transfer.py` (I04b changes none of them).
 - New World `current=True` regeneration of older saves reports `SOURCE_MISMATCH`. Plain loading is unaffected.
 - Original receipt bytes have not been rewritten.
-- **Part B (I04b)** adds `integration_strength.py` and `integration_feedback.py` and edits `integration_driving.py`,
-  `integration_ports.py`, `integration_properties.py` and `integration_material.py`. This changes the whole-package
-  execution identity again. The reviewed integration captured successors
-  `i01-finite-admission-r9` and `i02-workflow-timing-r11` on 4 October. All five
-  finite-admission controls and all seven workflow equality/parity checks passed;
-  timings were captured after the other checks had finished. The register
-  supersedes r8/r10 without altering their bytes. This renews their declared
-  source bindings, not scientific acceptance or spherical D1/D2 performance.
 
 ## 8. Sources
 
@@ -1325,10 +827,6 @@ not a claim that the long test executed the final package's exact bytes.
 - the I03 method page;
 - the New World structure, thermal and layout pages;
 - `i01_transitions_v1.json`'s attribution of alpha = 3e-5.
-
-**Part B (4 October 2026):** all inherited. The I01 contract, closure matrix and weakening method; the closures
-check's width metric and nonlocal operator; the package's weakening kernel; the regional-strength Picard criterion;
-I03, I04a and I05a. DOP853 is used as I01 uses it (SciPy). No source was newly consulted for Part B.
 
 **Newly consulted (3 October 2026):**
 - **Clennett et al. (2023), methods** (R4-5).

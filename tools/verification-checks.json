@@ -3580,7 +3580,7 @@
     },
     {
       "id": "atlas.pressure.coupling-gauss-reference-parity",
-      "purpose": "Verify that pressure_coupling._integrate_radial_shell, _integrate_radial_pressure and wall_integrals enclose independent 16-point polar Gauss-Legendre quadrature (with radial and circle-crossing knot splitting) within declared width bounds and 1e-9 enclosure tolerance.",
+      "purpose": "Verify that pressure_coupling._integrate_radial_shell and _integrate_radial_pressure enclose independent 16-point polar Gauss-Legendre quadrature (with radial and circle-crossing knot splitting) within declared width bounds and 1e-9 enclosure tolerance.",
       "module": "tectonics/src/atlas_tectonics/integration/coupling/pressure_coupling.py",
       "process": "Pressure integral quadrature reference qualification",
       "entry_point": "python -B -m unittest tectonics.tests.integration.geometry.test_geometry_speed_equality.PressureCouplingReferenceParity -v",
@@ -3599,7 +3599,7 @@
         "stages": [
           "development"
         ],
-        "trigger": "Changes to radial shell, radial pressure or wall integral enclosure bounds in pressure_coupling.",
+        "trigger": "Changes to radial shell or radial pressure enclosure bounds in pressure_coupling.",
         "release_state": "NOT_APPLICABLE",
         "debug_state": "NOT_APPLICABLE",
         "actual_enabled": "ON_WHEN_INVOKED",
@@ -3610,7 +3610,7 @@
         "tectonics/src/atlas_tectonics/integration/coupling/pressure_coupling.py"
       ],
       "evidence": [
-        "tectonics/tests/integration/geometry/test_geometry_speed_equality.py#PressureCouplingReferenceParity.test_radial_shell_pressure_and_wall_integrals_match_reference"
+        "tectonics/tests/integration/geometry/test_geometry_speed_equality.py#PressureCouplingReferenceParity.test_radial_shell_and_pressure_match_reference"
       ],
       "cost_note": "Single deterministic synthetic quadrature comparison (~2.3 s)."
     },

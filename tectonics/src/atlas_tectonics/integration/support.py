@@ -21,9 +21,8 @@ import json
 import math
 
 import numpy as np
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 if TYPE_CHECKING:
-    from atlas_tectonics.integration.geometry.sphere import Face
     from atlas_shared.execution.budgets import WorkBudget
 
 from atlas_tectonics._validation import TectonicsError
@@ -1263,94 +1262,3 @@ def reexpressed(before, after, support):
             cells.append(_canonical(tuple(carried)))
         patches.append(replace(patch, cells=tuple(cells)))
     return Support(tuple(patches))
-
-
-@dataclass(frozen=True)
-class TraceSegment:
-    start_direction: tuple
-    end_direction: tuple
-    left_piece: tuple
-    right_piece: tuple
-    left_patch: str
-    right_patch: str
-
-
-def material_trace_segments(sphere, *, lease=None, segment_bytes=0):
-    """Ordered sided material intersections of each original boundary edge.
-
-    The trace is partitioned by exact convex half-plane inequalities in each
-    plate frame. Original endpoints and each shared interior cut are emitted
-    once, ensuring bitwise joins for consumers. A coincident material interface
-    is resolved by the face-side interior; ambiguous positive-length ownership
-    refuses rather than picking a cohort by name.
-
-    ``lease``: charged ``segment_bytes`` for each segment before an edge's segments are built.
-    """
-    T = _tools()
-    network, support = sphere.network, required(sphere.material)
-    vertex = dict(zip(network.vertex_ids, network.vertex_direction))
-    local_index = {name: i for i, name in enumerate(network._layout.names)}
-    plate_index = {plate: i for i, plate in enumerate(network.plate_ids)}
-    owners, patches_of = {}, {}
-    for face in network.faces:
-        for ring in (face.vertex_ids, *face.holes):
-            for a, b in zip(ring, ring[1:]+ring[:1]):
-                owners[a, b] = face
-    for patch in support.patches:
-        patches_of.setdefault(patch.face_id, []).append(patch)
-    out = []
-    for boundary in network.boundaries:
-        ids = boundary.vertex_ids
-        edges = list(zip(ids, ids[1:]))+([(ids[-1], ids[0])] if boundary.closed else [])
-        for start, end in edges:
-            a, b = vertex[start], vertex[end]
-            contacts, cuts = [], {Fraction(0), Fraction(1)}
-            for side_index, plate in enumerate((boundary.left_plate_id, boundary.right_plate_id)):
-                face = owners.get((start, end) if side_index == 0 else (end, start))
-                local = network._local[plate_index[plate]][[local_index[start], local_index[end]]]
-                u, v = T._integers(local)
-                trace_normal = T._cross(u, v)
-                side = []
-                for patch in patches_of.get(cast('Face', face).face_id, ()):
-                    for cell in patch.cells:
-                        low, high = Fraction(0), Fraction(1)
-                        coincident = False
-                        for p, q in zip(cell, cell[1:]+cell[:1]):
-                            n = T._cross(p, q)
-                            x, y = T._dot(n, u), T._dot(n, v)
-                            coincident |= x == y == 0
-                            if x < 0 and y < 0:
-                                high = low
-                                break
-                            if x < 0 <= y:
-                                low = max(low, Fraction(-x, y-x))
-                            elif y < 0 <= x:
-                                high = min(high, Fraction(x, x-y))
-                        # On a coincident interface only the inward material is
-                        # adjacent; a closed polygon on the other side is not.
-                        inward = sum(T._sign(T._dot(trace_normal, p)) for p in cell)
-                        admitted_side = not coincident or (inward > 0 if side_index == 0 else inward < 0)
-                        if high > low and admitted_side:
-                            side.append((low, high, patch))
-                            cuts.update((low, high))
-                contacts.append(side)
-            ordered = sorted(cuts)
-            if lease is not None:
-                lease.add((len(ordered)-1)*segment_bytes, category='i04-forces')
-            points = {Fraction(0): tuple(float(x) for x in a), Fraction(1): tuple(float(x) for x in b)}
-            for cut in ordered[1:-1]:
-                point = (1-float(cut))*a+float(cut)*b
-                point /= np.linalg.norm(point)
-                points[cut] = tuple(float(x) for x in point)
-            segments = []
-            for lo, hi in zip(ordered, ordered[1:]):
-                mid = (lo+hi)/2
-                selected = []
-                for side in contacts:
-                    matches = {p.patch_id: p for left, right, p in side if left < mid < right}
-                    selected.append(next(iter(matches.values())))
-                left, right = selected
-                segments.append(TraceSegment(points[lo], points[hi], (left.face_id, left.cohort_id),
-                                             (right.face_id, right.cohort_id), left.patch_id, right.patch_id))
-            out.append(tuple(segments))
-    return tuple(out)

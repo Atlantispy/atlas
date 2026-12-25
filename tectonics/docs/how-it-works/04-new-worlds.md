@@ -126,12 +126,6 @@ starting states directly on the shared spherical network
   shape envelope.
 - **No evolution yet.** No family world is advanced with calculated motion: its
   three-plate junctions need supplied junction paths.
-- **Inherited weakness now has a consumer (I04.3, candidate).** A declared belt
-  reads the raw weakening history of the rock it crosses, so a weaker inherited
-  zone lets the same force drive faster motion
-  ([belts on the shared network](06-physical-integration.md#belts-that-resist-plate-motion-on-the-shared-network-i043)).
-  The family is not yet that route's input: its controls use authored histories on
-  small fixture worlds.
 
 **Sources.**
 - The New World structure, thermal and seed tools are reproduced exactly and
@@ -187,13 +181,9 @@ The I04.1 successor family makes that gap explicit instead of filling it.
 - **Geotherms applied once.** Continental geotherms are applied once, at the start.
 - **Ocean rows follow the temperature.** Each starting ocean column has 30 rows. They are thin where that ocean's
   temperature changes fast and thicker below, so a young ocean gets more rows near the top than an old one. Each row's
-  average temperature is fitted to the cooling solution's own average. On 185 sampled columns this kept belt strength
-  at a fixed slip rate within 0.05% of a much finer reference. The effect on a coupled result has not been measured.
-
-**Temperature now changes resistance (I04.3, candidate).** A belt's strength is
-evaluated from the rock's own temperatures, so a warmer belt creeps more easily and
-the same force drives faster motion. The work the belt dissipates is not yet turned
-into heat: each interval reports a bound on the warming that was left out.
+  average temperature is fitted to the cooling solution's own average. On 185 sampled columns this kept the
+  column's strength at a fixed slip rate within 0.05% of a much finer reference. The effect on a coupled result has not
+  been measured.
 
 <a id="2-choose-plate-sizes-and-construct-connected-regions"></a>
 
@@ -297,16 +287,6 @@ calculates each plate's rotation from declared forces and resistance:
 Speed is an output of those authored inputs; there is no target speed and no fitted
 rotation. Net rotation is reported and never removed. This does not replace the fit
 above until I10 connects it.
-
-**Resistance and feedback at declared belts (I04.3 and I04.4; candidate, not wired
-into New World).** A boundary may be declared to carry a deforming belt of a stated
-width. The belt's rock then resists the plates' relative motion through its own
-creep and yield strength, and that motion weakens the rock in turn. One interval is
-solved at its end, so the motion and the rock's state agree there
-([coupled interval](06-physical-integration.md#couple-motion-and-the-rocks-state-over-one-interval-i044)).
-So far coupled intervals run only on a two-hemisphere world with a sliding
-boundary. On a two-plate world, ridge belts run only the balance at the start of an
-interval, and trench belts refuse even that. New World's starting worlds are not yet supported.
 
 ## 6. Interpret complete boundaries, not just two plate arrows
 

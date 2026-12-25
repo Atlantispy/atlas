@@ -17,7 +17,7 @@ from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics._private.regional import runtime_regional_source as source_fixture
 from atlas_tectonics.integration._column import R
 from atlas_tectonics.integration.coupling import radial_strength as strength
-from atlas_tectonics.integration.coupling.strength import CreepLaw
+from atlas_tectonics.integration.coupling.radial_strength import CreepLaw
 from atlas_tectonics.materials.constitutive import strain_rate_invariant
 from atlas_tectonics.regional.elements3d import _shape
 from atlas_tectonics.regional.execution import RegionalMechanicsScales

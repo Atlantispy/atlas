@@ -33,7 +33,7 @@ from atlas_tectonics.integration.coupling.regional_inventory import (HaloReservo
 
 from atlas_tectonics.integration.transfer import Supply, Sink
 
-from atlas_tectonics.integration.coupling.strength import CreepLaw
+from atlas_tectonics.integration.coupling.radial_strength import CreepLaw
 
 from atlas_tectonics.regional.collar3d import PreparedRegionalCollar3D
 

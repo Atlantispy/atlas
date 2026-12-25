@@ -7,16 +7,11 @@ SPDX-License-Identifier: AGPL-3.0-only
 """
 from fractions import Fraction as Q
 import json
-import math
-from atlas_tectonics.integration.resources import _retain_result
-
-import numpy as np
 
 from . import pressure_coupling as C
 from atlas_tectonics.mechanics.pressure_midpoint_values import _divide
 from atlas_tectonics.integration.geometry import volume as V, volume_overlap as O
 from atlas_tectonics.integration.geometry import wall_measures as W
-from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
 
 
 def _rotate_bounds(bounds, pose):
@@ -697,129 +692,3 @@ def _density(material, energy, masses, budget):
         if abs(anomaly) > rho*Q(material.max_relative_density_anomaly):
             raise C.PressureCouplingRefused('current spatial density exceeds the declared Boussinesq envelope')
         return rho+anomaly, temperature
-
-
-def spatial_pressure_correction(sphere, moving, support, base_port, funding, collar, state,
-                                spatial_state, pose, *, max_torque_width_n_m, max_leaves, budget):
-    """Consume the actual current spatial exterior and fixed regional grid.
-
-    Each carried FV field is constant only on its actual physical cell. The
-    planar heat surrogate is never used to locate a pressure-wall intersection.
-    Original profiles are subtracted references, not a second active inventory.
-    """
-    from atlas_tectonics.integration.heat import patch_heat as PH
-    from . import exterior_mesh as E
-    # The immutable snapshot sizes admit their record/array copies. Per-cell
-    # exact arithmetic is charged separately, one live operation at a time.
-    size = (262144+5*spatial_state._snapshot.nbytes+8*len(base_port._record)+
-            4*funding._snapshot.nbytes+16384*(math.prod(collar.cells)+support.edges))
-    with budget.reserve(size, category='current-spatial-pressure'):
-        funded, plan, current, placed = funding.descriptor(), collar.descriptor(), spatial_state.record(), pose.descriptor()
-        binding = dict(sphere_state_id=sphere.state_id, network_id=sphere.network.network_id,
-            material_id=sphere.material.material_id, moving_id=moving.moving_id)
-        time = state.native_state.descriptor()['time_s']
-        mesh = current['thermal_mesh']
-        if (mesh['funding_id'] != funding.funding_id or mesh['source'] != binding or
-                mesh['support_id'] != current['support_id'] or mesh['trajectory_id'] != current['trajectory_id'] or
-                W._decode(mesh['time_s']) != Q(time) or mesh['grid_id'] != current['grid_id']):
-            raise C.PressureCouplingRefused('spatial field has stale physical-support provenance')
-        native, datum = collar._native, base_port.datum
-        material = native._material
-        fields = collar._fields(state)
-        cells = collar.cell_geometries()
-        if [c.record() for c in cells] != funded['cell_geometries']:
-            raise C.PressureCouplingRefused('current active cells differ from the funded exclusion geometry')
-        rc, radius = Q(datum.support_radius_m), Q(datum.reference_radius_m)
-        densities, temperatures, regions = [], [], []
-        masses = fields['component_mass_kg'].reshape(len(funded['component_keys']), -1)
-        for i, (cell, energy) in enumerate(zip(cells, fields['enthalpy_j'].flat)):
-            rho, temperature = _density(material, Q(float(energy)), tuple(Q(float(v)) for v in masses[:, i]), budget)
-            densities.append(rho); temperatures.append(temperature)
-            regions.append(dict(cell=cell, cone=(), radial=(rc, radius), density=rho, patch_id=None))
-        thermal = {row['logical_cell_id']: row for row in mesh['cells'] if row['kind'] == 'exterior'}
-        if len(thermal) != len(current['cells']) or set(thermal) != {row['cell_id'] for row in current['cells']}:
-            raise C.PressureCouplingRefused('current spatial fields and physical supports differ')
-        exterior_densities, exterior_temperatures = [], []
-        for row in current['cells']:
-            cell_row = thermal[row['cell_id']]
-            exact = row['exact']
-            density, temperature = _density(material, W._decode(exact['enthalpy_j']),
-                tuple(W._decode(exact['component_mass_kg:'+str(i)]) for i in range(len(funded['component_keys']))), budget)
-            physical = E.resolve_physical_support(mesh, cell_row)
-            voxel = V.CartesianCell.from_record(physical['voxel'], budget=budget)
-            layer = physical['radial_layer']
-            rb, rt = radius-W._decode(layer['bottom_depth_m']), radius-W._decode(layer['top_depth_m'])
-            cone = tuple(tuple(map(W._decode, p)) for p in physical['original_cone'])
-            regions.append(dict(cell=voxel, cone=cone, radial=(rb, rt), density=density, patch_id=row['source_key'][0]))
-            exterior_densities.append(density); exterior_temperatures.append(temperature)
-        inner = [c for i, c in enumerate(cells) if all(s.start <= int(j) < s.stop for s, j in
-                 zip(collar._inner, np.unravel_index(i, collar.cells)))]
-        owned = V.CartesianCell(tuple(min(c.lower_m[j] for c in inner) for j in range(3)),
-            tuple(max(c.upper_m[j] for c in inner) for j in range(3)), inner[0].origin_m, inner[0].basis, budget=budget)
-        rows, offsets = base_port.record()['layer_rows'], base_port.layer_offsets
-        profiles = [tuple(tuple(PH._rational(row[k]) for k in
-                    ('bottom_radius_m', 'top_radius_m', 'effective_density_kg_m3', 'pressure_top_pa'))
-                    for row in rows[int(offsets[i]):int(offsets[i+1])]) for i in range(base_port.points)]
-        order = {p: i for i, p in enumerate(sphere.network.plate_ids)}
-        delta = [[(Q(0), Q(0)) for _ in range(3)] for _ in order]
-        removed = [[(Q(0), Q(0)) for _ in range(3)] for _ in order]
-        # Sparse original patch contacts select exterior cells. Native cells
-        # are bounded by the one active box, not compared to every exterior row.
-        native_regions, by_patch = regions[:len(cells)], {}
-        for region in regions[len(cells):]:
-            by_patch.setdefault(region['patch_id'], []).append(region)
-        outer = V.CartesianCell(tuple(min(c.lower_m[j] for c in cells) for j in range(3)),
-            tuple(max(c.upper_m[j] for c in cells) for j in range(3)), cells[0].origin_m, cells[0].basis, budget=budget)
-        back_outer = _back_box(outer, pose, radius, budget)
-        edges = [e for e in range(support.edges) if any(p in by_patch for p in support.patch_ids[e]) or
-                 C.wall_polygon(back_outer, support.start[e], support.end[e])[0]]
-        width = Q(max_torque_width_n_m)/max(1, len(edges))
-        leaves, back_boxes = 0, {}
-        for e in edges:
-            selected = [dict(region, side=None) for region in native_regions]
-            for side, patch in enumerate(support.patch_ids[e]):
-                selected.extend(dict(region, side=side) for region in by_patch.get(patch, ()))
-            d, w, used = moving_wall_integrals(support.start[e], support.end[e], profiles[2*e:2*e+2],
-                selected, owned, pose, gravity=datum.gravity_m_s2, support_radius=rc, radius=radius,
-                width=width, max_leaves=max_leaves, budget=budget, _back_boxes=back_boxes)
-            leaves += used
-            for side, sign in ((0, 1), (1, -1)):
-                plate = order[support.plates[e][side]]
-                delta[plate] = [C._add(a, C._scale(b, sign)) for a, b in zip(delta[plate], d)]
-                removed[plate] = [C._add(a, C._scale(b, sign)) for a, b in zip(removed[plate], w)]
-        combined = [[(a[0]-b[1], a[1]-b[0]) for a, b in zip(da, re)] for da, re in zip(delta, removed)]
-        arrays, residuals = {}, {}
-        for name, bounds in (('density_update_torque_n_m', delta), ('removed_wall_torque_n_m', removed),
-                             ('physical_exterior_correction_n_m', combined)):
-            values = np.asarray([[float((a+b)/2) for a, b in row] for row in bounds])
-            arrays[name] = values
-            residuals[name] = [[V._encoded(Q(float(v))-(a+b)/2) for v, (a, b) in zip(row, exact)]
-                               for row, exact in zip(values, bounds)]
-        encode = lambda bounds: [[list(map(V._encoded, pair)) for pair in row] for row in bounds]
-        arrays.update(current_cell_density_kg_m3=np.asarray(list(map(float, densities))).reshape(collar.cells),
-                      spatial_cell_density_kg_m3=np.asarray(list(map(float, exterior_densities))))
-        metadata = dict(schema='atlas.current-spatial-pressure-correction.v1', source=binding,
-            base_port_id=base_port.port_id, support_id=support.support_id, datum_id=datum.datum_id,
-            funding_id=funding.funding_id, collar_plan_id=collar.plan_id, collar_state_id=state.result_id,
-            native_state_id=state.native_state.result_id, time_s=time, native_plan_id=native.plan_id,
-            plate_ids=list(sphere.network.plate_ids), volume_map_id=plan['volume_map_id'], owned_box=owned.record(),
-            current_pose=placed, spatial_state_id=spatial_state.state_id, thermal_mesh_id=current['thermal_mesh_id'],
-            logical_cell_ids=[row['cell_id'] for row in current['cells']],
-            exact_current_cell_density_kg_m3=list(map(V._encoded, densities)),
-            exact_spatial_cell_density_kg_m3=list(map(V._encoded, exterior_densities)),
-            exact_spatial_temperature_k=list(map(V._encoded, exterior_temperatures)),
-            density_update_bounds_n_m=encode(delta), removed_wall_bounds_n_m=encode(removed),
-            physical_exterior_correction_bounds_n_m=encode(combined),
-            binary64_minus_enclosure_midpoint_n_m=residuals,
-            request=dict(max_torque_width_n_m=V._encoded(Q(max_torque_width_n_m)), max_leaves=max_leaves),
-            integration_leaves=leaves, source_shadow='old owned density subtracted on actual current support',
-            remainder='current spatial cell fields on moving cone/shell intersect fixed exterior voxels',
-            pressure='hydrostatic force reference, not solved material mean stress',
-            partition='Q*b_D1+delta_density-actual_current_owned_wall; native Q1 counterterm separate',
-            owned_wall_coplanar_rule='side-half-weight',
-            scope='one current common rigid exterior pose; distinct solved plate rates do not advance this support')
-        snapshot = RegionalMechanicalSnapshot(metadata, arrays)
-        out = object.__new__(C.OwnedPressureCorrection)
-        object.__setattr__(out, '_snapshot', snapshot); object.__setattr__(out, '_resource', budget)
-        _retain_result(out, 8192+2*snapshot.nbytes, budget, 'current-spatial-pressure-retained')
-        return out

@@ -10,7 +10,6 @@ import hashlib
 import json
 import math
 from fractions import Fraction
-from typing import cast
 
 import numpy as np
 
@@ -21,7 +20,7 @@ from atlas_tectonics.integration import transfer as T
 from atlas_tectonics._validation import TectonicsError, frozen
 from atlas_tectonics._validation import shaped_finite_array
 from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
-from atlas_tectonics.regional.execution3d import PreparedRegionalStokes3D, SIDES, _digest_array
+from atlas_tectonics.regional.execution3d import SIDES, _digest_array
 from atlas_tectonics.integration.resources import json_sha256
 from atlas_tectonics.integration.resources import canonical_json as _json
 
@@ -168,8 +167,7 @@ class PlateBoundaryLift:
     that the box represents the whole footprint.
     """
     def __init__(self, network, native, footprint, boundary_id, *, origin_local_m,
-                 node_face_ids, angular_rate_basis, map_source, constraint_source, budget, volume_map=None,
-                 current_pose=None):
+                 node_face_ids, angular_rate_basis, map_source, constraint_source, budget, volume_map=None):
         self._guard = None
         definition = native.descriptor()
         nv = math.prod(2*n+1 for n in definition['cells'])
@@ -177,13 +175,6 @@ class PlateBoundaryLift:
         self._guard.__enter__()
         try:
             self._budget = budget
-            self._current_pose = None
-            if current_pose is not None:
-                from atlas_tectonics.integration.coupling.current_force_pose import CurrentForcePose
-                if (type(current_pose) is not CurrentForcePose or current_pose._resource is not budget or
-                        (pose := current_pose.descriptor())['source']['network_id'] != network.network_id or volume_map is None):
-                    raise TectonicsError('current plate lift requires issued pose and actual physical volume map')
-                self._current_pose = pose
             boundaries = {b.boundary_id: b for b in network.boundaries}
             boundary = boundaries[boundary_id]
             self.plate_ids = (boundary.left_plate_id, boundary.right_plate_id)
@@ -205,8 +196,7 @@ class PlateBoundaryLift:
                 if face not in face_sides:
                     plate = network.face_plate(face) if face in cells else None
                     face_sides[face] = self.plate_ids.index(plate)
-                if not (_contains(cells[face], points[i]) if current_pose is None else
-                        current_pose.contains(cells[face], points[i])):
+                if not _contains(cells[face], points[i]):
                     raise TectonicsError('physical boundary point lies outside its declared source face')
                 owners[i] = face_sides[face]
             full = np.zeros((6, nv, 3))
@@ -254,8 +244,6 @@ class PlateBoundaryLift:
                           'not finite open-wall ownership or a joined global time step')
             if self._pressure_reference is not None:
                 described['pressure_reference'] = self._pressure_reference
-            if self._current_pose is not None:
-                described['current_pose'] = self._current_pose
             if flux_constraint is not None:
                 described['closed_volume_constraint'] = flux_constraint
             self._definition = _json(described)
@@ -299,14 +287,12 @@ class PreparedRegionalDriving:
     viscosity may change under that same source's declared thermal law.
     """
     def __init__(self, network, forcing, exterior, prepared, lift, *, budget,
-                 pressure_correction=None, pressure_native=None, viscous_only_radial_increment=False,
-                 current_background=None, differential_pressure=None,
+                 pressure_native=None, viscous_only_radial_increment=False,
+                 differential_pressure=None,
                  exterior_angular_rate_basis=None, exterior_constraint_source=None,
                  global_angular_rate_basis=None, global_constraint_source=None):
         self._guard = None
         self._budget, self._lift = budget, lift
-        self._owned_pressure = None
-        self._current_background = None
         self._differential_pressure = None
         self._natural_traction_binding = None
         self._viscous_only = viscous_only_radial_increment
@@ -322,13 +308,6 @@ class PreparedRegionalDriving:
             lift_rows = None
             for term in exterior.terms.values():       # same D.balance assembly order
                 b += term
-            if current_background is not None:
-                current = current_background.descriptor()
-                self._matrix = current_background.array('resistance_j_s').copy()
-                b = current_background.array('force_n_m').copy()
-                self._current_background = current
-            elif lift._current_pose is not None:
-                raise TectonicsError('a current-pose lift cannot consume archived force/drag axes')
             if differential_pressure is not None:
                 from atlas_tectonics.integration.coupling.pressure_coupling import reference_torque
                 current = differential_pressure.descriptor()
@@ -354,33 +333,8 @@ class PreparedRegionalDriving:
                 self._differential_pressure = dict(forcing=current, reference_resisting_torque_n_m=reference.tolist(),
                     natural_traction_binding=self._natural_traction_binding,
                     equation='M omega + (r_full-r_ref) = b_nonpressure + current_wall - current_owned_wall + reservoir_cut - r_ref')
-            elif pressure_correction is not None:
-                from atlas_tectonics.integration.coupling.pressure_coupling import reference_torque
-                correction = pressure_correction.descriptor()
-                pd = cast(PreparedRegionalStokes3D, pressure_native).descriptor()
-                from atlas_tectonics.integration.geometry.wall_measures import _decode
-                clock_matches = (correction['time_s'] in exterior.interval[2:] if lift._current_pose is None else
-                    Fraction(correction['time_s']) == _decode(lift._current_pose['time_s']))
-                if (exterior.radial_pressure is None or
-                        exterior.radial_pressure['port_id'] != correction['base_port_id'] or
-                        correction['source']['network_id'] != network.network_id or
-                        correction['plate_ids'] != list(network.plate_ids) or
-                        correction['source']['sphere_state_id'] != exterior.parent_state_id or
-                        not clock_matches or
-                        any(pd[k] != v for k, v in lift._geometry.items()) or
-                        pd['material_source'] != correction['native_plan_id'] or
-                        pd['material_source'] != lift._material_source):
-                    raise TectonicsError('owned pressure uses stale source, radial trace, clock or native geometry')
-                b += pressure_correction.array('physical_exterior_correction_n_m')
-                reference = reference_torque(pressure_native, lift)
-                lift_rows = tuple(plate_ids.index(plate) for plate in lift.plate_ids)
-                for row, torque in zip(lift_rows, reference):
-                    b[row] -= torque
-                self._owned_pressure = dict(correction=correction,
-                    reference_resisting_torque_n_m=reference.tolist(),
-                    equation='M omega + (r_full-r_ref) = b_D1 + density_update - owned_wall - r_ref')
             elif pressure_native is not None:
-                raise TectonicsError('pressure native operator requires an issued owned pressure correction')
+                raise TectonicsError('pressure native operator requires its differential pressure')
             self._b = b.ravel()
             if lift_rows is None:
                 lift_rows = tuple(plate_ids.index(plate) for plate in lift.plate_ids)
@@ -459,8 +413,6 @@ class PreparedRegionalDriving:
                 external_resistance_sha256=_digest_array(self._resistance),
                 method='exact D1 Schur elimination; declared angular-rate subspace; native force coupling',
                 scope='same-time mechanics only; no active material ownership, global clock or heat deposit')
-            if self._owned_pressure is not None:
-                described['owned_pressure_partition'] = self._owned_pressure
             if exterior_subspace is not None:
                 described['exterior_angular_subspace'] = exterior_subspace
             if global_subspace is not None:
@@ -470,11 +422,6 @@ class PreparedRegionalDriving:
                 described['differential_pressure_partition'] = self._differential_pressure
                 described['time_s'] = self._differential_pressure['forcing']['time_s']
                 described['motion_scope'] = 'actual individual plate trace; interval transport requires its matching differential physical support'
-            if self._current_background is not None:
-                described['current_background'] = self._current_background
-                described['time_s'] = self._owned_pressure['correction']['time_s']
-                described['motion_scope'] = ('individual solved plate rates are regional boundary-mode responses; '
-                    'only the separately declared common trajectory advances the exterior support')
             if self._viscous_only:
                 described['radial_increment_scope'] = 'viscous-only; zero body and natural traction; no evolution coupling export'
             self._definition = _json(described)
@@ -551,11 +498,6 @@ class PreparedRegionalDriving:
             else:
                 basis = self._global_basis[rows]
                 omega[rows] = basis@q
-            if self._current_background is not None:
-                from atlas_tectonics.integration.geometry.wall_measures import _decode
-                limit = _decode(self._current_background['angular_rate_l2_bound_s_inv'])
-                if sum(Fraction(float(v))**2 for v in omega) > limit**2:
-                    raise TectonicsError('solved rate exceeds the declared current-pose virtual-work error domain')
             ordered_matrix, ordered_omega = self._matrix[np.ix_(rows, rows)], omega[rows]
             exterior_force = np.empty_like(omega)
             exterior_force[rows] = ordered_matrix@ordered_omega

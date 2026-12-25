@@ -1354,7 +1354,6 @@ class DifferentialPlateBoundaryLift(D.PlateBoundaryLift):
             self._geometry = {k: plan[k] for k in D.GEOMETRY_KEYS}
             self._material_source = plan['material_source']
             self._pressure_reference = plan.get('pressure_reference')
-            self._current_pose = None
             described = dict(schema='atlas.differential-plate-boundary-lift.v1',
                 network_id=network.network_id, sphere_frame=network.sphere.descriptor(),
                 boundary_id=boundary_id, plate_ids=list(self.plate_ids), geometry=self._geometry,

@@ -41,8 +41,6 @@ class WallPressureAccuracy(unittest.TestCase):
 
     def wall(self, box, pose, donors=(), *, gravity=0, width=Q(1, 1000), held=None, density=True):
         options = dict(support_radius=1, gravity=gravity, width=width, max_leaves=256, budget=self.budget)
-        if pose is None:
-            return C.wall_integrals(A, B, PROFILES, [c for c, _ in donors], [d for _, d in donors], box, **options)
         regions = [dict(cell=c, density=Q(d), side=None, radial=(Q(1), Q(5)), cone=()) for c, d in donors]
         return S.moving_wall_integrals(A, B, PROFILES, regions, box, pose, radius=5,
                                        compute_density=density, _held=held, **options)
@@ -54,28 +52,24 @@ class WallPressureAccuracy(unittest.TestCase):
             self.assertGreaterEqual(float(hi), expected-1e-12)
 
     def test_side_halves_and_seam(self):
-        for pose in (None, EXACT):
-            with self.subTest(moving=pose is not None):
-                for cell, pressure in ((self.plus, 1), (self.minus, 3), (self.both, 4)):
-                    delta, removed, _ = self.wall(cell, pose)
-                    self.check_moment(delta, 0)
-                    self.check_moment(removed, 1.5*pressure)
-                for seam in (Q(-1, 100), Q(0), Q(1, 100)):
-                    left, right = (self.wall(c, pose)[1] for c in (self.box(-1, seam), self.box(seam, 1)))
-                    self.check_moment([C._add(l, r) for l, r in zip(left, right, strict=True)], 6)
+        for cell, pressure in ((self.plus, 1), (self.minus, 3), (self.both, 4)):
+            delta, removed, _ = self.wall(cell, EXACT)
+            self.check_moment(delta, 0)
+            self.check_moment(removed, 1.5*pressure)
+        for seam in (Q(-1, 100), Q(0), Q(1, 100)):
+            left, right = (self.wall(c, EXACT)[1] for c in (self.box(-1, seam), self.box(seam, 1)))
+            self.check_moment([C._add(l, r) for l, r in zip(left, right, strict=True)], 6)
 
     def test_donor_sides_and_density_are_independent(self):
         radial, kernel, column = self.moments
         donors = ((self.plus, 2), (self.minus, 4))
-        for pose in (None, EXACT):
-            held = {}
-            for cell, sides in ((self.plus, (0,)), (self.minus, (1,)), (self.both, (0, 1))):
-                with self.subTest(moving=pose is not None, sides=sides):
-                    delta, removed, _ = self.wall(cell, pose, donors, gravity=1, held=held,
-                                                  width=4 if pose is None else Q(1, 100))
-                    self.check_moment(delta, 4*kernel/6)
-                    expected = sum(((7+4*i)*1.5-radial+(1+2*i)*column)/2 for i in sides)
-                    self.check_moment(removed, expected)
+        held = {}
+        for cell, sides in ((self.plus, (0,)), (self.minus, (1,)), (self.both, (0, 1))):
+            with self.subTest(sides=sides):
+                delta, removed, _ = self.wall(cell, EXACT, donors, gravity=1, held=held, width=Q(1, 100))
+                self.check_moment(delta, 4*kernel/6)
+                expected = sum(((7+4*i)*1.5-radial+(1+2*i)*column)/2 for i in sides)
+                self.check_moment(removed, expected)
 
     def test_pose_contact_and_excluded_strip(self):
         error = Q(1, 10**10)

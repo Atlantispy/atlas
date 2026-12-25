@@ -695,6 +695,22 @@ def _declare_moving(sphere, records, *, enthalpy_reference_k, budget):
                    patch_heat=patches, physical_columns=physical, budget=budget)
 
 
+GUARD_I05_EPS = 3.5                  # the I05 side of the guard: 7 roundings of eps/2 (re-derivation, 4 October 2026)
+
+
+def inventory_bound(intervals):
+    """The relative inventory-guard bound after ``intervals`` steps since the moving state's declaration:
+    (3.5 + (k + 1)) eps (basal-05 re-derivation, coordinator ruling (B) of 4 October 2026).
+
+    I05 side, 3.5 eps independent of n: each row rounds V/A, /H (H itself an fsum, one rounding), x h0, x rho and
+    x A, and the final fsum rounds once: 7 roundings of at most eps/2. I03 side: a piece's mass M and volume V are each
+    rounded once per interval (at most eps/2 each), so M/V gains at most eps per interval, summed linearly over the
+    k + 1 roundings including the declaration's. This corrects the approved 4(n+2) eps, which miscounted; it is a
+    re-derivation, not a change after results.
+    """
+    return (GUARD_I05_EPS+(intervals+1))*2.**-52
+
+
 def _check_reference_mass(record, piece, ratios, phases, intervals, *, budget=None):
     """sum(rho_ref t) A per phase must equal the piece's I03 mass within inventory_bound(intervals) relative: P1's own
     guard, its row arithmetic (rho (h0 ratio) A, then fsum) and bound (review basal-02 and RB-2, 4 October 2026). A
@@ -702,7 +718,6 @@ def _check_reference_mass(record, piece, ratios, phases, intervals, *, budget=No
     refused ``incompatible support`` otherwise."""
     if record.volume_convention != 'reference_prism':
         return
-    from atlas_tectonics.integration.properties import inventory_bound
     bound = inventory_bound(intervals)
     masses = dict(zip(phases, piece.mass_kg))
     for phase in {s.phase for s in record.sublayers}:
@@ -864,10 +879,10 @@ class MovingAdvance:
     (P6) per endpoint piece (face, cohort) and sublayer; every piece of a cohort named must be given, and they must be
     equal within the cohort (split first otherwise).
 
-    ``driving`` (I04.4) is the interval's D1/D2 provenance record, produced and read only by I04
-    (integration_feedback): plain data captured once as canonical JSON text, bound into ``advance_id`` and stored with
-    the commit. I05 never interprets it. It is emitted only when present, so every advance without one keeps its
-    record and identity.
+    ``driving`` (I04.4) is the interval's D1/D2 provenance record. Nothing writes one now; histories saved by the
+    retired line-belt route (docs/RETIRED.md) carry it: plain data captured once as canonical JSON text, bound into
+    ``advance_id`` and stored with the commit. I05 never interprets it. It is emitted only when present, so every
+    advance without one keeps its record and identity.
 
     ``mechanical_energy_j`` declares uniform areal deposition on endpoint
     pieces; ``mechanical_patch_energy_j`` instead names each actual endpoint

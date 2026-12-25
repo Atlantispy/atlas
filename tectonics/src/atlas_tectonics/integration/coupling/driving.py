@@ -18,11 +18,6 @@ faces and boundary edges of one issued I03 network, with no quadrature:
   between the plates if that partition changed is reported per boundary, with the motion it would cause.
 - Slab pull f = C g S n (N/m) on a trench's subducting plate gives C g S R^2 (b - a) per edge, toward the trench.
 - The optional linear interface k_ij (a verification option) and a rigid mantle rotation omega_m are closed form.
-- The optional explicitly declared radial-pressure route consumes actual shell-side moments
-  K=R^-2 integral(p r^2 dr), not planar GPE. Its named central-half interface closure has torque
-  -R^2 Kcentral(b-a) on the left, with the opposite right reaction and factor one. This is a reduced
-  discretised pressure closure, not recovered full interfacial stress. One common exact K reference is
-  removed before binary64 projection; its torque telescopes to zero around every closed plate.
 
 Every force term is either supplied or explicitly declared omitted; a missing one refuses. Net rotation is a
 diagnostic and never subtracted. The column and solve kernels reproduce the retained I01 tools
@@ -36,7 +31,7 @@ import hashlib
 import math
 from numbers import Real
 from types import MappingProxyType
-from typing import TYPE_CHECKING, cast
+from typing import cast
 
 import numpy as np
 
@@ -49,14 +44,6 @@ from atlas_tectonics._validation import finite_array
 from atlas_tectonics._validation import frozen_contiguous, named_array_record_id
 from atlas_tectonics.integration.geometry.junction_paths import exponential
 from atlas_tectonics.materials.materials import _json, _name
-
-if TYPE_CHECKING:
-    from atlas_tectonics.integration.coupling.radial_pressure import RadialPressureTrace
-from atlas_tectonics._validation import effort_paths as _paths, without_effort as _without
-
-# A-15: how the belt solve ended (N-33) leaves balance_id; the record keeps it.
-BALANCE_EFFORT = _paths('belt.newton_iterations', 'belt.newton_relative', 'belt.omega_increment')
-
 
 SCHEMA = 'atlas.i04-driving-balance.v1'
 METHOD = 'atlas.plate-torque-resistance.v1'
@@ -76,24 +63,8 @@ UNSUPPORTED = 'unsupported'
 INVALID = 'invalid input'
 RESIDUAL = 'torque residual'
 STALE = 'stale identity'
-NONCONVERGED = 'nonconverged balance'
-CODES = (NULLSPACE, DOUBLE_OWNERSHIP, MISSING_FORCE, UNSUPPORTED, INVALID, RESIDUAL, STALE, NONCONVERGED,
-         'non-monotone belt response', 'unresolved inner solve')
+CODES = (NULLSPACE, DOUBLE_OWNERSHIP, MISSING_FORCE, UNSUPPORTED, INVALID, RESIDUAL, STALE)
 EVALUATION = 'explicit, single evaluation at the start of the interval; no temporal-accuracy or convergence claim'
-# I04.4 coupled route (d1d2_endpoint_fixed_point_v2): properties and the balance at the interval's endpoint.
-EVALUATION_ENDPOINT = ('implicit endpoint evaluation (backward Euler, first order in time); the interval is a fixed '
-                       'point to its declared residual; I09 owns the final coupled convergence')
-EVALUATIONS = {'start': EVALUATION, 'end': EVALUATION_ENDPOINT}
-NEWTON_RELATIVE = 1e-10        # _integration_motion.FORCE_TOL: the same drive/drag/column balance in scalar form
-NEWTON_ITERATIONS = 96         # _integration_motion.MAX_ITERATIONS
-NEWTON_HALVINGS = 64           # residual-decrease backtracking per step (ruling C1(3))
-PARTITION = 4e-11              # _integration_weakening.respond's creep/plastic work partition, 2 TOL
-NON_MONOTONE = 'non-monotone belt response'
-UNRESOLVED_INNER = 'unresolved inner solve'
-PARTITION_LOCAL = ('local linearisation at the solved motion, with material state held fixed; scaled to a half-unit '
-                   'trace-partition perturbation, not a finite-shift solution')
-PARTITION_AT_REST = 'unavailable: a belt at rest has no supported finite tangent for the partition sensitivity'
-
 
 class DrivingRefused(TectonicsError):
     """A D1 balance that cannot be formed or solved as declared; ``code`` is one of CODES. Nothing was issued."""
@@ -365,15 +336,12 @@ class Forcing:
     in Part A); slabs: trench boundary -> Slab, with slab_omitted naming trenches whose slab pull is the declared
     reduced omission; authored_torque_n_m: plate -> labelled known external torque; interface_k_pa_s: boundary ->
     linear k (verification option); regional_reactions: boundary -> (torque on left, torque on right), owned by a
-    regional replacement; belts: the boundaries whose resistance is the I04.3 reduced D2 belt (its content is the
-    strength declaration, passed to balance() as the belt term). A boundary has at most one of k, a regional reaction
-    and a belt. frame_id, when given, must be the
+    regional replacement. A boundary has at most one of k and a regional reaction. frame_id, when given, must be the
     network's frame: every vector here is in the network's axes, and the mantle frame is those axes
     (``mantle_label`` is only a kinematic description). Boundaries without k or a regional reaction, trenches with
     a declared omission and plates without an authored torque are recorded per item in the Balance.
     basal_drag_radius_m optionally declares the actual concentric drag surface; None preserves the original
-    reference-R convention and old records. radial_pressure_rule explicitly owns the additional radial pressure
-    term and requires its matching typed port/rule at balance(), no gamma or implicit GPE substitution.
+    reference-R convention and old records.
     """
     basal_drag_pa_s_m: tuple
     provenance: str
@@ -386,10 +354,8 @@ class Forcing:
     regional_reactions: tuple = ()
     omitted: tuple = ()
     frame_id: object = None
-    belts: tuple = ()
     mantle_label: str = 'declared mantle reference: the network axes'
     basal_drag_radius_m: object = None
-    radial_pressure_rule: object = None
 
     def __post_init__(self):
         _name(self.provenance, 'forcing provenance')
@@ -405,9 +371,6 @@ class Forcing:
             object.__setattr__(self, 'gamma', _positive(self.gamma, 'L0/L'))
         if self.basal_drag_radius_m is not None:
             object.__setattr__(self, 'basal_drag_radius_m', _positive(self.basal_drag_radius_m, 'basal drag radius'))
-        if self.radial_pressure_rule is not None:
-            if self.gamma is not None:
-                raise DrivingRefused('radial pressure and planar GPE cannot own the same driving term', DOUBLE_OWNERSHIP)
         if self.mantle_omega_rad_s is not None:
             object.__setattr__(self, 'mantle_omega_rad_s', _vector(self.mantle_omega_rad_s, 'mantle omega'))
         slabs = _pairs(self.slabs, 'slabs')
@@ -422,7 +385,6 @@ class Forcing:
         for k, v in _pairs(self.regional_reactions, 'regional reactions'):
             reactions.append((k, (_vector(v[0], 'regional reaction'), _vector(v[1], 'regional reaction'))))
         object.__setattr__(self, 'regional_reactions', tuple(reactions))
-        object.__setattr__(self, 'belts', tuple(sorted(self.belts)))
 
     def record(self):
         record = dict(basal_drag_pa_s_m=[list(p) for p in self.basal_drag_pa_s_m], provenance=self.provenance,
@@ -433,32 +395,13 @@ class Forcing:
                       interface_k_pa_s=[list(p) for p in self.interface_k_pa_s],
                       regional_reactions=[[k, [list(v[0]), list(v[1])]] for k, v in self.regional_reactions],
                       omitted=sorted(self.omitted), frame_id=self.frame_id, mantle_label=self.mantle_label)
-        if self.belts:                       # Part A forcings (no belt) keep their record and identity
-            record['belts'] = list(self.belts)
         if self.basal_drag_radius_m is not None:
             record['basal_drag_radius_m'] = self.basal_drag_radius_m
-        if self.radial_pressure_rule is not None:
-            record['radial_pressure_rule'] = self.radial_pressure_rule
         return record
 
     @property
     def forcing_id(self):
         return hashlib.sha256(_json(self.record())).hexdigest()
-
-    @classmethod
-    def from_record(cls, record):
-        """The forcing a stored record names (for replay); the caller checks that its identity reproduces."""
-        return cls(tuple((k, v) for k, v in record['basal_drag_pa_s_m']), record['provenance'],
-                   gamma=record['gamma'], mantle_omega_rad_s=record['mantle_omega_rad_s'],
-                   slabs=tuple((k, Slab(s, c, src)) for k, s, c, src in record['slabs']),
-                   slab_omitted=tuple(record['slab_omitted']),
-                   authored_torque_n_m=tuple((k, tuple(v)) for k, v in record['authored_torque_n_m']),
-                   interface_k_pa_s=tuple((k, v) for k, v in record['interface_k_pa_s']),
-                   regional_reactions=tuple((k, (tuple(v[0]), tuple(v[1]))) for k, v in record['regional_reactions']),
-                   omitted=tuple(record['omitted']), frame_id=record['frame_id'], mantle_label=record['mantle_label'],
-                   belts=tuple(record.get('belts', ())),
-                   basal_drag_radius_m=record.get('basal_drag_radius_m'),
-                   radial_pressure_rule=record.get('radial_pressure_rule'))
 
 
 def _pairs(value, label):
@@ -485,7 +428,6 @@ class Prepared(_state._Immutable):
     face_tensor: np.ndarray = field(repr=False)
     interfaces: tuple = field(repr=False)
     solve_rows: np.ndarray = field(repr=False)
-    network_rows: np.ndarray = field(repr=False)
 
     def __init__(self, *args, **kwargs):
         raise TypeError('Prepared operators are issued by prepare()')
@@ -544,7 +486,6 @@ def prepare(network, forcing):
     solve_rows = _rows(plate_order_key(network))
     return _state._issue(Prepared, network_id=network.network_id, plate_ids=plates, radius_m=radius,
                           solve_rows=frozen_contiguous(solve_rows, np.int64),
-                          network_rows=frozen_contiguous(np.argsort(solve_rows), np.int64),
                          basal_drag_radius_m=drag_radius,
                          prepared_id=hashlib.sha256(_json(record)).hexdigest(), matrix=frozen_contiguous(matrix, float),
                          basal=frozen_contiguous(basal, float), geometry=frozen_contiguous(geometry, float), face_plate=frozen_contiguous(face_plate, np.int64),
@@ -639,11 +580,6 @@ class Balance(_state._Immutable):
     trace_partition: float
     evaluation: str
     balance_id: str
-    endpoint_state_id: object = None
-    belt: object = None
-    cell_mean_points: tuple = ()
-    partition_motion_evaluation: object = None
-    radial_pressure: object = None
 
     def __init__(self, *args, **kwargs):
         raise TypeError('a Balance is issued by balance()')
@@ -666,24 +602,7 @@ class Balance(_state._Immutable):
                     partition_motion=[[name, peak] for name, _, peak in self.partition_motion],
                     net_rotation_rad_s=self.net_rotation_rad_s.tolist(),
                     terms={k: v.tolist() for k, v in sorted(self.terms.items())},
-                    jump_sensitivity=[[name, list(v)] for name, v in self.jump_sensitivity],
-                    **self._extra())
-
-    def _extra(self):
-        """Fields of the coupled route, absent from Part A records."""
-        extra = {}
-        if self.endpoint_state_id is not None:
-            extra['endpoint_state_id'] = self.endpoint_state_id
-        if self.belt is not None:
-            extra['belt'] = dict(self.belt)
-        if self.cell_mean_points:
-            extra['cell_mean_points'] = list(self.cell_mean_points)
-        if self.partition_motion_evaluation is not None:
-            extra['partition_motion_evaluation'] = self.partition_motion_evaluation
-        if self.radial_pressure is not None:
-            extra['radial_pressure'] = dict(self.radial_pressure,
-                common_reference_n_m=list(self.radial_pressure['common_reference_n_m']))
-        return extra
+                    jump_sensitivity=[[name, list(v)] for name, v in self.jump_sensitivity])
 
 
 def _support_matches(support, network):
@@ -698,43 +617,15 @@ def _interval(value, network):
     return (start, end, start_s, end_s)
 
 
-def _endpoint_interval(value, network):
-    """The coupled route's interval: the network is the candidate endpoint, at the interval's end step and time."""
-    start, end, start_s, end_s = value[0], value[1], float(value[2]), float(value[3])
-    return (start, end, start_s, end_s)
-
-
 def balance(network, forcing, *, support=None, columns_port=None, datum=None, water_regime=None,
-            water_density_kg_m3=None, prepared=None, parent_state_id=None, interval=None, belt_term=None,
-            evaluation='start', endpoint_state_id=None, omega_start=None, radial_pressure_port=None,
-            interface_pressure_rule=None):
+            water_density_kg_m3=None, prepared=None, parent_state_id=None, interval=None):
     """Solve M omega = b for one network and one declared Forcing; returns an issued Balance.
 
     GPE needs the network's TraceSupport, P1 columns on it and the shared Datum. ``prepared`` is reused only when
     its identity matches this network and drag/interface declaration exactly; otherwise it is refused. The parent
     state and interval come from the P1 header when GPE is used, and may be given explicitly (they must then agree);
     P5 can be issued only for a Balance that has both.
-
-    I04.4 (``evaluation='end'``): the network and P1 belong to the interval's candidate endpoint. Headers name the
-    interval's parent state S0 (``parent_state_id``, required) and bind the endpoint through its network_id and
-    moving identity; ``endpoint_state_id`` (required) is recorded. A forcing with D2 belts needs ``belt_term``
-    (integration_strength.BeltTerm on this network): M omega = b + tau_belt(omega) is solved by exact-tangent Newton
-    (_belt_newton) from ``omega_start`` (a committed or iterate value; None starts from the belt-free balance).
     """
-    radial = forcing.radial_pressure_rule is not None
-    if radial:
-        if radial_pressure_port is None:
-            raise DrivingRefused('declared radial pressure requires its actual source trace', MISSING_FORCE)
-        if interface_pressure_rule != forcing.radial_pressure_rule:
-            raise DrivingRefused('the radial interface closure must match the explicit forcing declaration', STALE)
-        if columns_port is not None or forcing.gamma is not None or water_regime is not None or water_density_kg_m3 is not None:
-            raise DrivingRefused('radial pressure cannot be combined with planar columns/GPE or planar water loading', DOUBLE_OWNERSHIP)
-        if forcing.slabs or forcing.belts or belt_term is not None:
-            raise DrivingRefused('radial slab placement and reduced belt column laws require their own physical contracts', UNSUPPORTED)
-    elif radial_pressure_port is not None or interface_pressure_rule is not None:
-        raise DrivingRefused('radial pressure was not declared by this forcing', MISSING_FORCE)
-    if belt_term is not None:
-        header = belt_term.strength.header      # P2 names the interval's parent and interval (ruling P6)
     if water_regime not in (None, 'airy', 'finite'):
         raise DrivingRefused('water regime is None (dry), airy or finite', INVALID)
     if water_regime == 'airy':
@@ -743,7 +634,7 @@ def balance(network, forcing, *, support=None, columns_port=None, datum=None, wa
     elif water_density_kg_m3 is not None:
         raise DrivingRefused('a water density without the declared Airy regime', INVALID)
     if interval is not None:
-        interval = _endpoint_interval(interval, network) if evaluation == 'end' else _interval(interval, network)
+        interval = _interval(interval, network)
     if prepared is None:
         prepared = prepare(network, forcing)
     elif type(prepared) is not Prepared or prepared.prepared_id != _expected_prepared_id(network, forcing):
@@ -754,67 +645,11 @@ def balance(network, forcing, *, support=None, columns_port=None, datum=None, wa
     terms = {}
     known = {boundary.boundary_id: boundary for boundary in network.boundaries}
     jumps = []
-    radial_record = None
-    if radial:
-        _support_matches(support, network)
-        support = cast(P.TraceSupport, support)
-        radial_pressure_port = cast('RadialPressureTrace', radial_pressure_port)
-        header = radial_pressure_port.header
-        if evaluation == 'end':
-            if not header.endpoint_s == header.interval[3] == network.time_s or header.interval[1] != network.step:
-                raise P.PortRefused('radial pressure is not evaluated at the interval endpoint', P.UNSUPPORTED,
-                                    detail=EVALUATION_ENDPOINT)
-        else:
-            parent_state_id = header.parent_state_id
-        interval = header.interval
-        k = radial_pressure_port.exact_pressure_moment_n_m
-        # One common scalar reference cancels around every closed plate. Remove
-        # it exactly before force projection, preserving tiny real contrasts
-        # against a large hydrostatic background. Never choose per-edge offsets.
-        reference = k[0]
-        central = tuple((k[i]+k[i+1])/2-reference for i in range(0, len(k), 2))
-        differences = tuple(k[i+1]-k[i] for i in range(0, len(k), 2))
-        try:
-            trace, delta_k = [np.asarray([float(v) for v in values]) for values in (central, differences)]
-        except OverflowError as exc:
-            raise DrivingRefused('radial pressure contrast cannot be represented', INVALID) from exc
-        if (not np.isfinite(trace).all() or not np.isfinite(delta_k).all() or
-                any(q != 0 and value == 0 for values, projected in ((central, trace), (differences, delta_k))
-                    for q, value in zip(values, projected))):
-            raise DrivingRefused('radial pressure contrast projection overflows or erases a nonzero value', INVALID)
-        # Physical radial wall: dA=r dr dtheta, lever arm=r n. Thus
-        # tau_left=-int p r^2 dr * (b-a)=-R^2 K*(b-a); no planar gamma.
-        pressure = [[np.zeros(3)] for _ in range(n)]; jump = {}   # A-36: gathered, one fsum per entry
-        for e, chord in enumerate(support.end-support.start):
-            left, right = support.plates[e]
-            contribution = -radius*radius*trace[e]*chord
-            pressure[order[left]].append(contribution)
-            pressure[order[right]].append(-contribution)
-            name = support.boundary_ids[int(support.edge_boundary[e])]
-            if name not in jump:
-                jump[name] = [np.zeros(3)]
-            jump[name].append(-radius*radius*delta_k[e]*chord)
-        terms['radial_pressure'] = np.array([_fsum0(values) for values in pressure])
-        jumps = [(name, tuple(float(x) for x in _fsum0(value))) for name, value in sorted(jump.items())]
-        radial_record = dict(port_id=radial_pressure_port.port_id, moving_id=radial_pressure_port.moving_id,
-            material_id=radial_pressure_port.material_id, source_state_id=radial_pressure_port.source_state_id,
-            support_id=support.support_id, interface_pressure_rule=interface_pressure_rule,
-            closure_scope='explicit reduced central interface pressure; not a resolved interfacial stress',
-            pressure_torque_factor=1., pressure_reference_radius_m=radius,
-            common_reference_n_m=(str(reference.numerator), str(reference.denominator)),
-            reference_rule='one exact first-side moment subtracted globally before binary64 force projection',
-            basal_drag_radius_m=prepared.basal_drag_radius_m,
-            interface_k_radius_m=radius if forcing.interface_k_pa_s else None)
     if forcing.gamma is not None:
         _support_matches(support, network)
         support, columns_port = cast(P.TraceSupport, support), cast(P.Columns, columns_port)
         header = columns_port.header
-        if evaluation == 'end':
-            if not header.endpoint_s == header.interval[3] == network.time_s or header.interval[1] != network.step:
-                raise P.PortRefused('the coupled route evaluates P1 at the end of the interval, at the network time',
-                                    P.UNSUPPORTED, detail=EVALUATION_ENDPOINT)
-        else:
-            parent_state_id = header.parent_state_id
+        parent_state_id = header.parent_state_id
         interval = header.interval
         u = trace_anomaly(datum, columns_port, water_regime=water_regime,
                           water_density_kg_m3=water_density_kg_m3).reshape(-1, 2)
@@ -866,49 +701,21 @@ def balance(network, forcing, *, support=None, columns_port=None, datum=None, wa
         terms['mantle_traction'] = np.einsum('pij,j->pi', prepared.basal, np.asarray(forcing.mantle_omega_rad_s))
     # Missing forces stay visible per item (rulings: driving-slab-omission, driving-partial-interface).
     omitted_slabs = tuple(sorted(forcing.slab_omitted))
-    owned = set(dict(forcing.interface_k_pa_s)) | set(dict(forcing.regional_reactions)) | set(forcing.belts)
+    owned = set(dict(forcing.interface_k_pa_s)) | set(dict(forcing.regional_reactions))
     omitted_interfaces = tuple(sorted(name for name in known if name not in owned))
     authored_plates = set(dict(forcing.authored_torque_n_m))
     unauthored = tuple(plate for plate in plates if plate not in authored_plates) if authored_plates else ()
     torque = np.zeros((n, 3))
     for value in terms.values():
         torque += value
-    belt = None
     rows = prepared.solve_rows
-    if belt_term is None:
-        omega_flat, residual, partition_operator = solve_torque(
-            prepared.matrix, torque.reshape(-1), rows=rows, with_operator=True)
-        omega = omega_flat.reshape(n, 3)
-        power = _power(prepared, terms, omega, forcing)
-    else:
-        omega_flat, residual, belt_torque, report, partition_operator, unbalanced = _belt_newton(
-            prepared.matrix, torque.reshape(-1), belt_term, n, omega_start, with_operator=True,
-            rows=rows, back=prepared.network_rows)
-        omega = omega_flat.reshape(n, 3)
-        power = _power(prepared, terms, omega, forcing, belt_dissipation=report['dissipation_w'],
-                       belt_column_work=report['column_work_w'],
-                       unbalanced_w=math.fsum(float(x) for x in omega_flat*unbalanced))
-        # Derived closure (ruling C2(3)): the torque residual (NEWTON_RELATIVE), the belt's U residual and the kernel's
-        # work partition (PARTITION); the precedent is motion.solve's power gate at 2 FORCE_TOL.
-        bound = NEWTON_RELATIVE+report['u_residual']+PARTITION
-        power['closure_bound'] = bound
-        terms['belt'] = belt_torque.reshape(n, 3)
-        belt = dict(report, residual=residual)
-    cell_mean = ()
-    if columns_port is not None and forcing.gamma is not None and columns_port.representation is not None:
-        cell_mean = tuple(i for i, entry in enumerate(columns_port.representation) if entry is not None)
-    # A half-unit trace-partition perturbation moves J_b/2 between the two plates. Without belts the response is
-    # exactly linear. With belts use the converged M + J tangent: this is only a local linearisation with the
-    # material state held fixed, not a solve at the finite new partition. At rest the nonlinear belt tangent is
-    # unsupported; omit this diagnostic explicitly without changing the solved production motion.
+    omega_flat, residual, partition_operator = solve_torque(
+        prepared.matrix, torque.reshape(-1), rows=rows, with_operator=True)
+    omega = omega_flat.reshape(n, 3)
+    power = _power(prepared, terms, omega, forcing)
+    # A half-unit trace-partition perturbation moves J_b/2 between the two plates; the response is exactly linear.
     motion = []
-    partition_evaluation = None
-    if belt_term is not None and jumps:
-        if any(response['u'] == 0. for response in belt_term.last[1]):
-            partition_operator, partition_evaluation = None, PARTITION_AT_REST
-        else:
-            partition_evaluation = PARTITION_LOCAL
-    for name, value in jumps if partition_operator is not None else ():
+    for name, value in jumps:
         boundary = known[name]
         rhs = np.zeros((n, 3))
         rhs[order[boundary.left_plate_id]] += np.asarray(value)/2
@@ -926,21 +733,8 @@ def balance(network, forcing, *, support=None, columns_port=None, datum=None, wa
                   parent_state_id=parent_state_id, interval=None if interval is None else list(interval),
                   frame_id=network.sphere.frame_id, omitted_slabs=list(omitted_slabs),
                   omitted_interfaces=list(omitted_interfaces), unauthored_plates=list(unauthored)))
-    if evaluation == 'end':                  # coupled-route fields; Part A records and identities are unchanged
-        record.update(evaluation=EVALUATION_ENDPOINT, endpoint_state_id=endpoint_state_id)
-    if omega_start is not None:
-        record['omega_start'] = [float(x) for x in np.asarray(omega_start, dtype=float).reshape(-1)]
-    if belt is not None:
-        record['belt'] = belt
-    if cell_mean:
-        record['cell_mean_points'] = list(cell_mean)
-    if partition_evaluation is not None:
-        record['partition_motion_evaluation'] = partition_evaluation
-    if radial_record is not None:
-        record['radial_pressure'] = radial_record
     arrays = [('omega', frozen_contiguous(omega, float))]+[('term.'+k, frozen_contiguous(v, float)) for k, v in sorted(terms.items())]
-    identity_record = _without(dict(record, schema=SCHEMA, method=METHOD, route=ROUTE), BALANCE_EFFORT)
-    balance_id = named_array_record_id(_json(identity_record), arrays, _json)
+    balance_id = named_array_record_id(_json(dict(record, schema=SCHEMA, method=METHOD, route=ROUTE)), arrays, _json)
     return _state._issue(Balance, network_id=network.network_id, network_time_s=float(network.time_s),
                          parent_state_id=parent_state_id, interval=interval,
                          prepared_id=prepared.prepared_id, forcing_id=forcing.forcing_id,
@@ -953,15 +747,12 @@ def balance(network, forcing, *, support=None, columns_port=None, datum=None, wa
                          terms=MappingProxyType({k: frozen_contiguous(v, float) for k, v in terms.items()}),
                          jump_sensitivity=tuple(jumps),
                          net_rotation_rad_s=frozen_contiguous(net, float), residual=residual, power=MappingProxyType(power),
-                         partition_motion=tuple(motion), evaluation=EVALUATIONS[evaluation],
+                         partition_motion=tuple(motion), evaluation=EVALUATION,
                          omitted=tuple(sorted(forcing.omitted)), trace_partition=TRACE_PARTITION,
-                         balance_id=balance_id, endpoint_state_id=endpoint_state_id,
-                         belt=None if belt is None else MappingProxyType(belt), cell_mean_points=cell_mean,
-                         partition_motion_evaluation=partition_evaluation,
-                         radial_pressure=None if radial_record is None else MappingProxyType(radial_record))
+                         balance_id=balance_id)
 
 
-def _power(prepared, terms, omega, forcing, *, belt_dissipation=None, belt_column_work=None, unbalanced_w=None):
+def _power(prepared, terms, omega, forcing):
     """Power account (W), evaluated per face and per interface edge block, independent of the block matrix.
 
     The exact identity used (rulings A5.3, form ii): omega . tau_known = sum_f D_f int |v - v_m|^2 dA
@@ -988,29 +779,18 @@ def _power(prepared, terms, omega, forcing, *, belt_dissipation=None, belt_colum
     to_mantle = scale*math.fsum(float(x) for x in prepared.face_drag*np.einsum(
         'i,fij,fj->f', mantle, prepared.face_tensor, relative))
     supplied = basal+interface+to_mantle
-    column_closure = None
-    if belt_dissipation is not None:
-        # The D2 belt dissipates sum_e f_e.dv_e L_e = 2 S U L_e; the converged Newton balance leaves an unbalanced
-        # torque whose power omega.R is reported separately (bounded by the residual). The belt's column work
-        # sum_cells 2 e S dy L_e differs from 2 S U L_e by the belt's U residual and the kernel's work partition.
-        supplied += belt_dissipation-unbalanced_w
-        column_closure = abs(driving_known-(basal+interface+to_mantle+belt_column_work)) / max(
-            abs(driving_known), basal+interface+abs(to_mantle)+belt_column_work, np.finfo(float).tiny)
     # Rounding is measured at the scale of every evaluated term's magnitude (rounds 1 and 2): the dissipation, the
     # power delivered to the mantle and the mantle-traction power |omega . M omega_m|, so that an exact balance whose
     # driving power is small next to them does not appear to fail.
     traction = terms.get('mantle_traction')
     mantle_power = 0. if traction is None else math.fsum(float(np.dot(omega[i], traction[i]))
                                                           for i in range(len(omega)))
-    scale = max(abs(driving_known), basal+interface+abs(to_mantle)+abs(mantle_power)+(belt_dissipation or 0.))
+    scale = max(abs(driving_known), basal+interface+abs(to_mantle)+abs(mantle_power))
     closure = abs(driving_known-supplied)/scale if scale else 0.
     out = dict(driving_w=driving, basal_dissipation_w=basal, interface_dissipation_w=interface,
                to_mantle_w=to_mantle, closure_relative=closure)
     if regional_w is not None:
         out['regional_reaction_w'] = regional_w
-    if belt_dissipation is not None:
-        out.update(belt_dissipation_w=belt_dissipation, belt_column_work_w=belt_column_work, unbalanced_w=unbalanced_w,
-                   column_closure_relative=column_closure)
     return out
 
 
@@ -1022,7 +802,7 @@ def _general_solve(matrix, rhs):
 
 def _check_condition(largest, smallest):
     if smallest <= 0 or largest/smallest > MAX_CONDITION:
-        error = DrivingRefused('the belt tangent is singular or ill-conditioned', NULLSPACE)
+        error = DrivingRefused('the matrix is singular or ill-conditioned', NULLSPACE)
         error.add_note('largest and smallest singular values: %r, %r' % (float(largest), float(smallest)))
         raise error
 
@@ -1032,112 +812,6 @@ def _solve_conditioned_block(matrix, rhs):
     singular = np.linalg.svd(matrix, compute_uv=False)
     _check_condition(singular[0], singular[-1])
     return np.linalg.solve(matrix, rhs), float(singular[0]), float(singular[-1])
-
-
-def _belt_newton(matrix, known, belt_term, n, omega_start=None, *, with_operator=False, rows=None, back=None):
-    """M omega = b + tau_belt(omega) by exact-tangent Newton on omega (3P unknowns), rulings C1 and C2.
-
-    ``belt_term.evaluate(omega)`` returns the belt torques (n, 3), the exact tangent J = -d tau/d omega (3n, 3n;
-    non-symmetric where dS/dc != 0) and a report. Each step solves (M + J) d = -R by a general solve. The residual is
-    ||M omega - b - tau||_2 / max(||M omega||, ||b||, ||tau||) (the _relative convention), held to NEWTON_RELATIVE,
-    with the relative omega increment at most NEWTON_RELATIVE or cond(M + J) NEWTON_RELATIVE at most 1e-9 (else
-    'unresolved inner solve'). Backtracking halves a step at most NEWTON_HALVINGS times (else 'nonconverged balance',
-    detail 'halvings') and stops when the trial no longer changes omega; a trial the belt kernel refuses is halved,
-    except a tangent that is not representable near U = 0, which refuses by name (detail 'tangent'). The accepted
-    solution's assembled symmetric part of M + J must be positive semidefinite (else 'non-monotone belt response').
-    Zero forcing returns omega = 0 exactly. ``omega_start`` is the start (a committed or iterate value); None starts
-    from the belt-free balance. Nothing is issued on refusal. ``with_operator`` additionally returns the accepted
-    physical M + J and torque-residual vector already calculated by the solve, for partition sensitivity and the
-    work account. At rest no sensitivity operator is returned. Prepared physical row maps are reused directly.
-    """
-    known = np.asarray(known, dtype=float)
-    if rows is not None:
-        matrix = np.asarray(matrix, dtype=float)[np.ix_(rows, rows)]
-        known = known[rows]
-
-    def evaluate(value):
-        if rows is None:
-            return belt_term.evaluate(value.reshape(n, 3))
-        torque, jacobian, report = belt_term.evaluate(value[back].reshape(n, 3))
-        return (np.asarray(torque, dtype=float).reshape(-1)[rows],
-                np.asarray(jacobian, dtype=float)[np.ix_(rows, rows)], report)
-    if not np.any(known):
-        # omega = 0 exactly; the belt is evaluated there (U = 0 on every edge: the continuous zero limit, no kernel
-        # call), so its products are the exact zeros of this balance.
-        torque, jacobian, report = evaluate(np.zeros(3*n))
-        report = dict(report, newton_iterations=0, newton_relative=0., omega_increment=0., condition=None)
-        out = (np.zeros(3*n), 0., np.asarray(torque, dtype=float).reshape(-1), report)
-        if with_operator:
-            residual = (matrix @ out[0]-known)-out[2]
-        if rows is not None:
-            out = (out[0][back], out[1], out[2][back], out[3])
-            if with_operator:
-                residual = residual[back]
-        return out+(None, residual) if with_operator else out
-    if omega_start is None:
-        omega, _ = solve_torque(matrix, known)
-    else:
-        omega = np.array(omega_start, dtype=float).reshape(-1)
-        if omega.shape != (3*n,) or not np.all(np.isfinite(omega)):
-            raise DrivingRefused('the Newton start is one finite angular velocity per plate', INVALID)
-        if rows is not None:
-            omega = omega[rows]
-
-    def residual_of(value):
-        torque, jacobian, report = evaluate(value)
-        torque = np.asarray(torque, dtype=float).reshape(-1)
-        moment = matrix @ value
-        residual = moment-known-torque
-        scale = max(float(np.linalg.norm(moment)), float(np.linalg.norm(known)), float(np.linalg.norm(torque)))
-        return residual, float(np.linalg.norm(residual))/scale, torque, np.asarray(jacobian, dtype=float), report
-    residual, relative, torque, jacobian, report = residual_of(omega)
-    increment, condition = math.inf, None
-    for iteration in range(NEWTON_ITERATIONS):
-        if relative <= NEWTON_RELATIVE and (increment <= NEWTON_RELATIVE or (
-                condition is not None and condition*NEWTON_RELATIVE <= 1e-9)):
-            break
-        step, condition = _general_solve(matrix+jacobian, -residual)
-        alpha = 1.
-        for _ in range(NEWTON_HALVINGS):
-            trial = omega+alpha*step
-            if np.array_equal(trial, omega):
-                break
-            try:
-                trial_state = residual_of(trial)
-            except TectonicsError as exc:   # a trial outside the belt kernel's support is a rejected trial: halve it
-                if getattr(exc, 'detail', None) == 'tangent':
-                    raise                   # a tangent that is not representable near U = 0 refuses by name
-                alpha /= 2
-                continue
-            if trial_state[1] < relative or relative <= NEWTON_RELATIVE:
-                break
-            alpha /= 2
-        else:
-            raise DrivingRefused('the belt balance made no progress in %d halvings' % NEWTON_HALVINGS, NONCONVERGED,
-                                 'halvings')
-        if np.array_equal(trial, omega):
-            if relative <= NEWTON_RELATIVE:
-                increment = 0.
-                break
-            raise DrivingRefused('a Newton step no longer changes omega before the residual is met', UNRESOLVED_INNER)
-        increment = float(np.linalg.norm(trial-omega))/max(float(np.linalg.norm(trial)), np.finfo(float).tiny)
-        omega = trial
-        residual, relative, torque, jacobian, report = trial_state
-    else:
-        raise DrivingRefused('the belt balance did not converge in %d Newton steps' % NEWTON_ITERATIONS, NONCONVERGED)
-    assembled = matrix+jacobian
-    lowest = float(np.linalg.eigvalsh((assembled+assembled.T)/2)[0])
-    if lowest < 0:
-        raise DrivingRefused('the belt response is not monotone at the solution: the symmetric part of M + J is '
-                             'indefinite', NON_MONOTONE)
-    report = dict(report, newton_iterations=iteration, newton_relative=relative, omega_increment=increment,
-                  condition=condition, symmetric_min_eigenvalue=lowest)
-    out = (omega, relative, torque, report)
-    if rows is not None:
-        out = (out[0][back], out[1], out[2][back], out[3])
-        if with_operator:
-            residual = residual[back]
-    return out+(assembled, residual) if with_operator else out
 
 
 def stage_rotations(motion):

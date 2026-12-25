@@ -685,6 +685,10 @@ the inverse map for HIGH. A diagnostic prefinish record alone lacks the live
 geometry and origin binding required for native projection. See [restart
 choices and evidence](../../../docs/DIAGNOSTIC_RESTART.md).
 
+On Windows, keep the path of the run's home folder to 155 characters or fewer. A run
+can add about 100 characters to it, and some of its steps stop when a path nears 260,
+even with Windows' long-path setting on.
+
 The interval-1 producer can likewise be seeded with run A's initial
 measurements. In a diagnostic tree a seed that fails (another store pin, an
 unreadable receipt, a failed copy) is also a miss: any measurement store and
@@ -701,7 +705,7 @@ check the move-aside, the miss record, the refusals and the gate; no run has
 exercised a seed miss.
 
 The runtime cleanup after dev44 moves repeated work within those existing
-checks. Moving-face and belt geometry reuse data already decoded or assembled
+checks. Moving-face geometry reuses data already decoded or assembled
 for the same support. Exact circulation carries each selected face's encoded
 deviation into its positive transfer and gives each output its own list.
 Coarse exterior transport reads the offer ID and duration from the checked

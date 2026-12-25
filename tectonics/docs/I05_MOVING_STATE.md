@@ -20,7 +20,6 @@ citations and ruled by the coordinator (4 October 2026); this document records t
 | --- | --- |
 | `integration_material.py` | records, transport, the I02 attachment hooks |
 | `integration_thermal.py` | heat, lateral contacts, the MC-06 reproduction |
-| `integration_properties.py` | P1, P2 and the carried P3 |
 | `integration_basal.py` | the MC-04 open-base reproduction and its I02 transfers |
 | `integration_splits.py` | the I03 history split |
 
@@ -37,8 +36,7 @@ citations and ruled by the coordinator (4 October 2026); this document records t
    - it transports over the step's own rows;
    - it then conducts heat, if declared;
    - it then commits raw-history increments, uniform within each cohort.
-3. **Properties at the state's own time.** P1 columns and the P2 strength state come from one moving state, so they
-   share one endpoint. P3 is carried.
+3. **A reference-mass guard.** Each column's reference mass must match its I03 piece (section 7).
 4. **Basal exchange.** The open-base strip and its accounts are reproduced from the I01 tool. Its I02 `Transfer`s are
    whole-stock amounts, scaled by the declared attached-window length.
 5. **Persistence.** The I02 ledger attaches the moving state beside its network (`Ledger.create(..., moving=)`).
@@ -265,7 +263,6 @@ Option (a), an extended MC-06 bound for moving geometry, is not built.
 
 - **Ruling (d) of 4 October 2026.** R-6 is deferred to I05b/I07, and the belt record is not built in I05a.
 - **P4** stays reserved and refuses `unsupported`; a test pins the code.
-- **I04.3** must not depend on P4.
 - No producer of a necking chain exists before I07, and nothing in I05.1–I05.3 consumes one.
 - The shape the digests support is recorded for that ruling:
   - ordered columns of fixed material width `dX_i`, stretch `λ_i`, per-column `T` and `κ`, and a per-column clock;
@@ -445,10 +442,8 @@ faces meet in one receiver. Increments take five values per interval, by a deter
 - **What bounds it** (ruling of 4 October 2026):
   - trench consumption;
   - the existing work and memory budgets, which refuse by name. No new limit number is set.
-  - I04b controls measure and report pieces per face at every interval.
-- **Consequence.** A mixed face is refused by lateral conduction. P1 admits it only as an `fv-cell-mean` column of
-  bitwise-equal layer structure (§7). The lasting fix is the main open owner decision: Lagrangian material-point
-  histories, I03 sub-face geometry or conforming faces.
+- **Consequence.** A mixed face is refused by lateral conduction. The lasting fix is the main open owner
+  decision: Lagrangian material-point histories, I03 sub-face geometry or conforming faces.
 
 **Regional returns and splits** (splits-2).
 - A split changes the interval's forcing identity: `history_splits` is kept in the bridges' `_forcing_id`, with no new
@@ -573,63 +568,16 @@ workspace it retains.
 - **Repairs of 4 October 2026** (§2 R-2, R-3): the maximum principle at a ratio of 0.89; a shared boundary of two
   edges; a certificate on the state's own network; the carried bound; nodes outside their faces or for unknown faces.
 
-## 7. Properties (I05.3)
+## 7. The reference-mass guard (I05.3)
 
-**P1** (`moving_columns`). This is the I04/I05 port record's P1 on the trace support.
-- **Header.** Part A names this state, its network, frame and datum, with
-  `endpoint_s = interval[2] =` the state's own time and `interval[0] =` its step.
-  The coupled I04b route instead names the interval's parent as `parent_state_id`
-  and binds the candidate endpoint through its network and `moving_id`, with
-  `endpoint_s = interval[3] =` the state's time and `interval[1] =` its step.
-  - An endpoint matching neither supported start nor end refuses `unsupported`, with I04's evaluation label.
-  - A foreign parent on the start route, or a foreign network, frame, parameter or datum, refuses `stale identity`, with that field as detail.
-- **Provenance.** P1 and P2 are issued with `parameter_id` the `moving_id` they are computed from. A header naming
-  another moving state refuses `stale identity` (detail `parameter_id`), so columns from two moving states cannot pass
-  as one.
-- **Family datum** (review basal-04). If any cohort comes from a starting family (its I03 origin is the family
-  schema's), P1 and P2 apply I04a's v1 family gate: `ρ_m` and `T_ref` must be exactly 3300 kg/m³ and 293.15 K, or
-  they refuse `stale identity` (detail `datum_id`). A test refuses each field alone: a datum differing only in `ρ_m`,
-  and datums differing only in `T_ref` (273.15 K, and 293.15 K plus one ulp) (RB-3).
-- **Face.** The face beside each trace point must hold one cohort piece, or several admitted by the `fv-cell-mean`
-  amendment below. Otherwise it refuses `unresolved column` (D-P2).
-- **Layers**, bottom to top: current thickness; the cohort's fixed `ρ_ref` and `α`; the sublayer's finite-volume mean
-  temperature as both boundary temperatures. This is the piecewise-constant case of the `I01_GPE` representation.
-- **Mixed faces: `fv-cell-mean`** (amendment of 4 October 2026, recorded in `I04_I05_PORTS.md`).
-  - **Source route.** This automatic labelled-mean rule describes the primary
-    `tectonics/src` implementation. The composed-r2 successor defaults to exact
-    trace extraction (`allow_cell_mean=False`) and requires explicit
-    `allow_cell_mean=True` for this approximation. Published composed I04 feedback
-    uses material-resolved traces with the exact default; a legacy cell-mean
-    control must opt in. See the [shared port record](I04_I05_PORTS.md#d-p2-mapping-i04-supports-to-i05-material-points).
-  - **When admitted.** A face holding several pieces is admitted only when every piece has bitwise-equal layer
-    structure: the same material, phase, `ρ_ref`, `α` and `cp` per sublayer, and identical tuples of sublayer
-    thicknesses and depths, not equal within a tolerance. The thickness tuple is compared as well as the depths
-    (round 2), so no rounding of the cumulative sum can hide a thickness difference.
-  - **The column.** Per sublayer, its temperature is the caloric inverse of the exact mean specific enthalpy
-    `ΣH_i / Σ(ρ t A)_i`, formed in rationals from the stored heat and rounded once. This is the enthalpy-consistent
-    first-order finite-volume cell average, and it conserves heat. Pieces of equal temperature therefore give exactly
-    their own column, by the monotonicity of rounding.
-  - **The record.** The representation flag and the sorted contributing cohort set are carried per point
-    (`Columns.representation`) and bound into `port_id`. A P1 without mixed faces keeps its old record and identity.
-    A representation of all None is normalised to None, so one value has one identity (P1-NOTE-3).
-  - **I04b's obligation.** The flag says which points are cell means; recording which trace indices a downstream
-    consumer used from them is I04b's obligation, not P1's.
-  - **What it does not touch.** Histories and kappa stay per piece (P2, P6), so no history is averaged. This
-    supersedes "columns are never averaged" (I05-10) for this case only.
-  - **Refusals.** A different layer structure still refuses `unresolved column`.
-  - **Controls** (predeclared, tested):
-    - identical pieces give the single-piece column bit for bit;
-    - a two-piece face gives the exact enthalpy mean. This pins the mean only to rounding: under bitwise-equal
-      structure `ΣH/Σ(ρ t A)` equals the area-weighted temperature mean in real arithmetic, so on this fixture a
-      float or area-weighted mean rounds to the same bits. The exact formation is the code's; the control does not
-      separate it (review P1-NOTE-2);
-    - a layer-structure mismatch refuses, including pieces whose depths are bitwise equal but whose thicknesses
-      differ by one ulp in a sublayer;
-    - each piece of a mixed face is still guarded (below).
+I05's producers of P1 (`moving_columns`), P2 (`strength_port`) and the carried rigidity P3 (`carried_core`) served only
+I04b's reduced line belts and are retired with them ([Retired code](../../docs/RETIRED.md)). Their method is in the
+[last published version](https://github.com/Atlantispy/atlas/blob/c9e05349fada3dbd346dbc1e3b6b59897788b1ff/tectonics/docs/I05_MOVING_STATE.md#7-properties-i053). The guard below stays.
+
 - **Inventory guard.** `Σ ρ_ref t A` per phase must equal the piece's I03 mass within
   `(3.5 + (k + 1)) ε` relative, with `k` the steps since the moving state was declared (`step − declared_step`).
   `declared_step` is in the record and in the moving identity, so `k` is the same after a reopen. Beyond the bound,
-  P1 and P2 refuse `incompatible support` (detail `reference mass`).
+  it refuses `incompatible support` (detail `reference mass`).
   - **This is a re-derivation** of the approved `4(n+2) ε` guard, which miscounted the roundings (review basal-05,
     coordinator ruling (B) of 4 October 2026). It is not a change made after results.
   - **The I05 side is 3.5 ε, independent of n.** Each row rounds `V/A`, `/H` (`H` itself an `fsum`, one rounding),
@@ -638,72 +586,28 @@ workspace it retains.
     each, so `M/V` gains at most ε per interval. Over `k` intervals and the declaration's own rounding, the worst case
     adds linearly.
   - **Measured.** A 20-interval run of plate A turning 0.25° between a ridge and a trench drifted at most 1.924 ε,
-    against a bound of 24.5 ε; it is a test. The review's own probe measured 5.33 ε after 175 intervals.
+    against a bound of 24.5 ε. The review's own probe measured 5.33 ε after 175 intervals.
   - **Still tight.** Even at `k = 1000` the bound is about 2.3e-13, far below any density inconsistency the guard
     exists to catch.
-  - **Tests** pin the formula at `k = 0` and `k = 10`, a perturbation just beyond the step-`k` bound (refused), one
-    within it (passing), and the identity binding of `declared_step`.
-  - **The wiring of `k`** (P1-SHOULD-1). One state at step 20 is issued twice, as declared at step 20 (`k = 0`) and
-    at step 0 (`k = 20`), with densities 12 ε high: between `inventory_bound(0)` and `inventory_bound(20)`. P1 and P2
-    refuse the first and issue the second, so `k` is the steps since declaration, not the absolute step.
+  - **Tests** pin the formula at `k = 0` and `k = 10`, a perturbation just beyond the step-`k` bound (refused) and one
+    within it (passing).
   - **Declaration and birth use the same guard** (RB-2, below). A test declares records over a range of density
-    offsets: each admitted one passes P1 and P2 at once, and each refused one names `reference mass`. Births over a
-    range of offsets are admitted only where P2 then issues at the endpoint, and each check fires on its own: a birth
-    column 4 ε dense passes the supply check and is refused by P1's guard on the born piece, while 6 ε and 12 ε (both
-    within the old `4(n+2) ε = 24 ε`) are refused by the supply check itself.
-  - **Per piece on a mixed face** (P1-NOTE-2). On an `fv-cell-mean` face, a second piece whose density is 30 ε high
-    (issued without the declaration's checks) still refuses the face's column.
-
-**P2** (`strength_port`). The amendment of 4 October 2026 to the port record.
-- **Support:** the piece support `atlas.i05-piece-support.v1`.
-- **Per piece and sublayer, bottom to top:**
-  - thickness and temperature;
-  - the lithostatic vertical stress at the bottom and top of the sublayer. It is integrated from zero at the column's
-    top with `ρ_ref(1 − α(T − T_ref,datum))` and the datum's gravity; it is not a mean pressure;
-  - the declared pore pressure;
-  - material and creep law;
-  - raw `kappa` on the same material-point support P6 uses.
-- **Healing:** only `atlas.i04-healing-none.v1` is admitted.
-- **Inventory guard.** Each column must pass P1's guard, because P2 uses the same representation. The first build
-  issued stresses from columns P1 refused; the verification found that, and it is now refused and tested.
+    offsets: some are admitted, and each refused one names `reference mass`. Births over a range of offsets are
+    refused by the guard on the born piece from 4 ε.
 
 **Declaration ties the record to the I03 mass** (review basal-02).
-- `declare_moving` checks every declared piece with P1's own row arithmetic (`ρ_ref (h0 · ratio) A`, then `fsum`)
-  and P1's bound at `k = 0`, `inventory_bound(0) = 4.5 ε`: per phase, `Σ ρ_ref t A` must equal the piece's I03 mass
+- `declare_moving` checks every declared piece with the row arithmetic `ρ_ref (h0 · ratio) A`, then `fsum`,
+  and the bound at `k = 0`, `inventory_bound(0) = 4.5 ε`: per phase, `Σ ρ_ref t A` must equal the piece's I03 mass
   within it, else `incompatible support` (detail `reference mass`). A record whose density contradicts the I03
-  material therefore refuses at declaration, not intervals later at P1.
+  material therefore refuses at declaration, not intervals later.
 - **Same guard, same bound** (RB-2 and P1-SHOULD-2, 4 October 2026). The first build checked declaration within
-  `4(n+2) ε`, which is wider than P1's guard at `k = 0`, so a declared record could pass declaration and be refused by
-  P1 at once. Declaration now uses P1's guard at `k = 0`, so every declared record passes P1 at its declared step. A
+  `4(n+2) ε`, which is wider than the guard at `k = 0`. Declaration now uses the guard at `k = 0`. A
   born piece is checked by the same guard at its birth step (`k = step − declared_step`), and `_check_birth`'s mass
   tolerance is `inventory_bound(0)`. This narrows a tolerance; it relaxes nothing.
-- The guard is still tested, through a state issued without the declaration's checks, as a restored or drifted state
-  would be.
 - **Deviation from the approved I05-3 schema, recorded for the coordinator.** That schema cross-checked I03 enthalpy
   against I05 heat "exactly, same basis". The code instead requires an I03 material with no enthalpy basis
   (`incompatible support` otherwise), so I05 is the single owner of heat. This mass check is the tie that remains
   between the I05 record and the I03 material.
-
-**P3** (`carried_core`) is the declared core, carried unchanged.
-- **Declaration checks.** It first passes the `I01_ELASTIC_CORE.md` §6 declaration checks in that section's order,
-  as a package reproduction of the tool's `elastic_core`:
-  - placement absent;
-  - several cores, layers or array-valued fields;
-  - wrong fields, non-finite, boolean or text numbers, `a ≥ b`, `E ≤ 0`, `ν` outside (−1, ½), empty texts, another
-    depth reference, an unrepresentable `D` or `c`;
-  - `a < 0`.
-  A parity test compares the codes with the tool's over the verification's cases.
-- **Rock check.** Its base must then lie within the rock of every P1 column, else `REFUSED_CORE_OUTSIDE_ROCK`.
-- `Te`, `D` and `c` are never accepted, and nothing is derived.
-
-**Direction controls** (predeclared, ruling I05-10). Heating a cohort by +ΔT:
-- keeps reference mass bitwise;
-- lowers the effective load;
-- raises the surface;
-- raises a single uniformly heated layer's anomaly when `r > r_m/2`;
-- raises the P2 temperature by ΔT and lowers the vertical stress below it.
-
-P1 from a moving state feeds I04's `trace_anomaly` unchanged.
 
 ## 8. Basal exchange (I05.3, MC-04)
 
@@ -849,7 +753,7 @@ The focused counts:
 | --- | --- |
 | `test_i05_transport` | 17 |
 | `test_i05_heat` | 24 |
-| `test_i05_properties` | 23 |
+| `test_i05_properties` | 23 (6 remain since the P1 to P3 producers were retired) |
 | `test_i05_basal` | 13 |
 | `test_i05_ledger` | 13 |
 | `test_i03_history_split` | 10 |
@@ -873,14 +777,12 @@ The candidate counts are not a new run or a current-source receipt.
 - **A finite exterior source across intervals** is bounded only by the caller's per-interval accounts (§8).
 - **Regional returns** carry no rows, so per-piece I05 content cannot follow them. This is an I07 requirement.
 - **No cp(T) law** is admitted. The caloric structure is ready for one.
-- **Lie splitting is first order in time.** Coupled time refinement belongs to I05.5 and I04.4, with a criterion
+- **Lie splitting is first order in time.** Coupled time refinement belongs to I05.5, with a criterion
   predeclared on that basis.
 - **The prism convention** omits the wedge factor, about `z/R` in capacity and thickness (§2 R-2).
 - **The drained law** is not applied on moving columns; its memory is carried.
-- **The belt record (R-6)** is deferred to I05b/I07 (ruling (d)). P4 refuses `unsupported`, and I04.3 must not depend on
-  it.
+- **The belt record (R-6)** is deferred to I05b/I07 (ruling (d)). P4 refuses `unsupported`.
 - **Stock-linked I03 materials** carry an enthalpy basis, so they cannot attach I05 heat in v1.
-- **P2 consumers** are I04 Part B's. The pressure closure that consumes `σ_v` is theirs.
 - **I05.4** (phase and supply) and **I05.5** (production joins, refinement, resumed parity on a production case) are
   not started.
 

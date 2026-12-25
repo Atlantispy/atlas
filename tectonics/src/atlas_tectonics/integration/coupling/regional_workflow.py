@@ -257,9 +257,9 @@ class RegionalWorkflow:
     def advance(self, duration_s, **driving):
         self._refresh()
         parent, state = self._head, self._state
-        from atlas_tectonics.integration.feedback import regional_interval
-        feedback = regional_interval(self._owner, state, duration_s, budget=self._budget, **driving)
-        advanced, heat_sources = feedback.advance, feedback.heat_sources
+        from atlas_tectonics.integration.heat.mechanical_heat import mechanical_heat_sources
+        advanced = self._owner.advance(state, duration_s, **driving)
+        heat_sources = mechanical_heat_sources(self._owner, state, advanced, budget=self._budget)
         self._owner._bound(advanced.state)
         key = _key('successor', parent['key'])
         row = dict(schema=SCHEMA, workflow_id=self.workflow_id, key=key, kind='successor',

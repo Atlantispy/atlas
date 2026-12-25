@@ -41,6 +41,26 @@ def _name(value, label):
 
 
 @dataclass(frozen=True, slots=True)
+class CreepLaw:
+    """The I01 creep mechanisms of one creep_law_id: one to four (a, n, energy, volume, grain exponent) records, a
+    already in SI invariant convention (no second conversion; I01_COLUMN)."""
+    mechanisms: tuple
+    source: str
+
+    def __post_init__(self):
+        clean = []
+        for item in self.mechanisms:
+            clean.append(tuple(sorted((k, float(v)) for k, v in item.items())))
+        object.__setattr__(self, 'mechanisms', tuple(clean))
+
+    def dicts(self):
+        return [dict(item) for item in self.mechanisms]
+
+    def record(self):
+        return dict(mechanisms=self.dicts(), source=self.source)
+
+
+@dataclass(frozen=True, slots=True)
 class RadialPlasticity3D:
     """Explicit 3D input convention, not converted/calibrated 2D parameters.
 

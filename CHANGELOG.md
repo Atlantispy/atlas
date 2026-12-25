@@ -3,6 +3,18 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev767 - 2026-12-25
+
+### Removed
+
+- The older boundary-force calculation is gone: line belts that resisted plate motion, and the loop that solved motion and rock state together with them. No Atlas route used it; the solved region returns this resistance instead. Its tests, controls and documentation went with it, including five slow tests that took about an hour in total. (#144)
+- The earlier wall-pressure route behind it is gone too: a boundary pressure trace, two corrections and a turned force frame. Nothing called it. Each interval already gets its wall pressure from `differential_pressure`. (#144)
+- Saves are unaffected. Histories saved by the old calculation still open. Plate balances that didn't use belts keep the same identities and results.
+
+### Documentation
+
+- The reader guide now gives the longest safe home folder path for a run on Windows: 155 characters. (#144)
+
 ## 0.1.0.dev766 - 2026-12-25
 
 ### Changed
@@ -96,7 +108,7 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 
 ### Fixed
 
-- From the second interval on, Atlas recognises more geometric pieces that only touch, and drops them. This applies where a plate has kept turning about the same axis. In a saved second interval, the corrected check keeps 17,042 of 36,410 pieces, including all 1,216 that hold material. In one matched run of that interval, its main step took 704 seconds instead of 914, and peak memory fell from 5.32 to 4.20 GB. Of 239 saved arrays, 222 were identical. The largest temperature difference was 4.1e-14 K (#145).
+- From the second interval on, Atlas recognises more geometric pieces that only touch, and drops them. This applies where a plate has kept turning about the same axis. In a saved second interval, the corrected check keeps 17,042 of 36,410 pieces, including all 1,216 that hold material. In one matched run of that interval, its main step took 704 seconds instead of 914, and peak memory fell from 5.32 to 4.20 GB. Of 239 saved arrays, 222 were identical. The largest temperature difference was 4.1e-14 K. Volume changed in 14 of 1,216 cells, by at most 6.9e-18 m3, and energy in 65, by at most 3.7e-12 J. The largest relative change, 2.7e-12, was in cells that hold almost nothing (#145).
 
 ## 0.1.0.dev753 - 2026-12-25
 

@@ -4,9 +4,8 @@ The record is tectonics/docs/I04_I05_PORTS.md. Every port value carries one head
 endpoint, I03 network and support identities, datum, model/parameter identity, frame, owner, producer); a missing
 required value refuses and is never read as zero. P1 carries an explicit unknown mask per point; P5 has none, because
 every plate of its balance has a value. Ports carry values, not transfers: every debit and credit still goes through
-the I02 ledger once. P2 and P3 are I05's (integration_properties); P4 is reserved; P6 and P7 (I04.3, the D2 belt's
-increment and dissipation) and P9 (I04.4, the boundary reaction for I07/I09) are coded here and issued by
-integration_feedback; P8 is not issued (no admitted open-base strip).
+the I02 ledger once. Only P1 and P5 are issued; the old line-belt route that issued P2, P3, P6, P7 and P9 is retired
+(docs/RETIRED.md).
 
 P1 support is the plate-boundary trace: one point at the midpoint of every boundary edge, on each side. The GPE
 torque on a rigid plate is a boundary integral (integration_driving), so these are the only columns it needs.
@@ -15,31 +14,23 @@ SPDX-License-Identifier: AGPL-3.0-only
 """
 from dataclasses import dataclass, field
 import math
-import sys
 from numbers import Real
 
 import numpy as np
 
 from atlas_tectonics.integration.geometry import sphere as S
 from . import state as _state
-from atlas_tectonics._validation import TectonicsError, _replay_fsum
+from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics._validation import frozen_contiguous as _frozen
-from atlas_tectonics.integration.resources import select_budget
-from atlas_tectonics.integration.resources import check_event_or_callable
 from atlas_tectonics.integration.resources import json_sha256
 from atlas_tectonics.materials.materials import _json
 
 
 SCHEMA = 'atlas.i04-port.v1'
 TRACE_SUPPORT = 'atlas.i04-trace-support.v1'
-MATERIAL_TRACE_SUPPORT = 'atlas.i05-material-trace-support.v1'
 PLATE_SUPPORT = 'atlas.i04-plate-support.v1'
 # Water depths are admitted only from a labelled test input ('test:' prefix) or a declared D5 producer. No D5
 # producer exists yet (I08), so the producer list is empty.
-PIECE_SUPPORT = 'atlas.i05-piece-support.v1'      # P6 and P7: the endpoint state's (face, cohort) pieces
-REACTION = 'atlas.i04-boundary-reaction.v1'      # P9, on the P1 trace support
-HEAT_NOT_CONVERTED = 'atlas.i04-dissipation-not-heated.v1'   # IN-05 v1: P7 reported, not booked as heat
-REPRESENTATIONS = ('fv-cell-mean',)  # P1 amendment of 4 October 2026: a face of bitwise-equal layer structure
 MAX_LAYERS = 32          # the retained I01 GPE column bound (cases/i01_gpe_v1.json max_layers)
 
 MISSING_VALUE = 'missing value'
@@ -148,10 +139,6 @@ class TraceSupport(_state._Immutable):
     midpoint: np.ndarray = field(repr=False)
     nu_left: np.ndarray = field(repr=False)
     plates: tuple = field(repr=False)
-    material_id: object = None
-    piece_keys: object = field(default=None, repr=False)
-    patch_ids: object = field(default=None, repr=False)
-    original_edges: object = field(default=None, repr=False)
 
     def __init__(self, *args, **kwargs):
         raise TypeError('TraceSupport is issued by trace_support()')
@@ -197,50 +184,7 @@ def trace_support(network):
                   point_order='edge-major; left then right', sides=[LEFT, RIGHT])
     return _state._issue(TraceSupport, network_id=network.network_id, support_id=S._identity(_json(record), arrays),
                          radius_m=float(network.sphere.radius_m), boundary_ids=ids, plates=tuple(owners),
-                         material_id=None, piece_keys=None, patch_ids=None, original_edges=None,
                          **dict(arrays))
-
-
-def material_trace_support(sphere, *, base=None, lease=None, segment_bytes=0):
-    """Exact piecewise-material trace, split at contacts on either side of each edge.
-
-    The spherical support producer owns geometric admission. This adapter binds
-    its sided material/patch identities to the actual subarcs consumed by P1 and
-    the analytic GPE boundary integral. It never reconstructs missing support from
-    a cell average. The original edge map is retained for non-P1 consumers.
-    ``base`` is the network's own ``trace_support``, where the caller has it.
-    """
-    from . import support as support_geometry
-
-    base = trace_support(sphere.network) if base is None else base
-    groups = support_geometry.material_trace_segments(sphere, lease=lease, segment_bytes=segment_bytes)
-    starts, ends, rows, owners, keys, patches, original = [], [], [], [], [], [], []
-    for edge, segments in enumerate(groups):
-        for segment in segments:
-            a, b = np.asarray(segment.start_direction, dtype=float), np.asarray(segment.end_direction, dtype=float)
-            starts.append(a)
-            ends.append(b)
-            rows.append(int(base.edge_boundary[edge]))
-            owners.append(base.plates[edge])
-            keys.append((segment.left_piece, segment.right_piece))
-            patches.append((segment.left_patch, segment.right_patch))
-            original.append(edge)
-    a, b = np.asarray(starts), np.asarray(ends)
-    total = a+b
-    middle = total/np.linalg.norm(total, axis=1)[:, None]
-    # Subarcs retain their parent's great-circle conormal, avoiding renormalising
-    # a short cross product at a thin surviving material contact.
-    normal = np.asarray([base.nu_left[e] for e in original])
-    arrays = (('edge_boundary', _frozen(rows, np.int64)), ('start', _frozen(a, float)),
-              ('end', _frozen(b, float)), ('midpoint', _frozen(middle, float)),
-              ('nu_left', _frozen(normal, float)))
-    record = dict(schema=MATERIAL_TRACE_SUPPORT, base_support_id=base.support_id,
-                  material_id=sphere.material.material_id, original_edges=original,
-                  piece_keys=keys, patch_ids=patches)
-    return _state._issue(TraceSupport, network_id=base.network_id, support_id=S._identity(_json(record), arrays),
-                         radius_m=base.radius_m, boundary_ids=base.boundary_ids, plates=tuple(owners),
-                         material_id=sphere.material.material_id, piece_keys=tuple(keys),
-                         patch_ids=tuple(patches), original_edges=tuple(original), **dict(arrays))
 
 
 @dataclass(frozen=True, init=False, eq=False, slots=True)
@@ -264,7 +208,6 @@ class Columns(_state._Immutable):
     water_source: object
     sources: tuple
     port_id: str
-    representation: object = None
 
     def __init__(self, *args, **kwargs):
         raise TypeError('Columns are issued by columns_port()')
@@ -282,15 +225,12 @@ class Columns(_state._Immutable):
 
 
 def columns_port(header, offsets, thickness_m, reference_density_kg_m3, alpha_per_k, bottom_temperature_k,
-                 top_temperature_k, *, unknown=None, sources, water_depth_m=None, water_source=None,
-                 representation=None):
+                 top_temperature_k, *, unknown=None, sources, water_depth_m=None, water_source=None):
     """Issue one P1 value. Every known column needs 1..32 layers; values are copied and frozen.
 
     ``sources`` names, per point, the declared material or provenance (a nonblank name). Water depth requires a
     ``water_source`` that is a 'test:'-prefixed label (with a nonblank label after the prefix) or a declared D5
-    producer (none exists yet); any other source is refused. ``representation`` (I05 amendment of 4 October 2026) is
-    None, or per point None (one piece's own column) or (REPRESENTATIONS member, sorted contributing cohort names);
-    when given it is recorded and bound into ``port_id``, and when absent the record is unchanged.
+    producer (none exists yet); any other source is refused.
     """
     offsets = np.asarray(offsets)
     counts = np.diff(offsets)
@@ -315,16 +255,8 @@ def columns_port(header, offsets, thickness_m, reference_density_kg_m3, alpha_pe
     if water is not None:
         arrays.append(('water_depth_m', water))
     record = dict(header=header.record(), units=COLUMN_UNITS, sources=list(sources), water_source=water_source)
-    if type(representation) is tuple and all(entry is None for entry in representation):
-        representation = None             # one value, one identity: no point is a cell mean (P1-NOTE-3)
-    if representation is not None:
-        for entry in representation:
-            if entry is not None:
-                for name in entry[1]:
-                    _name(name, 'contributing cohort')
-        record['representation'] = [None if entry is None else [entry[0], list(entry[1])] for entry in representation]
     return _state._issue(Columns, header=header, water_depth_m=water, water_source=water_source, sources=sources,
-                         port_id=S._identity(_json(record), arrays), representation=representation,
+                         port_id=S._identity(_json(record), arrays),
                          **{name: array for name, array in arrays if name != 'water_depth_m'})
 
 
@@ -343,10 +275,9 @@ class PlateMotion(_state._Immutable):
     balance_id: str
     evaluation: str
     port_id: str
-    coupling_residual: object = None
 
     def __init__(self, *args, **kwargs):
-        raise TypeError('PlateMotion is issued by integration_driving.motion_port() or the coupled issuer')
+        raise TypeError('PlateMotion is issued by integration_driving.motion_port()')
 
     @property
     def duration_s(self):
@@ -356,260 +287,14 @@ class PlateMotion(_state._Immutable):
         return self.omega_rad_s[self.plate_ids.index(plate_id)].copy()
 
 
-def _plate_motion(header, plate_ids, omega_rad_s, *, frame_id, balance_id, evaluation, coupling_residual=None):
-    """Private: P5 is issued only through integration_driving.motion_port, from a Balance, or by the coupled issuer
-    (integration_feedback), which records its fixed-point residual (absent from Part A records)."""
+def _plate_motion(header, plate_ids, omega_rad_s, *, frame_id, balance_id, evaluation):
+    """Private: P5 is issued only through integration_driving.motion_port, from a Balance."""
     omega = np.asarray(omega_rad_s)
     _name(frame_id, 'frame')
     _name(evaluation, 'evaluation')
     omega = _frozen(omega, float)
     record: dict[str, object] = dict(header=header.record(), units=MOTION_UNITS, plate_ids=list(plate_ids), frame_id=frame_id,
                   balance_id=balance_id, evaluation=evaluation)
-    if coupling_residual is not None:
-        coupling_residual = float(coupling_residual)
-        record['coupling_residual'] = coupling_residual
     return _state._issue(PlateMotion, header=header, plate_ids=plate_ids, omega_rad_s=omega, frame_id=frame_id,
-                         balance_id=balance_id, evaluation=evaluation, coupling_residual=coupling_residual,
+                         balance_id=balance_id, evaluation=evaluation,
                          port_id=S._identity(_json(record), (('omega_rad_s', omega),)))
-
-
-# ---------------------------------------------------------------------------------------------------------------
-# P6, P7 (I04.3) and P9 (I04.4). Rows run bottom to top within each piece, with offsets as P2.
-
-INCREMENT_UNITS = dict(kappa_increment='1', bound='1')
-DISSIPATION_UNITS = dict(creep_energy_j_m3='J/m3', plastic_energy_j_m3='J/m3')
-REACTION_UNITS = dict(velocity_jump_m_s='m/s', traction_left_n_m='N/m', edge_length_m='m')
-
-
-def _rows(header, port, pieces, offsets, arrays, label):
-    offsets = np.asarray(offsets)
-    out = [('offsets', _frozen(offsets, np.int64))]
-    for name, value in arrays:
-        value = np.asarray(value)
-        out.append((name, _frozen(value, float)))
-    return out
-
-
-@dataclass(frozen=True, init=False, eq=False, slots=True)
-class MechanicalIncrement(_state._Immutable):
-    """P6: the raw-kappa increment of the interval per endpoint piece and sublayer (bottom to top), from the D2
-    integration (D-P1), with its ceiling 2 dt e of the same finite-volume mean. Increments are never negative and
-    never above the ceiling."""
-    header: Header
-    pieces: tuple
-    offsets: np.ndarray = field(repr=False)
-    kappa_increment: np.ndarray = field(repr=False)
-    bound: np.ndarray = field(repr=False)
-    port_id: str
-
-    def __init__(self, *args, **kwargs):
-        raise TypeError('MechanicalIncrement is issued by integration_feedback')
-
-    def increments(self):
-        """((face, cohort), values top down) pairs: the I05 MovingAdvance order (the cohort record's)."""
-        out = []
-        for i, piece in enumerate(self.pieces):
-            values = self.kappa_increment[int(self.offsets[i]):int(self.offsets[i+1])][::-1]
-            out.append((piece, tuple(float(v) for v in values)))
-        return tuple(out)
-
-
-def _mechanical_increment(header, pieces, offsets, kappa_increment, bound):
-    arrays = _rows(header, 'P6', pieces, offsets, (('kappa_increment', kappa_increment), ('bound', bound)), 'P6')
-    values, ceiling = arrays[1][1], arrays[2][1]
-    record = dict(schema=SCHEMA, header=header.record(), units=INCREMENT_UNITS, pieces=[list(p) for p in pieces])
-    return _state._issue(MechanicalIncrement, header=header, pieces=pieces, offsets=arrays[0][1],
-                         kappa_increment=values, bound=ceiling, port_id=S._identity(_json(record), arrays))
-
-
-@dataclass(frozen=True, init=False, eq=False, slots=True)
-class Dissipation(_state._Immutable):
-    """P7: the interval's creep and plastic energies per endpoint piece and sublayer (J/m3, the line-quadrature
-    deposit of the belt cells), from the same integration as P6. The per-edge belt power is a D1/P9 diagnostic, not a
-    P7 field. ``heat_rule`` names the IN-05 rule; in v1 it is HEAT_NOT_CONVERTED: dissipation is reported and enters
-    the power account, but is not booked as heat."""
-    header: Header
-    pieces: tuple
-    offsets: np.ndarray = field(repr=False)
-    creep_energy_j_m3: np.ndarray = field(repr=False)
-    plastic_energy_j_m3: np.ndarray = field(repr=False)
-    heat_rule: str
-    port_id: str
-
-    def __init__(self, *args, **kwargs):
-        raise TypeError('Dissipation is issued by integration_feedback')
-
-
-def _dissipation(header, pieces, offsets, creep, plastic, heat_rule):
-    arrays = _rows(header, 'P7', pieces, offsets, (('creep_energy_j_m3', creep),
-                                                   ('plastic_energy_j_m3', plastic)), 'P7')
-    record = dict(schema=SCHEMA, header=header.record(), units=DISSIPATION_UNITS, pieces=[list(p) for p in pieces],
-                  heat_rule=heat_rule)
-    return _state._issue(Dissipation, header=header, pieces=pieces, offsets=arrays[0][1],
-                         creep_energy_j_m3=arrays[1][1], plastic_energy_j_m3=arrays[2][1], heat_rule=heat_rule,
-                         port_id=S._identity(_json(record), arrays))
-
-
-@dataclass(frozen=True, init=False, eq=False, slots=True)
-class BoundaryReaction(_state._Immutable):
-    """P9 (atlas.i04-boundary-reaction.v1): the work-conjugate boundary reaction on the oriented P1 trace support.
-
-    Per trace edge: the velocity jump v_R - v_L at the midpoint (m/s), the line traction on the left plate (N/m; the
-    right plate takes the opposite) and the edge length (m); ``owned`` marks the edges whose reaction this value
-    carries (the reduced belt's). The left torque is R sum m x f L, the power sum f.dv L: the same midpoint quadrature
-    as the D1 belt term, so a regional replacement returning tractions here enters D1 as exactly these torques."""
-    header: Header
-    owned: tuple
-    velocity_jump_m_s: np.ndarray = field(repr=False)
-    traction_left_n_m: np.ndarray = field(repr=False)
-    edge_length_m: np.ndarray = field(repr=False)
-    port_id: str
-
-    def __init__(self, *args, **kwargs):
-        raise TypeError('BoundaryReaction is issued by integration_feedback')
-
-    def power_w(self):
-        """sum f.dv L over the owned edges: the belt's dissipation (no sign is imposed on regional reactions)."""
-        mask = np.asarray(self.owned, dtype=bool)
-        return math.fsum(float(x) for x in np.einsum('ij,ij->i', self.traction_left_n_m[mask],
-                                                     self.velocity_jump_m_s[mask])*self.edge_length_m[mask])
-
-    def torques(self, plate_ids, plates, radius_m, midpoints, *, budget=None, cancel=None):
-        """Original rounded edge torques, accurately reduced on each output plate.
-
-        Native binary64 rows use compact original-order incidences. Exceptional
-        lanes retain ordered NumPy arithmetic; a widened row selects that original
-        vector route for the entire call, without evaluating any product twice.
-        """
-        check_event_or_callable(cancel, 'constitutive work cancelled')
-        owner = select_budget(budget)
-        count = len(plate_ids)
-        owned_count = 0
-        for edge, owned in enumerate(self.owned):
-            if edge % 1024 == 0:
-                check_event_or_callable(cancel, 'constitutive work cancelled')
-            owned_count += owned
-
-        # CPython's general-key table bounds also cover its smaller string-key
-        # layout: at most two tables during growth, plus every index integer.
-        # Small headers, row views, cross temporaries, masks and the <=2120-bit
-        # scalar replay are covered by the fixed work allowance, not by E*P.
-        slots = 1 << max(3, (((3*count+1)//2)-1).bit_length())
-        width = 1 if slots <= 128 else 2 if slots <= 32768 else 4 if slots <= 2**31 else 8
-        pointer = np.dtype(np.intp).itemsize
-        mapping = 2*(dict.__basicsize__+64+slots*width+3*pointer*(2*slots//3))
-        mapping += count*sys.getsizeof(count)
-        work = 32*owned_count+35*count+mapping+65536
-        with owner.reserve(work, category='p9-torque-reduction'):
-            order = {}
-            for row, plate in enumerate(plate_ids):
-                if row % 1024 == 0:
-                    check_event_or_callable(cancel, 'constitutive work cancelled')
-                order[plate] = row
-            packet = np.empty((owned_count, 3), dtype=np.float64)
-            successor = np.full(2*owned_count, -1, dtype=np.int32)
-            ends = np.full((count, 2), -1, dtype=np.int32)
-            exceptional = np.zeros((count, 3), dtype=bool)
-            out = np.zeros((count, 3))
-
-            def legacy(first, current):
-                # Prefix products are already captured. Replay them, use the live
-                # first nonpacket row, then evaluate the untouched suffix once.
-                ordinal = 0
-                for edge, owned in enumerate(self.owned):
-                    if edge % 1024 == 0:
-                        check_event_or_callable(cancel, 'constitutive work cancelled')
-                    if not owned:
-                        continue
-                    if edge < first:
-                        value = packet[ordinal]
-                    elif edge == first:
-                        value = current
-                    else:
-                        value = radius_m*self.edge_length_m[edge]*np.cross(
-                            midpoints[edge], self.traction_left_n_m[edge])
-                    out[order[plates[edge][0]]] += value
-                    out[order[plates[edge][1]]] -= value
-                    ordinal += 1
-                check_event_or_callable(cancel, 'constitutive work cancelled')
-                return out
-
-            ordinal = 0
-            has_exceptional = False
-            for edge, owned in enumerate(self.owned):
-                if edge % 1024 == 0:
-                    check_event_or_callable(cancel, 'constitutive work cancelled')
-                if not owned:
-                    continue
-                tau = radius_m*self.edge_length_m[edge]*np.cross(
-                    midpoints[edge], self.traction_left_n_m[edge])
-                if (type(tau) is not np.ndarray or tau.shape != (3,)
-                        or tau.dtype != np.dtype(np.float64) or not tau.dtype.isnative):
-                    return legacy(edge, tau)
-                left, right = order[plates[edge][0]], order[plates[edge][1]]
-                packet[ordinal] = tau
-                nonfinite = ~np.isfinite(tau)
-                if np.any(nonfinite):
-                    exceptional[left] |= nonfinite
-                    exceptional[right] |= nonfinite
-                    has_exceptional = True
-                for row, occurrence in ((left, 2*ordinal), (right, 2*ordinal+1)):
-                    tail = int(ends[row, 1])
-                    if tail < 0:
-                        ends[row, 0] = occurrence
-                    else:
-                        successor[tail] = occurrence
-                    ends[row, 1] = occurrence
-                ordinal += 1
-
-            def values(row, axis):
-                occurrence = int(ends[row, 0])
-                visits = 0
-                while occurrence >= 0:
-                    if visits % 1024 == 0:
-                        check_event_or_callable(cancel, 'constitutive work cancelled')
-                    value = float(packet[occurrence//2, axis])
-                    yield -value if occurrence % 2 else value
-                    occurrence = int(successor[occurrence])
-                    visits += 1
-
-            for row in range(count):
-                if row % 1024 == 0:
-                    check_event_or_callable(cancel, 'constitutive work cancelled')
-                for axis in range(3):
-                    if exceptional[row, axis]:
-                        continue
-                    try:
-                        out[row, axis] = _replay_fsum(lambda: values(row, axis))
-                    except OverflowError:
-                        # Only a true final projection overflow remains after the
-                        # shared finite-word prefix replay. Preserve the original
-                        # NumPy disposition for this lane, not a new port refusal.
-                        exceptional[row, axis] = True
-                        has_exceptional = True
-            if has_exceptional:
-                ordinal = 0
-                for edge, owned in enumerate(self.owned):
-                    if edge % 1024 == 0:
-                        check_event_or_callable(cancel, 'constitutive work cancelled')
-                    if not owned:
-                        continue
-                    left, right = order[plates[edge][0]], order[plates[edge][1]]
-                    tau = packet[ordinal]
-                    np.add(out[left], tau, out=out[left], where=exceptional[left])
-                    np.subtract(out[right], tau, out=out[right], where=exceptional[right])
-                    ordinal += 1
-            check_event_or_callable(cancel, 'constitutive work cancelled')
-            return out
-
-
-def _boundary_reaction(header, support, owned, velocity, traction, length):
-    arrays = []
-    for name, value, shape in (('velocity_jump_m_s', velocity, (support.edges, 3)),
-                               ('traction_left_n_m', traction, (support.edges, 3)),
-                               ('edge_length_m', length, (support.edges,))):
-        value = np.asarray(value)
-        arrays.append((name, _frozen(value, float)))
-    record = dict(schema=REACTION, header=header.record(), units=REACTION_UNITS, owned=list(owned))
-    return _state._issue(BoundaryReaction, header=header, owned=owned, velocity_jump_m_s=arrays[0][1],
-                         traction_left_n_m=arrays[1][1], edge_length_m=arrays[2][1], port_id=S._identity(_json(record), arrays))

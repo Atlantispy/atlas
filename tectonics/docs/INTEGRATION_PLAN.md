@@ -686,6 +686,9 @@ does not independently validate a generated world's driving law.
    evolution. I09 owns the final multi-region coupling, not a prerequisite that
    prevents these producer/control substeps from being implemented.
 
+   The first build of I04.3 and I04.4 (reduced line belts) is [retired](../../docs/RETIRED.md); resolved regions now
+   return boundary resistance.
+
 **Efficiency/exclusions:** reuse geometry integrals and resistance preparations
 only under complete determining identities. No fitted attractive rotations,
 target-RMS speeds, final area/count correction, paused fairing prototype or claim
@@ -758,8 +761,6 @@ front/inversion treatment is implemented and checked.
    Carry a sharp material or thermal front across the joined moving interface.
    Compare its position and width at matched time under refinement as well as
    its integral: conserved heat alone can hide a smeared or misplaced front.
-   Use the composed route's positioned material traces by default. Qualify
-   an explicitly selected cell-mean approximation separately.
 
 **Efficiency/exclusions:** reuse correctly keyed thermal/filter operators and
 unchanged cohort projections, not accumulated historical factors. No cooling at

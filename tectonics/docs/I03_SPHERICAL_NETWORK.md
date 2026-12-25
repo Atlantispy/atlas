@@ -594,13 +594,6 @@ Unsupported seam crossings/collisions, general line reorganisation and arbitrary
 small-circle transforms remain refusals. The controls do not prove that arbitrary
 D1 forcing is kinematically compatible with a prescribed transform.
 
-The coupled control in `tests/test_i04_staircase.py` repeats the offset by a
-half-turn, with explicitly manufactured multipart A/B plates. Two steps in plain
-and tilted frames retain both offsets, positive ridge birth and positive deformation
-work/history through the full D1/D2 solve. Transform belts alone are active; ridge
-and trench resistance are explicitly omitted. The I04 method records its scope
-and numerical results. This is not an arbitrary multi-offset/small-circle solver.
-
 This construction reuses Atlas's stored-pole intersection and conservative material
 rows; no new physical law or weaker numerical bound is introduced. The
 [CGAL spherical-kernel manual](https://doc.cgal.org/latest/Circular_kernel_3/index.html)
