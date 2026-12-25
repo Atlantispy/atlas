@@ -55,7 +55,7 @@ A finished save taken as data can be extended on a newer Atlas, from a checkout 
 | Saved work | How the producer uses it |
 | --- | --- |
 | Root measurements | The diagnostic measurement option controls reuse separately. |
-| Completed queries and moving interfaces | Eligible work can survive a failed producer. The [settlement scan](../tools/runs/iv1_chain.py#L821) checks the old boundary and current end of a grown interface log in one pass. A non-empty saved prefix and the new end must each close a batch. Ordinary query logs have no growth exception. |
+| Completed queries and moving interfaces | Eligible work can survive a failed producer. The next producer checks the whole interface log when it opens it, and trims a last write that was cut off. If the restart discards leftovers, the log is cut back to its size at the last reused step and the rest is set aside as `queries/<log name>.tail`. A query log that changed after that step is still refused. |
 | Pressure, trace, partition support and transport | Committed units allow the producer to resume within the calculation. Trace and partition support can commit in groups. An unfinished group can require further work. |
 | Enclosure and solution | A saved final trace and exact closure can supply the solution and closed graph. Their reuse follows the enclosure choice. |
 | Thermal mesh | Builds without an endpoint provider can restore the complete mesh. A compact restore counts when the mesh is usable. The qualification END provider has its own route. |

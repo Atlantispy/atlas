@@ -421,8 +421,6 @@ SELECTED_FIRST = 'import sys; sys.path[:0] = sys.argv[1:]\n'    # a probe's word
 LIMITS_PROBE = (SELECTED_FIRST + 'import json\nfrom atlas_tectonics._private.integration import run_prepared_restart as R\n'
                 'print(json.dumps({k: R.COMPACT_STORE_LIMITS[k] for k in ("max_store_bytes", "max_staging_bytes")}))')
 OWNED = ('adopted-', 'reader-verdict-')  # leftovers of these names are never moved: a person decides
-# Keep in sync with tectonics/src/atlas_tectonics/integration/endpoint_checkpoints.py (INTERFACE_LOG).
-INTERFACE_LOG = {'magic': b'ATEIF01\n', 'commit_magic': b'ATEICMT\n', 'max_binding': 32768, 'max_payload': 1 << 20}
 SAVE_TRIES, SAVE_WAIT_SECONDS = 150, .2     # 30 s: any open handle on the journal refuses the replace (WinError 5)
 REPARSE = stat.FILE_ATTRIBUTE_REPARSE_POINT
 SEED_REUSED = ('FULL_REUSE', 'MISSES_MEASURED')          # run_fresh_interval.py:505
@@ -816,36 +814,6 @@ if os.name == 'nt':
     _GET_LONG_PATH_NAME.restype = ctypes.c_uint32
 else:
     _GET_LONG_PATH_NAME = None
-
-
-def _verified_grown_interface_log(sp, path, was, size_now):
-    """Verify an append-only .interfaces.log kept exact commit alignment at both `was` and `size_now`.
-
-    #91 Slice 4: one forward pass to `size_now`. A nonzero `was` is a commit boundary exactly when a frame begins there and the
-    frame before it ends one commit record earlier: the scan steps only over whole frames and commits, and a commit
-    follows at least one frame, so that gap is the commit that closed the batch ending at `was`."""
-    if was < 0 or size_now <= was:
-        return None
-    seen = {'before_end': None, 'at_was': False}      # _scan visits frames in increasing offset order
-
-    def entered(key, offset, blen, plen):
-        if offset < was:
-            seen['before_end'] = offset+sp.FRAME.size+blen+plen
-        elif offset == was:
-            seen['at_was'] = True
-    try:
-        plain = sp.plain_path(sp.absolute_path(path), directory=False)
-        with open(plain, 'rb') as stream:
-            if os.fstat(stream.fileno()).st_size != size_now:
-                return None
-            scan_log = sp.FramedLog(plain, **INTERFACE_LOG)
-            offset, start, digests = scan_log._scan(stream, size_now, index=False, on_entry=entered)
-    except (sp.SavePointCorrupt, sp.SavePointRefused, OSError):
-        return None
-    if (offset != size_now or start != size_now or digests or scan_log.truncated_tail_bytes != 0
-            or was and (not seen['at_was'] or seen['before_end'] != was-sp.COMMIT.size)):
-        return None
-    return {'was': was, 'now': size_now, 'entries': scan_log.entry_count, 'truncated_tail_bytes': 0}
 
 
 def _long_abspath(path):
@@ -3114,7 +3082,7 @@ class Chain:
         if (s3_verdict is not None
                 and _norm_path(self.store / s3_verdict) in rollback_outputs):
             s3_verdict = None
-        units, keep = {}, {}
+        units, keep, cut = {}, {}, {}
         last = next((step for step in reversed(self.journal['steps']) if 'reused_from' in step), None)
         bare = None                                 # r19 K-2: a reused producer with no checkpoint keeps its files
         if last is not None and 'checkpoint' not in last and last['step'].endswith('-producer'):
@@ -3153,22 +3121,16 @@ class Chain:
                 if label == 'store' and s4_hold is not None:
                     changed = [name for name in changed
                                if not (name in ('interval-catalog.json', 'interval-catalog.json.lock') and name in now)]
-                grown_logs = {}
-                if keep_queries_eligible and changed:
-                    sp = self.save_points_module()
-                    still_changed = []
-                    for name in changed:
-                        was = kept[name]
-                        if (name.endswith('.interfaces.log') and name in now
-                                and type(was) is int and type(now[name]) is int and now[name] > was):
-                            info = _verified_grown_interface_log(sp, Path(root)/name, was, now[name])
-                            if info is not None:
-                                grown_logs[name] = info
-                                continue
-                        still_changed.append(name)
-                    changed = still_changed
+                # A stopped producer leaves its interface log longer. The next producer checks that whole log and trims
+                # an unfinished last write when it opens it (FramedLog.open). Leftovers a restart discards are cut off here.
+                grown_logs = {name: {'was': kept[name], 'now': now[name]} for name in changed
+                              if label == 'queries' and not final and name.endswith('.interfaces.log')
+                              and type(kept[name]) is int and now.get(name, 0) > kept[name]}
+                changed = [name for name in changed if name not in grown_logs]
                 require(not changed, f'{label} files changed or vanished since the last reused step: {changed[:5]}')
-                if grown_logs:
+                if grown_logs and not keep_queries_eligible:
+                    cut = grown_logs
+                elif grown_logs:
                     self.journal['grown_query_logs'] = grown_logs
                     self.save()
                 found = {unit: {name: size for name, size in now.items() if name == unit or name.startswith(unit+'/')}
@@ -3195,8 +3157,8 @@ class Chain:
                             f'leftover {path} is an output of a step journaled as passed: a person decides')
             # On clean PASS extensions, refuse any uncheckpointed leftover in attempt/store/queries before moving.
             if self.source_intervals is not None:
-                require(not found,
-                        f'continuation refuses uncheckpointed leftovers in {label}: {sorted(found)[:5]}')
+                require(not found and not cut,
+                        f'continuation refuses uncheckpointed leftovers in {label}: {sorted([*found, *cut])[:5]}')
             # Each saved result is verified against its own request and digests when read, so the saves of a
             # producer that stopped in any way are kept (#9642). A differing resume key or torn output still moves
             # them aside.
@@ -3237,13 +3199,13 @@ class Chain:
         if final:
             require(not units, f'files appeared after the last reused step: {sorted(units)}')
             return
-        if not units:
+        if not units and not cut:
             return
         aside = free_aside(self.attempt.parent)
         require(not any(inside(aside, root) for root in self.trees.values()), 'the aside folder lies inside a tree')
         manifest = self.journal_dir/'leftovers.json'
         with manifest.open('x', encoding='utf-8') as stream:
-            json.dump({'aside': str(aside), 'units': units}, stream, indent=1, sort_keys=True)
+            json.dump({'aside': str(aside), 'units': units, **({'cut': cut} if cut else {})}, stream, indent=1, sort_keys=True)
         self.journal['resume']['leftovers'] = {'manifest': str(manifest), 'sha256': sha_file(manifest),
                                                'aside': str(aside), 'moved': False}
         self.save()                                                      # journaled before anything moves
@@ -3252,6 +3214,16 @@ class Chain:
                 target = aside/label/unit if unit else aside/label
                 target.parent.mkdir(parents=True, exist_ok=True)
                 os.rename(Path(self.trees[label])/unit if unit else self.trees.get(label, heat), target)
+        for name, size in cut.items():
+            target = aside/'queries'/(name+'.tail')
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with (Path(self.trees['queries'])/name).open('r+b') as log, target.open('xb') as tail:
+                log.seek(size['was'])
+                shutil.copyfileobj(log, tail)
+                tail.flush()
+                os.fsync(tail.fileno())
+                log.truncate(size['was'])
+                os.fsync(log.fileno())
         self.journal['resume']['leftovers']['moved'] = True
         self.save()
 

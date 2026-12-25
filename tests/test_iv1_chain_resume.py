@@ -2969,7 +2969,7 @@ class ChainRestartTests(unittest.TestCase):
             self.assertNotEqual(str(alias_root), str(long_root))
 
     def test_grown_interface_log_in_settle_and_negative_controls(self):
-        if_spec = dict(iv1_chain.INTERFACE_LOG)
+        if_spec = dict(magic=b'ATEIF01\n', commit_magic=b'ATEICMT\n', max_binding=32768, max_payload=1 << 20)
         q_spec = dict(magic=b'ATEQR01\n', commit_magic=b'ATEQCMT\n', max_binding=32768, max_payload=1 << 20)
 
         def append_entry(path: Path, spec: dict, tag: str) -> int:
@@ -2999,6 +2999,9 @@ class ChainRestartTests(unittest.TestCase):
         # 1) Valid appended committed batch in .interfaces.log succeeds with keeps_queries=True (and records grown_query_logs)
         now_if = append_entry(if_log_path, if_spec, 'step9-new-1')
         self.assertGreater(now_if, was_if)
+        with if_log_path.open('ab') as stream:                 # the last write was cut off: the producer trims it on opening
+            stream.write(b'A')
+        now_if += 1
         earlier_pkg = self.root / 'grown_if_old'
         shutil.copytree(env['pkg'], earlier_pkg)
         new_cfg = _refresh_delivery_and_config(env, logic_tag='logic-v2')
@@ -3012,9 +3015,7 @@ class ChainRestartTests(unittest.TestCase):
         j_ok = json.loads(Path(out_ok['journal']).read_bytes())
         self.assertEqual(j_ok['resume']['rerun_from'], '9-interval2-producer')
         self.assertEqual(j_ok['grown_query_logs'], {
-            'shared.interfaces.log': {
-                'was': was_if, 'now': now_if, 'entries': 2, 'truncated_tail_bytes': 0,
-            },
+            'shared.interfaces.log': {'was': was_if, 'now': now_if},
         })
 
         # 2) keeps_enclosure=True (queries omitted, so kept: #91 Slice 2c) also accepts grown .interfaces.log
@@ -3025,7 +3026,8 @@ class ChainRestartTests(unittest.TestCase):
         j_enc_path = Path(env_enc['config']['journal_directory']) / 'CHAIN-JOURNAL.json'
         if_enc_path = env_enc['home'] / 'queries' / 'shared.interfaces.log'
         was_enc = if_enc_path.stat().st_size
-        now_enc = append_entry(if_enc_path, if_spec, 'step9-enc')
+        now_enc = append_entry(if_enc_path, if_spec, 'step9-enc')-SP.COMMIT.size
+        os.truncate(if_enc_path, now_enc)                      # stopped before the batch's commit record
         earlier_enc = self.root / 'grown_if_enc_old'
         shutil.copytree(env_enc['pkg'], earlier_enc)
         cfg_enc = _refresh_delivery_and_config(env_enc, logic_tag='logic-v2')
@@ -3036,9 +3038,7 @@ class ChainRestartTests(unittest.TestCase):
         )
         self.assertEqual(rc_enc, 0, out_enc)
         self.assertEqual(json.loads(Path(out_enc['journal']).read_bytes())['grown_query_logs'], {
-            'shared.interfaces.log': {
-                'was': was_enc, 'now': now_enc, 'entries': 2, 'truncated_tail_bytes': 0,
-            },
+            'shared.interfaces.log': {'was': was_enc, 'now': now_enc},
         })
 
         # 3) Negative controls on the clean initial checkpoint state (fresh copy in self.root / 'grown_neg')
@@ -3056,19 +3056,7 @@ class ChainRestartTests(unittest.TestCase):
         shutil.copytree(env_neg['pkg'], earlier_neg)
         cfg_neg = _refresh_delivery_and_config(env_neg, logic_tag='logic-v2')
 
-        # 3a) keeps_queries=False and keeps_enclosure=False (even with keeps_heat_faces=True) -> refuses grown .interfaces.log
-        append_entry(neg_if, if_spec, 'step9-drop')
-        _, rc_drop, out_drop = _stage_and_run_inprocess(
-            env_neg, journal_path=j_neg_path, config_ref=cfg_neg, earlier_pkg=earlier_neg,
-            earliest_step='9-interval2-producer',
-            keeps={'heat_faces': (True, 'heat unchanged'), 'queries': (False, None), 'enclosure': (False, None)},
-        )
-        self.assertEqual(rc_drop, 1)
-        self.assertEqual(out_drop['status'], 'STOPPED')
-        self.assertIn('shared.interfaces.log', out_drop['stop'])
-
         # 3b) Grown *.queries.log -> refuses even when keeps_queries=True
-        neg_if.write_bytes(neg_orig_if)
         append_entry(neg_q, q_spec, 'step9-q-grow')
         _, rc_qg, out_qg = _stage_and_run_inprocess(
             env_neg, journal_path=j_neg_path, config_ref=cfg_neg, earlier_pkg=earlier_neg,
@@ -3079,20 +3067,6 @@ class ChainRestartTests(unittest.TestCase):
         self.assertEqual(out_qg['status'], 'STOPPED')
         self.assertIn('shared.queries.log', out_qg['stop'])
         neg_q.write_bytes(neg_orig_q)
-
-        # 3c) Tampered prefix before `was` -> refuses
-        append_entry(neg_if, if_spec, 'step9-tamper-prefix')
-        tampered = bytearray(neg_if.read_bytes())
-        tampered[20] ^= 0xFF
-        neg_if.write_bytes(bytes(tampered))
-        _, rc_tp, out_tp = _stage_and_run_inprocess(
-            env_neg, journal_path=j_neg_path, config_ref=cfg_neg, earlier_pkg=earlier_neg,
-            earliest_step='9-interval2-producer',
-            keeps={'queries': (True, 'moving interfaces unchanged')},
-        )
-        self.assertEqual(rc_tp, 1)
-        self.assertEqual(out_tp['status'], 'STOPPED')
-        self.assertIn('shared.interfaces.log', out_tp['stop'])
 
         # 3d) Shrunk .interfaces.log (now < was) -> refuses
         neg_if.write_bytes(neg_orig_if[:-4])
@@ -3105,50 +3079,23 @@ class ChainRestartTests(unittest.TestCase):
         self.assertEqual(out_sh['status'], 'STOPPED')
         self.assertIn('shared.interfaces.log', out_sh['stop'])
 
-        # 3e) Non-commit-aligned `was` in step 8 checkpoint -> refuses
+        # 4) A package change that discards the stopped step's queries cuts the log back and sets the rest aside
         neg_if.write_bytes(neg_orig_if)
-        append_entry(neg_if, if_spec, 'step9-unaligned')
-        j_unaligned = json.loads(j_neg_path.read_bytes())
-        cp_ref = j_unaligned['steps'][7]['checkpoint']
-        cp_data = json.loads(Path(cp_ref['path']).read_bytes())
-        cp_data['queries']['shared.interfaces.log'] = neg_was_if - 5
-        cp_unaligned_path = self.root / 'unaligned.checkpoint.json'
-        cp_unaligned_ref = _write_json(cp_unaligned_path, cp_data)
-        j_unaligned['steps'][7]['checkpoint'] = {**cp_ref, **cp_unaligned_ref}
-        j_unaligned_path = Path(_write_json(j_neg_path.parent / 'CHAIN-JOURNAL-UNALIGNED.json', j_unaligned)['path'])
-        _, rc_ua, out_ua = _stage_and_run_inprocess(
-            env_neg, journal_path=j_unaligned_path, config_ref=cfg_neg, earlier_pkg=earlier_neg,
-            earliest_step='9-interval2-producer',
-            keeps={'queries': (True, 'moving interfaces unchanged')},
-        )
-        self.assertEqual(rc_ua, 1)
-        self.assertEqual(out_ua['status'], 'STOPPED')
-        self.assertIn('shared.interfaces.log', out_ua['stop'])
-
-        # 3f) Partial-header / truncated tail after committed prefix (e.g. committed_prefix + b'A') -> refuses
-        neg_if.write_bytes(neg_orig_if + b'A')
-        _, rc_tail, out_tail = _stage_and_run_inprocess(
+        append_entry(neg_if, if_spec, 'step9-drop')
+        with neg_if.open('ab') as stream:
+            stream.write(b'A')
+        grown = neg_if.read_bytes()
+        _, rc_drop, out_drop = _stage_and_run_inprocess(
             env_neg, journal_path=j_neg_path, config_ref=cfg_neg, earlier_pkg=earlier_neg,
             earliest_step='9-interval2-producer',
-            keeps={'queries': (True, 'moving interfaces unchanged')},
+            keeps={'heat_faces': (True, 'heat unchanged'), 'queries': (False, None), 'enclosure': (False, None)},
         )
-        self.assertEqual(rc_tail, 1)
-        self.assertEqual(out_tail['status'], 'STOPPED')
-        self.assertIn('shared.interfaces.log', out_tail['stop'])
-
-        # 3g) Complete valid frame appended after committed prefix without trailing ATEICMT\n commit -> refuses
-        neg_if.write_bytes(neg_orig_if)
-        append_entry(neg_if, if_spec, 'step9-missing-commit')
-        neg_if.write_bytes(neg_if.read_bytes()[:-SP.COMMIT.size])
-        self.assertGreater(neg_if.stat().st_size, neg_was_if)
-        _, rc_nc, out_nc = _stage_and_run_inprocess(
-            env_neg, journal_path=j_neg_path, config_ref=cfg_neg, earlier_pkg=earlier_neg,
-            earliest_step='9-interval2-producer',
-            keeps={'queries': (True, 'moving interfaces unchanged')},
-        )
-        self.assertEqual(rc_nc, 1)
-        self.assertEqual(out_nc['status'], 'STOPPED')
-        self.assertIn('shared.interfaces.log', out_nc['stop'])
+        self.assertEqual(rc_drop, 0, out_drop)
+        self.assertEqual(neg_if.read_bytes(), neg_orig_if)
+        left = json.loads(Path(out_drop['journal']).read_bytes())['resume']['leftovers']
+        self.assertEqual(json.loads(Path(left['manifest']).read_bytes())['cut'],
+                         {'shared.interfaces.log': {'was': neg_was_if, 'now': len(grown)}})
+        self.assertEqual((Path(left['aside'])/'queries'/'shared.interfaces.log.tail').read_bytes(), grown[neg_was_if:])
 
         self.assertGreater(was_q, 0)
         self.assertEqual(len(orig_if_bytes), was_if)
@@ -5141,32 +5088,6 @@ class ChainRestartTests(unittest.TestCase):
         j_pf_ref = _write_json(j_pf_path.parent / 'CHAIN-JOURNAL-PAUSED-IV-FAIL.json', j_pf)
         _assert_branded_heat(env_pf, Path(j_pf_ref['path']), '5-interval-producer', 'pause-iv-fail')
 
-    def test_interface_log_spec_matches_endpoint_checkpoints_ast(self):
-        """Parse endpoint_checkpoints.py via ast (zero atlas_tectonics import) and verify INTERFACE_LOG parity."""
-        before_mods = {k for k in sys.modules if k.startswith('atlas_tectonics')}
-        ec_path = TECTONICS_SRC / 'atlas_tectonics' / 'integration' / 'endpoint_checkpoints.py'
-        tree = ast.parse(ec_path.read_text(encoding='utf-8'), filename=str(ec_path))
-        targets = ('MAX_BINDING', 'MAX_PAYLOAD', 'INTERFACE_LOG')
-        assigns = {}
-        for node in tree.body:
-            if (isinstance(node, ast.Assign) and len(node.targets) == 1
-                    and isinstance(node.targets[0], ast.Name) and node.targets[0].id in targets):
-                name = node.targets[0].id
-                self.assertNotIn(name, assigns, f'duplicate {name} assignment in {ec_path}')
-                assigns[name] = node
-        self.assertEqual(set(assigns), set(targets))
-        ns = {}
-        exec(
-            compile(ast.Module(body=[assigns[k] for k in targets], type_ignores=[]), str(ec_path), 'exec'),
-            {'__builtins__': {}, 'dict': dict},
-            ns,
-        )
-        self.assertEqual(ns['MAX_BINDING'], iv1_chain.INTERFACE_LOG['max_binding'])
-        self.assertEqual(ns['MAX_PAYLOAD'], iv1_chain.INTERFACE_LOG['max_payload'])
-        self.assertEqual(iv1_chain.INTERFACE_LOG, ns['INTERFACE_LOG'])
-        self.assertEqual({k for k in sys.modules if k.startswith('atlas_tectonics')}, before_mods)
-
-
 class CarriedScripts(unittest.TestCase):
     def test_five_pinned_scripts_are_copied_into_the_save_and_named_there(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -5233,45 +5154,6 @@ class CarriedScripts(unittest.TestCase):
             (outside / 'audit.py').unlink()
             with self.assertRaisesRegex(iv1_chain.ChainStop, 'neither carried in the save nor at its recorded place'):
                 iv1_chain.carry_scripts(config(), folder, save)
-
-
-class GrownInterfaceLog(unittest.TestCase):
-    """#91 Slice 4: a grown .interfaces.log is checked in one forward pass, at both the kept size and now."""
-
-    def setUp(self):
-        held = tempfile.TemporaryDirectory()
-        self.addCleanup(held.cleanup)
-        self.path, self.ends = Path(held.name) / 'shared.interfaces.log', []
-        log = SP.FramedLog(self.path, **iv1_chain.INTERFACE_LOG).open()
-        for batch in ((b'a', b'b'), (b'c',), (b'd', b'e')):
-            for name in batch:
-                log.append(b'{"q":"%s"}' % name, b'{"v":1}')
-            log.flush()
-            self.ends.append(self.path.stat().st_size)
-        log.close()
-
-    def _check(self, was, now=None):
-        return iv1_chain._verified_grown_interface_log(SP, self.path, was, now or self.path.stat().st_size)
-
-    def test_commit_boundaries_pass(self):
-        for was in (0, *self.ends[:-1]):
-            with self.subTest(was=was):
-                self.assertEqual(self._check(was), {'was': was, 'now': self.ends[-1], 'entries': 5,
-                                                    'truncated_tail_bytes': 0})
-
-    def test_other_sizes_fail(self):
-        first_frame = SP.FRAME.size+len(b'{"q":"a"}')+len(b'{"v":1}')
-        for label, was in (('inside a batch', first_frame), ('inside a commit', self.ends[0]-1),
-                           ('inside a frame', 5), ('the whole log', self.ends[-1])):
-            with self.subTest(label):
-                self.assertIsNone(self._check(was))
-        self.assertIsNone(self._check(self.ends[0], self.ends[-1]+1))     # a size that is not the file's
-
-    def test_a_damaged_frame_fails(self):
-        data = bytearray(self.path.read_bytes())
-        data[self.ends[0]+SP.FRAME.size+2] ^= 1                         # inside the grown part
-        self.path.write_bytes(bytes(data))
-        self.assertIsNone(self._check(self.ends[0]))
 
 
 if __name__ == '__main__':

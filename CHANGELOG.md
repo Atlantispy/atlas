@@ -3,6 +3,17 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev737 - 2026-12-25
+
+### Fixed
+
+- A run stopped partway through an interval can now continue after an update without `--keeps-json`. Atlas cuts the moving-interface log back to the last finished step and sets the rest aside. Before, the restart was refused because the log had grown (#145).
+- A run can now continue when the last write to that log was cut off. The next step already trims the unfinished part when it opens the log, but the restart refused first (#145).
+
+### Removed
+
+- The restart no longer reads the whole moving-interface log. The next step already checks every record in it (#145).
+
 ## 0.1.0.dev736 - 2026-12-25
 
 ### Fixed
