@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev764 - 2026-12-25
+
+### Fixed
+
+- Partial transport saves for `conservative-plm-gl3` when component masses and `enthalpy_j` are both present now use a separate save contract (`atlas.spatial-transport-save.v3`), so partial transport saves written before `dev760` cannot bypass the separate temperature limiter. Adopted worlds and unaffected methods (`implicit-upwind`, `conservative-plm` and component-free GL3) stay readable under `v2` (#138).
+- Transport now drops the `h_spec` reference alongside `specific` before shrinking the transport workspace reservation (#138).
+- Opening a run journal whose `CHAIN-JOURNAL.events.jsonl` holds a record Atlas can't read now stops with a clear refusal naming the journal, not a raw key error (#144).
+
 ## 0.1.0.dev763 - 2026-12-25
 
 ### Fixed
@@ -25,7 +33,7 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 
 ### Changed
 
-- With `conservative-plm-gl3`, temperature now has its own limit. Before, a sharp change in temperature could also hold back how accurately rock was moved, and the other way round. When component masses and `enthalpy_j` are both present, `conservative-plm-gl3` now limits specific enthalpy `h = H / M` in a second pass using the first pass's moved face masses `M_f` instead of sharing one limiter with mass, tracers and material quadrature. It uses `M_f`-weighted recentering when `V_rem = 0`, `M_f` donor remainder bounds, and skips heat rounding when exact cross-multiplied `H_j * M_r == H_r * M_j` holds across the domain. Transit cells still send every field at one mixture in a single pass. `implicit-upwind`, `conservative-plm` and component-free GL3 are unchanged (#138).
+- With `conservative-plm-gl3`, temperature now has its own limit. Before, a sharp change in temperature could also hold back how accurately rock was moved, and the other way round. When component masses and `enthalpy_j` are both present, `conservative-plm-gl3` now limits specific enthalpy `h = H / M` in a second pass using the first pass's moved face masses `M_f` instead of sharing one limiter with mass, tracers and material quadrature. It uses `M_f`-weighted recentering when `V_rem = 0`, `M_f` donor remainder bounds, and skips heat rounding when exact cross-multiplied `H_j * M_r == H_r * M_j` holds across the domain. Transit cells still send every field at one volume mixture in the single transit loop and round `H / V` when uniform temperature does not hold. `implicit-upwind`, `conservative-plm` and component-free GL3 are unchanged (#138).
 
 ## 0.1.0.dev759 - 2026-12-25
 

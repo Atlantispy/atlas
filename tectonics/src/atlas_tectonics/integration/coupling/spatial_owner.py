@@ -41,6 +41,7 @@ from atlas_tectonics.integration.geometry.dual_measures import B_NAME, policy_re
 
 TRANSPORT_SAVE_SCHEMA = 'private.completed-spatial-transport.v1'
 TRANSPORT_SAVE_CONTRACT = 'atlas.spatial-transport-save.v2'
+TRANSPORT_GL3_TEMP_SAVE_CONTRACT = 'atlas.spatial-transport-save.v3'
 
 
 
@@ -928,8 +929,15 @@ class PreparedSpatialOwner:
                     object.__setattr__(step, k, v)
                 return step
 
+            save_contract = (
+                TRANSPORT_GL3_TEMP_SAVE_CONTRACT
+                if (self._definition['method'] == PLM_GL3
+                    and self._component_count > 0
+                    and 'enthalpy_j' in self._names)
+                else TRANSPORT_SAVE_CONTRACT
+            )
             restored = endpoint_checkpoints.blob_before(
-                'transport', TRANSPORT_SAVE_SCHEMA, TRANSPORT_SAVE_CONTRACT,
+                'transport', TRANSPORT_SAVE_SCHEMA, save_contract,
                 transport_request, self._budget, _restore_transport)
             if restored is not None:
                 return restored

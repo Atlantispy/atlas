@@ -749,7 +749,10 @@ def read_journal(path, pin=None, *, save=None):
     head, digest = read_json(path, pin)
     if type(head) is not dict or 'events' not in head:
         return head, digest
-    return _replay_events(path, head, save=save), digest
+    try:
+        return _replay_events(path, head, save=save), digest
+    except (KeyError, TypeError) as error:
+        raise ChainStop(f'{path}: a record in its events file cannot be read: {type(error).__name__}: {error}') from error
 
 
 def retained_receipt_fields(path, receipt, expected):

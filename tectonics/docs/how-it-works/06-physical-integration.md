@@ -3183,9 +3183,10 @@ disagrees falls back to first order and is counted as
 bound the error in the face position.
 
 For a nonuniform heat field this method rounds outgoing heat density (or
-specific enthalpy when component masses are present) and transit mixtures to
-binary64 where representable. A neighbour used only for a slope keeps its exact
-value. The local signed balance includes the initial or mixing error and the
+specific enthalpy when component masses are present) to binary64 where
+representable. Transit cells send every field at one volume mixture in the
+single transit loop and round `H / V` when uniform temperature does not hold.
+A neighbour used only for a slope keeps its exact value. The local signed balance includes the initial or mixing error and the
 end error. The absolute allowance charges their magnitudes separately, plus the
 binary stock error, so opposite errors cannot cancel. When component masses and
 `enthalpy_j` are both supplied, `conservative-plm-gl3` limits mass, tracers and

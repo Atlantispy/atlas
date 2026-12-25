@@ -1848,6 +1848,7 @@ class PreparedSpatialTransport:
                             for tbl in specific.values() for v in tbl.values()
                         )
                     live_lease.resize(conc_live_bytes + mass_live_bytes + spec_live_bytes)
+                h_spec = None
                 if gl3 and nonuniform_heat and temp_heat:
                     donor_set = set(donor_cells)
                     heat_lease = leases.enter_context(_ResizableLease(self._budget, category='spatial-transport-step'))
@@ -2396,7 +2397,7 @@ class PreparedSpatialTransport:
                                 del m_f, dh, dh_u, m_rem, r_h
                         del all_zero_face
                         live_lease.resize(base_live + flux_live_bytes)
-                del mass_i, specific, conc, densities
+                del mass_i, specific, h_spec, conc, densities
                 live_lease.resize(flux_live_bytes)
                 # Topological transit pass (V_out > V_start, including zero-start algebraic ports).
                 for u in plm['topo']:

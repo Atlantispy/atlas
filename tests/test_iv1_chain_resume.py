@@ -5768,6 +5768,16 @@ class JournalEventsArchive(unittest.TestCase):
             with self.assertRaisesRegex(iv1_chain.ChainStop, 'duplicate JSON member names'):
                 iv1_chain.read_journal(dup_p)
 
+            # A record that cannot be read is refused, even when the file matches its recorded hash.
+            for idx, bad_line in enumerate((b'{}\n', b'[]\n', b'{"k":0,"steps":null}\n', b'{"steps":[],"check3":{}}\n')):
+                ev_path.write_bytes(bad_line)
+                bad_rec_head = copy.deepcopy(base_head)
+                bad_rec_head['events'] = {'name': iv1_chain.JOURNAL_EVENTS_NAME, 'bytes': len(bad_line),
+                                          'sha256': hashlib.sha256(bad_line).hexdigest()}
+                bad_rec_p = _write_json(c.journal_dir / f'bad_rec_{idx}.json', bad_rec_head)['path']
+                with self.assertRaisesRegex(iv1_chain.ChainStop, 'a record in its events file cannot be read'):
+                    iv1_chain.read_journal(bad_rec_p)
+
             # Legacy r4-r6 single-file journals return directly without touching any events log.
             ev_path.unlink()
             for schema in ('atlas.iv1-chain-journal.r4', 'atlas.iv1-chain-journal.r5', 'atlas.iv1-chain-journal.r6'):

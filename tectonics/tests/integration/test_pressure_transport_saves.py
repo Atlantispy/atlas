@@ -1571,6 +1571,9 @@ class PressureAndTransportSaves(unittest.TestCase):
         fake_owner._finite = object()
         fake_owner._budget = budget
         fake_owner.owner_id = 'o' * 64
+        fake_owner._definition = {'method': 'implicit-upwind'}
+        fake_owner._component_count = 0
+        fake_owner._names = ()
         fake_state = SimpleNamespace(state_id='s' * 64)
         fake_source = SimpleNamespace(result_id='r' * 64)
         fake_graph = SimpleNamespace(geometry_id='g' * 64, _json=b'{}')
@@ -1642,6 +1645,129 @@ class PressureAndTransportSaves(unittest.TestCase):
                 log2 = saves2.family_log('walls', 'w.v1', 'cw.v1')
                 self.assertEqual(log2.entries_at_open, 130)
                 self.assertLessEqual(resize_spy.call_count, 4)
+        self.assertEqual(budget.reserved_bytes, 0)
+
+    def test_gl3_temp_transport_save_contract(self):
+        from atlas_shared.execution import byte_frames
+        from atlas_tectonics.integration.coupling import spatial_owner as SO
+        from atlas_tectonics.integration.geometry.dual_measures import B_NAME
+        from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
+
+        budget = R.WorkBudget(128 << 20)
+        ctx = SimpleNamespace(identity='a' * 64, backend='serial', _runtime={'versions': {}, 'binaries': {}})
+        t_snap = RegionalMechanicalSnapshot(
+            {'schema': 'atlas.spatial-implicit-transport.v1', 'cells': []},
+            {'arr': np.zeros((2, 2))},
+        )
+        t_manifest, t_data = EC.pack_blob_parts(
+            {'metadata': t_snap._metadata, 'measure_audit': b'{}'},
+            t_snap._fields,
+        )
+        t_req = dict(
+            parent_state_id='s' * 64, source_id='r' * 64, graph_id='g' * 64,
+            owner_id='o' * 64, finite_exchanges_sha256=None,
+        )
+        t_meta = dict(
+            result_id=t_snap.result_id, has_finite_proposal=False, proposal_id=None,
+            proposal_graph_content_id=None, proposal_graph_span=None, proposal_parent_span=None,
+            proposal_delta_spans=None, graph_times=None, manifest=t_manifest,
+        )
+
+        def make_owner(method, comp_count, names):
+            owner = object.__new__(PreparedSpatialOwner)
+            owner._finite = None
+            owner._budget = budget
+            owner.owner_id = 'o' * 64
+            owner._definition = {'method': method}
+            owner._component_count = comp_count
+            owner._names = names
+            owner._measure_policy = {}
+            owner._errors = {}
+            owner._nonnegative = ()
+            return owner
+
+        fake_state = SimpleNamespace(state_id='s' * 64)
+        fake_source = SimpleNamespace(result_id='r' * 64, inventory=SimpleNamespace(array_names=(), array=lambda k: None))
+        fake_graph = SimpleNamespace(geometry_id='g' * 64, _json=b'{}')
+        fake_result = object.__new__(SO.SpatialTransportResult)
+        object.__setattr__(fake_result, '_snapshot', t_snap)
+        object.__setattr__(fake_result, '_budget', budget)
+
+        class _FakePrepared:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def advance(self, *args, **kwargs):
+                return fake_result
+
+        # (a) Seed a pre-dev760 .v2 GL3 blob; GL3 with components + enthalpy_j misses and recomputes under .v3.
+        self.assertEqual(SO.TRANSPORT_SAVE_CONTRACT, 'atlas.spatial-transport-save.v2')
+        self.assertEqual(SO.TRANSPORT_GL3_TEMP_SAVE_CONTRACT, 'atlas.spatial-transport-save.v3')
+        gl3_dir = self.directory / 'gl3_v3'
+        gl3_dir.mkdir()
+        with EC.EndpointCheckpoints(gl3_dir, context=ctx, budget=budget) as saves_old:
+            self.assertIsNone(saves_old.blob_before(
+                'transport', SO.TRANSPORT_SAVE_SCHEMA, SO.TRANSPORT_SAVE_CONTRACT,
+                t_req, budget, lambda m, d: None))
+            self.assertTrue(saves_old.blob_after('transport', t_meta, t_data, budget))
+        old_key = SP.producer_save_key(
+            schema=SO.TRANSPORT_SAVE_SCHEMA, contract=SO.TRANSPORT_SAVE_CONTRACT,
+            runtime_sha256=saves_old._runtime_digest, ledger_ancestry=None, request=t_req, inputs=None)[1]
+        new_key = SP.producer_save_key(
+            schema=SO.TRANSPORT_SAVE_SCHEMA, contract=SO.TRANSPORT_GL3_TEMP_SAVE_CONTRACT,
+            runtime_sha256=saves_old._runtime_digest, ledger_ancestry=None, request=t_req, inputs=None)[1]
+        self.assertNotEqual(old_key, new_key)
+
+        gl3_owner = make_owner(SO.PLM_GL3, 1, ('component_mass_kg:0', 'enthalpy_j', B_NAME))
+        recomputed = []
+        with mock.patch.object(SO.LIVE_SPATIAL, 'record_access', return_value=mock.MagicMock(
+                __enter__=lambda s: {'cells': []}, __exit__=lambda s, *e: False)), \
+             mock.patch.object(gl3_owner, '_bound', return_value={'thermal_mesh': {}, 'thermal_mesh_id': 'm'}), \
+             mock.patch.object(SO, '_carried_start_cells', return_value={}), \
+             mock.patch.object(SO, 'PreparedSpatialTransport', side_effect=lambda *a, **kw: (recomputed.append(kw.get('method')), _FakePrepared())[1]), \
+             mock.patch.object(SO, 'transport_audit', return_value={}):
+            with EC.EndpointCheckpoints(gl3_dir, context=ctx, budget=budget) as saves_miss:
+                step1 = PreparedSpatialOwner.transport(
+                    gl3_owner, fake_state, fake_source, fake_graph, endpoint_checkpoints=saves_miss)
+                self.assertEqual(saves_miss.transport['status'], 'saved')
+                self.assertEqual(saves_miss.transport['key'], new_key)
+                self.assertEqual(recomputed, [SO.PLM_GL3])
+            self.assertEqual(step1.result.result_id, t_snap.result_id)
+        del step1
+
+        # (b) Rerun hits and restores the newly written .v3 GL3 blob without recomputing.
+        v3_idx = gl3_dir / f'{new_key}.transport-index{byte_frames.SUFFIX}'
+        self.assertTrue(v3_idx.exists())
+        with EC.EndpointCheckpoints(gl3_dir, context=ctx, budget=budget) as saves_hit:
+            with mock.patch.object(SO, 'PreparedSpatialTransport', side_effect=AssertionError('must restore .v3')):
+                step2 = PreparedSpatialOwner.transport(
+                    gl3_owner, fake_state, fake_source, fake_graph, endpoint_checkpoints=saves_hit)
+                self.assertEqual(saves_hit.transport['status'], 'restored')
+                self.assertEqual(saves_hit.transport['key'], new_key)
+        self.assertEqual(step2.result.result_id, t_snap.result_id)
+        del step2
+
+        # (c) Unaffected methods still restore under .v2 (old_key).
+        for method, comp_count, names in (
+            ('implicit-upwind', 1, ('component_mass_kg:0', 'enthalpy_j', B_NAME)),
+            ('conservative-plm', 1, ('component_mass_kg:0', 'enthalpy_j', B_NAME)),
+            (SO.PLM_GL3, 0, ('enthalpy_j', B_NAME)),
+        ):
+            owner_v2 = make_owner(method, comp_count, names)
+            with EC.EndpointCheckpoints(gl3_dir, context=ctx, budget=budget) as saves_v2:
+                with mock.patch.object(SO, 'PreparedSpatialTransport', side_effect=AssertionError('must restore .v2')):
+                    step_v2 = PreparedSpatialOwner.transport(
+                        owner_v2, fake_state, fake_source, fake_graph, endpoint_checkpoints=saves_v2)
+                    self.assertEqual(saves_v2.transport['status'], 'restored')
+                    self.assertEqual(saves_v2.transport['key'], old_key)
+            self.assertEqual(step_v2.result.result_id, t_snap.result_id)
+            del step_v2
         self.assertEqual(budget.reserved_bytes, 0)
 
 
