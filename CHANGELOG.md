@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev785 - 2026-12-25
+
+### Fixed
+
+- Tests only. `test_shared_pycache_real_reuse_invalidation_and_concurrency` now launches its child Python processes with `iv1_chain.child_environment({})` (matching production runs, which strip `PYTHONDONTWRITEBYTECODE`), fixing the CI failure where the workflow sets `PYTHONDONTWRITEBYTECODE=1`. (#147)
+
 ## 0.1.0.dev784 - 2026-12-25
 
 ### Fixed

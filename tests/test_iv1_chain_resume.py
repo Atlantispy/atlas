@@ -6289,7 +6289,7 @@ class AdoptedScratchRetirement(unittest.TestCase):
                 c_ext.settle()
 
     def test_shared_pycache_real_reuse_invalidation_and_concurrency(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {'PYTHONDONTWRITEBYTECODE': '1'}):
             root = Path(tmp)
             src = root / 'pkg'
             src.mkdir()
@@ -6298,9 +6298,10 @@ class AdoptedScratchRetirement(unittest.TestCase):
             shared = root / 'localappdata' / 'atlas' / 'pycache'
             probe = f'import sys; sys.path.insert(0, {str(src)!r}); import sample_mod; print(sample_mod.VALUE)'
             base_cmd = [sys.executable, '-X', f'pycache_prefix={shared}', '-s', '-c', probe]
+            child_env = iv1_chain.child_environment({})
 
-            # Attempt 1 writes .pyc once into shared cache (0 __pycache__ inside src).
-            r1 = subprocess.run(base_cmd, capture_output=True, text=True, check=True)
+            # Attempt 1 writes .pyc once into shared cache (0 __pycache__ inside src), even when host sets PYTHONDONTWRITEBYTECODE=1.
+            r1 = subprocess.run(base_cmd, env=child_env, capture_output=True, text=True, check=True)
             self.assertEqual(r1.stdout.strip(), '1')
             self.assertFalse((src / '__pycache__').exists())
             pycs_1 = list(shared.rglob('sample_mod.*.pyc'))
@@ -6308,7 +6309,7 @@ class AdoptedScratchRetirement(unittest.TestCase):
             st1 = pycs_1[0].stat()
 
             # Attempt 2 reuses the exact same .pyc without rewriting or duplicating bytes.
-            r2 = subprocess.run(base_cmd, capture_output=True, text=True, check=True)
+            r2 = subprocess.run(base_cmd, env=child_env, capture_output=True, text=True, check=True)
             self.assertEqual(r2.stdout.strip(), '1')
             pycs_2 = list(shared.rglob('sample_mod.*.pyc'))
             self.assertEqual(len(pycs_2), 1)
@@ -6318,11 +6319,12 @@ class AdoptedScratchRetirement(unittest.TestCase):
             # Source invalidation: editing sample_mod.py transparently recompiles and returns the new value.
             mod.write_text('VALUE = 42  # updated source\n', encoding='utf-8')
             os.utime(mod, (st1.st_mtime + 5, st1.st_mtime + 5))
-            r3 = subprocess.run(base_cmd, capture_output=True, text=True, check=True)
+            r3 = subprocess.run(base_cmd, env=child_env, capture_output=True, text=True, check=True)
             self.assertEqual(r3.stdout.strip(), '42')
 
             # Concurrent attempts sharing the same pycache_prefix both succeed with zero corruption.
-            procs = [subprocess.Popen(base_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for _ in range(2)]
+            procs = [subprocess.Popen(base_cmd, env=child_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                     for _ in range(2)]
             for proc in procs:
                 out, err = proc.communicate(timeout=30)
                 self.assertEqual(proc.returncode, 0, err)
