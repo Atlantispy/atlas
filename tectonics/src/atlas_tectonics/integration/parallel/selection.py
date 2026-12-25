@@ -842,7 +842,7 @@ class _Automatic:
         return '; '.join(parts) or 'nothing is recorded under the current binding'
 
     def _resources(self, *, first_sample=False, retry_sample=False, load=None,
-                   rss_cap_bytes=None, live_adapt=False):
+                   rss_cap_bytes=None, live_adapt=False, chosen=None):
         """Machine and ledger hints for the policy's workers, cut down until all fit; nothing is reserved.
 
         In set (manual) mode the processor load is recorded and never cuts the count; memory and the ledger do.
@@ -857,7 +857,8 @@ class _Automatic:
                 self._serial('psutil', 'psutil is required to watch and stop a worker')
                 return False
             machine = MON.reading(load)
-            chosen = RG.setting(machine)
+            chosen = RG.setting(machine) if chosen is None else chosen
+            self._last_chosen = chosen
             manual = chosen['mode'] == 'manual'
             if first_sample and not manual:
                 self.load_series = MON.load_series(machine['load_percent'])
@@ -1551,6 +1552,7 @@ class _Rolling:
         self._limiting_resource = None
         self._incomplete_rss = False
         self._adapt_probe = None
+        self._chosen = None
         self._last_state = 'fit'
         self.cuts = []    # set mode: what cut the last look's admitted count, for the pass that opens on it
         self._ceiling = self.workers
@@ -1748,6 +1750,8 @@ class _Rolling:
         self._open_manual = getattr(probe, '_last_manual', False)
         self._limiting_resource = getattr(probe, '_limiting_resource', None)
         self._incomplete_rss = getattr(probe, '_last_incomplete_rss', False)
+        if admitted:
+            self._chosen = getattr(probe, '_last_chosen', None)
         self.gates = probe.decision['gates']
         # Keep the first admission and its sample together; retries report their current gates separately.
         self.machine_checks += 1
@@ -1897,11 +1901,14 @@ class _Rolling:
             probe.workers = held
             if not probe._resources(first_sample=False, retry_sample=False,
                                     load=0.0 if load is None else load,
-                                    rss_cap_bytes=self._rss_cap_bytes, live_adapt=True):
+                                    rss_cap_bytes=self._rss_cap_bytes, live_adapt=True,
+                                    chosen=self._chosen):
                 note = 'width: process tree memory could not be read completely'
                 if not self.notes or self.notes[-1] != note:
                     self._add_note(note)
                 return False
+            if self._chosen is None:
+                self._chosen = getattr(probe, '_last_chosen', None)
             room = probe._last_room
             live_n = probe._last_kept_count
             dead_pending = probe._last_dead_pending

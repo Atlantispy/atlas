@@ -3,6 +3,27 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev726 - 2026-12-25
+
+### Fixed
+
+- Infinite sublayer thickness in `properties._half_rises` is now treated as non-conducting instead of raising `OverflowError` in `as_integer_ratio()` (`#138`).
+- `properties._strength_rows` and `strength_port` now use `zip(..., strict=True)` so a mismatched `kappa` length raises `ValueError` instead of truncating silently (`#138`).
+- `P26ReceivingCapture.certification` again checks `len(native_raw) <= limits['max_store_bytes']` before creating `receiving-certification/`, and removes the partial folder if a subsequent stream write fails or exceeds `max_store_bytes` (`#141`).
+- `_Laplacian._refactor` now books transient workspace from the active slice's row nonzeros instead of the full matrix (`19,360 B` vs `320,032 B` for 10 active cells in a 1,000-cell chain, `-94.0%`), reusing `np.flatnonzero(on)` (`#139`).
+- Regional 3D `execution3d._selection` and `PreparedRegionalStokes3D` now refuse unknown `pressure_space` values other than `'q1'` and `'q1-p0'` with `TectonicsError` (`#138`).
+
+### Performance
+
+- `strength_port` reuses the piece's `_strength_rows` result for every patch when `equal` is true (`72 -> 36` calls per call on the 36-piece fixture, `2.38 -> 1.90 ms`, identical `port_id`) (`#138`).
+- `selection._Rolling` caches `RG.setting(machine)` once when `_open()` admits a launch and reuses it in `_adapt()` (`51 -> 1` calls across 1 open + 50 adapts, `2.08 -> 1.06 ms`) (`#139`).
+- `heat_cold_patch.owned_plan_bytes` encodes the plan in one `iterencode` pass using a resizable lease (returning the single chunk directly at `<= 64 KiB`). On an 8.9 KiB plan: `2 -> 1` passes, `8.41 -> 4.44 ms`, peak budget `87,464 -> 74,452 B`; on a 1.29 MiB plan: `2 -> 1` passes, `829.9 -> 437.6 ms`, identical SHA-256 (`#141`).
+- Removed the post-solver `g.is_finite` check after exact 288-bit `mpfr_lu.solve` in `hho_k2_finish._Laplacian.solve`, keeping the float Cholesky fallback check (`#139`).
+
+### Tests
+
+- Added focused regressions in `test_i05_properties.py`, `test_dynamic_resource_adaptation.py`, `test_resources_gate_launch_width.py`, `test_heat_inward_finish.py` and `test_regional_solver_selection3d.py`.
+
 ## 0.1.0.dev725 - 2026-12-25
 
 ### Fixed

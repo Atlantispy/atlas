@@ -165,12 +165,15 @@ class P26ReceivingCapture:
     def certification(cls, solution, *, output_directory, limits, bounds_chunks):
         import hashlib
         import os
+        import shutil
         from pathlib import Path
         proposal = solution.proposal
         faces = proposal.native_faces
         # Stream the issuer's original immutable bytes. Decoding here would
         # create an unowned full copy retained by the caller's run record.
         native_raw = faces._json
+        cls._require(len(native_raw) <= limits['max_store_bytes'],
+                     'native measure exceeds selected max_store_bytes before write')
         budget = faces._resource
         output=Path(output_directory)
         cls._ordinary(output,directory=True)
@@ -184,23 +187,28 @@ class P26ReceivingCapture:
         # token-sized chunks; it is not a full native JSON copy, and compact chunks
         # retain their own owner.
         with budget.reserve(65536+_SIDECAR_BUFFER, category='plan26-certification-sidecar'):
-            folder.mkdir();cls._ordinary(folder,directory=True)
-            captured={}
-            for role,chunks in (('native_measure',(memoryview(native_raw),)), ('bounds',bounds_chunks)):
-                path=paths[role];digest=hashlib.sha256();size=0
-                with path.open('xb', buffering=_SIDECAR_BUFFER) as stream:
-                    for chunk in chunks:
-                        view=memoryview(chunk)
-                        for offset in range(0,view.nbytes,65536):
-                            block=view[offset:offset+65536]
-                            cls._require(size+len(block)<=limits['max_store_bytes'],'certification sidecar exceeds selected max_store_bytes')
-                            cls._require(stream.write(block)==len(block),'short certification sidecar write')
-                            digest.update(block);size+=len(block)
-                    stream.flush();os.fsync(stream.fileno());os.fstat(stream.fileno())
-                cls._ordinary(path)
-                identity=digest.hexdigest()
-                captured[role]=dict(identity=identity,preimage_file=dict(
-                    file=path.relative_to(output).as_posix(),sha256=identity,nbytes=size))
+            folder.mkdir()
+            try:
+                cls._ordinary(folder,directory=True)
+                captured={}
+                for role,chunks in (('native_measure',(memoryview(native_raw),)), ('bounds',bounds_chunks)):
+                    path=paths[role];digest=hashlib.sha256();size=0
+                    with path.open('xb', buffering=_SIDECAR_BUFFER) as stream:
+                        for chunk in chunks:
+                            view=memoryview(chunk)
+                            for offset in range(0,view.nbytes,65536):
+                                block=view[offset:offset+65536]
+                                cls._require(size+len(block)<=limits['max_store_bytes'],'certification sidecar exceeds selected max_store_bytes')
+                                cls._require(stream.write(block)==len(block),'short certification sidecar write')
+                                digest.update(block);size+=len(block)
+                        stream.flush();os.fsync(stream.fileno());os.fstat(stream.fileno())
+                    cls._ordinary(path)
+                    identity=digest.hexdigest()
+                    captured[role]=dict(identity=identity,preimage_file=dict(
+                        file=path.relative_to(output).as_posix(),sha256=identity,nbytes=size))
+            except BaseException:
+                shutil.rmtree(folder, ignore_errors=True)
+                raise
         return dict(schema='atlas.plan26.live-certification-preimages.r2', **captured)
 
     @classmethod

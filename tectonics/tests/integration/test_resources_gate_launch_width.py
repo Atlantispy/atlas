@@ -305,6 +305,24 @@ class SetMode(unittest.TestCase):
                     self.assertEqual((record.get('retry_limited_by') or '')[:len(limit or '')], limit or '')
                     self.assertEqual('retry_limited_by' in record, limit is not None)
 
+    def test_certification_rejects_oversize_before_mkdir_and_cleans_partial_folder(self):
+        from pathlib import Path
+        import tempfile
+        budget = R.WorkBudget(1 << 24)
+        solution = SimpleNamespace(proposal=SimpleNamespace(
+            native_faces=SimpleNamespace(_json=b'0123456789abcdef', _resource=budget)))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with self.assertRaisesRegex(ValueError, 'before write'):
+                PID.P26ReceivingCapture.certification(
+                    solution, output_directory=root, limits={'max_store_bytes': 8}, bounds_chunks=(b'ok',))
+            self.assertFalse((root/'receiving-certification').exists())
+            with self.assertRaisesRegex(ValueError, 'max_store_bytes'):
+                PID.P26ReceivingCapture.certification(
+                    solution, output_directory=root, limits={'max_store_bytes': 16},
+                    bounds_chunks=(b'x'*20,))
+            self.assertFalse((root/'receiving-certification').exists())
+
 
 if __name__ == '__main__':
     unittest.main()

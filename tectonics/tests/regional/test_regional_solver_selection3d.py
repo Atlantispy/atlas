@@ -596,6 +596,14 @@ class EvolutionSelectionTests(unittest.TestCase):
                     self.assertEqual(resumed.mechanics.descriptor()['plan']['method'], 'multigrid')
                     self.assertEqual(plan.statistics()['mechanical_method_switches'], 0)
 
+    def test_unknown_pressure_space_refused(self):
+        from atlas_tectonics.regional.execution3d import _selection
+        scales = RegionalMechanicsScales(1.0, 1.0)
+        with self.assertRaisesRegex(TectonicsError, 'pressure_space'):
+            _selection((2, 2, 2), (1.0, 1.0, 1.0), scales, reference.pattern(), 1.0, 1 << 30, 'q1-bad')
+        with self.assertRaisesRegex(TectonicsError, 'pressure_space'):
+            reference.prepare(cells=(2, 2, 2), pressure_space='q1-bad')
+
 
 if __name__ == '__main__':
     unittest.main()

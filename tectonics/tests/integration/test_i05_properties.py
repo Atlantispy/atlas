@@ -242,7 +242,24 @@ class PropertyPorts(unittest.TestCase):
         self.assertEqual(rises([(20., 2., 400.), (80., 4., 580.)], 350., None), [50., 0.])       # insulated base
         self.assertEqual(rises([(20., 0., 400.), (80., 4., 580.)], 350., 640.), [50., 0.])       # one row conducts
         self.assertEqual(rises([(20., 0., 400.), (80., -1., 580.)], 350., 640.), [0., 0.])       # neither does
+        self.assertEqual(rises([(20., 2., 400.), (math.inf, 4., 580.)], 350., 640.), [0., 60.])  # infinite thickness
         self.assertEqual(rises([(1e-200, 1e200, 450.), (1e-200, 1e200, 550.)], 400., 600.), [50., 50.])
+
+    def test_p2_reuses_uniform_piece_rows_and_checks_kappa_length(self):
+        moving = X.moving(self.state, base=None)
+        calls = []
+        orig = R._strength_rows
+        def spy(*args, **kwargs):
+            calls.append(args[0])
+            return orig(*args, **kwargs)
+        with unittest.mock.patch.object(R, '_strength_rows', side_effect=spy):
+            strength = self.p2(moving)
+        self.assertTrue(all(strength.uniform_piece_columns))
+        self.assertEqual(len(calls), len(strength.pieces))
+        record = replace(X.record('c'), kappa=(0.,))
+        with self.assertRaises(ValueError):
+            R._strength_rows(self.state.material.pieces()[0], record, [1.]*len(record.sublayers),
+                             [300.]*len(record.sublayers), 9.81, 293.15)
 
     def test_p2_carries_the_half_rises_bottom_to_top(self):
         warmer = tuple(replace(X.record(c.cohort_id, base=None), surface_temperature_k=X.T_SURFACE+10.)

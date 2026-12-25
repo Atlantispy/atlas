@@ -623,6 +623,7 @@ class ScheduleSessionSeamTest(unittest.TestCase):
         rolling.family = 'interface'
         fake_clock = [100.0]
         with mock.patch.dict(os.environ, {RG.SETTING: 'manual,cores=3,memory_gib=8'}, clear=False), \
+             mock.patch.object(RG, 'setting', wraps=RG.setting) as setting_spy, \
              mock.patch.object(MON, 'reading', return_value=_machine(16 * GIB, physical=4)), \
              mock.patch.object(MON, 'process_rss', return_value=(300 * MIB, 300 * MIB)), \
              mock.patch.object(MON, 'tree_mark', side_effect=lambda: (fake_clock[0], 0.0, 0.0)), \
@@ -662,6 +663,7 @@ class ScheduleSessionSeamTest(unittest.TestCase):
             self.assertTrue(w_b._retire)
             self.assertIsNone(rolling.schedule._again)
             self.assertEqual(admit_log, [0, 1])
+            self.assertEqual(setting_spy.call_count, 1)
 
     def test_first_open_memory_refusal_retries_and_unconfirmed_stop_escapes(self):
         budget = R.WorkBudget(32 * GIB, max_predicate_work_units=1 << 40)

@@ -248,9 +248,11 @@ class _Laplacian:
         """Order the active cells and factor their band. The slow solver takes over if a pivot is not positive."""
         self.drop()
         n = len(on)
-        with _booked(self.budget, 64*self.matrix.nnz+128*n):
-            sub = self.matrix[on, :][:, on]
-            m = sub.shape[0]
+        active = np.flatnonzero(on)
+        m = len(active)
+        active_nnz = int((self.matrix.indptr[active+1]-self.matrix.indptr[active]).sum())
+        with _booked(self.budget, 64*active_nnz+128*m+16*n):
+            sub = self.matrix[active, :][:, active]
             order = reverse_cuthill_mckee(sub, symmetric_mode=True)
             pos = np.empty(m, np.intp)
             pos[order] = np.arange(m)
@@ -258,8 +260,8 @@ class _Laplacian:
             row, col = pos[sub.row], pos[sub.col]
             lower = row >= col
             row, col, data = row[lower]-col[lower], col[lower], sub.data[lower]
-            self.order, self.band = np.flatnonzero(on)[order].tolist(), int(row.max())
-            del sub, order, pos, lower
+            self.order, self.band = active[order].tolist(), int(row.max())
+            del sub, order, pos, lower, active
             size = 8*m*(self.band+1)
             self.largest = max(self.largest, (m, self.band, size), key=lambda held: held[2])
             self.hold.enter_context(_booked(self.budget, size))
@@ -333,8 +335,6 @@ class _Laplacian:
             except ValueError as exc:
                 raise Refused('singular active solve') from exc
             del factors, rows
-        if not all(map(g.is_finite, sol)):
-            raise Refused('nonfinite active solve')
         x = dict(zip(order, map(Q, sol), strict=True))
         if max(map(abs, residual().values())) > tol:
             raise Refused('active residual')

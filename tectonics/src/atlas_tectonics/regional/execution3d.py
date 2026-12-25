@@ -122,6 +122,8 @@ def _selection(cells, lengths, scales, pattern, viscosity_pa_s, available, press
     (``_assembly_bytes``/``_ilu_allowance`` and the multigrid projections),
     without assembling, factoring or solving anything.
     """
+    if pressure_space not in ('q1', 'q1-p0'):
+        raise TectonicsError("pressure_space must be 'q1' or 'q1-p0'")
     nc, nv, np_ = _mesh_counts(cells)
     eta = np.asarray(viscosity_pa_s)        # neither copied nor filled out: nothing is admitted yet
     dimension = _factored_scale(np.asarray(lengths), (), (scales.length_m,), 'scaled box')
@@ -199,6 +201,8 @@ class PreparedRegionalStokes3D:
         self._cells, self._lengths, self._pattern = tuple(cells), lengths, pattern
         self._identity = dict(frame_id=frame_id, vertical_datum=vertical_datum,
                               physical_mean_pressure_pa=physical_mean_pressure_pa)
+        if pressure_space not in ('q1', 'q1-p0'):
+            raise TectonicsError("pressure_space must be 'q1' or 'q1-p0'")
         self._pressure_space = pressure_space
         if pressure_space != 'q1':
             self._identity['pressure_space'] = pressure_space

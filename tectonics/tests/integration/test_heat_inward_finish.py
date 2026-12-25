@@ -265,3 +265,42 @@ class InwardFinish(unittest.TestCase):
         bad_high = [1.25, -0.375, 0.5, 0.25, 0.0]
         with self.assertRaisesRegex(inward.Refused, 'nonzero outward power'):
             inward._Finish(ar, old, cap, source, fixed, faces, [10., 20., 30.], bad_high, residual)
+
+    def test_laplacian_refactor_books_active_slice_not_full_matrix(self):
+        n = 40
+        faces = [(i, i+1, Q(0)) for i in range(n-1)] + [(0, None, Q(0)), (n-1, None, Q(0))]
+        weights = [Q(1)]*len(faces)
+        budget = WorkBudget(1 << 24)
+        op = inward._Laplacian(n, faces, weights, Q(1), lambda: None, None, budget)
+        on = np.zeros(n, bool)
+        on[10:12] = True
+        peak = budget.peak_reserved_bytes
+        op._refactor(on)
+        delta = budget.peak_reserved_bytes - peak
+        self.assertLess(delta, 64*op.matrix.nnz)
+        self.assertEqual(op.largest[0], 2)
+        op.drop()
+        self.assertEqual(budget.reserved_bytes, 0)
+
+    def test_owned_plan_bytes_single_pass_small_and_large(self):
+        from contextlib import ExitStack, nullcontext
+        import json
+        from atlas_tectonics._private.integration.heat import heat_cold_patch as HC
+        resources = SimpleNamespace(codec_for_value=lambda *a, **kw: nullcontext())
+        for count in (4, 5000):
+            plan = {'rows': list(range(count)), 'label': 'atlas'}
+            want = json.dumps(plan, sort_keys=True, separators=(',', ':'), allow_nan=False).encode('ascii')
+            budget = WorkBudget(1 << 24)
+            with ExitStack() as stack:
+                work = SimpleNamespace(stack=stack)
+                calls = []
+                orig = json.JSONEncoder.iterencode
+                def spy(self_enc, obj, _one_shot=False):
+                    calls.append(1)
+                    return orig(self_enc, obj, _one_shot=_one_shot)
+                with patch.object(json.JSONEncoder, 'iterencode', spy):
+                    got = HC.owned_plan_bytes(plan, work, budget, None, resources)
+                self.assertEqual(got, want)
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(budget.reserved_bytes, len(want)+65536)
+            self.assertEqual(budget.reserved_bytes, 0)

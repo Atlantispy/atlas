@@ -9,6 +9,7 @@ from hashlib import sha256
 import json
 from types import SimpleNamespace
 
+from atlas_shared.execution.budgets import _ResizableLease
 from atlas_tectonics._private.codecs import record_tables as _T
 from atlas_tectonics._private.codecs.record_views import RecordRef, _owned
 from atlas_tectonics._private.integration.geometry import spatial_validation_patch as V
@@ -277,19 +278,52 @@ def native_plan(value, stack):
 
 
 def owned_plan_bytes(plan, work, budget, cancel, resources):
-    # This retained copy outlives the validation export which supplied it. Keep
-    # its booking on the returned binding's existing workspace. Its length is
-    # counted first, so both copies are booked before either is made.
+    # Single-pass encode booked incrementally on the returned binding's
+    # workspace. Plans <= 64 KiB return the single chunk without a copy.
     encoder = json.JSONEncoder(sort_keys=True, separators=(',', ':'), allow_nan=False)
+    lease = work.stack.enter_context(_ResizableLease(budget, category='private-cold-retained-plan'))
+    booked = 65536
+    lease.resize(booked)
+    chunks, buf, size = [], bytearray(), 0
+
+    def _grow(extra):
+        nonlocal booked
+        need = size + extra + 65536
+        if need > booked:
+            booked = need if not size else max(booked * 2, need)
+            lease.resize(booked)
+
+    def _append(data):
+        nonlocal size
+        _grow(len(data))
+        chunks.append(data)
+        size += len(data)
+
     with resources.codec_for_value(plan, budget=budget, cancel=cancel):
-        size = sum(len(text) for text in encoder.iterencode(plan))
-        work.stack.enter_context(budget.reserve(size+65536, category='private-cold-retained-plan'))
-        with budget.reserve(size+4096, category='private-cold-plan-encode'):
-            encoded, at = bytearray(size), 0
-            for text in encoder.iterencode(plan):
-                encoded[at:at+len(text)] = text.encode('ascii')
-                at += len(text)
-            return bytes(encoded)
+        for text in encoder.iterencode(plan):
+            part = text.encode('ascii')
+            if len(buf) + len(part) >= 65536:
+                if buf:
+                    _grow(len(buf))
+                    chunks.append(bytes(buf))
+                    size += len(buf)
+                    buf.clear()
+                if len(part) >= 65536:
+                    _append(part)
+                    continue
+            buf.extend(part)
+        if buf:
+            _grow(len(buf))
+            chunks.append(bytes(buf))
+            size += len(buf)
+            buf.clear()
+        lease.resize(size + 65536)
+        if len(chunks) == 1:
+            return chunks[0]
+        with budget.reserve(size + 4096, category='private-cold-plan-encode'):
+            out = b''.join(chunks)
+            chunks.clear()
+            return out
 
 
 class _CellLookup:

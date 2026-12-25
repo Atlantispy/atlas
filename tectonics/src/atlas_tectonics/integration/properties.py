@@ -296,7 +296,7 @@ def _half_rises(record, thickness, temperature):
     ratios = []                         # k/h as whole numbers: no overflow, and one rounding per face
     for s, h in zip(record.sublayers, thickness, strict=True):
         k = s.conductivity_w_m_k
-        (kn, kd), (hn, hd) = (k.as_integer_ratio(), h.as_integer_ratio()) if 0. < k < math.inf and h > 0. \
+        (kn, kd), (hn, hd) = (k.as_integer_ratio(), h.as_integer_ratio()) if 0. < k < math.inf and 0. < h < math.inf \
             else ((0, 1), (1, 1))
         ratios.append((kn*hd, kd*hn))
     faces = [record.surface_temperature_k]
@@ -311,12 +311,12 @@ def _half_rises(record, thickness, temperature):
 def _strength_rows(piece, record, thickness, temperature, gravity, reference_k):
     """Unchanged lithostatic closure, applied to one actual column."""
     stress = [0.]
-    for s, t, T in zip(record.sublayers, thickness, temperature):
+    for s, t, T in zip(record.sublayers, thickness, temperature, strict=True):
         effective = s.reference_density_kg_m3*(1-s.alpha_per_k*(T-reference_k))
         stress.append(stress[-1]+gravity*effective*t)
     rows, materials, creeps = [[] for _ in STRENGTH_ROWS], [], []
     layers = zip(record.sublayers, thickness, temperature, stress[:-1], stress[1:], record.kappa,
-                 _half_rises(record, thickness, temperature), strict=False)   # kappa's length is unchecked
+                 _half_rises(record, thickness, temperature), strict=True)
     for s, t, T, top, bottom, kappa, rise in reversed(list(layers)):
         if s.pore_pressure_pa is None or s.creep_law_id is None:
             name = 'pore_pressure_pa' if s.pore_pressure_pa is None else 'creep_law_id'
@@ -371,15 +371,16 @@ def strength_port(moving, sphere, header, datum, *, healing_law_id):
             thickness, temperature = first[2], first[3]
         inventory_guard(record, piece, thickness, sphere.material.phases, moving.step-moving.declared_step)
         values, ids, laws = _strength_rows(piece, record, thickness, temperature, g, t_ref)
-        for column, value in zip(rows, values):
+        for column, value in zip(rows, values, strict=True):
             column.extend(value)
         materials.extend(ids)
         creeps.extend(laws)
         for patch, (part, source, h, T) in zip(patches, actual, strict=True):
-            values, ids, laws = _strength_rows(part, source, h, T, g, t_ref)
+            p_values, p_ids, p_laws = ((values, ids, laws) if equal
+                                       else _strength_rows(part, source, h, T, g, t_ref))
             positioned.append(_state._issue(PatchStrengthColumn, patch_id=patch.patch_id,
-                piece=key, area_m2=float(part.area_m2), material_ids=ids, creep_law_ids=laws,
-                **dict(zip(STRENGTH_ROWS, values, strict=True))))
+                piece=key, area_m2=float(part.area_m2), material_ids=p_ids, creep_law_ids=p_laws,
+                **dict(zip(STRENGTH_ROWS, p_values, strict=True))))
         offsets.append(len(rows[0]))
     arrays = [_sphere._frozen(np.asarray(column, dtype=np.float64), np.float64) for column in rows]
     if not all(np.isfinite(a).all() for a in arrays):
