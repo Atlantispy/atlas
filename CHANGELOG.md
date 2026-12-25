@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev753 - 2026-12-25
+
+### Documentation
+
+- Correct when a closed heat step gets its second try. It depends on the last corrected result that Atlas tested, not on why every earlier try failed (#138).
+
 ## 0.1.0.dev752 - 2026-12-25
 
 ### Fixed
@@ -25,7 +31,7 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 
 ### Fixed
 
-- Some closed heat steps that used to stop now finish, and other results do not change. When every first pass fails only on the rounded energy-decay checks, the solver retries once from the slower search while holding active cells `ulp(bound) / 16` inside their bounds, reusing the same matrix with no tolerance changes (#138).
+- Some closed heat steps that used to stop now finish, and other results do not change. After the first searches fail, a closed step is tried once more if the last corrected result tested passed the exact energy-decay check but failed the rounded and exposed ones. The second try starts from the slower search, holding active cells `ulp(bound) / 16` inside their bounds. It reuses the same matrix and changes no tolerance (#138).
 
 ## 0.1.0.dev748 - 2026-12-25
 
