@@ -130,8 +130,9 @@ def export(store_directory):
             key = endpoint['head']
             metadata, arrays = store.metadata(key), store.get(key)
     except MemoryLimitError as error:
-        raise bridge.ReadError('RESOURCE_LIMIT', 'The store needs more memory than the export may use: what ATLAS_RESOURCES '
-                               'allows, or 256 MiB where psutil is not installed.') from error
+        raise bridge.ReadError('RESOURCE_LIMIT', 'The store needs more memory than the export may use: free memory '
+                               'less the reserve (or what ATLAS_RESOURCES allows when set), or 256 MiB where psutil '
+                               'is not installed.') from error
     finally:
         scope.close()                                                    # the store closes only its own share
     if arrays is None:

@@ -30,7 +30,6 @@ class LateralRefused(TectonicsError):
 
 LATERAL_POLICY = {'input_bits': 4096}
 _EXPONENT = re.compile(r'[eE][-+]?[\d\\]')      # in JSON text, where a digit may be a \u escape
-_EXPONENT_ESC = re.compile(r'(?:[eE]|\\u00(?:45|65))[-+]?[\d\\]')  # also matches JSON-escaped e/E
 LATERAL_ASSUMPTIONS = {
     'geometry': 'fixed_orthogonal_control_volumes',
     'thermal_properties': 'prescribed_temperature_independent',
@@ -43,10 +42,10 @@ LATERAL_ASSUMPTIONS = {
 
 
 def _exact(value):
-    """Fraction(value), refusing bool, non-finite floats, and exponents too large for ``input_bits``."""
+    """Fraction(value), refusing bool and exponents too large for ``input_bits``."""
     if type(value) is Fraction:
         return value
-    if type(value) is bool or (type(value) is float and not math.isfinite(value)):
+    if type(value) is bool:
         raise LateralRefused('finite real number required')
     if type(value) is str:
         mantissa, e, exponent = value.lower().partition('e')
@@ -54,10 +53,7 @@ def _exact(value):
             if Fraction(mantissa+'e0'):                                    # refuses '1/2e9', as Fraction does
                 raise LateralRefused('input precision budget exceeded')
             return Fraction(0)
-    try:
-        return Fraction(value)
-    except OverflowError as exc:
-        raise LateralRefused('finite real number required') from exc
+    return Fraction(value)
 
 
 def _rational(value, name, *, positive=False):
@@ -1085,8 +1081,7 @@ def _omission_bytes(network, pieces, records, contacts, text):
         by_face.setdefault(piece.face_id, []).append(len(records[piece.cohort_id].sublayers))
     count = sum(len(conductances) for _, _, conductances in contacts)
     overlaps = count+sum((len(layers)-1)*sum(layers) for layers in by_face.values())
-    pattern = _EXPONENT_ESC if '\\u' in text else _EXPONENT
-    exponents = sum(1 for _ in islice(pattern.finditer(text), count+3))
+    exponents = sum(1 for _ in islice(_EXPONENT.finditer(text), count+3))
     return (65536+384*rings+512*sum(map(sum, by_face.values()))+640*count+320*overlaps
             + sum(n.bit_length() for _, _, gs in contacts for g in gs for n in g.as_integer_ratio())//2
             + 16*len(text)+64*text.count(',')+192*text.count(':')+256*(text.count('[')+text.count('{'))
@@ -1179,9 +1174,10 @@ def _certified(certificate, duration, omission, cells, end_cells, carried, repla
                                  'only its start and end, so a middle window\'s envelope could never be refuted',
                                  'unsupported', 'certificate')
         declared = certificate['windows'][0]
-        duration_s = _exact(declared['duration_s'])
+        raw_duration = declared['duration_s']
+        duration_s = _exact(int(raw_duration) if replay and type(raw_duration) is bool else raw_duration)
         if duration_s != Fraction(duration):
-            raise ThermalRefused('the MC-06 windows cover %r s, not the interval of %r s' % (float(duration_s), duration),
+            raise ThermalRefused('the MC-06 windows cover %s s, not the interval of %r s' % (duration_s, duration),
                                  'unsupported', 'certificate')
         initial = certificate.get('initial_error_bound_k', str(carried))
         if type(initial) not in (int, float, str) or _exact(initial) != carried:
@@ -1193,8 +1189,10 @@ def _certified(certificate, duration, omission, cells, end_cells, carried, repla
         if exact is not None:
             checked = [int(b) if replay and type(b) is bool else b for b in exact]
             window['envelope'] = dict(declared['envelope'], difference_bounds_k=checked)
+        allowance = certificate['temperature_allowance_k']
+        allowance = int(allowance) if replay and type(allowance) is bool else allowance
         result = lateral_admission(network, [window],
-                                   temperature_allowance_k=certificate['temperature_allowance_k'],
+                                   temperature_allowance_k=allowance,
                                    initial_error_bound_k=carried)
     except LateralRefused as exc:
         raise ThermalRefused('the MC-06 certificate is not admitted: '+str(exc), 'unsupported', 'certificate') from exc

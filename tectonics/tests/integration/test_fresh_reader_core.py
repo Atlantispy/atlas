@@ -44,7 +44,8 @@ class MovedSaveTests(unittest.TestCase):
             moved = relocate_profile(row, str(root/'was'), str(root/'now'), str(root/'site/native'))
             load, site, inputs = reader.RUN.load_historical_inputs, Path(moved['workspace']), moved['historical_inputs']
             got = load(site, inputs, str(root/'now'))
-            self.assertEqual((got.path, got.workspace), (root/'now/ac/inputs.json', root/'site'))
+            self.assertEqual((got.path, got.workspace, got.path_as_given),
+                             (root/'now/ac/inputs.json', root/'site', inputs['path']))
             with self.assertRaisesRegex(reader.RUN.RestartRefused, 'SHA-256 mismatch'):
                 load(site, dict(inputs, sha256=pin), str(root/'now'))
             # Only the moved save's own file goes by a full path; any other stays inside the workspace.
@@ -54,6 +55,21 @@ class MovedSaveTests(unittest.TestCase):
                 with self.subTest(path=path, save_root=at), self.assertRaisesRegex(
                         reader.RUN.RestartRefused, 'Invalid historical input|escapes its folder'):
                     load(site, dict(inputs, path=path), at)
+            # Escaped absolute, UNC, extended-length and ADS paths refuse before plain_path probes them.
+            from atlas_tectonics._private.integration import historical_input_contract as hic
+            probed = []
+            real_plain = hic.plain_path
+            def spy(target, *, directory=None):
+                probed.append(str(target))
+                return real_plain(target, directory=directory)
+            with patch.object(hic, 'plain_path', side_effect=spy):
+                for bad in ('C:foo', r'\\server\share\inputs.json', r'\\?\C:\save\inputs.json',
+                            str(root/'now/ac/inputs.json')+':stream', str(root/'site/inputs.json')):
+                    probed.clear()
+                    with self.subTest(bad=bad), self.assertRaisesRegex(
+                            reader.RUN.RestartRefused, 'Invalid historical input|escapes its folder'):
+                        load(site, dict(inputs, path=bad), str(root/'now'))
+                    self.assertFalse(any(p.startswith(bad) for p in probed), (bad, probed))
 
 
 def _scope():

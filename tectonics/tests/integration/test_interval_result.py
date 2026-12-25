@@ -80,6 +80,49 @@ class IntervalResultSummary(unittest.TestCase):
         self.assertEqual(error['code'], 'RESOURCE_LIMIT')
         self.assertIn('no memory is free', error['message'])
 
+    def test_store_memory_limit_message_names_free_memory_and_override(self):
+        from atlas_shared.execution.budgets import MemoryLimitError
+        (self.file.parent/'interval-catalog.json').touch()
+        with mock.patch('atlas_tectonics._private.codecs.compact_restart_store.CompactRestartStore.open_catalog',
+                        side_effect=MemoryLimitError('too big')):
+            error = tool.response(lambda: tool.export(self.file.parent))['error']
+        self.assertEqual(error['code'], 'RESOURCE_LIMIT')
+        self.assertIn('free memory less the reserve', error['message'])
+        self.assertIn('ATLAS_RESOURCES', error['message'])
+
+    def test_export_reads_runner_record_over_one_mib(self):
+        import hashlib
+        import numpy as np
+        from atlas_tectonics._private.integration import run_fresh_interval as fresh
+        store_dir = self.file.parent
+        (store_dir/'interval-catalog.json').touch()
+        digest = 'a' * 64
+        runner = {'schema': fresh.RUNNER_RECORD_SCHEMA, 'interval': 1, 'workflow_id': 'w',
+                  'producer_identity': 'p', 'runtime_identity': 'r',
+                  'advanced_endpoint': {'head': 'h', 'time_s': 0.001, 'state_id': 's'},
+                  'padding': 'x' * ((1 << 20) + 64)}
+        runner_bytes = fresh.canonical(runner)
+        self.assertGreater(len(runner_bytes), 1 << 20)
+        fresh.runner_record_path(store_dir, 1).write_bytes(runner_bytes)
+        adopted = {'schema': fresh.ADOPTED_SCHEMA, 'status': fresh.ADOPTED_STATUS, 'interval': 1,
+                   'catalog_digest': digest, 'runner_record_sha256': hashlib.sha256(runner_bytes).hexdigest()}
+        fresh.adopted_path(store_dir, 1).write_bytes(fresh.canonical(adopted))
+        fake_store = mock.MagicMock()
+        fake_store.__enter__.return_value = fake_store
+        fake_store.store_set.head.interval = 1
+        fake_store.store_set.catalog_digest = digest
+        fake_store.metadata.return_value = {'advance': {'duration_s': 0.001}}
+        fake_store.get.return_value = {
+            'certification-force:omega_rad_s': np.array([[0.0, 0.0, 0.5]]),
+            'spatial-audit:joined-heat:temperature_k': np.array([300.0, 301.0]),
+            'differential-network:sphere.vertex_home': np.zeros(4, dtype=np.int64),
+        }
+        with mock.patch('atlas_tectonics._private.codecs.compact_restart_store.CompactRestartStore.open_catalog',
+                        return_value=fake_store):
+            out = tool.response(lambda: tool.export(store_dir))
+        self.assertEqual(out['status'], 'ok', out)
+        self.assertEqual(out['summary']['interval'], 1)
+
 
 if __name__ == '__main__':
     unittest.main()

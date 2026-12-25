@@ -3,6 +3,33 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev730 - 2026-12-25
+
+### Fixed
+
+- `historical_input_contract.load` now rejects UNC/extended-length leading slashes (`\\`, `//`), colons after `rel.drive` (NTFS alternate data streams and POSIX colons), and `..` components, and checks lexical `(root/rel).is_relative_to(root)` before calling `_ordinary(root/rel)` so escaped paths fail without probing shares or external drives (`#144`).
+- `reopen_fresh_restart.producer_inputs` now reads pinned runner and sealed records with `limit=RO.MAX_RECEIPT` (`64 MiB`) instead of `RUN.MAX_CONFIG` (`8 MiB`), covering long-run v1 or gappy sealed entries while range-format serialization stays with `interval_catalog.py` (`#144`).
+- `interval_result.export` now describes `RESOURCE_LIMIT` accurately as free memory less the reserve (or what `ATLAS_RESOURCES` allows when set), or 256 MiB where `psutil` is not installed (`#144`).
+- `thermal._certified` now converts `bool` to `int` on `replay=True` for `temperature_allowance_k` and `duration_s` as well as `difference_bounds_k` (restoring pre-`dev728` save compatibility), and formats mismatched `duration_s` with `%s` so `duration_s: "1e400"` raises `ThermalRefused` instead of raw `OverflowError` (`#144`, `dev728` review follow-up).
+
+### Changed
+
+- Renamed `HistoricalInputs.relative_path` to `path_as_given` (zero callers in repository) since moved saves store an absolute path (`#144`).
+
+### Removed
+
+- `run_fresh_interval._read_record` no longer re-encodes `canonical(value) == raw` on Atlas-written durable records, keeping schema checks and callers' `expected_sha256` pins. Human-written `review_approval` retains its canonical-encoding check (`#144`).
+- `reopen_fresh_restart.producer_inputs` drops `canonical=F.canonical` on pinned runner and sealed records, and `adopt()` S-4 replay hashes the file on disk via `RUN.file_hash(path)` instead of relying on `read_record` proving canonical bytes (`#144`).
+- `run_fresh_interval._adopted_link` no longer re-reads or re-validates `review_approval` on already-adopted records inside `sealed_lineage` (verified at adoption in `adoption_inputs`), carrying `review_approval_sha256` forward and dropping the unread `diagnosis_sha256` field (`#144`).
+- `reopen_fresh_restart.validate_producer_receipt` removes dead write-only `expected['lineage']` (`#144`).
+- `reopen_fresh_restart.restore_retained_interval` extracts `history.schema`, drops `raw`/`history`/`archived_entry`, and releases `retained-catalog-restoration` (`20 * size + 65536`) before `IntervalStoreSet.open_catalog` books `catalog-read`, halving peak overlapping logical reservation (`#144`).
+- Removed `thermal._EXPONENT_ESC`, its `'\\u' in text` scan, and the unreachable non-finite float check and `OverflowError` wrapper in `thermal._exact` introduced in `dev728` (`json.dumps` never escapes `e`/`E` and `_certificate_text` uses `allow_nan=False`; `#144`, `dev728` review follow-up).
+
+### Notes
+
+- Queue items `#33` (`run_fresh_interval.py:595`) and `#36` (`reopen_fresh_restart.py:617-619`) were verified not defects: `runner(1)` has no `parent_adopted_sha256` (`lineage=None`) and `root_anchor` authenticates `verdict(0)`/`adopted(0)`, while missing `transport_method` in `producer['root']` identifies pre-`dev707` `'implicit-upwind'` roots.
+- Correction to `0.1.0.dev728` notes: row 39 (`_EXPONENT_ESC`) is not a defect because `conduction.certificate` comes from `json.dumps(..., allow_nan=False)`, which never escapes ASCII `e`/`E` or digits.
+
 ## 0.1.0.dev729 - 2026-12-25
 
 ### Fixed

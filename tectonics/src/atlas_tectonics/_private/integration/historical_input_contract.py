@@ -105,7 +105,7 @@ class HistoricalInputs:
     """Immutable authenticated data, scoped to one explicit workspace and file."""
     workspace: Path
     path: Path
-    relative_path: str
+    path_as_given: str
     _values: tuple
     _seal: object
 
@@ -182,17 +182,22 @@ def load(workspace, binding, save_root=None):
     rel = Path(relative)
     root = workspace
     if save_root is not None and rel.is_absolute():
-        root = _ordinary(save_root, directory=True)
-    else:
-        _require('\\' not in relative and ':' not in relative and not rel.anchor,
+        _require(not relative.startswith(('\\\\', '//'))
+                 and ':' not in relative[len(rel.drive):]
+                 and '..' not in rel.parts,
                  'Invalid historical input catalogue path')
-    _require('..' not in rel.parts, 'Invalid historical input catalogue path')
+        root = _ordinary(save_root, directory=True)
+        _require((root/rel).is_relative_to(root), 'Historical input catalogue escapes its folder')
+    else:
+        _require('\\' not in relative and ':' not in relative and not rel.anchor
+                 and '..' not in rel.parts,
+                 'Invalid historical input catalogue path')
     path = _ordinary(root/rel, directory=False)
     _require(path.is_relative_to(root), 'Historical input catalogue escapes its folder')
     raw = _read_fixed(path)
     _require(sha256(raw).hexdigest() == pin, 'Historical input catalogue SHA-256 mismatch')
     values = _parse(raw)
     result = object.__new__(HistoricalInputs)
-    for name, value in dict(workspace=workspace, path=path, relative_path=relative, _values=values, _seal=_SEAL).items():
+    for name, value in dict(workspace=workspace, path=path, path_as_given=relative, _values=values, _seal=_SEAL).items():
         object.__setattr__(result, name, value)
     return result

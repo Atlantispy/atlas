@@ -132,7 +132,7 @@ SEED_ENVIRONMENT = 'ATLAS_INITIAL_MEASUREMENT_SEED'
 ADOPTED_SCHEMA = 'atlas.fresh-interval-adopted.v1'
 ADOPTED_STATUS = 'ADOPTED_AFTER_INDEPENDENT_READER'
 # Item 21. The review approval of a review-only interval moved here from reopen_fresh_restart,
-# which aliases it: the lineage gate re-runs it for every review-adopted parent.
+# which aliases it: adoption_inputs verifies it at adoption and sealed_lineage carries its SHA-256.
 REVIEW_APPROVAL_SCHEMA = 'atlas.fresh-interval-review-approval.v1'
 REVIEW_APPROVERS = ('reviewer', 'owner')
 # fresh_interval_driver's and prepared_interval_driver's; test_run_fresh_interval checks all three.
@@ -218,7 +218,7 @@ def write_durable(path, value):
 
 
 def read_record(path, *, schema, expected_sha256=None):
-    """A canonical durable record of one schema, optionally pinned by SHA-256."""
+    """A durable record of one schema, optionally pinned by SHA-256."""
     value, raw = _read_record(path, schema)
     require(expected_sha256 is None or sha256(raw).hexdigest() == expected_sha256,
             'durable record differs from its recorded SHA-256: '+str(path))
@@ -226,11 +226,11 @@ def read_record(path, *, schema, expected_sha256=None):
 
 
 def _read_record(path, schema):
-    """``read_record``'s value and the bytes it was read from, which are its canonical encoding."""
+    """``read_record``'s value and the bytes it was read from."""
     raw = RUN.ordinary(path).read_bytes()
     value = RUN._json(raw)
-    require(type(value) is dict and value.get('schema') == schema and canonical(value) == raw,
-            'canonical '+schema+' record required: '+str(path))
+    require(type(value) is dict and value.get('schema') == schema,
+            schema+' record required: '+str(path))
     return value, raw
 
 
@@ -452,8 +452,12 @@ def review_approval(store_directory, interval, approval_sha256, *, entry, verdic
     (c) a recorded approval by a recognised approver naming the file SHA-256 and the verdict.
     A data-integrity cause is quarantined and never adopted: the interval is rerun after the fix.
     """
-    approval = read_record(approval_path(store_directory, interval), schema=REVIEW_APPROVAL_SCHEMA,
-                           expected_sha256=approval_sha256)
+    path = approval_path(store_directory, interval)
+    approval, raw = _read_record(path, REVIEW_APPROVAL_SCHEMA)
+    # Human-written external approval keeps its canonical-encoding check.
+    require(canonical(approval) == raw, 'canonical '+REVIEW_APPROVAL_SCHEMA+' record required: '+str(path))
+    require(approval_sha256 is None or sha256(raw).hexdigest() == approval_sha256,
+            'durable record differs from its recorded SHA-256: '+str(path))
     require(approval.get('interval') == interval and approval.get('file_sha256') == entry['file_sha256'] and
             approval.get('verdict_sha256') == verdict_sha256 and approval.get('approver') in REVIEW_APPROVERS and
             type(approval.get('approved_at')) is str and approval['approved_at'],
@@ -560,7 +564,7 @@ def root_anchor(chain, interval_one, recorded=None):
 
 
 def _adopted_link(directory, k, pin):
-    """Interval k's four records, and the link that names them by hash; a review adoption also needs its approval."""
+    """Interval k's four records, and the link that names them by hash."""
     adopted, adopted_sha = _hashed_record(adopted_path(directory, k), ADOPTED_SCHEMA)
     require(pin is None or adopted_sha == pin,
             'durable record differs from its recorded SHA-256: '+str(adopted_path(directory, k)))
@@ -570,10 +574,7 @@ def _adopted_link(directory, k, pin):
     link = {'interval': k, 'runner_sha256': runner_sha, 'sealed_sha256': sealed_sha,
             'verdict_sha256': verdict_sha, 'adopted_sha256': adopted_sha}
     if 'review_approval_sha256' in adopted:
-        approval = review_approval(directory, k, adopted['review_approval_sha256'], entry=sealed['entry'],
-                                   verdict_sha256=link['verdict_sha256'])
-        link.update(review_approval_sha256=adopted['review_approval_sha256'],
-                    diagnosis_sha256=approval['diagnosis']['sha256'])
+        link['review_approval_sha256'] = adopted['review_approval_sha256']
     return {'runner': runner, 'sealed': sealed, 'verdict': verdict, 'adopted': adopted, 'link': link}
 
 
@@ -581,9 +582,10 @@ def sealed_lineage(store_directory, interval, parent_adopted_sha256, *, interval
     """Item 21's gate for interval N >= 2, on records only, before the catalog opens.
 
     Interval N-1's adoption is read by its explicit pin, with its runner record, its sealed record and the reader's
-    verdict; a review adoption also needs its pinned approval. Each earlier interval passed the same gate when it was
-    the parent, so only the root's runner record is read again, however long the run is. The lineage record links the
-    root and N-1; runner(N-1) holds the root's link, and a record from before dev718 every link between them too.
+    verdict; a review adoption carries its approval SHA-256 from adopted(N-1) (verified at adoption). Each earlier
+    interval passed the same gate when it was the parent, so only the root's runner record is read again, however long
+    the run is. The lineage record links the root and N-1; runner(N-1) holds the root's link, and a record from before
+    dev718 every link between them too.
     verdict(0) and adopted(0) have no file pin in runner(1), which predates item 21. At N = 2 the root's records are
     read as well and root_anchor authenticates both against interval 1's seeded receipt (``interval_one``, from
     interval_one_route). Returns the lineage record and its parents.

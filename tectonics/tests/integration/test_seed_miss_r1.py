@@ -53,6 +53,52 @@ class SealedLineage(unittest.TestCase):
                                             'catalog_sha256': 'file%d' % k})
                 links[-1]['adopted_sha256'] = pin
 
+    def test_review_adopted_parent_carries_approval_sha_without_rereading_approval(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store, approval_sha = Path(folder), 'a' * 64
+            def save(path, value):
+                raw = F.canonical(value)
+                path(store, k).write_bytes(raw)
+                return sha256(raw).hexdigest()
+            k = 0
+            save(F.runner_record_path, {'schema': F.RUNNER_RECORD_SCHEMA, 'workflow_id': 'w',
+                                        'root': {'root_key': 'root'}, 'advanced_endpoint': {'head': 'h0'}})
+            save(F.sealed_record_path, {'schema': F.SEALED_SCHEMA, 'entry': 0})
+            save(F.verdict_path, {'schema': F.VERDICT_SCHEMA, 'k': 0})
+            save(F.adopted_path, {'schema': F.ADOPTED_SCHEMA, 'catalog_digest': 'd0', 'catalog_sha256': 'f0'})
+            k = 1
+            runner_sha = save(F.runner_record_path, {'schema': F.RUNNER_RECORD_SCHEMA, 'workflow_id': 'w',
+                                                     'root': {'root_key': 'root'}, 'advanced_endpoint': {'head': 'h1'}})
+            save(F.sealed_record_path, {'schema': F.SEALED_SCHEMA, 'entry': 1})
+            verdict_sha = save(F.verdict_path, {'schema': F.VERDICT_SCHEMA, 'k': 1})
+            pin = save(F.adopted_path, {'schema': F.ADOPTED_SCHEMA, 'catalog_digest': 'd1', 'catalog_sha256': 'f1',
+                                        'review_approval_sha256': approval_sha})
+            with mock.patch.object(F, 'root_anchor', return_value='anchor'), \
+                    mock.patch.object(F, 'review_approval', side_effect=AssertionError('must not re-read')):
+                found = F.sealed_lineage(store, 2, pin)
+            parent_link = found['lineage']['records'][-1]
+            self.assertEqual(parent_link['runner_sha256'], runner_sha)
+            self.assertEqual(parent_link['verdict_sha256'], verdict_sha)
+            self.assertEqual(parent_link['review_approval_sha256'], approval_sha)
+            self.assertNotIn('diagnosis_sha256', parent_link)
+
+    def test_read_record_skips_canonical_reencode_while_review_approval_keeps_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = Path(folder)
+            pretty = b'{\n  "schema": "' + F.ADOPTED_SCHEMA.encode() + b'",\n  "ok": true\n}\n'
+            path = F.adopted_path(store, 1)
+            path.write_bytes(pretty)
+            self.assertEqual(F.read_record(path, schema=F.ADOPTED_SCHEMA,
+                                           expected_sha256=sha256(pretty).hexdigest())['ok'], True)
+            with self.assertRaisesRegex(F.FreshRefused, 'recorded SHA-256'):
+                F.read_record(path, schema=F.ADOPTED_SCHEMA, expected_sha256='0' * 64)
+            approval_raw = b'{\n  "schema": "' + F.REVIEW_APPROVAL_SCHEMA.encode() + b'"\n}\n'
+            approval = F.approval_path(store, 1)
+            approval.write_bytes(approval_raw)
+            with self.assertRaisesRegex(F.FreshRefused, 'canonical'):
+                F.review_approval(store, 1, sha256(approval_raw).hexdigest(),
+                                  entry={'file_sha256': '0' * 64}, verdict_sha256='1' * 64)
+
 
 class MoveAside(unittest.TestCase):
     def setUp(self):
