@@ -1374,6 +1374,7 @@ class UnlistedCandidate:
                 held.enter_context(_workspace(self.scope.run_budget, count, category))
             yield
 
+    @_serial
     def give_up_ids(self):
         """Give the id lists' memory back and ask the files from now on. False when the lists hold none."""
         if self._index is None and not any(self._saved_ids):

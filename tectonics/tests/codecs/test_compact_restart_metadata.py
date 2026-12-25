@@ -195,8 +195,9 @@ class EarlierBlockTests(unittest.TestCase):
                                 resize = CRS._ResizableLease.resize
 
                                 def short(lease, count):
-                                    if listed_bytes(budget):
-                                        raise MemoryLimitError('one byte short')
+                                    if listed_bytes(budget):        # what the refused try had booked is given back too
+                                        with IS._workspace(budget, budget.available_bytes, 'refused'):
+                                            raise MemoryLimitError('one byte short')
                                     return resize(lease, count)
                                 with patch.object(CRS._ResizableLease, 'resize', short):
                                     later.put(key('short'), {'values': np.arange(5)}, {})
