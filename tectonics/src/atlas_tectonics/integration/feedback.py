@@ -50,7 +50,7 @@ from atlas_tectonics._validation import _coded_refusal
 from atlas_tectonics.materials.materials import _json
 from atlas_tectonics.planet.timebase import advance_time
 from atlas_tectonics._validation import effort_paths as _paths, without_effort as _without
-from atlas_tectonics.integration.resources import json_sha256, select_budget
+from atlas_tectonics.integration.resources import json_sha256, machine_budget
 from atlas_shared.execution.budgets import _GrowingLease
 
 # A-15: the outer iteration count and history and the belt solve's end leave the driving digest; the record
@@ -228,7 +228,7 @@ def solve_at(state, moving, inputs, *, interval, parent_state_id, evaluation, om
 
     ``budget`` is charged before each part is built. P2 and the belts stay charged while they are held; the balance
     and P1 don't."""
-    budget = select_budget(budget)
+    budget = machine_budget(budget)
     work, kept, segment = _solve_bytes(state, moving)
     with ExitStack() as held:
         held.enter_context(budget.reserve(kept, category='i04-forces'))
@@ -438,8 +438,8 @@ def coupled_interval(sphere, moving, inputs, *, interval, parent=None, outer_ite
     parent commit (``step`` reads and replays it on a ledger); None only for a first interval. It fixes the warm start,
     the inherited labels, the cumulative belt strain and the heat-omission bound, and its record's digest is recorded.
     ``outer_iterations`` may lower the cap (a refusal test); it never raises it. ``replay`` is for a stored interval
-    (M.advance_moving). ``budget`` (default: the shared one) must cover the work; the returned result isn't charged."""
-    budget = select_budget(budget)
+    (M.advance_moving). ``budget`` (default: ``machine_budget``) must cover the work; the returned result isn't charged."""
+    budget = machine_budget(budget)
     interval = tuple(interval)
     dt = interval[3]-interval[2]
     S0 = sphere.state_id

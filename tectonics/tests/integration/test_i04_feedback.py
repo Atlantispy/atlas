@@ -11,6 +11,7 @@ import math
 from pathlib import Path
 import tempfile
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -30,6 +31,7 @@ from atlas_tectonics.integration import ledger as L       # noqa: E402
 from atlas_tectonics.integration import material as M     # noqa: E402
 from atlas_tectonics.integration import ports as P        # noqa: E402
 from atlas_tectonics.integration import properties as R   # noqa: E402
+from atlas_tectonics.integration.resources import machine_budget  # noqa: E402
 from atlas_tectonics.integration.coupling import strength as G     # noqa: E402
 from atlas_tectonics.integration import transfer as T     # noqa: E402
 
@@ -132,6 +134,26 @@ class CoupledInterval(unittest.TestCase):
             self.assertEqual(almost.reserved_bytes, 0)
         else:
             self.fail('one byte short of the peak was accepted')
+
+    def test_long_outlines_and_many_plates_are_booked(self):
+        """Measured: about 220 bytes an outline point, and 8 matrices of 72 bytes a plate squared."""
+        network = self.state.network
+        face = SimpleNamespace(vertex_ids=network.faces[0].vertex_ids*1000, holes=())
+        for changed, least in (({'faces': (*network.faces, face)}, 220*len(face.vertex_ids)),
+                               ({'plate_ids': network.plate_ids*100}, 8*72*(100*len(network.plate_ids))**2)):
+            shape = {name: getattr(network, name) for name in ('boundaries', 'faces', 'plate_ids')} | changed
+            state = SimpleNamespace(network=SimpleNamespace(**shape), material=self.state.material)
+            with self.subTest(*changed):
+                self.assertGreater(B._solve_bytes(state, self.moving)[0]-B._solve_bytes(self.state, self.moving)[0], least)
+
+    def test_the_default_budget_is_the_memory_a_run_may_use(self):
+        machine = dict(physical_cores=8, available_bytes=20 << 30, total_bytes=32 << 30)
+        with patch('atlas_shared.machine.resources_monitor.reading', return_value=machine):
+            for given, expected in (('', 18 << 30), ('manual,cores=4,memory_gib=5', 5 << 30)):
+                with self.subTest(given), patch.dict('os.environ', ATLAS_RESOURCES=given):
+                    self.assertEqual(machine_budget(None).max_bytes, expected)
+        own = WorkBudget(1)
+        self.assertIs(machine_budget(own), own)
 
     def test_the_coupled_p5_names_the_parent_and_the_endpoint_balance(self):
         """Ruling P6: parent S0, S0's network and per-plate support, the commit interval, endpoint at its end,

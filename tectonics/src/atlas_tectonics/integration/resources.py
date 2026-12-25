@@ -168,3 +168,16 @@ def select_budget(budget):
     if budget is None:
         return DEFAULT_BUDGET
     return budget
+
+
+def machine_budget(budget):
+    """``budget``, or a new one of the memory ``ATLAS_RESOURCES`` allows a run now: by default, free memory less the
+    reserve. Never below the shared default."""
+    if budget is not None:
+        return budget
+    from atlas_shared.machine import resources_gate, resources_monitor
+    machine = resources_monitor.reading(0.)         # no load sample: only memory is read
+    chosen = resources_gate.setting(machine)
+    cap, _ = resources_gate.memory_limits(chosen['mode'], machine['available_bytes'], machine['total_bytes'],
+                                          chosen['memory_bytes'])
+    return _WorkBudget(max(cap, DEFAULT_BUDGET.max_bytes))
