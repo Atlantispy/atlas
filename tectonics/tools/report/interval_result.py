@@ -103,6 +103,8 @@ def export(store_directory):
         scope = new_retained_scope(machine_budget(None))
     except ResourcesRefused as error:
         raise bridge.ReadError('INVALID_SETTING', str(error)) from error
+    except MemoryLimitError as error:
+        raise bridge.ReadError('RESOURCE_LIMIT', str(error)) from error
     try:
         with CompactRestartStore.open_catalog(catalog_path, scope=scope) as store:
             interval = store.store_set.head.interval

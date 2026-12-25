@@ -487,8 +487,11 @@ class PressureAndTransportSaves(unittest.TestCase):
                     pressure_dir = self.directory / 'pressure'
                     pressure_dir.mkdir()
                     seen, ordinary_regions = [], P._current_regions
+                    outward, rounded = P.W._outward_own, []
                     with mock.patch.object(P, '_current_regions', side_effect=lambda *a: seen.append(
-                            (a, ordinary_regions(*a))) or seen[-1][1]):
+                            (a, ordinary_regions(*a))) or seen[-1][1]), \
+                            mock.patch.object(P.W, '_outward_own', lambda pair, *width: rounded.append(
+                                (pair, outward(pair, *width))) or rounded[-1][1]):
                         expected_force = P.differential_pressure_forcing(
                             sphere, sphere.network, current, funding, collar, state, spatial_state, prototype,
                             datum, reservoir, supports=uninterrupted_part.supports,
@@ -501,6 +504,9 @@ class PressureAndTransportSaves(unittest.TestCase):
                     ranges += [(Q(0), decode(q)) for row in saved['exact_total_torque_error_bounds_n_m'] for q in row]
                     ranges = [pair for pair in ranges if pair[0] < pair[1]]
                     self.assertTrue(ranges)
+                    # Each is a rounding of a measured range, and holds it.
+                    self.assertLessEqual(set(ranges), {tuple(saved) for _, saved in rounded})
+                    self.assertTrue(all(low <= a and b <= high for (a, b), (low, high) in rounded))
                     for low, high in ranges:    # every end sits on the range's own short grid
                         grid = P.W._own_step(low, high)/2
                         self.assertEqual([(q/grid).denominator for q in (low, high)], [1, 1])

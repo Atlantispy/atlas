@@ -152,6 +152,13 @@ class CoupledInterval(unittest.TestCase):
             for given, expected in (('', 18 << 30), ('manual,cores=4,memory_gib=5', 5 << 30)):
                 with self.subTest(given), patch.dict('os.environ', ATLAS_RESOURCES=given):
                     self.assertEqual(machine_budget(None).max_bytes, expected)
+        machine['available_bytes'] = (2 << 30)+(128 << 20)      # less free than the shared default: not exceeded
+        with patch('atlas_shared.machine.resources_monitor.reading', return_value=machine), \
+                patch.dict('os.environ', ATLAS_RESOURCES=''):
+            self.assertEqual(machine_budget(None).max_bytes, 128 << 20)
+            machine['available_bytes'] = 2 << 30
+            with self.assertRaisesRegex(MemoryLimitError, 'no memory is free'):
+                machine_budget(None)
         with patch.dict('sys.modules', psutil=None):            # not installed: memory can't be read
             self.assertEqual(machine_budget(None).max_bytes, 256 << 20)
         own = WorkBudget(1)

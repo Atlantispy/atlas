@@ -35,7 +35,7 @@ from atlas_tectonics._private.codecs.compact_contracts import (ContractError, MA
 from atlas_tectonics._private.codecs.content_cache import ChargeSpec
 from atlas_shared.execution.save_points import durable_move, flush_file
 from atlas_tectonics._private.integration.interval_admission import admitted
-from atlas_tectonics._private.codecs.interval_catalog import (RANGE_SCHEMA, CatalogEntry, _ranges, canonical, check_cancel,
+from atlas_tectonics._private.codecs.interval_catalog import (RANGE_SCHEMA, CatalogEntry, References, _ranges, canonical, check_cancel,
                               digest, extended, file_token, publication_lock,
                               publish_catalog, read_catalog, relative_file, safe_path, tagged)
 from atlas_tectonics._private.integration import sealed_guard_set
@@ -53,6 +53,7 @@ WRITER_CHARGE = LIMITS.sqlite_cache_bytes + 65536 + (1 << 20)
 # Peak memory / catalog bytes. Measured: read 4-5x, or 12x with a gap after every referenced interval, and rewrite
 # 2-4x. A file of nothing but single-interval ranges ("[100,100],", about 176 bytes parsed) would need 19x.
 CATALOG_TRANSIENT_FACTOR = 20
+SAVED_IDS_FILE_BYTES = 2048                    # what one earlier file's id lists keep besides the ids
 SEAL_SCHEMA = 'atlas.interval-seal.v2'         # its references are ranges; v1 lists each interval with its seal
 QUARANTINE_SCHEMA = 'atlas.interval-quarantine.v1'
 # Step 9(a): identity of a read-only view of the accepted catalog plus one
@@ -470,9 +471,10 @@ class ReadOnlyNative:
         counts = {table: self._db.execute(f'SELECT count(*) FROM {table}').fetchone()[0]
                   for table in ('chunks', 'snapshots')}
         with budget.try_reserve(1 << 20, category='interval-saved-ids') as funded:
-            if not funded or not held.enter_context(budget.try_reserve(32 * sum(counts.values()),
-                                                                       category='interval-saved-ids')):
+            own = budget.try_reserve(SAVED_IDS_FILE_BYTES + 32 * sum(counts.values()), category='interval-saved-ids')
+            if not funded or not own.__enter__():       # a declined booking isn't kept
                 return None
+            held.push(own)
             tables = {}
             for table, count in counts.items():
                 ids, at = np.empty(count, 'S32'), 0
@@ -1103,14 +1105,18 @@ class IntervalStoreSet:
                     raise ContractError("pending file does not carry this workflow's seal "
                                         'for the next interval') from None
                 metadata = native._parse(body)['metadata']
-                pairs = metadata['references']
-                if metadata['schema'] == SEAL_SCHEMA:
-                    pairs = [(i, self._entry(i).logical_seal) for first, last in pairs for i in range(first, last + 1)]
+                if metadata['schema'] == SEAL_SCHEMA:       # ranges stay ranges, however long the run
+                    entries = self._entries()
+                    seals = getattr(entries[-1].references, 'seals', None) if entries else []
+                    references = References(metadata['references'],
+                                            [e.logical_seal for e in entries] if seals is None else seals)
+                else:
+                    references = tuple(map(tuple, metadata['references']))
                 entry = CatalogEntry(interval, name, expected_sha256, expected_logical_seal,
                                      interval - 1 if interval else None, parent_seal, head,
                                      producer_identity, runtime_identity,
-                                     tuple(map(tuple, pairs)))
-                del metadata, pairs, body
+                                     references)
+                del metadata, body
                 self._check_pending_head(verifier, entry, cancel)
                 verifier._check_identity()
             finally:
@@ -1352,7 +1358,8 @@ class UnlistedCandidate:
                      for owner in self._ancestors()]
             if None not in lists:
                 size, index = sum(len(ids) for listed in lists for ids in listed.values()), {}
-                with ExitStack() as merged, budget.try_reserve(48 * size, category='interval-saved-ids') as funded:
+                with ExitStack() as merged, budget.try_reserve(48 * size + 128 * len(lists),
+                                                               category='interval-saved-ids') as funded:
                     if funded and merged.enter_context(budget.try_reserve(36 * size, category='interval-saved-ids')):
                         for table in ('chunks', 'snapshots'):
                             part = [listed[table] for listed in lists]

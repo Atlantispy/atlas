@@ -3,7 +3,7 @@
 The ledger itself (WorkBudget and its leases) is atlas_shared.execution.budgets.
 """
 from __future__ import annotations
-from atlas_shared.execution.budgets import WorkBudget as _WorkBudget
+from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget as _WorkBudget
 from concurrent.futures import CancelledError
 from contextlib import ExitStack, contextmanager
 import hashlib
@@ -172,7 +172,7 @@ def select_budget(budget):
 
 def machine_budget(budget):
     """``budget``, or a new one of the memory ``ATLAS_RESOURCES`` allows a run now: by default, free memory less the
-    reserve. Never below the shared default, which is also what it gives where psutil isn't installed to read memory."""
+    reserve, and refused when nothing is free. Where psutil isn't installed to read memory, the shared default."""
     if budget is not None:
         return budget
     from atlas_shared.machine import resources_gate, resources_monitor
@@ -183,4 +183,7 @@ def machine_budget(budget):
     chosen = resources_gate.setting(machine)
     cap, _ = resources_gate.memory_limits(chosen['mode'], machine['available_bytes'], machine['total_bytes'],
                                           chosen['memory_bytes'])
-    return _WorkBudget(max(cap, DEFAULT_BUDGET.max_bytes))
+    if cap <= 0:
+        raise MemoryLimitError(f'no memory is free beyond the {resources_gate.RESERVE_BYTES >> 20} MiB Atlas leaves for '
+                               'the machine: close other programs, or set the memory with ATLAS_RESOURCES')
+    return _WorkBudget(cap)

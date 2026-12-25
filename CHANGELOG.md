@@ -3,6 +3,19 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev722 - 2026-12-25
+
+### Fixed
+
+- **Calculations without a budget no longer use more memory than is free.** Since dev714 they were always allowed at least 256 MiB, even when less was free above the 2 GiB Atlas leaves for the machine. They now get what is free. If nothing is, they stop with a message, and so does an interval export (#144).
+- Saving an interval now also counts what Atlas keeps for each earlier file while it looks for blocks that were already saved: 2 KiB a file, as well as the ids. In a run with many small intervals, that was most of the memory used (#144).
+- Checking a finished interval file before it joins the run no longer lists every earlier interval it depends on. The file stores them as ranges, and they now stay ranges (#144).
+- A pressure result saved partway through an interval by dev719 or earlier keeps its long torque ranges when the interval is resumed. New ones are short. The dev720 entry didn't say so (#144).
+
+### Performance
+
+- Leaving out sideways heat reads the starting temperatures and the declared limits once, not two or three times. The boundary-force calculation builds its table of boundary edges once per solve, and works out each solve's memory once. The check before each interval no longer encodes four records again just to get their SHA-256. Results don't change (#144).
+
 ## 0.1.0.dev721 - 2026-12-25
 
 ### Fixed

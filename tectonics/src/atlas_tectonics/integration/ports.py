@@ -201,17 +201,18 @@ def trace_support(network):
                          **dict(arrays))
 
 
-def material_trace_support(sphere, *, lease=None, segment_bytes=0):
+def material_trace_support(sphere, *, base=None, lease=None, segment_bytes=0):
     """Exact piecewise-material trace, split at contacts on either side of each edge.
 
     The spherical support producer owns geometric admission. This adapter binds
     its sided material/patch identities to the actual subarcs consumed by P1 and
     the analytic GPE boundary integral. It never reconstructs missing support from
     a cell average. The original edge map is retained for non-P1 consumers.
+    ``base`` is the network's own ``trace_support``, where the caller has it.
     """
     from . import support as support_geometry
 
-    base = trace_support(sphere.network)
+    base = base or trace_support(sphere.network)
     groups = support_geometry.material_trace_segments(sphere, lease=lease, segment_bytes=segment_bytes)
     starts, ends, rows, owners, keys, patches, original = [], [], [], [], [], [], []
     for edge, segments in enumerate(groups):

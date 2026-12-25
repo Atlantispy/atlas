@@ -219,13 +219,19 @@ def write_durable(path, value):
 
 def read_record(path, *, schema, expected_sha256=None):
     """A canonical durable record of one schema, optionally pinned by SHA-256."""
+    return _read_record(path, schema, expected_sha256)[0]
+
+
+def _read_record(path, schema, expected_sha256=None):
+    """``read_record``'s value and its SHA-256: a record's file is its canonical encoding."""
     raw = RUN.ordinary(path).read_bytes()
     value = RUN._json(raw)
     require(type(value) is dict and value.get('schema') == schema and canonical(value) == raw,
             'canonical '+schema+' record required: '+str(path))
-    require(expected_sha256 is None or sha256(raw).hexdigest() == expected_sha256,
+    pin = sha256(raw).hexdigest()
+    require(expected_sha256 is None or pin == expected_sha256,
             'durable record differs from its recorded SHA-256: '+str(path))
-    return value
+    return value, pin
 
 
 def first_raised(error):
@@ -554,12 +560,12 @@ def root_anchor(chain, interval_one, recorded=None):
 
 def _adopted_link(directory, k, pin):
     """Interval k's four records, and the link that names them by hash; a review adoption also needs its approval."""
-    adopted = read_record(adopted_path(directory, k), schema=ADOPTED_SCHEMA, expected_sha256=pin)
-    runner = read_record(runner_record_path(directory, k), schema=RUNNER_RECORD_SCHEMA)
-    sealed = read_record(sealed_record_path(directory, k), schema=SEALED_SCHEMA)
-    verdict = read_record(verdict_path(directory, k), schema=VERDICT_SCHEMA)
-    link = {'interval': k, 'runner_sha256': _record_sha(runner), 'sealed_sha256': _record_sha(sealed),
-            'verdict_sha256': _record_sha(verdict), 'adopted_sha256': _record_sha(adopted)}
+    adopted, adopted_sha = _read_record(adopted_path(directory, k), ADOPTED_SCHEMA, pin)
+    runner, runner_sha = _read_record(runner_record_path(directory, k), RUNNER_RECORD_SCHEMA)
+    sealed, sealed_sha = _read_record(sealed_record_path(directory, k), SEALED_SCHEMA)
+    verdict, verdict_sha = _read_record(verdict_path(directory, k), VERDICT_SCHEMA)
+    link = {'interval': k, 'runner_sha256': runner_sha, 'sealed_sha256': sealed_sha,
+            'verdict_sha256': verdict_sha, 'adopted_sha256': adopted_sha}
     if 'review_approval_sha256' in adopted:
         approval = review_approval(directory, k, adopted['review_approval_sha256'], entry=sealed['entry'],
                                    verdict_sha256=link['verdict_sha256'])

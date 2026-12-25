@@ -223,13 +223,14 @@ def _solve_bytes(state, moving):
     return work, 8192+1024*len(patches)+512*rows, 4096+640*max(layers.values())+32*max(names)
 
 
-def solve_at(state, moving, inputs, *, interval, parent_state_id, evaluation, omega_start=None, budget=None):
+def solve_at(state, moving, inputs, *, interval, parent_state_id, evaluation, omega_start=None, budget=None,
+             price=None):
     """(balance, belt term, P2, P1) at one state: properties at its own time, D1 with the belts there.
 
     ``budget`` is charged before each part is built. P2 and the belts stay charged while they are held; the balance
-    and P1 don't."""
+    and P1 don't. ``price`` is this state's ``_solve_bytes``, where the caller has it."""
     budget = machine_budget(budget)
-    work, kept, segment = _solve_bytes(state, moving)
+    work, kept, segment = price or _solve_bytes(state, moving)
     with ExitStack() as held:
         held.enter_context(budget.reserve(kept, category='i04-forces'))
         with budget.reserve(work, category='i04-forces'), _GrowingLease(budget) as lease:
@@ -246,7 +247,7 @@ def _solve_at(state, moving, inputs, interval, parent_state_id, evaluation, omeg
     driving_support = support
     columns = None
     if inputs.forcing.gamma is not None:
-        driving_support = P.material_trace_support(state, lease=lease, segment_bytes=segment)
+        driving_support = P.material_trace_support(state, base=support, lease=lease, segment_bytes=segment)
         columns = R.moving_columns(moving, state, driving_support,
                                    _header('P1', parent, state, interval, endpoint_s, driving_support.support_id,
                                            inputs.datum, moving.moving_id), inputs.datum)
@@ -452,9 +453,10 @@ def coupled_interval(sphere, moving, inputs, *, interval, parent=None, outer_ite
         trial = _motion_port(sphere, inputs, interval, omega, balance_id, None)
         step, advance, end_moving, parent_of, counts = _advance(sphere, moving, trial, inputs, increments, interval, replay,
                                                                  budget)
+        price = _solve_bytes(step.state, end_moving)
         result, term, strength, columns = solve_at(step.state, end_moving, inputs, interval=interval,
                                                    parent_state_id=S0, evaluation='end', omega_start=omega,
-                                                   budget=budget)
+                                                   budget=budget, price=price)
         if term is None:
             new, energies, bounds = {}, {}, {}
         else:
@@ -474,7 +476,7 @@ def coupled_interval(sphere, moving, inputs, *, interval, parent=None, outer_ite
                             pieces_per_face=_pieces_per_face(step.state), increments=counts))
         if change <= OUTER_RELATIVE:
             # rho < 1 holds here by construction (every earlier change exceeded OUTER_RELATIVE), so no rho refusal.
-            with budget.reserve(_solve_bytes(step.state, end_moving)[0], category='i04-forces'):
+            with budget.reserve(price[0], category='i04-forces'):
                 return _finish(sphere, inputs, interval, start, omega, step, advance, end_moving, result, term,
                                strength, energies, ceilings if increments else {}, parent_of, history, inherited)
         if k >= 3 and changes[-1] > changes[-2] > changes[-3]:

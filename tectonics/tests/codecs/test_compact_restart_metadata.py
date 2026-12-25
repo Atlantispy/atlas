@@ -243,9 +243,12 @@ class PendingSealTests(unittest.TestCase):
                     sealed = later.seal_pending(key('record4'), record_head=lambda head: None)
                 entry = IS.CatalogEntry.from_wire(sealed['entry'])
                 self.assertEqual([i for i, _ in entry.references], [0, 1, 3])
-                adopted = later.store_set.adopt_and_promote(
-                    expected_sha256=entry.file_sha256, expected_logical_seal=entry.logical_seal, head=entry.head,
-                    expected_catalog_digest=sealed['expected_catalog_digest'], **run)
+                with patch.object(IS, 'extended', wraps=IS.extended) as extended:
+                    adopted = later.store_set.adopt_and_promote(
+                        expected_sha256=entry.file_sha256, expected_logical_seal=entry.logical_seal, head=entry.head,
+                        expected_catalog_digest=sealed['expected_catalog_digest'], **run)
+                # A record holding ranges is never written out interval by interval.
+                self.assertIs(type(extended.call_args.args[3].references), IS.References if name == 'ranges' else tuple)
                 self.assertEqual(adopted.to_wire(), sealed['entry'])
                 later.close()
                 for file in Path(folder).iterdir():

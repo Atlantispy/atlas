@@ -161,7 +161,7 @@ class CatalogEntry:
         return (i for i, _ in self.references)
 
     def to_wire(self, schema=CATALOG_SCHEMA):
-        """Full pairs, as seals and records hold them; ranges only inside a range catalog."""
+        """Full pairs, as run records and older catalogs hold them; ranges only inside a range catalog."""
         if schema == RANGE_SCHEMA:
             references = {'reference_ranges': self.references.ranges if type(self.references) is References
                           else _ranges(self.reference_intervals())}

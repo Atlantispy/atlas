@@ -164,9 +164,9 @@ def _resolve_pinned_root_seed(row, then, reuse, sources, *, binding):
         raise _OptionalSeedUnavailable(FileNotFoundError(verdict_file))
     if not adopted_file.is_file():
         raise _OptionalSeedUnavailable(FileNotFoundError(adopted_file))
-    verdict_0 = F.read_record(verdict_file, schema=F.VERDICT_SCHEMA)
+    verdict_0, verdict_sha = F._read_record(verdict_file, F.VERDICT_SCHEMA)
     adopted_0 = F.read_record(adopted_file, schema=F.ADOPTED_SCHEMA)
-    require(adopted_0.get('verdict_sha256') == F._record_sha(verdict_0) and
+    require(adopted_0.get('verdict_sha256') == verdict_sha and
             verdict_0.get('status') == F.READER_PASS['root'] and
             verdict_0.get('interval') == 0,
             'pinned root verdict or adoption record is invalid')

@@ -577,7 +577,7 @@ class HeatRepairs(unittest.TestCase):
         with mock.patch.object(H, '_refuted', wraps=H._refuted) as samples:
             M.advance_moving(moving, state, step, M.MovingAdvance(0, 1, conduction=M.Conduction(
                 'omit', nodes, certificate=certificate)))
-        (_, order, start, started), (_, end_order, end, ended) = (call.args for call in samples.call_args_list)
+        (_, _, order, start, started), (_, _, end_order, end, ended) = (call.args for call in samples.call_args_list)
         self.assertEqual((started, ended), ('start', 'end'))
         self.assertEqual(order, end_order)
         begin = [abs(Fraction(start[a])-Fraction(start[b])) for a, b in order]

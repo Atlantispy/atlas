@@ -32,7 +32,7 @@ class SealedLineage(unittest.TestCase):
             for k in range(6):
                 if k >= 2:
                     with mock.patch.object(F, 'root_anchor', return_value='anchor') as anchor, \
-                            mock.patch.object(F, 'read_record', side_effect=F.read_record) as read:
+                            mock.patch.object(F, '_read_record', side_effect=F._read_record) as read:
                         found = F.sealed_lineage(store, k, pin)
                     lineage = found['lineage']
                     self.assertEqual(lineage['records'], [links[0], links[-1]])
