@@ -3255,8 +3255,10 @@ of two. For the first three it is 2^-128 of the range's own width or less
 
 - **Measured face and interface ranges, with their moments,** are rounded
   outwards as they are recorded (`_outward_own`). The rounded range contains
-  the measured one. An exact range stays exact, and rounding is skipped if it
-  would push the range past the requested width.
+  the measured one. An exact range stays exact, rounding is skipped if it
+  would push the range past the requested width, and a near-zero end
+  (`0 < low < step`, or symmetrically `-step < high < 0`) stays unshortened so
+  no nonzero end rounds to zero or flips sign.
 - **The volume error carried to the next interval** (true volume minus chosen
   volume) is rounded outwards too.
 - **A carried start volume** is rounded down before the solver aims for it,
@@ -3718,7 +3720,9 @@ approval for adoption. A reader pass alone cannot establish accuracy.
 ### Read the retained balance of adopted intervals
 
 Both fresh readers now save `retained_balance` by default in the reader
-receipt and its pinned verdict. The root supplies the baseline. Each
+receipt and its pinned verdict (the payload grows cumulatively across
+intervals — observed 7.9, 49 and 131 KB at intervals 0–2 in an earlier `dev718`
+check — separately from `dev718`'s constant-work lineage loop). The root supplies the baseline. Each
 successor adds an `interval_balance` for that step. The saved physical
 and accounted totals include each component mass, their sum and enthalpy
 as exact hexadecimal numerator and denominator pairs. The root owner

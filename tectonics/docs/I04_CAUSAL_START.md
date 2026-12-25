@@ -559,7 +559,7 @@ P9 and a coupling report.
 9. **Provenance.** The `driving` record holds the applied P5, the start and endpoint balances, the forcing and
    declaration records, the coupling report, the labels, the cumulative strain and heat bound, the P6/P7/P9
    identities, and the digest of the parent interval's record (`parent_driving_sha256`).
-   - **On a ledger** (round 1, rulings P1 and P2(e)): `step(ledger, inputs)` reads the head commit's own record,
+   - **On a ledger:** `step(ledger, inputs)` reads the head commit's own record,
      replays it (or accepts the Verified value `commit` returned for that head) and inherits from it; `commit(ledger,
      coupled)` takes the solver's result unedited. Before writing, it requires the parent state to be the head's and
      the coupled history to be unbroken. Afterwards it requires the head's endpoint to be the solved one; a
@@ -1132,7 +1132,7 @@ them:
   cache; forged labels, cumulative strain, heat bound and P5 omega (one part in `10^6`), each committed through the
   plain path, are never certified by an honest ledger's cache (`stale identity`, `cache`); a record with only its
   binding fields refuses `missing value`; a record without them is refused inside the commit by I05, the head
-  unchanged. Commit accepts an interval solved without its parent, and replay does not compare those fields; a coupled
+  unchanged. Commit accepts an interval solved without its parent, and replay does not compare those fields (`test_i04_feedback.py` exercises both `self.plain` and, since `0.1.0.dev738`, `B.commit` followed by `B.verify_driving` refusing `STALE`/`'endpoint'`); a coupled
   interval with GPE replays; a forced cap of 1 refuses with the ledger head, chain and store file unchanged;
 - the inner-solve refusals (non-monotone, the 64-halving cap, unresolved inner solve) and the outer ones (stopped
   contracting, a changed endpoint support) fire by name; a missed face refuses `missed` and a doubled line `beta`; on

@@ -3,6 +3,17 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev740 - 2026-12-25
+
+### Fixed
+
+- `docs/SHARED_ENGINEERING.md` indexes `interval_store_set.{SEAL_SCHEMA,contains,saved_ids,_list_ids,give_up_ids}`, `interval_catalog.{RANGE_SCHEMA,References,extended}`, `run_fresh_interval.{_adopted_link,sealed_lineage}`, `thermal._exact`, `save_points.absolute_path`, `conservative-plm-gl3` single-cell `heat_work` + `start_error` booking (`dev727`), the `iv1_chain.transport_method` overlap-resume default caveat, and `hho_k2_finish._booked` vs `mesh_saves.py` (correcting `_Laplacian:231` to `:214`), keeping the `dev739` `factor_entries` note on `diag_pivot_thresh=0.` (`#144`, `#138`).
+- `docs/DIAGNOSTIC_RESTART.md` clarifies that `extension_admission` and `REVIEWED` apply only when `upgrade=True` or `has_pkg_change` is set (not on unchanged-checkout extensions; `has_pkg_change` hashes `package_root` only), and both `docs/DIAGNOSTIC_RESTART.md` and the `dev737` `CHANGELOG.md` entry specify `"its own interface log"` matching `endpoint_checkpoints.py:873-883` (`#144`, `#145`).
+- `CHANGELOG.md` clarifies `dev735`'s `support.completed_rows` arena booking (`896 B` in production vs `43,380 B` without an arena) and default memory caps (four of six modules cap at `128 MiB`, not `256 MiB`), `dev714`'s `17.7 -> 12.4 MB` and `~6,000` patch figures, `dev724`'s `live_spatial_patch.py:486,705` switch, `dev722`'s `_solve_at` / `_finish` edge-table rebuild (removed in `dev735`), `dev721`'s two-way thread-setting mismatch, `dev712`'s superseded `resume-aside-N` folder ceiling (`dev716`), `dev696`'s full-matrix transient booking (`dev726`), and `dev697`'s unpinned `1.3e-8` / `4.6e-13` figures; removes internal workflow labels from `dev707`–`dev738` entries (`#144`, `#139`, `#138`).
+- `tectonics/docs/I04_CAUSAL_START.md` and `tectonics/docs/I04_I05_PORTS.md` drop outdated decision labels and note `dev738`'s `B.commit` + `B.verify_driving` refusal check (`#145`).
+- `tectonics/docs/REGIONAL_MECHANICS_3D.md` marks `dev697`'s empirical iteration and inclusion figures as unpinned change-note values (`#138`).
+- `tectonics/docs/how-it-works/06-physical-integration.md` documents `_outward_own`'s unshortened near-zero end (`0 < low < step` / `-step < high < 0`) and cumulative `retained_balance` verdict growth (`7.9`, `49`, `131 KB` at intervals 0–2); `docs/INTERVAL_RESULTS.md` notes the `256 MiB` fallback where `psutil` is absent (`#144`).
+
 ## 0.1.0.dev739 - 2026-12-25
 
 ### Fixed
@@ -28,7 +39,7 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - `differential_fixtures.py` now exports `SEEDED`, matches `\bRan {expected_count} tests?\b`, and rejects `'skipped='` in `assert_seeded_run` stderr; all five seeded test modules import `SEEDED` from it instead of duplicating the definition (`#141`).
 - `test_finite_finish_record.py` adds `CancelledError` failure tests on `finish_record` and on `PreparedSpatialOwner.finish` (including `finish_proposal`, for direct and compact proposals) confirming reserved bytes return to the starting balance after dropping the escaping error (`#145`).
 - `test_regional_solver_selection3d.py` adds a positive `evolution.prepare(mechanics_method='multigrid', pressure_space='q1-p0')` check, and `test_regional_multigrid3d.py` asserts exact equality with `multigrid3d.CELL_PRESSURE_SCHUR` (`#138`).
-- `test_i04_feedback.py` removes stale `P2(e)` / `P1(3)` docstring labels and exercises `B.commit` plus `B.verify_driving` refusal (`STALE`, `'endpoint'`) on an interval solved without its parent (`#144`).
+- `test_i04_feedback.py` removes stale design-note labels from its docstring and exercises `B.commit` plus `B.verify_driving` refusal (`STALE`, `'endpoint'`) on an interval solved without its parent (`#144`).
 - `test_i03_transfer.py` checks `i03-overlap-rows` peak reservations against row, deformed/sweep and pair counts, checks `T._restored_step` matches the `i03-sphere-step` peak, and runs tight-budget (`limit - 1` refusal and exact `limit` success with `reserved_bytes == 0`) checks on a mesh motion and on `T._restored_step` (`#141`).
 - `docs/SHARED_ENGINEERING.md` updates the `differential_fixtures.py` row to document `SEEDED`, the `'skipped='` check, and which test modules call `assert_seeded_run`.
 
@@ -36,12 +47,12 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 
 ### Fixed
 
-- A run stopped partway through an interval can now continue after an update without `--keeps-json`. Atlas cuts the moving-interface log back to the last finished step and sets the rest aside. Before, the restart was refused because the log had grown (#145).
-- A run can now continue when the last write to that log was cut off. The next step already trims the unfinished part when it opens the log, but the restart refused first (#145).
+- A run stopped partway through an interval can now continue after an update without `--keeps-json`. Atlas cuts its own interface log back to the last finished step and sets the rest aside. Before, the restart was refused because the log had grown (#145).
+- A run can now continue when the last write to its own interface log was cut off. The next step already trims the unfinished part when it opens that log (other interface logs are only counted and left untouched), but the restart refused first (#145).
 
 ### Removed
 
-- The restart no longer reads the whole moving-interface log. The next step already checks every record in it (#145).
+- The restart no longer reads the whole of its own interface log. The next step already checks every record in it (#145).
 
 ## 0.1.0.dev736 - 2026-12-25
 
@@ -60,17 +71,15 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 
 ## 0.1.0.dev735 - 2026-12-25
 
-Provisional slice G6 review fixes rebased onto `0.1.0.dev734`.
-
 ### Fixed
 
-- `transfer._motion_rows` resizes its row lease to `ROW_BYTES * (len(area) + len(retained))` before building filtered overlap lists on M3 sweep repair, then drops `retained` and shrinks back to `ROW_BYTES * len(area)` (`#141`).
-- `support.completed_rows` charges `cell_cache` entries and appended `added[key]` polygon slots (and cell bytes when no outer `_GeometryArena` is active) via a scoped `_GrowingLease` reusing `_cell_bytes`, releasing automatically when the temporary index closes (`#141`).
+- `transfer._motion_rows` resizes its row lease to `ROW_BYTES * (len(area) + len(retained))` before building filtered overlap lists on sweep repair, then drops `retained` and shrinks back to `ROW_BYTES * len(area)` (`#141`).
+- `support.completed_rows` charges appended `added[key]` polygon slots and `cell_cache` entries (plus cell bytes only when no outer `_GeometryArena` is active; production always runs inside a geometry arena at `transfer.py:3192,3327` that already books those cells, so the new lease adds `896` bytes on the bench case rather than the `43,380` bytes seen in a direct call without an arena) via a scoped `_GrowingLease` reusing `_cell_bytes`, releasing automatically when the temporary index closes (`#141`).
 - `family._radial_column` uses `zip(..., strict=True)` on all three paired sequences; `family._starting_family` report emits `ocean_sublayers` only when at least one oceanic column is present; documented thin-crust assumption and two-pass Jacobi alternating-mode behaviour in `family._oceanic_sublayers` (`#138`).
 - `ports.material_trace_support` and `feedback.solve_at` test `is None` instead of truthiness for `base` and `price` (`#144`).
 - `chain_restart.py` documents that `has_pkg_change` hashes `package_root` only (sibling `shared/src` is outside `tree_digest` / `reuse.py`; `#144`).
-- `historical_input_contract.load` now accepts a catalogue path lexically inside either `Path(os.path.abspath(save_root))` or `Path(save_root).resolve()` (short-circuiting before `.resolve()` on the normal path) so a save folder given by its 8.3 short name opens cleanly with a long-name catalogue path; a save folder below a junction is supported while a save folder that is itself a junction stays refused (`#144`, `G5` review follow-up).
-- `test_selective_bounds_reader.py` adds `else: self.fail(...)` on both escaping-error checks so a swallowed exception cannot silently pass (`#145`, `G5` review follow-up).
+- `historical_input_contract.load` now accepts a catalogue path lexically inside either `Path(os.path.abspath(save_root))` or `Path(save_root).resolve()` (short-circuiting before `.resolve()` on the normal path) so a save folder given by its 8.3 short name opens cleanly with a long-name catalogue path; a save folder below a junction is supported while a save folder that is itself a junction stays refused (`#144`).
+- `test_selective_bounds_reader.py` adds `else: self.fail(...)` on both escaping-error checks so a swallowed exception cannot silently pass (`#145`).
 
 ### Performance
 
@@ -81,7 +90,7 @@ Provisional slice G6 review fixes rebased onto `0.1.0.dev734`.
 
 ### Notes
 
-- Closed prior to `dev735`: `feedback.py:804` discarded `declared_driving()` (`dev725`), `feedback.py:434` `_replay` rename (`dev727`), `runtime_spatial_fixture.py:57` required `measure_policy` (`dev727`), `chain_restart.py` `resume-aside-N` superseded by `aN` (`dev716`). Verified not defects / retained as-is: `feedback.py:221,223` (non-empty upstream constructors), `ports.py:217-229` (`trace_support:185` and `material_trace_segments:1292` guarantee >= 1 segment per edge), `differential_geometry.py:6074,6093` (disclosed rounding; `dual_geometry.py` out of slice), `fresh_interval_driver.py:538` (legacy pre-exterior-owner root only), `overlap_reader.py:140-147` (internal launcher-written spec), and `select_budget(None)` in six modules (matches `dev722` 256 MiB default policy).
+- Closed prior to `dev735`: `feedback.py:804` discarded `declared_driving()` (`dev725`), `feedback.py:434` `_replay` rename (`dev727`), `runtime_spatial_fixture.py:57` required `measure_policy` (`dev727`), `chain_restart.py` `resume-aside-N` superseded by `aN` (`dev716`). Verified not defects / retained as-is: `feedback.py:221,223` (non-empty upstream constructors), `ports.py:217-229` (`trace_support:185` and `material_trace_segments:1292` guarantee >= 1 segment per edge), `differential_geometry.py:6074,6093` (disclosed rounding; `dual_geometry.py` unchanged here), `fresh_interval_driver.py:538` (legacy pre-exterior-owner root only), `overlap_reader.py:140-147` (internal launcher-written spec), and `select_budget(None)` in six modules (four — `subduction.py`, `finite_stock_inventory.py`, `planar_exchange.py`, `materials.py` — cap their default at `128 MiB`, not `256 MiB`, while keeping those defaults is fine).
 
 ## 0.1.0.dev734 - 2026-12-25
 
@@ -90,16 +99,16 @@ Provisional slice G6 review fixes rebased onto `0.1.0.dev734`.
 - `joined_consumer.finish` now gives `LIVE_SPATIAL._Object` its own un-entered `ExitStack` on the `prepacked` compact fast path and closes it only on success, matching `LIVE_SPATIAL.access` so an exception raised after field access keeps child field refs and the parent `spatial_graph` charged and open while the failing frame holds them (`#145`).
 - `live_spatial_patch._Object.__getitem__`, `live_spatial_patch._TransportObject.__getitem__`, and `spatial_validation_patch._Object.__getitem__` now register child field refs with `self.stack.enter_context(child)` instead of `self.stack.callback(child.close)` so an `ExitStack` failure path calls `RecordRef.__exit__` (`_retire()`) rather than bypassing `_retire()` via `Owned.close()` (`#145`).
 - `live_spatial_patch` switches `ReceiptSpan._ensure_spans`, `ReceiptSpan.surface_fields`, `ReceiptSpan.materialize`, `shared_read`, and `cells_only` from `@contextmanager workspace(...)` / `Scratch` to `_workspace(..., 'record-workspace')`, keeping those decoded record and span leases charged on the escaping exception until it is dropped instead of releasing them when the generator frame closes (`#145`).
-- `historical_input_contract.load` drops the `\\`/`//` rejection and checks lexical containment against `os.path.abspath(save_root)` before calling `_ordinary(save_root, directory=True)` (keeping the resolved containment check afterwards), so saves accessed below a junction, 8.3 short names, or UNC shares open cleanly while escaped paths stay refused unprobed (`#144`, `dev730` review follow-up).
-- `run_fresh_interval.review_approval` now requires a `diagnosis` dict carrying a valid `sha256` with a named `FreshRefused` error at adoption time, preserving row 32's removal of duplicate `sealed_lineage` approval re-reads (`#144`, `dev730` review follow-up).
-- `reopen_fresh_restart.restore_retained_interval` moves the `active = IC._read_catalog_image(catalog)[1]` read inside the existing `retained-catalog-restoration` reservation after `del raw`, eliminating the brief unbooked catalogue-sized read while keeping the removed double-booking (`#144`, `dev730` review follow-up).
+- `historical_input_contract.load` drops the `\\`/`//` rejection and checks lexical containment against `os.path.abspath(save_root)` before calling `_ordinary(save_root, directory=True)` (keeping the resolved containment check afterwards), so saves accessed below a junction, 8.3 short names, or UNC shares open cleanly while escaped paths stay refused unprobed (`#144`).
+- `run_fresh_interval.review_approval` now requires a `diagnosis` dict carrying a valid `sha256` with a named `FreshRefused` error at adoption time, preserving the removal of duplicate `sealed_lineage` approval re-reads from `dev730` (`#144`).
+- `reopen_fresh_restart.restore_retained_interval` moves the `active = IC._read_catalog_image(catalog)[1]` read inside the existing `retained-catalog-restoration` reservation after `del raw`, eliminating the brief unbooked catalogue-sized read while keeping the removed double-booking (`#144`).
 
 ### Notes
 
 - Clarifies `0.1.0.dev720` outward torque rounding (`differential_pressure.py:463,490`, `wall_measures._outward_own`): equal endpoints stay exact, a near-zero end (`0 < low < step` or `-step < high < 0`) stays unshortened while the opposite end rounds outwards, `:463` passes no `width` cap, and `:490` keeps `(0, q)` unshortened when rounding would exceed `width` (`#144`).
 - `exact_torque_bounds` and `exact_total_torque_error_bounds_n_m` stay in `atlas.differential-pressure-forcing.v1` pending owner confirmation on certified-record retention (`#144`).
-- Clarifies `0.1.0.dev730` row 32 (`sealed_lineage`): the repeatable saving is removing the 2 approval reads per review-adopted parent (and their memory), not a wall-time speedup (which did not repeat on re-measurement).
-- Queue row 47 (`resources.py:8` unused `ExitStack`) was already closed in `0.1.0.dev725`; row 51 (`joined_consumer.py:330` `_measure_policy is not None`) was already closed in `0.1.0.dev727`; row 48 (`resources.py:170` `except ModuleNotFoundError:`) is outside this slice's file set.
+- Clarifies `0.1.0.dev730` (`sealed_lineage`): the repeatable saving is removing the 2 approval reads per review-adopted parent (and their memory), not a wall-time speedup (which did not repeat on re-measurement).
+- Earlier items already resolved: `resources.py:8` (unused `ExitStack`) in `0.1.0.dev725` and `joined_consumer.py:330` (`_measure_policy is not None`) in `0.1.0.dev727`; `resources.py:170` (`except ModuleNotFoundError:`) was left unchanged here.
 
 ## 0.1.0.dev733 - 2026-12-25
 
@@ -141,7 +150,7 @@ Provisional slice G6 review fixes rebased onto `0.1.0.dev734`.
 - `historical_input_contract.load` now rejects UNC/extended-length leading slashes (`\\`, `//`), colons after `rel.drive` (NTFS alternate data streams and POSIX colons), and `..` components, and checks lexical `(root/rel).is_relative_to(root)` before calling `_ordinary(root/rel)` so escaped paths fail without probing shares or external drives (`#144`).
 - `reopen_fresh_restart.producer_inputs` now reads pinned runner and sealed records with `limit=RO.MAX_RECEIPT` (`64 MiB`) instead of `RUN.MAX_CONFIG` (`8 MiB`), covering long-run v1 or gappy sealed entries while range-format serialization stays with `interval_catalog.py` (`#144`).
 - `interval_result.export` now describes `RESOURCE_LIMIT` accurately as free memory less the reserve (or what `ATLAS_RESOURCES` allows when set), or 256 MiB where `psutil` is not installed (`#144`).
-- `thermal._certified` now converts `bool` to `int` on `replay=True` for `temperature_allowance_k` and `duration_s` as well as `difference_bounds_k` (restoring pre-`dev728` save compatibility), and formats mismatched `duration_s` with `%s` so `duration_s: "1e400"` raises `ThermalRefused` instead of raw `OverflowError` (`#144`, `dev728` review follow-up).
+- `thermal._certified` now converts `bool` to `int` on `replay=True` for `temperature_allowance_k` and `duration_s` as well as `difference_bounds_k` (restoring pre-`dev728` save compatibility), and formats mismatched `duration_s` with `%s` so `duration_s: "1e400"` raises `ThermalRefused` instead of raw `OverflowError` (`#144`).
 
 ### Changed
 
@@ -154,12 +163,12 @@ Provisional slice G6 review fixes rebased onto `0.1.0.dev734`.
 - `run_fresh_interval._adopted_link` no longer re-reads or re-validates `review_approval` on already-adopted records inside `sealed_lineage` (verified at adoption in `adoption_inputs`), carrying `review_approval_sha256` forward and dropping the unread `diagnosis_sha256` field (`#144`).
 - `reopen_fresh_restart.validate_producer_receipt` removes dead write-only `expected['lineage']` (`#144`).
 - `reopen_fresh_restart.restore_retained_interval` extracts `history.schema`, drops `raw`/`history`/`archived_entry`, and releases `retained-catalog-restoration` (`20 * size + 65536`) before `IntervalStoreSet.open_catalog` books `catalog-read`, halving peak overlapping logical reservation (`#144`).
-- Removed `thermal._EXPONENT_ESC`, its `'\\u' in text` scan, and the unreachable non-finite float check and `OverflowError` wrapper in `thermal._exact` introduced in `dev728` (`json.dumps` never escapes `e`/`E` and `_certificate_text` uses `allow_nan=False`; `#144`, `dev728` review follow-up).
+- Removed `thermal._EXPONENT_ESC`, its `'\\u' in text` scan, and the unreachable non-finite float check and `OverflowError` wrapper in `thermal._exact` introduced in `dev728` (`json.dumps` never escapes `e`/`E` and `_certificate_text` uses `allow_nan=False`; `#144`).
 
 ### Notes
 
-- Queue items `#33` (`run_fresh_interval.py:595`) and `#36` (`reopen_fresh_restart.py:617-619`) were verified not defects: `runner(1)` has no `parent_adopted_sha256` (`lineage=None`) and `root_anchor` authenticates `verdict(0)`/`adopted(0)`, while missing `transport_method` in `producer['root']` identifies pre-`dev707` `'implicit-upwind'` roots.
-- Correction to `0.1.0.dev728` notes: row 39 (`_EXPONENT_ESC`) is not a defect because `conduction.certificate` comes from `json.dumps(..., allow_nan=False)`, which never escapes ASCII `e`/`E` or digits.
+- Verified not defects at `run_fresh_interval.py:595` and `reopen_fresh_restart.py:617-619`: `runner(1)` has no `parent_adopted_sha256` (`lineage=None`) and `root_anchor` authenticates `verdict(0)`/`adopted(0)`, while missing `transport_method` in `producer['root']` identifies pre-`dev707` `'implicit-upwind'` roots.
+- Correction to `0.1.0.dev728` notes: `_EXPONENT_ESC` is not a defect because `conduction.certificate` comes from `json.dumps(..., allow_nan=False)`, which never escapes ASCII `e`/`E` or digits.
 
 ## 0.1.0.dev729 - 2026-12-25
 
@@ -189,7 +198,7 @@ Provisional slice G6 review fixes rebased onto `0.1.0.dev734`.
 
 - `thermal._EXPONENT_ESC` now matches JSON unicode-escaped exponents (`\u0045` and `\u0065`) when `\u` appears in the omission certificate text, and `_omission_bytes` prices each exponent from `LATERAL_POLICY['input_bits']` instead of a literal `4096` (`#144`).
 - `thermal._exact` now refuses `bool` and non-finite `float` values (`inf`, `-inf`, `nan`) with `LateralRefused` instead of converting booleans to `0`/`1` or raising raw `OverflowError`, and returns existing `Fraction` instances directly. `thermal._certified` still converts `bool` entries in `difference_bounds_k` to `0`/`1` when `replay=True` so pre-`dev706` saves remain readable (`#144`).
-- Added the missing `import unittest.mock` in `tectonics/tests/integration/test_i05_properties.py` so the standalone module runs cleanly (`dev726` follow-up).
+- Added the missing `import unittest.mock` in `tectonics/tests/integration/test_i05_properties.py` so the standalone module runs cleanly (missed in `dev726`).
 
 ### Performance
 
@@ -202,7 +211,7 @@ Provisional slice G6 review fixes rebased onto `0.1.0.dev734`.
 
 ### Notes
 
-- `dev726` review follow-ups: in `heat_cold_patch.owned_plan_bytes`, single-pass doubling growth can raise the minimum tight-budget cap by up to `61,438 B` (and traced peak can exceed booking by `~8 KiB` below the `64 KiB` flush or up to `137 KiB` for a single `65 KB` string); in `properties._half_rises`, `[50, 0]` at `k = 0` is physically exact because the non-conducting layer takes the full temperature drop continuously (`k = 2 -> [50, 60]`, `1e-3 -> [50, 0.18]`, `1e-12 -> [50, 1.8e-10]`, `0 -> [50, 0]`).
+- Notes on `dev726`: in `heat_cold_patch.owned_plan_bytes`, single-pass doubling growth can raise the minimum tight-budget cap by up to `61,438 B` (and traced peak can exceed booking by `~8 KiB` below the `64 KiB` flush or up to `137 KiB` for a single `65 KB` string); in `properties._half_rises`, `[50, 0]` at `k = 0` is physically exact because the non-conducting layer takes the full temperature drop continuously (`k = 2 -> [50, 60]`, `1e-3 -> [50, 0.18]`, `1e-12 -> [50, 1.8e-10]`, `0 -> [50, 0]`).
 
 ## 0.1.0.dev727 - 2026-12-25
 
@@ -267,7 +276,7 @@ Provisional slice G6 review fixes rebased onto `0.1.0.dev734`.
 
 ### Fixed
 
-- **A transport or finish step that fails or is cancelled no longer leaves memory reserved.** The memory is still counted while the error is held, because the failed code still has the data. It is given back when the error is dropped. In one test, a transport step stopped in the solver used to leave 44 MB reserved for good (#145).
+- **A transport or finish step that fails or is cancelled no longer leaves memory reserved.** The memory is still counted while the error is held, because the failed code still has the data. It is given back when the error is dropped. In one test, a transport step stopped in the solver used to leave 44 MB reserved for good (`live_spatial_patch.py:486,705` switched from `@contextmanager workspace(...)` to `_workspace(..., 'record-workspace')`; sibling sites followed in `0.1.0.dev734`) (#145).
 - After such a failure, a record opened for the step is closed at once. Before, it could stay marked as open. Steps that succeed, and their results, don't change (#145).
 
 ## 0.1.0.dev723 - 2026-12-25
@@ -296,7 +305,7 @@ Provisional slice G6 review fixes rebased onto `0.1.0.dev734`.
 
 ### Performance
 
-- Leaving out sideways heat reads the starting temperatures and the declared limits once, not two or three times. The boundary-force calculation builds its table of boundary edges once per solve, and works out each solve's memory once. The check before each interval no longer encodes four records again just to get their SHA-256. Results don't change (#144).
+- Leaving out sideways heat reads the starting temperatures and the declared limits once, not two or three times. The boundary-force calculation builds its table of boundary edges once per `_solve_at` (with `_finish` rebuilding it once more per interval until `0.1.0.dev735` passed `_with_support=True`), and works out each solve's memory once. The check before each interval no longer encodes four records again just to get their SHA-256. Results don't change (#144).
 
 ## 0.1.0.dev721 - 2026-12-25
 
@@ -304,7 +313,7 @@ Provisional slice G6 review fixes rebased onto `0.1.0.dev734`.
 
 - **A finished interval run can be extended after updating Atlas.** `chain_restart.py --extend-to` refused a finished save on a newer version, or on a checkout, unless you still had the old package and a reviewed record of every changed file. An unfinished save could already continue. Now both can: the finished intervals stay as they are, and the new ones run on the new version. The journal records the update and marks the run as diagnostic. A finished save on a checkout of the same version can be extended too. That isn't an update, so none is recorded, and Atlas doesn't check whether the checkout's shared code has changed (#144).
 - **A moved save that carries its own package can continue on another copy of Atlas.** Atlas noted the full path of the save's historical-inputs file, then refused to read it because the path wasn't relative (#144).
-- **A continued save keeps its own thread counts.** Runs started by the queue record one maths thread per process. Continuing one outside the queue stopped, because the new launch didn't name those settings (#144).
+- **A continued save keeps its own thread counts.** Queue launches record one maths thread per process (`OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, `MKL_NUM_THREADS` = `1`), whereas non-queue launches leave them unset. Continuing a queued run outside the queue stopped, because the new launch didn't name those settings (#144).
 
 ## 0.1.0.dev720 - 2026-12-25
 
@@ -354,8 +363,8 @@ Provisional slice G6 review fixes rebased onto `0.1.0.dev734`.
 ### Fixed
 
 - **The older boundary-force calculation now counts its memory before using it.** Since dev711 it has had no limit on boundary edges, and nothing counted the memory it used. It now books memory for the whole mesh and the boundary before the large tables are built: the material trace, layer columns, strength rows, belt columns and responses, and the plate matrices. If the budget is too small, it stops with a memory error, and what it had booked is given back once that error has been handled. In every small and medium test world tried, real memory stayed below the booking, and the results were identical. No Earth-scale world was run (#144).
-- An interval no longer keeps the last belt tables while it builds the next ones. On a small test world, that cut its real peak memory from 17.7 to 12.4 MB.
-- `coupled_interval`, `step` and `verify_driving` accept a `budget`. Without one, they now use the memory `ATLAS_RESOURCES` allows: by default, the machine's free memory less 2 GiB. Before, the mesh step inside an interval had a fixed 256 MiB, which would have stopped a case of about 6,000 material patches. A saved history opened without a budget now works the same way. The result they return isn't counted. Interval runs don't use this calculation.
+- An interval no longer keeps the last belt tables while it builds the next ones. At 8 belt rows on a small test world, the `dev714` release record reports real peak memory falling from 17.7 to 12.4 MB (no raw 17.7 MB baseline log is retained in the repository).
+- `coupled_interval`, `step` and `verify_driving` accept a `budget`. Without one, they now use the memory `ATLAS_RESOURCES` allows: by default, the machine's free memory less 2 GiB. Before, the mesh step inside an interval had a fixed 256 MiB, which would have stopped a case of about 6,000 material patches (extrapolated from a local advance run; a separate check refused at 6,576 patches). A saved history opened without a budget now works the same way. The result they return isn't counted. Interval runs don't use this calculation.
 - The 256 MiB still applies where the optional `psutil` package isn't installed, because Atlas can't read the free memory without it. To lift it there, install the `acceptance` extra or pass a `budget`. With `psutil` installed, an `ATLAS_RESOURCES` value that isn't valid now stops these calls with a message; before, they ignored it.
 
 ## 0.1.0.dev713 - 2026-12-24
@@ -371,7 +380,7 @@ Provisional slice G6 review fixes rebased onto `0.1.0.dev734`.
 
 ### Fixed
 
-- **Restarting a run on a changed package could fail when the Atlas home was in a deep Windows folder.** The restart kept a copy and a diff of each changed file inside the package's full folder structure, up to 124 characters below the home. With homes deeper than 134 characters, that could pass Windows' 260-character limit and the restart was refused. The copies and diffs now sit in one folder each, numbered, at most 88 characters below the home with today's file names. The restart record still gives each file's full package path. A list of files that the restart writes while it sets finished work aside also has a shorter name: 61 characters below the home, not 109. A restart that also sets aside earlier geometry results still needs about 112, so keep the home to 146 characters or fewer. Restarts already prepared aren't affected (#144).
+- **Restarting a run on a changed package could fail when the Atlas home was in a deep Windows folder.** The restart kept a copy and a diff of each changed file inside the package's full folder structure, up to 124 characters below the home. With homes deeper than 134 characters, that could pass Windows' 260-character limit and the restart was refused. The copies and diffs now sit in one folder each, numbered, at most 88 characters below the home with today's file names. The restart record still gives each file's full package path. A list of files that the restart writes while it sets finished work aside also has a shorter name: 61 characters below the home, not 109. A restart that also sets aside earlier geometry results still needs about 112, so keep the home to 146 characters or fewer (`0.1.0.dev716` replaced `resume-aside-N` with `aN`, raising the ceiling to 158; note `a10+` or legacy `resume-aside-10+` adds one character). Restarts already prepared aren't affected (#144).
 
 ## 0.1.0.dev711 - 2026-12-24
 
@@ -502,7 +511,7 @@ Provisional slice G6 review fixes rebased onto `0.1.0.dev734`.
 
 ### Features
 
-- The regional 3-D multigrid solver now accepts the enriched pressure space. Name `method='multigrid'` with `pressure_space='q1-p0'` to use it. Automatic selection still picks GMRES for that space, and `q1` results are unchanged. With 16 cells a side, the multigrid answer differs from the saved GMRES answer by up to 1.3e-8 in gross force, gross torque and divergence, which misses that comparison's 1e-9 limit. A separate correction of the same discrete equations moves the multigrid answer by at most 4.6e-13 (#138).
+- The regional 3-D multigrid solver now accepts the enriched pressure space. Name `method='multigrid'` with `pressure_space='q1-p0'` to use it. Automatic selection still picks GMRES for that space, and `q1` results are unchanged. With 16 cells a side, the multigrid answer differs from the saved GMRES answer by up to 1.3e-8 in gross force, gross torque and divergence, which misses that comparison's 1e-9 limit. A separate correction of the same discrete equations moves the multigrid answer by at most 4.6e-13 (note: these `dev697` change-note figures have no pinned probe logs in the repository) (#138).
 
 ### Tests
 
@@ -513,7 +522,7 @@ Provisional slice G6 review fixes rebased onto `0.1.0.dev734`.
 ### Optimisations
 
 - Added opt-out `include_offsets=False` on `MimeticGeometry.from_compact` (default `True` unchanged) for current-route callers (`mesh_patch.py:152`, `restored_binding_ram_context.py:213`) that do not read slot-4 offsets. Slot 4 stays singleton `()` so `vectors` and `distances` indices do not shift, and `_metric_profile_capacity` drops only slot-4 retained bytes while keeping offset bit-widths for distance/arithmetic scratch. A reconstructed IV2 `_cells` probe measured `699,683,208 B` (`69.53%` of reconstructed `_cells` bytes) in unread offsets. An 8-cell fixture verified `22,032 B` lower retained/peak booking (`308,288 -> 286,256 B`), `10,648 B` lower deduplicated `_cells` bytes, `0` bytes left reserved, and identical HHO/LOW digests. No full-interval speed or RSS saving is claimed (#139).
-- The inward heat correction now books the memory it needs. It previously reserved `384*n*n` bytes for `n` cells before knowing how many needed correcting. It now factors only the cells being corrected, as a band, and books that array exactly. The slower 288-bit solver books its own estimate only when it runs. On nine small synthetic corrections the exact energies and transfers match the previous solver. No time or memory saving is claimed for a full interval (#139).
+- The inward heat correction now books the memory it needs. It previously reserved `384*n*n` bytes for `n` cells before knowing how many needed correcting. It now factors only the cells being corrected, as a band, and books that array exactly (`_Laplacian._refactor` still transiently booked `64*self.matrix.nnz + 128*n` across the full matrix before slicing active cells until `0.1.0.dev726` switched to `active_nnz`). The slower 288-bit solver books its own estimate only when it runs. On nine small synthetic corrections the exact energies and transfers match the previous solver. No time or memory saving is claimed for a full interval (#139).
 
 ### Bugfixes
 
