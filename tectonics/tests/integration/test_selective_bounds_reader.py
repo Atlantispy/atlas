@@ -564,6 +564,8 @@ class WorkBudgetAccountingTests(unittest.TestCase):
             self.assertGreater(budget.reserved_bytes, base)
             self.assertTrue(getattr(exc, '_integration_workspace_owners', ()))
             R._drop_preserved_workspaces(exc)
+        else:
+            self.fail('expected RuntimeError from shared_read block')
         del shared, span
         gc.collect()
         self.assertEqual(budget.reserved_bytes, base)
@@ -578,6 +580,8 @@ class WorkBudgetAccountingTests(unittest.TestCase):
             self.assertGreater(budget.reserved_bytes, base)
             self.assertTrue(getattr(exc, '_integration_workspace_owners', ()))
             R._drop_preserved_workspaces(exc)
+        else:
+            self.fail('expected RuntimeError from cells_only block')
         del only
         gc.collect()
         self.assertEqual(budget.reserved_bytes, base)

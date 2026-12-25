@@ -3,6 +3,31 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev735 - 2026-12-25
+
+Provisional slice G6 review fixes rebased onto `0.1.0.dev734`.
+
+### Fixed
+
+- `transfer._motion_rows` resizes its row lease to `ROW_BYTES * (len(area) + len(retained))` before building filtered overlap lists on M3 sweep repair, then drops `retained` and shrinks back to `ROW_BYTES * len(area)` (`#141`).
+- `support.completed_rows` charges `cell_cache` entries and appended `added[key]` polygon slots (and cell bytes when no outer `_GeometryArena` is active) via a scoped `_GrowingLease` reusing `_cell_bytes`, releasing automatically when the temporary index closes (`#141`).
+- `family._radial_column` uses `zip(..., strict=True)` on all three paired sequences; `family._starting_family` report emits `ocean_sublayers` only when at least one oceanic column is present; documented thin-crust assumption and two-pass Jacobi alternating-mode behaviour in `family._oceanic_sublayers` (`#138`).
+- `ports.material_trace_support` and `feedback.solve_at` test `is None` instead of truthiness for `base` and `price` (`#144`).
+- `chain_restart.py` documents that `has_pkg_change` hashes `package_root` only (sibling `shared/src` is outside `tree_digest` / `reuse.py`; `#144`).
+- `historical_input_contract.load` now accepts a catalogue path lexically inside either `Path(os.path.abspath(save_root))` or `Path(save_root).resolve()` (short-circuiting before `.resolve()` on the normal path) so a save folder given by its 8.3 short name opens cleanly with a long-name catalogue path; a save folder below a junction is supported while a save folder that is itself a junction stays refused (`#144`, `G5` review follow-up).
+- `test_selective_bounds_reader.py` adds `else: self.fail(...)` on both escaping-error checks so a swallowed exception cannot silently pass (`#145`, `G5` review follow-up).
+
+### Performance
+
+- `feedback.coupled_interval` passes the `TraceSupport` built in `solve_at(..., _with_support=True)` through to `_finish`, avoiding a duplicate `P.trace_support(state.network)` build per converged interval while keeping `solve_at`'s default 4-tuple return unchanged (`#144`).
+- `feedback._history` returns the index of the first coupled commit, and `step` / `verify_driving` / `_cached` share one `ledger.chain()` lookup and one `_history` prefix scan per top-level verification instead of `O(N^2)` prefix scans and `O(N)` chain reads; `_cached` retains per-commit trust, canonical-text and endpoint checks (`#145`).
+- `transport3d.PreparedRegionalTransport3D` drops the retained sparse incidence matrix `self._B` after factoring `lap` and computes `-np.diff(potential, axis=axis)` per axis in `project_velocity` with identical operation order (`#138`).
+- `multigrid3d.MultigridStokes` replaces `conservative3d.cell_coefficients` (`np.r_`) with in-place `pq[:, :-1] += pressure[g.np:]` in `apply()` and a reusable `self._cell_buf` (counted in `structure_bytes()`) in `_mass_solve()`, removes the unused `conservative3d` import, and notes that the float64 Schur subtraction is preconditioner-only (`#138`).
+
+### Notes
+
+- Closed prior to `dev735`: `feedback.py:804` discarded `declared_driving()` (`dev725`), `feedback.py:434` `_replay` rename (`dev727`), `runtime_spatial_fixture.py:57` required `measure_policy` (`dev727`), `chain_restart.py` `resume-aside-N` superseded by `aN` (`dev716`). Verified not defects / retained as-is: `feedback.py:221,223` (non-empty upstream constructors), `ports.py:217-229` (`trace_support:185` and `material_trace_segments:1292` guarantee >= 1 segment per edge), `differential_geometry.py:6074,6093` (disclosed rounding; `dual_geometry.py` out of slice), `fresh_interval_driver.py:538` (legacy pre-exterior-owner root only), `overlap_reader.py:140-147` (internal launcher-written spec), and `select_budget(None)` in six modules (matches `dev722` 256 MiB default policy).
+
 ## 0.1.0.dev734 - 2026-12-25
 
 ### Fixed
@@ -10,7 +35,7 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 - `joined_consumer.finish` now gives `LIVE_SPATIAL._Object` its own un-entered `ExitStack` on the `prepacked` compact fast path and closes it only on success, matching `LIVE_SPATIAL.access` so an exception raised after field access keeps child field refs and the parent `spatial_graph` charged and open while the failing frame holds them (`#145`).
 - `live_spatial_patch._Object.__getitem__`, `live_spatial_patch._TransportObject.__getitem__`, and `spatial_validation_patch._Object.__getitem__` now register child field refs with `self.stack.enter_context(child)` instead of `self.stack.callback(child.close)` so an `ExitStack` failure path calls `RecordRef.__exit__` (`_retire()`) rather than bypassing `_retire()` via `Owned.close()` (`#145`).
 - `live_spatial_patch` switches `ReceiptSpan._ensure_spans`, `ReceiptSpan.surface_fields`, `ReceiptSpan.materialize`, `shared_read`, and `cells_only` from `@contextmanager workspace(...)` / `Scratch` to `_workspace(..., 'record-workspace')`, keeping those decoded record and span leases charged on the escaping exception until it is dropped instead of releasing them when the generator frame closes (`#145`).
-- `historical_input_contract.load` drops the `\\`/`//` rejection and checks lexical containment against `os.path.abspath(save_root)` before calling `_ordinary(save_root, directory=True)` (keeping the resolved containment check afterwards), so saves accessed via junctions, 8.3 short names, or UNC shares open cleanly while escaped paths stay refused unprobed (`#144`, `dev730` review follow-up).
+- `historical_input_contract.load` drops the `\\`/`//` rejection and checks lexical containment against `os.path.abspath(save_root)` before calling `_ordinary(save_root, directory=True)` (keeping the resolved containment check afterwards), so saves accessed below a junction, 8.3 short names, or UNC shares open cleanly while escaped paths stay refused unprobed (`#144`, `dev730` review follow-up).
 - `run_fresh_interval.review_approval` now requires a `diagnosis` dict carrying a valid `sha256` with a named `FreshRefused` error at adoption time, preserving row 32's removal of duplicate `sealed_lineage` approval re-reads (`#144`, `dev730` review follow-up).
 - `reopen_fresh_restart.restore_retained_interval` moves the `active = IC._read_catalog_image(catalog)[1]` read inside the existing `retained-catalog-restoration` reservation after `del raw`, eliminating the brief unbooked catalogue-sized read while keeping the removed double-booking (`#144`, `dev730` review follow-up).
 

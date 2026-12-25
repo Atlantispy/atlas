@@ -181,8 +181,8 @@ class PreparedRegionalTransport3D:
                 self._parts.append((axis, count, count+n)); count += n
                 weights.append(np.full(n, self._areas[axis]/self._spacing[axis]))
             self._inverse_weight = np.concatenate(weights)
-            self._B = sparse.csr_matrix((np.concatenate(signs), (np.concatenate(rows), np.concatenate(cols))), shape=(self._nc, count))
-            lap = (self._B@sparse.diags(self._inverse_weight)@self._B.T).tocsc()
+            B = sparse.csr_matrix((np.concatenate(signs), (np.concatenate(rows), np.concatenate(cols))), shape=(self._nc, count))
+            lap = (B@sparse.diags(self._inverse_weight)@B.T).tocsc()
             with _native_lease():
                 self._factor = splu(lap[1:, 1:], permc_spec='COLAMD')
             # Use the same native-allocation model as admission. Reading L/U
@@ -300,13 +300,15 @@ class PreparedRegionalTransport3D:
             rhs = -(residual.ravel()-_sum(residual)/self._nc)
             potential = np.zeros(self._nc)
             potential[1:] = self._factor.solve(rhs[1:])
-            correction = self._inverse_weight*(self._B.T@potential)
+            pot3 = potential.reshape(self.cells)
             corrected = [a.copy() for a in raw]
             absolute = 0.
             for axis, start, stop in self._parts:
                 _cancel(cancel)
                 at = [slice(None)]*3; at[axis] = slice(1, -1)
-                delta = correction[start:stop].reshape(corrected[axis][tuple(at)].shape[:-1])/self._areas[axis]
+                shape = corrected[axis][tuple(at)].shape[:-1]
+                # (B.T @ potential) on each axis edge is potential[left] - potential[right] = -diff(potential).
+                delta = self._inverse_weight[start:stop].reshape(shape)*(-np.diff(pot3, axis=axis))/self._areas[axis]
                 corrected[axis][tuple(at)] += delta[..., None]
                 absolute = max(absolute, float(np.max(np.abs(delta))))
             speed = max(float(np.max(np.abs(a))) for a in raw)

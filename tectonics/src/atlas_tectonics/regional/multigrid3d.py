@@ -39,7 +39,6 @@ from scipy import sparse
 from scipy.linalg import eig, lstsq, norm as scipy_norm
 from scipy.sparse.linalg import splu
 
-from . import conservative3d
 from atlas_tectonics.integration.resources import check_event_or_callable
 
 # Fixed numerical settings; the caller records them in its plan identity.
@@ -449,16 +448,18 @@ class MultigridStokes:
         # Schur approximation: 1/eta-weighted pressure mass, exactly factored.
         _check(cancel)
         local = np.einsum('eq,qa,qb->eab', g.weights[None, :]/eta, g.shape_p, g.shape_p)
-        self._cell_ratio = self._cell_inverse = None
+        self._cell_ratio = self._cell_inverse = self._cell_buf = None
         if g.pressures > g.np:
             # The Q1 functions sum to one, so row sums couple them to the cell pressures.
             # The last cell has no pressure of its own: its Q1 mass stays whole.
+            # Preconditioner only: outer apply() residuals decide convergence at extreme viscosity contrast.
             coupling = local.sum(axis=2)
             inverse = 1/coupling.sum(axis=1)
             ratio = coupling*inverse[:, None]
             ratio[-1] = 0.
             local -= ratio[:, :, None]*coupling[:, None, :]
             self._cell_ratio, self._cell_inverse = np.ascontiguousarray(ratio.T), inverse
+            self._cell_buf = np.zeros(g.nc)
         mass = sparse.coo_matrix((local.ravel(), (g.mass_rows, g.mass_cols)), shape=(g.np, g.np)).tocsc()
         self.mass = _spd_factor(mass)
         self._mass_matrix = mass
@@ -477,7 +478,7 @@ class MultigridStokes:
         # The |A| row-sum cache is created on first use; count it now.
         return (self.geometry.nbytes()+_nbytes(self._etaw, self._etaw_q, self._local, self._stress, self._mask,
                                                self._gradient, self._pgather, self._mass_matrix, self.Sw,
-                                               self._cell_ratio, self._cell_inverse)
+                                               self._cell_ratio, self._cell_inverse, self._cell_buf)
                 + sum(_nbytes(smoother[1]) for smoother in self.smoothers)
                 + 8*3*self.geometry.nv+sum(_nbytes(M) for M in self.matrices))
 
@@ -511,7 +512,7 @@ class MultigridStokes:
         if pressure is not None:
             pq = g.shape_p@self._gather_p(pressure[:g.np].reshape(g.pshape))  # (q, nc)
             if g.pressures > g.np:
-                pq += conservative3d.cell_coefficients(g, pressure)
+                pq[:, :-1] += pressure[g.np:]
             pq *= g.weights[:, None]
             _symmetric_stress(gradient, self._etaw_q, pq, True, stress)
         else:
@@ -713,7 +714,8 @@ class MultigridStokes:
         g = self.geometry
         if g.pressures == g.np:
             return self.mass.solve(r)
-        cell = conservative3d.cell_coefficients(g, r)
+        cell = self._cell_buf
+        cell[:-1] = r[g.np:]
         rq = self._scatter_p(-self._cell_ratio*cell, r[:g.np].reshape(g.pshape).copy())
         zq = self.mass.solve(rq.ravel())
         zc = cell*self._cell_inverse-np.sum(self._cell_ratio*self._gather_p(zq.reshape(g.pshape)), axis=0)

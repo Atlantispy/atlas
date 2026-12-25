@@ -185,7 +185,8 @@ def load(workspace, binding, save_root=None):
     if save_root is not None and rel.is_absolute():
         _require(':' not in relative[len(rel.drive):] and '..' not in rel.parts,
                  'Invalid historical input catalogue path')
-        _require(rel.is_relative_to(os.path.abspath(save_root)),
+        _require(rel.is_relative_to(Path(os.path.abspath(save_root)))
+                 or rel.is_relative_to(Path(save_root).resolve()),
                  'Historical input catalogue escapes its folder')
         root = _ordinary(save_root, directory=True)
     else:

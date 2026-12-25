@@ -105,6 +105,7 @@ class RegionalTransport3DTests(unittest.TestCase):
                     assert_array_equal(np.take(flow.array('raw_normal_'+label+'_m_s'), end, axis=axis),
                         np.take(flow.array('normal_'+label+'_m_s'), end, axis=axis))
             self.assertEqual(plan.statistics()['factorizations'], 1)
+            self.assertFalse(hasattr(plan, '_B'))
             other = plan.project_velocity(v, source_result_id='same-flow-new-parent')
             assert_array_equal(other.array('net_x_m3_s'), flow.array('net_x_m3_s'))
 

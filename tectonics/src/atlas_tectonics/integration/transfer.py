@@ -1940,7 +1940,10 @@ def _motion_rows(network, endpoint, moved, cancel, budget=None, *, lease, sweep_
         if abs(booked-swept) <= RELATIVE_TOLERANCE*swept:
             continue
         retained = [i for i, p in enumerate(party) if p < 0 or p != label_index]
+        lease.resize(ROW_BYTES*(len(area)+len(retained)))
         donor, receiver, party, area = ([values[i] for i in retained] for values in (donor, receiver, party, area))
+        del retained
+        lease.resize(ROW_BYTES*len(area))
         party_index = parties.setdefault(label, len(parties))
         for plate, ids in sorted(by_plate.items()):
             sweeps = [ring for owner, ring in quads if owner == plate]

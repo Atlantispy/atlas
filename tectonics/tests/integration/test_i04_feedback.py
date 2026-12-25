@@ -98,6 +98,11 @@ class CoupledInterval(unittest.TestCase):
         cls.interval = Z.interval(cls.state)
         cls.result = B.coupled_interval(cls.state, cls.moving, cls.inputs, interval=cls.interval)
 
+    def test_coupled_interval_reuses_trace_support_in_finish(self):
+        with patch.object(P, 'trace_support', wraps=P.trace_support) as trace:
+            out = B.coupled_interval(self.state, self.moving, self.inputs, interval=self.interval)
+        self.assertEqual(trace.call_count, 1+out.report['iterations'])
+
     def test_a_solve_is_booked_before_it_is_built(self):
         inputs = Z.inputs(forcing=Z.forcing(gamma=1., omitted=('slab_pull', 'mantle_traction')))
 
@@ -672,6 +677,48 @@ class ProvenanceGpe(_Provenance, unittest.TestCase):
             B._history(None, [Commit({}), Commit(event), Commit(driving)], 2)
         self.assertEqual((caught.exception.code, caught.exception.detail), (B.UNSUPPORTED, 'events'))
         self.assertEqual(B._history(None, [Commit({}), Commit(plain), Commit(driving)], 2), 2)
+        self.assertEqual(B._history(None, [Commit({}), Commit(driving), Commit(driving)], 2), 1)
+        # Warm-cache verify_driving checks chain once and scans _history once (O(N)), while still catching forged parents.
+        class _FakeCommit:
+            def __init__(self, key, metadata):
+                self.key, self._metadata, self.reads = key, metadata, 0
+
+            def metadata(self):
+                self.reads += 1
+                return self._metadata
+
+        class _FakeLedger:
+            def __init__(self, items):
+                self._items, self.chain_calls = items, 0
+
+            def chain(self):
+                self.chain_calls += 1
+                return self._items
+
+            def sphere(self, c):
+                return type('S', (), {'state_id': c.key+'-s'})()
+
+            def moving(self, c):
+                return type('M', (), {'moving_id': c.key+'-m'})()
+
+        commits = [_FakeCommit('k0', {})]
+        cache = {}
+        for i in range(1, 6):
+            rec = dict(schema=B.SCHEMA, index=i)
+            c = _FakeCommit(f'k{i}', dict(moving=dict(advance=dict(driving=rec))))
+            commits.append(c)
+            cache[c.key] = B._issue(c.key, c.key+'-s', c.key+'-m', B._canonical(rec), B.PRODUCED)
+        fake = _FakeLedger(commits)
+        self.assertIs(B.verify_driving(fake, commits[-1], cache=cache), cache['k5'])
+        self.assertEqual(fake.chain_calls, 1)
+        # Non-_LedgerCommit objects read metadata twice in _history (sphere + find_driving) and once in _cached: O(1) each.
+        self.assertEqual([c.reads for c in commits[1:]], [3, 3, 3, 3, 1])
+        bad = [_FakeCommit('k0', {})]+[
+            _FakeCommit(f'k{i}', dict(moving=dict(advance=dict(driving=dict(schema=B.SCHEMA, index=99 if i == 1 else i)))))
+            for i in range(1, 6)]
+        with self.assertRaises(B.FeedbackRefused) as caught:
+            B.verify_driving(_FakeLedger(bad), bad[-1], cache=cache)
+        self.assertEqual((caught.exception.code, caught.exception.detail), (B.STALE, 'cache'))
 
 
 if __name__ == '__main__':

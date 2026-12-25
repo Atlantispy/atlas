@@ -70,7 +70,7 @@ class MovedSaveTests(unittest.TestCase):
                             reader.RUN.RestartRefused, 'Invalid historical input|escapes its folder'):
                         load(site, dict(inputs, path=bad), str(root/'now'))
                     self.assertFalse(any(p.startswith(bad) for p in probed), (bad, probed))
-            # A save root whose spelling changes on resolve (junction, 8.3 short name, UNC share) still opens.
+            # A save root below a junction, 8.3 short name, or UNC share still opens (a junction root stays refused).
             import os
             if os.name == 'nt':
                 import subprocess
@@ -84,6 +84,9 @@ class MovedSaveTests(unittest.TestCase):
                     j_got = load(site, j_moved['historical_inputs'], str(below))
                     self.assertEqual(j_got.path, root/'now/ac/inputs.json')
                     self.assertEqual(j_got.path_as_given, j_moved['historical_inputs']['path'])
+                    # Resolved-spelling catalogue path inside a differently-spelled save root (e.g. 8.3 short name).
+                    r_got = load(site, inputs, str(below))
+                    self.assertEqual(r_got.path, root/'now/ac/inputs.json')
                 finally:
                     os.rmdir(link)
                 drive, tail = os.path.splitdrive(str(root/'now'))

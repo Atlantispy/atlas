@@ -1289,7 +1289,7 @@ def stage_continuation(
             _require(chain.step_number(earliest_affected_step) > 4 * (source_k + 1),
                      f'continuation cannot target earliest_affected_step {earliest_affected_step!r} '
                      f'inside adopted intervals 0..{source_k}')
-        if has_pkg_change or upgrade:       # as the chain takes it (package_change_checks), before any packet is written
+        if has_pkg_change or upgrade:       # checks package_root only (shared/src is outside tree_digest/reuse.py), before any packet is written
             _require(chain.diagnostic_profile(source_profile),
                      'package change continuation requires qualification_status DIAGNOSTIC_UNCERTIFIED_NO_QUALIFICATION')
             _require(issue_doc.get('status') == chain.REVIEWED,

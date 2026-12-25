@@ -224,20 +224,20 @@ def _solve_bytes(state, moving):
 
 
 def solve_at(state, moving, inputs, *, interval, parent_state_id, evaluation, omega_start=None, budget=None,
-             price=None):
+             price=None, _with_support=False):
     """(balance, belt term, P2, P1) at one state: properties at its own time, D1 with the belts there.
 
     ``budget`` is charged before each part is built. P2 and the belts stay charged while they are held; the balance
     and P1 don't. ``price`` is this state's ``_solve_bytes``, where the caller has it."""
     budget = machine_budget(budget)
-    work, kept, segment = price or _solve_bytes(state, moving)
+    work, kept, segment = _solve_bytes(state, moving) if price is None else price
     with ExitStack() as held:
         held.enter_context(budget.reserve(kept, category='i04-forces'))
         with budget.reserve(work, category='i04-forces'), _GrowingLease(budget) as lease:
             solved = _solve_at(state, moving, inputs, interval, parent_state_id, evaluation, omega_start, budget, lease,
                                segment)
         weakref.finalize(solved[2], held.pop_all().close)
-    return solved
+    return solved if _with_support else solved[:4]
 
 
 def _solve_at(state, moving, inputs, interval, parent_state_id, evaluation, omega_start, budget, lease, segment):
@@ -261,7 +261,7 @@ def _solve_at(state, moving, inputs, interval, parent_state_id, evaluation, omeg
                        water_density_kg_m3=inputs.water_density_kg_m3, parent_state_id=parent_state_id,
                        interval=interval, belt_term=term, evaluation=evaluation,
                        endpoint_state_id=None if evaluation == 'start' else state.state_id, omega_start=omega_start)
-    return result, term, strength, columns
+    return result, term, strength, columns, support
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -454,9 +454,9 @@ def coupled_interval(sphere, moving, inputs, *, interval, parent=None, outer_ite
         step, advance, end_moving, parent_of, counts = _advance(sphere, moving, trial, inputs, increments, interval, _replay,
                                                                  budget)
         price = _solve_bytes(step.state, end_moving)
-        result, term, strength, columns = solve_at(step.state, end_moving, inputs, interval=interval,
-                                                   parent_state_id=S0, evaluation='end', omega_start=omega,
-                                                   budget=budget, price=price)
+        result, term, strength, columns, support = solve_at(step.state, end_moving, inputs, interval=interval,
+                                                            parent_state_id=S0, evaluation='end', omega_start=omega,
+                                                            budget=budget, price=price, _with_support=True)
         if term is None:
             new, energies, bounds = {}, {}, {}
         else:
@@ -478,13 +478,14 @@ def coupled_interval(sphere, moving, inputs, *, interval, parent=None, outer_ite
             # rho < 1 holds here by construction (every earlier change exceeded OUTER_RELATIVE), so no rho refusal.
             with budget.reserve(price[0], category='i04-forces'):
                 return _finish(sphere, inputs, interval, start, omega, step, advance, end_moving, result, term,
-                               strength, energies, ceilings if increments else {}, parent_of, history, inherited)
+                               strength, energies, ceilings if increments else {}, parent_of, history, inherited,
+                               support)
         if k >= 3 and changes[-1] > changes[-2] > changes[-3]:
             raise FeedbackRefused('the coupled interval stopped contracting (two consecutive increases)', NONCONVERGED,
                                   json.dumps(changes))
         omega, balance_id = result.omega_rad_s.copy(), result.balance_id
         increments, ceilings = new, bounds
-        term = result = strength = None        # their memory, before the next solve builds its own
+        term = result = strength = support = None        # their memory, before the next solve builds its own
         del columns
     raise FeedbackRefused('the coupled interval did not converge in %d outer iterations' % outer_iterations,
                           NONCONVERGED, json.dumps(changes))
@@ -530,7 +531,7 @@ def _energy_closure(dissipation_port, strength, sphere, work_j):
 
 
 def _finish(sphere, inputs, interval, start, omega, step, advance, end_moving, result, term, strength, energies,
-            ceilings, parent_of, history, inherited):
+            ceilings, parent_of, history, inherited, support):
     """The converged interval's ports and provenance. P6 is the increment actually applied, with the D-P1 ceiling of
     the integration that produced it; P7 is the energy of the integration at the committed endpoint."""
     state = step.state
@@ -567,7 +568,6 @@ def _finish(sphere, inputs, interval, start, omega, step, advance, end_moving, r
         if not closure <= closure_bound:
             raise FeedbackRefused('P7 energies do not close on the belt\'s column work (%.3g > %.3g)'
                                   % (closure, closure_bound), NONCONVERGED, 'p7 closure')
-    support = P.trace_support(state.network)
     owned = tuple(bool(support.boundary_ids[int(support.edge_boundary[e])] in inputs.forcing.belts)
                   for e in range(support.edges))
     velocity, traction = np.zeros((support.edges, 3)), np.zeros((support.edges, 3))
@@ -653,11 +653,11 @@ def _recorded_driving(metadata):
 
 
 def _history(ledger, chain, upto):
-    """The index of the last commit at or before ``upto`` that carries a driving record (None when none does). In v1
+    """The index of the first commit at or before ``upto`` that carries a driving record (None when none does). In v1
     a coupled chain must be unbroken: a commit without a record after one with a record refuses ('chain': E_b and the
     labels are not carried across a non-coupled interval), and any committed I03 topology event refuses ('events': no
     lineage mapping for E_b)."""
-    last = None
+    first = last = None
     for index in range(1, upto+1):
         commit = chain[index]
         issued = type(commit) is _LedgerCommit
@@ -678,11 +678,13 @@ def _history(ledger, chain, upto):
         else:
             has_driving = find_driving(ledger, commit) is not None
         if has_driving:
+            if first is None:
+                first = index
             last = index
         elif last is not None:
             raise FeedbackRefused('a non-coupled interval follows a coupled one: the cumulative strain and the labels '
                                   'are not carried across it in v1', UNSUPPORTED, 'chain')
-    return last
+    return first
 
 
 def next_interval(ledger):
@@ -699,11 +701,12 @@ def step(ledger, inputs, *, verified=None, cache=None, outer_iterations=OUTER_IT
     chain = ledger.chain()
     head = chain[-1]
     parent = None
-    if _history(ledger, chain, len(chain)-1) is not None:
+    first = _history(ledger, chain, len(chain)-1)
+    if first is not None:
         if verified is not None:
             parent = verified
         else:
-            parent = verify_driving(ledger, head, cache=cache, budget=budget)
+            parent = _verify_driving(ledger, head, {} if cache is None else cache, budget, chain, len(chain)-1, first)
     return coupled_interval(ledger.sphere(head), ledger.moving(head), inputs, interval=next_interval(ledger),
                             parent=parent, outer_iterations=outer_iterations, budget=budget)
 
@@ -729,54 +732,42 @@ def commit(ledger, coupled, *, deadline=None):
     return _issue(new.key, coupled.step.state.state_id, coupled.moving.moving_id, _canonical(record), PRODUCED)
 
 
-def _cached(ledger, commit, cache, budget):
+def _cached(ledger, commit, cache, budget, chain, index, first):
     """A cache hit certifies what a miss does. It is accepted only for an issued verification of this very record and
     endpoint (the cache is keyed by the positional commit key, which another ledger of the same identity shares;
     round 2), and only when the chain behind it is this ledger's: the parent commit is validated through the same path
-    (a validated hit, or verify_driving on a miss; round 3). A valid cache costs O(n) comparisons, no solves."""
+    (a validated hit, or verify_driving on a miss; round 3). The chain behind ``commit`` is checked once at entry."""
     cached = cache[commit.key]
     found = find_driving(ledger, commit)
     if (not _trusted(cached) or cached.commit_key != commit.key or found is None
             or cached.text != _canonical(found['record']) or cached.state_id != ledger.sphere(commit).state_id
             or cached.moving_id != ledger.moving(commit).moving_id):
         raise FeedbackRefused('the cached verification is not this commit\'s record', STALE, 'cache')
-    chain = ledger.chain()
-    keys = [c.key for c in chain]
-    index = keys.index(commit.key)
-    if _history(ledger, chain, index-1) is not None:
-        verify_driving(ledger, chain[index-1], cache=cache, budget=budget)
+    if chain is None:
+        chain = ledger.chain()
+        index = [c.key for c in chain].index(commit.key)
+        first = _history(ledger, chain, index-1)
+    if first is not None and index-1 >= first:
+        _verify_driving(ledger, chain[index-1], cache, budget, chain, index-1, first)
     return cached
 
 
-def verify_driving(ledger, commit, *, cache=None, budget=None):
-    """Replay a commit's driving record; returns a Verified value or refuses by name.
-
-    A record with belts from FLAT_ROUTE is returned as saved instead, RECORDED and bound to the commit's own endpoint:
-    its belts used one temperature per row, so this build cannot reproduce them, and the next interval continues from
-    the saved values. It is not cached.
-
-    The parent commit's record is verified first (recursively; ``cache`` holds verified commits by key) and the chain
-    must be unbroken. The whole interval is then solved again from the parent commit's restored states with the
-    record's forcing and declaration, the committed motion's supplies and sinks, and the committed advance's births
-    and conduction, inheriting from the verified parent record. The replayed endpoint states must be the restored
-    ones; the other fields are not compared. Each replayed record is verified once per cache: a hit is accepted only
-    for an issued verification of this very record and endpoint, so a chain costs one solve per interval after its
-    last belted FLAT_ROUTE record with one cache, from cold. ``budget`` is each solve's memory budget."""
-    cache = {} if cache is None else cache
+def _verify_driving(ledger, commit, cache, budget, chain, index, first):
     if commit.key in cache:
-        return _cached(ledger, commit, cache, budget)
+        return _cached(ledger, commit, cache, budget, chain, index, first)
     found = find_driving(ledger, commit)
     record = found['record']
     if record.get('route') == FLAT_ROUTE and record.get('declaration', {}).get('belts'):
         return _issue(commit.key, ledger.sphere(commit).state_id, ledger.moving(commit).moving_id,
                       _canonical(record), RECORDED)
-    chain = ledger.chain()
-    keys = [c.key for c in chain]
-    index = keys.index(commit.key)
+    if chain is None:
+        chain = ledger.chain()
+        index = [c.key for c in chain].index(commit.key)
+        first = _history(ledger, chain, index-1)
     parent_commit = chain[index-1]
     parent = None
-    if _history(ledger, chain, index-1) is not None:
-        parent = verify_driving(ledger, parent_commit, cache=cache, budget=budget)
+    if first is not None and index-1 >= first:
+        parent = _verify_driving(ledger, parent_commit, cache, budget, chain, index-1, first)
     metadata = commit.metadata()
     try:
         interval = tuple(record['interval'])
@@ -807,6 +798,23 @@ def verify_driving(ledger, commit, *, cache=None, budget=None):
     out = _issue(commit.key, rerun.step.state.state_id, rerun.moving.moving_id, _canonical(record), REPLAYED)
     cache[commit.key] = out
     return out
+
+
+def verify_driving(ledger, commit, *, cache=None, budget=None):
+    """Replay a commit's driving record; returns a Verified value or refuses by name.
+
+    A record with belts from FLAT_ROUTE is returned as saved instead, RECORDED and bound to the commit's own endpoint:
+    its belts used one temperature per row, so this build cannot reproduce them, and the next interval continues from
+    the saved values. It is not cached.
+
+    The parent commit's record is verified first (recursively; ``cache`` holds verified commits by key) and the chain
+    must be unbroken. The whole interval is then solved again from the parent commit's restored states with the
+    record's forcing and declaration, the committed motion's supplies and sinks, and the committed advance's births
+    and conduction, inheriting from the verified parent record. The replayed endpoint states must be the restored
+    ones; the other fields are not compared. Each replayed record is verified once per cache: a hit is accepted only
+    for an issued verification of this very record and endpoint, so a chain costs one solve per interval after its
+    last belted FLAT_ROUTE record with one cache, from cold. ``budget`` is each solve's memory budget."""
+    return _verify_driving(ledger, commit, {} if cache is None else cache, budget, None, None, None)
 
 
 def omission_labels(ledger, commit):

@@ -28,7 +28,7 @@ if TYPE_CHECKING:
 
 from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics.integration.resources import _integer_storage, select_budget
-from atlas_shared.execution.budgets import MemoryLimitError
+from atlas_shared.execution.budgets import MemoryLimitError, _GrowingLease
 
 SCHEMA = 'atlas.i03-material-support.v1'
 DENSITY_SCHEMA = 'atlas.i03-material-support.v2'
@@ -41,6 +41,10 @@ _END = object()
 
 class SupportError(TectonicsError):
     """Missing or unresolved material geometry; never permission to homogenise."""
+
+
+def _cell_bytes(cell):
+    return 256 + sum(128 + sum(64 + (abs(v).bit_length()+7)//8 for v in p) for p in cell)
 
 
 class _GeometryArena:
@@ -62,7 +66,7 @@ class _GeometryArena:
             return old
         if not borrowed:
             # Generated cells fund their tuples and integer storage here.
-            count = 256 + sum(128 + sum(64 + (abs(v).bit_length()+7)//8 for v in p) for p in cell)
+            count = _cell_bytes(cell)
             self.stack.enter_context(self.budget.reserve(count, category='i03-exact-cells'))
         self.cells[cell] = cell
         return cell
@@ -992,7 +996,10 @@ def completed_rows(network, endpoint, rows, *, lease, sweeps=(), budget=None, ca
     if not entries:
         return rows
     allowance = 65536+2048*(len(entries)+len(donors))
-    with T.select_budget(budget).reserve(allowance, category='i03-material-candidate-index'):
+    selected_budget = T.select_budget(budget)
+    outer_arena = _ARENA.get()
+    with selected_budget.reserve(allowance, category='i03-material-candidate-index'), \
+            _GrowingLease(selected_budget) as cache_lease:
         groups, data = {}, []
         for plate, target, party, rings in entries:
             centre, radius = T._cap(rings)
@@ -1042,10 +1049,18 @@ def completed_rows(network, endpoint, rows, *, lease, sweeps=(), budget=None, ca
                             cell_cache[index] = precise[1][party[len('trench|'):], plate]
                         else:
                             cell_cache[index] = cells_of_rings(other_rings)
+                        if outer_arena is None:
+                            cache_lease.add(64+sum(_cell_bytes(c) for c in cell_cache[index]),
+                                            category='i03-material-candidate-index')
                     common = intersection(own, cell_cache[index])
                     if common:
                         if key not in added:
                             lease.resize(booked+T.PAIR_BYTES*(len(added)+1))
+                        # Charge appended polygon slots (and cell bytes when no outer arena owns them).
+                        extra = 64*len(common)
+                        if outer_arena is None and common is not cell_cache[index]:
+                            extra += sum(_cell_bytes(c) for c in common)
+                        cache_lease.add(extra, category='i03-material-candidate-index')
                         added.setdefault(key, []).extend(common)
         if not added:
             lease.resize(held)

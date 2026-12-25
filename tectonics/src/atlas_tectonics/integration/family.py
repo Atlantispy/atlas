@@ -1022,12 +1022,12 @@ def _radial_column(column, radius, budget):
     density separately: a whole-column correction cannot preserve layered mass.
     """
     layers = tuple(V.RadialLayer(radius, float(a), float(b), budget=budget)
-                   for a, b in zip(column.depths_m[:-1], column.depths_m[1:]))
+                   for a, b in zip(column.depths_m[:-1], column.depths_m[1:], strict=True))
     phases = tuple(phase for (_, phase, _), n in zip(column.layers, column.rows, strict=True) for _ in range(n))
-    volume = tuple(float(sum((layer.volume_per_area_m for layer, p in zip(layers, phases) if p == phase),
+    volume = tuple(float(sum((layer.volume_per_area_m for layer, p in zip(layers, phases, strict=True) if p == phase),
                              Fraction(0))) for phase in PHASES)
     mass = tuple(float(sum((Fraction(float(rho))*layer.volume_per_area_m
-                            for layer, rho, p in zip(layers, column.density_kg_m3, phases) if p == phase),
+                            for layer, rho, p in zip(layers, column.density_kg_m3, phases, strict=True) if p == phase),
                            Fraction(0))) for phase in PHASES)
     return replace(column, mass_per_area_kg_m2=mass, volume_per_area_m=volume,
                    volume_convention=V.PHYSICAL_RADIAL_SHELL, reference_radius_m=radius)
@@ -1076,6 +1076,7 @@ def _oceanic_sublayers(edges, table, age_s, budget):
     share = 2*(t-SURFACE_K)/(BASE_K-SURFACE_K)+z/z[-1]
     at, total = np.interp(edges, z, share), 3*SUBLAYERS
     crust = [max(1, round(total*float(b-a)/float(at[-1]))) for a, b in zip(at[:2], at[1:3], strict=True)]
+    # Assumes admitted thin oceanic crust (6.2-8.0 km on 125 km plate) so mantle lid keeps >= 1 row.
     rows = (*crust, total-sum(crust))
     depths = np.concatenate([[0.]]+[np.interp(np.linspace(a, b, n+1), share, z)[1:]
                                     for a, b, n in zip(at, at[1:], rows, strict=False)])
@@ -1084,6 +1085,7 @@ def _oceanic_sublayers(edges, table, age_s, budget):
     native = finite_plate_temperature(depths, age_s, plate, budget=budget)
     mean = finite_plate_temperature(depths[:-1], age_s, plate, cell_bottom_m=depths[1:], budget=budget)
     h, temperatures = np.diff(depths), np.array(native)
+    # Two-pass thickness-weighted Jacobi update leaves alternating [+h, -h] error modes undamped on uniform spacing.
     for _ in range(2):
         error = h*(.5*(temperatures[1:]+temperatures[:-1])-mean)
         temperatures[1:-1] -= (error[:-1]+error[1:])/(h[:-1]+h[1:])
@@ -1964,7 +1966,7 @@ def _starting_family(request, budget):
             'I03 refuses without supplied junction paths; carrier-less transforms lock their plates; ridges need a '
             'supply per opening side',
             'material mass and volume are planar column values times face area; enthalpy is not carried'])
-    if fraction < 1.:
+    if any(c.crust_type == OCEANIC for c in columns.values()):
         cast(dict, report['declared'])['ocean_sublayers'] = (OCEAN_ROW_RULE+'; counts in each ocean column record '
                                                              '(sublayers_per_layer is continental)')
     if request.volume_convention == V.PHYSICAL_RADIAL_SHELL:

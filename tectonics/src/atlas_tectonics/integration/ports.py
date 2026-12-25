@@ -212,7 +212,7 @@ def material_trace_support(sphere, *, base=None, lease=None, segment_bytes=0):
     """
     from . import support as support_geometry
 
-    base = base or trace_support(sphere.network)
+    base = trace_support(sphere.network) if base is None else base
     groups = support_geometry.material_trace_segments(sphere, lease=lease, segment_bytes=segment_bytes)
     starts, ends, rows, owners, keys, patches, original = [], [], [], [], [], [], []
     for edge, segments in enumerate(groups):
