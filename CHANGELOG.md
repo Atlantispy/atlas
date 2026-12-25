@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev783 - 2026-12-25
+
+### Fixed
+
+- `iv1_chain.py` now applies retired query-cache names strictly in checkpoint order (honouring the final inventory on clean PASS extensions and keeping recreated locked files that match their checkpoint size), limits `completed-heat` deletion to the two owned `.mesh-r1.z` and `.mesh-r1.json` names, and caches `shared_pycache_dir()` once per `Chain`. (#147)
+
 ## 0.1.0.dev782 - 2026-12-25
 
 ### Fixed

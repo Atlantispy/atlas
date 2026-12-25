@@ -6206,6 +6206,88 @@ class AdoptedScratchRetirement(unittest.TestCase):
                 bad_cmd = [cmd[0], '-X', f'pycache_prefix={root / "unrelated_cache"}', *cmd[3:]]
                 self.assertFalse(c.same_command('1-root-producer', bad_cmd, cmd))
 
+                # shared_pycache_dir() is cached per Chain (does not reload numba_cache.py on repeated calls).
+                with mock.patch.object(iv1_chain, 'load_module', side_effect=AssertionError('reloaded')):
+                    self.assertEqual(c.shared_pycache_dir(), expected_shared)
+                    self.assertTrue(c.same_command('1-root-producer', legacy_cmd, c.command('producer', 'root')))
+
+    def test_reused_locked_cache_allows_clean_extension_and_refuses_missing_unretired(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            c = self._make_chain(root, intervals=2)
+            k_w, k_carry, k_mesh = '9' * 64, '5' * 64, '2' * 64
+            walls = c.queries / f'{k_w}.0002.walls.cache'
+            carry = c.queries / f'{k_carry}.0002.end-carry.cache'
+            heat = root / 'completed-heat'
+            heat.mkdir()
+            mesh_z = heat / f'{k_mesh}.mesh-r1.z'
+            mesh_other = heat / f'{k_mesh}.mesh-other.tmp'
+            walls.write_bytes(b'iv1-walls')
+            carry.write_bytes(b'iv1-carry')
+            mesh_z.write_bytes(b'mesh-z')
+            mesh_other.write_bytes(b'keep-non-owned')
+
+            # Interval 1 adopts and retires walls + owned .mesh-r1.z (leaving non-owned .mesh-other.tmp untouched).
+            adopt1 = {'step': '8-interval-adopt', 'status': iv1_chain.ADOPTED}
+            c.journal['steps'].append(adopt1)
+            c.retire_adopted_interval_scratch('interval', {'mesh_saves': [{'key': k_mesh, 'status': 'saved'}]}, adopt1)
+            c.passed(adopt1)
+            self.assertFalse(walls.exists())
+            self.assertFalse(mesh_z.exists())
+            self.assertTrue(mesh_other.is_file())
+            self.assertIn(walls.name, adopt1['retired_queries'])
+
+            # Interval 2 recreates the exact same walls name, and it is transiently locked during 12-interval2-adopt.
+            walls.write_bytes(b'iv2-walls-recreated')
+            real_unlink = Path.unlink
+
+            def lock_walls(self_path, missing_ok=False):
+                if self_path == walls:
+                    raise PermissionError('transient lock')
+                return real_unlink(self_path, missing_ok=missing_ok)
+
+            adopt2 = {'step': '12-interval2-adopt', 'status': iv1_chain.ADOPTED}
+            c.journal['steps'].append(adopt2)
+            with mock.patch.object(Path, 'unlink', lock_walls):
+                c.retire_adopted_interval_scratch('interval2', {}, adopt2)
+            c.passed(adopt2)
+            self.assertTrue(walls.is_file())
+
+            # Clean PASS extension (--extend-to 3): final checkpoint includes walls; settle() must accept it cleanly.
+            c_ext = self._make_chain(root / 'ext', intervals=3)
+            c_ext.attempt, c_ext.store, c_ext.queries = c.attempt, c.store, c.queries
+            c_ext.trees = {'attempt': c_ext.attempt, 'store': c_ext.store, 'queries': c_ext.queries}
+            c_ext.source_intervals = 2
+            c_ext.earlier = {'schema': iv1_chain.JOURNAL_SCHEMA, 'status': 'PASS', 'steps': [adopt1, adopt2]}
+            c_ext.journal['steps'] = [dict(adopt2, reused_from={'path': 'earlier', 'sha256': 'a' * 64})]
+            c_ext.checkpoint = adopt2['checkpoint']
+            c_ext.journal['resume'] = {'rerun_from': '13-interval3-producer'}
+            c_ext.settle()
+
+            # MixedRestart.park() respects checkpoint order too: walls in adopt2's checkpoint is NOT parked as leftover.
+            c_mix = self._make_chain(root / 'mix', intervals=3)
+            c_mix.attempt, c_mix.store, c_mix.queries = c.attempt, c.store, c.queries
+            c_mix.trees = {'attempt': c_mix.attempt, 'store': c_mix.store, 'queries': c_mix.queries}
+            c_mix.package_change = {'keeps_heat_faces': True, 'keeps_queries': False, 'keeps_enclosure': False}
+            c_mix.earlier = {'schema': iv1_chain.JOURNAL_SCHEMA, 'status': 'PASS', 'steps': [adopt1, adopt2]}
+            c_mix.journal['resume'] = {}
+            mr = object.__new__(iv1_chain.MixedRestart)
+            mr.chain = c_mix
+            mr.aside = root / 'mix_aside'
+            mr.origin = {'path': str(c.journal_dir / 'CHAIN-JOURNAL.json'), 'sha256': 'a' * 64}
+            mr.groups, mr.intervals, mr.trailing = {}, [], {}
+            mr.original_doc = c_mix.earlier
+            mr.resuming = False
+            mr.deferred = lambda step_name: False
+            mr.park()
+            self.assertTrue(walls.is_file())
+            self.assertFalse((mr.aside / 'queries' / walls.name).exists())
+
+            # Negative control: missing unretired file (or missing locked walls from final checkpoint) is refused.
+            walls.unlink()
+            with self.assertRaisesRegex(iv1_chain.ChainStop, 'queries files changed or vanished'):
+                c_ext.settle()
+
     def test_shared_pycache_real_reuse_invalidation_and_concurrency(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -6413,6 +6495,33 @@ class AdoptedScratchRetirement(unittest.TestCase):
             self.assertFalse(f2.exists())
             self.assertTrue(carry.is_file())
             self.assertEqual(adopt_resume['retired_queries'], sorted([f1.name, f2.name]))
+
+            # Multi-hop carry across a STOPPED intermediate restart followed by a PASS journal:
+            # 1) c_stop settles from crashed_adopt and stops before re-adopting (carrying f1, f2 in resume.retired_queries),
+            # 2) c_pass settles from c_stop, runs adopt (f1/f2 already gone), and finishes with status='PASS',
+            # 3) a later restart c_late from fin_step against that PASS journal must still settle cleanly.
+            def _linked(sub_dir, earlier_doc):
+                ch = self._make_chain(root / sub_dir, intervals=1)
+                ch.attempt, ch.store, ch.queries = c.attempt, c.store, c.queries
+                ch.trees = {'attempt': ch.attempt, 'store': ch.store, 'queries': ch.queries}
+                ch.earlier = earlier_doc
+                ch.checkpoint = fin_step['checkpoint']
+                ch.journal['steps'] = [dict(fin_step, reused_from={'path': 'earlier', 'sha256': 'a' * 64})]
+                ch.journal['resume'] = {'rerun_from': '8-interval-adopt'}
+                return ch
+
+            c_stop = _linked('hop_stop', {'schema': iv1_chain.JOURNAL_SCHEMA, 'status': 'STOPPED',
+                                          'steps': [fin_step, crashed_adopt]})
+            c_stop.settle()
+            j_stop = {**c_stop.journal, 'schema': iv1_chain.JOURNAL_SCHEMA, 'status': 'STOPPED'}
+            c_pass = _linked('hop_pass', j_stop)
+            c_pass.settle()
+            adopt_pass = {'step': '8-interval-adopt', 'status': iv1_chain.ADOPTED}
+            c_pass.journal['steps'].append(adopt_pass)
+            c_pass.retire_adopted_interval_scratch('interval', {}, adopt_pass)
+            j_pass = {**c_pass.journal, 'schema': iv1_chain.JOURNAL_SCHEMA, 'status': 'PASS'}
+            c_late = _linked('hop_late', j_pass)
+            c_late.settle()
 
 
 if __name__ == '__main__':

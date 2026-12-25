@@ -3091,10 +3091,14 @@ class Chain:
 
     def shared_pycache_dir(self):
         """#147: one user-owned shared bytecode cache via numba_cache.default_cache_root('pycache')."""
+        cached = getattr(self, '_shared_pycache_dir', None)
+        if cached is not None:
+            return cached
         pkg_root = Path(os.path.abspath(self.config['package']['root']))
         nc = load_module('atlas_tectonics._private.numba_cache',
                          pkg_root / 'atlas_tectonics' / '_private' / 'numba_cache.py')
-        return Path(nc.default_cache_root('pycache'))
+        self._shared_pycache_dir = Path(nc.default_cache_root('pycache'))
+        return self._shared_pycache_dir
 
     def bytecode_words(self):
         return ['-X', f'pycache_prefix={self.shared_pycache_dir()}']
@@ -3269,12 +3273,14 @@ class Chain:
             if kept is None:
                 found = {'': now}
             else:
-                if label == 'queries':
-                    retired_q = (_retired_queries_in_doc(self.earlier)
-                                 | (_retired_queries_in_doc(self.mixed_restart.original_doc)
+                if label == 'queries' and self.source_intervals is None and not final:
+                    after_num = step_number(last['step']) if last is not None else 0
+                    retired_q = (_retired_queries_after(self.earlier, after_num)
+                                 | (_retired_queries_after(self.mixed_restart.original_doc, after_num)
                                     if self.mixed_restart is not None else set()))
                     if retired_q:
-                        kept = {name: was for name, was in kept.items() if name not in retired_q}
+                        kept = {name: was for name, was in kept.items()
+                                if name not in retired_q or (type(was) is int and now.get(name) == was)}
                         if type(self.journal.get('resume')) is dict:
                             self.journal['resume']['retired_queries'] = sorted(retired_q)
                 changed = sorted(name for name, was in kept.items()
@@ -4033,8 +4039,13 @@ class Chain:
                             if path.is_file() and not path.is_symlink() and path not in seen_paths:
                                 seen_paths.add(path)
                                 to_retire_q.append(path)
+        prior_same_step = next(
+            (s.get('retired_queries') for s in reversed((self.earlier or {}).get('steps') or ())
+             if type(s) is dict and s.get('step') == entry['step']),
+            None,
+        )
         prior_retired = {
-            name for name in (member(self.journal, 'resume', 'retired_queries') or ())
+            name for name in (prior_same_step or ())
             if type(name) is str and not os.path.lexists(self.queries / name)
         }
         if to_retire_q or prior_retired:
@@ -4063,7 +4074,8 @@ class Chain:
                         keys.update(k for k in s['pending_heat_retire'] if is_sha(k))
                 still_locked = []
                 for key in sorted(keys):
-                    for path in sorted(heat.glob(f'{key}.mesh-*')):
+                    for suffix in ('.mesh-r1.z', '.mesh-r1.json'):
+                        path = heat / f'{key}{suffix}'
                         if path.is_file() and not path.is_symlink() and not _try_unlink(path):
                             still_locked.append(key)
                             break
@@ -4772,24 +4784,22 @@ def _try_unlink(path, *, tries=3, delay=0.02):
     return False
 
 
-def _retired_queries(steps):
+def _retired_queries_after(doc, after_step_num=0):
+    """Query cache names retired by an adoption strictly after ``after_step_num``."""
+    if type(doc) is not dict:
+        return set()
     out = set()
-    for step in steps or ():
+    for step in doc.get('steps') or ():
         if type(step) is dict and type(step.get('step')) is str and step['step'].endswith('-adopt'):
-            if passed_in(step) or step.get('status') == ADOPTED:
+            if step_number(step['step']) > after_step_num and (passed_in(step) or step.get('status') == ADOPTED):
                 rq = step.get('retired_queries')
                 if type(rq) is list:
                     out.update(name for name in rq if type(name) is str)
-    return out
-
-
-def _retired_queries_in_doc(doc):
-    if type(doc) is not dict:
-        return set()
-    out = _retired_queries(doc.get('steps'))
-    carry = member(doc, 'resume', 'retired_queries')
-    if type(carry) is list:
-        out.update(name for name in carry if type(name) is str)
+    rerun = member(doc, 'resume', 'rerun_from')
+    if type(rerun) is not str or after_step_num < step_number(rerun):
+        carry = member(doc, 'resume', 'retired_queries')
+        if type(carry) is list:
+            out.update(name for name in carry if type(name) is str)
     return out
 
 
@@ -5152,12 +5162,14 @@ class MixedRestart:
                     break
                 last = step
             kept_q = last and read_checkpoint(last['checkpoint'], seen={}, save=c.imported_save()).get('queries') or {}
-            retired_q = (_retired_queries_in_doc(c.earlier)
-                         | _retired_queries_in_doc(self.original_doc))
+            after_num = step_number(last['step']) if last is not None else 0
+            retired_q = (_retired_queries_after(c.earlier, after_num)
+                         | _retired_queries_after(self.original_doc, after_num))
+            now_q = tree_inventory(c.queries, hashed=False)[2] if kept_q else {}
             if retired_q and kept_q:
-                kept_q = {name: sz for name, sz in kept_q.items() if name not in retired_q}
+                kept_q = {name: sz for name, sz in kept_q.items()
+                          if name not in retired_q or (type(sz) is int and now_q.get(name) == sz)}
             if kept_q:
-                now_q = tree_inventory(c.queries, hashed=False)[2]
                 grown = grown_logs(kept_q, now_q)
                 changed_q = [n for n, sz in kept_q.items() if type(sz) is int and now_q.get(n) != sz and n not in grown]
                 require(not changed_q, f'queries files from an earlier interval changed in place: {changed_q[:5]}')
