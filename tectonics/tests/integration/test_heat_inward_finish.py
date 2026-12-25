@@ -185,6 +185,35 @@ class InwardFinish(unittest.TestCase):
                 self.assertEqual(budget.reserved_bytes, 0)
             self.assertEqual(replay[0], replay[1])
 
+    def test_the_slower_search_finishes_what_the_quick_one_cannot(self):
+        # The quick search repeats itself on the first chain of cells and holds every cell of the second.
+        chains = {
+            'repeats': ([256., 14., 52.], [128., 8., 32.], [.5, 2.], [7., -6.]),
+            'all held': ([32., 22., 256.], [16., 16., 256.], [8., 64.], [-24., 60.])}
+        for name, (old, capacity, conductance, high) in chains.items():
+            with self.subTest(name):
+                a = np.diag(capacity)
+                for i, k in enumerate(conductance):
+                    a[i:i+2, i:i+2] += [[k, -k], [-k, k]]
+                low = np.linalg.solve(a, old)
+                seals, budget = [], WorkBudget(1 << 30)
+                owner, info = inward.finish(
+                    old=old, capacity=capacity, dt=1., source=[0.]*3, normalized_boundary={},
+                    low_energy=list(low*capacity), low_T=list(low), low_residual=[0]*3,
+                    low_faces=[(0, 1, 0), (1, 2, 0)], low_conductances=conductance, high_F=high,
+                    face_ids=['a', 'b'], target=TARGET, budget=budget, _sealed_output=seals)
+                with owner:
+                    try:
+                        energy = seals[0].corrected_energy_exact
+                        self.assertEqual(sum(map(Q, energy)), sum(map(Q, old)))
+                        start = [Q(e)/Q(c) for e, c in zip(old, capacity, strict=True)]
+                        for e, c in zip(energy, capacity, strict=True):
+                            self.assertTrue(min(start) <= Q(e)/Q(c) <= max(start))
+                        self.assertTrue(info['active_ok'])
+                    finally:
+                        finish_issue_owned._clear_sealed_output(seals)
+                self.assertEqual(budget.reserved_bytes, 0)
+
     def test_parallel_edges_and_incompatible_ties(self):
         stats = dict(nodes=0, trees=0, cycles=0)
         # Exactly one of two parallel faces must move for both owners.
@@ -200,8 +229,8 @@ class InwardFinish(unittest.TestCase):
 
     def test_invalid_states(self):
         for change, reason in [
-            (dict(low_conductances=[0., 0., 1.]), 'zero diagonal'),
-            (dict(high_F=[200., 0., 0.], low_conductances=[1., 0., 0.]), 'floating'),
+            (dict(low_conductances=[0., 0., 1.]), 'floating'),
+            (dict(high_F=[200., 0., 0.], low_conductances=[1., 0., 0.]), 'no admissible inward issue'),
             (dict(normalized_boundary={'a': ('power', 1.)}), 'outward power'),
             (dict(source=[200.]*4), 'empty clamped box')]:
             budget = WorkBudget(1 << 30)

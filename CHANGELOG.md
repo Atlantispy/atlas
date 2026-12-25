@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev733 - 2026-12-25
+
+### Fixed
+
+- A run no longer stops with "no admissible inward issue" when the search for the cells to hold at a temperature limit repeats itself. In a third interval, six tiny cells swapped between their lower and upper limits for ever. The heat step now finishes with a slower search that always ends. It also covers an isolated group whose cells are all at a limit. Steps that already finished give the same results (#144, #145).
+
 ## 0.1.0.dev732 - 2026-12-25
 
 ### Fixed

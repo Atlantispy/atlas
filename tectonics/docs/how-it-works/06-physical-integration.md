@@ -2023,7 +2023,10 @@ the solver's working vectors, if any, were held in memory or on disk.
    tries the high-order transfers first. If necessary it adjusts transfers
    against the fixed low-order temperature box, checking exact energy limits
    and the projected public bounds of the live `r2` `public_float.enclosed`
-   contract. The active cells are ordered to keep the matrix narrow, and their
+   contract. A quick search picks the cells to hold at a limit. If it repeats
+   itself or holds every cell of an isolated group, a slower search takes over
+   from where it stopped. The slower search lowers one convex function at every
+   step, so it always ends. The active cells are ordered to keep the matrix narrow, and their
    band of half-width `b` is factored in place in an array of `8*m*(b+1)`
    bytes for `m` cells. That array is booked while the factor is in use. The
    288-bit pivoted solver books its own estimate only when it runs. The saved

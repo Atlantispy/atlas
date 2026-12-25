@@ -277,8 +277,6 @@ class _Laplacian:
                     self.drop()
 
     def solve(self, on, rhs):
-        if np.any(on & (self.diag == 0)):
-            raise Refused('active zero diagonal')
         if np.any(self.floating & (np.bincount(self.labels[~on], minlength=len(self.floating)) == 0)):
             raise Refused('fully active floating component')
         ids = list(rhs)
@@ -405,6 +403,7 @@ class _Finish:
                 load[j] += amount
         self.stock = [e+r for e, r in zip(load, residual, strict=True)]
         self.op = None
+        self.psi, self.sides = {}, {}      # the quick search's last potentials and held sides
         self.stats = dict(solves=0, trees=0, cycles=0, nodes=0, flips=0, fallbacks=0,
                           active=0, factor=(0, 0, 0), slow_bytes=0)
 
@@ -488,14 +487,91 @@ class _Finish:
             rounding[j] += change
         self.stats['flips'] = len(flips)
 
-    def arm(self, oracle):
+    def membership(self, t):
+        return (t > self.hi).astype(int)-(t < self.lo).astype(int)
+
+    def target(self, i, side):
+        l, h = self.box[i]
+        bound = l if side < 0 else h
+        return bound-side*min(Q(ulp(float(bound))), (h-l)/2, self.cap[i]*EPS/2)
+
+    def energies(self, psi):
+        out = []
+        for e, row in zip(self.stock, self.op.rows, strict=True):
+            self.check()
+            out.append(e+sum(v*psi[j] for j, v in row.items() if j in psi))
+        return out
+
+    def descend(self):
+        """The side each cell is held at (-1 low, 1 high, 0 free), by a search that always ends.
+
+        The smallest change of the transfers that keeps every cell in its box is a convex problem in the potentials
+        psi: psi >= 0 where a cell is held low, psi <= 0 where it is held high. It starts from the quick search's last
+        potentials. Every step lowers the same convex function, so no set of held cells comes back: it solves for the
+        held cells and releases those whose potential would change sign, all together if that lowers the function,
+        otherwise the first to reach zero. Then it also holds the cells outside their box on one side. The operator is
+        an M-matrix, so their potentials start in the right direction.
+        """
+        op = self.op
+        psi = {i: v for i, v in self.psi.items() if v*self.sides[i] < 0}
+        side = np.zeros(len(self.cap), int)
+        for i in psi:
+            side[i] = self.sides[i]
+        goal = {i: self.target(i, side[i]) for i in psi}
+        energy, seen = self.energies(psi), set()
+
+        def height(psi, energy):
+            return sum(v*((energy[i]+self.stock[i])/2-goal[i]) for i, v in psi.items())
+
+        while True:
+            while psi:
+                rest = {i: goal[i]-energy[i] for i in psi}
+                # The potentials of an isolated group with every cell held can move together without moving heat. Move
+                # them until one reaches zero.
+                full = op.floating.copy()
+                full[op.labels[side == 0]] = False
+                for group in np.flatnonzero(full):
+                    cells = [i for i in psi if op.labels[i] == group]
+                    way = 1 if sum(rest[i] for i in cells) >= 0 else -1
+                    shift = min((abs(psi[i]) for i in cells if side[i] == way), default=None)
+                    if shift is None:
+                        raise Refused('fully active floating component')
+                    for i in cells:
+                        psi[i] += way*shift
+                        if not psi[i]:
+                            del psi[i], rest[i]
+                            side[i] = 0
+                if not psi:
+                    break
+                step = op.solve(side != 0, rest)
+                self.stats['solves'] += 1
+                reach = {i: psi[i]/-d for i, d in step.items() if side[i]*(psi[i]+d) > 0}
+                now = height(psi, energy) if reach else None
+                for share in (Q(1), min(reach.values())) if reach else (Q(1),):
+                    trial = {i: Q(g.mpfr(v+share*step[i])) for i, v in psi.items() if reach.get(i, 2) > share}
+                    energy = self.energies(trial)
+                    if not reach or height(trial, energy) < now:
+                        break
+                for i in psi.keys()-trial.keys():
+                    side[i] = 0
+                psi = trial
+                if not reach:
+                    break
+            t = self.public(energy)
+            off = np.where(side, 0, self.membership(t))
+            if not off.any():
+                return side
+            if side.tobytes() in seen:
+                raise Refused('heat limits repeat a set of held cells')
+            seen.add(side.tobytes())
+            add = off == off[np.argmax(np.where(off, np.maximum(self.lo-t, t-self.hi), -inf))]
+            side = np.where(add, off, side)
+            for i in map(int, np.flatnonzero(add)):
+                psi[i], goal[i] = Q(0), self.target(i, side[i])
+
+    def arm(self, oracle, active):
         op = self.op
         scale = op.diag/self.capacity
-
-        def membership(t):
-            return (t > self.hi).astype(int)-(t < self.lo).astype(int)
-
-        active = membership(self.public(self.stock))
         seen = set()
         solves = r1 = 0
         while active.any():
@@ -505,11 +581,7 @@ class _Finish:
             seen.add(key)
             on = active != 0
             sides = {int(i): int(active[i]) for i in np.flatnonzero(on)}
-            targets = {}
-            for i, side in sides.items():
-                l, h = self.box[i]
-                bound = l if side < 0 else h
-                targets[i] = bound-side*min(Q(ulp(float(bound))), (h-l)/2, self.cap[i]*EPS/2)
+            targets = {i: self.target(i, side) for i, side in sides.items()}
             target_T = np.where(active > 0, self.hi, self.lo)
             energy = self.stock
             psi = {}
@@ -519,11 +591,9 @@ class _Finish:
                 solves += 1
                 self.stats['solves'] += 1
                 psi = {i: psi.get(i, 0)+dp[i] for i in sides}
+                self.psi, self.sides = psi, sides
                 if oracle:
-                    energy = []
-                    for e, row in zip(self.stock, op.rows, strict=True):
-                        self.check()
-                        energy.append(e+sum(v*psi[j] for j, v in row.items() if j in psi))
+                    energy = self.energies(psi)
                     t = np.array([float(e/c) for e, c in zip(energy, self.cap, strict=True)])
                 else:
                     state = self.rebuild(psi)
@@ -532,7 +602,7 @@ class _Finish:
                 potential = np.zeros(len(t))
                 for i, value in psi.items():
                     potential[i] = float(value)
-                new = membership(t-scale*potential)
+                new = self.membership(t-scale*potential)
                 if not np.array_equal(active, new):
                     active = new
                     break
@@ -573,17 +643,20 @@ class _Finish:
 
     def _limited(self, weights, dt, cancel, budget):
         self.op = _Laplacian(len(self.cap), self.faces, weights, dt, self.check, cancel, budget)
-        for oracle in (False, True):
-            try:
-                result = self.arm(oracle)
-            except Refused:
-                if oracle:
-                    raise
-                continue
-            if result is not None:
-                self.stats['arm'] = 'exact_Q_flux' if oracle else 'issued_F'
-                return result
-        raise Refused('no admissible inward issue')
+        # The quick search can repeat itself, or hold a whole isolated group. Then start from the one that always ends.
+        for quick in (True, False):
+            active = self.membership(self.public(self.stock)) if quick else self.descend()
+            for oracle in (False, True):
+                try:
+                    result = self.arm(oracle, active)
+                except Refused as exc:
+                    error = exc
+                    continue
+                if result is not None:
+                    self.stats['arm'] = 'exact_Q_flux' if oracle else 'issued_F'
+                    return result
+                error = Refused('no admissible inward issue')
+        raise error
 
 
 def _correct(ar, old, cap, dt, source, boundary, low_energy, low_faces, weights,
