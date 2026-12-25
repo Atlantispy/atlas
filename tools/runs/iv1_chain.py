@@ -382,6 +382,7 @@ only between steps; a bounded wait for each launch's start-gate RAM. Standard li
 import argparse
 import copy
 import ctypes
+import functools
 import gzip
 import hashlib
 import importlib.util                                    # r39: monitor and gate
@@ -934,6 +935,19 @@ def refuse_reparse(path):
     info = os.lstat(path)
     require(not info.st_file_attributes & REPARSE, f'reparse point: {path}')
     return info
+
+
+def ordinary_file(path, folder):
+    """#126: ``path``, a regular file under ``folder`` reached through no link, junction or other reparse point (the
+    folder itself included): an imported save's own files, or a copied interpreter's .pth, are what is read."""
+    path, folder = Path(os.path.abspath(path)), Path(os.path.abspath(folder))
+    long, long_folder = Path(_long_abspath(path)), Path(_long_abspath(folder))      # 8.3 names compare equal
+    require(long_folder in long.parents, f'not inside {folder}: {path}')
+    require(stat.S_ISREG(refuse_reparse(path).st_mode), f'not a regular file: {path}')
+    for parent, long_parent in zip(path.parents, long.parents, strict=True):
+        refuse_reparse(parent)
+        if long_parent == long_folder:
+            return path
 
 
 _package_tree = {}                       # 777: package root -> (digest, members) of this run's package_checks
@@ -3045,7 +3059,7 @@ class Chain:
         if self.continuation is True:                                   # K1: checked once at the start instead
             return
         before = (dict.fromkeys(self.trees) if self.checkpoint is None else
-                  read_checkpoint(self.checkpoint))
+                  read_checkpoint(self.checkpoint, save=self.move and self.move[2]))
         # A child can report success before driver acceptance stops. R4 journals predate checkpoints.
         stopped_journal = self.earlier.get('status') == 'STOPPED' and self.earlier.get('schema') != CONTINUE_FROM
         produced = [Path(path) for step in self.earlier['steps']
@@ -4444,17 +4458,21 @@ def intent_digest(intent):
     return hashlib.sha256(json.dumps(intent, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()).hexdigest()
 
 
-def read_checkpoint(ref, seen=None):
-    """The full list a checkpoint stands for. ``seen`` carries the last list read to the next call, which changes it in place."""
+def read_checkpoint(ref, seen=None, save=None):
+    """The full list a checkpoint stands for. ``seen`` carries the last list read to the next call, which changes it in place.
+    ``save``: the folder of a save that was moved here. The first file read must be one of its own, each other beside it."""
     seen = {} if seen is None else seen
-    path, digest, later = Path(ref['path']), ref['sha256'], []
+    path, digest, later, folder = Path(ref['path']), ref['sha256'], [], save
     while digest not in seen:
+        if save is not None:
+            path = ordinary_file(path, folder)
         record = read_json(path, str(digest))[0]        # str: a missing hash matches no file
         if 'since' not in record:
             seen[digest] = record
         else:
             later.append((digest, record))
             path, digest = path.parent/Path(record['since']['name']).name, record['since']['sha256']     # only ever beside this one
+            folder = path.parent
     trees = seen[digest]
     for digest, record in reversed(later):
         for label, files in record['changed'].items():
@@ -4614,8 +4632,8 @@ class MixedRestart:
         aside = free_aside(chain.attempt.parent)
         groups, intervals = {}, []
         active_attempt = tree_inventory(chain.attempt, hashed=False)[2]
-        seen = {}
-        previous_attempt = checkpoint_attempt(accepted[-1], seen)
+        read = functools.partial(read_checkpoint, seen={}, save=chain.move and chain.move[2])
+        previous_attempt = checkpoint_attempt(accepted[-1], read)
         missing_attempt = sorted(k for k, v in previous_attempt.items() if active_attempt.get(k) != v)
         require(not missing_attempt, f'earlier adopted attempt changed or vanished: {missing_attempt[:5]}')
         total_intervals = max(chain.config.get('intervals', 1) + 1, (len(old) + 3) // 4)
@@ -4633,7 +4651,7 @@ class MixedRestart:
             trailing_attempt_units.setdefault(top, {})[rel] = active_attempt[rel]
         kept_queries_before = {}
         if target_interval > 0:         # copied, and before the steps after it: the next read changes the list in place
-            kept_queries_before = dict(read_checkpoint(accepted[target_interval*4 - 1]['checkpoint'], seen).get('queries') or {})
+            kept_queries_before = dict(read(accepted[target_interval*4 - 1]['checkpoint']).get('queries') or {})
         store_files = {'interval-catalog.json'}
         optional_store_files = {'interval-catalog.json.lock'}
         preceding = None
@@ -4659,7 +4677,7 @@ class MixedRestart:
                     name = step['step']
                     if step_number(name) >= number:
                         groups[name] = cls.attempt_moves(chain.attempt, aside/'attempt', mode, step,
-                                                         active_attempt, seen)
+                                                         active_attempt, read)
             preceding = adoption['catalog_digest'], pins[adopted.name]
         actual = set(tree_inventory(chain.store, hashed=False)[2])
         missing_store = sorted(store_files - actual)
@@ -4687,7 +4705,7 @@ class MixedRestart:
                 for step, owned in zip(steps, names, strict=True) for stem in owned}
 
     @staticmethod
-    def attempt_moves(attempt, archive, mode, step, active, seen):
+    def attempt_moves(attempt, archive, mode, step, active, read):
         phase = step['step'].rsplit('-', 1)[-1]
         reader = folder('reader', mode)
         if phase in ('producer', 'reader'):
@@ -4697,7 +4715,7 @@ class MixedRestart:
             names = (reader+'/reopen-final.json',)
         else:
             names = ()
-        checkpoint = checkpoint_attempt(step, seen)
+        checkpoint = checkpoint_attempt(step, read)
         result = []
         for relative_name in names:
             path = attempt/relative_name
@@ -4852,8 +4870,8 @@ def move_digest(path, directory, excluded):
     return intent_digest(sizes)
 
 
-def checkpoint_attempt(step, seen):
-    attempt = read_checkpoint(step['checkpoint'], seen)['attempt']
+def checkpoint_attempt(step, read):
+    attempt = read(step['checkpoint'])['attempt']
     require(type(attempt) is dict and all(type(size) is int and size >= 0 for size in attempt.values()),
             f'{step["step"]} lacks a producing attempt size inventory')
     return attempt

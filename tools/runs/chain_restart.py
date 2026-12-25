@@ -15,7 +15,6 @@ import json
 import os
 from pathlib import Path
 import shutil
-import stat
 import subprocess
 import sys
 import sysconfig
@@ -582,7 +581,7 @@ def _refresh_interpreter(check_config, earlier, pkg_root, here, recipient=False)
     _require(len(found) <= 1, f'.pth files present where at most one is expected: {found}')
     pth = None
     if found:
-        pth_path = _ordinary_file(Path(root) / found[0], root)
+        pth_path = chain.ordinary_file(Path(root) / found[0], root)
         named = [line.rstrip() for line in pth_path.read_bytes().decode('utf-8-sig').splitlines()
                  if line.strip() and not line.startswith('#')]
         _require(len(named) == 1 and chain.same_path(os.path.join(pth_path.parent, named[0]), pkg_root),
@@ -794,18 +793,6 @@ def _recipient_interpreter(SP, template, mapping):
         mapping[os.path.normpath(root)] = str(running.parents[depth - 1])
 
 
-def _ordinary_file(path, folder):
-    """#126: ``path``, a regular file under ``folder`` reached through no link, junction or other reparse point (the
-    folder itself included): an imported save's own files, or a copied interpreter's .pth, are what is read."""
-    path, folder = Path(os.path.abspath(path)), Path(os.path.abspath(folder))
-    long, long_folder = Path(chain._long_abspath(path)), Path(chain._long_abspath(folder))   # 8.3 names compare equal
-    _require(long_folder in long.parents, f'not inside {folder}: {path}')
-    _require(stat.S_ISREG(chain.refuse_reparse(path).st_mode), f'not a regular file: {path}')
-    for parent, long_parent in zip(path.parents, long.parents, strict=True):
-        chain.refuse_reparse(parent)
-        if long_parent == long_folder:
-            return path
-
 def _read_src_version(pkg_root):
     """(version, how) of a checkout package folder from the pyproject.toml beside it, read without running anything:
     ``how`` is 'compared', or why there is no version ('not_src_layout', 'missing_manifest')."""
@@ -816,7 +803,7 @@ def _read_src_version(pkg_root):
     if not os.path.lexists(manifest):
         return None, 'missing_manifest'
     try:
-        project = tomllib.loads(_ordinary_file(manifest, root.parent).read_text(encoding='utf-8')).get('project', {})
+        project = tomllib.loads(chain.ordinary_file(manifest, root.parent).read_text(encoding='utf-8')).get('project', {})
     except (tomllib.TOMLDecodeError, UnicodeDecodeError):
         return None, 'missing_manifest'
     if (isinstance(project, dict) and project.get('name') == 'atlas-tectonics'
@@ -855,10 +842,10 @@ def _imported_defaults(journal_path, source_journal_sha256=None, *, route='data'
     depth = 3 if now.parent.parent.name.casefold() == 'attempts' else 1
     _require(len(now.parts) > depth, f'no save folder holds the journal: {journal_path}')
     save = now.parents[depth - 1]
-    _ordinary_file(journal_path, save)
+    chain.ordinary_file(journal_path, save)
     earlier, earlier_sha = chain.read_json(journal_path, source_journal_sha256)
     _require(isinstance(earlier, dict), 'source_journal is not a valid chain journal')
-    template_path = _ordinary_file(now.parent / 'CHAIN-CONFIG.json', save)
+    template_path = chain.ordinary_file(now.parent / 'CHAIN-CONFIG.json', save)
     template, template_sha = chain.read_json(template_path)     # (a duplicate key at any depth is refused)
     # read once: the journal's own configuration (its config_sha256), which supplies the next command's defaults
     _require(route == 'named' or earlier.get('config_sha256') in (None, template_sha),
@@ -877,7 +864,7 @@ def _imported_defaults(journal_path, source_journal_sha256=None, *, route='data'
     _require(rel_prof is not None, f'the configuration names a profile outside the imported save: {template_path}')
     checkout = _DEFAULT_CHECKOUT
     SP, = chain.shared_modules(checkout, ('atlas_shared.execution.save_points',))
-    profile_path = _ordinary_file(save.joinpath(*rel_prof.split('/')), save)
+    profile_path = chain.ordinary_file(save.joinpath(*rel_prof.split('/')), save)
     profile, _ = chain.read_json(profile_path, template['profile']['sha256'])
     _require(isinstance(profile, dict), 'the imported profile is not a JSON object')
     written = template['save_root'] if isinstance(template.get('save_root'), str) else SP.save_root(profile)
@@ -930,7 +917,7 @@ def _rewrite_copied_pth(SP, check_config, pkg_root, sent_root):
     root = chain.member(check_config, 'interpreter', 'root')
     if not isinstance(root, str):
         return None                 # no interpreter folder: interpreter_checks refuses it
-    path = _ordinary_file(pth['path'], root)
+    path = chain.ordinary_file(pth['path'], root)
     raw = path.read_bytes()
     lines = raw.decode('utf-8-sig').splitlines(keepends=True)
     named = [i for i, line in enumerate(lines) if line.strip() and not line.startswith('#')]

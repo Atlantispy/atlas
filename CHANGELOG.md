@@ -3,11 +3,17 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev748 - 2026-12-25
+
+### Fixed
+
+- When a moved or copied save is continued, Atlas opens a checkpoint file only if it is an ordinary file of that save, reached through no link. The first can be in an earlier journal's folder, and each later one must be beside the file that names it. Before, a changed journal could make Atlas read a file elsewhere before refusing it (#144).
+
 ## 0.1.0.dev747 - 2026-12-25
 
 ### Fixed
 
-- When a save is continued, each checkpoint file is read only from the folder of the one that names it, and a missing hash is refused. Before, a copied or edited save could name a file elsewhere, or leave out the hash that shows a file is the right one (#144).
+- When a save is continued, a checkpoint file that another one names is looked for only in the same folder, and a missing hash is refused. Before, a copied or edited save could name a file in another folder, or leave out the hash that shows a file is the right one (#144).
 
 ## 0.1.0.dev746 - 2026-12-25
 

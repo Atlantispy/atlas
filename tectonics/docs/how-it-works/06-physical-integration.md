@@ -3282,7 +3282,7 @@ Most amounts go to the nearest step. Material volume goes up if the donor's
 concentration is at least 1 and down if it is below, so the check that transport
 never moves material further from its geometry still holds without a tolerance. The
 roundings count towards the field's allowed projection error, so an allowance of
-exactly zero refuses a step whose amounts need rounding. The two
+exactly zero can refuse a step whose amounts need rounding. The two
 `conservative-plm` methods don't round, and their accounts still grow.
 
 #### Order-independent tie resolution on the optimal face

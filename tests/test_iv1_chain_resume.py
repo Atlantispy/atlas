@@ -1197,6 +1197,28 @@ class ChainRestartTests(unittest.TestCase):
             with self.assertRaisesRegex(iv1_chain.ChainStop, 'differs from its pin'):
                 iv1_chain.read_checkpoint(ref)
 
+        # In a moved save the first file may be in an earlier journal's folder, but nothing is opened outside the save.
+        save, away = self.root/'cp', shutil.copytree(folder, self.root/'away')
+        earlier = shutil.copytree(folder, save/'attempts'/'one'/'journal')
+        def at(where):
+            return dict(refs[6], path=str(where/'6.checkpoint.json'))
+        self.assertEqual(iv1_chain.read_checkpoint(at(earlier), save=save), lists[6])
+        with mock.patch.object(iv1_chain, 'read_json', side_effect=reader) as reads:
+            with self.assertRaisesRegex(iv1_chain.ChainStop, 'not inside'):
+                iv1_chain.read_checkpoint(at(away), save=save)
+            self.assertEqual(reads.call_count, 0)
+            if os.name == 'nt':
+                import _winapi
+                _winapi.CreateJunction(str(away), str(save/'linked'))
+                with self.assertRaisesRegex(iv1_chain.ChainStop, 'reparse point'):
+                    iv1_chain.read_checkpoint(at(save/'linked'), save=save)
+                self.assertEqual(reads.call_count, 0)
+                (earlier/'5.checkpoint.json').unlink()              # a linked file beside the first
+                _winapi.CreateJunction(str(away), str(earlier/'5.checkpoint.json'))
+                with self.assertRaisesRegex(iv1_chain.ChainStop, 'reparse point'):
+                    iv1_chain.read_checkpoint(at(earlier), save=save)
+                self.assertEqual(reads.call_count, 1)
+
         # Longer than Python lets a function call itself.
         name, sha = Path(refs[0]['path']).name, refs[0]['sha256']
         for turn in range(1100):
@@ -1660,6 +1682,19 @@ class ChainRestartTests(unittest.TestCase):
         self.assertEqual((code, s3['package_change'], d3['resume']['reused']), (1, False, four + ['5-interval-producer']))
         self.assertNotIn('package_change', json.loads(Path(s3['issue_record']['path']).read_bytes()))
         self.assertNotIn('package_change', d3['resume'])
+        # ... and with the checkpoints it names outside the save, none is taken
+        doc = json.loads(Path(s3['journal']).read_bytes())
+        for step in doc['steps']:
+            if step.get('checkpoint'):
+                there = self.root / 'outside' / Path(step['checkpoint']['path']).parent.parent.name
+                if not there.exists():
+                    shutil.copytree(Path(step['checkpoint']['path']).parent, there)
+                step['checkpoint']['path'] = str(there / Path(step['checkpoint']['path']).name)
+        twin = Path(s3['journal']).with_name('twin.json')
+        twin.write_bytes(json.dumps(doc).encode('utf-8'))
+        _, code, outside = restart(twin, new)
+        self.assertEqual(code, 1)
+        self.assertRegex(outside['stop'], 'not inside.*outside')
         shutil.rmtree(v1)                                                    # the first checkout gone altogether
         s4, code, d4 = restart(Path(s3['journal']), new)
         self.assertEqual((code, d4['status'], d4['resume']['rerun_from']), (0, 'PASS', '7-interval-finalise'), d4.get('stop'))
@@ -2945,7 +2980,7 @@ class ChainRestartTests(unittest.TestCase):
             (long_root / 'probe.txt').write_text('x', encoding='utf-8')
             for folder in (self.root, junc):        # a junction below the folder, or as it, is refused
                 with self.assertRaisesRegex(iv1_chain.ChainStop, 'reparse point'):
-                    chain_restart._ordinary_file(junc / 'probe.txt', folder)
+                    iv1_chain.ordinary_file(junc / 'probe.txt', folder)
 
         # note_workspaces: one written_with entry per folder however spelt, the provisional call's history dropped,
         # and every spelling an earlier holder was written in kept for moved()
