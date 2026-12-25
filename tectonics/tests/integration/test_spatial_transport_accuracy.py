@@ -1,6 +1,7 @@
 """Fixed-topology one-dimensional transport, including exact finite-stock accounts."""
 import argparse
 from contextlib import nullcontext
+from decimal import localcontext
 from fractions import Fraction as Q
 import json
 import math
@@ -1396,6 +1397,18 @@ class Stage2Wiring(unittest.TestCase):
                     [(8, 'f_mm', 'cert_mm', 'c_donor', 'c_recv')], differential_partition=part,
                     volume_tolerance=tolerance, budget=budget, gl3=True,
                 )], [reason])
+
+            # The caller's decimal precision doesn't reach the sample times, and the outer two are a symmetric pair.
+            times = []
+            for precision in (10, 28, 90):
+                with localcontext() as context, mock.patch.object(G, '_eval_decoded_constraint',
+                                                                  wraps=G._eval_decoded_constraint) as sample:
+                    context.prec = precision
+                    self.assertEqual(len(list(provider([(2, 'f_mc', 'cert_mc', 'c_donor', 'c_recv')]))), 1)
+                times.append(sorted({c.args[1] for c in sample.call_args_list}))
+            self.assertEqual(times[0], times[1])
+            self.assertEqual(times[1], times[2])
+            self.assertLess(abs(times[0][0]+times[0][-1]-1), Q(1, 10**75))
 
             # The inward chart swaps the tangents. The same physical flux weights x = u or x = v.
             expected_x = 45.0 * math.pi / 224.0

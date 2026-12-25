@@ -3,6 +3,18 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev743 - 2026-12-25
+
+### Fixed
+
+- Under a real-memory limit, the heat solver now chooses the direct factor only when real memory can hold the factor and the whole solve. It used to subtract working space that was only booked, not held, so it could choose the factor with too little free. On a 1,000-cell grid it asked for 13 MB less than its own estimate of the whole solve (#144).
+- `conservative-plm-gl3` takes its sample times and volume tolerance at 80 digits whatever decimal precision the caller has set. The last sample time used the caller's, so the first and last weren't an exact pair (#138).
+
+### Changed
+
+- A save that finds a block in an earlier interval no longer reads that interval's whole list of references again each time (#144).
+- `docs/SHARED_ENGINEERING.md` names the functions that now choose the coarse heat solver, and the `0.1.0.dev732` entry no longer says that every belt with an answer solves (#138, #144).
+
 ## 0.1.0.dev742 - 2026-12-25
 
 ### Fixed
@@ -139,7 +151,7 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 
 ### Fixed
 
-- Belts that move very slowly, or that are compressed, are no longer refused when they have an answer. Of 2,870 test belts, 2,786 now solve, up from 1,687. Belts that already solved change by at most 2 parts in 10^11. The solver's search went past the stress where creep is fastest, and it couldn't settle where one floating-point step of the stress changes the rate by more than the tolerance. The 84 belts still refused have two columns under compression: either several stresses might fit, or the strength jumps past the one they need (#138).
+- Most belts that move very slowly, or that are compressed, are no longer refused. Of 2,870 test belts, 2,786 now solve, up from 1,687. Belts that already solved change by at most 2 parts in 10^11. The solver's search went past the stress where creep is fastest, and it couldn't settle where one floating-point step of the stress changes the rate by more than the tolerance. The 84 belts still refused have two columns under compression. For 50, several stresses might fit. For 34 the search doesn't settle; in the examples checked, the strength jumps past the one they need. Whether each has a physical answer isn't settled (#138).
 
 ### Changed
 

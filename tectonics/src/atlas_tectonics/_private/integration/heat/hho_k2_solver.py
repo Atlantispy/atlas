@@ -1442,7 +1442,7 @@ def _coarse_factor(C, pairs, offsets):
     return NS(solve=solve, nnz=int(lu.nnz))
 
 
-def _factors(top, cap, dt, stack, cancel, budget, policy, op_lease, later):
+def _factors(top, cap, dt, stack, cancel, budget, policy, op_lease, later, held):
     data = _sparse_store(stack, top.ptr[-1], np.float64, budget)
     if data.is_ram:
         with METER.burst(budget, data.nbytes), data.open_window(0, data.shape[0], write=True) as win:
@@ -1529,14 +1529,16 @@ def _factors(top, cap, dt, stack, cancel, budget, policy, op_lease, later):
         pred = factor_entries(nc_cells, ov.left, ov.right, widths, pairs, lambda: _check(cancel))
     factor = _native_factor_bytes(nc,nz,pred)
     later += _direct_krylov_bytes(n, S, ov) + (S.window_bytes if isinstance(S,_WindowedCSC) else 0)
+    need = factor+max(32*nz, later-held)
     METER.tick(budget)
     # The matrix is dropped before the solve starts. The candidate is dropped before a direct factor. That gives back its
     # whole booking, but real memory only for the nc entries written.
+    # The caller's booking (``held``) pays for part of the solve in the same way: on the ledger, but not in real memory.
     room = real_room_bytes(budget)
     free = budget.available_bytes+null_lease.count
     if room is not None:
-        free = min(free, room+8*nc)
-    route = L2.select_coarse_route(nc, nz, pred, factor+max(32*nz, later), free, policy)
+        free = min(free, room+8*nc-(factor+max(32*nz, later)-need))
+    route = L2.select_coarse_route(nc, nz, pred, need, free, policy)
     direct = route == 'splu'
     if direct:
         del candidate
@@ -1628,10 +1630,10 @@ def prepare(assembled,capacity,dt,boundary_kinds,*,cancel=None,coarse_policy=Non
         with _workspace(a.budget,scratch,'heat-hho-condense') as work:
             if top.cursor is not None:
                 work.callback(top.cursor.close)
-            # The solve opens one window on the cell matrices again. This scratch is released before it.
+            # The solve opens one window on the cell matrices again. This scratch's booking is released before it.
             window = 0 if top.cursor is None else min(a.K_store.window_bytes, 8*a.K_store.shape[0])
             owner.S,owner.d,owner.factors = _factors(top,cap,dt,stack,cancel,a.budget,policy,op_lease,
-                                                     owner.solve_bytes+window-scratch)
+                                                     owner.solve_bytes+window,scratch)
         _check(cancel)
         try:
             yield owner

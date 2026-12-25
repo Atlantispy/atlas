@@ -2375,29 +2375,33 @@ class DirectHeat(unittest.TestCase):
         _, geo, cap, _, budget = heat_fixture(10, Q(1, 4))
         old = np.linspace(290., 310., len(cap))*cap
 
-        def run(limit):
+        def run(limit, real=None):
             child = WorkBudget(limit, parent=budget)
             with patch.object(core.L2, 'select_coarse_route', wraps=core.L2.select_coarse_route) as choose:
-                with core.assemble(geo, 1., budget=child) as asm, core.prepare(asm, cap, DT, {}) as p:
+                with (core.assemble(geo, 1., budget=child) as asm, patch.object(core, 'real_room_bytes', return_value=real),
+                      core.prepare(asm, cap, DT, {}) as p):
                     need, room = choose.call_args.args[3:5]
+                    record, ov = p.factors.record, p.factors.blocks.overlap
+                    windowed = isinstance(p.S, core._WindowedCSC)
+                    # All the memory a direct solve holds, whatever the ledger has already set aside.
+                    price = (core._native_factor_bytes(record['nc'], record['nz'], record['pred_nnz'])+p.solve_bytes
+                             +core._direct_krylov_bytes(p.S.shape[0], p.S, ov)+(p.S.window_bytes if windowed else 0)
+                             +(0 if p.top.cursor is None else min(asm.K_store.window_bytes, 8*asm.K_store.shape[0])))
                     with core.solve(p, old, np.zeros_like(old), {}) as result:
-                        return p.factors.record, need, room, result.linear_T[0].copy()
+                        return record, need, room, result.linear_T[0].copy(), price
 
         limit = budget.available_bytes
         for on_disk in (False, True):
             with self.subTest(on_disk=on_disk), patch.object(core, '_MAP_BYTES', 1 if on_disk else core._MAP_BYTES):
-                _, need, room, expected = run(limit)
+                _, need, room, expected, price = run(limit)
                 # With just enough room the direct factor is chosen and finishes. With one byte less the other solver finishes.
                 for less, route in ((room-need, 'splu'), (room-need+1, 'l2-sa-fgmres')):
-                    record, _, _, temperature = run(limit-less)
+                    record, _, _, temperature, _ = run(limit-less)
                     self.assertEqual(record['route'], route)
                     np.testing.assert_allclose(temperature, expected, rtol=1e-12)
-        # Dropping the mode workspace frees real memory only for the nc numbers written to it.
-        with patch.object(core, 'real_room_bytes', return_value=0):
-            record, need, room, _ = run(limit)
-        self.assertEqual((record['route'], room), ('l2-sa-fgmres', 8*record['nc']))
-        with patch.object(core, 'real_room_bytes', return_value=need-room):
-            self.assertEqual(run(limit)[0]['route'], 'splu')
+                # Real memory must hold all of it. Only the nc numbers written to the mode workspace are given back.
+                for real, route in ((price-8*record['nc'], 'splu'), (price-8*record['nc']-1, 'l2-sa-fgmres')):
+                    self.assertEqual(run(limit, real)[0]['route'], route)
 
     def test_opt_h1_int64_routes_and_promotion(self):
         from contextlib import ExitStack

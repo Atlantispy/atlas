@@ -303,11 +303,12 @@ def _plm_geometry_provider(geometry, needed_transfers, *, differential_partition
     from atlas_tectonics.integration.geometry import volume_overlap as O
     from atlas_tectonics.integration.geometry import wall_measures as W
 
-    if gl3:
-        with localcontext() as ctx:
-            ctx.prec = 80
-            first_share = (1 - (Decimal(3) / 5).sqrt()) / 2
-    tolerance = CM._dec(volume_tolerance)
+    # The caller's decimal precision must not reach the sample times or the tolerance.
+    with localcontext() as ctx:
+        ctx.prec = 80
+        tolerance = CM._dec(volume_tolerance)
+        first_share = (1 - (Decimal(3) / 5).sqrt()) / 2
+        last_share = 1 - first_share
     supports = None if differential_partition is None else differential_partition.supports
     compact_view = getattr(supports, 'view', None) if supports is not None else None
     has_support_index = compact_view is not None and hasattr(compact_view, 'support_index')
@@ -418,7 +419,7 @@ def _plm_geometry_provider(geometry, needed_transfers, *, differential_partition
                     rule = ((Decimal('.5'), 18),)
                     moving = gl3 and any(c[0] != 'fixed-plane' for c, _ in constraints)
                     if moving:
-                        rule = ((first_share, 5), *((share, 8) for share, _ in rule), (1 - first_share, 5))
+                        rule = ((first_share, 5), *((share, 8) for share, _ in rule), (last_share, 5))
                     ctx.prec = 80
                     dt_d = CM._dec(dt)
                     lo, hi = CM._dec(d_lo), CM._dec(d_hi)

@@ -1290,7 +1290,8 @@ class UnlistedCandidate:
         return self.stores
 
     def _reference(self, owner):
-        if owner != self.interval:
+        # An interval already here brought its own references with it.
+        if owner != self.interval and owner not in self._references:
             entry = self.stores._entry(owner)
             self._references.add(owner)
             # Preserve complete required closure in the successor's reference set.
