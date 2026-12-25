@@ -20,6 +20,39 @@ class _Stop(Exception):
     pass
 
 
+class SealedLineage(unittest.TestCase):
+    def test_a_long_run_reads_only_its_parent_and_the_root(self):
+        """Also when the parent's record is from before dev718 and links every earlier interval."""
+        with tempfile.TemporaryDirectory() as folder:
+            store, pin, lineage, links = Path(folder), None, None, []
+
+            def save(path, value):
+                path(store, k).write_bytes(F.canonical(value))
+                return F._record_sha(value)
+            for k in range(6):
+                if k >= 2:
+                    with mock.patch.object(F, 'root_anchor', return_value='anchor') as anchor, \
+                            mock.patch.object(F, 'read_record', side_effect=F.read_record) as read:
+                        found = F.sealed_lineage(store, k, pin)
+                    lineage = found['lineage']
+                    self.assertEqual(lineage['records'], [links[0], links[-1]])
+                    self.assertEqual((lineage['interval'], lineage['head_key'], lineage['root_key'], lineage['catalog_digest']),
+                                     (k-1, 'head%d' % (k-1), 'root', 'digest%d' % (k-1)))
+                    self.assertEqual((found['root_runner']['workflow_id'], found['parent_sealed']['entry']), ('w', k-1))
+                    self.assertEqual((read.call_count, anchor.call_count, found['parent_producer']),
+                                     (8, 1, 'anchor') if k == 2 else (5, 0, None))
+                runner = {'schema': F.RUNNER_RECORD_SCHEMA, 'workflow_id': 'w', 'root': {'root_key': 'root'},
+                          'advanced_endpoint': {'head': 'head%d' % k}}
+                if lineage is not None:
+                    runner['lineage'] = dict(lineage, records=list(links)) if k == 4 else lineage
+                links.append({'interval': k, 'runner_sha256': save(F.runner_record_path, runner),
+                              'sealed_sha256': save(F.sealed_record_path, {'schema': F.SEALED_SCHEMA, 'entry': k}),
+                              'verdict_sha256': save(F.verdict_path, {'schema': F.VERDICT_SCHEMA, 'k': k})})
+                pin = save(F.adopted_path, {'schema': F.ADOPTED_SCHEMA, 'catalog_digest': 'digest%d' % k,
+                                            'catalog_sha256': 'file%d' % k})
+                links[-1]['adopted_sha256'] = pin
+
+
 class MoveAside(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()

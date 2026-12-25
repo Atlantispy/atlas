@@ -24,7 +24,7 @@ IntervalStoreSet.adopt_and_promote. Nothing is adopted or promoted here.
   - with the workflow still open: the successor checks and bounded_preseal,
     then the durable runner record, then the seal of interval-0001.
 - Mode ``interval`` with ``interval`` N >= 2 (item 21): run B one interval further. The
-  sealed-lineage gate checks the records of intervals 0..N-1 from the explicit adopted(N-1)
+  sealed-lineage gate checks interval N-1's records from the explicit adopted(N-1)
   pin before the catalog opens, and the opened catalog must hold exactly that head; then
   fresh_interval_driver.advance_successor_interval advances once and interval N is sealed
   the same way. Interval 1 keeps every path, label and record unchanged.
@@ -552,54 +552,49 @@ def root_anchor(chain, interval_one, recorded=None):
     return binding, receipt
 
 
+def _adopted_link(directory, k, pin):
+    """Interval k's four records, and the link that names them by hash; a review adoption also needs its approval."""
+    adopted = read_record(adopted_path(directory, k), schema=ADOPTED_SCHEMA, expected_sha256=pin)
+    runner = read_record(runner_record_path(directory, k), schema=RUNNER_RECORD_SCHEMA)
+    sealed = read_record(sealed_record_path(directory, k), schema=SEALED_SCHEMA)
+    verdict = read_record(verdict_path(directory, k), schema=VERDICT_SCHEMA)
+    link = {'interval': k, 'runner_sha256': _record_sha(runner), 'sealed_sha256': _record_sha(sealed),
+            'verdict_sha256': _record_sha(verdict), 'adopted_sha256': _record_sha(adopted)}
+    if 'review_approval_sha256' in adopted:
+        approval = review_approval(directory, k, adopted['review_approval_sha256'], entry=sealed['entry'],
+                                   verdict_sha256=link['verdict_sha256'])
+        link.update(review_approval_sha256=adopted['review_approval_sha256'],
+                    diagnosis_sha256=approval['diagnosis']['sha256'])
+    return {'runner': runner, 'sealed': sealed, 'verdict': verdict, 'adopted': adopted, 'link': link}
+
+
 def sealed_lineage(store_directory, interval, parent_adopted_sha256, *, interval_one=None, recorded=None):
     """Item 21's gate for interval N >= 2, on records only, before the catalog opens.
 
-    From the explicit adopted(N-1) pin down to the root, each interval k must have a runner
-    record, its sealed record, the reader's PASS for exactly that entry and its adoption from
-    exactly that verdict and runner record; a review-adopted k also needs its pinned approval,
-    checked again. For k >= 2, runner(k) pins runner(k-1) and the adopted(k-1) file. Forward
-    from the root, every k >= 1 extends k-1 of the same workflow and was sealed against the
-    catalog digest adopting k-1 left. The catalog file must be the one adopting N-1 left.
-    Every k >= 1 was read with its own width gate passed (v1 at k = 1, v2 for k at k >= 2),
-    review-adopted or not: a failed gate stops the chain and is no parent here.
-    verdict(0) and adopted(0) have no file pin in runner(1), which predates item 21. At N = 2
-    root_anchor authenticates both against interval 1's seeded receipt (``interval_one``, from
-    interval_one_route); from N = 3 the links 0..N-2 must equal runner(N-1)'s pinned lineage,
-    which carries that capture forward. Returns the lineage record and its parents.
+    Interval N-1's adoption is read by its explicit pin, with its runner record, its sealed record and the reader's
+    verdict; a review adoption also needs its pinned approval. Each earlier interval passed the same gate when it was
+    the parent, so only the root's runner record is read again, however long the run is. The lineage record links the
+    root and N-1; runner(N-1) holds the root's link, and a record from before dev718 every link between them too.
+    verdict(0) and adopted(0) have no file pin in runner(1), which predates item 21. At N = 2 the root's records are
+    read as well and root_anchor authenticates both against interval 1's seeded receipt (``interval_one``, from
+    interval_one_route). Returns the lineage record and its parents.
     """
-    RUN._sha(parent_adopted_sha256)
-    directory, pin, chain = Path(store_directory), parent_adopted_sha256, []
-    for k in range(interval-1, -1, -1):
-        adopted = read_record(adopted_path(directory, k), schema=ADOPTED_SCHEMA, expected_sha256=pin)
-        runner = read_record(runner_record_path(directory, k), schema=RUNNER_RECORD_SCHEMA)
-        sealed = read_record(sealed_record_path(directory, k), schema=SEALED_SCHEMA)
-        verdict = read_record(verdict_path(directory, k), schema=VERDICT_SCHEMA)
-        runner_sha, verdict_sha, entry = _record_sha(runner), _record_sha(verdict), sealed['entry']
-        review = 'review_approval_sha256' in adopted
-        link = {'interval': k, 'runner_sha256': runner_sha, 'sealed_sha256': _record_sha(sealed),
-                'verdict_sha256': verdict_sha, 'adopted_sha256': _record_sha(adopted)}
-        if review:
-            approval = review_approval(directory, k, adopted['review_approval_sha256'], entry=entry,
-                                       verdict_sha256=verdict_sha)
-            link.update(review_approval_sha256=adopted['review_approval_sha256'],
-                        diagnosis_sha256=approval['diagnosis']['sha256'])
-        parents = [runner.get(name) for name in ('parent_runner_record_sha256', 'parent_adopted_sha256')]
-        pin = parents[1]
-        chain.append({'runner': runner, 'sealed': sealed, 'verdict': verdict, 'adopted': adopted, 'link': link})
-    chain.reverse()
-    root = chain[0]['runner']
-    head = root['root']['root_key']
-    for k in range(1, interval):
-        head = chain[k]['runner']['advanced_endpoint']['head']
-    last = chain[-1]
-    parent_producer = root_anchor(chain, interval_one, recorded) if interval == 2 else None
+    directory = Path(store_directory)
+    parent = _adopted_link(directory, interval-1, RUN._sha(parent_adopted_sha256))
+    runner, adopted, parent_producer = parent['runner'], parent['adopted'], None
+    if interval == 2:
+        first = _adopted_link(directory, 0, runner.get('parent_adopted_sha256'))
+        root, root_link = first['runner'], first['link']
+        parent_producer = root_anchor([first, parent], interval_one, recorded)
+    else:
+        root = read_record(runner_record_path(directory, 0), schema=RUNNER_RECORD_SCHEMA)
+        root_link = runner['lineage']['records'][0]
     lineage = {'schema': LINEAGE_SCHEMA, 'interval': interval-1, 'workflow_id': root['workflow_id'],
-               'root_key': root['root']['root_key'], 'head_key': head,
-               'catalog_digest': last['adopted']['catalog_digest'], 'catalog_sha256': last['adopted']['catalog_sha256'],
-               'records': [item['link'] for item in chain]}
-    return {'lineage': lineage, 'root_runner': root, 'parent_runner': last['runner'], 'parent_sealed': last['sealed'],
-            'parent_verdict': last['verdict'], 'parent_adopted': last['adopted'],
+               'root_key': root['root']['root_key'], 'head_key': runner['advanced_endpoint']['head'],
+               'catalog_digest': adopted['catalog_digest'], 'catalog_sha256': adopted['catalog_sha256'],
+               'records': [root_link, parent['link']]}
+    return {'lineage': lineage, 'root_runner': root, 'parent_runner': runner, 'parent_sealed': parent['sealed'],
+            'parent_verdict': parent['verdict'], 'parent_adopted': adopted,
             'parent_adopted_sha256': parent_adopted_sha256, 'parent_producer': parent_producer}
 
 

@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev718 - 2026-12-25
+
+### Performance
+
+- **The check before each interval no longer slows down as a run gets longer.** From the third interval on, Atlas read every earlier interval's records again and kept them all in memory, once before calculating and again in the check afterwards. Each interval passed this check when the next one started, so Atlas now reads only the previous interval's records and the starting state's run record. With 500 made-up intervals that each depend on all earlier ones, one check went from 7.3 s and 160 MB to 0.02 s and 0.4 MB. The first two intervals work as before (#144).
+- Each interval's run record now links to the starting state and the previous interval, not to every interval between them. Records from older versions still work.
+
 ## 0.1.0.dev717 - 2026-12-25
 
 ### Fixed
