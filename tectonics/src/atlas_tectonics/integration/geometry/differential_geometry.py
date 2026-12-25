@@ -1213,7 +1213,8 @@ def _unpack(interval, plate_id, budget, *, _record=None, _rays=None, _plate=None
     """_rays: one assembly's list, empty until its first call stores (rays, base) in it; those rays are read only.
 
     base is the two history tables as they stand right after the rays are decoded.
-    _plate: the assembly's (angular velocity, ownership fans) of this plate, as the two decoders below give them.
+    _plate: the assembly's (angular velocity, ownership fans) of this plate, as the two decoders below give them,
+    then its _earlier_turn.
     """
     _reset_history(_rays)
     # The assembly already owns this decoded record; borrowing it avoids another JSON parse.  The plate decoders
@@ -2590,23 +2591,75 @@ def _consistent_literals(literals, identities):
     return tuple(result)
 
 
-def _material_frame_constraint(constraint, omega):
-    """Change a coaxial angular predicate's frame, not its physical support."""
+def _material_frame_vector(vector, omega, past):
+    """A (direction, velocity, history) seen from a frame turned by ``past`` and turning at ``omega``, or None.
+
+    Turns about one axis add up exactly, so a direction that has only moved with the material comes out as stored:
+    posing its past turn and the frame's apart would round each and lose that equality. One along the axis never
+    moves: its velocity is None.
+    """
+    direction, velocity, history = vector
+    if any(O._cross(velocity, omega)) or any(O._cross(velocity, past)):
+        return None
+    vectors = *(w for w, _ in history), velocity, omega, past
+    axis = next((w for w in vectors if any(w)), None)
+    if axis is None:
+        return direction, velocity, ()
+    if any(any(O._cross(axis, w)) for w in vectors):
+        turns = (*history, (tuple(-q for q in past), Q(1))) if any(past) else history
+    elif not any(O._cross(axis, direction)):
+        return direction, None, ()
+    else:
+        total = tuple(sum((w[j]*dt for w, dt in history), -past[j]) for j in range(3))
+        turns = ((total, Q(1)),) if any(total) else ()
+    return direction, tuple(a-b for a, b in zip(velocity, omega, strict=True)), turns
+
+
+def _earlier_turn(rays, fans, omega):
+    """The turn a plate's material made before the interval, if it is about the plate's present axis; else none."""
+    turn = next((tuple(sum((w[j]*dt for w, dt in _ray_parts(rays[name])[2]), Q(0)) for j in range(3))
+                 for fan in fans for name in fan if _ray_parts(rays[name])[1] == omega), None)
+    return (Q(0),)*3 if turn is None or any(O._cross(turn, omega)) else turn
+
+
+def _plane_vectors(constraint):
+    """The normal, or the two rays, of a plane through the centre as (direction, velocity, history); else None."""
     kind = constraint['kind']
-    if kind in ('snapshot-rotated', 'rotated-normal'):
-        velocity = _load_vec(constraint['angular_velocity_rad_s'])
-        if any(O._cross(velocity, omega)):
-            return None
-        return dict(constraint, angular_velocity_rad_s=_store_vec(tuple(a-b for a, b in zip(velocity, omega))))
+    if kind == 'rotated-normal':
+        return (_load_vec(constraint['normal']), _load_vec(constraint['angular_velocity_rad_s']), ()),
     if kind == 'moving-ray-edge':
-        rays = []
-        for ray in constraint['rays']:
-            velocity = _load_vec(ray['angular_velocity_rad_s'])
-            if any(O._cross(velocity, omega)):
-                return None
-            rays.append(dict(ray, angular_velocity_rad_s=_store_vec(tuple(a-b for a, b in zip(velocity, omega)))))
-        return dict(constraint, rays=rays)
+        return tuple(map(_ray_key, constraint['rays']))
+    if kind == 'snapshot-rotated':
+        vectors = _plane_vectors(constraint['constraint'])
+        if vectors is None:
+            return None
+        dt, velocity = W._decode(constraint['snapshot_offset_s']), _load_vec(constraint['angular_velocity_rad_s'])
+        return tuple((direction, velocity, (*history, (old, dt))) for direction, old, history in vectors)
     return None
+
+
+def _material_frame_constraint(constraint, omega, past):
+    """Change an angular predicate's frame, not its physical support."""
+    vectors = _plane_vectors(constraint)
+    if vectors is None:
+        return None
+    vectors = tuple(_material_frame_vector(vector, omega, past) for vector in vectors)
+    if None in vectors:
+        return None
+    motions = {vector[1:] for vector in vectors if vector[1] is not None}
+    if len(motions) > 1:
+        return dict(kind='moving-ray-edge', rays=[dict(direction=_store_vec(direction),
+            angular_velocity_rad_s=_store_vec(velocity), prior_rotations=_history_record(history))
+            for direction, velocity, history in vectors])
+    # Rays that turn together, or one that turns with one on the axis, carry their plane with them.
+    normal = vectors[0][0] if len(vectors) == 1 else O._cross(vectors[0][0], vectors[1][0])
+    velocity, history = motions.pop() if motions else ((Q(0),)*3, ())
+    rates = *(w for w, _ in history), velocity
+    result = dict(kind='rotated-normal', normal=_store_vec(normal), angular_velocity_rad_s=_store_vec(rates[0]))
+    for (_, dt), rate in zip(history, rates[1:], strict=True):
+        result = dict(kind='snapshot-rotated', constraint=result, snapshot_offset_s=_qtext(dt),
+                      angular_velocity_rad_s=_store_vec(rate))
+    return result
 
 
 def _optional_keep(owner, size, category):
@@ -2626,17 +2679,20 @@ def _angular_frame_keep(frames, name, held, arena):
 
 
 def _angular_possible(literals, constraints, omega, duration, arena, cache, owner_rays=(), *,
-                      owner_ray_ids=(), decoded_rays=None, _record_rays=None, _frames=None, _poses=None):
+                      owner_ray_ids=(), decoded_rays=None, _record_rays=None, _frames=None, _poses=None,
+                      past=(Q(0),)*3):
     """Prove zero angular measure in a material-corotating frame.
 
     Independent world-frame pose errors otherwise turn a shared moving vertex
     into many spurious possible overlaps. The frame change is exact for the
-    declared coaxial paths. A homogeneous cone has positive volume somewhere
+    declared coaxial paths. ``past`` is the material's turn before this
+    interval: left in, it is rounded in each plane, and pieces that only touch
+    look as if they overlap from the second interval on. A homogeneous cone has positive volume somewhere
     iff it has positive volume inside the unit cube; no voxel is approximated
     by that cube. An unresolved/noncoaxial case is retained.
 
     ``_frames`` is one caller's scratch for one ``constraints`` mapping, omega,
-    duration and ray record: each name's transformed constraint with its key
+    past, duration and ray record: each name's transformed constraint with its key
     text, and each owner fan's context key, are then made once.
     ``_poses`` is the assembly's pose cache: a transformed constraint's pose,
     and in ``cache`` each owner fan's ray boxes, are kept for the pass if they
@@ -2654,7 +2710,7 @@ def _angular_possible(literals, constraints, omega, duration, arena, cache, owne
             continue
         held = None if _frames is None else _frames.get(name)
         if held is None:
-            transformed = _material_frame_constraint(original, omega)
+            transformed = _material_frame_constraint(original, omega, past)
             held = transformed, None if transformed is None else canonical_json(transformed)
             if _frames is not None:
                 _angular_frame_keep(_frames, name, held, arena)
@@ -2670,7 +2726,7 @@ def _angular_possible(literals, constraints, omega, duration, arena, cache, owne
     context_key = None if fan is None else _frames.get(fan)
     if context_key is None:
         context_key = canonical_json(dict(owner_rays=owner_rays, duration_s=_qtext(duration),
-                                    angular_velocity_rad_s=_store_vec(omega)))
+                                    angular_velocity_rad_s=_store_vec(omega), past=_store_vec(past)))
         if fan is not None:
             _angular_frame_keep(_frames, fan, context_key, arena)
     key = angular_key, context_key
@@ -2700,14 +2756,13 @@ def _angular_possible(literals, constraints, omega, duration, arena, cache, owne
         generators = entries.get(context_key)   # proof keys are tuples, never this bytes key
         if generators is not None:
             pass
-        elif decoded_rays is None:
-            generators = tuple(_ray_box(_load_vec(ray['direction']),
-                tuple(a-b for a, b in zip(_load_vec(ray['angular_velocity_rad_s']), omega)),
-                Q(0), duration, 0, scratch, _history(ray.get('prior_rotations', ())))[:2] for ray in owner_rays)
         else:
-            generators = tuple(_ray_box(direction, tuple(a-b for a, b in zip(velocity, omega)),
-                Q(0), duration, 0, scratch, history)[:2]
-                for direction, velocity, history in map(decoded_rays.__getitem__, owner_ray_ids))
+            framed = tuple(_material_frame_vector(ray, omega, past) for ray in (map(_ray_key, owner_rays)
+                           if decoded_rays is None else (_ray_parts(decoded_rays[name]) for name in owner_ray_ids)))
+            if None in framed:
+                return True
+            generators = tuple(_ray_box(direction, velocity or (Q(0),)*3, Q(0), duration, 0, scratch, history)[:2]
+                               for direction, velocity, history in framed)
         if cache is not None and context_key not in entries and _optional_keep(owner, 128+2*len(context_key)+V._keep_bytes(
                 tuple(q for point, error in generators for q in (*point, error)), 1+2*len(generators)),
                 'differential-angular-proof-cache'):
@@ -2924,6 +2979,7 @@ def partition_physical_support(interval, plate_id, layer, voxel, *, source_key,
             group.append(name)
         subtract.append(tuple(group))
     duration = W._decode(record['duration_s'])
+    past = _earlier_turn(rays, fans, omega) if _plate is None else _plate[2]
     with B._Arena(budget) as arena:
         identities = _ordered_plane_identities(constraints, owned_groups, fans, record['rays'], rays,
                                                _plane_identities, _identity_owner)
@@ -2995,7 +3051,7 @@ def partition_physical_support(interval, plate_id, layer, voxel, *, source_key,
                 possible = _angular_possible(literals, constraints, omega, duration, arena, _angular_cache,
                                              None, owner_ray_ids=owner_ray_ids, decoded_rays=rays,
                                              _record_rays=record['rays'], _frames=angular_frames,
-                                             _poses=_pose_cache)
+                                             _poses=_pose_cache, past=past)
                 if entry is not None:
                     entry[2] = possible
             if not possible:
@@ -3852,8 +3908,9 @@ class _SupportRows:
                     fan_poses.update(zip(zip(fan, fan[1:]+fan[:1], strict=True), group, strict=True))
                 # A plate the record does not move is left to _unpack, which refuses it as before.
                 if type(geometry) is DifferentialInterval and plate in current['plate_angular_velocity_rad_s']:
-                    plate_parts[plate] = (_load_vec(current['plate_angular_velocity_rad_s'][plate]),
-                                          tuple(fans_by_plate[plate]))
+                    omega, fans = _load_vec(current['plate_angular_velocity_rad_s'][plate]), tuple(fans_by_plate[plate])
+                    decoded = {name: _ray_key(current['rays'][name]) for fan in fans for name in fan}
+                    plate_parts[plate] = omega, fans, _earlier_turn(decoded, fans, omega)
                 owner_fans[plate] = posed_fans
         carried_planes, carried_whole = self.carried_planes, self.carried_whole = {}, {}
         for region in regions:

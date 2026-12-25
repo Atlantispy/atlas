@@ -232,6 +232,15 @@ Even an empty selection goes through the support calculation so that the
 producer can save an empty row. The walk charges the plate's plane tests
 once when it makes the selection.
 
+A support is cut into pieces along the plate's ownership fans. A piece is
+dropped only when its cuts are proved to leave no volume at any time in the
+interval. That proof uses a frame that moves with the plate, including the
+turns it made about the same axis in earlier intervals. Turns about one axis add up
+exactly, so planes that have only moved with the plate return to their stored
+form without rounding, and two pieces that share just a corner or a side are
+seen to have no overlap. A corner that moves differently from the plate keeps
+its rounded bounds, so a piece it might sweep into is kept.
+
 When many of those rows are missing, worker processes can compute them. From
 the first missing row the walk reads ahead, and once 768 missing rows are
 queued it sends them out in blocks of 64. The assembly computes the first 256

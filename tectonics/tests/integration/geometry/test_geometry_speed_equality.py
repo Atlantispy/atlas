@@ -993,6 +993,51 @@ class AngularProofTexts(unittest.TestCase):
         self.assertEqual((self.cache.entries, self.cache.texts, self.booked()), (entries, texts, booked))
 
 
+class EarlierTurns(unittest.TestCase):
+    """The material's turns in earlier intervals round nothing in its own frame."""
+    NOW, BEFORE = (Q(0), Q(0), Q(1, 20)), ((Q(0), Q(0), Q(1, 30)), Q(1))
+    PAST = (Q(0), Q(0), Q(1, 30))
+
+    def ray(self, direction, now=NOW):
+        return dict(direction=_vec(*direction), angular_velocity_rad_s=_vec(*now),
+                    prior_rotations=DG._history_record((self.BEFORE,)))
+
+    def possible(self, first, second, past, *, frozen=False):
+        """Can two fans of a plate, given by their corners, overlap? ``frozen``: the first was cut out one interval ago."""
+        constraints, literals = {}, []
+        for label, fan in (('first', first), ('second', second)):
+            for i in range(3):
+                a, b = fan[i], fan[(i+1) % 3]
+                value = dict(kind='moving-ray-edge', rays=[a, b])
+                if frozen and label == 'first':
+                    w, dt = self.BEFORE
+                    old = [dict(ray, angular_velocity_rad_s=_vec(*w), prior_rotations=[]) for ray in (a, b)]
+                    value = dict(kind='snapshot-rotated', constraint=dict(kind='moving-ray-edge', rays=old),
+                                 snapshot_offset_s=DG._qtext(dt), angular_velocity_rad_s=_vec(*self.NOW))
+                constraints[label, i] = value
+                literals.append(((label, i), 1))
+        budget = WorkBudget(1 << 30)
+        with B._Arena(budget) as arena:
+            return DG._angular_possible(literals, constraints, self.NOW, Q(1), arena, None, second, past=past)
+
+    def test_fans_that_only_touch_are_dropped(self):
+        corner, a, b, c, d = map(self.ray, ((3, 1, 2), (5, 1, 2), (3, 4, 2), (1, -2, 3), (2, -5, 3)))
+        for frozen in (False, True):
+            with self.subTest(frozen=frozen):
+                self.assertTrue(self.possible((corner, a, b), (corner, c, d), (Q(0),)*3, frozen=frozen))
+                self.assertFalse(self.possible((corner, a, b), (corner, c, d), self.PAST, frozen=frozen))
+                self.assertTrue(self.possible((corner, a, b), (corner, a, b), self.PAST, frozen=frozen))
+
+    def test_a_corner_that_moves_differently_still_sweeps_across(self):
+        corner, a, b, c, d = map(self.ray, ((3, 1, 2), (5, 1, 2), (3, 4, 2), (1, -2, 3), (2, -5, 3)))
+        for rate in (Q(1, 10), Q(-1, 10)):
+            with self.subTest(rate=rate):
+                moving = self.ray((3, 1, 2), (Q(0), Q(0), rate))
+                self.assertTrue(self.possible((corner, a, b), (moving, a, b), self.PAST, frozen=True))
+        # Turned back about z, the corner passes into the neighbour that the fixed corner only touches.
+        self.assertTrue(self.possible((corner, a, b), (self.ray((3, 1, 2), (Q(0), Q(0), Q(1, 4))), c, d), self.PAST))
+
+
 class DifferentialGeometryResidentParity(unittest.TestCase):
     """#68: 3-site differential_geometry B._resident() parity (GMP vs pure-Python fallback)."""
 
