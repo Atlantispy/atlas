@@ -1978,8 +1978,8 @@ the solver's working vectors, if any, were held in memory or on disk.
    prepared operator, in the nested-dissection order that the faces already
    have. The factor's size in that order is counted first, so its memory is
    booked before SuperLU claims any. The system is symmetric positive definite,
-   so the factorisation is stable without swapping rows, and the count stays
-   exact. When the factor and the solve after it wouldn't fit in the memory
+   so the factorisation is stable without swapping rows. SuperLU also merges no
+   small columns, which would store extra zeros, so the count is exact. When the factor and the solve after it wouldn't fit in the memory
    free at that moment, or a direct call requests it, the [algebraic solver](../../src/atlas_tectonics/_private/integration/heat/hho_k2_coarse.py)
    groups strongly coupled pairs, smooths their constant modes and factors
    only the last level. With one mode per pair, flexible GMRES uses a

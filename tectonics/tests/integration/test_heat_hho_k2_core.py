@@ -1696,8 +1696,7 @@ class DirectHeat(unittest.TestCase):
             before = process.memory_info().vms
             factors.append(core._coarse_factor(C.copy(),pairs,offsets))
             taken = process.memory_info().vms-before
-        # SuperLU pads its columns a little.
-        self.assertTrue(expected <= factors[1].nnz <= 1.05*expected)
+        self.assertEqual(factors[1].nnz,expected)
         self.assertGreater(expected,8*C.nnz)
         self.assertLessEqual(taken,core._native_factor_bytes(C.shape[0],C.nnz,expected))
         rhs = np.arange(1.,C.shape[0]+1)
@@ -2382,17 +2381,23 @@ class DirectHeat(unittest.TestCase):
                 with core.assemble(geo, 1., budget=child) as asm, core.prepare(asm, cap, DT, {}) as p:
                     need, room = choose.call_args.args[3:5]
                     with core.solve(p, old, np.zeros_like(old), {}) as result:
-                        return p.factors.record['route'], room-need, result.linear_T[0].copy()
+                        return p.factors.record, need, room, result.linear_T[0].copy()
 
         limit = budget.available_bytes
         for on_disk in (False, True):
             with self.subTest(on_disk=on_disk), patch.object(core, '_MAP_BYTES', 1 if on_disk else core._MAP_BYTES):
-                _, spare, expected = run(limit)
+                _, need, room, expected = run(limit)
                 # With just enough room the direct factor is chosen and finishes. With one byte less the other solver finishes.
-                for less, route in ((spare, 'splu'), (spare+1, 'l2-sa-fgmres')):
-                    used, _, temperature = run(limit-less)
-                    self.assertEqual(used, route)
+                for less, route in ((room-need, 'splu'), (room-need+1, 'l2-sa-fgmres')):
+                    record, _, _, temperature = run(limit-less)
+                    self.assertEqual(record['route'], route)
                     np.testing.assert_allclose(temperature, expected, rtol=1e-12)
+        # Dropping the mode workspace frees real memory only for the nc numbers written to it.
+        with patch.object(core, 'real_room_bytes', return_value=0):
+            record, need, room, _ = run(limit)
+        self.assertEqual((record['route'], room), ('l2-sa-fgmres', 8*record['nc']))
+        with patch.object(core, 'real_room_bytes', return_value=need-room):
+            self.assertEqual(run(limit)[0]['route'], 'splu')
 
     def test_opt_h1_int64_routes_and_promotion(self):
         from contextlib import ExitStack

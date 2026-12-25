@@ -1424,7 +1424,8 @@ def _coarse_factor(C, pairs, offsets):
     """Factor a copy of the coarse matrix with its pairs in this order.
 
     The matrix is symmetric positive definite, so elimination is stable without row swaps (Higham, Accuracy and Stability
-    of Numerical Algorithms, chapter 10). Swaps would fill entries that factor_entries doesn't count."""
+    of Numerical Algorithms, chapter 10). With no swaps, and no small columns merged (relax=1), it stores exactly the
+    entries that factor_entries counts."""
     widths = np.diff(offsets)[pairs]
     order = np.repeat(offsets[pairs]-np.cumsum(widths)+widths, widths)+np.arange(offsets[-1])
     place = np.empty(len(order), C.indices.dtype)
@@ -1432,7 +1433,7 @@ def _coarse_factor(C, pairs, offsets):
     C = C[:, order]
     C.indices = place[C.indices]
     C.has_sorted_indices = False
-    lu = splu(C, permc_spec='NATURAL', diag_pivot_thresh=0., options=dict(SymmetricMode=True))
+    lu = splu(C, permc_spec='NATURAL', diag_pivot_thresh=0., relax=1, options=dict(SymmetricMode=True))
 
     def solve(rhs):
         out = np.empty_like(rhs)
@@ -1529,9 +1530,13 @@ def _factors(top, cap, dt, stack, cancel, budget, policy, op_lease, later):
     factor = _native_factor_bytes(nc,nz,pred)
     later += _direct_krylov_bytes(n, S, ov) + (S.window_bytes if isinstance(S,_WindowedCSC) else 0)
     METER.tick(budget)
-    # The matrix is dropped before the solve starts. The candidate is dropped before a direct factor.
-    route = L2.select_coarse_route(
-        nc, nz, pred, factor+max(32*nz, later), _available(budget, real_room_bytes(budget))+null_lease.count, policy)
+    # The matrix is dropped before the solve starts. The candidate is dropped before a direct factor. That gives back its
+    # whole booking, but real memory only for the nc entries written.
+    room = real_room_bytes(budget)
+    free = budget.available_bytes+null_lease.count
+    if room is not None:
+        free = min(free, room+8*nc)
+    route = L2.select_coarse_route(nc, nz, pred, factor+max(32*nz, later), free, policy)
     direct = route == 'splu'
     if direct:
         del candidate
@@ -1558,7 +1563,6 @@ def _factors(top, cap, dt, stack, cancel, budget, policy, op_lease, later):
                 coarse = _coarse_factor(C,pairs,offsets)
             except RuntimeError as err:
                 raise Refused('coarse factor') from err
-            matrix_lease.resize(_native_factor_bytes(nc,nz,coarse.nnz))
             del C
     if not direct:
         inputs = [candidate,C]

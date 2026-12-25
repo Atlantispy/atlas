@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev741 - 2026-12-25
+
+### Fixed
+
+- SuperLU now stores exactly the entries that the heat solver counted beforehand. It used to merge small columns and store extra zeros, up to 13% on a tiny grid and 0.5% on 1,728 cells, so a large factor could need more memory than was reserved (#144).
+- Under a real-memory limit, the heat solver no longer counts unused workspace as memory it can get back. It could pick a factor that went over the limit (#144).
+
 ## 0.1.0.dev740 - 2026-12-25
 
 ### Fixed
