@@ -9,6 +9,7 @@ import importlib.util
 from pathlib import Path
 import sys
 import unittest
+import unittest.mock
 
 PATH = Path(__file__).resolve().parents[2]/'tools'/'check/check_i01_lateral_heat.py'
 SPEC = importlib.util.spec_from_file_location('i05_lateral_heat_parity', PATH)

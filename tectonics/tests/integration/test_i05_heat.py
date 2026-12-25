@@ -910,6 +910,62 @@ class HeatRepairs(unittest.TestCase):
             with self.assertRaises(H.ThermalRefused, msg=str(rows)):
                 H.occupied_mean(rows)
 
+    def test_omission_parser_bounds_and_duration_reuse(self):
+        network = F.sector_world()
+        state, moving = warm_cold(network)
+        step = X.stepped(state, still(network))
+        records = {c.cohort_id: c for c in moving.cohorts}
+        pieces = state.material.pieces()
+        nodes = X.nodes(network)
+        contacts = H._contacts(state, records, M.Conduction('solve', nodes))
+        count = sum(len(gs) for _, _, gs in contacts)
+        plain = H._omission_bytes(network, pieces, records, contacts, '""')
+        with mock.patch.dict(H.LATERAL_POLICY, {'input_bits': 1234}):
+            for token in ('"1e2"', r'"\u00652"', r'"\u0045+2"'):
+                size = H._omission_bytes(network, pieces, records, contacts, token)
+                base = H._omission_bytes(network, pieces, records, contacts, 'x'*len(token))
+                self.assertEqual(size-base, 1234)
+            many = '"'+('1e2'*((count+5)*2))+'"'
+            self.assertEqual(H._omission_bytes(network, pieces, records, contacts, many)
+                             - H._omission_bytes(network, pieces, records, contacts, 'x'*len(many)),
+                             1234*(count+3))
+        self.assertEqual(plain, H._omission_bytes(network, pieces, records, contacts, '""'))
+        for bad in (True, False, float('inf'), float('-inf'), float('nan')):
+            with self.assertRaises(H.LateralRefused):
+                H._exact(bad)
+            with self.assertRaises(H.LateralRefused):
+                H._rational(bad, 'bound')
+        for bad in ('0/1e999999999', '1/2e999999999'):
+            with self.assertRaises(ValueError):
+                H._exact(bad)
+        net = H.LateralNetwork((1, 2), (), assumptions=dict(H.LATERAL_ASSUMPTIONS))
+        self.assertEqual(len(net.capacities), 2)
+        with self.assertRaises(H.LateralRefused):
+            H.LateralNetwork((), (), assumptions=dict(H.LATERAL_ASSUMPTIONS))
+        cert = X.omission_certificate(state, moving, X.MYR)
+        window = cert['windows'][0]
+        ok_bounds = list(window['envelope']['difference_bounds_k'])
+        with_bool = dict(cert, windows=[dict(window, envelope=dict(
+            window['envelope'], difference_bounds_k=ok_bounds[:-1]+[True]))])
+        with self.assertRaises(H.ThermalRefused):
+            M.advance_moving(moving, state, step, M.MovingAdvance(0, 1, conduction=M.Conduction(
+                'omit', nodes, certificate=with_bool)))
+        replayed = M.advance_moving(moving, state, step, M.MovingAdvance(0, 1, conduction=M.Conduction(
+            'omit', nodes, certificate=with_bool)), _replay=True)
+        self.assertEqual(replayed.summary['conduction']['certificate']['status'], 'PASS_CONDITIONAL_THERMAL_BOUND')
+        # _certified parses duration_s once and passes a Fraction into lateral_admission.
+        seen = []
+        orig_admission = H.lateral_admission
+        def spy_admission(*args, **kwargs):
+            seen.append(args[1][0]['duration_s'])
+            return orig_admission(*args, **kwargs)
+        text_dur = dict(cert, windows=[dict(window, duration_s=str(int(X.MYR)))])
+        with mock.patch.object(H, 'lateral_admission', side_effect=spy_admission):
+            M.advance_moving(moving, state, step, M.MovingAdvance(0, 1, conduction=M.Conduction(
+                'omit', nodes, certificate=text_dur)))
+        self.assertEqual(seen, [Fraction(int(X.MYR))])
+        self.assertIs(type(seen[0]), Fraction)
+
 
 if __name__ == '__main__':
     unittest.main()

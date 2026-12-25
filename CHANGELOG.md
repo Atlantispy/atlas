@@ -3,6 +3,27 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev728 - 2026-12-25
+
+### Fixed
+
+- `thermal._EXPONENT_ESC` now matches JSON unicode-escaped exponents (`\u0045` and `\u0065`) when `\u` appears in the omission certificate text, and `_omission_bytes` prices each exponent from `LATERAL_POLICY['input_bits']` instead of a literal `4096` (`#144`).
+- `thermal._exact` now refuses `bool` and non-finite `float` values (`inf`, `-inf`, `nan`) with `LateralRefused` instead of converting booleans to `0`/`1` or raising raw `OverflowError`, and returns existing `Fraction` instances directly. `thermal._certified` still converts `bool` entries in `difference_bounds_k` to `0`/`1` when `replay=True` so pre-`dev706` saves remain readable (`#144`).
+- Added the missing `import unittest.mock` in `tectonics/tests/integration/test_i05_properties.py` so the standalone module runs cleanly (`dev726` follow-up).
+
+### Performance
+
+- `thermal._omission_bytes` stops scanning exponents via `itertools.islice(..., count+3)` once the cap is reached, while keeping the single-char `_EXPONENT` fast path whenever `\u` is absent from the text (`#144`).
+- `thermal._certified` parses the single window's `duration_s` once and passes the `Fraction` to `lateral_admission` instead of parsing it twice (`#144`).
+
+### Removed
+
+- Removed internal `type(...) is not list` checks from `LateralNetwork.__init__` (keeping the non-empty check) and dropped the redundant `list(capacities)` copy in `_omission_network` (`#144`).
+
+### Notes
+
+- `dev726` review follow-ups: in `heat_cold_patch.owned_plan_bytes`, single-pass doubling growth can raise the minimum tight-budget cap by up to `61,438 B` (and traced peak can exceed booking by `~8 KiB` below the `64 KiB` flush or up to `137 KiB` for a single `65 KB` string); in `properties._half_rises`, `[50, 0]` at `k = 0` is physically exact because the non-conducting layer takes the full temperature drop continuously (`k = 2 -> [50, 60]`, `1e-3 -> [50, 0.18]`, `1e-12 -> [50, 1.8e-10]`, `0 -> [50, 0]`).
+
 ## 0.1.0.dev727 - 2026-12-25
 
 ### Fixed

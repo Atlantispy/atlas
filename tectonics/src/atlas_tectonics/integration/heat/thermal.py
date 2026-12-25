@@ -11,6 +11,7 @@ from dataclasses import dataclass, replace
 from fractions import Fraction
 import math
 import hashlib
+from itertools import islice
 import re
 
 import numpy as np
@@ -29,6 +30,7 @@ class LateralRefused(TectonicsError):
 
 LATERAL_POLICY = {'input_bits': 4096}
 _EXPONENT = re.compile(r'[eE][-+]?[\d\\]')      # in JSON text, where a digit may be a \u escape
+_EXPONENT_ESC = re.compile(r'(?:[eE]|\\u00(?:45|65))[-+]?[\d\\]')  # also matches JSON-escaped e/E
 LATERAL_ASSUMPTIONS = {
     'geometry': 'fixed_orthogonal_control_volumes',
     'thermal_properties': 'prescribed_temperature_independent',
@@ -41,14 +43,21 @@ LATERAL_ASSUMPTIONS = {
 
 
 def _exact(value):
-    """Fraction(value), but a text exponent too large for ``input_bits`` is refused before it is expanded."""
+    """Fraction(value), refusing bool, non-finite floats, and exponents too large for ``input_bits``."""
+    if type(value) is Fraction:
+        return value
+    if type(value) is bool or (type(value) is float and not math.isfinite(value)):
+        raise LateralRefused('finite real number required')
     if type(value) is str:
         mantissa, e, exponent = value.lower().partition('e')
         if e and not exponent[:1].isspace() and abs(int(exponent.strip())) > LATERAL_POLICY['input_bits']+len(value):
             if Fraction(mantissa+'e0'):                                    # refuses '1/2e9', as Fraction does
                 raise LateralRefused('input precision budget exceeded')
             return Fraction(0)
-    return Fraction(value)
+    try:
+        return Fraction(value)
+    except OverflowError as exc:
+        raise LateralRefused('finite real number required') from exc
 
 
 def _rational(value, name, *, positive=False):
@@ -77,11 +86,9 @@ class LateralNetwork:
     contacts: tuple
 
     def __init__(self, capacities_j_k, contacts, *, assumptions):
-        if type(capacities_j_k) is not list or not capacities_j_k:
-            raise LateralRefused('a bounded nonempty capacity list is required')
         capacities = tuple(_rational(c, 'heat capacity', positive=True) for c in capacities_j_k)
-        if type(contacts) is not list:
-            raise LateralRefused('bounded contact list required')
+        if not capacities:
+            raise LateralRefused('a bounded nonempty capacity list is required')
         prepared = []
         for item in contacts:
             i, j = item['left'], item['right']
@@ -1077,10 +1084,12 @@ def _omission_bytes(network, pieces, records, contacts, text):
         by_face.setdefault(piece.face_id, []).append(len(records[piece.cohort_id].sublayers))
     count = sum(len(conductances) for _, _, conductances in contacts)
     overlaps = count+sum((len(layers)-1)*sum(layers) for layers in by_face.values())
+    pattern = _EXPONENT_ESC if '\\u' in text else _EXPONENT
+    exponents = sum(1 for _ in islice(pattern.finditer(text), count+3))
     return (65536+384*rings+512*sum(map(sum, by_face.values()))+640*count+320*overlaps
             + sum(n.bit_length() for _, _, gs in contacts for g in gs for n in g.as_integer_ratio())//2
             + 16*len(text)+64*text.count(',')+192*text.count(':')+256*(text.count('[')+text.count('{'))
-            + 4096*min(sum(1 for _ in _EXPONENT.finditer(text)), count+3))
+            + LATERAL_POLICY['input_bits']*exponents)
 
 
 def _omission_network(endpoint, records, contacts):
@@ -1105,8 +1114,8 @@ def _omission_network(endpoint, records, contacts):
                              'needs every contact' % len(missing), INCOMPATIBLE, 'certificate')
     order = tuple(required)
     try:
-        network = LateralNetwork(list(capacities), [dict(left=a, right=b, conductivity_w_m_k=1, area_m2=derived[a, b],
-                                                         distance_m=1) for a, b in order],
+        network = LateralNetwork(capacities, [dict(left=a, right=b, conductivity_w_m_k=1, area_m2=derived[a, b],
+                                                   distance_m=1) for a, b in order],
                                  assumptions=dict(LATERAL_ASSUMPTIONS))
     except LateralRefused as exc:
         raise ThermalRefused('the state\'s lateral network is not admitted by MC-06: '+str(exc), 'unsupported',
@@ -1168,19 +1177,21 @@ def _certified(certificate, duration, omission, cells, end_cells, carried, repla
             raise ThermalRefused('an omission certificate has exactly one window per interval: the state samples '
                                  'only its start and end, so a middle window\'s envelope could never be refuted',
                                  'unsupported', 'certificate')
-        windows = sum((_exact(w['duration_s']) for w in certificate['windows']), Fraction(0))
-        if windows != Fraction(duration):
-            raise ThermalRefused('the MC-06 windows cover %r s, not the interval of %r s' % (float(windows), duration),
+        declared = certificate['windows'][0]
+        duration_s = _exact(declared['duration_s'])
+        if duration_s != Fraction(duration):
+            raise ThermalRefused('the MC-06 windows cover %r s, not the interval of %r s' % (float(duration_s), duration),
                                  'unsupported', 'certificate')
         initial = certificate.get('initial_error_bound_k', str(carried))
         if type(initial) not in (int, float, str) or _exact(initial) != carried:
             raise ThermalRefused('the MC-06 initial error bound must be the carried bound %s K; it is never reset'
                                  % carried, INCOMPATIBLE, 'certificate')
-        window = declared = certificate['windows'][0]
         exact = _exact_bounds(declared, len(order), replay)                # read once, for both samples and MC-06
         _refuted(declared, exact, order, cells, 'start', replay=replay)
+        window = dict(declared, duration_s=duration_s)
         if exact is not None:
-            window = dict(declared, envelope=dict(declared['envelope'], difference_bounds_k=exact))
+            checked = [int(b) if replay and type(b) is bool else b for b in exact]
+            window['envelope'] = dict(declared['envelope'], difference_bounds_k=checked)
         result = lateral_admission(network, [window],
                                    temperature_allowance_k=certificate['temperature_allowance_k'],
                                    initial_error_bound_k=carried)
