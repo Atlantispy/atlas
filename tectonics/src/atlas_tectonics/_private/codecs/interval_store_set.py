@@ -1284,9 +1284,10 @@ class UnlistedCandidate:
             raise ContractError('segment owner is outside the candidate ancestry')
         if self.interval in owners:
             return None
-        for owner in sorted(owners, reverse=True):      # a later interval brings most earlier ones with it
+        owners = sorted(owners)
+        for owner in reversed(owners):      # a later interval brings most earlier ones with it
             self._reference(owner)
-        for owner in sorted(owners):
+        for owner in owners:
             self.stores._handle(owner, cancel=cancel, validate=not self.stores._batched())
         return self.stores
 

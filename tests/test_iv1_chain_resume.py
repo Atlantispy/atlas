@@ -1182,6 +1182,21 @@ class ChainRestartTests(unittest.TestCase):
         with self.assertRaisesRegex(iv1_chain.ChainStop, '2.checkpoint.json'):
             iv1_chain.read_checkpoint(dict(refs[6], path=str(moved/'6.checkpoint.json')))
 
+        # A copied save's file can't send the reader to another folder or leave out a hash.
+        def link(name, sha):
+            raw = json.dumps({'since': {'name': name, 'sha256': sha}, 'changed': {}, 'gone': {}}).encode()
+            (folder/'link').write_bytes(raw)
+            return {'path': str(folder/'link'), 'sha256': hashlib.sha256(raw).hexdigest()}
+
+        first = Path(refs[0]['path'])
+        (folder.parent/'other.json').write_bytes(first.read_bytes())
+        for name in ('../other.json', str(folder.parent/'other.json')):
+            with self.assertRaises(FileNotFoundError):
+                iv1_chain.read_checkpoint(link(name, refs[0]['sha256']))
+        for ref in (link(first.name, None), dict(refs[0], sha256=None)):
+            with self.assertRaisesRegex(iv1_chain.ChainStop, 'differs from its pin'):
+                iv1_chain.read_checkpoint(ref)
+
         # Longer than Python lets a function call itself.
         name, sha = Path(refs[0]['path']).name, refs[0]['sha256']
         for turn in range(1100):

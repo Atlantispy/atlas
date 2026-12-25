@@ -4449,12 +4449,12 @@ def read_checkpoint(ref, seen=None):
     seen = {} if seen is None else seen
     path, digest, later = Path(ref['path']), ref['sha256'], []
     while digest not in seen:
-        record = read_json(path, digest)[0]
+        record = read_json(path, str(digest))[0]        # str: a missing hash matches no file
         if 'since' not in record:
             seen[digest] = record
         else:
             later.append((digest, record))
-            path, digest = path.parent/record['since']['name'], record['since']['sha256']
+            path, digest = path.parent/Path(record['since']['name']).name, record['since']['sha256']     # only ever beside this one
     trees = seen[digest]
     for digest, record in reversed(later):
         for label, files in record['changed'].items():

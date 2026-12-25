@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev747 - 2026-12-25
+
+### Fixed
+
+- When a save is continued, each checkpoint file is read only from the folder of the one that names it, and a missing hash is refused. Before, a copied or edited save could name a file elsewhere, or leave out the hash that shows a file is the right one (#144).
+
 ## 0.1.0.dev746 - 2026-12-25
 
 ### Changed
@@ -18,12 +24,12 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 
 ### Changed
 
-- The checkpoint file a run writes after each step now lists only the files that changed since the one before. The first in each journal folder is still a full list. On a saved two-interval run the eight files take 11.5 KB, down from 71.2 KB, and each interval now adds about 3 KB however many came before. Saves with full lists open as before (#144).
+- The checkpoint file a run writes after each step now lists only the files that changed since the one before. The first in each journal folder is still a full list. On a saved two-interval run the eight files take 11.5 KB, down from 71.2 KB, and in that run a further interval added about 3 KB. The amount depends on how many files change, not on how many came before. Saves with full lists open as before (#144).
 - Continuing a run now needs every checkpoint file back to the first in its journal folder, not just the last. If one is missing or damaged, the refusal names it (#144).
 
 ### Fixed
 
-- A step's checkpoint file is flushed to disk before the journal refers to it, so a power cut can't leave the journal naming a half-written one (#144).
+- A step's checkpoint file is flushed to disk before the journal refers to it, so a power cut is less likely to leave the journal naming a half-written one (#144).
 
 ## 0.1.0.dev744 - 2026-12-25
 

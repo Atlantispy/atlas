@@ -52,7 +52,7 @@ A finished save taken as data can be extended on a newer Atlas, from a checkout 
 
 ## Checkpoint files
 
-After each step the driver writes `<step>.checkpoint.json` beside the journal, so that a restart can tell which files changed since. The first in a journal folder lists every file in the attempt, store and queries folders with its size. Each later one lists only what changed since the one before, and names that one with its SHA-256. A restart needs all of them back to the first, so keep the whole journal folder. If one is missing or damaged, the restart stops and names it. Earlier saves, where every file is a full list, open as before. An Atlas from before `0.1.0.dev745` can't continue a save that has the shorter files.
+After each step the driver writes `<step>.checkpoint.json` beside the journal, so that a restart can tell which files changed since. The first in a journal folder lists every file in the attempt, store and queries folders with its size. Each later one lists only what changed since the one before, and names that one with its SHA-256. A restart needs all of them back to the first, so keep the whole journal folder. If one is missing or damaged, the restart stops and names it. Each is read only from the folder of the one that names it, and only if its SHA-256 matches. Earlier saves, where every file is a full list, open as before. An Atlas from before `0.1.0.dev745` can't continue a save that has the shorter files.
 
 ## What survives a stop
 
