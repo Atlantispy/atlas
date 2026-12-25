@@ -66,6 +66,7 @@ from atlas_tectonics.materials.materials import _json, _name
 from atlas_tectonics.integration.resources import _immutable_copy
 from atlas_tectonics.integration.resources import _immutable_deepcopy
 from atlas_tectonics.integration.resources import issue as _issue
+from atlas_tectonics.integration.resources import machine_budget
 from atlas_tectonics.integration.resources import is_sha256 as _is_sha
 from atlas_tectonics.codecs.storage import StoreConflict
 from atlas_tectonics.planet.timebase import advance_time
@@ -746,8 +747,10 @@ class Ledger:
         attaches a declared spherical network (integration_sphere.initial_sphere) dated at the root's epoch and
         start: it is stored in the root commit beside the column state and bound into the ledger identity, and every
         later commit then carries its successor. ``moving`` (I05) attaches the declared I05 moving state of that
-        network (integration_material.declare_moving) in the same way.
+        network (integration_material.declare_moving) in the same way. ``budget`` (default: ``machine_budget``) serves
+        the ledger for as long as it is open.
         """
+        budget = machine_budget(budget)
         root = _state._verified(root)
         outside = _exteriors(exteriors, root)
         exchange = None if root.reservoirs is None else _root_exchange(root, outside)
@@ -781,8 +784,9 @@ class Ledger:
         equal the ones recorded with the history. The comparison is only as good as the caller's declaration (the I02
         workflow declares the identities it computes), and state() and the finite-admission restored() do not repeat
         it. The root is rebuilt through its validating constructors and the complete stored root record must equal the
-        record those rebuilt parts produce. Nothing is rebound, and no accepted step is re-run.
+        record those rebuilt parts produce. Nothing is rebound, and no accepted step is re-run. ``budget`` is as in create.
         """
+        budget = machine_budget(budget)
         key = root_key(ledger_id)
         metadata = store.metadata(key)
         try:

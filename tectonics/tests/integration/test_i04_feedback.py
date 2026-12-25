@@ -152,6 +152,8 @@ class CoupledInterval(unittest.TestCase):
             for given, expected in (('', 18 << 30), ('manual,cores=4,memory_gib=5', 5 << 30)):
                 with self.subTest(given), patch.dict('os.environ', ATLAS_RESOURCES=given):
                     self.assertEqual(machine_budget(None).max_bytes, expected)
+        with patch.dict('sys.modules', psutil=None):            # not installed: memory can't be read
+            self.assertEqual(machine_budget(None).max_bytes, 256 << 20)
         own = WorkBudget(1)
         self.assertIs(machine_budget(own), own)
 
@@ -405,7 +407,9 @@ class IssuedResultProvenance(unittest.TestCase):
 
     def test_honest_commit_parent_continuation_and_cold_reopen(self):
         first = self.result
-        with patch.object(B, 'solve_at', side_effect=AssertionError('commit must not re-solve')):
+        # A saved history takes its mesh steps from the ledger's budget; the shared default need only hold the column.
+        small = patch('atlas_tectonics.integration.resources.DEFAULT_BUDGET', WorkBudget(5 << 18))
+        with small, patch.object(B, 'solve_at', side_effect=AssertionError('commit must not re-solve')):
             produced = B.commit(self.ledger, first, deadline=time.perf_counter()+60.)
         self.assertTrue(B._trusted(produced))
         self.assertEqual(produced.status, B.PRODUCED)
@@ -418,8 +422,10 @@ class IssuedResultProvenance(unittest.TestCase):
         final = B.commit(self.ledger, second, deadline=time.perf_counter()+60.)
         ledger_id = self.ledger.ledger_id
         self.store.close()
-        with F2.store(self.path) as store:
+        with F2.store(self.path) as store, small:
             reopened = L.Ledger.open(store, ledger_id, source_id=F2.SOURCE_ID, runtime_id=F2.RUNTIME_ID)
+            fresh = L.Ledger.open(store, ledger_id, source_id=F2.SOURCE_ID, runtime_id=F2.RUNTIME_ID)
+            self.assertEqual(fresh.moving(fresh.head()).moving_id, second.moving.moving_id)     # its parent is reread
             replayed = B.verify_driving(reopened, reopened.head())
             self.assertEqual(replayed.status, B.REPLAYED)
             self.assertEqual(replayed.text, final.text)

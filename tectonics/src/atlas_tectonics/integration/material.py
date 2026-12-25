@@ -1412,7 +1412,7 @@ def restored(parent, metadata, arrays, sphere, *, budget=None):
     """
     record = metadata['moving']
     if type(parent) is tuple:
-        parent = restore_moving(_state_record(parent[0]['moving']), parent[1], sphere)
+        parent = restore_moving(_state_record(parent[0]['moving']), parent[1], sphere, budget=budget)
     step, _ = _transfer._restored_step(sphere, metadata, arrays, budget=budget)
     advance = MovingAdvance.from_record(record['advance'])
     out = advance_moving(parent, sphere, step, advance, budget=budget, replay=True)

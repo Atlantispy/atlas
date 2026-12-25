@@ -172,11 +172,14 @@ def select_budget(budget):
 
 def machine_budget(budget):
     """``budget``, or a new one of the memory ``ATLAS_RESOURCES`` allows a run now: by default, free memory less the
-    reserve. Never below the shared default."""
+    reserve. Never below the shared default, which is also what it gives where psutil isn't installed to read memory."""
     if budget is not None:
         return budget
     from atlas_shared.machine import resources_gate, resources_monitor
-    machine = resources_monitor.reading(0.)         # no load sample: only memory is read
+    try:
+        machine = resources_monitor.reading(0.)     # no load sample: only memory is read
+    except ModuleNotFoundError:
+        return _WorkBudget(DEFAULT_BUDGET.max_bytes)
     chosen = resources_gate.setting(machine)
     cap, _ = resources_gate.memory_limits(chosen['mode'], machine['available_bytes'], machine['total_bytes'],
                                           chosen['memory_bytes'])
