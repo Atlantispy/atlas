@@ -18,6 +18,7 @@ from scipy.sparse.linalg import LinearOperator, gmres, splu
 from atlas_shared.execution import process_meter as METER
 from atlas_shared.execution.budgets import _ResizableLease, _workspace
 from atlas_shared.execution.temp_arrays import BoundedMappedArray, effective_threshold, real_room_bytes
+from atlas_tectonics.regional.multigrid3d import _native_factor_bytes
 from . import geometry_inventory, hho_k2_closure as closure
 from .hho_k2_closure import Refused, _Table, _ro
 from . import hho_k2_coarse as L2
@@ -1518,7 +1519,7 @@ def _factors(top, cap, dt, stack, cancel, budget, policy, op_lease):
     else:
         candidate.resize(nc,refcheck=False)
         null_lease.resize(8*nc)
-    amount = 96*nz+1024*nc if direct else L2._bytes(nc,nz,8 if max(nc,nz)>_INDEX32_MAX else 4)
+    amount = _native_factor_bytes(nc,nz,4*nz) if direct else L2._bytes(nc,nz,8 if max(nc,nz)>_INDEX32_MAX else 4)
     matrix_lease = stack.enter_context(_ResizableLease(budget,category='heat-hho-twolevel-coarse'))
     matrix_lease.resize(amount)
     # The caller's 64*width**2 scratch covers the gather on the ledger. The meter doesn't count that.
@@ -1538,9 +1539,7 @@ def _factors(top, cap, dt, stack, cancel, budget, policy, op_lease):
                               options=dict(SymmetricMode=True))
             except RuntimeError as err:
                 raise Refused('coarse factor') from err
-            extra = 24*(int(coarse.nnz)-4*nz)
-            if extra>0:
-                matrix_lease.resize(amount+extra)
+            matrix_lease.resize(_native_factor_bytes(nc,nz,int(coarse.nnz)))
             del C
     if not direct:
         inputs = [candidate,C]

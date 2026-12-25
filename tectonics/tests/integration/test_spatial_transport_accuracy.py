@@ -1329,7 +1329,8 @@ class Stage2Wiring(unittest.TestCase):
 
             def provider(needed_transfers):
                 for fi, fid, spec, reason in SO._plm_geometry_provider(
-                    graph, needed_transfers, differential_partition=part, budget=budget, gl3=True,
+                    graph, needed_transfers, differential_partition=part, volume_tolerance=Q(1, 1000), budget=budget,
+                    gl3=True,
                 ):
                     if spec is not None:
                         seen_specs[fid] = spec
@@ -1341,7 +1342,7 @@ class Stage2Wiring(unittest.TestCase):
                     graph,
                     [(3, 'f_tw', 'cert_tw', 'c_donor', 'c_recv'),
                      (4, 'f_np', 'cert_np', 'c_donor', 'c_recv')],
-                    differential_partition=part, budget=budget, gl3=True,
+                    differential_partition=part, volume_tolerance=Q(1, 1000), budget=budget, gl3=True,
                 ))
             self.assertEqual(len(query_calls), 0)
             self.assertEqual([(x[1], x[2], x[3]) for x in skip_only],
@@ -1370,6 +1371,15 @@ class Stage2Wiring(unittest.TestCase):
             flow = w*x*(0.5 + np.arcsin(y/x))
             self.assertAlmostEqual(float(_q(seen_specs['f_mm']['midpoint_uv'][1])), (flow*y).sum()/flow.sum(), places=6)
             self.assertNotIn('flux_denominator_enclosure', seen_specs['f_out'])
+            # Limits 10% higher: no number of panels agrees, so the face goes to first order.
+            wrong = dict(receipts['cert_mm'], outward_volume_bounds_m3=[_enc(Q(77, 320)), _enc(Q(121, 500))])
+            # A run that allows 20% between two volume calculations takes it.
+            for tolerance, reason in (Q(1, 1000), 'midpoint_flux_mismatch'), (Q(1, 5), None):
+                self.assertEqual([x[3] for x in SO._plm_geometry_provider(
+                    dict(graph, physical_measure_receipts=dict(receipts, cert_mm=wrong)),
+                    [(8, 'f_mm', 'cert_mm', 'c_donor', 'c_recv')], differential_partition=part,
+                    volume_tolerance=tolerance, budget=budget, gl3=True,
+                )], [reason])
 
             # The inward chart swaps the tangents. The same physical flux weights x = u or x = v.
             expected_x = 45.0 * math.pi / 224.0
@@ -1674,7 +1684,7 @@ class Stage2Wiring(unittest.TestCase):
                         with PreparedSpatialTransport(
                             rec_s2, budget=budget, method='conservative-plm', start_mesh=m_s2,
                             transfer_geometry_provider=lambda nt, g=rec_s2, p=part: SO._plm_geometry_provider(
-                                g, nt, differential_partition=p, budget=budget,
+                                g, nt, differential_partition=p, volume_tolerance=Q(1, 1000), budget=budget,
                             ),
                         ) as op:
                             self.assertEqual(sc_spy.call_count, 4)  # r_a1, r_b, r_a2, r_exp

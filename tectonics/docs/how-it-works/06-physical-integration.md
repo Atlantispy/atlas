@@ -3117,7 +3117,7 @@ targets `tail <= ||x_f||_inf / 2**52`, about `1.4 nm` at Earth radius; exact
 zero holds when `omega × x_f = 0`, though the loop can also stop before the
 first nonzero term). Exact receipt fluxes are reused unchanged for
 conservation. Two counted first-order fallback heuristics (`midpoint_empty` and
-`midpoint_flux_mismatch` at `0.1%` plus receipt half-width) are recorded; this
+`midpoint_flux_mismatch` at the run's `max_relative_rebase` plus receipt half-width) are recorded; this
 is a midpoint approximation, not a certified time-integral moment enclosure,
 and a moving cut with zero tangential velocity on the face (for example `y >= x
 sin(t)` on `x in [1, 2], y in [-1, 1], |t| <= 1/2, omega = (0, -1, 0)`) leaves
@@ -3136,8 +3136,10 @@ midpoint. The integrated flux weights both the face position and the time
 used to rotate that position back to the start. The estimated flux does
 not replace the recorded transfer volume. A cut that enters or leaves a
 face during the step bends its flow in time, and three times can then miss
-it. So an estimate more than 0.1% of the volume beyond the receipt bounds
-is taken again over 4, then 16, equal parts of the step. A face that still
+it. The run's `max_relative_rebase` says how far two calculations of the same
+volume may differ (0.1% in the standard cases). An estimate further than that
+beyond the receipt bounds is taken again over 4, then 16, equal parts of the
+step. A face that still
 disagrees falls back to first order and is counted as
 `midpoint_flux_mismatch` or `midpoint_empty`. Agreement in volume doesn't
 bound the error in the face position.

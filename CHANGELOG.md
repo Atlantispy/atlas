@@ -3,6 +3,18 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev731 - 2026-12-25
+
+### Fixed
+
+- A run no longer stops in its third interval because the heat step set aside too little memory for its coarse matrix. SuperLU, the library that factors it, claims 720 bytes for each entry in the matrix at the start. Atlas had set aside 128 for the whole step, and its safety margin hid the difference until the matrix grew. The heat solver now uses the rule that the regional solvers already had, for both of its SuperLU calls. Results don't change (#144, #145).
+- `conservative-plm-gl3` now takes its volume check on each face from the run's own `max_relative_rebase`, which says how far two calculations of the same volume may differ. The fixed 0.1% is gone. The standard cases set 0.1%, so their results don't change (#138).
+- Each interval added to a run books 20 bytes less for its place in the lists. The old figure drifted slowly above a full count (#144).
+
+### Performance
+
+- Conduction no longer works out the reference columns of a contact when it already has the physical ones (#144).
+
 ## 0.1.0.dev730 - 2026-12-25
 
 ### Fixed
@@ -77,7 +89,7 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 
 ### Fixed
 
-- Preparing a transport step reserves less memory. The tables that put its cells in order were counted at 41 KB a cell and use 1.8 KB at most. On 20,000 cells the second-order methods now reserve 66,134 bytes a cell to prepare instead of 85,590, and `implicit-upwind` 11,073 instead of 30,529. They use about 4,000 and 2,200. Results don't change (#138).
+- Preparing a transport step reserves less memory. The tables that put its cells in order were counted at 41 KB a cell and use 1.9 KB at most. On 20,000 cells the second-order methods now reserve 66,134 bytes a cell to prepare instead of 85,590, and `implicit-upwind` 11,073 instead of 30,529. They use about 4,000 and 2,200. Results don't change (#138).
 - `conservative-plm-gl3` no longer keeps working memory reserved for every cell that sends heat. It reserves enough for one cell, plus the rounding errors it keeps: 173 bytes a cell instead of 2,618 (#138).
 - `conservative-plm-gl3` compares a face's volume with its limits to 60 digits. Before, both were rounded to 16 digits, so a face just outside its limits could be missed. This affects a count in the report only (#138).
 - A conduction step that names both face nodes and patch nodes is refused. The face nodes used to be ignored. Steps already saved that way still open (#144).

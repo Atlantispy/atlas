@@ -1682,7 +1682,7 @@ class DirectHeat(unittest.TestCase):
                     n = int(ptr[mode+1]-ptr[mode])
                     sizes.append(n*ptr.itemsize+8*(n*g+n*k+g*k))
                 # Only a matrix on disk is copied into owned arrays, and the meter is told their size.
-                self.assertEqual(burst.call_args_list.count(((budget,128*C.nnz+1024*C.shape[0]+max(sizes)),)),1)
+                self.assertEqual(burst.call_args_list.count(((budget,752*C.nnz+1024*C.shape[0]+max(sizes)),)),1)
                 if window == 4096:
                     self.assertEqual(gather.call_count,len(cap))
                 gather.reset_mock()
@@ -1713,6 +1713,22 @@ class DirectHeat(unittest.TestCase):
         else:
             self.fail('oversize stage accepted')
         self.assertEqual(budget.reserved_bytes,entry)
+
+    def test_coarse_factor_reservation_covers_superlu(self):
+        import psutil
+        side = 16
+        line = core.sparse.diags([-1.,2.,-1.],[-1,0,1],shape=(side,side))
+        eye = core.sparse.eye(side)
+        near = (abs(line)+eye).tocsc()
+        C = core.sparse.kron(core.sparse.kron(near,near),near,format='csc')
+        C = (core.sparse.diags(np.asarray(C.sum(axis=1)).ravel()+1.)-C).tocsc()
+        process,factors = psutil.Process(),[]
+        for _ in range(2):              # the first also takes the libraries' own one-off memory
+            before = process.memory_info().vms
+            factors.append(core.splu(C,permc_spec='MMD_AT_PLUS_A',diag_pivot_thresh=.001,
+                                     options=dict(SymmetricMode=True)))
+            taken = process.memory_info().vms-before
+        self.assertLessEqual(taken,core._native_factor_bytes(C.shape[0],C.nnz,factors[-1].nnz))
 
     def test_leases_masks_and_refusals(self):
         _,geo,cap,walls,budget = heat_fixture(2,Q(1,4))

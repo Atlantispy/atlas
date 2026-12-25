@@ -26,7 +26,7 @@ The recipient needs only the JSON file and the reporting tool. The [reader](../t
 
 ## Interpret a verdict
 
-For an applicable finite-stock chain, Root supplies the baseline. Each later fresh reader saves exact component mass and enthalpy totals and the interval balance. The [reader](../tectonics/src/atlas_tectonics/_private/integration/reopen_fresh_restart.py#L407) can use its pinned predecessor’s totals. The previous inventory supplies missing legacy totals. An accounted imbalance stops adoption and leaves the residuals in the receipt.
+For an applicable finite-stock chain, Root supplies the baseline. Each later fresh reader saves exact component mass and enthalpy totals and the interval balance. The [reader](../tectonics/src/atlas_tectonics/_private/integration/reopen_fresh_restart.py#L405) can use its pinned predecessor’s totals. The previous inventory supplies missing legacy totals. An accounted imbalance stops adoption and leaves the residuals in the receipt.
 
 A physical residual can coexist with a zero accounted residual because the accounts include changes due to numerical projection. The separate volume audit uses cubic metres. For the equations, independent offline recalculation, optional transport audit and measured workload, see [retained balances](../tectonics/docs/how-it-works/06-physical-integration.md#read-the-retained-balance-of-adopted-intervals). For the additional endpoint comparisons required outside diagnostics, see [full reader proof](../tectonics/docs/how-it-works/06-physical-integration.md#request-a-full-fresh-reader-proof).
 

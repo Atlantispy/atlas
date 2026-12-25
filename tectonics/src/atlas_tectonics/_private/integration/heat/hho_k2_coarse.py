@@ -12,6 +12,7 @@ from scipy.sparse.linalg import splu
 
 from atlas_shared.execution import process_meter as METER
 from atlas_shared.execution.budgets import MemoryLimitError, _ResizableLease, _workspace
+from atlas_tectonics.regional.multigrid3d import _native_factor_bytes
 from .hho_k2_closure import Refused
 from .low_geometry_kernel import _check
 
@@ -882,8 +883,8 @@ def build(inputs, offsets, policy, budget, stack, cancel, matrix_lease, null_lea
         if size <= cap:
             if size > _LIMIT or int(c.nnz) > _LIMIT:
                 raise Refused(('coarse leaf index range', size, int(c.nnz)))
-            # Dense fill upper bound for both triangular factors, plus native work.
-            factor_bytes = 24*size*(size+1)+1024*size
+            # Dense factors are the most the fill can reach.
+            factor_bytes = _native_factor_bytes(size, int(c.nnz), size*(size+1))
             leaf_bytes = _bytes(size, c.nnz, c.indptr.dtype.itemsize)
             keep.resize(keep.count + factor_bytes)
             try:
@@ -892,7 +893,7 @@ def build(inputs, offsets, policy, budget, stack, cancel, matrix_lease, null_lea
                     leaf = splu(c.tocsc())
             except RuntimeError as error:
                 raise Refused('coarse factor') from error
-            keep.resize(keep.count - 24*size*(size+1) + 24*int(leaf.nnz))
+            keep.resize(keep.count - factor_bytes + _native_factor_bytes(size, int(c.nnz), int(leaf.nnz)))
             levels.append(NS(c=c, inv=inv, leaf=leaf))
             break
         omega = 4/(3*scale)

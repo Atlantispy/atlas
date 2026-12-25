@@ -291,7 +291,9 @@ def _read_receipt(record, certificate, names, face_names):
     return out
 
 
-def _plm_geometry_provider(geometry, needed_transfers, *, differential_partition, budget, gl3=False):
+def _plm_geometry_provider(geometry, needed_transfers, *, differential_partition, volume_tolerance, budget, gl3=False):
+    """Each moving face's flux centre. Its estimated volume may differ from the recorded one by ``volume_tolerance``
+    (relative) beyond the record's own bounds; otherwise the face falls back to first order."""
     from decimal import Decimal, localcontext
     from itertools import product
     from atlas_shared.execution.budgets import _ResizableLease
@@ -420,6 +422,7 @@ def _plm_geometry_provider(geometry, needed_transfers, *, differential_partition
                     dt_d = CM._dec(dt)
                     lo, hi = CM._dec(d_lo), CM._dec(d_hi)
                     mid = (lo + hi) / 2
+                    allowed = mid * CM._dec(volume_tolerance) + (hi - lo) / 2
                     a_d, b_d = CM._dec(a_t), CM._dec(b_t)
                     sx, sy = map(CM._dec, shift)
                     # A cut that enters or leaves the face during the step bends its flow in time: take shorter panels.
@@ -451,7 +454,7 @@ def _plm_geometry_provider(geometry, needed_transfers, *, differential_partition
                                     # Preserve the stored midpoint method's Decimal operation order.
                                     flux = dt_d * (a_d * mx + b_d * my)
                                     if flux > 0:
-                                        if abs(flux - mid) > mid / 1000 + (hi - lo) / 2:
+                                        if abs(flux - mid) > allowed:
                                             skip_reason = 'midpoint_flux_mismatch'
                                         else:
                                             mu = dt_d * (a_d * (mxx - sx * mx) + b_d * (mxy - sx * my))
@@ -462,7 +465,7 @@ def _plm_geometry_provider(geometry, needed_transfers, *, differential_partition
                                 mu += weight * (a_d * mxx + b_d * mxy) - sx * f
                                 mv += weight * (a_d * mxy + b_d * myy) - sy * f
                                 mt += share * f
-                        if not gl3 or abs(dt_d * flux / (18 * panels) - mid) <= mid / 1000 + (hi - lo) / 2:
+                        if not gl3 or abs(dt_d * flux / (18 * panels) - mid) <= allowed:
                             break
                     else:
                         skip_reason = 'midpoint_flux_mismatch'
@@ -971,6 +974,8 @@ class PreparedSpatialOwner:
                             transfer_geometry_provider=lambda needed_transfers: _plm_geometry_provider(
                                 geometry, needed_transfers,
                                 differential_partition=differential_partition,
+                                # The run's allowance between two calculations of the same volume.
+                                volume_tolerance=_q(self._measure_policy['max_relative_rebase']),
                                 budget=self._budget, gl3=method == PLM_GL3,
                             ),
                             cancel=cancel,

@@ -263,7 +263,7 @@ class HeatAccuracyTests(unittest.TestCase):
         # Each resident sparse store is charged once when committed and once when filled.
         self.assertEqual(charges, [assembled, 4*nnz, 4*nnz, local_blocks, 8*nnz, 8*nnz, correction,
                                    incidence, build, packed,
-                                   128*coarse.nnz+1024*coarse.shape[0], inward])
+                                   752*coarse.nnz+1024*coarse.shape[0], inward])
         self.assertEqual(budget.reserved_bytes, entry)
         del fixture
         self.assertEqual(budget.reserved_bytes, 0)

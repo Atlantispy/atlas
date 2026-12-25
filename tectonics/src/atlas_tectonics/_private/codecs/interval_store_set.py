@@ -126,9 +126,9 @@ def catalog_retained_charge(catalog):
 
 
 def entry_retained_charge(catalog):
-    """What the last entry adds to ``catalog_retained_charge``, with its place in the lists of entries and seals."""
+    """What the last entry adds to ``catalog_retained_charge``, with its pointers in the lists of entries and seals."""
     entry = catalog.entries[-1]
-    return (_deep_size(entry, getattr(entry.references, 'seals', None)) + 32) * 5 // 4
+    return (_deep_size(entry, getattr(entry.references, 'seals', None)) + 16) * 5 // 4
 
 
 def _publication_boundary():

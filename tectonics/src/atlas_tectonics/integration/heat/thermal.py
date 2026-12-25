@@ -370,14 +370,13 @@ def _contacts(endpoint, records, conduction, physical_columns=None, *, budget=No
                                  NONORTHOGONAL, (left, right))
         (i, pi), (j, pj) = pieces[left][0], pieces[right][0]
         ri, rj = records[pi.cohort_id], records[pj.cohort_id]
-        ti, _ = column_of(ri, pi, material.phases, budget=budget)
-        tj, _ = column_of(rj, pj, material.phases, budget=budget)
-        if physical_columns is not None:
+        if physical_columns is None:
+            ti, _ = column_of(ri, pi, material.phases, budget=budget)
+            tj, _ = column_of(rj, pj, material.phases, budget=budget)
+        else:
             ti = physical_columns[(pi.face_id, pi.cohort_id)][0]
             tj = physical_columns[(pj.face_id, pj.cohort_id)][0]
         depths_i, depths_j = np.cumsum(ti), np.cumsum(tj)
-        if ri.volume_convention != 'reference_prism':
-            pass
         if len(ti) != len(tj) or np.any(np.abs(depths_i-depths_j) > _sphere.RELATIVE_TOLERANCE*np.maximum(
                 depths_i, depths_j)):
             raise ThermalRefused('the columns of %r and %r have different sublayer depths: a two-point flux between '
