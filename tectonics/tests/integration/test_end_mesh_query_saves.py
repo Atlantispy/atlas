@@ -8,9 +8,11 @@ from atlas_shared.execution import budgets as R
 from atlas_tectonics.integration import endpoint_checkpoints as EC
 from atlas_tectonics.integration.geometry import differential_mesh as H
 if __package__ == 'integration':
-    from fixtures.differential_fixtures import SEEDED, assert_seeded_run, end_octant
+    from fixtures.differential_fixtures import end_octant
+    from fixtures.seeded_run import seeded
 else:
-    from ..fixtures.differential_fixtures import SEEDED, assert_seeded_run, end_octant
+    from ..fixtures.differential_fixtures import end_octant
+    from ..fixtures.seeded_run import seeded
 
 
 class _Stop(Exception):
@@ -42,7 +44,7 @@ def _build(directory, counts, *, width=Q(9, 25), stop=False):
         return mesh._json
 
 
-@unittest.skipUnless(SEEDED, 'the query store needs PYTHONHASHSEED=0 from interpreter start; run by the test below')
+@seeded
 class EndMeshQuerySaves(unittest.TestCase):
     def setUp(self):
         held = tempfile.TemporaryDirectory()
@@ -75,10 +77,6 @@ class SelectedRouteForwardsTheStore(unittest.TestCase):
         calls = control_calls(J._advance_current_interval)
         self.assertIn('endpoint_checkpoints', [kw.get('_endpoint_checkpoints') for name, _, kw in calls
                                                 if name == 'H.build_differential_mesh'])
-
-    @unittest.skipIf(SEEDED, 'already seeded')
-    def test_seeded_run(self):
-        assert_seeded_run(self, f'{__name__}.EndMeshQuerySaves', 2)
 
 
 if __name__ == '__main__':

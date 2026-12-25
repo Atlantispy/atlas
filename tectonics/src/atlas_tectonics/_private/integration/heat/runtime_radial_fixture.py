@@ -318,7 +318,7 @@ def _build_differential_fixture(original, *, budget, reference_pa, pressure_spac
             basal_side='z0', budget=budget, component_registry=registry,
             material_quadrature=material_quadrature) as owner, \
              PreparedRegionalCollar3D(native, volume_map, ((0, 0),)*3,
-                mechanics_scope='complete-grid', budget=budget, component_registry=registry) as collar:
+                budget=budget, component_registry=registry) as collar:
             initial_funding = fund(source, owner, collar, budget)
             mapped_rows = volume_map.record()['cell_sources']
             reservoirs = tuple(HaloReservoir('z0', (i, j), mapped_rows[(i*ny+j)*nz]['patch_id'],

@@ -441,11 +441,7 @@ class CollarWorkflow:
                differential_partition=None, current_geometry=None):
         definition = funding.descriptor()
         exterior_definition = cls._exterior_inputs(exterior_owner, collar, funding, budget)
-        arrays = funding.arrays()
-        state = collar.initial_state(owner.native_state,
-            component_mass_kg=arrays['component_mass_kg'], enthalpy_j=arrays['enthalpy_j'],
-            material_tracers={k.removeprefix('tracer:'): v for k, v in arrays.items() if k.startswith('tracer:')},
-            source_id=funding.funding_id)
+        state = collar.initial_state_from_funding(funding, owner)
         exterior = None if exterior_owner is None else exterior_owner.initial_state
         identity = cls._identity(collar, funding, exterior_definition)
         root: dict[str, Any] = dict(schema=cls._schema, workflow_id=identity, key=cls._key('root', identity),
@@ -658,45 +654,8 @@ class CollarWorkflow:
                    if self._exterior_owner is None else
                    'one native/collar and moving funded-exterior clock; no whole-planet acceptance claim'))
 
-    def _spatial_wall(self, wall_measures, duration_s):
-        from atlas_tectonics._validation import scalar
-        dt = scalar(duration_s, 'spatial duration', positive=True)
-        return dt
-
-    def _spatial_current(self, current_geometry, duration_s):
-        from atlas_tectonics.integration.geometry.wall_measures import _decode
-        from atlas_tectonics._validation import scalar
-        dt = scalar(duration_s, 'spatial duration', positive=True)
-        current = current_geometry.record()
-        expected_network = (self._funding.descriptor()['source']['network_id'] if self._differential_interval is None
-                            else self._differential_interval.endpoint_network.network_id)
-        if (current['network_id'] != expected_network or
-                _decode(current['time_s']) != Fraction(self._exterior_state.time_s)):
-            raise RegionalOwnerRefused('current force geometry differs from the accepted network or clock')
-        if self._differential_interval is None and current_geometry.geometry_id != self._initial_current_geometry.geometry_id:
-            raise RegionalOwnerRefused('current force geometry differs from the saved static source partition')
-        return dt
-
-    def _spatial_differential(self, interval, duration_s):
-        from atlas_tectonics._validation import scalar
-        dt = scalar(duration_s, 'spatial duration', positive=True)
-        return dt
-
-    def source_flow_stage(self, duration_s, *, wall_measures=None, current_geometry=None, **driving):
-        """Solve donor sources/flow only, so actual space-time geometry can bind it.
-
-        This publishes nothing. The caller must issue physical ALE bounds and
-        an endpoint thermal mesh, then call advance_spatial on this same head.
-        """
-        self._refresh()
-        if current_geometry is not None:
-            dt = self._spatial_current(current_geometry, duration_s)
-        else:
-            dt = self._spatial_wall(wall_measures, duration_s)
-        return self._collar.source_flow_stage(self._state, dt, wall_measures=wall_measures, **driving)
-
-    def advance_spatial(self, source_flow_stage, bounds, mesh, *, wall_measures=None, differential_interval=None,
-                        differential_partition=None, differential_solution=None,
+    def advance_spatial(self, source_flow_stage, bounds, mesh, *, differential_interval,
+                        differential_partition, differential_solution,
                         heat_boundary=None, finite_exchanges=None, cancel=None,
                         heat_execution=None, absolute_heat_residual_target=None,
                         endpoint_checkpoints=None):
@@ -719,18 +678,12 @@ class CollarWorkflow:
         # Live result/call ownership remains held through endpoint/publication.
         self._collar._check_source_flow_stage(source_flow_stage)
         parent, _ = self._head, self._state
-        if differential_interval is not None:
-            self._spatial_differential(differential_interval, source_flow_stage.duration_s)
-        else:
-            self._spatial_wall(wall_measures, source_flow_stage.duration_s)
         # The interval, partition and bounds are bound to the certified solution by identity below; the
         # endpoints are read where each operator uses them.
-        graph = (self._exterior_owner.close_graph(self._exterior_state, source_flow_stage, bounds)
-                 if differential_interval is None else self._validate_differential_solution(
-                     differential_solution, source_flow_stage, differential_interval, differential_partition, bounds))
+        graph = self._validate_differential_solution(
+            differential_solution, source_flow_stage, differential_interval, differential_partition, bounds)
         _cancel(cancel)
-        if differential_interval is not None:
-            _LIVE_SPATIAL.release_bounds(bounds)
+        _LIVE_SPATIAL.release_bounds(bounds)
         TIMING.checkpoint('spatial-transport-inputs-ready')
         # One decode of the graph serves the exterior and the collar transport, which each held one in turn.
         # It ends here: the heat solve and the steps after it open their own, so nothing new is held over them.

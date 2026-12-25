@@ -3,6 +3,20 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev774 - 2026-12-25
+
+### Removed
+
+- The earlier rigid collar is gone: a mode that moved the cells around the solved region as one rigid block, with the wall measures and mesh bounds that only it used. No Atlas route selected it. Generated worlds, plan identities and saves don't change. The exact names are in [Retired code](docs/RETIRED.md). (#144)
+- Reading the PB2002 plate reference no longer refuses a linked folder. Each file must still match its fixed size and Git blob digest. (#145)
+
+### Fixed
+
+- `test_worker_wall_volume_gating_default_on_and_fallback_visibility` no longer fails on Windows when the temporary folder has a long path. The test built a path over 260 characters. Real runs use a shorter one, and they report the compiled route as unavailable if a custom cache folder is too deep. (#145)
+- Tests that need a fixed hash seed now report their own results instead of showing as skipped beside a wrapper test. (#145)
+- Link checks now run on Windows accounts that can't create symbolic links, by using a junction. (#145)
+- The checks that read and view a saved W12 run now make a small run themselves. They used to be skipped unless you pointed them at one. (#145)
+
 ## 0.1.0.dev773 - 2026-12-25
 
 ### Added

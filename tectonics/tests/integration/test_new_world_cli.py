@@ -17,6 +17,10 @@ TOOLS = Path(__file__).resolve().parents[2] / "tools"
 sys.path.insert(0, str(TOOLS))
 import tectonics.tools.run.new_world as cli
 import tectonics.tools.run.new_world_contract as contract
+if __package__ == 'integration':
+    from fixtures.links import make_link
+else:
+    from ..fixtures.links import make_link
 
 
 class NewWorldCLITests(unittest.TestCase):
@@ -149,15 +153,12 @@ class NewWorldCLITests(unittest.TestCase):
             target = root / "actual.json"
             target.write_bytes(contract.canonical_bytes(self.plan))
             link = root / "link.json"
-            try:
-                link.symlink_to(target)
-            except (OSError, NotImplementedError) as error:
-                self.skipTest("Symlink creation unavailable: " + type(error).__name__)
+            make_link(link, target)
             before = target.read_bytes()
             for command in ("load", "save"):
                 self.error(self.call(command, "--file", str(link), body=self.plan), "UNSAFE_PATH")
             directory_link = root / "directory-link"
-            directory_link.symlink_to(root, target_is_directory=True)
+            make_link(directory_link, root)
             self.error(self.call("save", "--file", str(directory_link / "new.json"), body=self.plan),
                        "UNSAFE_PATH")
             self.assertFalse((root / "new.json").exists())

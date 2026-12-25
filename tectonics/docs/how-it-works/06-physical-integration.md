@@ -2895,7 +2895,7 @@ or transverse diffusion on an irregular mesh.
 
 The owner explicitly selects implicit first-order transport. The geometry
 producer establishes discrete geometric conservation before transport.
-The legacy wording in [snapshot metadata](../../src/atlas_tectonics/regional/collar3d.py#L548)
+The legacy wording in [snapshot metadata](../../src/atlas_tectonics/regional/collar3d.py#L386)
 is bound into result identity and remains for the next identity revision.
 Docstring changes can still affect source fingerprints.
 
@@ -3002,7 +3002,7 @@ edges. Where physical keys cannot order the free choices, the solver examines
 the remaining capacity on each edge. A cycle that can change the flow gives
 a second solution. Traversing one edge out and back makes no change.
 
-[Spatial closure](../../src/atlas_tectonics/integration/coupling/spatial_ale.py#L263)
+[Spatial closure](../../src/atlas_tectonics/integration/coupling/spatial_ale.py#L262)
 requires a unique feasible circulation on this fallback. For the
 [minimum-L1 calculation](../../src/atlas_tectonics/integration/geometry/dual_geometry.py#L246)
 only equally optimal alternatives matter. The solver uses the final dual

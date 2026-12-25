@@ -1,8 +1,6 @@
-"""One full-cell FV collar around an unchanged interior mechanical grid.
+"""The regional box in full cells: native Stokes flow, then paired transport and conduction on the same grid.
 
-This is an explicitly rigid, homogeneous exterior discretisation, not a
-cut-cell or multi-plate junction law. Initial funding and global transactions
-belong to the source owner. No artificial normal-flux repair is performed.
+Initial funding and global transactions belong to the source owner. No artificial normal-flux repair is performed.
 SPDX-License-Identifier: AGPL-3.0-only
 """
 from contextlib import ExitStack, contextmanager
@@ -16,10 +14,10 @@ from atlas_tectonics._private.integration.geometry import live_spatial_patch as 
 import numpy as np
 from atlas_tectonics.regional.caloric import component_sum as _component_sum, component_workspace as _component_workspace
 
-from atlas_tectonics._validation import TectonicsError, scalar, frozen
+from atlas_tectonics._validation import TectonicsError, scalar
 from atlas_tectonics.integration.geometry.volume import CartesianCell
 from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
-from atlas_tectonics.regional.execution3d import SIDES, _array, _hash, _json, _name, _cancel
+from atlas_tectonics.regional.execution3d import _array, _hash, _json, _cancel
 from atlas_tectonics.regional.heat3d import PreparedRegionalHeat3D
 from atlas_tectonics.regional.transport3d import PreparedRegionalTransport3D, ConservativeFaceFlow3D
 from atlas_tectonics.integration.resources import _retain_result
@@ -33,27 +31,17 @@ if TYPE_CHECKING:
 class RegionalCollarState:
     fields: RegionalMechanicalSnapshot
     native_state: RegionalMechanicalSnapshot
-    exterior_heat: RegionalMechanicalSnapshot | None = None
 
     @property
     def result_id(self):
-        record = dict(fields_id=self.fields.result_id, native_state_id=self.native_state.result_id)
-        if self.exterior_heat is not None:
-            record['exterior_heat_id'] = self.exterior_heat.result_id
-        return _hash(record)
+        return _hash(dict(fields_id=self.fields.result_id, native_state_id=self.native_state.result_id))
 
     def record(self):
-        record = dict(schema='atlas.regional-collar-state.v1', fields=self.fields.descriptor(),
-                      native=self.native_state.descriptor(), result_id=self.result_id)
-        if self.exterior_heat is not None:
-            record['exterior_heat'] = self.exterior_heat.descriptor()
-        return record
+        return dict(schema='atlas.regional-collar-state.v1', fields=self.fields.descriptor(),
+                    native=self.native_state.descriptor(), result_id=self.result_id)
 
     def arrays(self):
-        arrays = {k: self.fields.array(k) for k in self.fields.array_names}
-        if self.exterior_heat is not None:
-            arrays.update({'exterior_heat:'+k: self.exterior_heat.array(k) for k in self.exterior_heat.array_names})
-        return arrays
+        return {k: self.fields.array(k) for k in self.fields.array_names}
 
 
 @dataclass(frozen=True)
@@ -167,7 +155,6 @@ class RegionalCollarHeatStage:
     """Issued single heat solve bound to the actual transported inventories."""
     transport_stage_id: str
     heat: RegionalMechanicalSnapshot
-    exterior_heat: object
     _owner: object = field(repr=False, compare=False)
     joined_result: object = field(default=None, repr=False)
     joined_mesh: object = field(default=None, repr=False)
@@ -178,35 +165,27 @@ class RegionalCollarHeatStage:
     @property
     def result_id(self):
         return _hash(dict(transport_stage_id=self.transport_stage_id, heat_id=self.heat.result_id,
-            exterior_heat_id=None if self.exterior_heat is None else self.exterior_heat.result_id))
+            exterior_heat_id=None))    # always None; kept so saved identities do not change
 
 
 class PreparedRegionalCollar3D:
-    """Native Stokes inside; paired transport/conduction on the whole full grid.
+    """Native Stokes, transport and conduction on every cell of one full grid.
 
-    All cells are full regular boxes with exactly matching represented spacing,
-    density, cp and k. One physical rigid field covers the collar. Caller funding
-    must supply every cell and all six outer finite stocks; no refill or geometry
-    inference occurs. Native source heating/history is applied only inside.
+    All cells are full regular boxes with exactly matching represented spacing, density, cp and k. Caller
+    funding must supply every cell; no refill or geometry inference occurs.
     """
-    def __init__(self, native, volume_map, collar_cells, *, budget, component_registry=None,
-                 mechanics_scope='rigid-collar'):
-        self._mechanics_scope = mechanics_scope
+    def __init__(self, native, volume_map, collar_cells, *, budget, component_registry=None):
         definition = native.descriptor()
-        if component_registry is not None:
-            tuple(sorted({(r['patch_id'], r['sublayer']) for r in volume_map.record()['cell_sources']}))
         self._registry = component_registry
         volume_map.native_binding(native)
         self._native, self._budget, self._map = native, budget, volume_map
         self._closed = False
-        self._active = False
         self._transport = self._heat = self._guard = None
         self.cells = tuple(n+sum(p) for n, p in zip(native.cells, collar_cells))
         self._lower = tuple(p[0] for p in collar_cells)
         spacing = tuple(Fraction(v)/n for v, n in zip(native.lengths_m, native.cells))
         self.lengths_m = tuple(float(h*n) for h, n in zip(spacing, self.cells))
         self._inner = tuple(slice(a, a+n) for a, n in zip(self._lower, native.cells))
-        self._nodes = tuple(slice(2*a, 2*(a+n)+1) for a, n in zip(self._lower, native.cells))
         # Include the optional independently transported material measure.
         self._work_bytes = 131072+2048*math.prod(self.cells)*(len(native._composition)+67)
         try:
@@ -225,46 +204,30 @@ class PreparedRegionalCollar3D:
                            tuple(tuple(rational(v) for v in row) for row in embedding['basis']), spacing)
             self._basis = np.asarray([[float(v) for v in row] for row in self._exact[1]])
             self._origin = np.asarray([float(v) for v in self._exact[0]])
-            self._spacing = tuple(float(h) for h in spacing)
             self._definition = dict(schema='atlas.regional-collar-plan.v1', native_plan_id=native.plan_id,
                 volume_map_id=volume_map.volume_map_id, embedding=embedding,
                 cells=list(self.cells), lengths_m=list(self.lengths_m), padding=[list(p) for p in collar_cells],
                 transport_plan_id=self._transport.plan_id, heat_plan=self._heat.descriptor(),
-                material=definition['material'], source_rule='native donor source audit inside only; rigid collar has no source',
-                flow_rule='exact native inner faces; one actual rigid exterior; no collar projection',
-                scope='full equal-volume homogeneous cells; funding/global motion/transactions are external owners')
+                material=definition['material'], mechanics_scope='complete-grid',
+                source_rule='actual native donor sources on every cell, booked once',
+                flow_rule='actual native face samples and conservative streams; no rigid exterior substitution',
+                scope='complete mechanical and FV grid; physical exterior funding remains separately required')
             if component_registry is not None:
                 self._definition['component_registry'] = component_registry.record()
-            if mechanics_scope == 'complete-grid':
-                self._definition.update(mechanics_scope=mechanics_scope,
-                    source_rule='actual native donor sources on every cell, booked once',
-                    flow_rule='actual native face samples and conservative streams; no rigid exterior substitution',
-                    scope='complete mechanical and FV grid; physical exterior funding remains separately required')
             self.plan_id = _hash(content_record(self._definition))
         except BaseException:
             self.close()
             raise
 
-    def _verify(self):
-        pass
-
     @contextmanager
     def _operation(self, cancel):
         _cancel(cancel)
-        self._active = True
-        try:
-            yield
-            _cancel(cancel)
-        finally:
-            self._active = False
+        yield
+        _cancel(cancel)
 
     def descriptor(self):
         import json
         return json.loads(_json(self._definition))
-
-    @property
-    def mechanics_scope(self):
-        return self._mechanics_scope
 
     def heat_operator(self):
         """Borrow the actual enlarged operator; its lifetime remains this plan's."""
@@ -285,47 +248,6 @@ class PreparedRegionalCollar3D:
             tuple((n-a)*h for n, a, h in zip(self.cells, self._lower, spacing, strict=True)),
             origin_m=origin, basis=basis, budget=self._budget)
 
-    def rigid_velocity(self, motion):
-        with self._budget.reserve(1024*math.prod(self.cells)+65536, category='regional-collar-rigid-field'):
-            local = np.stack(np.meshgrid(*(np.arange(2*n+1)*h/2-a*h
-                for n, h, a in zip(self.cells, self._spacing, self._lower)), indexing='ij'), axis=-1)
-            physical = self._origin+local@self._basis.T
-            return np.cross(motion.angular_velocity_rad_s, physical).reshape(-1, 3)@self._basis
-
-    def interior_velocity(self, motion):
-        field = self.rigid_velocity(motion).reshape(*(2*n+1 for n in self.cells), 3)
-        return field[self._nodes].reshape(-1, 3).copy()
-
-    def wall_streams(self, wall_measures, motion, duration_s):
-        """Exact linear-rigid outer sign split, projected once to native rates.
-
-        Neither velocity samples nor any interior stream is changed. Native
-        transport later multiplies these rates by the SAME duration; its binary
-        volume difference is retained by the paired exterior projection account.
-        """
-        from atlas_tectonics.integration.coupling.regional_inventory import _width, _project
-        record = wall_measures.descriptor()
-        with self._budget.reserve(65536+16*_width(record), category='regional-collar-exact-wall-streams'):
-            q = lambda p: Fraction(int(p[0], 16), int(p[1], 16))
-            dt = scalar(duration_s, 'wall duration', positive=True)
-            streams = {s: (np.zeros(self._transport._shape('xyz'.index(s[0]), side=True)),
-                           np.zeros(self._transport._shape('xyz'.index(s[0]), side=True))) for s in SIDES}
-            {(side, at) for side, values in streams.items()
-                        for at in np.ndindex(values[0].shape)}
-            seen = set()
-            sides = {'x-': 'x0', 'x+': 'x1', 'y-': 'y0', 'y+': 'y1', 'z-': 'z0', 'z+': 'z1'}
-            for row in record['faces']:
-                signed_side = row['side']
-                side = sides.get(signed_side) if type(signed_side) is str else None
-                if side is None:
-                    raise TectonicsError('unknown exact physical outer face')
-                at = tuple(row['face_index'])
-                seen.add((side, at))
-                for i, name in enumerate(('inward', 'outward')):
-                    volume = q(row[name+'_exact_volume_m3'])
-                    streams[side][i][at] = _project(volume/Fraction(dt))
-            return {s: tuple(frozen(a) for a in values) for s, values in streams.items()}
-
     def _slice(self, name, value):
         return value[(slice(None), *self._inner)] if name == 'component_mass_kg' else value[self._inner]
 
@@ -337,132 +259,49 @@ class PreparedRegionalCollar3D:
             arrays[name] = _array(state.fields.array(name), shape)
         with _component_workspace(self.cells, len(self._native._composition), self._budget) as (scratch, _scratch_owner):
             mass = _component_sum(arrays['component_mass_kg'], out=np.empty(self.cells), scratch=scratch)
-            if 'material_quadrature_m3' in arrays:
-                pass
             temperature = arrays['enthalpy_j']/(mass*self._native._material.heat_capacity_j_kg_k)
             del scratch, _scratch_owner
-        lo, hi = self._native._material.temperature_range_k
         return (arrays, mass, temperature) if _caloric else arrays
 
-    def initial_state_from_funding(self, funding, owner, *, exterior_heat=None,
-                                  exterior_enthalpy_j=None, exterior_state_id=None,
-                                  material_quadrature_m3=None):
+    def initial_state_from_funding(self, funding, owner):
         """Consume one issued fresh physical funding proposal, without resampling.
 
         The enclosing transaction must reserve its source/remainder once. This
         initialiser neither commits that debit nor refreshes an evolved state.
         """
-        state = owner.native_state
-        fields = funding.arrays()
-        return self.initial_state(state, component_mass_kg=fields['component_mass_kg'],
-            enthalpy_j=fields['enthalpy_j'],
-            material_tracers={k[7:]: v for k, v in fields.items() if k.startswith('tracer:')},
-            source_id=funding.funding_id, exterior_heat=exterior_heat,
-            exterior_enthalpy_j=exterior_enthalpy_j, exterior_state_id=exterior_state_id,
-            material_quadrature_m3=material_quadrature_m3)
-
-    def initial_state(self, native_state, *, component_mass_kg, enthalpy_j, material_tracers, source_id,
-                      exterior_heat=None, exterior_enthalpy_j=None, exterior_state_id=None,
-                      material_quadrature_m3=None):
-        _name(source_id, 'funded full-grid material source')
+        native_state, funded = owner.native_state, funding.arrays()
+        fields = {k: funded[k] for k in ('component_mass_kg', 'enthalpy_j', *(k for k in funded if k.startswith('tracer:')))}
         with self._budget.reserve(self._work_bytes, category='regional-collar-admission'):
-            fields = dict(component_mass_kg=component_mass_kg, enthalpy_j=enthalpy_j,
-                          **{'tracer:'+k: v for k, v in material_tracers.items()})
-            if 'material_quadrature_m3' in native_state.array_names or material_quadrature_m3 is not None:
-                if material_quadrature_m3 is None or material_quadrature_m3 is True:
-                    represented = np.asarray(component_mass_kg, dtype=np.float64)
-                    fields['component_mass_kg'] = represented
-                    with _component_workspace(self.cells, len(self._native._composition), self._budget) as (scratch, _scratch_owner):
-                        quadrature = _component_sum(represented, out=np.empty(self.cells), scratch=scratch)
-                        del scratch, _scratch_owner
-                    np.divide(quadrature, self._native._material.density_kg_m3, out=quadrature)
-                    quadrature[self._inner] = native_state.array('material_quadrature_m3')
-                else:
-                    quadrature = _array(material_quadrature_m3, self.cells)
+            if 'material_quadrature_m3' in native_state.array_names:
+                represented = np.asarray(fields['component_mass_kg'], dtype=np.float64)
+                with _component_workspace(self.cells, len(self._native._composition), self._budget) as (scratch, _scratch_owner):
+                    quadrature = _component_sum(represented, out=np.empty(self.cells), scratch=scratch)
+                    del scratch, _scratch_owner
+                np.divide(quadrature, self._native._material.density_kg_m3, out=quadrature)
+                quadrature[self._inner] = native_state.array('material_quadrature_m3')
                 fields['material_quadrature_m3'] = quadrature
-            exterior = None
-            if exterior_heat is not None:
-                _name(exterior_state_id, 'actual finite exterior thermal state')
-                energy = _array(exterior_enthalpy_j, (len(exterior_heat._cells),))
-                exterior = RegionalMechanicalSnapshot(dict(schema='atlas.regional-collar-exterior-heat.v1',
-                    plan_id=exterior_heat.plan_id, source_state_id=exterior_state_id, parent_id=None,
-                    time_s=native_state.descriptor()['time_s']), dict(enthalpy_j=energy))
             result = RegionalCollarState(RegionalMechanicalSnapshot(dict(schema='atlas.regional-collar-fields.v1',
-                plan_id=self.plan_id, source_id=source_id, parent_id=None,
-                time_s=native_state.descriptor()['time_s']), fields), native_state, exterior)
+                plan_id=self.plan_id, source_id=funding.funding_id, parent_id=None,
+                time_s=native_state.descriptor()['time_s']), fields), native_state)
             self._fields(result)
             return result
 
     def restore(self, record, arrays):
         with self._budget.reserve(self._work_bytes, category='regional-collar-restore'):
-            native_arrays = {k: v for k, v in arrays.items() if not k.startswith('exterior_heat:')}
-            exterior_arrays = {k.removeprefix('exterior_heat:'): v for k, v in arrays.items() if k.startswith('exterior_heat:')}
-            fields = RegionalMechanicalSnapshot(record['fields'], native_arrays)
+            fields = RegionalMechanicalSnapshot(record['fields'], arrays)
             native = RegionalMechanicalSnapshot(record['native'], {k: self._slice(k, fields.array(k)) for k in fields.array_names})
-            exterior = None if not exterior_arrays else RegionalMechanicalSnapshot(record['exterior_heat'], exterior_arrays)
-            state = RegionalCollarState(fields, native, exterior)
+            state = RegionalCollarState(fields, native)
             self._fields(state)
             return state
 
-    def _flow(self, stage, motion, cancel, wall_measures=None, outer=None):
-        if self._mechanics_scope == 'complete-grid':
-            descriptor = stage.flow.descriptor()
-            descriptor.update(native_flow_id=stage.flow.flow_id, collar_plan_id=self.plan_id,
-                mechanics_scope='complete-grid', interface_samples_unchanged=True,
-                collar_correction_m_s=0., outer_stream_rule='unchanged actual native conservative streams')
-            _cancel(cancel)
-            return ConservativeFaceFlow3D(descriptor,
-                {name: stage.flow.array(name) for name in stage.flow.array_names})
-        rigid = self.rigid_velocity(motion).reshape(*(2*n+1 for n in self.cells), 3)
-        raw = self._transport._sample_faces(rigid)
-        corrected = [a.copy() for a in raw]
-        for axis, label in enumerate('xyz'):
-            at = list(self._inner); at[axis] = slice(self._lower[axis], self._lower[axis]+self._native.cells[axis]+1)
-            native_raw = stage.flow.array('raw_normal_'+label+'_m_s')
-            raw[axis][tuple(at)] = native_raw
-            corrected[axis][tuple(at)] = stage.flow.array('normal_'+label+'_m_s')
-        areas, weights = self._transport._areas, self._transport._face_weights
-        if wall_measures is not None and outer is None:
-            outer = self.wall_streams(wall_measures, motion, stage.inventory.descriptor()['duration_s'])
-        sum_ = lambda a: math.fsum(float(v) for v in np.asarray(a).flat)
-        raw_flux = [np.sum(a*weights, axis=-1)*area for a, area in zip(raw, areas)]
-        boundary_abs = math.fsum(sum_(np.take(np.abs(a), end, axis=axis)*weights)*areas[axis]
-            for axis, a in enumerate(raw) for end in (0, -1))
-        net = math.fsum(sign*sum_(np.take(f, end, axis=axis))
-            for axis, f in enumerate(raw_flux) for end, sign in ((0, -1.), (-1, 1.)))
-        eps = np.finfo(float).eps
-        arrays, fluxes, scale = {}, [], 0.
-        for axis, (label, old, new, area) in enumerate(zip('xyz', raw, corrected, areas)):
-            pos = np.sum(np.maximum(new, 0)*weights, axis=-1)*area
-            neg = np.sum(np.maximum(-new, 0)*weights, axis=-1)*area
-            if outer is not None:
-                for end in (0, 1):
-                    at = [slice(None)]*3; at[axis] = 0 if end == 0 else -1
-                    inward, outward = outer[label+str(end)]
-                    pos[tuple(at)] = inward if end == 0 else outward
-                    neg[tuple(at)] = outward if end == 0 else inward
-            fluxes.append(pos-neg); scale = max(scale, float(np.max(pos+neg)))
-            arrays.update({f'raw_normal_{label}_m_s': old, f'normal_{label}_m_s': new,
-                f'positive_{label}_m3_s': pos, f'negative_{label}_m3_s': neg, f'net_{label}_m3_s': pos-neg})
-        if outer is not None:
-            boundary_abs = math.fsum(sum_(a) for values in outer.values() for a in values)
-            net = math.fsum(sign*sum_(np.take(f, end, axis=axis))
-                for axis, f in enumerate(fluxes) for end, sign in ((0, -1.), (-1, 1.)))
-        residual = sum(np.diff(f, axis=i) for i, f in enumerate(fluxes))
-        raw_scale = max(float(np.max(np.sum(np.abs(a)*weights, axis=-1)*area)) for a, area in zip(raw, areas))
-        limit = self._transport.divergence_rtol*scale+256*eps*max(boundary_abs, raw_scale)
-        if np.max(np.abs(residual)) > limit:
-            raise TectonicsError('native plus rigid collar local continuity exceeds existing divergence gate')
-        arrays['cell_net_volume_m3_s'] = residual
+    def _flow(self, stage, cancel):
+        descriptor = stage.flow.descriptor()
+        descriptor.update(native_flow_id=stage.flow.flow_id, collar_plan_id=self.plan_id,
+            mechanics_scope='complete-grid', interface_samples_unchanged=True,
+            collar_correction_m_s=0., outer_stream_rule='unchanged actual native conservative streams')
         _cancel(cancel)
-        return ConservativeFaceFlow3D(dict(schema='atlas.regional3d-face-flow.v1', plan_id=self._transport.plan_id,
-            source_result_id=stage.initial_mechanics.result_id, native_flow_id=stage.flow.flow_id,
-            rigid_motion=motion.record(), collar_plan_id=self.plan_id,
-            global_boundary_net_m3_s=net, local_residual_limit_m3_s=limit,
-            corrected_max_cell_net_m3_s=float(np.max(np.abs(residual))),
-            **({} if wall_measures is None else dict(wall_measure_id=wall_measures.measure_id,
-                outer_stream_rule='exact physical linear-rigid face sign split; projected rates; original Gauss normals retained')),
-            interface_samples_unchanged=True, collar_correction_m_s=0., scientific_acceptance=False), arrays)
+        return ConservativeFaceFlow3D(descriptor,
+            {name: stage.flow.array(name) for name in stage.flow.array_names})
 
     def _check_transport_stage(self, stage):
         self._fields(stage.parent)
@@ -470,11 +309,10 @@ class PreparedRegionalCollar3D:
     def _check_source_flow_stage(self, stage):
         self._fields(stage.parent)
 
-    def _source_flow_stage(self, state, dt, rigid_motion, wall_measures, cancel, driving):
+    def _source_flow_stage(self, state, dt, cancel, driving):
         arrays = self._fields(state)
-        outer = None if wall_measures is None else self.wall_streams(wall_measures, rigid_motion, dt)
         stage = self._native.source_stage(state.native_state, dt, cancel=cancel, **driving)
-        flow = self._flow(stage, rigid_motion, cancel, wall_measures, outer)
+        flow = self._flow(stage, cancel)
         donor = {k: a.copy() for k, a in arrays.items()}
         for name in donor:
             at = (slice(None), *self._inner) if name == 'component_mass_kg' else self._inner
@@ -493,11 +331,11 @@ class PreparedRegionalCollar3D:
         _cancel(cancel)
         return issued
 
-    def source_flow_stage(self, state, duration_s, *, rigid_motion=None, wall_measures=None, cancel=None, **driving):
+    def source_flow_stage(self, state, duration_s, *, cancel=None, **driving):
         """Source/physical-flow branch point before any chosen advection method."""
         dt = scalar(duration_s, 'duration', positive=True)
         with self._operation(cancel), self._budget.reserve(self._work_bytes, category='regional-collar-advance'):
-            return self._source_flow_stage(state, dt, rigid_motion, wall_measures, cancel, driving)
+            return self._source_flow_stage(state, dt, cancel, driving)
 
     def _spatial_layout(self, source, graph):
         self._check_source_flow_stage(source)
@@ -631,7 +469,7 @@ class PreparedRegionalCollar3D:
                             dict(enthalpy_j=result.array('enthalpy_j')[ordered].reshape(self.cells),
                                  temperature_k=result.array('temperature_k')[ordered].reshape(self.cells)))
                         issued = object.__new__(RegionalCollarHeatStage)
-                        for key, value in dict(transport_stage_id=stage.result_id, heat=heat, exterior_heat=None,
+                        for key, value in dict(transport_stage_id=stage.result_id, heat=heat,
                                 _owner=self, joined_result=result, joined_mesh=mesh).items():
                             object.__setattr__(issued, key, value)
                         _retain_result(issued, 8192+heat.nbytes, self._budget, 'regional-collar-stage-retained')
@@ -649,7 +487,7 @@ class PreparedRegionalCollar3D:
         result = RegionalCollarState(RegionalMechanicalSnapshot(dict(schema='atlas.regional-collar-fields.v1',
             plan_id=self.plan_id, source_id=source.result_id, parent_id=stage.parent_state_id,
             transport_id=transport.result_id, heat_id=heat.result_id,
-            time_s=endpoint.state.descriptor()['time_s']), fields), endpoint.state, heated.exterior_heat)
+            time_s=endpoint.state.descriptor()['time_s']), fields), endpoint.state)
         self._fields(result); _cancel(cancel)
         return RegionalCollarAdvance(result, source, endpoint, stage.flow, transport, heat, stage, heated)
 

@@ -5,9 +5,7 @@ from dataclasses import replace
 import hashlib
 import io
 import json
-import os
 from pathlib import Path
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -27,6 +25,10 @@ import tectonics.tools.run.new_world_structure as structure_api
 import tectonics.tools.run.new_world_motion as motion_api
 import atlas_tectonics.planet.planetary_generation as planetary
 import atlas_tectonics.plates.layout as native_layout
+if __package__ == 'integration':
+    from fixtures.links import make_link
+else:
+    from ..fixtures.links import make_link
 if __package__ == 'tests.integration':
     from tests.fixtures.new_world_fixtures import plan as world_plan
 else:
@@ -546,14 +548,7 @@ class NewWorldProjectTests(unittest.TestCase):
         actual = self.root/'actual-temp'
         actual.mkdir()
         alias = self.root/'temp-link'
-        try:
-            if os.name == 'nt':
-                subprocess.run(['cmd', '/c', 'mklink', '/J', str(alias), str(actual)],
-                               capture_output=True, check=True)
-            else:
-                alias.symlink_to(actual, target_is_directory=True)
-        except (OSError, subprocess.CalledProcessError) as exc:
-            self.skipTest(f'OS cannot create a directory alias: {exc}')
+        make_link(alias, actual)
         target = self.root/'temp-roundtrip.atlas'
         with mock.patch.object(project.tempfile, 'gettempdir', return_value=str(alias)):
             manifest = project.save_project(target, self.plan, self.candidate,

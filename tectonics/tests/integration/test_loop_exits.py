@@ -103,16 +103,6 @@ class LoopExits(unittest.TestCase):
         with self.assertRaisesRegex(OSError, 'no progress'):
             S._write_all(Stuck(), b'abc', lambda: None)
 
-    def test_cyclic_prior_trajectory(self):
-        from atlas_tectonics.integration.geometry import wall_measures as W
-        class Budget:
-            max_bytes = 4096
-        cycle = []; cycle.append(cycle)
-        with self.assertRaisesRegex(Exception, 'exceeds caller resource budget'):
-            W.measure_walls(None, None, None, parent_state_id='p', start_time_s=0, end_time_s=1,
-                            angular_velocity_rad_s=0, max_volume_error_m3=1, max_leaves=1,
-                            budget=Budget(), prior_trajectory=cycle)
-
     def test_exact_sum_limb_capacity(self):
         from atlas_tectonics.crust._transport_native import _add_limb
         limbs = np.full(34, np.iinfo(np.uint64).max, dtype=np.uint64)

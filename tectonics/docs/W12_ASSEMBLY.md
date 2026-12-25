@@ -87,7 +87,10 @@ an earlier or later Atlas is read, viewed and continued by the installed build:
 worker and `tectonics_job.py resume`. Completed-output commit metadata, saved fields and
 W03 native state are read from the store (with `ArrayStore` payload checksums); `case.json`
 and a managed job's `request.json` are never rewritten, and earlier outputs and reports stay
-byte-identical. The first unfinished output is computed by the installed build. This
+byte-identical. The first unfinished output is computed by the installed build. Two
+examples from September 2026, before the first published versions, are refused, because
+their record digests include the build that made them. Digests have left the build out
+since 0.1.0.dev52 at the latest. This
 needs a compatible plan: completed outputs are found by plan and output index, so a
 changed policy or schedule gives another plan, and the earlier outputs are then not
 found. A source change while a managed job is running still fails with `SOURCE_MISMATCH`.
@@ -199,10 +202,10 @@ suite. Source-only safety: 13 maps/41 paths and 30 passes/one existing skip.
 No simulation or broad regression replay was required. UI/browser acceptance is
 owned by the separate Generator UI task, not established by these backend tests.
 
-Portable guards run through `test_read_tectonics.py`. Set `ATLAS_UI_TEST_RUN` to
-an existing compatible public run (and optionally `ATLAS_UI_TEST_REPORT`) to enable
-its two retained-result checks; absent inputs are explicit skips, never fabricated
-or generated automatically. The other four guards use temporary synthetic files.
+Portable guards run through `test_read_tectonics.py`. Its two retained-result
+checks read a small run of this example that the test makes in a temporary folder,
+as does the saved-result check in `test_view_tectonics.py`. The other four guards
+use temporary synthetic files.
 Reused software: native `read_product`, W03 dependency restoration, `ArrayStore`,
 Python `sqlite3` backup and JSON. No new physical equation or paper-derived claim.
 

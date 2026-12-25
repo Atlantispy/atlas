@@ -20,9 +20,11 @@ from atlas_tectonics.integration.geometry import differential_ale as ALE
 from atlas_tectonics.integration.geometry import differential_geometry as D
 from atlas_tectonics.integration.parallel import profile as PF
 if __package__ == 'integration':
-    from fixtures.differential_fixtures import SEEDED, assert_seeded_run, ident as _ident, octant, qenc as _qenc
+    from fixtures.differential_fixtures import ident as _ident, octant, qenc as _qenc
+    from fixtures.seeded_run import seeded
 else:
-    from ..fixtures.differential_fixtures import SEEDED, assert_seeded_run, ident as _ident, octant, qenc as _qenc
+    from ..fixtures.differential_fixtures import ident as _ident, octant, qenc as _qenc
+    from ..fixtures.seeded_run import seeded
 
 
 def _rows(budget):
@@ -106,7 +108,7 @@ def _closed(record, budget):
         {_ident('ext1'): (-Q(1), Q(1))})
 
 
-@unittest.skipUnless(SEEDED, 'the endpoint store requires a seeded interpreter; run by the test below')
+@seeded
 class EndpointCarry(unittest.TestCase):
     def setUp(self):
         directory = TemporaryDirectory()
@@ -859,12 +861,6 @@ class EndpointCarry(unittest.TestCase):
             got = carry.take(child_support, child_row['components'][0])
             self.assertIsNotNone(got)
             self.assertEqual(got.record()['work_units'], 0)
-
-
-class EndpointCarrySeeded(unittest.TestCase):
-    @unittest.skipIf(SEEDED, 'already seeded')
-    def test_seeded_run(self):
-        assert_seeded_run(self, f'{__name__}.EndpointCarry', 21)
 
 
 class SnapshotRotatedCollapse(unittest.TestCase):

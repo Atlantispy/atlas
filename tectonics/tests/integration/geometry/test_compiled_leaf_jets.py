@@ -511,7 +511,8 @@ print(json.dumps({
         self.assertEqual(default_on['stats']['leaf_route_fallback'], 0)
         self.assertEqual(default_on['rows'][0]['leaf_route'], 'compiled:numba-leaf-limbs')
 
-        partial_cache = Path(self._tmp.name) / 'partial-miss-root' / self._cache_key
+        # Shorter than the key it replaces, so the copy fits wherever the warm cache fitted (Windows stops at 260).
+        partial_cache = Path(self._tmp.name) / 'partial-miss'
         shutil.copytree(self._cache_dir, partial_cache)
         deleted_nbc = next(p for p in sorted(partial_cache.rglob('*.nbc')) if '.jet_mul-' in p.name)
         deleted_nbc.unlink()

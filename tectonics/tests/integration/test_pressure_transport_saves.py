@@ -39,9 +39,9 @@ from atlas_tectonics.integration.geometry import (
 )
 from atlas_tectonics.regional.execution3d import PreparedRegionalStokes3D, SIDES
 if __package__ == 'integration':
-    from fixtures.differential_fixtures import SEEDED, assert_seeded_run
+    from fixtures.seeded_run import seeded
 else:
-    from ..fixtures.differential_fixtures import SEEDED, assert_seeded_run
+    from ..fixtures.seeded_run import seeded
 
 
 class _Stop(Exception):
@@ -96,7 +96,7 @@ def _wall_fixture(budget):
     return walls, regions, (profile, profile), native_box, reservoirs, args
 
 
-@unittest.skipUnless(SEEDED, 'checkpoint stores require PYTHONHASHSEED=0 from interpreter start')
+@seeded
 class PressureAndTransportSaves(unittest.TestCase):
     def setUp(self):
         held = tempfile.TemporaryDirectory()
@@ -1783,11 +1783,6 @@ class DerivedControlsWiring(unittest.TestCase):
                                                     if name == 'workflow.advance_spatial' and kw.get('cancel') == 'cancel'])
         calls = control_calls(original_continuation.continuation_pressure_force)
         self.assertIn('endpoint_checkpoints', [kw.get('endpoint_checkpoints') for _, _, kw in calls])
-
-    @unittest.skipIf(SEEDED, 'already seeded')
-    def test_seeded_run(self):
-        expected = len(unittest.defaultTestLoader.getTestCaseNames(PressureAndTransportSaves))
-        assert_seeded_run(self, f'{__name__}.PressureAndTransportSaves', expected)
 
 
 if __name__ == '__main__':

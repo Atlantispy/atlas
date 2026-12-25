@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from contextlib import redirect_stdout, redirect_stderr
 from copy import deepcopy
+import importlib.util
 import io
 import json
 import os
@@ -17,6 +18,10 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "development"))
 from atlas_dev import core, cli, SCOPE
+
+_spec = importlib.util.spec_from_file_location("links", ROOT / "tectonics" / "tests" / "fixtures" / "links.py")
+LINKS = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(LINKS)
 
 
 class FileTests(unittest.TestCase):
@@ -79,15 +84,14 @@ class FileTests(unittest.TestCase):
         with self.assertRaises(core.DevelopmentError):
             core.read(self.root)
 
-    @unittest.skipIf(os.name == "nt", "real symlink creation needs Windows privilege; reparse flag tested separately")
     def test_symlink_source_and_destination_refused(self):
         path = self.root / "source.py"
         path.write_text("value = 1\n")
         link = self.root / "link.py"
-        link.symlink_to(path)
-        with self.assertRaises(core.DevelopmentError):
+        LINKS.make_link(link, path)
+        with self.assertRaisesRegex(core.DevelopmentError, "link"):
             core.read(link)
-        with self.assertRaises(core.DevelopmentError):
+        with self.assertRaisesRegex(core.DevelopmentError, "link"):
             core.write_new(link, b'changed')
         self.assertEqual(path.read_text(), "value = 1\n")
 

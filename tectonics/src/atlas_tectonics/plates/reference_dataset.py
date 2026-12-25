@@ -319,9 +319,6 @@ def load_pb2002(directory, *, budget=None, cancel=None) -> PB2002Dataset:
     not a process-RSS promise or an automatic lifetime reservation on returned data.
     """
     root = Path(directory)
-    for path in (root, *root.parents):
-        if path.is_symlink():
-            raise ReferenceDataError('linked reference directories are refused')
     policy = select_budget(budget)
     with policy.reserve(16*sum(n for _,_,n in PB2002_FILES)+4*1024**2, category='plate-reference-input'):
         payloads, identities = {}, []

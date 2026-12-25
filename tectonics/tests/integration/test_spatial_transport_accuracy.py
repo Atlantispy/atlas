@@ -22,9 +22,9 @@ from atlas_tectonics.integration.coupling.spatial_transport import PreparedSpati
 from atlas_tectonics.integration.geometry import dual_measures as DM
 from atlas_tectonics.integration.heat.mimetic_heat import _enc, _q
 if __package__ == 'integration':
-    from fixtures.differential_fixtures import SEEDED, assert_seeded_run
+    from fixtures.seeded_run import seeded
 else:
-    from ..fixtures.differential_fixtures import SEEDED, assert_seeded_run
+    from ..fixtures.seeded_run import seeded
 
 
 # The ramp travels as signed enthalpy. Report its positive normalised profile.
@@ -2221,7 +2221,7 @@ class Stage2Wiring(unittest.TestCase):
                                             fixture_calls=fwd_methods)), flush=True)
 
 
-@unittest.skipUnless(SEEDED, 'the checkpoint store needs PYTHONHASHSEED=0 from interpreter start; run by the test below')
+@seeded
 class Stage2Saves(unittest.TestCase):
     def test_stage2_save_restore_wiring_and_identity(self):
         from pathlib import Path
@@ -2334,12 +2334,6 @@ class Stage2Saves(unittest.TestCase):
                 cross_method_miss=True,
                 zero_transfers_only=True,
             )), flush=True)
-
-
-class Stage2SavesWiring(unittest.TestCase):
-    @unittest.skipIf(SEEDED, 'already seeded')
-    def test_seeded_run(self):
-        assert_seeded_run(self, f'{__name__}.Stage2Saves', 1)
 
 
 def measurements(wide=False):

@@ -58,25 +58,19 @@ def _sweep(case, width, leaves, budget):
         b = _bracket(lambda: gmp.atan(gmp.mpfr(1)/100))
         inward = _scale((a[0]-b[1], a[1]-b[0]), 219)
     box = V.CartesianCell(lower, upper, budget=budget)
-    if case in ('wall', 'wall-full', 'thin'):
-        first, last = ((100, -3, 0), (100, -1, 0)) if case == 'thin' else ((1, -1, 0), (1, 0, 0))
-        cones = [(first, last, (0, 0, 1))]
-        if lower[2]:
-            cones.append((last, first, (0, 0, -1)))
-        result = W.enclose_rotating_wall(layer, cones, box, 1, end, angular_velocity_rad_s=(0, 0, spin),
-                                         start_offset_s=0, end_offset_s=duration, **options)
+    if case in ('component', 'component-full', 'reverse'):
+        constraints = {'trailing': _plane((1, 1, 0), spin), 'leading': _plane((0, -1, 0), spin)}
+    elif case == 'thin':
+        constraints = {'trailing': _plane((3, 100, 0), spin), 'leading': _plane((-1, -100, 0), spin)}
+    support, key = _support(box, layer, constraints, (1,)*len(constraints), budget,
+                               duration=duration, spin=spin)
+    if case == 'interface':
+        answer = D.enclose_component_interface(support, key, 'edge', **options)
     else:
-        if case in ('component', 'component-full', 'reverse'):
-            constraints = {'trailing': _plane((1, 1, 0), spin), 'leading': _plane((0, -1, 0), spin)}
-        support, key = _support(box, layer, constraints, (1,)*len(constraints), budget,
-                                   duration=duration, spin=spin)
-        if case == 'interface':
-            answer = D.enclose_component_interface(support, key, 'edge', **options)
-        else:
-            answer = D.enclose_component_wall(support, key, 1, end, endpoint=None, **options)
-        result = answer.record()
-        for name in ('inward', 'outward'):
-            result[name] = tuple(map(W._decode, result[name+'_volume_bounds_m3']))
+        answer = D.enclose_component_wall(support, key, 1, end, endpoint=None, **options)
+    result = answer.record()
+    for name in ('inward', 'outward'):
+        result[name] = tuple(map(W._decode, result[name+'_volume_bounds_m3']))
     signs = {name: _comparison(result[name], ref) for name, ref in (('inward', inward), ('outward', outward))}
     return dict(case=case, requested=float(width), leaves=result['leaves'], work=result['work_units'],
                 met=result['met'], within_width=all(hi-lo <= width for lo, hi in
@@ -168,9 +162,8 @@ def _passed(row):
 
 def measurements(budget):
     yield _sweep('box', Q(1, 1000), 8, budget)
-    for case in ('wall', 'wall-full', 'thin', 'component', 'component-full', 'reverse', 'interface'):
-        width = {'wall': Q(1, 4), 'wall-full': 4, 'thin': 4}.get(case, Q(1, 10**8))
-        yield _sweep(case, width, 2048 if case == 'wall' else 1024, budget)
+    for case in ('component', 'component-full', 'reverse', 'interface'):
+        yield _sweep(case, Q(1, 10**8), 1024, budget)
     for spin in (0, Q(1, 10)):
         for width in (Q(4096), Q(1024 if spin else 256)):
             yield _quarters(spin, width, budget)
@@ -619,20 +612,6 @@ class KnownAnswers(unittest.TestCase):
                 expected = tuple(O._dot(face[3], O._cross(omega, face[j])) for j in (1, 2, 0))
                 self.assertEqual(W._wall_velocities(face, omega), expected)
 
-    def test_whole_face_skips_a_side_with_no_flow_exactly(self):
-        budget, omega, dt = WorkBudget(64 << 20), (Q(0), Q(1, 5), Q(1, 7)), Q(1, 2)
-        for lower, upper in (((0, 0, 0), (2, 1, 1)), ((1, 0, 0), (2, 1, 1)), ((-1, 0, 0), (1, 1, 1))):   # touching, one way, both
-            cell = V.CartesianCell(lower, upper, budget=budget)
-            for axis in range(3):
-                for end in range(2):
-                    face = W._face(cell, axis, end)
-                    linear, corners = W._wall_velocities(face, omega), W._rectangle(face[4])
-                    sides = tuple(tuple(sign*v for v in linear) for sign in (-1, 1))
-                    values = [linear[0]*p[0]+linear[1]*p[1]+linear[2] for p in corners]
-                    self.assertEqual(W._whole_face(cell, axis, end, omega, dt),
-                                     (tuple(W._integral(W._clip2(corners, side), side)*dt for side in sides),
-                                      min(values)*max(values) >= 0), (lower, axis, end))
-
     def test_worker_measure_leaves_its_id_to_the_adopter(self):
         from unittest.mock import patch
 
@@ -671,6 +650,9 @@ class KnownAnswers(unittest.TestCase):
                 row = _sweep(case, Q(1, 1000), 8, budget)
                 self.assertTrue(_passed(row), row)
                 self.assertGreater(max(row[s]['lower'] for s in ('inward', 'outward')), 0)
+        # A wedge about 1.1 degrees wide that turns 2.9 degrees: eight leaves cannot make it narrow, only correct.
+        row = _sweep('thin', Q(1, 1000), 8, budget)
+        self.assertEqual({row[s]['containment'] for s in ('inward', 'outward')}, {'yes'}, row)
 
     def test_shell_and_octant(self):
         budget = WorkBudget(256 << 20)

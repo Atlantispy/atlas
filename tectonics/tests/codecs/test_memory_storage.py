@@ -27,6 +27,10 @@ from atlas_tectonics import (Rotation, boundary_motion, ThermalParameters,
     advect_thickness, TectonicsError)
 from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits, Compression, StoreError, StoreConflict
+if __package__ == 'codecs':
+    from fixtures.links import make_link
+else:
+    from ..fixtures.links import make_link
 
 THERMAL = ThermalParameters('synthetic', 'test only', 300, 1300, 1)
 ELASTIC = FlexureParameters('synthetic', 'test only', 12, 1, 0, 1, 1)
@@ -444,12 +448,8 @@ for path in sys.argv[1:]:
 
     def test_links_refused(self):
         link=Path(self.tmp.name)/'link.db'
-        try:link.symlink_to(self.path)
-        except OSError as exc:
-            if getattr(exc,'winerror',None)==1314:
-                self.skipTest('Windows account lacks symbolic-link privilege')
-            raise
-        with self.assertRaises(StoreError):ArrayStore(link,self.limits)
+        make_link(link,self.path)
+        with self.assertRaisesRegex(StoreError,'linked/reparse'):ArrayStore(link,self.limits)
 
     def test_metadata_identity(self):
         self.store.put(key('m'),{'a':np.ones(10)},{'unit':'m','time':0})

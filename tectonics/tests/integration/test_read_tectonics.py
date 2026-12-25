@@ -1,8 +1,7 @@
-"""Read-only bridge guards; optional retained-result check never generates data."""
+"""Read-only bridge guards, and one small saved run read back."""
 from contextlib import closing
 import hashlib
 import json
-import os
 from pathlib import Path
 import shutil
 import sqlite3
@@ -12,6 +11,10 @@ import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'tools'))
 import tectonics.tools.report.read_tectonics as reader
+if __package__ == 'integration':
+    from fixtures.w12_saved_run import saved_run
+else:
+    from ..fixtures.w12_saved_run import saved_run
 
 
 def hashes(root):
@@ -80,12 +83,14 @@ class ReaderGuards(unittest.TestCase):
             self.assertFalse((root/'bad-copy.sqlite').exists())
 
 
-@unittest.skipUnless(os.environ.get('ATLAS_UI_TEST_RUN'),'Set ATLAS_UI_TEST_RUN to an existing compatible W12 run; never generate one here')
 class RetainedResultTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.root=saved_run(cls)
+
     def test_actual_result_fields_masks_rows_identity_and_original_files_unchanged(self):
         import numpy as np
-        root=Path(os.environ['ATLAS_UI_TEST_RUN'])
-        name=os.environ.get('ATLAS_UI_TEST_REPORT','run-00002.json')
+        root,name=self.root,'run-00001.json'
         before=hashes(root)
         original=json.loads((root/name).read_text())['product']
         answer=reader.response(root,name)
@@ -108,11 +113,9 @@ class RetainedResultTests(unittest.TestCase):
                          'support.reservoir_surface_known')
         self.assertFalse(result['provenance']['simulation_run'])
         self.assertEqual(before,hashes(root))
-        print('retained read seconds:',result['provenance']['read_seconds'])
 
     def test_changed_report_and_missing_native_dependency_fail_closed(self):
-        root=Path(os.environ['ATLAS_UI_TEST_RUN'])
-        name=os.environ.get('ATLAS_UI_TEST_REPORT','run-00002.json')
+        root,name=self.root,'run-00001.json'
         with tempfile.TemporaryDirectory() as tmp:
             temp=Path(tmp)
             for file in ('case.json','native.sqlite',name):shutil.copyfile(root/file,temp/file)

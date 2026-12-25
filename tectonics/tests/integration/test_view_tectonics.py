@@ -1,13 +1,11 @@
-"""Bounded saved-time adapter guards; retained native data is opt-in only.
+"""Bounded saved-time adapter guards, and one small saved run viewed without writing to it.
 
 SPDX-License-Identifier: AGPL-3.0-only
-No simulation, checkpoint migration or writes to the nominated source run.
 """
 from contextlib import closing, contextmanager, nullcontext
 from copy import deepcopy
 import hashlib
 import json
-import os
 from pathlib import Path
 import sqlite3
 import sys
@@ -21,6 +19,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
 import tectonics.tools.report.read_tectonics as reader
 import tectonics.tools.run.tectonics_job as jobs
 import tectonics.tools.report.view_tectonics as view
+if __package__ == 'integration':
+    from fixtures.w12_saved_run import saved_run
+else:
+    from ..fixtures.w12_saved_run import saved_run
 
 
 def file_hashes(root):
@@ -256,12 +258,9 @@ class ViewGuards(unittest.TestCase):
             self.assertTrue(all(not path.exists() for path in copied_paths))
 
 
-@unittest.skipUnless(os.environ.get('ATLAS_UI_TEST_RUN'),
-    'Set ATLAS_UI_TEST_RUN to an existing compatible W12 run; no data is generated here')
 class RetainedViewTests(unittest.TestCase):
     def test_selected_saved_time_geometry_matches_verified_native_fields_without_source_writes(self):
-        root = Path(os.environ['ATLAS_UI_TEST_RUN'])
-        report = os.environ.get('ATLAS_UI_TEST_REPORT', 'run-00002.json')
+        root, report = saved_run(type(self)), 'run-00001.json'
         before = file_hashes(root)
         catalogue = view.response(root, report)
         self.assertEqual(catalogue['status'], 'ok', catalogue)

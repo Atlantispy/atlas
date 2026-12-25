@@ -12,14 +12,14 @@ from atlas_tectonics.integration.coupling import spatial_ale as A
 from atlas_tectonics.integration.geometry import differential_coupling as DC
 from atlas_tectonics.integration.geometry import differential_trace as T
 if __package__ == 'integration':
-    from fixtures.differential_fixtures import SEEDED, assert_seeded_run
+    from fixtures.seeded_run import seeded
 else:
-    from ..fixtures.differential_fixtures import SEEDED, assert_seeded_run
+    from ..fixtures.seeded_run import seeded
 SURFACES = {'face-a': (1, 'top')}
 SETTINGS = ['64', '1/10', '1/100', [10, 0, 3], 10000, 10000]
 
 
-@unittest.skipUnless(SEEDED, 'the query store needs PYTHONHASHSEED=0 from interpreter start; run by the test below')
+@seeded
 class SavedSolution(unittest.TestCase):
     def setUp(self):
         held = tempfile.TemporaryDirectory()
@@ -309,10 +309,6 @@ class Wiring(unittest.TestCase):
             calls = control_calls(module._advance_current_interval)
             self.assertIn(['endpoint_checkpoints'], [args[:1] for name, args, _ in calls
                                                     if name == 'iteration.saved_certify'])
-
-    @unittest.skipIf(SEEDED, 'already seeded')
-    def test_seeded_run(self):
-        assert_seeded_run(self, f'{__name__}.SavedSolution', 8)
 
 
 if __name__ == '__main__':

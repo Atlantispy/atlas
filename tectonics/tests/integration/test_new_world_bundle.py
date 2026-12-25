@@ -8,9 +8,7 @@ import copy
 import hashlib
 import io
 import json
-import os
 from pathlib import Path
-import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -22,6 +20,10 @@ import zipfile
 TOOLS = Path(__file__).resolve().parents[2] / 'tools'
 sys.path.insert(0, str(TOOLS))
 import tectonics.tools.run.new_world_bundle as bundle
+if __package__ == 'integration':
+    from fixtures.links import make_link
+else:
+    from ..fixtures.links import make_link
 
 job = bundle.job
 
@@ -685,14 +687,7 @@ class NewWorldBundleTests(unittest.TestCase):
         actual = self.root/'actual-temp'
         actual.mkdir()
         alias = self.root/'temp-link'
-        try:
-            if os.name == 'nt':
-                subprocess.run(['cmd', '/c', 'mklink', '/J', str(alias), str(actual)],
-                               capture_output=True, check=True)
-            else:
-                alias.symlink_to(actual, target_is_directory=True)
-        except (OSError, subprocess.CalledProcessError) as exc:
-            self.skipTest(f'OS cannot create a directory alias: {exc}')
+        make_link(alias, actual)
         with mock.patch.object(bundle.projects.tempfile, 'gettempdir', return_value=str(alias)):
             self.save()
             inspected = bundle.inspect_bundle(self.archive)

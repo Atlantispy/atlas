@@ -772,7 +772,7 @@
     {
       "id": "atlas.transport.chain-accuracy",
       "module": "tectonics/tests/integration/test_spatial_transport_accuracy.py",
-      "entry_point": "measurements, Chain, Stage1PLM, Stage2Wiring, Stage2Saves and Stage2SavesWiring",
+      "entry_point": "measurements, Chain, Stage1PLM, Stage2Wiring and Stage2Saves",
       "purpose": "Compare implicit transport with an independent recurrence, exact local accounts and continuous translation on a uniform chain, and verify opt-in conservative-plm accuracy, conservative-plm-gl3 flux-weighted position and time on both face axes and moving cuts, receipt mismatch reporting, compact mesh/graph reads and save/restore identity.",
       "process": "Offline material transport comparison",
       "owner": "Atlas tectonics",
@@ -1472,7 +1472,7 @@
         "release_state": "NOT_APPLICABLE",
         "debug_state": "NOT_APPLICABLE",
         "actual_enabled": "ON_WHEN_INVOKED",
-        "control": "Python unittest with PYTHONHASHSEED=0. Otherwise DerivedControlsWiring.test_seeded_run starts the seeded child and compares its reported count with unittest discovery for PressureAndTransportSaves."
+        "control": "Python unittest. The seeded decorator runs the class in a PYTHONHASHSEED=0 child when the interpreter was not started with that seed."
       },
       "on_failure": "Fail the regression test and resolve the discrepancy before landing.",
       "affected_by": [

@@ -7,10 +7,6 @@ SPDX-License-Identifier: AGPL-3.0-only
 from fractions import Fraction as Q
 from hashlib import sha256
 import json
-import os
-import re
-import subprocess
-import sys
 from types import SimpleNamespace
 
 from atlas_tectonics._private.codecs import partition_tables as P
@@ -82,17 +78,3 @@ def end_octant(budget):
     encoded = json.dumps(record, sort_keys=True).encode()
     bounds = SimpleNamespace(_json=encoded, bounds_id=ident('ale-bounds'), record=lambda: json.loads(encoded))
     return funding, bounds, support
-
-
-SEEDED = os.environ.get('PYTHONHASHSEED') == '0' and sys.flags.hash_randomization == 0
-
-
-def assert_seeded_run(case, target, expected_count):
-    """Run a seeded unittest target in a fresh PYTHONHASHSEED=0 subprocess and assert exact test count."""
-    env = dict(os.environ, PYTHONHASHSEED='0',
-               PYTHONPATH=os.pathsep.join(dict.fromkeys(p or os.getcwd() for p in sys.path)))
-    done = subprocess.run([sys.executable, '-B', '-m', 'unittest', '-q', target],
-                          env=env, capture_output=True, text=True, timeout=600)
-    case.assertEqual(done.returncode, 0, done.stderr[-2000:])
-    case.assertRegex(done.stderr, rf'\bRan {expected_count} tests?\b')
-    case.assertNotIn('skipped=', done.stderr)

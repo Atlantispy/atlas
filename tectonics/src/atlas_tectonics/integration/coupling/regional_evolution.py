@@ -185,7 +185,6 @@ class PreparedRegionalOwner:
                  plate_ids, creep_match, budget, volume_map,
                  component_registry=None, basal_side=None, material_quadrature=False):
         self._guard = None
-        self._closed = False
         self._material_quadrature = material_quadrature
         self._basal_side = basal_side
         self._registry = component_registry
@@ -209,7 +208,6 @@ class PreparedRegionalOwner:
 
     def _prepare_radial(self, native, sphere, moving, footprint, volume_map, *,
                         plate_ids, creep_match, budget):
-        self._native, self._budget = native, budget
         definition = native.descriptor()
         mapped = volume_map.record()
         radial = definition['rheology']['family'] == 'radial-3d-creep-plastic'
@@ -367,7 +365,6 @@ class PreparedRegionalOwner:
         if self._guard is not None:
             self._guard.__exit__(None, None, None)
             self._guard = None
-        self._closed = True
 
     def __enter__(self):
         return self
