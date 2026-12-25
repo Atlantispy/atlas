@@ -1534,10 +1534,13 @@ def _factors(top, cap, dt, stack, cancel, budget, policy, op_lease, later, held)
     # The matrix is dropped before the solve starts. The candidate is dropped before a direct factor. That gives back its
     # whole booking, but real memory only for the nc entries written.
     # The caller's booking (``held``) pays for part of the solve in the same way: on the ledger, but not in real memory.
+    # That booking, 64*width**2, also covers the gather of a matrix on disk. The meter doesn't count it.
+    if not isinstance(S,_WindowedCSC):
+        gather = 0
     room = real_room_bytes(budget)
     free = budget.available_bytes+null_lease.count
     if room is not None:
-        free = min(free, room+8*nc-(factor+max(32*nz, later)-need))
+        free = min(free, room+8*nc-(factor+max(32*nz+gather, later)-need))
     route = L2.select_coarse_route(nc, nz, pred, need, free, policy)
     direct = route == 'splu'
     if direct:
@@ -1549,9 +1552,6 @@ def _factors(top, cap, dt, stack, cancel, budget, policy, op_lease, later, held)
     amount = factor if direct else L2._bytes(nc,nz,8 if max(nc,nz)>_INDEX32_MAX else 4)
     matrix_lease = stack.enter_context(_ResizableLease(budget,category='heat-hho-twolevel-coarse'))
     matrix_lease.resize(amount)
-    # The caller's 64*width**2 scratch covers the gather on the ledger. The meter doesn't count that.
-    if not isinstance(S,_WindowedCSC):
-        gather = 0
     with _workspace(budget,32*nz,'heat-hho-coarse-work'), METER.burst(budget,amount+32*nz+gather):
         C = _coarse_matrix(S,d,packed,inc_ptr,inc_pairs,offsets,heights,widths,pairs,nz,cancel)
         del inc_ptr, inc_pairs, heights, widths

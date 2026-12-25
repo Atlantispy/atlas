@@ -3,6 +3,17 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev746 - 2026-12-25
+
+### Changed
+
+- When the heat matrix is read from disk, the real-memory test for the direct factor also counts the buffer that gathers its blocks. That matters only where building the coarse matrix needs more memory than the solve (#144).
+- A save that uses several earlier intervals at once records the newest first, so lists of references it already covers aren't read again (#144).
+
+### Tests
+
+- The material-volume test also shows that rounding to the nearest step would fail the check, and the heat memory test allows for a coarse matrix that needs more memory than the solve (#144).
+
 ## 0.1.0.dev745 - 2026-12-25
 
 ### Changed

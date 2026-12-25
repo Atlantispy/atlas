@@ -7,6 +7,7 @@ import json
 import math
 from time import perf_counter
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -522,9 +523,13 @@ class Stage1PLM(unittest.TestCase):
         policy = dict(max_relative_material_error=_enc(Q(1, 10**6)), max_l1_material_error_m3=_enc(Q(1, 10**3)),
                       max_relative_rebase=_enc(Q(1, 10**6)), max_l1_rebase_m3=_enc(Q(1, 10**3)))
         for tilt in (0, e, -e):
-            graph, rec, _, _ = step(starts, ends, [(0, 1, Q(1, 7)), (0, 2, Q(1, 3))],
-                                    {field: [starts[0]*(1+tilt), starts[1]*(1+e), starts[2]*(1-e)]}, Q(1, 10**9))
-            DM._transport_audit(graph, rec, {str(i): v for i, v in enumerate(starts)}, policy)
+            for wrong in (False, True) if not tilt else (False,):
+                short = ST._short
+                with mock.patch.object(ST, '_short', (lambda v, up=None, short=short: short(v)) if wrong else short):
+                    graph, rec, _, _ = step(starts, ends, [(0, 1, Q(1, 7)), (0, 2, Q(1, 3))],
+                                            {field: [starts[0]*(1+tilt), starts[1]*(1+e), starts[2]*(1-e)]}, Q(1, 10**9))
+                with self.assertRaisesRegex(TectonicsError, 'L1 contraction') if wrong else nullcontext():      # to the nearest fails
+                    DM._transport_audit(graph, rec, {str(i): v for i, v in enumerate(starts)}, policy)
 
     def test_t2_three_sector_ring(self):
         with threadpool_limits(1):
@@ -1244,7 +1249,6 @@ class Stage2Wiring(unittest.TestCase):
 
     def test_stage2_shell_cut_midpoint_two_way_and_signs(self):
         from types import SimpleNamespace
-        from unittest import mock
         from atlas_tectonics.integration.coupling import spatial_owner as SO
         from atlas_tectonics.integration.geometry import circular_moments as CM
         from atlas_tectonics.integration.geometry import differential_geometry as G
@@ -1509,7 +1513,6 @@ class Stage2Wiring(unittest.TestCase):
         from pathlib import Path
         import tempfile
         from types import SimpleNamespace
-        from unittest import mock
         from atlas_tectonics._private.codecs import mesh_tables as M
         from atlas_tectonics._private.codecs.compact_contracts import proofs
         from atlas_tectonics._private.codecs.compact_store import CompactMeshStoreV3
@@ -1795,7 +1798,6 @@ class Stage2Wiring(unittest.TestCase):
         from pathlib import Path
         import tempfile
         from types import SimpleNamespace
-        from unittest import mock
         from atlas_tectonics._private.integration import fresh_interval_driver as FID
         from atlas_tectonics._private.integration.geometry import runtime_spatial_fixture as RSF
         from atlas_tectonics._private.integration.heat.heat_interval_spec import POLICY
@@ -1914,7 +1916,6 @@ class Stage2Saves(unittest.TestCase):
         from pathlib import Path
         import tempfile
         from types import SimpleNamespace
-        from unittest import mock
         import numpy as np
         from atlas_tectonics._private.codecs.compact_contracts import proofs, proving
         from atlas_tectonics._private.integration.heat.heat_interval_spec import POLICY

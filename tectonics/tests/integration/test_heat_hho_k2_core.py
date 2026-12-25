@@ -2384,9 +2384,9 @@ class DirectHeat(unittest.TestCase):
                     record, ov = p.factors.record, p.factors.blocks.overlap
                     windowed = isinstance(p.S, core._WindowedCSC)
                     # All the memory a direct solve holds, whatever the ledger has already set aside.
-                    price = (core._native_factor_bytes(record['nc'], record['nz'], record['pred_nnz'])+p.solve_bytes
+                    price = (core._native_factor_bytes(record['nc'], record['nz'], record['pred_nnz'])+max(32*record['nz'], p.solve_bytes
                              +core._direct_krylov_bytes(p.S.shape[0], p.S, ov)+(p.S.window_bytes if windowed else 0)
-                             +(0 if p.top.cursor is None else min(asm.K_store.window_bytes, 8*asm.K_store.shape[0])))
+                             +(0 if p.top.cursor is None else min(asm.K_store.window_bytes, 8*asm.K_store.shape[0]))))
                     with core.solve(p, old, np.zeros_like(old), {}) as result:
                         return record, need, room, result.linear_T[0].copy(), price
 
