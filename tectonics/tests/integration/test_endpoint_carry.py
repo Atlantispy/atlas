@@ -175,6 +175,35 @@ class EndpointCarry(unittest.TestCase):
         self.assertFalse(hasattr(denied.exception, 'circulation_failure'))
         self.assertIn('circulation replay omitted', denied.exception.__notes__[-1])
 
+    def test_a_measure_leaves_no_decoded_history_for_the_next(self):
+        original, held = ALE.ComponentVolumeQueries.measure, []
+
+        def decode(queries, key, **kwargs):
+            held.append((len(D._history_rows), len(D.W._history_digests)))
+            D._history(D._history_record((((Q(1, 7), Q(2, 9), Q(3, 11)), Q(1)),)))     # as a measure's own rows are read
+            return original(queries, key, **kwargs)
+
+        with patch.object(ALE.ComponentVolumeQueries, 'measure', decode):
+            _bounds(self.funding, self.new, self.budget)
+        self.assertEqual(held[1:], [(0, 0)])
+        self.assertEqual((D._history_rows, D.W._history_digests), ({}, {}))
+
+    def test_packed_receipts_write_the_record_canonical_json_would(self):
+        rows = {_ident(str(n)): dict(n=n, text=str(n)*400) for n in range(40)}
+        with patch.object(LIVE_SPATIAL.PackedReceipts, 'GROUP', 4096):
+            packed = LIVE_SPATIAL.PackedReceipts(lambda size: None)
+            for ident, row in rows.items():
+                packed[ident] = row
+            self.assertGreater(len(packed._groups), 4)
+            self.assertEqual([packed.get(ident) for ident in rows], list(rows.values()))
+            self.assertIsNone(packed.get('absent'))
+            record = dict(cells=[1], physical_measure_receipts=packed, schema='s')
+            with LIVE_SPATIAL.encoded_record(record, self.budget) as encoded:
+                self.assertEqual(encoded, D.canonical_json(dict(record, physical_measure_receipts=rows)))
+            record['physical_measure_receipts'] = LIVE_SPATIAL.PackedReceipts(lambda size: None)
+            with LIVE_SPATIAL.encoded_record(record, self.budget) as encoded:
+                self.assertEqual(encoded, D.canonical_json(dict(record, physical_measure_receipts={})))
+
     def test_reopened_router(self):
         budget = self.budget
         ordinary = _bounds(self.funding, self.new, budget)
@@ -633,16 +662,6 @@ class EndpointCarry(unittest.TestCase):
                 _bounds(self.funding, self.new, self.budget, store, leaves=129)
                 self.assertEqual([c.kwargs['endpoint'] for c in measured.call_args_list], ['start', 'end'])
 
-    def test_strip_effort_matches_the_copying_form(self):
-        from atlas_tectonics._validation import strip_effort, without_effort
-        listed = D.DifferentialMeasure._EFFORT[1]
-        row = dict(met=True, work_units=3, leaves=2, segments=[dict(leaves=1, kept=[1]), dict(kept=2)],
-                   moving_interface_moments=dict(attempt_leaves=4, kept=1))
-        want, mine = without_effort(row, listed), deepcopy(row)
-        strip_effort(mine, listed)
-        self.assertEqual(mine, want)
-        self.assertEqual(row['segments'][0]['leaves'], 1)
-
     def test_wall_row_returned_directly_matches_the_issued_measure(self):
         row = deepcopy(self.old)
         del row['current_geometry_id']                       # an interval support, as the enclosure routes
@@ -715,14 +734,6 @@ class EndpointCarry(unittest.TestCase):
         self.assertIsNot(apart[1]['face'], first[1]['face'])
         self.assertIsNot(back[1]['face'], first[1]['face'])
         self.assertEqual(other, D.enclose_component_wall(support, _ident('ext0'), 2, 1, **ask))
-        failure = ALE._missing_neighbour_error('a', 'b', (Q(0), Q(1)), 'face', dict(physical_certificate_id=first[0]),
-                                               {}, {}, {first[0]: first[1]}).physical_stream_failure['measure']
-        self.assertEqual(failure, first[1])
-        for path in ((), ('origin_m',), ('coordinate_bounds_m',), ('coordinate_bounds_m', 0), ('coordinate_bounds_m', 0, 0)):
-            mine, held = failure['face'], first[1]['face']
-            for key in path:
-                mine, held = mine[key], held[key]
-            self.assertIsNot(mine, held)
 
     def test_refusals(self):
         with self.store() as store:

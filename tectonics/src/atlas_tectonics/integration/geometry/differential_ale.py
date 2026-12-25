@@ -14,7 +14,6 @@ SPDX-License-Identifier: AGPL-3.0-only
 """
 from collections import deque
 from contextlib import ExitStack, nullcontext
-from copy import deepcopy
 from fractions import Fraction as Q
 from itertools import islice, product
 from time import perf_counter
@@ -31,8 +30,8 @@ from . import volume as V
 from . import wall_measures as W
 from atlas_tectonics.integration.coupling.regional_inventory import _width
 from atlas_tectonics.integration.coupling.routing_views import RoutingArena, SupportRoutingRows
+from atlas_tectonics._private.integration.geometry.live_spatial_patch import PackedReceipts
 from atlas_tectonics.integration.resources import canonical_json
-from atlas_tectonics._validation import strip_effort as _strip
 
 
 def _pair(record, name):
@@ -298,13 +297,10 @@ def _missing_neighbour_error(donor, receiver, bounds, identity, metadata, cells,
     present = [cells[key] for key in (donor, receiver) if key in cells]
     support_ids = {cell.get('support_id') for cell in present}
     try:
-        measure = receipts.get(metadata.get('physical_certificate_id'))
-        if type(measure) is dict and 'face' in measure:
-            measure = dict(measure, face=deepcopy(measure['face']))     # kept walls of one box share their face rows
         error.physical_stream_failure = dict(donor=donor, receiver=receiver,
             volume_bounds_m3=list(map(D._qtext, bounds)), face_identity=identity, metadata=metadata,
             cells=present, supports=[supports[key] for key in support_ids if key in supports],
-            measure=measure)
+            measure=receipts.get(metadata.get('physical_certificate_id')))
     except Exception as capture_error:
         _capture_incomplete(error, capture_error)
     error.add_note('face_identity='+str(identity)+' donor='+str(donor)+' receiver='+str(receiver))
@@ -955,9 +951,10 @@ def _enclose(partition, interval, funding, collar, source_flow_stage, *, native_
     native, directed = native_measures.record(), native_directed_volumes.record()
     stock_record = finite_stock_state.record()
     stocks = {r['stock_id']: r for r in stock_record['stocks']}
-    cells, receipts = {}, {}
+    cells = {}
     def keep(row, width=None):
         arena._retain(128+(_width(row) if width is None else width), category='differential-ale-output-views')
+    receipts = PackedReceipts(lambda size: arena._retain(size, category='differential-ale-output-views'))
     support_rows = SupportRoutingRows(partition.supports, budget, arena)
     components, component_keys = {}, {}
     native_boxes = collar.cell_geometries()
@@ -975,33 +972,30 @@ def _enclose(partition, interval, funding, collar, source_flow_stage, *, native_
         _observer._endpoint_checkpoints = interface_saves     # it tells a restored contact from a measured one
 
     def retain(measure, *, save_interface=False, row_width=None):
+        D._reset_history()      # each measure decodes its own support rows; these tables would keep all of them
         direct = type(measure) is tuple          # a wall this parent enclosed: its id and its own row, never issued
         if direct:
             ident, row = measure
+            try:
+                # This row until the next, and the face rows of one grid box that the wall owner keeps.
+                support_rows.hold_measure(4096+7*(_width(row) if row_width is None else row_width))
+            except BaseException:
+                row.clear()                      # nothing funds this row once the wall's own arena has gone
+                raise
         else:
             row = support_rows.measure_record(measure)
-
-        def book():
-            try:
-                keep(row, row_width)
-            except BaseException:
-                if direct:
-                    row.clear()                  # nothing funds this row once the wall's own arena has gone
-                raise
         if not row['met']:
             # Complete replay inputs use prepaid failure capacity. Their leases
             # remain live with the error/traceback until the writer is finished.
-            book()
+            keep(row, row_width)
             raise _unmet_measure_error(row, support_rows, budget)
         if save_interface and interface_saves is not None:
             interface_saves.interface_after(measure, row['work_units'], budget)
-        # Retain the numerical evidence once; component/face rows refer to it.
+        # Pack the numerical evidence once, without its counts of work; component/face rows refer to it.
         if not direct:
             ident = D._effort_id(measure, row) if type(measure) is D.DifferentialMeasure else measure.measure_id
         if ident not in receipts:
-            book()
-            keep(ident)
-            receipts[ident] = row
+            receipts[ident] = D._without(row, D.DifferentialMeasure._EFFORT[1])
         return ident, row
 
     streams = _Streams(cells, support_rows, receipts, keep)
@@ -1132,10 +1126,7 @@ def _enclose(partition, interval, funding, collar, source_flow_stage, *, native_
             polynomial_id = polynomial.polynomial_id
             if polynomial_id not in receipts:
                 with budget.reserve(65536+8*len(polynomial._json), category='component-normal-decode'):
-                    polynomial_record = polynomial.record()
-                    keep(polynomial_record)
-                    keep(polynomial_id)
-                    receipts[polynomial_id] = polynomial_record
+                    receipts[polynomial_id] = D._without(polynomial.record(), D.DifferentialMeasure._EFFORT[1])
             add(key, port(flat, axis, end, True), _pair(measured, 'outward_volume_bounds_m3'),
                 dict(contact=key, native=face['face_id'], inward=True), physical_certificate_id=ident)
             add(port(flat, axis, end, False), key, _pair(measured, 'inward_volume_bounds_m3'),
@@ -1155,7 +1146,7 @@ def _enclose(partition, interval, funding, collar, source_flow_stage, *, native_
         direct = type(measure) is tuple
         ident, row = retain(measure, row_width=box_owner.row_width if direct else None)
         if direct:
-            box_owner._remember_wall(axis, end, receipts[ident])    # the row that is held, if this id was met before
+            box_owner._remember_wall(axis, end, row)
         return ident, row
     try:
         ownership = _route_exterior_surfaces(components, component_keys, boxes, native_at, excluded_at,
@@ -1178,9 +1169,6 @@ def _enclose(partition, interval, funding, collar, source_flow_stage, *, native_
     if interface_saves is not None:
         interface_saves.flush()
 
-    # Each receipt is this call's own decode, booked when kept, and every reader of its counts has finished.
-    for receipt in receipts.values():
-        _strip(receipt, D.DifferentialMeasure._EFFORT[1])
     result = dict(schema='atlas.source-bound-spatial-ale-bounds.v1',
         physical_geometry_family='differential-plate-component-partition-v1',
         funding_id=funding.funding_id, source=p['source'], collar_plan_id=collar.plan_id,

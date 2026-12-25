@@ -428,14 +428,16 @@ class SupportRoutingRows:
                 self._compact_nodes[index], self._compact_lengths[index],
                 self._compact_capacities[index])
 
-    def measure_record(self, measure):
-        size = 4096+_measure_decode_size(measure)
+    def hold_measure(self, size):
         if size > self._measure_capacity:
             self._measure_lease.add(size-self._measure_capacity,
                 category='routing-measure-decode')
             self._measure_capacity = size
-        # Retained receipt rows are charged by their caller. Only one current
-        # unretained row needs this high-water capacity. Decoder input is scoped
+
+    def measure_record(self, measure):
+        self.hold_measure(4096+_measure_decode_size(measure))
+        # Only one decoded row is current at a time: its caller packs what it
+        # keeps, so this high-water capacity covers it. Decoder input is scoped
         # to this call on success; an escaping traceback retains its lease.
         decoder = ExitStack()
         try:

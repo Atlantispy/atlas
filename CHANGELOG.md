@@ -3,6 +3,17 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev777 - 2026-12-25
+
+### Changed
+
+- The geometry stage uses less memory. It now keeps each finished wall or volume measurement as packed bytes instead of a fully decoded record, and writes the finished enclosure into one buffer. Saves and results are byte-for-byte the same. (#145)
+- Each measurement now clears the decoded rotation history left by the one before it. Those tables grew for the whole stage and were never reused between measurements. (#145)
+
+### Removed
+
+- `strip_effort` in `_validation.py`, which nothing uses any more. `without_effort` does the same job. (#145)
+
 ## 0.1.0.dev776 - 2026-12-25
 
 ### Fixed

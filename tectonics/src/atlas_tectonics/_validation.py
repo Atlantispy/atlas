@@ -271,25 +271,6 @@ def _drop_effort(node, path):
     return node
 
 
-def strip_effort(record, listed):
-    """Delete the listed paths from a decoded record that nothing else holds; without_effort is the copying form."""
-    for path in listed:
-        _strip(record, path)
-
-
-def _strip(node, path):
-    head, rest = path[0], path[1:]
-    if type(node) is dict:
-        for key in tuple(node) if head == '*' else (head,) if head in node else ():
-            if rest:
-                _strip(node[key], rest)
-            else:
-                del node[key]
-    elif type(node) is list and head == '*' and rest:
-        for item in node:
-            _strip(item, rest)
-
-
 def _float_quanta(value):
     """Exact 2^-1074 units of an already-rounded finite binary64 operand."""
     numerator, denominator = float(value).as_integer_ratio()

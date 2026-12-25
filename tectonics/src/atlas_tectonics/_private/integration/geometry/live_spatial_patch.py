@@ -4,8 +4,10 @@ Apply these exact source seams after the compact Step 7 transformations. The
 shared dictionaries below remain inside their original producer frames; no
 new public record or unowned result is issued.
 """
+import io
 import sys
 import weakref
+import zlib
 
 import numpy as np
 
@@ -607,6 +609,13 @@ class ReceiptSpan:
         self.spans = None
         self.full = None
 
+    @property
+    def size(self):
+        return len(self.view)
+
+    def write_to(self, out):
+        out.write(self.view)
+
     def _ensure_spans(self, record, certificate):
         from atlas_tectonics._private.codecs import compact_restart_patch as codec
         if self.spans is not None:
@@ -687,6 +696,62 @@ class ReceiptSpan:
         return self.full
 
 
+class PackedReceipts:
+    """The receipt table of an enclosure still being measured: each row's canonical bytes, deflated in groups.
+
+    Neighbouring rows repeat most of their text. Ids are ASCII, each set once. ``keep`` books what is held, for the enclosure's lifetime.
+    """
+    GROUP = 1 << 18
+
+    def __init__(self, keep):
+        self._keep, self._at, self._groups, self._open = keep, {}, [], bytearray()
+        keep(3*self.GROUP)      # the open group and one group's deflate or inflate
+
+    def __contains__(self, ident):
+        return ident in self._at
+
+    def __setitem__(self, ident, row):
+        body = canonical_json(row)
+        self._keep(512 + 3*max(0, len(body)-self.GROUP))
+        if len(self._open)+len(body) > self.GROUP and self._open:
+            packed = zlib.compress(self._open, 1)
+            self._keep(64+len(packed))
+            self._groups.append(packed)
+            self._open = bytearray()
+        self._at[ident] = len(self._groups), len(self._open), len(self._open)+len(body)
+        self._open += body
+
+    def _group(self, index):
+        return self._open if index == len(self._groups) else zlib.decompress(self._groups[index])
+
+    def get(self, ident):
+        if ident not in self._at:
+            return None
+        index, first, last = self._at[ident]
+        return json.loads(self._group(index)[first:last])
+
+    @property
+    def size(self):
+        return max(2, 1 + sum(len(ident)+4+last-first for ident, (_, first, last) in self._at.items()))
+
+    def write_to(self, out):
+        """Write the table as canonical JSON at ``out``'s position: rows in id order, each group inflated once."""
+        starts, at = {}, out.tell()+1
+        out.write(b'{')
+        for ident in sorted(self._at):
+            starts[ident] = at
+            _, first, last = self._at[ident]
+            at += len(ident)+4+last-first
+        current = None
+        for ident, (index, first, last) in self._at.items():
+            if index != current:
+                current, group = index, self._group(index)
+            out.seek(starts[ident])
+            out.write(b'"%s":%s,' % (ident.encode(), group[first:last]))
+        out.seek(at-bool(starts))
+        out.write(b'}')         # over the last row's comma
+
+
 def materialize_receipts_record(graph):
     """Full-codec fallback for a layout that cannot borrow the original graph spans."""
     receipts = graph.get('physical_measure_receipts') if type(graph) is dict else None
@@ -697,18 +762,28 @@ def materialize_receipts_record(graph):
 
 @contextmanager
 def encoded_record(record, budget):
-    """Lend canonical_json(record), copying receipts borrowed by ``shared_read`` as the canonical bytes they are."""
+    """Lend canonical_json(record), writing receipts held as canonical bytes (borrowed or packed) as they are."""
     name = 'physical_measure_receipts'
     receipts = record.get(name)
-    if type(receipts) is not ReceiptSpan:
+    if type(receipts) not in (ReceiptSpan, PackedReceipts):
         yield canonical_json(record)
         return
     # An issued record always has members that sort on both sides of its receipts.
     before = canonical_json({key: value for key, value in record.items() if key < name})
     after = canonical_json({key: value for key, value in record.items() if key > name})
-    with workspace(budget, 65536 + 2*(len(before) + len(after)) + len(receipts.view)):
-        yield b''.join((memoryview(before)[:-1], b',"physical_measure_receipts":', receipts.view,
-                        b',', memoryview(after)[1:]))
+    joint = b',"physical_measure_receipts":'
+    size = len(before) + len(joint) + receipts.size + len(after) - 1
+    with workspace(budget, 65536 + 2*(len(before) + len(after)) + receipts.size):
+        out = io.BytesIO()
+        out.seek(size-1)
+        out.write(b'}')         # the whole length at once, so the buffer never grows by copying
+        out.seek(0)
+        out.write(memoryview(before)[:-1])
+        out.write(joint)
+        receipts.write_to(out)
+        out.write(b',')
+        out.write(memoryview(after)[1:])
+        yield out.getvalue()
 
 
 @contextmanager
