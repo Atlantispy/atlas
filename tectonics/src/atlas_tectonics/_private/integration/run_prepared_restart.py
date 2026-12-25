@@ -214,10 +214,10 @@ def _historical_inputs_api():
     return historical_input_contract
 
 
-def load_historical_inputs(workspace, binding):
+def load_historical_inputs(workspace, binding, save_root=None):
     api = _historical_inputs_api()
     try:
-        return api.load(workspace, binding)
+        return api.load(workspace, binding, save_root)
     except api.HistoricalInputsRefused as error:
         raise RestartRefused(str(error)) from error
 
@@ -293,7 +293,8 @@ class RestartSources:
         self.workspace = ordinary(row['workspace'], directory=True)
         self.native_root = self.path(row['native_root'], directory=True)
         self.import_roots = tuple(self.path(p, directory=True) for p in row['import_roots'])
-        self.historical_inputs = load_historical_inputs(self.workspace, row['historical_inputs'])
+        self.historical_inputs = load_historical_inputs(self.workspace, row['historical_inputs'],
+                                                        getattr(profile, 'save_root', None))
         for root in (self.native_root, *self.import_roots):
             if str(root) not in sys.path:
                 sys.path.insert(0, str(root))

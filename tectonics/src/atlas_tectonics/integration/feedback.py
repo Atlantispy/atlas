@@ -484,7 +484,8 @@ def coupled_interval(sphere, moving, inputs, *, interval, parent=None, outer_ite
                                   json.dumps(changes))
         omega, balance_id = result.omega_rad_s.copy(), result.balance_id
         increments, ceilings = new, bounds
-        term = result = None        # the belts' memory, before the next solve builds its own
+        term = result = strength = None        # their memory, before the next solve builds its own
+        del columns
     raise FeedbackRefused('the coupled interval did not converge in %d outer iterations' % outer_iterations,
                           NONCONVERGED, json.dumps(changes))
 

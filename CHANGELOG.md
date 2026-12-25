@@ -3,14 +3,29 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev723 - 2026-12-25
+
+### Fixed
+
+- **A run's historical-inputs file must again be inside its workspace.** dev721 let any run profile name that file by any path. Now only a moved save can use a full path, and the file must be inside that save (#144).
+- A finished interval file is now checked without writing out every earlier interval it depends on. dev722 stopped one such list, but the check still built another to work out the file's SHA-256. The SHA-256 is the same (#144).
+- A run with the older catalogue format can again add two intervals through one open store. dev722 stopped the second one. Atlas itself opens the store again for each interval, so its own runs weren't affected (#144).
+- If memory is too short to list earlier intervals' blocks, Atlas no longer keeps an empty entry for each interval (#144).
+- When a declared list of heat limits has one that is too small and a later one that can't be read, the message again names the one that is too small. dev722 reported the unreadable one (#144).
+- The boundary-force calculation lets go of the previous pass's strengths before it starts the next (#144).
+
+### Performance
+
+- The check before each interval no longer works out the SHA-256 of the starting state's record when nothing uses it, and a check of the first interval no longer encodes that record again (#144).
+
 ## 0.1.0.dev722 - 2026-12-25
 
 ### Fixed
 
-- **Calculations without a budget no longer use more memory than is free.** Since dev714 they were always allowed at least 256 MiB, even when less was free above the 2 GiB Atlas leaves for the machine. They now get what is free. If nothing is, they stop with a message, and so does an interval export (#144).
+- **Coupled steps, ledger steps and exports without a budget no longer use more memory than is free.** Since dev714 they were always allowed at least 256 MiB, even when less was free above the 2 GiB Atlas leaves for the machine. They now get what is free. If nothing is, they stop with a message. Where `ATLAS_RESOURCES` sets the memory, they use what it says. Other calculations without a budget still get 256 MiB (#144).
 - Saving an interval now also counts what Atlas keeps for each earlier file while it looks for blocks that were already saved: 2 KiB a file, as well as the ids. In a run with many small intervals, that was most of the memory used (#144).
-- Checking a finished interval file before it joins the run no longer lists every earlier interval it depends on. The file stores them as ranges, and they now stay ranges (#144).
-- A pressure result saved partway through an interval by dev719 or earlier keeps its long torque ranges when the interval is resumed. New ones are short. The dev720 entry didn't say so (#144).
+- Checking a finished interval file before it joins the run no longer turns the ranges of earlier intervals it depends on into a full list and back (#144).
+- A pressure result saved partway through an interval by dev719 or earlier keeps its long torque ranges when the interval is resumed. New ones are rounded. The dev720 entry didn't say so (#144).
 
 ### Performance
 
@@ -20,7 +35,7 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 
 ### Fixed
 
-- **A finished interval run can be extended after updating Atlas.** `chain_restart.py --extend-to` refused a finished save on a newer version, or on a checkout, unless you still had the old package and a reviewed record of every changed file. An unfinished save could already continue. Now both can: the finished intervals stay as they are, and the new ones run on the new version. The journal records the update and marks the run as diagnostic (#144).
+- **A finished interval run can be extended after updating Atlas.** `chain_restart.py --extend-to` refused a finished save on a newer version, or on a checkout, unless you still had the old package and a reviewed record of every changed file. An unfinished save could already continue. Now both can: the finished intervals stay as they are, and the new ones run on the new version. The journal records the update and marks the run as diagnostic. A finished save on a checkout of the same version can be extended too. That isn't an update, so none is recorded, and Atlas doesn't check whether the checkout's shared code has changed (#144).
 - **A moved save that carries its own package can continue on another copy of Atlas.** Atlas noted the full path of the save's historical-inputs file, then refused to read it because the path wasn't relative (#144).
 - **A continued save keeps its own thread counts.** Runs started by the queue record one maths thread per process. Continuing one outside the queue stopped, because the new launch didn't name those settings (#144).
 
@@ -28,7 +43,7 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 
 ### Fixed
 
-- **Saved torque ranges no longer grow long.** After the second interval of a real run, each end of the wall torque range took about 202,000 bits, the longest numbers in the certified force record. They are now rounded outwards when saved, by less than 1 part in 2^126 of the range's own width, so the true torque stays inside. The torques and error limits the solver uses don't change (#144).
+- **Saved torque ranges are rounded, so they no longer grow long.** After the second interval of a real run, each end of the wall torque range took about 202,000 bits, the longest numbers in the certified force record. They are now rounded outwards when saved, by less than 1 part in 2^126 of the range's own width, so the true torque stays inside. The torques and error limits the solver uses don't change. A range stays as it was if both ends are equal, or if rounding would take it over its limit or an end past zero (#144).
 
 ## 0.1.0.dev719 - 2026-12-25
 
@@ -48,7 +63,7 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 ### Fixed
 
 - **A save can now follow more than about 14,700 earlier intervals.** The last record in each interval's file listed every earlier interval it depends on, with a 64-character identity each, and a record can't pass 1 MiB. It now lists them as ranges, as the run's catalogue has done since dev704, and the catalogue holds the identities. On made-up histories of small intervals, saving and reopening worked after 14,700 and 20,000 intervals. Other steps of a run still slow down and use more memory as it gets longer, so this alone doesn't make a run that long possible (#144).
-- Files sealed by older versions still open, and one that was waiting to be adopted still can be. If a run's intervals depend on earlier ones with many gaps, the list is longer: with a gap after every one, the limit is near 150,000 intervals.
+- Files sealed by older versions still open, and one that was waiting to be adopted still can be. If a run's intervals depend on earlier ones with many gaps, the list is longer: with a gap after every one, the limit is near 145,000 intervals.
 - Exporting a result no longer refuses a run or adoption record over 1 MiB. A run record passes that near 3,000 intervals.
 
 ## 0.1.0.dev716 - 2026-12-25
@@ -64,7 +79,7 @@ review and scientific acceptance are separate outcomes. No entry claims acceptan
 ### Changed
 
 - **Saving an interval in a long run spends less time looking back at earlier intervals.** Atlas checks whether each new block was already saved. It used to search each earlier interval's list in turn. It now merges those lists into one sorted list, once per save. Before finishing a save, it also used to open the earlier files it depends on twice more, just to check them. Those checks are gone. With 300 earlier intervals of about 3,800 blocks each, adding 3,800 new blocks took 0.35 s instead of 3.2 to 3.6 s, and finishing the save took about 0.1 s instead of 0.7 to 0.9 s. Listing the earlier files' ids still takes time that grows with the run (#144).
-- Saved files and catalogues are identical to those of the old code. If there isn't enough memory for the merged list, Atlas searches each interval's own list, or the file itself, as before. The lists now use the run's own memory budget, not the fixed 256 MiB kept for reused data. If the save itself needs that memory, the lists give it back and Atlas asks the files. Asking a file about a saved record no longer reads the record, which had left 8 MiB booked for each file. So a save can finish with less free memory than before, though much more slowly: with 300 earlier intervals, whole saves finished with 45 to 70 MB free, where the old code ran out.
+- Saved files and catalogues are identical to those of the old code. If there isn't enough memory for the merged list, Atlas searches each interval's own list, or the file itself, as before. The lists now use the run's own memory budget, not the fixed 256 MiB kept for reused data. If the save itself needs that memory, the lists give it back and Atlas asks the files. Asking a file about a saved record no longer reads the record, which needed 8 MiB each time and kept up to 4 MiB of records for each open file. So a save can finish with less free memory than before, though much more slowly: with 300 earlier intervals, whole saves finished with 45 to 70 MB free, where the old code ran out.
 - If an earlier interval's file is deleted while a new one is being saved, the new interval is still added, and Atlas reports the missing file when the run is next opened. The run can't be opened until the file is restored.
 
 ## 0.1.0.dev714 - 2026-12-24

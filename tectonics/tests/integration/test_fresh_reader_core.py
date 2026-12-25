@@ -42,10 +42,18 @@ class MovedSaveTests(unittest.TestCase):
             row = dict(workspace=str(root/'was'), native_root='native',
                        historical_inputs=dict(path='ac/inputs.json', sha256=sha256(raw).hexdigest()))
             moved = relocate_profile(row, str(root/'was'), str(root/'now'), str(root/'site/native'))
-            got = reader.RUN.load_historical_inputs(Path(moved['workspace']), moved['historical_inputs'])
+            load, site, inputs = reader.RUN.load_historical_inputs, Path(moved['workspace']), moved['historical_inputs']
+            got = load(site, inputs, str(root/'now'))
             self.assertEqual((got.path, got.workspace), (root/'now/ac/inputs.json', root/'site'))
             with self.assertRaisesRegex(reader.RUN.RestartRefused, 'SHA-256 mismatch'):
-                reader.RUN.load_historical_inputs(root/'site', dict(moved['historical_inputs'], sha256=pin))
+                load(site, dict(inputs, sha256=pin), str(root/'now'))
+            # Only the moved save's own file goes by a full path; any other stays inside the workspace.
+            for path, at in ((inputs['path'], None), (inputs['path'], str(root/'site')),
+                             ('../now/ac/inputs.json', None), ('../now/ac/inputs.json', str(root/'now')),
+                             (str(root/'site/../now/ac/inputs.json'), str(root/'now'))):
+                with self.subTest(path=path, save_root=at), self.assertRaisesRegex(
+                        reader.RUN.RestartRefused, 'Invalid historical input|escapes its folder'):
+                    load(site, dict(inputs, path=path), at)
 
 
 def _scope():

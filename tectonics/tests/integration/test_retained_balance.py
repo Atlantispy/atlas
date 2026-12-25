@@ -175,7 +175,7 @@ class RetainedBalanceTests(unittest.TestCase):
         F = reader.F
         with tempfile.TemporaryDirectory() as tmp:
             verdict = dict(schema=F.VERDICT_SCHEMA, widths={}, retained_balance={'accounted': _values(1)})
-            pin = F._record_sha(verdict)
+            pin = sha256(F.canonical(verdict)).hexdigest()
             receipt = dict(reused_initial_cache=dict(verdict_sha256=pin))
             path = F.verdict_path(tmp, 0)
             path.write_bytes(F.canonical(verdict))
@@ -186,7 +186,7 @@ class RetainedBalanceTests(unittest.TestCase):
             with self.assertRaisesRegex(F.FreshRefused, 'recorded SHA-256'):
                 reader._parent_evidence(tmp, receipt, None)
             gate = dict(parent_verdict=verdict, parent_adopted=dict(verdict_sha256=pin),
-                        lineage=dict(records=[dict(verdict_sha256=F._record_sha(verdict))]))
+                        lineage=dict(records=[dict(verdict_sha256=sha256(F.canonical(verdict)).hexdigest())]))
             with self.assertRaisesRegex(reader.ReaderRefused, 'differs from its adoption'):
                 reader._parent_evidence(tmp, {}, gate)
 

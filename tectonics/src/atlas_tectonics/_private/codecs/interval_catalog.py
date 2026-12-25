@@ -160,11 +160,14 @@ class CatalogEntry:
             return self.references.intervals()
         return (i for i, _ in self.references)
 
+    def reference_ranges(self):
+        return (self.references.ranges if type(self.references) is References
+                else _ranges(i for i, _ in self.references))
+
     def to_wire(self, schema=CATALOG_SCHEMA):
         """Full pairs, as run records and older catalogs hold them; ranges only inside a range catalog."""
         if schema == RANGE_SCHEMA:
-            references = {'reference_ranges': self.references.ranges if type(self.references) is References
-                          else _ranges(self.reference_intervals())}
+            references = {'reference_ranges': self.reference_ranges()}
         else:
             references = {'references': [list(p) for p in self.references]}
         return {name: getattr(self, name) for name in (
@@ -224,7 +227,7 @@ def extended(workflow_id, schema, entries, entry):
         # entry refers to its own position or a later one.
         seals = entries[-1].references.seals if entries else []
         seals[entry.interval:] = [entry.logical_seal]
-        entry = replace(entry, references=References(_ranges(entry.reference_intervals()), seals))
+        entry = replace(entry, references=References(entry.reference_ranges(), seals))
     return Catalog(workflow_id, entry.interval + 1, (*entries, entry), schema)
 
 

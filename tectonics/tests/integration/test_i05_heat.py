@@ -605,6 +605,10 @@ class HeatRepairs(unittest.TestCase):
                 M.advance_moving(moving, state, step, M.MovingAdvance(0, 1, conduction=with_bounds(bounds)))
             self.assertEqual(caught.exception.detail, 'certificate')
             self.assertIn('at the window '+when, str(caught.exception))
+        # A later bound that can't be read doesn't hide one that is refuted.
+        with self.assertRaisesRegex(H.ThermalRefused, 'is refuted by'):
+            M.advance_moving(moving, state, step, M.MovingAdvance(0, 1, conduction=with_bounds(
+                [0.]*(largest+1)+[None]*(len(order)-largest-1))))
         for bounds in ([], adequate[:-1], adequate+[1.]):
             with self.assertRaises(H.ThermalRefused) as caught:
                 M.advance_moving(moving, state, step, M.MovingAdvance(0, 1, conduction=with_bounds(bounds)))

@@ -243,6 +243,9 @@ class PendingSealTests(unittest.TestCase):
                     sealed = later.seal_pending(key('record4'), record_head=lambda head: None)
                 entry = IS.CatalogEntry.from_wire(sealed['entry'])
                 self.assertEqual([i for i, _ in entry.references], [0, 1, 3])
+                for one in (entry, replace(entry, references=entry.references[:1]), replace(entry, references=())):
+                    self.assertEqual(IS.pending_view_digest('d', one), IS.tagged(IS.PENDING_VIEW_SCHEMA, {
+                        'accepted_catalog_digest': 'd', 'entry': one.to_wire()}))
                 with patch.object(IS, 'extended', wraps=IS.extended) as extended:
                     adopted = later.store_set.adopt_and_promote(
                         expected_sha256=entry.file_sha256, expected_logical_seal=entry.logical_seal, head=entry.head,

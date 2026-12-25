@@ -6,6 +6,7 @@ import io
 import os
 import tempfile
 import unittest
+from hashlib import sha256
 from pathlib import Path
 from unittest import mock
 
@@ -28,7 +29,7 @@ class SealedLineage(unittest.TestCase):
 
             def save(path, value):
                 path(store, k).write_bytes(F.canonical(value))
-                return F._record_sha(value)
+                return sha256(F.canonical(value)).hexdigest()
             for k in range(6):
                 if k >= 2:
                     with mock.patch.object(F, 'root_anchor', return_value='anchor') as anchor, \

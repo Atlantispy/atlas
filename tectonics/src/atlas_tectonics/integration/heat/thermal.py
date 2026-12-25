@@ -1115,14 +1115,18 @@ def _omission_network(endpoint, records, contacts):
 
 
 def _exact_bounds(window, contacts, replay):
-    """The declared envelope's bounds as exact numbers, one a contact. None where they are malformed, which MC-06
-    refuses with its own code, or in a replayed step where their number differs (as dev90 to dev705 accepted)."""
+    """The declared envelope's bounds as exact numbers, one a contact, or as declared where one can't be read: each is
+    then read when its contact is compared. None where there is no envelope, which MC-06 refuses with its own code, or
+    in a replayed step where their number differs (as dev90 to dev705 accepted)."""
     try:
         bounds = window['envelope']['difference_bounds_k']
-        if type(bounds) is list and len(bounds) == contacts:
-            return list(map(_exact, bounds))
     except (KeyError, TypeError):
         return None
+    if type(bounds) is list and len(bounds) == contacts:
+        try:
+            return list(map(_exact, bounds))
+        except (LateralRefused, TypeError, ValueError, ZeroDivisionError):
+            return bounds
     if replay:
         return None
     raise ThermalRefused('the declared envelope needs one bound for each of the %d contacts' % contacts, MISSING,
@@ -1138,7 +1142,7 @@ def _refuted(window, exact, order, cells, when, replay=False):
     for (a, b), limit, bound in zip(order, exact, window['envelope']['difference_bounds_k']):
         if replay and type(bound) not in (int, float):
             continue
-        if limit < abs(Fraction(cells[a])-Fraction(cells[b])):
+        if _exact(limit) < abs(Fraction(cells[a])-Fraction(cells[b])):
             raise ThermalRefused('the declared envelope of contact (%d, %d), %r K, is refuted by the state\'s own '
                                  'temperatures at the window %s (difference %r K)'
                                  % (a, b, bound, when, abs(cells[a]-cells[b])), 'unsupported', 'certificate')

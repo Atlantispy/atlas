@@ -1,7 +1,7 @@
 """One fixed external historical-input contract; importing reads no input data.
 
 This contract supplies names and pins, never historical admission or a replacement
-review. Runtime profiles explicitly bind its ordinary file by path and SHA-256.
+review. Runtime profiles explicitly bind its ordinary workspace-contained file, or a moved save its own.
 The descriptor itself is private data and is never installed in the package.
 """
 from dataclasses import dataclass
@@ -169,15 +169,26 @@ def verified(value):
     return value.verify()
 
 
-def load(workspace, binding):
-    """Read one explicitly pinned data-only descriptor; no alternate review SHA."""
+def load(workspace, binding, save_root=None):
+    """Read one explicitly pinned data-only descriptor; no alternate review SHA.
+
+    A moved save on another package names the file by its full path (save_points.relocate_profile), which must lie in
+    the save (``save_root``). Any other name is relative to the workspace and stays inside it."""
     workspace = _ordinary(workspace, directory=True)
     _require(type(binding) is dict, 'Historical input binding must be an object')
     relative = binding['path']
     pin = binding['sha256']
     _require(type(relative) is str and relative, 'Invalid historical input catalogue path')
-    # A moved save names the file by its full path (save_points.relocate_profile). The pin decides what it may hold.
-    path = _ordinary(workspace/relative, directory=False)
+    rel = Path(relative)
+    root = workspace
+    if save_root is not None and rel.is_absolute():
+        root = _ordinary(save_root, directory=True)
+    else:
+        _require('\\' not in relative and ':' not in relative and not rel.anchor,
+                 'Invalid historical input catalogue path')
+    _require('..' not in rel.parts, 'Invalid historical input catalogue path')
+    path = _ordinary(root/rel, directory=False)
+    _require(path.is_relative_to(root), 'Historical input catalogue escapes its folder')
     raw = _read_fixed(path)
     _require(sha256(raw).hexdigest() == pin, 'Historical input catalogue SHA-256 mismatch')
     values = _parse(raw)

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import hashlib
 import logging
 import math
@@ -147,9 +147,18 @@ def seal_key(workflow_id, interval):
 def pending_view_digest(accepted_catalog_digest, entry):
     """Identity of a pending-interval view (Step 9(a)): the accepted catalog's
     digest plus the whole pending catalog entry (file SHA-256, logical seal,
-    head, producer and runtime identities, references)."""
-    return tagged(PENDING_VIEW_SCHEMA, {'accepted_catalog_digest': accepted_catalog_digest,
-                                        'entry': entry.to_wire()})
+    head, producer and runtime identities, references).
+
+    ``tagged`` of the entry with its full pairs, hashed one pair at a time: a long run has many."""
+    head, end = canonical({'accepted_catalog_digest': accepted_catalog_digest,
+                           'entry': replace(entry, references=()).to_wire()}).split(b'"references":[]')
+    h = hashlib.sha256(PENDING_VIEW_SCHEMA.encode('ascii') + b'\0' + head + b'"references":')
+    mark = b'['
+    for pair in entry.references:
+        h.update(mark + canonical(list(pair)))
+        mark = b','
+    h.update((b'[' if mark == b'[' else b'') + b']' + end)
+    return h.hexdigest()
 
 
 def typed_descriptor(raw):
@@ -592,7 +601,7 @@ def _seal_metadata(entry, workflow_id):
     return {'schema': SEAL_SCHEMA, 'workflow_id': workflow_id,
             'interval': entry.interval, 'logical_seal': entry.logical_seal,
             'parent_seal': entry.parent_seal,
-            'references': _ranges(entry.reference_intervals())}
+            'references': entry.reference_ranges()}
 
 
 def _manifest_bytes(key, metadata, arrays=None):
@@ -1107,9 +1116,9 @@ class IntervalStoreSet:
                 metadata = native._parse(body)['metadata']
                 if metadata['schema'] == SEAL_SCHEMA:       # ranges stay ranges, however long the run
                     entries = self._entries()
-                    seals = getattr(entries[-1].references, 'seals', None) if entries else []
-                    references = References(metadata['references'],
-                                            [e.logical_seal for e in entries] if seals is None else seals)
+                    seals = (entries[-1].references.seals if entries and self._schema == RANGE_SCHEMA
+                             else [e.logical_seal for e in entries])
+                    references = References(metadata['references'], seals)
                 else:
                     references = tuple(map(tuple, metadata['references']))
                 entry = CatalogEntry(interval, name, expected_sha256, expected_logical_seal,
@@ -1218,7 +1227,7 @@ class UnlistedCandidate:
         self.path = relative_file(stores.catalog_path.parent, f'interval-{self.interval:04d}.sqlite')
         self._state, self._closed, self._failed = 'WRITING', False, False
         self._references = set()
-        self._saved_ids = []  # each earlier interval's id lists, or None when declined
+        self._saved_ids = None  # {earlier interval: its id lists}, where memory allowed; None before they are listed
         self._index = None    # those lists merged into one
         self._held = ExitStack()  # the memory booked for either
         self._lock = threading.RLock()
@@ -1321,12 +1330,12 @@ class UnlistedCandidate:
         """
         # An array, not a scalar: NumPy drops trailing zero bytes from a scalar, and it would then match nothing.
         wanted = np.array([bytes.fromhex(key)], 'S32')
-        if self.interval and self._index is None and not self._saved_ids:
+        if self.interval and self._index is None and self._saved_ids is None:
             try:
                 self._list_ids(cancel)
             except MemoryLimitError as error:
                 _drop_preserved_workspaces(error)
-                self._saved_ids = [None] * self.interval
+                self._saved_ids = {}
         if self._index is not None:
             ids, owners = self._index[table]
             at = ids.searchsorted(wanted)[0]
@@ -1335,8 +1344,9 @@ class UnlistedCandidate:
             owner = int(owners[at])
             self._reference(owner)
             return owner
-        for owner, listed in enumerate(self._saved_ids):
+        for owner in self._ancestors():
             check_cancel(cancel)
+            listed = (self._saved_ids or {}).get(owner)
             if listed is None:
                 found = self.stores._handle(owner, cancel=cancel, validate=False).value.contains(table, key)
             else:
@@ -1354,15 +1364,19 @@ class UnlistedCandidate:
         run = self.scope.run_budget
         budget = WorkBudget(max(256 << 20, run.available_bytes // 2), parent=run)       # not all of a large budget
         with ExitStack() as held:
-            lists = [self.stores._handle(owner, cancel=cancel, validate=False).value.saved_ids(budget, held, cancel=cancel)
-                     for owner in self._ancestors()]
-            if None not in lists:
-                size, index = sum(len(ids) for listed in lists for ids in listed.values()), {}
+            lists = {}
+            for owner in self._ancestors():
+                listed = self.stores._handle(owner, cancel=cancel, validate=False).value.saved_ids(budget, held,
+                                                                                                   cancel=cancel)
+                if listed is not None:
+                    lists[owner] = listed
+            if len(lists) == self.interval:
+                size, index = sum(len(ids) for listed in lists.values() for ids in listed.values()), {}
                 with ExitStack() as merged, budget.try_reserve(48 * size + 128 * len(lists),
                                                                category='interval-saved-ids') as funded:
                     if funded and merged.enter_context(budget.try_reserve(36 * size, category='interval-saved-ids')):
                         for table in ('chunks', 'snapshots'):
-                            part = [listed[table] for listed in lists]
+                            part = [listed[table] for listed in lists.values()]
                             ids = np.concatenate(part)
                             order = ids.argsort(kind='stable')
                             owners = np.repeat(np.arange(len(part), dtype=np.int32), [len(own) for own in part])
@@ -1386,14 +1400,14 @@ class UnlistedCandidate:
     @_serial
     def give_up_ids(self):
         """Give the id lists' memory back and ask the files from now on. False when the lists hold none."""
-        if self._index is None and not any(self._saved_ids):
+        if self._index is None and not self._saved_ids:
             return False
         self._drop_ids()
-        self._saved_ids = [None] * self.interval
+        self._saved_ids = {}
         return True
 
     def _drop_ids(self):
-        self._index, self._saved_ids = None, []
+        self._index, self._saved_ids = None, None
         self._held.close()
 
     def _find_chunk_location(self, chunk_id, *, cancel=None):
