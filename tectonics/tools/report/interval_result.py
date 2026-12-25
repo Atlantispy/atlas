@@ -95,11 +95,15 @@ def export(store_directory):
     catalog_path = bridge._path(directory/'interval-catalog.json')
     import atlas_tectonics           # first: a plain checkout finds atlas_shared through it
     from atlas_shared.execution.budgets import MemoryLimitError
+    from atlas_shared.machine.resources_gate import ResourcesRefused
     from atlas_tectonics._private.codecs.compact_restart_store import CompactRestartStore
     from atlas_tectonics._private.integration import run_fresh_interval as fresh
     from atlas_tectonics._private.integration.run_prepared_restart import new_retained_scope
     from atlas_tectonics.integration.resources import is_sha256, machine_budget
-    scope = new_retained_scope(machine_budget(None))
+    try:
+        scope = new_retained_scope(machine_budget(None))
+    except ResourcesRefused as error:
+        raise bridge.ReadError('INVALID_SETTING', str(error)) from error
     try:
         with CompactRestartStore.open_catalog(catalog_path, scope=scope) as store:
             interval = store.store_set.head.interval
@@ -125,7 +129,8 @@ def export(store_directory):
             key = endpoint['head']
             metadata, arrays = store.metadata(key), store.get(key)
     except MemoryLimitError as error:
-        raise bridge.ReadError('RESOURCE_LIMIT', 'The store needs more memory than this machine has free, or than ATLAS_RESOURCES allows.') from error
+        raise bridge.ReadError('RESOURCE_LIMIT', 'The store needs more memory than the export may use: what ATLAS_RESOURCES '
+                               'allows, or 256 MiB where psutil is not installed.') from error
     finally:
         scope.close()                                                    # the store closes only its own share
     if arrays is None:

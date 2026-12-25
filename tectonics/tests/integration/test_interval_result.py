@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import tectonics.tools.report.interval_result as tool
 
@@ -62,6 +63,13 @@ class IntervalResultSummary(unittest.TestCase):
 
     def test_a_missing_store_reports_instead_of_raising(self):
         self.assertEqual(tool.response(lambda: tool.export(self.file.parent))['status'], 'error')
+
+    def test_a_wrong_memory_setting_is_named(self):
+        (self.file.parent/'interval-catalog.json').touch()
+        with mock.patch.dict('os.environ', ATLAS_RESOURCES='junk'):
+            error = tool.response(lambda: tool.export(self.file.parent))['error']
+        self.assertEqual(error['code'], 'INVALID_SETTING')
+        self.assertIn('ATLAS_RESOURCES', error['message'])
 
 
 if __name__ == '__main__':
