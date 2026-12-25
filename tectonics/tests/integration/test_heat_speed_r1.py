@@ -535,6 +535,7 @@ class IssuedBundleTemperatureReservation(unittest.TestCase):
             b_issued, b_general = WorkBudget(1 << 30), WorkBudget(1 << 30)
             with mock.patch.object(PN, '_check_temperatures', side_effect=AssertionError('must not recheck')):
                 with PN._calculate_issued(bundle, *args, budget=b_issued, cancel=None) as got:
+                    self.assertEqual(set(got.value), {'new', 'public', 'canonical', 'target', 'source_total', 'outward'})
                     got_new = [int(x.numerator) for x in got.value['new']]
                     got_ops = got.inventory['operations']
             with R4.decoded(private_result._sealed, budget=b_general) as dec:

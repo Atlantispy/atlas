@@ -41,8 +41,6 @@ def _encode(record, exact, geometry, ordered_cell_ids, arrays, state_id, dt, can
         method_id=record.method_id if bundled else record['method_id'],
         independently_supplied_absolute_residual_target=_hex(exact['target']),
         exact_corrected_enthalpy_j=(list(map(_hex, exact['new'])) if record_scope is None else HEAT_LEDGER.exact_rows(exact['new'], record_scope, lambda: R.check(cancel))),
-        exact_retained_solver_residual_j=(list(map(_hex, exact['retained'])) if record_scope is None else HEAT_LEDGER.exact_rows(exact['retained'], record_scope, lambda: R.check(cancel))),
-        exact_stock_projection_residual_j=(list(map(_hex, exact['projection'])) if record_scope is None else HEAT_LEDGER.exact_rows(exact['projection'], record_scope, lambda: R.check(cancel))),
         exact_cell_storage_residual_j=(list(map(_hex, exact['public'])) if record_scope is None else HEAT_LEDGER.exact_rows(exact['public'], record_scope, lambda: R.check(cancel))),
         exact_paired_face_energy_j=(list(map(_hex, exact['canonical'])) if record_scope is None else HEAT_LEDGER.exact_rows(exact['canonical'], record_scope, lambda: R.check(cancel))),
         exact_source_energy_j=_hex(exact['source_total']),
@@ -123,7 +121,7 @@ def _project(result, geometry, *, cell_ids, enthalpy_j, capacity_j_k, source_w,
         numerical = work.stack.enter_context(calculate(record, geometry, *arrays, dt,
             absolute_residual_target, budget=budget, cancel=cancel))
         exact = numerical.value
-        groups = tuple(exact[key] for key in ('new', 'retained', 'projection', 'public', 'canonical'))
+        groups = tuple(exact[key] for key in ('new', 'public', 'canonical'))
         groups += ((exact['target'], exact['source_total'], exact['outward']),)
         # Native mpq getters can allocate part copies. Fund those from owned
         # object allocation before inspecting bit lengths in the codec plan.

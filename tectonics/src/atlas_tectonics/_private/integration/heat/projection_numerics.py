@@ -14,7 +14,7 @@ mpz_set: their copies remain prospectively covered by the existing64 scalar
 slots and unchanged128*bits native policy. No ambient precision is involved.
 https://gmplib.org/manual/Rational-Number-Functions
 https://raw.githubusercontent.com/gmpy2/gmpy2/v2.3.2/src/gmpy2_mpq_misc.c
-Only old/cap/per-cell-outward arrays are explicitly dropped after their last
+Only scratch arrays are explicitly dropped after their last
 use; every output and failed frame retains its owner. Global O is unchanged.
 """
 import sys
@@ -255,9 +255,7 @@ def _calculate(ar, record, incidence, old_values, cap_values, source_values, dt,
                        ('public_cell_residual', public[1], record.public_cell_residual if bundled else record['public_cell_residual']))
     for key, values, expected in residual_checks:
         _verify_values(ar, values, expected, key, bundled)
-    for a, b, c in zip(retained[1], projection[1], public[1], strict=True):
-        if not ar.equal(ar.op('add', a, b), c):
-            raise ArithmeticError('Total public residual must include retained and projection terms')
+    ar.release_arrays(retained[1], projection[1])
     # Both declarations are required. Validate encoded rationals one at a time.
     # Issued values are already exact and retain their scalar reservation and cancellation poll.
     if bundled:
@@ -268,7 +266,7 @@ def _calculate(ar, record, incidence, old_values, cap_values, source_values, dt,
         for declaration in (record['boundary_temperature'], record['prescribed_boundary_energy']):
             for value in declaration.values():
                 ar.decode(value)
-    return dict(new=new, retained=retained[1], projection=projection[1], public=public[1],
+    return dict(new=new, public=public[1],
         canonical=canonical[1], target=target, source_total=ar.total(source), outward=outward)
 
 

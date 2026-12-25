@@ -128,14 +128,9 @@ def _equations(ar, meta, geometry, arrays, plan, dt):
     for at in range(n):
         retained = ar.op('subtract', ar.op('add', ar.op('subtract', new[at], old[at]), outward_cells[1][at]), source[at])
         represented = ar.decode(float(public[at]))
-        projection = ar.op('subtract', represented, new[at])
         total = ar.op('subtract', ar.op('add', ar.op('subtract', represented, old[at]), outward_cells[1][at]), source[at])
         absolute = ar.neg(retained) if ar.less(retained, 0) else retained
-        if (ar.less(target, absolute)
-                or not ar.equal(retained, ar.decode(meta['exact_retained_solver_residual_j'][at]))
-                or not ar.equal(projection, ar.decode(meta['exact_stock_projection_residual_j'][at]))
-                or not ar.equal(total, ar.decode(meta['exact_cell_storage_residual_j'][at]))
-                or not ar.equal(ar.op('add', retained, projection), total)):
+        if ar.less(target, absolute) or not ar.equal(total, ar.decode(meta['exact_cell_storage_residual_j'][at])):
             raise ValueError('Stored physical-face/per-cell/projection residual does not reconcile')
     source_total = ar.total(source)
     public_total = ar.total(ar.decode(float(v)) for v in public)

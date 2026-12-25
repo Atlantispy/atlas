@@ -140,6 +140,28 @@ class InwardFinish(unittest.TestCase):
                     projected, _ = projection.value
                     _equations(projected, geo, boundary, 1., budget)
                     self.assertEqual(projected['arrays']['temperature_k'][i], 299.)
+                    # #147: derived residuals are omitted from new records while physical checks & old saves remain valid.
+                    meta = projected['metadata']
+                    self.assertNotIn('exact_retained_solver_residual_j', meta)
+                    self.assertNotIn('exact_stock_projection_residual_j', meta)
+                    self.assertIn('exact_corrected_enthalpy_j', meta)
+                    self.assertIn('exact_cell_storage_residual_j', meta)
+                    legacy = dict(projected, metadata=dict(
+                        meta,
+                        exact_retained_solver_residual_j=[['0x0', '0x1']]*len(ordered),
+                        exact_stock_projection_residual_j=[['0x0', '0x1']]*len(ordered),
+                    ))
+                    _equations(legacy, geo, boundary, 1., budget)
+                    for mutate in (
+                        lambda p: p['metadata'].update(exact_cell_storage_residual_j=[['0x1', '0x1'], *p['metadata']['exact_cell_storage_residual_j'][1:]]),
+                        lambda p: p['metadata'].update(exact_corrected_enthalpy_j=[['0x1', '0x1'], *p['metadata']['exact_corrected_enthalpy_j'][1:]]),
+                        lambda p: p['metadata'].update(exact_paired_face_energy_j=[['0x1', '0x1'] if k == f else v for k, v in enumerate(p['metadata']['exact_paired_face_energy_j'])]),
+                        lambda p: p['arrays'].update(enthalpy_j=[p['arrays']['enthalpy_j'][0] + 1.0, *p['arrays']['enthalpy_j'][1:]]),
+                    ):
+                        bad = dict(metadata=dict(meta), arrays=dict(projected['arrays']))
+                        mutate(bad)
+                        with self.assertRaises(ValueError):
+                            _equations(bad, geo, boundary, 1., budget)
             self.assertFalse(seals)
             self.assertEqual(budget.reserved_bytes, entry)
         self.assertEqual(replay[0], replay[1])
