@@ -460,7 +460,7 @@ def differential_pressure_forcing(sphere, network, geometry, funding, collar, st
         for name, bounds in entries:
             values = np.asarray([[float((a+b)/2) for a, b in row] for row in bounds])
             arrays[name] = values
-            exact[name] = [[list(map(V._encoded, pair)) for pair in row] for row in bounds]
+            exact[name] = [[list(map(V._encoded, W._outward_own(pair))) for pair in row] for row in bounds]
             if name in {row[0] for row in entries[:3]}:
                 for i, (vs, qs) in enumerate(zip(values, bounds)):
                     for j, (v, (a, b)) in enumerate(zip(vs, qs)):
@@ -487,7 +487,7 @@ def differential_pressure_forcing(sphere, network, geometry, funding, collar, st
             reservoir_closure_id=reservoir_pressure.closure_id, reservoir_native_side=pressure['side'],
             reservoir_pressure=pressure, physical_densities=densities,
             boundary_pose_ids=certificates, cut_face_certificates=cut_records, exact_torque_bounds=exact,
-            exact_total_torque_error_bounds_n_m=[[V._encoded(q) for q in row] for row in errors],
+            exact_total_torque_error_bounds_n_m=[[V._encoded(W._outward_own((Q(0), q))[1]) for q in row] for row in errors],
             request=dict(max_torque_width_n_m=V._encoded(width), max_operator_error=V._encoded(operator_error), max_leaves=max_leaves),
             integration_leaves=leaves,
             partition='current wall - native wall + imposed reservoir cut - reservoir wall; native discrete reference separate',

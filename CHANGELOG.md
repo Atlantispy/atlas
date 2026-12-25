@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev720 - 2026-12-25
+
+### Fixed
+
+- **Saved torque ranges no longer grow long.** After the second interval of a real run, each end of the wall torque range took about 202,000 bits, the longest numbers in the certified force record. They are now rounded outwards when saved, by less than 1 part in 2^126 of the range's own width, so the true torque stays inside. The torques and error limits the solver uses don't change (#144).
+
 ## 0.1.0.dev719 - 2026-12-25
 
 ### Removed

@@ -494,6 +494,16 @@ class PressureAndTransportSaves(unittest.TestCase):
                             datum, reservoir, supports=uninterrupted_part.supports,
                             exterior_parent_state_id=sphere.state_id, max_torque_width_n_m=torque_width,
                             max_operator_error=Q(1, 10**20), max_leaves=2**15, budget=budget)
+                    saved = expected_force.descriptor()
+                    decode = P.W._decode
+                    ranges = [tuple(map(decode, pair)) for rows in saved['exact_torque_bounds'].values()
+                              for row in rows for pair in row]
+                    ranges += [(Q(0), decode(q)) for row in saved['exact_total_torque_error_bounds_n_m'] for q in row]
+                    ranges = [pair for pair in ranges if pair[0] < pair[1]]
+                    self.assertTrue(ranges)
+                    for low, high in ranges:    # every end sits on the range's own short grid
+                        grid = P.W._own_step(low, high)/2
+                        self.assertEqual([(q/grid).denominator for q in (low, high)], [1, 1])
 
                     # The indexed route on the same inputs, packed: it poses only the supports the cells name.
                     from atlas_tectonics._private.codecs import mesh_tables, partition_tables
