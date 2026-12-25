@@ -270,7 +270,7 @@ class FreshProfile(RUN.RestartProfile):
         fields = {'schema', 'workspace', 'completed_query_store', 'qualification_status', 'native_root', 'import_roots', 'modules',
                   'advance_driver', 'output_directory', 'store_directory', 'completed_query_directory',
                   'completed_query_limits', 'historical_inputs'}
-        require(type(row) is dict and fields <= set(row) <= fields | {'diagnostic_captures', 'world'}
+        require(type(row) is dict and fields <= set(row) <= fields | {'diagnostic_captures', 'world', 'world_preset'}
                 and row['schema'] == PROFILE_SCHEMA,
                 'closed reviewed fresh-interval profile required; an older profile is moved with '
                 'tools/runs/migrate_run_profile.py')
@@ -280,6 +280,14 @@ class FreshProfile(RUN.RestartProfile):
             world = validate_world_spec(row.get('world'))
         except WorldSpecError as error:
             raise FreshRefused(str(error)) from None
+        if 'world_preset' in row:
+            from atlas_tectonics._private.integration.heat.runtime_radial_fixture import E1_D2_PRESET
+            require(row['world_preset'] == E1_D2_PRESET and is_seeded(world) and world['plate_count'] == 3
+                    and world['radius_m'] == 6371000.0
+                    and world['lengths_m'] == [300000.0, 300000.0, 300000.0]
+                    and world['depth_range_m'] == [0.0, 660000.0],
+                    f"world_preset must be '{E1_D2_PRESET}' with the 3-plate Earth-scale world "
+                    '(radius 6371000 m, lengths 300000 m, depth 0..660000 m)')
         require(not (is_seeded(world) and qualification_root() is not None),
                 'ATLAS_REAL_INPUT_QUALIFICATION is bound to the q297 regression fixture and cannot be used with a seeded world profile')
         required = set(FRESH_MODULES)
@@ -364,8 +372,11 @@ def composition(sources):
     module = sources.module
     fixtures = module('runtime_radial_fixture')
     # FreshProfile.read has validated the block; this fills in its omitted lengths and depths.
-    world = validate_world_spec(sources.profile.record().get('world'))
-    fixture = (partial(fixtures.differential_fixture_for_world, world) if is_seeded(world)
+    profile_row = sources.profile.record()
+    world = validate_world_spec(profile_row.get('world'))
+    preset = profile_row.get('world_preset')
+    fixture = (partial(fixtures.differential_fixture_for_world, world,
+                       **({} if preset is None else {'preset': preset})) if is_seeded(world)
                else fixtures.radial_differential_fixture)
     return SimpleNamespace(
         ExecutionContext=ExecutionContext, ArrayStore=ArrayStore, StoreLimits=StoreLimits, Compression=Compression,
@@ -641,7 +652,7 @@ def measured_successor_workers(profile, lineage, number, selector, recorded=None
         parent_binding, receipt = parent_producer
         path, pin = parent_binding['path'], parent_binding['sha256']
     resources = receipt.get('resources', {})
-    worker_phase = (resources.get('sampled_peak_by_phase') or {}).get('advance-exactly-one-fresh-interval') or {}
+    worker_phase = (resources.get('sampled_peak_by_phase') or {}).get('actual-differential-geometry') or {}
     parent = {'real_peak_bytes': resources.get('sampled_peak_bytes', {}).get('parent_rss'),
               'logical_peak_bytes': receipt.get('logical_budget_final', {}).get('peak_reserved_bytes'),
               'phase_parent_peak_bytes': worker_phase.get('parent_rss')}

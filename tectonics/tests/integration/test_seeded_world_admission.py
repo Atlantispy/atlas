@@ -54,10 +54,24 @@ class ProfileAdmission(unittest.TestCase):
             F.FreshProfile.read('profile.json', 'pin')
 
     def test_refusals_come_before_the_rest_of_the_profile(self):
+        e1_d2 = world(3, 6371000.0, lengths_m=[300000.0]*3, depth_range_m=[0.0, 660000.0])
         with self.assertRaisesRegex(F.FreshRefused, 'plate_count must be 2 or 3'):
             self.read({'world': world(plate_count=4)}, {})
         with self.assertRaisesRegex(F.FreshRefused, 'q297 regression fixture'):
             self.read({'world': world()}, {'ATLAS_REAL_INPUT_QUALIFICATION': 'C:/q297'})
+        for extra in ({'world': e1_d2, 'world_preset': 'unknown'},
+                      {'world': e1_d2, 'world_preset': None},
+                      {'world': world(2, 6371000.0), 'world_preset': 'earth-scale-e1-d2-v1'},
+                      {'world': world(3, 100.0), 'world_preset': 'earth-scale-e1-d2-v1'},
+                      {'world': world(3, 6371000.0, lengths_m=[200000.0]*3, depth_range_m=[0.0, 660000.0]),
+                       'world_preset': 'earth-scale-e1-d2-v1'},
+                      {'world': world(3, 6371000.0, lengths_m=[300000.0]*3, depth_range_m=[0.0, 500000.0]),
+                       'world_preset': 'earth-scale-e1-d2-v1'},
+                      {'world_preset': 'earth-scale-e1-d2-v1'}):
+            with self.subTest(extra=extra), self.assertRaisesRegex(F.FreshRefused, 'world_preset must be'):
+                self.read(extra, {})
+        with self.assertRaisesRegex(F.FreshRefused, 'helper bindings required'):
+            self.read({'world': e1_d2, 'world_preset': 'earth-scale-e1-d2-v1'}, {})
 
     def test_the_fixture_passes_the_world_check(self):
         # Past the world check, the profile's next check refuses the dummy's empty helper bindings.
@@ -296,6 +310,14 @@ class FixtureRoutes(unittest.TestCase):
             layer = SimpleNamespace(radius_m=Q(radius), top_depth_m=Q(top), bottom_depth_m=Q(bottom))
             with self.subTest(layer=(radius, top, bottom)):
                 self.assertEqual(pressure_torque_width_n_m(layer), width)
+        e1_layer = SimpleNamespace(radius_m=Q(6371000), top_depth_m=Q(0), bottom_depth_m=Q(660000))
+        rho, g, alpha, dt_k = Q(3300), Q(981, 100), Q(3, 10**5), Q(100)
+        e1_width = pressure_torque_width_n_m(e1_layer, density_kg_m3=rho, gravity_m_s2=g,
+                                             alpha_per_k=alpha, delta_t_k=dt_k)
+        self.assertEqual(e1_width, Q(43362278787069000000000000))
+        tau_scale = rho*g*alpha*dt_k*(e1_layer.radius_m-e1_layer.top_depth_m)**2*(
+            e1_layer.bottom_depth_m-e1_layer.top_depth_m)**2
+        self.assertEqual(e1_width/tau_scale, Q(5, 198))  # exact 1/39.6 ratio preserved
 
     def test_trace_moment_width_scales_with_the_smallest_cell_face(self):
         from types import SimpleNamespace
@@ -305,6 +327,68 @@ class FixtureRoutes(unittest.TestCase):
                 self.assertEqual(trace_moment_width(SimpleNamespace(lengths_m=lengths, cells=cells)), width)
         odd = SimpleNamespace(lengths_m=(0.3, 0.3, 0.3), cells=(2, 2, 2))
         self.assertEqual(trace_moment_width(odd), Q(1, 10**24)*Q(0.3)**2)    # exact for binary64 inputs
+        unit = SimpleNamespace(lengths_m=(1, 1, 1), cells=(2, 2, 2))
+        self.assertEqual(trace_moment_width(unit, duration_s=Q(1, 1000)), Q(1, 10**24))
+        e1_native = SimpleNamespace(lengths_m=(300000.0, 300000.0, 300000.0), cells=(2, 2, 2))
+        dt_3kyr = Q(3000)*Q(36525, 100)*86400
+        self.assertEqual(trace_moment_width(e1_native, duration_s=dt_3kyr), Q(8520552, 10**9))
+        a_min = Q(150000)**2
+        self.assertEqual(trace_moment_width(e1_native, duration_s=dt_3kyr)/(a_min*dt_3kyr), Q(4, 10**24))
+
+    def test_earth_scale_preset_and_default_seeded_isolation(self):
+        from atlas_tectonics._private.integration.coupling.initial_pressure_force import reservoir_pressure_inputs
+        from atlas_tectonics.integration.coupling.radial_pressure import RadialDatum
+        e1_world = validate_world_spec(world(3, 6371000.0, lengths_m=[300000.0]*3, depth_range_m=[0.0, 660000.0]))
+        with RF.differential_fixture_for_world(validate_world_spec(world()), budget=WorkBudget(1 << 30)) as default_case:
+            for key in ('reservoir_pressure', 'torque_width_args', 'basal_drag_pa_s_m'):
+                self.assertNotIn(key, default_case)
+            self.assertEqual(default_case['radial_datum'], (100.0, 70.0))
+            self.assertEqual((default_case['force_control'].torque_n_m,
+                              default_case['force_control'].step_duration_s), (.01, .001))
+        with RF.differential_fixture_for_world(e1_world, budget=WorkBudget(1 << 30), pressure_space='q1-p0',
+                                               material_quadrature=True, preset=RF.E1_D2_PRESET) as case:
+            self.assertEqual(case['force_control'].torque_n_m, 1.0e27)
+            self.assertEqual(case['force_control'].step_duration_s, 94672800000.0)
+            self.assertEqual(case['basal_drag_pa_s_m'], 3.0e15)
+            self.assertIsInstance(case['radial_datum'], RadialDatum)
+            self.assertEqual((case['radial_datum'].mantle_density_kg_m3, case['radial_datum'].gravity_m_s2,
+                              case['radial_datum'].reference_temperature_k, case['radial_datum'].support_radius_m),
+                             (3300.0, 9.81, 1523.0, 5711000.0))
+            self.assertEqual(case['torque_width_args'], dict(
+                density_kg_m3=Q(3300), gravity_m_s2=Q(981, 100), alpha_per_k=Q(3, 10**5), delta_t_k=Q(100)))
+            p0, grad, origin, source = reservoir_pressure_inputs(case, case['funding'], case['collar'], case['budget'])
+            self.assertEqual((p0, grad, origin), (Q(15_539_040_000), (Q(-32373), Q(0), Q(0)), (Q(5_891_000), Q(0), Q(0))))
+            self.assertEqual(source, 'E1-D2 Option B hydrostatic affine basal reservoir pressure')
+            self.assertEqual(case['birth_columns'][case['supplies'][0].source].surface_temperature_k, 1523.0)
+            self.assertEqual(case['material'].reference_temperature_k, 1523.0)
+            self.assertEqual(case['supplies'][0].enthalpy_per_area_j_m2, 0.0)  # declared_areal_heat at T_ref=1523 K
+            r0 = case['finite_rows'][0]['exact']
+            m0 = sum(TRACE.W._decode(v) for k, v in r0.items() if k.startswith('component_mass_kg:'))
+            self.assertEqual(TRACE.W._decode(r0['enthalpy_j']), m0*1200*1523)
+
+    def test_plan_preparation_and_diagnostics_helpers(self):
+        from pathlib import Path
+        from atlas_tectonics._private.integration import plan_preparation as PP
+        from atlas_tectonics._private.integration import run_prepared_restart as RPR
+        from atlas_tectonics.integration.coupling.spatial_ale import GCLInfeasible
+        prepared = PP.load_preparation(Path(RF.__file__))
+        self.assertEqual(prepared.__name__, 'prepare_saved_plans')
+        receipt = {'resources': {'sampled_peak_bytes': {'parent_rss': 2000},
+                                 'sampled_peak_by_phase': {'advance-exactly-one-fresh-interval': {'parent_rss': 200},
+                                                           'actual-differential-geometry': {'parent_rss': 1500}}},
+                   'logical_budget_final': {'peak_reserved_bytes': 4096}}
+        lineage = {'parent_producer': ({'path': 'run.json', 'sha256': 'a'*64}, receipt)}
+        selector = SimpleNamespace(PARENT_SELECTION_SCHEMA='s',
+                                   select_composed=lambda **kw: {'parent': kw['parent']})
+        selected = F.measured_successor_workers(None, lineage, 2, selector, logical_budget_bytes=8192)
+        self.assertEqual(selected['parent']['phase_parent_peak_bytes'], 1500)
+        infeasible = GCLInfeasible(['c1', 'c2'], Q(1, 3), Q(1, 2), Q(1, 6))
+        payload = RPR._workload_error(infeasible)
+        self.assertEqual(json.loads(json.dumps(payload)), {
+            'type': 'GCLInfeasible', 'message': str(infeasible),
+            'cut_cell_ids': ['c1', 'c2'], 'incoming_lower_m3': '1/3',
+            'outgoing_upper_m3': '1/2', 'unsatisfied_m3': '1/6'})
+        self.assertEqual(RPR._workload_error(ValueError('plain')), {'type': 'ValueError', 'message': 'plain'})
 
     def test_the_fixture_keeps_its_bounds_and_funding_transfer(self):
         from atlas_tectonics._private.integration.heat import original_continuation

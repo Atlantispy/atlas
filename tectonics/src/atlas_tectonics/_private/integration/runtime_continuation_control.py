@@ -19,7 +19,8 @@ from atlas_tectonics.integration.coupling import driving as D
 from atlas_tectonics.integration.coupling import regional_driving as R
 
 from atlas_tectonics.integration.geometry import volume as V
-from atlas_tectonics._private.integration.coupling.initial_pressure_force import pressure_torque_width_n_m, trace_moment_width
+from atlas_tectonics._private.integration.coupling.initial_pressure_force import (
+    pressure_torque_width_n_m, reservoir_pressure_inputs, trace_moment_width)
 
 from atlas_tectonics.integration.geometry import wall_measures as W
 
@@ -159,7 +160,9 @@ def continuation_pressure_force(test, case, workflow, prepared_control, *, force
         'synthetic constant-magnitude radial gravity; zero outer load; fixed support sphere')
     if 'radial_datum' in case:  # a seeded world's radius and support sphere; the line above stays a derivation anchor
         from dataclasses import replace as _replace
-        datum = _replace(datum, reference_radius_m=case['radial_datum'][0], support_radius_m=case['radial_datum'][1])
+        datum_spec = case['radial_datum']
+        datum = datum_spec if isinstance(datum_spec, RadialDatum) else _replace(
+            datum, reference_radius_m=datum_spec[0], support_radius_m=datum_spec[1])
     with PreparedRegionalStokes3D(native.cells, native.lengths_m, native._cs.viscosity_pa_s,
             native._pattern, scales=native._ms, reference_viscosity_pa_s=native._cs.viscosity_pa_s,
             frame_id=native._frame, vertical_datum=native._datum, material_source=native.plan_id,
@@ -167,12 +170,13 @@ def continuation_pressure_force(test, case, workflow, prepared_control, *, force
             **native._pressure_reference_args) as prototype:
         # This is the SAME externally authored pressure, not a hydrostatic
         # profile inferred from depleted/mixed reservoir stocks or locations.
+        p0, gradient_pa_m, origin_world_m, pressure_source = reservoir_pressure_inputs(case, funding, collar, budget)
         reservoir = P.prescribe_reservoir_pressure(funding, collar, prototype,
-            pressure_at_origin_pa=Q(5), gradient_pa_m=(0, 0, 0), origin_world_m=(0, 0, 0),
-            source='synthetic explicit5Pa finite-compartment boundary pressure', budget=budget,
+            pressure_at_origin_pa=p0, gradient_pa_m=gradient_pa_m, origin_world_m=origin_world_m,
+            source=pressure_source, budget=budget,
             _runtime_funding_transfer=_funding_transfer)
         layer = V.RadialLayer(*case.get('radial_layer', (10, 0, 3)), budget=budget)
-        torque_width = pressure_torque_width_n_m(layer)
+        torque_width = pressure_torque_width_n_m(layer, **case.get('torque_width_args', {}))
         pressure = P.differential_pressure_forcing(source_sphere, network, current, funding,
             collar, state, spatial_state, prototype, datum, reservoir,
             supports=partition.supports, endpoint='end',
@@ -188,7 +192,8 @@ def continuation_pressure_force(test, case, workflow, prepared_control, *, force
         # Only the material pressure is updated. These literal external torques,
         # drag coefficient/radius and reservoir pressure stay exactly authored.
         torques = force_control.torques(network)
-        forcing = F.authored_forcing(network, torques, drag=.001)
+        drag = case.get('basal_drag_pa_s_m', .001)
+        forcing = F.authored_forcing(network, torques, drag=drag)
         prepared = D.prepare(network, forcing)
         interval = network.step, network.step+1, start, end
         exterior = D.balance(network, forcing, prepared=prepared,
@@ -220,11 +225,14 @@ def continuation_pressure_force(test, case, workflow, prepared_control, *, force
                 network_id=network.network_id, interval=list(interval),
                 pressure_id=pressure.forcing_id, forcing_id=forcing.forcing_id,
                 exterior_prepared_id=prepared.prepared_id,
-                authored=dict(torque_n_m=torques, basal_drag_pa_s_m=.001,
+                authored=dict(torque_n_m=torques, basal_drag_pa_s_m=drag,
                     basal_drag_radius_m=prepared.basal_drag_radius_m,
-                    reservoir_pressure_pa=5., reservoir_gradient_pa_m=[0., 0., 0.],
+                    reservoir_pressure_pa=float(p0),
+                    reservoir_gradient_pa_m=[float(v) for v in gradient_pa_m],
                     extra_body_force_n_m3=0., extra_heat_source_w_m3=0., datum=datum.record(),
-                    angular_subspace=force_control.constraint_source),
+                    angular_subspace=force_control.constraint_source,
+                    **({'reservoir_origin_world_m': [float(v) for v in origin_world_m]}
+                       if 'reservoir_pressure' in case else {})),
                 updated=['native and positioned exterior component mass, enthalpy and EOS density',
                     'actual accepted boundary/ownership masks and current network drag geometry',
                     'pressure torque and source-bound physical Q2 trace'],

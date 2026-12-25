@@ -151,7 +151,12 @@ def _two_plate_network(atlas, radius):
 
 
 @contextmanager
-def seeded_physical_source(world, budget, *, alpha_per_k=0., provenance=None):
+def seeded_physical_source(world, budget, *, alpha_per_k=0., provenance=None,
+                           density_kg_m3=1.1, k_w_m_k=.1, heat_capacity_j_kg_k=1.,
+                           temperatures_k=(1.25, 1.75), enthalpy_reference_k=1.,
+                           material_id='synthetic', creep_law_id='test:constant-creep',
+                           profile_id='test:physical-profile', thermal_id='test:thermal',
+                           region_id='test:regional-owner'):
     """The fixture's source tuple for a validated seeded ``world``, after the checks that need the generated world.
 
     Yields ``(source, layout)``: ``source`` has ``physical_source``'s shape, and ``layout`` carries the grid,
@@ -211,20 +216,20 @@ def seeded_physical_source(world, budget, *, alpha_per_k=0., provenance=None):
         raise narrow(room)
     shell = V.RadialLayer(radius, top, bottom, budget=budget)
     factor = shell.volume_per_area_m
-    density = 1.1
+    density = density_kg_m3
     material = F.material(network, phases=('crust',), basis=None,
         mass_per_area_kg_m2={'crust': float(Fraction(density)*factor)}, thickness_m={'crust': float(factor)})
     sphere = S.initial_sphere(network, material)
     records = []
     for cohort in material.cohorts:
-        temperature = 1.25 if cohort.cohort_id == 'inherited-'+pair[0] else 1.75
-        layer = M.Sublayer('synthetic', 'crust', bottom-top, density, alpha_per_k, .1, 1., 0., temperature,
-                           temperature, 'test:constant-creep', 0.)
-        records.append(M.CohortRecord(cohort.cohort_id, 'test:physical-profile', 'test:thermal', (layer,),
-            1., None, None, (.3,), M.BondRecord(cohort.cohort_id, False, 'UNKNOWN'),
+        temperature = temperatures_k[0] if cohort.cohort_id == 'inherited-'+pair[0] else temperatures_k[1]
+        layer = M.Sublayer(material_id, 'crust', bottom-top, density, alpha_per_k, k_w_m_k,
+                           heat_capacity_j_kg_k, 0., temperature, temperature, creep_law_id, 0.)
+        records.append(M.CohortRecord(cohort.cohort_id, profile_id, thermal_id, (layer,),
+            enthalpy_reference_k, None, None, (.3,), M.BondRecord(cohort.cohort_id, False, 'UNKNOWN'),
             volume_convention=V.PHYSICAL_RADIAL_SHELL, reference_radius_m=radius, radial_depths_m=(top, bottom)))
-    moving = M.declare_moving(sphere, tuple(records), enthalpy_reference_k=1., budget=budget)
-    footprint = B.Footprint('test:regional-owner', faces, 0., 0., 0., top, bottom, '3d')
+    moving = M.declare_moving(sphere, tuple(records), enthalpy_reference_k=enthalpy_reference_k, budget=budget)
+    footprint = B.Footprint(region_id, faces, 0., 0., 0., top, bottom, '3d')
     patches = {p.face_id: p for p in sphere.material.support.patches}
     split = (lambda i, j: (i+.5)*lx/nx - lx/2 < 0) if plates == 3 else (lambda i, j: (j+.5)*ly/ny - ly/2 < 0)
     # Cells are ordered x, then y, then z; each takes the face on its own side of the boundary.

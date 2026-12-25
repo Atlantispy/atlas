@@ -3633,6 +3633,10 @@ with radius, seed, two or three plates, `collar_cells` (even across the plate bo
 and the required boundary classification rule. Without it, or with the explicit
 `radial-differential-v1` fixture, the legacy fixture runs unchanged; omitting the block
 also leaves the profile digest unchanged.
+An optional `world_preset` of `'earth-scale-e1-d2-v1'` sets the Earth-scale test world
+(Earth radius 6,371 km, 300 km box, 0–660 km depth, Option B material and pressure scales,
+a 1e27 N m torque pair and a 3,000-year step) on a matching three-plate seeded profile; it
+is a test world for memory and recovery checks, not a calibrated Earth model.
 `world_preflight` checks a seeded world before any mechanics. It refuses
 unsupported plate counts and collar geometry that cannot fit, and it reports the
 observed partition attempt, spherical faces and box plates. The command-line

@@ -17,6 +17,7 @@ from fractions import Fraction as Q
 from atlas_tectonics.integration.geometry import differential_trace as T
 from atlas_tectonics.integration.coupling import regional_driving as R
 from atlas_tectonics.integration.geometry import volume as V
+from atlas_tectonics.integration.geometry import wall_measures as W
 from atlas_tectonics._private.integration.coupling.initial_pressure_force import trace_moment_width
 
 
@@ -29,11 +30,13 @@ def interval_predictor(case, *, network, current, prototype, forcing, exterior, 
     interval's own predeclared stream allowance, as for the final trace.
     """
     budget = case['budget']
-    moment_width = trace_moment_width(case['native'])
 
     def predictor_trace(interval, partition, stream_width):
         """The predictor's trace; its inputs are retained first and a refusal keeps its query."""
         from atlas_tectonics._private.integration.runtime_continuation_control import _retain_trace_failure, _retain_trace_inputs
+        record = interval.record()
+        dt = W._decode(record['end_time_s'])-W._decode(record['start_time_s'])
+        moment_width = trace_moment_width(case['native'], duration_s=dt)
         _retain_trace_inputs(None, partition,
             case['volume_map'], dict(plate_ids=list(plates), endpoint=None, open_side='z0',
             max_moment_width=V._encoded(moment_width), max_volume_width=V._encoded(Q(stream_width)), max_leaves=64,

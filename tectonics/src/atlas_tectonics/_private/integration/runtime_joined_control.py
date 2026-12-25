@@ -400,11 +400,14 @@ def _advance_current_interval(_fresh_mode, /, test, case, workflow, *, current, 
         from atlas_shared.execution import profiling as TIMING
         TIMING.checkpoint('geometry-end-bounds-enclosed')
         original_trace = driver._lift._trace
+        interval_record = interval.record()
+        dt = W._decode(interval_record['end_time_s'])-W._decode(interval_record['start_time_s'])
+        moment_width = trace_moment_width(case['native'], duration_s=dt)
         try:
             def certify():
                 with T.PreparedDifferentialTrace(original_trace._native, case['volume_map'], interval,
                         V.RadialLayer(*case.get('radial_layer', (10, 0, 3)), budget=budget), network=network, plate_ids=original_trace._plate_ids,
-                        endpoint=None, open_side='z0', max_moment_width=trace_moment_width(case['native']),
+                        endpoint=None, open_side='z0', max_moment_width=moment_width,
                         max_volume_width=width, max_leaves=final_trace_max_leaves,
                         component_partition=partition, budget=budget,
                         endpoint_checkpoints=endpoint_checkpoints) as final_trace:
@@ -412,7 +415,7 @@ def _advance_current_interval(_fresh_mode, /, test, case, workflow, *, current, 
                         **T.REPORT_ONLY_TRACE_LIMITS)
                 return solution
             solution = iteration.saved_certify(endpoint_checkpoints, proposal, bounds, [
-                str(final_trace_max_leaves), str(width), str(trace_moment_width(case['native'])),
+                str(final_trace_max_leaves), str(width), str(moment_width),
                 list(case.get('radial_layer', (10, 0, 3))), *T.REPORT_ONLY_TRACE_LIMITS.values()], certify)
         except Exception as error:
             # Failure-only replay operands of the final-rate trace and of the

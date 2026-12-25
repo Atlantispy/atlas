@@ -41,11 +41,84 @@ from atlas_tectonics.regional.evolution3d import PreparedRegionalEvolution3D
 
 from atlas_tectonics.regional.execution import RegionalMechanicsScales
 
+from atlas_tectonics.integration.coupling.radial_pressure import RadialDatum
+
 from atlas_tectonics.regional.execution3d import SIDES
 
 from atlas_shared.execution.budgets import WorkBudget
 
 from atlas_tectonics._fixtures.tests.i04_differential_modes import ForceControl
+
+E1_D2_PRESET = 'earth-scale-e1-d2-v1'
+_E1_D2_RHO0_Q = Q(3300)
+_E1_D2_G_Q = Q(981, 100)
+_E1_D2_ALPHA_Q = Q(3, 10**5)
+_E1_D2_K_Q = Q(33, 10)
+_E1_D2_CP_Q = Q(1200)
+_E1_D2_T_WEST_Q = Q(1473)
+_E1_D2_T_EAST_Q = Q(1573)
+_E1_D2_T_REF_Q = Q(1523)  # Option B: rho(T_mean) == rho0 == 3300 kg/m^3
+_E1_D2_DT_S = float(Q(3000)*Q(36525, 100)*86400)  # 3,000 Julian years (94,672,800,000 s)
+
+
+def _preset_physics(preset, world):
+    """Return preset source kwargs for a validated world profile, or None for default worlds."""
+    if preset is None:
+        return None
+    top, bottom = map(Q, world['depth_range_m'])
+    lz = Q(world['lengths_m'][2])
+    oz = -(top+bottom)/2 - lz/2
+    p0 = _E1_D2_RHO0_Q*_E1_D2_G_Q*(-oz)
+    delta_t = _E1_D2_T_EAST_Q - _E1_D2_T_WEST_Q
+    return dict(
+        source_kwargs=dict(
+            alpha_per_k=float(_E1_D2_ALPHA_Q),
+            density_kg_m3=float(_E1_D2_RHO0_Q),
+            k_w_m_k=float(_E1_D2_K_Q),
+            heat_capacity_j_kg_k=float(_E1_D2_CP_Q),
+            temperatures_k=(float(_E1_D2_T_WEST_Q), float(_E1_D2_T_EAST_Q)),
+            enthalpy_reference_k=float(_E1_D2_T_REF_Q),
+            material_id='e1d2-mantle',
+            creep_law_id='e1d2:constant-creep',
+            profile_id='e1d2:physical-profile',
+            thermal_id='e1d2:thermal',
+            region_id='e1d2:regional-owner',
+        ),
+        density_q=_E1_D2_RHO0_Q,
+        gravity_q=_E1_D2_G_Q,
+        alpha_q=_E1_D2_ALPHA_Q,
+        k_q=_E1_D2_K_Q,
+        cp_q=_E1_D2_CP_Q,
+        delta_t_q=delta_t,
+        t_born_f=float(_E1_D2_T_REF_Q),
+        t_ref_f=float(_E1_D2_T_REF_Q),
+        t_range_k=(1000., 2000.),
+        diffusive_surface_t_k=1000.,
+        eta0_pa_s=1.0e21,
+        creep_a=5.0e-22,
+        mech_velocity_m_s=1.864e-9,
+        torque_n_m=1.0e27,
+        step_duration_s=_E1_D2_DT_S,
+        basal_drag_pa_s_m=3.0e15,
+        pressure_at_origin_pa=p0,
+        pressure_source='E1-D2 Option B hydrostatic affine basal reservoir pressure',
+        datum_provenance='E1-D2 Option B constant-magnitude radial gravity; zero outer load; fixed support sphere',
+        material_id='e1d2-mantle',
+        boussinesq_id='e1d2:option-b-mantle',
+        boussinesq_note='E1-D2 Option B upper mantle Boussinesq reference',
+        creep_law_id='e1d2:constant-creep',
+        creep_note='e1d2 Option B linear Arrhenius creep (eta ~ 1e21 Pa s at 1523 K)',
+        plasticity_note='e1d2 Option B creep-only mantle material',
+        constitutive_note='e1d2 Option B starting-force thermal density and radial geometry',
+        diffusive_note='e1d2 Option B SI scales',
+        birth_profile_id='e1d2:birth-profile',
+        birth_note='e1d2:authored-T1523',
+        supply_prefix='e1d2:finite-ridge-',
+        supply_note='e1d2:explicit-ridge-birth',
+        birth_history='e1d2:virgin-birth-history',
+        sink_id='e1d2:finite-slab-receiver',
+        pressure_ref_source='explicit zero Q1 decomposition only; no physical body omitted',
+    )
 
 def capture_ale_replay(path, *, partition, interval, native, projection, directed,
                        width, stream_width, max_leaves, budget, max_native_mask_leaves=None):
@@ -94,21 +167,27 @@ def radial_differential_fixture(*, budget=None, reference_pa=0., pressure_space=
 
 @contextmanager
 def differential_fixture_for_world(world, *, budget=None, reference_pa=0., pressure_space='q1',
-                                   material_quadrature=False):
+                                   material_quadrature=False, preset=None):
     """The fixture's preparation on a validated seeded world instead of the fixed radial-differential source."""
     budget = WorkBudget(256 << 20) if budget is None else budget
-    with F.seeded_physical_source(world, budget, alpha_per_k=.02) as (source, layout):
+    physics = _preset_physics(preset, world)
+    source_kwargs = dict(alpha_per_k=.02) if physics is None else physics['source_kwargs']
+    with F.seeded_physical_source(world, budget, **source_kwargs) as (source, layout):
         yield from _seeded_fixture(world, source, layout, budget=budget, reference_pa=reference_pa,
-                                   pressure_space=pressure_space, material_quadrature=material_quadrature)
+                                   pressure_space=pressure_space, material_quadrature=material_quadrature,
+                                   physics=physics)
 
 
-def _seeded_fixture(world, source, layout, **options):
+def _seeded_fixture(world, source, layout, physics=None, **options):
+    control_extra = ({} if physics is None else
+                     dict(torque_n_m=physics['torque_n_m'], step_duration_s=physics['step_duration_s']))
     control = ForceControl('seeded-coaxial' if world['plate_count'] == 3 else 'seeded-transform',
-                           layout.pop('control_plates'), layout.pop('control_shell'))
+                           layout.pop('control_plates'), layout.pop('control_shell'), **control_extra)
     radius, (top, bottom) = Q(world['radius_m']), map(Q, world['depth_range_m'])
     # Design r3 section 4.2: domain bounds from the shell's exact lower volume.
     shell = 4*Q(314159, 100000)/3*((radius-top)**3-(radius-bottom)**3)
     span_cap = radius/10
+    support_radius = _below(radius-bottom)
     seeded = dict(force_control=control, ale_volume_error_m3=shell/100,
         # Thermal-only facet span cap at both mesh endpoints (#114: R/10); the fixture has none.
         max_thermal_span_m=span_cap,
@@ -117,8 +196,18 @@ def _seeded_fixture(world, source, layout, **options):
         measure_policy_widths=dict(max_initial_width_m3=shell/1000, max_l1_material_error_m3=shell/100,
                                    max_l1_rebase_m3=shell/1000),
         radial_layer=(world['radius_m'], *world['depth_range_m']),
-        radial_datum=(world['radius_m'], _below(radius-bottom)))
-    yield from _build_differential_fixture(list(source), seeded=seeded, **options, **layout)
+        radial_datum=(world['radius_m'], support_radius))
+    if physics is not None:
+        seeded.update(
+            radial_datum=RadialDatum(world['radius_m'], float(physics['gravity_q']), physics['t_ref_f'],
+                                     support_radius, float(physics['density_q']), 0., physics['datum_provenance']),
+            reservoir_pressure=dict(pressure_at_origin_pa=physics['pressure_at_origin_pa'],
+                                    density_kg_m3=physics['density_q'], gravity_m_s2=physics['gravity_q'],
+                                    source=physics['pressure_source']),
+            torque_width_args=dict(density_kg_m3=physics['density_q'], gravity_m_s2=physics['gravity_q'],
+                                   alpha_per_k=physics['alpha_q'], delta_t_k=physics['delta_t_q']),
+            basal_drag_pa_s_m=physics['basal_drag_pa_s_m'])
+    yield from _build_differential_fixture(list(source), seeded=seeded, physics=physics, **options, **layout)
 
 
 def _below(value):
@@ -129,7 +218,7 @@ def _below(value):
 
 def _build_differential_fixture(original, *, budget, reference_pa, pressure_space, material_quadrature,
                                 cells=(2, 2, 2), radius_m=10., depth_range_m=(0., 3.), plate_ids=('A', 'B'),
-                                reservoir_depth_m=Q(1, 4), seeded=None):
+                                reservoir_depth_m=Q(1, 4), seeded=None, physics=None):
     # plan_preparation.load_preparation cuts this text at the initial funding line; keep that line verbatim.
     nx, ny, nz = cells
     top, bottom = depth_range_m
@@ -140,15 +229,42 @@ def _build_differential_fixture(original, *, budget, reference_pa, pressure_spac
         original[1] = M.declare_moving(sphere, records, enthalpy_reference_k=1., budget=budget)
     source = tuple(original)
     volume_map = F.physical_map(source, budget, cells=cells)
-    law = CreepLaw((dict(a=.5, n=1., energy_j_mol=1., volume_m3_mol=0., grain_exponent=0.),),
-                   'synthetic already-SI n1 Arrhenius law, not calibrated lithosphere')
+    if physics is None:
+        rho_q, rho_f, alpha_f, k_f, cp_f = Q(1.1), 1.1, .02, .1, 1.
+        t_born_f, t_ref_f, t_range_k = 1.5, 1., (1., 2.)
+        mat_id, creep_id = 'synthetic', 'test:constant-creep'
+        boussinesq_id, boussinesq_note = 'test:differential-radial', 'same source-wide declared material'
+        creep_a, creep_note = .5, 'synthetic already-SI n1 Arrhenius law, not calibrated lithosphere'
+        plasticity_note = 'explicit creep-only synthetic verification material'
+        constitutive_note = 'fresh source-wide thermal density and current radial geometry'
+        diff_scales = DiffusiveScales('synthetic SI scales', 1., 1., 1., 1., 1., 1.)
+        mech_scales = RegionalMechanicsScales(1., 1.)
+        birth_profile_id, birth_note = 'test:differential-birth-profile', 'test:authored-T1.5'
+        supply_prefix, supply_note = 'test:finite-ridge-', 'test:explicit-ridge-birth'
+        birth_history, sink_id = 'test:virgin-birth-history', 'test:finite-slab-receiver'
+        pressure_ref_source = 'explicit constant Q1 decomposition only; no physical body omitted'
+    else:
+        rho_q = physics['density_q']
+        rho_f, alpha_f, k_f, cp_f = map(float, (rho_q, physics['alpha_q'], physics['k_q'], physics['cp_q']))
+        t_born_f, t_ref_f, t_range_k = physics['t_born_f'], physics['t_ref_f'], physics['t_range_k']
+        mat_id, creep_id = physics['material_id'], physics['creep_law_id']
+        boussinesq_id, boussinesq_note = physics['boussinesq_id'], physics['boussinesq_note']
+        creep_a, creep_note = physics['creep_a'], physics['creep_note']
+        plasticity_note, constitutive_note = physics['plasticity_note'], physics['constitutive_note']
+        kappa_f = float(physics['k_q']/(rho_q*physics['cp_q']))
+        diff_scales = DiffusiveScales(physics['diffusive_note'], source[4][0], kappa_f, physics['eta0_pa_s'],
+                                      physics['diffusive_surface_t_k'], float(physics['delta_t_q']), bottom-top)
+        mech_scales = RegionalMechanicsScales(source[4][0], physics['mech_velocity_m_s'])
+        birth_profile_id, birth_note = physics['birth_profile_id'], physics['birth_note']
+        supply_prefix, supply_note = physics['supply_prefix'], physics['supply_note']
+        birth_history, sink_id = physics['birth_history'], physics['sink_id']
+        pressure_ref_source = physics['pressure_ref_source']
+    law = CreepLaw((dict(a=creep_a, n=1., energy_j_mol=1., volume_m3_mol=0., grain_exponent=0.),), creep_note)
     constitutive = R.radial_strength_source(source[1], sphere, volume_map,
-        materials={'synthetic': R.RadialPlasticity3D(0., 0., None, 1., (0., 1.), 1., 1.,
-            'explicit creep-only synthetic verification material')},
-        creep_laws={'test:constant-creep': law},
-        provenance='fresh source-wide thermal density and current radial geometry', budget=budget)
-    material = BoussinesqMaterial('test:differential-radial', 'same source-wide declared material',
-        1.1, 1., .1, .02, 1., 0., 0., (1., 2.))
+        materials={mat_id: R.RadialPlasticity3D(0., 0., None, 1., (0., 1.), 1., 1., plasticity_note)},
+        creep_laws={creep_id: law}, provenance=constitutive_note, budget=budget)
+    material = BoussinesqMaterial(boussinesq_id, boussinesq_note,
+        rho_f, cp_f, k_f, alpha_f, t_ref_f, 0., 0., t_range_k)
     # Explicit new admission: every real patch/layer is distinct, including
     # zero-native components. No previously saved layout is reordered/migrated.
     patches = {p.patch_id: p for p in sphere.material.support.patches}
@@ -156,30 +272,29 @@ def _build_differential_fixture(original, *, budget, reference_pa, pressure_spac
                   for j in range(len(source[1].cohort(p.cohort_id).sublayers)))
     ridges = [b for b in sphere.network.boundaries if b.kind == 'ridge']
     # These are explicit NEW birth declarations, not resampled inherited heat.
-    # Two finite one-square-metre reservoirs at T=1.5 K have virgin history.
-    born_layer = M.Sublayer('synthetic', 'crust', bottom-top, 1.1, .02, .1, 1., 0.,
-                            1.5, 1.5, 'test:constant-creep', 0.)
-    column = M.BirthColumn('test:differential-birth-profile', 'test:authored-T1.5',
-        (born_layer,), 1.5, 1.5, volume_convention='physical_radial_shell',
+    # Two finite one-square-metre reservoirs at T=1.5 K (or preset t_born_f) have virgin history.
+    born_layer = M.Sublayer(mat_id, 'crust', bottom-top, rho_f, alpha_f, k_f, cp_f, 0.,
+                            t_born_f, t_born_f, creep_id, 0.)
+    column = M.BirthColumn(birth_profile_id, birth_note,
+        (born_layer,), t_born_f, t_born_f, volume_convention='physical_radial_shell',
         reference_radius_m=radius_m, radial_depths_m=(top, bottom))
     factor = M.volume_per_area(column, budget=budget)[0]
-    heat = M.declared_areal_heat(column, 1., budget=budget)[0]
+    heat = M.declared_areal_heat(column, t_ref_f, budget=budget)[0]
     # A two-plate world has only its transform: no ridge supply and no trench sink.
-    supplies = tuple(Supply(ridge.boundary_id, side, 'test:finite-ridge-'+side,
-        'synthetic', 'test:explicit-ridge-birth', (('crust', float(Q(1.1)*factor)),),
-        (('crust', float(factor)),), float(heat), 'test:virgin-birth-history', True)
+    supplies = tuple(Supply(ridge.boundary_id, side, supply_prefix+side,
+        mat_id, supply_note, (('crust', float(rho_q*factor)),),
+        (('crust', float(factor)),), float(heat), birth_history, True)
         for ridge in ridges for side in ('left', 'right'))
     capacity = len(keys)+len(supplies)
     pattern = {s: ('traction',)*3 if s == 'z0' else ('velocity',)*3 for s in SIDES}
     with threadpool_limits(1), PreparedRegionalEvolution3D(cells, source[4], material, None,
-            DiffusiveScales('synthetic SI scales', 1., 1., 1., 1., 1., 1.),
-            RegionalMechanicsScales(1., 1.), pattern, composition_values=(0.,)*capacity,
+            diff_scales, mech_scales, pattern, composition_values=(0.,)*capacity,
             frame_id=source[2].region_id, vertical_datum='actual contained radial Cartesian box',
             include_viscous_heating=True, divergence_rtol=1e-10,
             max_velocity_correction_m_s=1e-8, max_relative_correction=1e-6,
             budget=budget, mechanics_method='direct', radial_constitutive=constitutive,
             pressure_reference_pa=np.full((nx+1)*(ny+1)*(nz+1), reference_pa),
-            pressure_reference_source='explicit constant Q1 decomposition only; no physical body omitted',
+            pressure_reference_source=pressure_ref_source,
             pressure_load_partition='full', max_components=capacity, pressure_space=pressure_space) as native:
         profile = ComponentRegistry.native_profile(native)
         rows = []
@@ -198,7 +313,7 @@ def _build_differential_fixture(original, *, budget, reference_pa, pressure_spac
         registry = ComponentRegistry(rows, budget=budget, max_components=capacity,
                                      initial_source_plate_ids=tuple(sorted(sphere.network.plate_ids)))
         with O.PreparedRegionalOwner(native, sphere, source[1], source[2], plate_ids=plate_ids,
-            creep_match=dict(creep_law_id='test:constant-creep', law=law.record()),
+            creep_match=dict(creep_law_id=creep_id, law=law.record()),
             volume_map=volume_map,
             basal_side='z0', budget=budget, component_registry=registry,
             material_quadrature=material_quadrature) as owner, \
@@ -213,8 +328,9 @@ def _build_differential_fixture(original, *, budget, reference_pa, pressure_spac
             state = collar.initial_state_from_funding(funding, owner)
             # Ridge swept area grows as R**2: 1 m**2 at the fixture's R=10, so seeded worlds keep the same headroom.
             finite_rows = [r for supply in supplies for r in finite_birth_stocks(registry, supply, column,
-                native=native, sphere=sphere, finite_area_m2=(Q(radius_m)/10)**2, enthalpy_reference_k=1., budget=budget)]
-            sinks = tuple(Sink(trench.boundary_id, (('test:finite-slab-receiver', 1.),))
+                native=native, sphere=sphere, finite_area_m2=(Q(radius_m)/10)**2,
+                enthalpy_reference_k=t_ref_f, budget=budget)]
+            sinks = tuple(Sink(trench.boundary_id, ((sink_id, 1.),))
                           for trench in sphere.network.boundaries if trench.kind == 'trench')
             for sink in sinks:
                 finite_rows += finite_export_stocks(registry, sink, native=native, sphere=sphere,

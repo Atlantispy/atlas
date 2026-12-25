@@ -1078,7 +1078,15 @@ def _settle_meter(budget, errors=None):
 
 
 def _workload_error(error):
-    return {'type': type(error).__name__, 'message': str(error)}
+    payload = {'type': type(error).__name__, 'message': str(error)}
+    if hasattr(error, 'cut_cell_ids'):
+        payload.update(
+            cut_cell_ids=list(error.cut_cell_ids),
+            incoming_lower_m3=str(error.incoming_lower_m3),
+            outgoing_upper_m3=str(error.outgoing_upper_m3),
+            unsatisfied_m3=str(error.unsatisfied_m3),
+        )
+    return payload
 
 
 def _record_workload_failure(record, error, guard, save, *, format_error=_workload_error, failure_reason=None):

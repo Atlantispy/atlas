@@ -3,6 +3,20 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev773 - 2026-12-25
+
+### Added
+
+- Added the opt-in `earth-scale-e1-d2-v1` Earth-scale test fixture preset (`world_preset` on 3-plate seeded fresh-run profiles, `preset` on `differential_fixture_for_world`) with `R = 6,371,000 m`, `300 km` collar box, `0..660 km` shell, `rho0 = 3,300 kg/m^3`, `g = 9.81 m/s^2`, `alpha = 3e-5 K^-1`, `T = 1,473 / 1,573 / 1,523 K` (`T_ref = 1,523 K`), `1e27 N m` equal-and-opposite driving torque, `D = 3e15 Pa s/m`, and `dt = 3 kyr` (`94,672,800,000 s`). `ForceControl` gained defaulted `torque_n_m = 0.01` and `step_duration_s = 0.001`, and `reservoir_pressure_inputs` derives the box-base centre and radial hydrostatic gradient from `collar.box_geometry()` and the funded chart basis. Existing `R = 10 m` and default seeded `R = 100 m` worlds remain unchanged, and `atlas-shared` stays at `0.1.57`. (#145)
+- Added a Windows subprocess test (`test_continuation_guard_rss.py`) exercising `ContinuationGuard`'s `rss_limit` stop with a 128 MiB limit. (#145)
+
+### Fixed
+
+- Extended `pressure_torque_width_n_m` in place with `density_kg_m3`, `gravity_m_s2`, `alpha_per_k` and `delta_t_k` defaults so non-legacy worlds scale relative to `0.011`. (#145)
+- Extended `trace_moment_width` in place with `duration_s=Q(1)` (clamping durations below 1 s to 1 s) and updated moving-trace callers (`runtime_joined_control.py` and `runtime_interval_predictor.py`) to pass `duration_s=dt`. (#145)
+- `measured_successor_workers` now reads `'actual-differential-geometry'` instead of `'advance-exactly-one-fresh-interval'` from `sampled_peak_by_phase`. (#145)
+- `_workload_error` now serialises `GCLInfeasible` cut fields (`cut_cell_ids`, `incoming_lower_m3`, `outgoing_upper_m3`, `unsatisfied_m3`) cleanly to JSON. (#145)
+
 ## 0.1.0.dev772 - 2026-12-25
 
 ### Removed

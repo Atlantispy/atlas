@@ -106,6 +106,8 @@ class ForceControl:
     family: str
     plates: tuple = ('A', 'B', 'C')
     shell: tuple = (10., 0., 3., 1., 8., 9.)
+    torque_n_m: float = .01
+    step_duration_s: float = .001
 
     def __post_init__(self):
         if self.family not in ('original-coaxial', 'equatorial-transform', 'far-field-actuated-coaxial',
@@ -208,7 +210,7 @@ class ForceControl:
         boundary = self.boundary(network)
         positive, negative = ((boundary.left_plate_id, boundary.right_plate_id)
                               if self.coaxial else self._hemispheres)
-        magnitude = float(ACTUATOR_TORQUE_N_M) if self.family == 'far-field-actuated-coaxial' else .01
+        magnitude = float(ACTUATOR_TORQUE_N_M) if self.family == 'far-field-actuated-coaxial' else self.torque_n_m
         return {p: (0., 0., magnitude if p == positive else (-magnitude if p == negative else 0.))
                 for p in network.plate_ids}
 
@@ -230,7 +232,7 @@ class ForceControl:
 
     def duration(self, case):
         workload = self.workload(case)
-        return .001 if workload is None else workload.duration_s
+        return self.step_duration_s if workload is None else workload.duration_s
 
     def validate_case(self, case):
         self.boundary(case['source'][0].network)
