@@ -1628,7 +1628,9 @@ class ChainRestartTests(unittest.TestCase):
                          ('cross_version_upgrade', ['package', 'version', 'runtime'], 'not_compared'))
         self.assertEqual([change[f'keeps_{family}'] for family in chain_restart.KEEPS_FAMILIES], [False] * 4)
         self.assertEqual((staged['kept_saves'], change['files']), ([], []))
-        self.assertEqual((pull['home'] / 'a1' / 'completed-heat' / 'face.bin').read_text(encoding='utf-8'), 'old build')
+        leftovers_manifest = json.loads(Path(doc['resume']['leftovers']['manifest']).read_bytes())
+        self.assertEqual(leftovers_manifest['units']['completed-heat'], {'': {'face.bin': len('old build')}})
+        self.assertFalse((pull['home'] / 'a1' / 'completed-heat').exists())
         self.assertTrue((pull['home'] / iv1_chain.BRAND_FILE).is_file())
         self.assertEqual(doc['not_scientifically_permissible']['upgrade'], change['upgrade'])
         # ... and with nothing changed since, a finished save has nothing to continue
@@ -1868,18 +1870,27 @@ class ChainRestartTests(unittest.TestCase):
         # the new build's step left behind goes to a fresh folder and the first parking stays as it was
         mixed, j_mixed = first_run('mixed', fail='11-interval2-finalise', intervals=2)
         leftovers(mixed['home'], 'old build')
+        sole_fail = mixed['home'] / 'outputs' / 'run-interval-0002' / 'joint-advance-failure-02.json.gz'
+        sole_fail.write_bytes(b'sole-trailing-failure')
         _refresh_delivery_and_config(mixed, logic_tag='logic-v2')
         s2, code, d2 = restart(j_mixed, mixed, '--earliest-affected-step', '5-interval-producer', fail='5-interval-producer')
         self.assertEqual(code, 1)
         self.assertEqual((mixed['home'] / 'a1' / 'queries' / 'q_collide' / 'unit.bin').read_text(encoding='utf-8'), 'old build')
+        self.assertEqual((mixed['home'] / 'a1' / 'completed-heat' / 'face.bin').read_text(encoding='utf-8'), 'old build')
         leftovers(mixed['home'], 'new build')
         s3, code, d3 = restart(Path(s2['journal']), mixed)
         self.assertEqual((code, d3['status']), (0, 'PASS'), d3.get('stop'))
-        for unit in ('completed-heat/face.bin', 'queries/q_collide/unit.bin'):
-            self.assertEqual((mixed['home'] / 'a1' / unit).read_text(encoding='utf-8'), 'old build')
-            self.assertEqual((mixed['home'] / 'a2' / unit).read_text(encoding='utf-8'), 'new build')
         self.assertEqual(d3['resume']['mixed']['reopen_asides'], [str(mixed['home'] / 'a2')])
         self.assertIn('trailing_archived', d3['resume']['mixed'])
+        self.assertIn('reopen_archived', d3['resume']['mixed'])
+        for name in ('a1', 'a2'):
+            self.assertFalse((mixed['home'] / name / 'completed-heat').exists())
+            self.assertFalse((mixed['home'] / name / 'queries').exists())
+        self.assertEqual(
+            (mixed['home'] / 'a1' / 'trailing' / 'attempt' / 'run-interval-0002'
+             / 'joint-advance-failure-02.json.gz').read_bytes(),
+            b'sole-trailing-failure',
+        )
         self.assertFalse((mixed['home'] / 'completed-heat' / 'face.bin').exists())   # (the rerun step wrote its own)
         # ... and a finished later interval reruns although it made the interface log longer, since every interval adds to
         # that one log: the log goes back to its size before the interval, also when the restart is reopened
@@ -1890,11 +1901,13 @@ class ChainRestartTests(unittest.TestCase):
         _refresh_delivery_and_config(grown, logic_tag='logic-v2')
         s4, code, _ = restart(j_grown, grown, '--earliest-affected-step', '9-interval2-producer', fail='9-interval2-producer')
         self.assertEqual((code, log.read_bytes()), (1, first))
+        self.assertEqual((grown['home'] / 'a1' / 'queries' / 'shared.interfaces.log.tail').read_bytes(), b'old build')
         log.write_bytes(first + b'new build')
         _, code, d5 = restart(Path(s4['journal']), grown)
         self.assertEqual((code, d5['status'], log.read_bytes()), (0, 'PASS', first), d5.get('stop'))
-        self.assertEqual([(grown['home'] / name / 'queries' / 'shared.interfaces.log.tail').read_bytes() for name in ('a1', 'a2')],
-                         [b'old build', b'new build'])
+        self.assertIn('shared.interfaces.log.tail', d5['resume']['mixed']['reopen_archived']['queries'])
+        for name in ('a1', 'a2'):
+            self.assertFalse((grown['home'] / name / 'queries').exists())
         # ... and a reopened restart keeps the saved query results of an interval it had already recalculated
         redone, j_redone = first_run('redone', fail=None, intervals=2)
         _refresh_delivery_and_config(redone, logic_tag='logic-v2')
@@ -2271,8 +2284,12 @@ class ChainRestartTests(unittest.TestCase):
         resume = json.loads(Path(out['journal']).read_bytes())['resume']
         self.assertEqual(resume['rerun_from'], '5-interval-producer')
         aside = Path(resume['leftovers']['aside'])
-        self.assertTrue((aside / 'attempt/run-interval/run.check3-producer.jsonl').is_file())
-        self.assertTrue((aside / 'store/interval-0001.sqlite').is_file())
+        left_manifest = json.loads(Path(resume['leftovers']['manifest']).read_bytes())
+        self.assertIn('run-interval/run.check3-producer.jsonl', left_manifest['units']['attempt']['run-interval'])
+        self.assertIn('interval-0001.sqlite', left_manifest['units']['store'])
+        self.assertTrue((aside / 'attempt/run-interval/run.guard.json').is_file())
+        self.assertFalse((aside / 'attempt/run-interval/run.check3-producer.jsonl').exists())
+        self.assertFalse((aside / 'store/interval-0001.sqlite').exists())
         hits = json.loads((env['home'] / 'outputs/run-interval/run.json').read_bytes())['saved_hits']
         self.assertEqual((hits['queries'], hits['heat_faces']), (1, 1))
 
@@ -2370,8 +2387,11 @@ class ChainRestartTests(unittest.TestCase):
                                                 earlier_extra={'post_check_failure': 'bad'})
         self.assertEqual(j_new['resume']['rerun_from'], '1-root-producer')
         self.assertNotIn('kept_query_leftovers', j_new)
-        self.assertTrue((env['home'] / 'a1' / 'queries' / 'shared.queries.log').is_file())
-        self.assertTrue((env['home'] / 'a1' / 'completed-heat' / 'saved.faces').is_file())
+        left_manifest = json.loads(Path(j_new['resume']['leftovers']['manifest']).read_bytes())
+        self.assertIn('shared.queries.log', left_manifest['units']['queries'][''])
+        self.assertIn('saved.faces', left_manifest['units']['completed-heat'][''])
+        self.assertFalse((env['home'] / 'a1' / 'queries').exists())
+        self.assertFalse((env['home'] / 'a1' / 'completed-heat').exists())
         hits = json.loads((env['home'] / 'outputs' / 'run-interval' / 'run.json').read_bytes())['saved_hits']
         self.assertEqual((hits['queries'], hits['heat_faces']), (0, 0))
 
@@ -2464,8 +2484,12 @@ class ChainRestartTests(unittest.TestCase):
             keeps={'queries': (False, None), 'enclosure': (False, None), 'heat_faces': (False, None)},  # the explicit discard
         )
         self.assertEqual(rc, 0, out)
-        self.assertTrue((env_no['home'] / 'a1' / 'queries' / 'shared.queries.log').is_file())
-        self.assertTrue((env_no['home'] / 'a1' / 'completed-heat' / 'saved.faces').is_file())
+        j_no_new = json.loads(Path(out['journal']).read_bytes())
+        left_no = json.loads(Path(j_no_new['resume']['leftovers']['manifest']).read_bytes())
+        self.assertIn('shared.queries.log', left_no['units']['queries'])
+        self.assertIn('saved.faces', left_no['units']['completed-heat'][''])
+        self.assertFalse((env_no['home'] / 'a1' / 'queries').exists())
+        self.assertFalse((env_no['home'] / 'a1' / 'completed-heat').exists())
         iv_receipt_no = json.loads((env_no['home'] / 'outputs' / 'run-interval' / 'run.json').read_bytes())
         self.assertEqual(iv_receipt_no['saved_hits']['queries'], 0)
         self.assertEqual(iv_receipt_no['saved_hits']['interfaces'], 0)
@@ -3355,7 +3379,7 @@ class ChainRestartTests(unittest.TestCase):
         left = json.loads(Path(out_drop['journal']).read_bytes())['resume']['leftovers']
         self.assertEqual(json.loads(Path(left['manifest']).read_bytes())['cut'],
                          {'shared.interfaces.log': {'was': neg_was_if, 'now': len(grown)}})
-        self.assertEqual((Path(left['aside'])/'queries'/'shared.interfaces.log.tail').read_bytes(), grown[neg_was_if:])
+        self.assertFalse((Path(left['aside'])/'queries').exists())
 
         self.assertGreater(was_q, 0)
         self.assertEqual(len(orig_if_bytes), was_if)
@@ -6566,6 +6590,129 @@ class AdoptedScratchRetirement(unittest.TestCase):
             j_pass = {**c_pass.journal, 'schema': iv1_chain.JOURNAL_SCHEMA, 'status': 'PASS'}
             c_late = _linked('hop_late', j_pass)
             c_late.settle()
+
+    def test_retire_adopted_aside_scratch_keeps_guards_rollback_and_unique_failures(self):
+        """#147: adopting an interval retires bulky scratch & duplicate failure dumps in recorded set-aside
+        folders while preserving run/reopen guard records (#145), unique failure records, and stray folders."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            c1 = self._make_chain(root / 'run1', intervals=1)
+            save = root
+            c1.attempt, c1.store, c1.queries = save / 'outputs', save / 'store', save / 'queries'
+            for d in (c1.attempt, c1.store, c1.queries):
+                d.mkdir(parents=True, exist_ok=True)
+            c1.profile['output_directory'] = str(c1.attempt)
+            c1.profile['store_directory'] = str(c1.store)
+
+            def _seed_aside(name, *, parent_rss, uniq_fail_bytes, dup_fail_bytes):
+                aside = save / name
+                for rel, data in (
+                    ('completed-heat/mesh.mesh-r1.json', b'mesh-scratch'),
+                    ('queries/q.end-carry.cache', b'query-scratch'),
+                    ('store/interval-0001.sqlite', b'old-sqlite'),
+                    ('store/interval-0001.sqlite-wal', b'old-wal'),
+                    ('store/reader-verdict-interval-0001.json', b'{"verdict": "kept"}'),
+                    ('attempt/run-interval/initial-measurements.sqlite', b'meas-scratch'),
+                    ('attempt/run-interval/dev-stage-timing.jsonl', b'timing-scratch'),
+                    ('attempt/run-interval/run.check3-samples.jsonl', b'samples-scratch'),
+                    ('attempt/run-interval/run.guard.json',
+                     json.dumps({'sampled_peak_bytes': {'parent_rss': parent_rss}}).encode('utf-8')),
+                    ('attempt/reader-interval/reopen.guard.json',
+                     json.dumps({'sampled_peak_bytes': {'parent_rss': 2222}}).encode('utf-8')),
+                    ('attempt/run-interval/joint-advance-failure-01.json.gz', uniq_fail_bytes),
+                    ('attempt/run-interval/thermal-mesh-failure-01.json.gz', dup_fail_bytes),
+                ):
+                    p = aside / rel
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    p.write_bytes(data)
+                return aside
+
+            a1 = _seed_aside('a1', parent_rss=5000, uniq_fail_bytes=b'fail-A', dup_fail_bytes=b'dup-X')
+            a2 = _seed_aside('a2', parent_rss=4000, uniq_fail_bytes=b'fail-B', dup_fail_bytes=b'dup-X')
+            stray = _seed_aside('a99', parent_rss=9000, uniq_fail_bytes=b'fail-Z', dup_fail_bytes=b'dup-X')
+            mix_a = save / 'a_mix'
+            mix_fail = mix_a / 'trailing' / 'attempt' / 'run-interval' / 'joint-advance-failure-01.json.gz'
+            mix_fail.parent.mkdir(parents=True, exist_ok=True)
+            mix_fail.write_bytes(b'sole-reopened-mixed-fail')
+            mix_prot = mix_a / 'protected-0001' / 'interval-0001.sqlite'
+            mix_prot.parent.mkdir(parents=True, exist_ok=True)
+            mix_prot.write_bytes(b'rollback-protected')
+
+            j1_path = save / 'attempts' / 'one' / 'journal' / 'CHAIN-JOURNAL.json'
+            j1_ref = _write_json(j1_path, {
+                'schema': iv1_chain.JOURNAL_SCHEMA,
+                'status': 'STOPPED',
+                'steps': [],
+                'resume': {
+                    'leftovers': {'aside': str(a1), 'moved': True},
+                    'mixed': {'archive': str(mix_a)},
+                },
+            })
+            c1.earlier = json.loads(j1_path.read_bytes())
+            c1.journal['resume'] = {
+                'from': {'path': j1_ref['path'], 'sha256': j1_ref['sha256']},
+                'leftovers': {'aside': str(a2), 'moved': True},
+                'mixed': {'archive': str(mix_a)},
+            }
+
+            adopt_entry = {'step': '8-interval-adopt', 'status': iv1_chain.ADOPTED}
+            c1.journal['steps'].append(adopt_entry)
+            c1.retire_adopted_interval_scratch('interval', {}, adopt_entry)
+
+            for aside in (a1, a2):
+                self.assertFalse((aside / 'completed-heat').exists())
+                self.assertFalse((aside / 'queries').exists())
+                self.assertFalse((aside / 'store' / 'interval-0001.sqlite').exists())
+                self.assertFalse((aside / 'store' / 'interval-0001.sqlite-wal').exists())
+                self.assertTrue((aside / 'store' / 'reader-verdict-interval-0001.json').is_file())
+                self.assertFalse((aside / 'attempt' / 'run-interval' / 'initial-measurements.sqlite').exists())
+                self.assertFalse((aside / 'attempt' / 'run-interval' / 'dev-stage-timing.jsonl').exists())
+                self.assertFalse((aside / 'attempt' / 'run-interval' / 'run.check3-samples.jsonl').exists())
+                self.assertTrue((aside / 'attempt' / 'run-interval' / 'run.guard.json').is_file())
+                self.assertTrue((aside / 'attempt' / 'reader-interval' / 'reopen.guard.json').is_file())
+            # Both unique failure dumps kept; duplicate in a2 retired while original in a1 stays
+            self.assertTrue((a1 / 'attempt' / 'run-interval' / 'joint-advance-failure-01.json.gz').is_file())
+            self.assertTrue((a2 / 'attempt' / 'run-interval' / 'joint-advance-failure-01.json.gz').is_file())
+            self.assertTrue((a1 / 'attempt' / 'run-interval' / 'thermal-mesh-failure-01.json.gz').is_file())
+            self.assertFalse((a2 / 'attempt' / 'run-interval' / 'thermal-mesh-failure-01.json.gz').exists())
+            # Reopened mixed restart sharing mix_a across both journals keeps its sole failure dump & rollback archive
+            self.assertEqual(mix_fail.read_bytes(), b'sole-reopened-mixed-fail')
+            self.assertEqual(mix_prot.read_bytes(), b'rollback-protected')
+            # Stray unreferenced folder completely untouched
+            self.assertTrue((stray / 'completed-heat' / 'mesh.mesh-r1.json').is_file())
+            self.assertTrue((stray / 'store' / 'interval-0001.sqlite').is_file())
+            # dev786 booking lookup still reads the preserved guard records across a1 and a2
+            attempts = chain_restart._saved_attempts(c1.journal, c1.profile, None)
+            booking = chain_restart._saved_peak_booking(attempts, str(save), 1, 'run')
+            self.assertEqual(booking['bytes'], 5000)
+
+            # Windows junctions (top-level or nested inside a set-aside tree) must never be traversed or delete outside files
+            if os.name == 'nt':
+                outside = Path(tempfile.mkdtemp())
+                try:
+                    keep = outside / 'keep.txt'
+                    keep.write_text('do-not-delete', encoding='utf-8')
+                    # 1) queries itself is a junction pointing outside the save
+                    j1_dir = save / 'a_j1'
+                    j1_dir.mkdir()
+                    subprocess.run(['cmd', '/c', 'mklink', '/J', str(j1_dir / 'queries'), str(outside)],
+                                   check=True, stdout=subprocess.DEVNULL)
+                    iv1_chain._retire_tree(j1_dir / 'queries', str(save))
+                    self.assertTrue(keep.is_file())
+                    # 2) a junction sits inside queries alongside a regular file
+                    j2_q = save / 'a_j2' / 'queries'
+                    j2_q.mkdir(parents=True)
+                    (j2_q / 'local.cache').write_bytes(b'retire-me')
+                    subprocess.run(['cmd', '/c', 'mklink', '/J', str(j2_q / 'nested'), str(outside)],
+                                   check=True, stdout=subprocess.DEVNULL)
+                    iv1_chain._retire_tree(j2_q, str(save))
+                    self.assertTrue(keep.is_file())
+                    self.assertFalse((j2_q / 'local.cache').exists())
+                finally:
+                    for j in (save / 'a_j1' / 'queries', save / 'a_j2' / 'queries' / 'nested'):
+                        if os.path.lexists(j):
+                            os.rmdir(j)
+                    shutil.rmtree(outside, ignore_errors=True)
 
 
 if __name__ == '__main__':

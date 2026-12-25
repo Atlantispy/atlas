@@ -4086,6 +4086,115 @@ class Chain:
                         heat.rmdir()
                 except OSError:
                     pass
+        self._retire_adopted_aside_scratch(n)
+
+    def _retire_adopted_aside_scratch(self, n):
+        """#147: once interval ``n`` is durably adopted, retire bulky disposable scratch from in-save set-aside
+        folders named by this run's journal history, keeping guard records (#145), rollback archives (``protected-*``
+        and ``mixed.archive/attempt``/``finalise``), small JSON receipts, and unique failure dumps."""
+        if 'resume' not in self.journal:
+            return
+        try:
+            sp = self.save_points_module()
+            save = (self.move[2] if self.move is not None else
+                    os.path.commonpath([os.path.abspath(self.attempt), os.path.abspath(self.store)]))
+            written_at = self.move[1] if self.move is not None else save
+            docs = [self.journal, *journal_history(self.earlier, save, sp, written_at)]
+            seen_failures = None
+            seen_bases, seen_stores, seen_attempts = set(), set(), set()
+
+            def _failure_signatures():
+                nonlocal seen_failures
+                if seen_failures is None:
+                    seen_failures = set()
+                    if _safe_in_save(self.attempt, save) and self.attempt.is_dir():
+                        for dp, dirs, fns in os.walk(self.attempt, topdown=True):
+                            dirs[:] = [d for d in dirs if not _is_reparse(os.path.join(dp, d))]
+                            for fn in sorted(fns):
+                                if '-failure-' in fn:
+                                    fp = Path(dp) / fn
+                                    if not _is_reparse(fp) and fp.is_file():
+                                        try:
+                                            seen_failures.add((fp.stat().st_size, sha_file(fp)))
+                                        except OSError:
+                                            pass
+                return seen_failures
+
+            for doc in reversed(docs):
+                left = member(doc, 'resume', 'leftovers') or {}
+                left_aside = (Path(left['aside'])
+                              if left.get('moved') and type(left.get('aside')) is str else None)
+                mix = member(doc, 'resume', 'mixed') or {}
+                mix_arch = Path(mix['archive']) if type(mix.get('archive')) is str else None
+                reopen_asides = [Path(p) for p in (mix.get('reopen_asides') or ()) if type(p) is str]
+                new_bases = []
+                for b in (left_aside, mix_arch, *reopen_asides):
+                    if b is None:
+                        continue
+                    key = _norm_path(b)
+                    if key not in seen_bases:
+                        seen_bases.add(key)
+                        new_bases.append(b)
+                        _retire_tree(b / 'completed-heat', save)
+                        _retire_tree(b / 'queries', save)
+                for store_dir in (left_aside / 'store' if left_aside else None,
+                                  mix_arch / 'trailing' / 'store' if mix_arch else None):
+                    if store_dir is None:
+                        continue
+                    key = _norm_path(store_dir)
+                    if key in seen_stores:
+                        continue
+                    seen_stores.add(key)
+                    if _safe_in_save(store_dir, save) and store_dir.is_dir():
+                        for m in range(n + 1):
+                            for suffix in ('', '-wal', '-shm', '-journal'):
+                                fp = store_dir / f'interval-{m:04d}.sqlite{suffix}'
+                                if not _is_reparse(fp) and fp.is_file():
+                                    _try_unlink(fp)
+                        _rmdir_if_empty(store_dir, save)
+                for att_dir in (left_aside / 'attempt' if left_aside else None,
+                                mix_arch / 'trailing' / 'attempt' if mix_arch else None):
+                    if att_dir is None:
+                        continue
+                    key = _norm_path(att_dir)
+                    if key in seen_attempts:
+                        continue
+                    seen_attempts.add(key)
+                    if not _safe_in_save(att_dir, save) or not att_dir.is_dir():
+                        continue
+                    for m in range(n + 1):
+                        for kind in ('run', 'reader'):
+                            stage_dir = att_dir / folder(kind, stage_name(m))
+                            if not _safe_in_save(stage_dir, save) or not stage_dir.is_dir():
+                                continue
+                            for fp in sorted(stage_dir.iterdir()):
+                                if _is_reparse(fp) or not fp.is_file():
+                                    continue
+                                name = fp.name
+                                if name in ('run.guard.json', 'reopen.guard.json'):
+                                    continue
+                                if (name == MEASUREMENT_STORE or name.startswith(MEASUREMENT_STORE + '-')
+                                        or name == 'dev-stage-timing.jsonl'
+                                        or ('.check3-' in name and name.endswith('.jsonl'))):
+                                    _try_unlink(fp)
+                                elif '-failure-' in name:
+                                    try:
+                                        sig = (fp.stat().st_size, sha_file(fp))
+                                    except OSError:
+                                        continue
+                                    seen = _failure_signatures()
+                                    if sig in seen:
+                                        _try_unlink(fp)
+                                    else:
+                                        seen.add(sig)
+                            _rmdir_if_empty(stage_dir, save)
+                    _rmdir_if_empty(att_dir, save)
+                if mix_arch is not None:
+                    _rmdir_if_empty(mix_arch / 'trailing', save)
+                for base in new_bases:
+                    _rmdir_if_empty(base, save)
+        except (OSError, ChainStop):
+            return
 
     def overlap_stage(self, mode, seed, expected_outputs):
         """o4 (chain_overlap_r4.py:953-1072): the producer and an admitted-ahead reader, each through its entry's own
@@ -4768,6 +4877,77 @@ _RETIRED_QUERY_CACHE_RE = re.compile(
     r'^[0-9a-f]{64}\.(?:(?:\d{4}\.(?:queries|psup|trace|walls)|interfaces)\.(?:log|cache)|[a-z0-9_-]+\.b2frame)$'
 )
 _RETIRED_END_CARRY_RE = re.compile(r'^[0-9a-f]{64}\.\d{4}\.end-carry\.(?:log|cache)$')
+
+
+def journal_history(doc, save, sp, written_at=None):
+    """#145, #147: ``doc`` and each in-save ancestor journal along ``resume.from``, rebased to ``save``."""
+    while type(doc) is dict:
+        yield doc
+        ref = member(doc, 'resume', 'from')
+        if (type(ref) is not dict or type(ref.get('path')) is not str or not is_sha(ref.get('sha256'))
+                or not inside(ref['path'], save) or not os.path.lexists(ref['path'])):
+            return
+        doc, _ = read_journal(ordinary_file(ref['path'], save), ref['sha256'], save=save)
+        doc = sp.relocate(doc, written_root((sp, written_at or save), doc), save)
+
+
+def _is_reparse(path):
+    """True when ``path`` is a symlink, Windows junction, mount point, or unreadable reparse point."""
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return True
+    return stat.S_ISLNK(info.st_mode) or bool(getattr(info, 'st_file_attributes', 0) & REPARSE)
+
+
+def _safe_in_save(path, save):
+    """True when ``path`` lies lexically inside ``save`` with no symlink, junction, or reparse component."""
+    if not inside(path, save):
+        return False
+    cur, root = Path(os.path.abspath(path)), Path(os.path.abspath(save))
+    while True:
+        if _is_reparse(cur):
+            return False
+        if same_path(cur, root) or cur.parent == cur:
+            return same_path(cur, root)
+        cur = cur.parent
+
+
+def _rmdir_if_empty(path, save):
+    if not _safe_in_save(path, save) or not path.is_dir():
+        return
+    try:
+        if not os.listdir(path):
+            os.rmdir(path)
+    except OSError:
+        pass
+
+
+def _prune_empty_dirs(root, save):
+    if not _safe_in_save(root, save) or not root.is_dir():
+        return
+    visited = []
+    for dp, dirs, _ in os.walk(root, topdown=True):
+        dirs[:] = [d for d in dirs if not _is_reparse(os.path.join(dp, d))]
+        visited.append(dp)
+    for dp in reversed(visited):
+        try:
+            if not _is_reparse(dp) and not os.listdir(dp):
+                os.rmdir(dp)
+        except OSError:
+            pass
+
+
+def _retire_tree(root, save):
+    if not _safe_in_save(root, save) or not root.is_dir():
+        return
+    for dp, dirs, fns in os.walk(root, topdown=True):
+        dirs[:] = [d for d in dirs if not _is_reparse(os.path.join(dp, d))]
+        for fn in sorted(fns):
+            fp = Path(dp) / fn
+            if not _is_reparse(fp) and fp.is_file():
+                _try_unlink(fp)
+    _prune_empty_dirs(root, save)
 
 
 def _try_unlink(path, *, tries=3, delay=0.02):

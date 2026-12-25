@@ -159,18 +159,14 @@ def _saved_attempts(earlier, profile, written_at):
     parked by a restart. ``profile`` names the save where it now is, ``written_at`` where it was first written if elsewhere; an
     earlier journal that is not in the save ends the search."""
     save, attempts = SP.save_root(profile), [Path(profile['output_directory'])]
-    while True:
-        leftovers = chain.member(earlier, 'resume', 'leftovers') or {}
+    for doc in chain.journal_history(earlier, save, SP, written_at):
+        leftovers = chain.member(doc, 'resume', 'leftovers') or {}
         if leftovers.get('moved'):
             attempts.append(Path(leftovers['aside'], 'attempt'))
-        archive = chain.member(earlier, 'resume', 'mixed', 'archive')
+        archive = chain.member(doc, 'resume', 'mixed', 'archive')
         if archive:
             attempts += [Path(archive, 'attempt'), Path(archive, 'trailing', 'attempt')]
-        ref = chain.member(earlier, 'resume', 'from')
-        if not ref or not chain.inside(ref['path'], save) or not os.path.lexists(ref['path']):
-            return attempts
-        earlier, _ = chain.read_journal(chain.ordinary_file(ref['path'], save), ref['sha256'], save=save)
-        earlier = SP.relocate(earlier, chain.written_root((SP, written_at or save), earlier), save)
+    return attempts
 
 
 def _saved_peak_booking(attempts, save, k, kind):

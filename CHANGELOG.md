@@ -3,11 +3,17 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev788 - 2026-12-25
+
+### Changed
+
+- Restarted runs no longer keep large discarded caches, logs, superseded interval databases, or duplicate failure dumps from earlier attempts once the interval is adopted. Memory guard records, rollback archives, small receipts, unique failure records, linked journals, and unreferenced folders are kept. (#147)
+
 ## 0.1.0.dev787 - 2026-12-25
 
 ### Changed
 
-- Saved heat records no longer store `exact_stock_projection_residual_j` and `exact_retained_solver_residual_j`, which are exact linear combinations of the saved public stock, `exact_corrected_enthalpy_j`, and `exact_cell_storage_residual_j`. This cuts saved heat-ledger integer storage by ~49% (`13.96 MiB` on Earth-scale IV1, `20.19 MiB` on IV2; ~24% of each saved interval) and removes redundant hashing on seal, while keeping old saves readable and preserving independent physical bounds, residual-target, and total-storage checks in `checkpoint_consumer.py`. (#147)
+- New heat records omit two derived residual arrays while retaining the independent physical checks and support for existing saves. (#147)
 
 ## 0.1.0.dev786 - 2026-12-25
 
