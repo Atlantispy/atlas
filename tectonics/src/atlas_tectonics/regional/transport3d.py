@@ -21,14 +21,12 @@ import threading
 
 import numpy as np
 from atlas_tectonics.regional.caloric import component_sum as _component_sum, component_workspace as _component_workspace
-from scipy import sparse
-from scipy.sparse.linalg import splu
 
 from atlas_tectonics._validation import TectonicsError, frozen, input_shape, scalar
 from atlas_tectonics.integration.resources import canonical_json as _json, select_budget
-from atlas_shared.execution.budgets import MemoryLimitError
 from atlas_tectonics.integration.reuse import ExecutionContext, content_record
 from atlas_tectonics.mechanics.stokes_execution import _native_lease
+from atlas_tectonics.regional.separable3d import SeparableBoxSolver, separable_bytes
 
 SIDES = ('x0', 'x1', 'y0', 'y1', 'z0', 'z1')
 
@@ -59,28 +57,6 @@ def _tracers(values, shape):
 
 def _sum(a):
     return math.fsum(np.asarray(a).flat)
-
-
-def _projection_bytes(cells, *, factor_nnz=None):
-    """Projection construction and native LU allowance, before/after factoring.
-
-    Up to 24 cells along every axis, keep the existing fill envelope (8192 bytes
-    per cell at 12 bytes per sparse entry). The saved peaks behind it stop there,
-    so a longer axis is charged for completely dense factors. That is a change of
-    allowance, not a limit on the grid. Charge native values/indices and growth
-    storage at 24 bytes per entry. SuperLU also starts with fill 30 of the
-    input pattern, even when the final factor is much smaller. The pinned
-    corner removes its diagonal and three symmetric neighbour pairs.
-    Assembly/CSC copies and per-unknown native work are counted separately.
-    This is conservative accounting, not a process-memory cap.
-    """
-    nc = math.prod(cells); n = nc-1
-    faces = sum((cells[a]-1)*math.prod(cells[b] for b in range(3) if b != a) for a in range(3))
-    input_nnz = nc+2*faces-7
-    if factor_nnz is None:
-        factor_nnz = n*(n+1) if max(cells) > 24 else min(n*(n+1), 8192*nc//12)
-    native = max(720*input_nnz, 24*factor_nnz)+1024*n
-    return 2*1024**2+1024*nc+native
 
 
 class _Arrays:
@@ -164,32 +140,15 @@ class PreparedRegionalTransport3D:
         self._owner = threading.get_ident(); self._active = False; self._closed = False
         self._guard = self._factor = self._context = None
         self._nc = math.prod(cells)
-        self._allowance = _projection_bytes(self.cells)
         try:
             _cancel(cancel)
-            guard = self._budget.reserve(self._allowance, category='regional3d-transport-plan')
+            guard = self._budget.reserve(2*1024**2+1024*self._nc+separable_bytes(cells),
+                                         category='regional3d-transport-plan')
             guard.__enter__(); self._guard = guard
             self._context = ExecutionContext('scipy')
-            rows = []; cols = []; signs = []; self._parts = []; weights = []; count = 0
-            indices = np.arange(self._nc).reshape(self.cells)
-            for axis in range(3):
-                _cancel(cancel)
-                lo = [slice(None)]*3; hi = lo.copy(); lo[axis] = slice(None, -1); hi[axis] = slice(1, None)
-                left, right = indices[tuple(lo)].ravel(), indices[tuple(hi)].ravel()
-                n = len(left); ids = np.arange(count, count+n)
-                rows.extend((left, right)); cols.extend((ids, ids)); signs.extend((np.ones(n), -np.ones(n)))
-                self._parts.append((axis, count, count+n)); count += n
-                weights.append(np.full(n, self._areas[axis]/self._spacing[axis]))
-            self._inverse_weight = np.concatenate(weights)
-            B = sparse.csr_matrix((np.concatenate(signs), (np.concatenate(rows), np.concatenate(cols))), shape=(self._nc, count))
-            lap = (B@sparse.diags(self._inverse_weight)@B.T).tocsc()
+            self._weights = [area/h for area, h in zip(self._areas, self._spacing, strict=True)]
             with _native_lease():
-                self._factor = splu(lap[1:, 1:], permc_spec='COLAMD')
-            # Use the same native-allocation model as admission. Reading L/U
-            # would itself create CSC copies retained by SciPy.
-            actual = _projection_bytes(self.cells, factor_nnz=self._factor.nnz)
-            if actual > self._allowance:
-                raise MemoryLimitError('realised projection factor exceeded admitted allowance')
+                self._factor = SeparableBoxSolver([(n, w, False, False) for n, w in zip(cells, self._weights, strict=True)])
             points, weights = np.polynomial.legendre.leggauss(3)
             basis = np.stack((.5*points*(points-1), 1-points*points, .5*points*(points+1)), axis=1)
             self._face_basis = frozen(np.einsum('ai,bj->abij', basis, basis).reshape(9, 9))
@@ -297,18 +256,14 @@ class PreparedRegionalTransport3D:
             epsilon = np.finfo(float).eps
             # Interior corrections cannot remove global boundary roundoff. Keep
             # and report that mean instead of modifying boundary driving.
-            rhs = -(residual.ravel()-_sum(residual)/self._nc)
-            potential = np.zeros(self._nc)
-            potential[1:] = self._factor.solve(rhs[1:])
-            pot3 = potential.reshape(self.cells)
+            rhs = -(residual-_sum(residual)/self._nc)
+            potential = self._factor.solve(rhs)
             corrected = [a.copy() for a in raw]
             absolute = 0.
-            for axis, start, stop in self._parts:
+            for axis, weight in enumerate(self._weights):
                 _cancel(cancel)
                 at = [slice(None)]*3; at[axis] = slice(1, -1)
-                shape = corrected[axis][tuple(at)].shape[:-1]
-                # (B.T @ potential) on each axis edge is potential[left] - potential[right] = -diff(potential).
-                delta = self._inverse_weight[start:stop].reshape(shape)*(-np.diff(pot3, axis=axis))/self._areas[axis]
+                delta = -weight*np.diff(potential, axis=axis)/self._areas[axis]
                 corrected[axis][tuple(at)] += delta[..., None]
                 absolute = max(absolute, float(np.max(np.abs(delta))))
             speed = max(float(np.max(np.abs(a))) for a in raw)

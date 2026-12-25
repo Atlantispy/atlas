@@ -7,6 +7,8 @@ from unittest import mock
 
 import numpy as np
 from numpy.testing import assert_allclose
+from scipy import sparse
+from scipy.sparse.linalg import splu
 
 from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics.regional import heat3d as regional_heat3d
@@ -184,7 +186,7 @@ class RegionalHeat3DTests(unittest.TestCase):
             advance(plan, old, duration=2., boundaries=boundaries)
             advance(plan, old, duration=2.)
             self.assertEqual(plan.statistics()['factorizations'], 3)
-            # Returning to an earlier key rebuilds: only one factor is retained.
+            # Returning to an earlier key rebuilds: only one solver is retained.
             advance(plan, old, boundaries=boundaries)
             self.assertEqual(plan.statistics()['factorizations'], 4)
 
@@ -235,9 +237,9 @@ class RegionalHeat3DTests(unittest.TestCase):
         with self.assertRaisesRegex(TectonicsError, 'closed'):
             advance(plan, old)
 
-    def test_budget_refuses_before_grid_allocation_and_failed_prepare_releases(self):
+    def test_budget_refuses_before_preparation_and_failed_prepare_releases(self):
         budget = WorkBudget(1024)
-        with mock.patch.object(regional_heat3d.np, 'arange', side_effect=AssertionError('allocated')):
+        with mock.patch.object(regional_heat3d, '_factored_scale', side_effect=AssertionError('started')):
             with self.assertRaises(MemoryLimitError):
                 PreparedRegionalHeat3D((64, 64, 64), (1., 1., 1.), 2., 3., budget=budget)
         self.assertEqual(budget.reserved_bytes, 0)
@@ -250,43 +252,41 @@ class RegionalHeat3DTests(unittest.TestCase):
                 PreparedRegionalHeat3D(cells, (1., 1., 1.), capacity, conductivity, budget=budget)
         self.assertEqual(budget.reserved_bytes, 0)
 
-    def test_realised_factor_is_checked_without_retained_copies(self):
-        # factor.L/U build CSC copies that SciPy keeps with the factor. SuperLU's
-        # stored-entry count gives the same after-the-fact check, which still
-        # refuses an exceeded allowance and leaves the plan usable.
-        class Counted:
-            def __init__(self, factor, entries):
-                self.nnz = factor.nnz if entries is None else entries
-                self.shape, self.solve = factor.shape, factor.solve
-
-            @property
-            def L(self):
-                raise AssertionError('a factor copy was built')
-            U = L
-        original, entries = regional_heat3d.splu, [None]
-        old = np.full((2, 2, 2), 300.)
+    def test_matches_sparse_lu_on_one_small_box(self):
+        cells, lengths, duration = (3, 4, 2), (3., 2., 4.), .7
+        old = 300.+np.random.default_rng(1).uniform(0., 900., cells)
         boundaries = insulated()
-        boundaries['x0'] = ('temperature', 310.)
-        with PreparedRegionalHeat3D((2, 2, 2), (2., 2., 2.), 1., 2.) as plan:
-            expected = advance(plan, old, boundaries=boundaries, source=5.)
-        budget = WorkBudget(32*1024**2)
-        with mock.patch.object(regional_heat3d, 'splu', lambda *a, **k: Counted(original(*a, **k), entries[0])):
-            with PreparedRegionalHeat3D((2, 2, 2), (2., 2., 2.), 1., 2., budget=budget) as plan:
-                # 12 bytes per stored entry plus the column pointers of the 8 unknowns.
-                entries[0] = (plan._factor_allowance-8*(8+1))//12+1
-                with self.assertRaises(MemoryLimitError):
-                    advance(plan, old, boundaries=boundaries, source=5.)
-                self.assertEqual(plan.statistics()['factorizations'], 0)
-                entries[0] -= 1                     # the largest count the allowance admits
-                advance(plan, old, boundaries=boundaries, source=5.)
-                entries[0] = None
-                result = advance(plan, old, duration=2., boundaries=boundaries, source=5.)
-                self.assert_controls(result)
-                self.assertEqual(plan.statistics()['factorizations'], 2)
-                result = advance(plan, old, boundaries=boundaries, source=5.)
-                for name in expected.array_names:
-                    np.testing.assert_array_equal(result.array(name), expected.array(name))
-        self.assertEqual(budget.reserved_bytes, 0)
+        for side, value in (('x0', 310.), ('y1', 290.), ('z0', 900.), ('z1', 400.)):
+            boundaries[side] = ('temperature', value)
+        # Assemble the same equations cell by cell: capacity 1 J/(m3 K), conductivity 2 W/(m K).
+        number = np.arange(24).reshape(cells)
+        matrix, rhs = np.eye(24), old.ravel().copy()
+        for axis in range(3):
+            weight = 2.*duration*(cells[axis]/lengths[axis])**2
+            line = np.moveaxis(number, axis, 0)
+            for a, b in zip(line[:-1].ravel(), line[1:].ravel(), strict=True):
+                matrix[a, a] += weight; matrix[b, b] += weight
+                matrix[a, b] -= weight; matrix[b, a] -= weight
+            for end, layer in ((0, line[0].ravel()), (1, line[-1].ravel())):
+                kind, value = boundaries['xyz'[axis]+str(end)]
+                if kind == 'temperature':
+                    matrix[layer, layer] += 2.*weight
+                    rhs[layer] += 2.*weight*value
+        with PreparedRegionalHeat3D(cells, lengths, 1., 2.) as plan:     # each cell holds 1 m3
+            result = advance(plan, old, duration=duration, boundaries=boundaries)
+        self.assert_controls(result)
+        expected = splu(sparse.csc_matrix(matrix)).solve(rhs).reshape(cells)
+        assert_allclose(result.array('temperature_k'), expected, rtol=1e-13, atol=0.)
+
+    def test_large_diffusion_number_passes_the_fixed_checks(self):
+        # Conductivity times duration over capacity times cell width squared is
+        # 1e5. A single pass misses the 1e-11 energy balance limit here.
+        cells = (8, 24, 8)
+        old = np.random.default_rng(1).uniform(300., 1500., cells)
+        boundaries = insulated()
+        boundaries['z0'] = ('temperature', 300.)
+        with PreparedRegionalHeat3D(cells, (8., 24., 8.), 1., 1.) as plan:
+            self.assert_controls(advance(plan, old, duration=1e5, boundaries=boundaries))
 
     def test_cancellation_and_owner_guards_release_budget(self):
         budget = WorkBudget(32*1024**2)

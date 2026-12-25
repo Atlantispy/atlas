@@ -162,65 +162,40 @@ class RegionalTransport3DTests(unittest.TestCase):
             prepare(budget=tiny)
         self.assertEqual(tiny.reserved_bytes, 0)
 
-    def test_realised_factor_is_checked_without_retained_copies(self):
-        # No exported copies; both admission and the realised check account for
-        # native initial allocation, growth storage and construction work.
-        class Counted:
-            def __init__(self, factor, entries):
-                self.nnz = factor.nnz if entries is None else entries
-                self.shape, self.solve = factor.shape, factor.solve
-
-            @property
-            def L(self):
-                raise AssertionError('a factor copy was built')
-            U = L
-        original, entries = transport.splu, [None]
-        xyz = coordinates(); v = np.zeros_like(xyz); v[:, 0] = xyz[:, 0]*(1-xyz[:, 0])
-        with prepare() as plan:
-            expected = plan.project_velocity(v, source_result_id='interior-q2-bubble')
-        budget = WorkBudget(8*1024**2)
-        with mock.patch.object(transport, 'splu', lambda *a, **k: Counted(original(*a, **k), entries[0])):
-            with prepare(budget=budget) as plan:
-                flow = plan.project_velocity(v, source_result_id='interior-q2-bubble')
-                for name in expected.array_names:
-                    assert_array_equal(flow.array(name), expected.array(name))
-                fixed = 2*1024**2+1024*plan._nc+1024*(plan._nc-1)
-                entries[0] = (plan._allowance-fixed)//24
-            with prepare(budget=budget):
-                pass                                # the largest count the allowance admits
-            entries[0] += 1
-            with self.assertRaises(MemoryLimitError):
-                prepare(budget=budget)
+    def test_preparation_is_admitted_before_constructing_the_grid(self):
+        def plan(budget):
+            return transport.PreparedRegionalTransport3D((8, 80, 8), (1., 1., 1.), divergence_rtol=1e-10,
+                max_velocity_correction_m_s=2., max_relative_correction=2., budget=budget)
+        # 2 MiB, 1024 bytes a cell, and the solver: 6,528 vector entries, 6,400
+        # for a second copy of the long axis, eight arrays of 5,120 cells and work.
+        required = 2*1024**2+1024*5120+8*(6528+6400+8*5120+64*96)
+        budget = WorkBudget(required-1)
+        with mock.patch.object(transport, 'SeparableBoxSolver', side_effect=AssertionError('allocated')), \
+                self.assertRaises(MemoryLimitError):
+            plan(budget)
+        self.assertEqual((budget.reserved_bytes, budget.peak_reserved_bytes), (0, 0))
+        budget = WorkBudget(required)
+        with plan(budget):
+            self.assertEqual(budget.reserved_bytes, required)
         self.assertEqual(budget.reserved_bytes, 0)
 
-    def test_preparation_admits_native_peak_before_constructing_the_grid(self):
-        # Retained R7 Windows private-commit observations, not a fresh benchmark.
-        observations = (((16, 16, 16), 22487040), ((20, 20, 20), 71081984),
-                        ((24, 24, 24), 139448320), ((24, 24, 23), 133881856),
-                        ((23, 21, 24), 115830784), ((22, 24, 24), 128786432))
-        for cells, measured_peak in observations:
-            self.assertGreaterEqual(transport._projection_bytes(cells), measured_peak, cells)
-        budget = WorkBudget(115343360)  # old 24-cube allowance, below its measured peak
-        with mock.patch.object(transport.sparse, 'csr_matrix') as build, \
-                self.assertRaises(MemoryLimitError):
-            transport.PreparedRegionalTransport3D((24, 24, 24), (1., 1., 1.),
-                divergence_rtol=1e-10, max_velocity_correction_m_s=2.,
-                max_relative_correction=2., budget=budget)
-        build.assert_not_called()
-        self.assertEqual((budget.reserved_bytes, budget.peak_reserved_bytes), (0, 0))
+    def test_projection_with_an_axis_above_24_cells(self):
+        cells, lengths = (3, 40, 2), (3., 20., 4.)
+        xyz = np.stack(np.meshgrid(*(np.linspace(0., 1., 2*n+1) for n in cells), indexing='ij'), -1).reshape(-1, 3)
+        v = np.zeros_like(xyz)
+        v[:, 0] = xyz[:, 0]*(1-xyz[:, 0])*np.cos(5*xyz[:, 1])
+        v[:, 1] = xyz[:, 1]*(1-xyz[:, 1])*xyz[:, 2]
+        with transport.PreparedRegionalTransport3D(cells, lengths, divergence_rtol=1e-12,
+                max_velocity_correction_m_s=2., max_relative_correction=2.) as plan:
+            flow = plan.project_velocity(v, source_result_id='long-axis')
+        d = flow.descriptor()
+        self.assertGreater(d['raw_max_cell_net_m3_s'], .01)
+        self.assertLess(d['corrected_max_cell_net_m3_s'], 1e-14)
 
-    def test_an_axis_above_24_cells_reserves_dense_factors(self):
-        def plan(cells, budget=None):
-            return transport.PreparedRegionalTransport3D(cells, (1., 1., 1.), divergence_rtol=1e-10,
-                max_velocity_correction_m_s=2., max_relative_correction=2., budget=budget)
-        self.assertEqual(transport._projection_bytes((24, 24, 24)), 256_900_096)    # unchanged
-        budget = WorkBudget(20_970_480)         # what the smaller envelope would reserve
-        with mock.patch.object(transport.sparse, 'csr_matrix', side_effect=AssertionError('allocated')), \
-                self.assertRaises(MemoryLimitError):
-            plan((4, 64, 4), budget)
-        self.assertEqual((budget.reserved_bytes, budget.peak_reserved_bytes), (0, 0))
+    def test_fewer_than_two_cells_refuse(self):
         with self.assertRaisesRegex(TectonicsError, 'at least 2'):
-            plan((1, 2, 2))
+            transport.PreparedRegionalTransport3D((1, 2, 2), (1., 1., 1.), divergence_rtol=1e-10,
+                max_velocity_correction_m_s=2., max_relative_correction=2.)
 
     def test_invalid_support_and_policy(self):
         for invalid in (float('nan'),):

@@ -14,14 +14,12 @@ import math
 import threading
 
 import numpy as np
-from scipy import sparse
-from scipy.sparse.linalg import splu
 
 from atlas_tectonics._validation import TectonicsError, scalar, input_shape, snapshot
 from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
 from . import execution3d as mechanics3d
+from .separable3d import SeparableBoxSolver, separable_bytes
 from atlas_tectonics.integration.resources import check_event_or_callable, select_budget
-from atlas_shared.execution.budgets import MemoryLimitError
 from atlas_tectonics.integration.reuse import content_record
 from atlas_tectonics.mechanics.stokes_execution import _native_lease, _factored_scale
 
@@ -53,12 +51,12 @@ def _sum(values, label):
 
 
 class PreparedRegionalHeat3D:
-    """One-owner prepared diffusion plan with one reusable sparse LU factor.
+    """One-owner prepared diffusion plan with one reusable direct solver.
 
     Arrays have shape ``(nx, ny, nz)``. Counts are positive integers with no
-    fixed upper limit; the common WorkBudget must admit assembly/work storage
-    and a conservative dense upper envelope for the sparse factors BEFORE any
-    grid allocation. The allowance is accounting, not an OS RSS guarantee.
+    fixed upper limit; the common WorkBudget must admit the work arrays and the
+    solver's axis vectors BEFORE any grid allocation. The allowance is
+    accounting, not an OS RSS guarantee.
 
     All six boundaries are explicit ``(kind, value)`` tuples. ``temperature``
     values are positive kelvin; ``flux`` values are signed outward W/m2. A value
@@ -82,18 +80,13 @@ class PreparedRegionalHeat3D:
         self._closed = False
         self._active = False
         self._owner = threading.get_ident()
-        self._matrix = self._factor = self._factor_key = None
-        self._diffusion = self._indices = None
+        self._factor = self._factor_key = None
         self._reservations = []
         self._resource = select_budget(budget)
         self._cells, self._lengths = tuple(cells), lengths
         self._capacity, self._conductivity = capacity, conductivity
-        self._count = math.prod(cells)
-        # Two triangular factors can be dense in the worst case. Charge their
-        # indices, values and workspace conservatively before allocating a grid.
-        self._factor_allowance = 24*self._count**2+1024*self._count
         self._stats = dict(advances=0, factorizations=0, factor_reuses=0)
-        guard = self._resource.reserve(2*1024**2+2048*self._count+self._factor_allowance,
+        guard = self._resource.reserve(2*1024**2+2048*math.prod(cells)+separable_bytes(cells),
                                        category='regional-heat3d-plan')
         guard.__enter__()
         self._reservations.append(guard)
@@ -109,19 +102,17 @@ class PreparedRegionalHeat3D:
                 for axis in range(3))
             self._rates = tuple(_factored_scale(np.asarray([conductivity]), (),
                 (capacity, h, h), 'diffusion rate').item() for h in self._spacing)
-            self._indices = np.arange(self._count).reshape(self._cells)
             self._faces = {}
             for side in SIDES:
                 axis = 'xyz'.index(side[0])
                 view = [slice(None)]*3
                 view[axis] = 0 if side[1] == '0' else -1
                 self._faces[side] = tuple(view)
-            with _native_lease():
-                self._diffusion = self._build_diffusion()
             self._definition = dict(schema='atlas.regional-heat3d-plan.v1',
                 cells=list(cells), lengths_m=list(lengths),
                 heat_capacity_j_m3_k=capacity, conductivity_w_m_k=conductivity,
                 cell_volume_m3=self._volume,
+                # Saved plan IDs include this text, so it keeps the name of the first solver.
                 method='cell-centred finite volume; backward Euler; sparse LU',
                 boundary_convention='positive outward flux; face temperature at half-cell distance',
                 enthalpy_convention='constant volumetric capacity times cell volume times kelvin',
@@ -132,27 +123,6 @@ class PreparedRegionalHeat3D:
         except BaseException:
             self.close()
             raise
-
-    def _build_diffusion(self):
-        """Assemble each interior conductance once, with two equal opposites."""
-        diagonal = np.zeros(self._count)
-        rows, columns, data = [], [], []
-        for axis, rate in enumerate(self._rates):
-            low, high = [slice(None)]*3, [slice(None)]*3
-            low[axis], high[axis] = slice(None, -1), slice(1, None)
-            a, b = self._indices[tuple(low)].ravel(), self._indices[tuple(high)].ravel()
-            diagonal[a] += rate
-            diagonal[b] += rate
-            rows.extend((a, b))
-            columns.extend((b, a))
-            data.extend((np.full(a.size, -rate), np.full(a.size, -rate)))
-        flat = self._indices.ravel()
-        rows.append(flat)
-        columns.append(flat)
-        data.append(diagonal)
-        matrix = sparse.coo_matrix((np.concatenate(data),
-            (np.concatenate(rows), np.concatenate(columns))), shape=(self._count, self._count)).tocsc()
-        return matrix
 
     def _verify(self):
         if self._closed:
@@ -198,31 +168,20 @@ class PreparedRegionalHeat3D:
         if key == self._factor_key:
             self._stats['factor_reuses'] += 1
             return
-        # Release the old native factor before building a replacement: retained
+        # Release the old solver before building a replacement: retained
         # capacity covers ONE cache entry, never an accumulating duration cache.
-        self._factor = self._matrix = self._factor_key = None
-        matrix = self._diffusion.copy()
-        matrix.data = _factored_scale(matrix.data, (duration,), (), 'time-scaled diffusion')
-        diagonal = matrix.diagonal()+1.
-        for side in SIDES:
-            if fields[side][0] == 'temperature':
-                axis = 'xyz'.index(side[0])
-                indices = self._indices[self._faces[side]].ravel()
-                diagonal[indices] += _factored_scale(np.asarray([self._rates[axis]]),
-                    (2., duration), (), 'Dirichlet diagonal').item()
-        matrix.setdiag(diagonal)
-        matrix.eliminate_zeros()
+        self._factor = self._factor_key = None
+        fixed = [kind == 'temperature' for kind in kinds]
+        axes = [(n, _factored_scale(np.asarray([rate]), (duration,), (), 'time-scaled diffusion').item(),
+                 *fixed[2*axis:2*axis+2])
+                for axis, (n, rate) in enumerate(zip(self._cells, self._rates, strict=True))]
         _cancel(cancel)
         try:
-            factor = splu(matrix, permc_spec='COLAMD')
-        except RuntimeError as exc:
+            factor = SeparableBoxSolver(axes, 1.)
+        except ValueError as exc:       # includes LinAlgError
             raise TectonicsError('3D heat factorisation failed at the supplied scale') from exc
         _cancel(cancel)
-        # Reading L/U builds CSC copies retained by SciPy. Use SuperLU's
-        # stored-entry count for the same realised-factor check instead.
-        if 12*factor.nnz+8*(factor.shape[0]+1) > self._factor_allowance:
-            raise MemoryLimitError('realised 3D heat factor exceeded admitted allowance')
-        self._factor, self._matrix, self._factor_key = factor, matrix, key
+        self._factor, self._factor_key = factor, key
         self._stats['factorizations'] += 1
 
     def advance(self, enthalpy_j, duration_s, boundaries, source_w_m3, *,
@@ -231,7 +190,7 @@ class PreparedRegionalHeat3D:
 
         The finite-volume equation is c*V*(Tnew-Told) = dt*(source*V -
         outward boundary power + interior neighbour conductances). No state is
-        retained apart from geometry and the latest matrix factor.
+        retained apart from geometry and the latest solver.
         """
         with self._operation(cancel):
             mechanics3d._name(source_id, 'heat source')
@@ -251,9 +210,9 @@ class PreparedRegionalHeat3D:
                         (self._capacity, self._spacing[axis]), 'outward heat flux contribution')
             self._prepare_factor(duration, fields, cancel)
             _cancel(cancel)
-            temperature = self._factor.solve(rhs.ravel()).reshape(self._cells)
+            temperature = self._factor.solve(rhs)
             _cancel(cancel)
-            residual = self._matrix@temperature.ravel()-rhs.ravel()
+            residual = (self._factor.apply(temperature)-rhs).ravel()
             error = float(np.linalg.norm(residual, np.inf)/max(
                 np.linalg.norm(rhs.ravel(), np.inf), np.finfo(float).tiny))
             if not math.isfinite(error) or error > 1e-11:
@@ -314,7 +273,7 @@ class PreparedRegionalHeat3D:
         if getattr(self, '_closed', True):
             return
         self._closed = True
-        self._factor = self._matrix = self._factor_key = self._diffusion = self._indices = None
+        self._factor = self._factor_key = None
         for guard in reversed(self._reservations):
             guard.__exit__(None, None, None)
         self._reservations.clear()

@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev790 - 2026-12-25
+
+### Changed
+
+- Heat and flow in regional boxes use a direct solver that needs far less memory, so larger boxes now fit. For 32 x 32 x 32 cells, Atlas reserves 68 MiB for heat and 36 MiB for flow, instead of 24.1 GiB for each. On five test boxes, temperatures match the old solver to about 2 parts in 10^15 and flow speeds to about 1 part in 10^12. The acceptance limits are the same, but some very long heat steps and very stretched boxes that Atlas used to refuse now pass. The IDs that saves store for these plans don't change. (#138)
+
 ## 0.1.0.dev789 - 2026-12-25
 
 ### Changed

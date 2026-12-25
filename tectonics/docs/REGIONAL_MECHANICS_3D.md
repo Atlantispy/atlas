@@ -212,32 +212,52 @@ LU reserves `max(720*nnz(K), 16*N*N) + 1024*N` bytes: its initial fill estimate
 of 30 or the dense fill bound, plus per-unknown work. The realised check uses
 SuperLU's own stored-entry count (`12*factor.nnz + 8*(N+1)`), without accessing
 `factor.L/U`, which would create CSC copies retained for the plan's lifetime.
-Since R7 (1 October 2026) the multigrid coarse and pressure-mass factors, the
-transport projection factor (`regional_transport3d.py`) and the heat factor
-(`regional_heat3d.py`) stopped exporting those copies. The 2 October correction
-also accounts for native allocation in transport and multigrid, as described
-below; the heat route retains its separate dense-factor envelope. In the saved
-R7 Windows scratch measurement (not acceptance), removing the copies reduced
-a 24x24x24 transport plan's retained memory from about 219 MB to 113 MB, but its
-139 MB preparation peak still exceeded the old 115 MB allowance.
+Since R7 (1 October 2026) the multigrid coarse and pressure-mass factors have
+stopped exporting those copies. The 2 October correction also accounts for their
+native allocation, as described under [What the candidate does](#what-the-candidate-does).
 
-Transport now reserves `2 MiB + 1024*cells` for retained geometry and assembly
-temporaries, plus `max(720*input_nnz, 24*factor_entries) + 1024*N` for the native
-factor, where `N = cells-1`. Its pinned-corner seven-point Laplacian has exactly
-`cells + 2*interior_faces - 7` input entries. Up to 24 cells along every
-axis, the existing empirical fill envelope of `8192*cells/12` entries is
-retained, capped by dense triangular storage. Its saved measurements stop at
-24x24x24, so a grid with a longer axis reserves completely dense factors,
-`N*(N+1)` entries, as the heat route does for every grid. Entries are charged at
-24 bytes to allow native values, indices and growth storage. Neither route has
-a fixed upper cell count, and neither checks factor fill against 32-bit indices.
-Dense reservations suit long narrow boxes: transport and heat take about 0.6 GiB
-each at 8x80x8, but about 24 GiB each at 32x32x32.
-After factoring, the same formula uses the actual stored-entry count and refuses
-an overrun without exporting L/U. The new 24x24x24 preparation reservation is
-256,900,096 bytes (about 245 MiB), above the saved 139 MB peak. Subsequent face
-projection and transport work still require their separately reserved bytes, so
-preparing a plan does not promise every operation fits the remaining budget.
+Transport and heat don't use a sparse factor. On a uniform box with constant
+properties, each of their seven-point systems is the sum of one small tridiagonal
+matrix per axis. `SeparableBoxSolver` in `regional/separable3d.py` finds the
+eigenvectors of those three matrices, transforms the right side along each axis,
+divides by the summed eigenvalues and transforms back. Any size of box uses this
+route. It would not work if conductivity, heat capacity or face weights varied
+from cell to cell, or if one side of the box mixed fixed temperature and flux.
+
+Each solve makes two passes, the second on what the first left over. Both are
+needed: at a diffusion number of 1e5 (conductivity times duration, over
+heat capacity times cell width squared), one pass missed heat's `1e-11` energy
+balance limit in a box with one side held at a fixed temperature. The earlier
+acceptance checks still decide whether an answer is used.
+Transport checks the volume balance of every cell and both correction limits.
+Heat checks its residual and its energy balance. Two passes don't guarantee
+acceptance on very stretched cells or very long steps, which are still refused if
+they miss a limit.
+
+Before it builds any arrays, transport reserves `2 MiB + 1024*cells` for retained
+geometry and assembly, and heat reserves `2 MiB + 2048*cells` for its work arrays.
+Each adds the solver's own arrays, in bytes:
+`8*(sum(n*n) + max(n)**2 + 8*cells + 64*sum(n))`, where `n` is the cell count along
+each axis. The first two terms are the eigenvectors and SciPy's second copy of the
+longest axis's while it returns them.
+
+| Cells | Transport plan, before | Transport plan, now | Heat plan, before | Heat plan, now |
+| --- | ---: | ---: | ---: | ---: |
+| 8x80x8 | 0.6 GiB | 7.5 MiB | 0.6 GiB | 12.5 MiB |
+| 24x24x24 | 245 MiB | 16.4 MiB | 4.3 GiB | 29.9 MiB |
+| 32x32x32 | 24.1 GiB | 36.1 MiB | 24.1 GiB | 68.1 MiB |
+
+Heat was checked against the exact decay of one cosine mode in an insulated cube.
+The error from the grid alone is 0.76% at 8 cells a side, 0.19% at 16, 0.047% at 32
+and 0.012% at 64, so it falls about four times each time the cells are halved. This
+doesn't cover the error from the length of the time step, or an uneven material.
+
+The table shows reservations, not measured process memory. Neither route has a fixed
+upper cell count. Face projection and transport work still reserve their own bytes,
+so preparing a plan does not promise every operation fits the remaining budget.
+Plan IDs are the same as before, so a saved run's IDs still match. The heat plan's
+recorded method therefore still says `sparse LU`. The package version recorded
+with each run shows which solver it used.
 
 At 6x6x6 the combined GMRES reservation is about 216 MiB with all faces
 velocity-prescribed, 271 MiB with free-slip faces and 294 MiB with only the base
@@ -1045,6 +1065,10 @@ and W10 receipts are not rebound or promoted by these new checks.
   its virtual-work principle informs the reaction calculation, not a rock law.
 - [SciPy sparse LU](https://docs.scipy.org/doc/scipy/reference/generated/scipy.sparse.linalg.splu.html):
   factor reuse and sparse storage for the explicitly bounded direct comparison.
+- [Lynch, Rice and Thomas (1964)](https://doi.org/10.1007/BF01386067), "Direct
+  solution of partial difference equations by tensor product methods": the method
+  behind the transport and heat solver, which was checked against sparse LU. The
+  paper itself was not read for this work.
 - [pyGPlates velocity calculation](https://www.gplates.org/docs/pygplates/generated/pygplates.calculate_velocities):
   rotation-derived global velocities and explicit local-coordinate conversion
   informed the adapter. Atlas consumes instantaneous SI Euler rates, not a finite

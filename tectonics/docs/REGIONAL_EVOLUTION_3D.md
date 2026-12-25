@@ -81,7 +81,7 @@ contains simultaneous inflow and outflow; taking just its net sign would lose
 real exchange. Signed integration is exact for Q2, whereas positive/negative
 stream integration is a stated quadrature approximation.
 
-A prepared sparse cell-incidence solve supplies the minimum weighted interior
+A prepared [direct solve](REGIONAL_MECHANICS_3D.md#solving-and-safe-reuse) supplies the minimum weighted interior
 face-flux correction (`distance/area` weight). Every exterior velocity sample
 is unchanged. A globally incompatible boundary flux is refused; an interior
 correction cannot repair it. The tiny compatible mean residual is reported,
@@ -117,7 +117,7 @@ Signed/absolute joule error, individual boundary energies, exchange-scale error
 and the storage-roundoff reference are reported separately. No latent heat,
 adiabatic term, compressible work or phase transition is supplied by this branch.
 
-Geometry/projection factors are prepared once. Heat retains one factor keyed
+The geometry and projection solver are prepared once. Heat retains one solver keyed
 by duration and boundary kinds; changing only temperatures, fluxes or sources
 reuses it. Mechanics retains one operator for exactly unchanged viscosity, plus
 one endpoint result reusable as the next interval's start when state and driving
@@ -147,8 +147,9 @@ regressions cover changed masks, compatible budgets and temporary contention
 followed by recovery, without rerunning the numerical benchmark campaign.
 Source/runtime identities, frame, parent, source and result hashes remain bound.
 Admission uses the shared byte budget; it is not an operating-system memory cap.
-Transport and multigrid reserve native SuperLU initial allocation, factor growth
-and temporary work before execution, and check realised fill with the same model.
+Transport reserves its direct solver's arrays before building them. Multigrid
+reserves native SuperLU initial allocation, factor growth and temporary work
+before execution, and checks realised fill with the same model.
 The corrected accounting can refuse a formerly admitted grid at the same budget;
 it changes neither the equations nor the default 256 MiB limit. See the
 [memory model](REGIONAL_MECHANICS_3D.md) for the bounded measurements and admission

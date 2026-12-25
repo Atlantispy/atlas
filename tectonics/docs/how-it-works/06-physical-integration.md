@@ -1254,7 +1254,7 @@ while temperature/composition change buoyancy, as required by this selected
 Boussinesq approximation. Sharp interfaces are numerically spread by donor-cell
 transport, so this is not claimed as a resolved fracture calculation.
 
-Prepared geometry, unchanged mechanical operators and heat factors are reused
+Prepared geometry, unchanged mechanical operators and heat solvers are reused
 without retaining every previous interval. The
 [retained bounded record](https://github.com/Atlantispy/atlas/blob/00b999430240365ba35af5640da940620ad8edc1/tectonics/evidence/regional-evolution3d-r1.json), now historical after the package
 membership changed, measured that reuse separately from physical accuracy; it is not a whole-world speed forecast.
