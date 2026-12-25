@@ -1,5 +1,4 @@
 """CollarWorkflow reads each saved interval once: it walks on from the head it holds."""
-import importlib
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -7,9 +6,6 @@ from unittest.mock import patch
 from atlas_tectonics._private.integration import workflow_transfer
 from atlas_tectonics.integration.coupling import regional_workflow as W
 from atlas_tectonics.integration.resources import canonical_json
-
-# Loaded first so it keeps the real snapshot class; setUp's mock would otherwise stay in it for later tests.
-importlib.import_module('atlas_tectonics.regional.collar3d')
 
 
 class Store:
@@ -40,7 +36,6 @@ class CollarRefresh(unittest.TestCase):
         self.read = []
         for patcher in (patch.object(W._COMPACT_PARTITION, 'workflow_arrays',
                                      side_effect=lambda store, key, budget: self.read.append(key) or {}),
-                        patch('atlas_tectonics.regional.execution.RegionalMechanicalSnapshot'),
                         patch.object(W.CollarWorkflow, '_is_differential', return_value=False)):
             patcher.start()
             self.addCleanup(patcher.stop)

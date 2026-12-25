@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev784 - 2026-12-25
+
+### Fixed
+
+- Tests only. `test_collar_refresh.py` no longer replaces the regional snapshot class with a mock, which it did not need. The dev781 correction kept the mock out of one module only; three others could still keep it and make later tests in the same worker fail. (#138)
+
 ## 0.1.0.dev783 - 2026-12-25
 
 ### Fixed
