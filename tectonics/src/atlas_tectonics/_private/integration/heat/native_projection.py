@@ -81,7 +81,7 @@ def _project(result, geometry, *, cell_ids, enthalpy_j, capacity_j_k, source_w,
     work = R.workspace(budget, 0, cancel=cancel, category='private-heat-projection-r3-owner')
     work.__enter__()
     try:
-        n = len(geometry._cells)
+        n = geometry.cell_count
         work.stack.enter_context(R.workspace(budget, 65536+R.UNIT*(4*n+16), cancel=cancel,
                                              category='private-heat-projection-input-capture'))
         def capture(values):

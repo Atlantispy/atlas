@@ -289,7 +289,7 @@ def _calculate_owned(record, geometry, old, cap, source, dt, target, *, budget, 
     check(cancel)
     G = A.exact_library()
     from atlas_tectonics._private.integration.heat import gmp_resources as GMP
-    n, nf = len(geometry._cells), len(geometry._face_ids)
+    n, nf = geometry.cell_count, len(geometry._face_ids)
     if not n or any(len(v) != n for v in (old, cap, source)):
         raise ValueError('Complete original represented arrays required')
     work = GMP.OwnedWorkspace(budget, 65536, category='private-heat-projection-actual', cancelled=cancel)

@@ -260,7 +260,7 @@ def _direct_boundary(boundary):
 
 
 def _direct(geometry, old, capacity, dt, source, boundary, k, target, budget, check,
-            stage, work, sealed_output, counts, coarse_policy):
+            stage, work, sealed_output, counts, coarse_policy, *, release_cells=False):
     from . import hho_k2_solver as high, hho_k2_finish as inward
 
     keep = work.stack.enter_context
@@ -271,6 +271,8 @@ def _direct(geometry, old, capacity, dt, source, boundary, k, target, budget, ch
         stage('heat-hho-assemble')
         with high.assemble(geometry, k, budget=budget, cancel=beside.check(check)) as assembly:
             beside.join(check)
+            if release_cells and beside.done:
+                geometry._release_cells()
             kinds = {fid: kind for fid, (kind, _) in boundary.items()}
             values = {fid: val for fid, (_, val) in boundary.items()}
             stage('heat-hho-prepare')
@@ -290,7 +292,11 @@ def _direct(geometry, old, capacity, dt, source, boundary, k, target, budget, ch
         stage('prepare-issued-metric-low')
         low = beside.take(budget, keep, check)
         if low is None:
+            if geometry._cells is None:
+                raise RuntimeError('heat low-beside result unreadable after geometry cells released')
             prepared = keep(GEOMETRY.prepare_low(geometry, k, boundary, budget=budget, cancel=check)).value
+            if release_cells:
+                geometry._release_cells()
             stage('heat-low-predictor')
             low = keep(LOW.solve(prepared, old, capacity, dt, source, target=target,
                                  budget=budget, cancel=check)).value
@@ -379,7 +385,8 @@ frame disappears before the returned result graph replaces its entire stack.
             if taken is None and _direct_boundary(boundary):
                 with threadpool_limits(1):
                     return _direct(geometry, old, capacity, dt, source, boundary, k, target,
-                                   budget, check, stage, work, sealed_output, counts, coarse_policy)
+                                   budget, check, stage, work, sealed_output, counts, coarse_policy,
+                                   release_cells=issued)
             if taken is not None:
                 retain(budget.reserve(SAVES.held(taken), category='heat-saved-predictors'))
                 saves.taken.append('low')

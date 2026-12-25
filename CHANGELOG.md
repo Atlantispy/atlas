@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev775 - 2026-12-25
+
+### Changed
+
+- `MimeticGeometry` now tracks `cell_count` and exposes `_release_cells()` to drop decoded `_cells` tuples and resize its `mimetic-heat-retained` lease down to incidence and face-ID overhead once heat assembly finishes. On the issued direct HHO `k=2` route (`forward_kernel._direct(..., release_cells=issued)`), `_cells` is released right after `low_beside.join()` when the child succeeded, or right after `GEOMETRY.prepare_low()` on the serial fallback path; non-issued reusable test geometries remain untouched. Post-assembly heat projection, issuer and restored-binding consumers read `geometry.cell_count`. (#145)
+- Restoring a saved `FiniteStockProposal` in `PreparedSpatialOwner._restore_transport` (plain JSON path) now slices the payload into `_ProposalChunks` via `spatial_reservoir._restore_proposal_chunks`, borrowing unchanged graph spans from `graph._json` (with exact SHA-256 verification and automatic fallback to `_raw` if spans do not match) so restored runs do not retain a second full-graph byte copy. (#145)
+
 ## 0.1.0.dev774 - 2026-12-25
 
 ### Removed

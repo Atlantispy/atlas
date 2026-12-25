@@ -315,6 +315,87 @@ def _proposal_chunks(record, delta_spans, layout, base_graph):
     return chunks, prop_hash.hexdigest(), graph_id, (start, end), (end + first, end + last)
 
 
+def _restore_proposal_chunks(proposal_view, gspan, pspan, dspans, base_graph):
+    """Slice restored canonical proposal bytes into _ProposalChunks borrowing base_graph._json."""
+    base = getattr(base_graph, '_json', None)
+    if type(base) is not bytes or not dspans:
+        return None
+    total = len(proposal_view)
+    g_start, g_end = gspan
+    p_start, p_end = pspan
+    if not (0 < g_start < g_end < total and g_end <= p_start <= p_end <= total):
+        return None
+    head = bytes(proposal_view[:g_start])
+    if not head.endswith(b',"graph":'):
+        return None
+    tail = bytes(proposal_view[g_end:])
+    graph_view = proposal_view[g_start:g_end]
+    g_len = g_end - g_start
+    if g_len < 2 or graph_view[:1] != b'{' or graph_view[-1:] != b'}':
+        return None
+
+    ordered = sorted(dspans.items(), key=lambda item: item[1][0])
+    graph_chunks = [b'{']
+    delta = {}
+    own_bytes = len(head) + len(tail) + 1
+    pos = 1
+    base_pos = 1
+    with memoryview(base) as base_view:
+        def match_span(gap_start, gap_end, expected_sep):
+            nonlocal base_pos, own_bytes
+            sep = bytes(graph_view[gap_end - 1:gap_end])
+            if sep != expected_sep:
+                return False
+            span_len = (gap_end - 1) - gap_start
+            target = graph_view[gap_start:gap_end - 1]
+            if gap_start == 1:
+                s = 1
+                if s + span_len > len(base) or base_view[s:s + span_len] != target:
+                    return False
+            else:
+                probe = bytes(graph_view[gap_start:min(gap_start + 64, gap_end - 1)])
+                colon = probe.find(b':')
+                if colon < 0:
+                    return False
+                prefix = probe[:colon + 1]
+                s = base.find(prefix, base_pos)
+                while s >= 0:
+                    if s + span_len <= len(base) and base_view[s:s + span_len] == target:
+                        break
+                    s = base.find(prefix, s + 1)
+                if s < 0:
+                    return False
+            e = s + span_len
+            graph_chunks.append((s, e))
+            graph_chunks.append(sep)
+            own_bytes += 1
+            base_pos = e
+            return True
+
+        for key, (d_start, d_end) in ordered:
+            label = _json(key) + b':'
+            m_start = d_start - len(label)
+            if m_start < pos or d_end >= g_len or graph_view[m_start:d_start] != label:
+                return None
+            if m_start > pos and not match_span(pos, m_start, b','):
+                return None
+            val = bytes(graph_view[d_start:d_end])
+            sep = bytes(graph_view[d_end:d_end + 1])
+            if sep not in (b',', b'}'):
+                return None
+            delta[key] = val
+            graph_chunks.extend((label, val, sep))
+            own_bytes += len(label) + len(val) + 1
+            pos = d_end + 1
+        if pos < g_len and not match_span(pos, g_len, b'}'):
+            return None
+    return _ProposalChunks(
+        head=head, graph_chunks=tuple(graph_chunks), tail=tail,
+        parent_span_in_tail=(p_start - g_end, p_end - g_end), delta=delta,
+        base_graph=base_graph, total_bytes=total, own_bytes=own_bytes,
+    )
+
+
 @inclusive_timing('finite-prepare>proposal-encode')
 def _proposal_bytes(record, delta_spans=None):
     """_json(record) of a proposal, the content identifier of its graph taken as those bytes are made, and where

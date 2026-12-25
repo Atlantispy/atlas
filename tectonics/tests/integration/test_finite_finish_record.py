@@ -302,6 +302,44 @@ class FinishRecordTests(unittest.TestCase):
         gc.collect()
         self.assertEqual(budget.reserved_bytes, 0)
 
+    def test_restore_proposal_chunks_matches_raw_and_falls_back_on_mismatch(self):
+        from atlas_tectonics.integration.coupling import spatial_ale as ale
+        from atlas_tectonics.integration.coupling import spatial_reservoir as SR
+
+        graph = dict(cells=[dict(cell_id='physical', kind='exterior', source_key=['p0', 0],
+                                 start_volume_m3=_enc(1), end_volume_m3=_enc(2))],
+                     transfers=[], source='independently declared analytical one-cell fixture',
+                     physical_measure_receipts=[{'source_sha256': 'a' * 64, 'pad': 'x' * 4096}])
+        stock = dict(stock_id='ridge', kind='source', lineage=dict(source='declared analytical stock:ridge'),
+                     volume_m3=_enc(1), exact=dict(zip(NAMES, map(_enc, (3, 1, -2, 0, 0)), strict=True)))
+        exchange = dict(stock_id='ridge', physical_cell_id='physical', direction='supply', face_id='ridge:wall',
+                        volume_m3=_enc(1), physical_certificate_id='analytic unit wall')
+        donor = dict(zip(NAMES, ([2], [1], [1], [0], [0]), strict=True))
+        budget = WorkBudget(64 << 20)
+        with PreparedFiniteStocks('chunk restore registry', [stock], field_names=NAMES,
+                                  nonnegative_fields=NONNEGATIVE, budget=budget) as finite:
+            issued_graph = ale._issue(ale.SpatialALEGraph, graph, budget)
+            proposal = finite._prepare_live(finite.initial(), graph, donor, [exchange],
+                                            source_stage_id='source', transport_parent_id='spatial-parent',
+                                            base_graph=issued_graph)
+            self.assertIsNotNone(proposal._chunks)
+            raw = proposal._encoded
+            restored = SR._restore_proposal_chunks(
+                memoryview(raw), proposal._graph_span, proposal._parent_span, proposal._delta_spans, issued_graph)
+            self.assertIsNotNone(restored)
+            self.assertEqual(restored.join(), raw)
+            self.assertEqual(restored.outer_bytes(), proposal._chunks.outer_bytes())
+            self.assertEqual(restored.parent_bytes, proposal._chunks.parent_bytes)
+            self.assertEqual(restored.delta, proposal._chunks.delta)
+            self.assertLess(restored.own_bytes, len(raw))
+            # Corrupted span falls back cleanly to None (caller retains _raw).
+            bad_span = (proposal._graph_span[0] + 1, proposal._graph_span[1])
+            self.assertIsNone(SR._restore_proposal_chunks(
+                memoryview(raw), bad_span, proposal._parent_span, proposal._delta_spans, issued_graph))
+            del restored, proposal, issued_graph
+        gc.collect()
+        self.assertEqual(budget.reserved_bytes, 0)
+
 
 if __name__ == '__main__':
     unittest.main()

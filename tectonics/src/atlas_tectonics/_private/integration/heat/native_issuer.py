@@ -397,7 +397,7 @@ def advance(call, *, cancel=None):
         meta = metadata_owner.value
         with RESOURCES.decoded(call._plan, budget=call._budget, cancel=cancel) as plan_owner:
             plan = plan_owner.value
-            n = len(call._geometry._cells)
+            n = call._geometry.cell_count
             with RESOURCES.workspace(call._budget, 65536+1024*(8*n+32), cancel=cancel,
                                      category='private-heat-call-array-copies'):
                 return _advance_verified(call, meta, plan, cancel)

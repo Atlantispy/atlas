@@ -89,7 +89,7 @@ def _equations_body(snapshot, meta, geometry, expected, plan, dt, budget, cancel
     workspace.__enter__()
     owner = PN.O._OwnerWorkspace(workspace)
     try:
-        ar = arithmetic_type(workspace, G, GMP, len(geometry._cells), len(geometry._face_ids),
+        ar = arithmetic_type(workspace, G, GMP, geometry.cell_count, len(geometry._face_ids),
                                      1075, lambda: R.check(cancel))
         owner.arithmetic = ar
         arrays = {name: snapshot.array(name) for name in C._FIELDS}
@@ -398,7 +398,7 @@ def _restore(store, receipt, owner, parent_spatial_state, parent_collar_state, s
             held = PN.O._OwnerWorkspace(arithmetic)
             try:
                 arithmetic_type = _HC._LedgerArithmetic if cold else PN._ProjectionArithmetic
-                ar = arithmetic_type(arithmetic, R.A.exact_library(), GMP, len(geometry._cells),
+                ar = arithmetic_type(arithmetic, R.A.exact_library(), GMP, geometry.cell_count,
                     len(geometry._face_ids), 1075, lambda: R.check(cancel))
                 held.arithmetic = ar
                 if cold:

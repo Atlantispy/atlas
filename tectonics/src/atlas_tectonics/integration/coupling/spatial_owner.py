@@ -9,6 +9,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 from fractions import Fraction as Q
+import hashlib
 import json
 import weakref
 import sys
@@ -872,24 +873,37 @@ class PreparedSpatialOwner:
                         try:
                             held = retained.enter_context(
                                 _ResizableLease(self._budget, category='finite-spatial-stock-record'))
-                            held.resize(8192 + len(proposal_view))
-                            proposal_bytes = bytes(proposal_view)
-                            del proposal_view
-                            finite_proposal = object.__new__(FiniteStockProposal)
-                            object.__setattr__(finite_proposal, '_raw', proposal_bytes)
-                            object.__setattr__(finite_proposal, '_chunks', None)
+                            has_spans = (gspan_t is not None and pspan_t is not None and dspans_t is not None
+                                         and type(getattr(graph, '_json', None)) is bytes)
+                            chunks = (SR._restore_proposal_chunks(proposal_view, gspan_t, pspan_t, dspans_t, graph)
+                                      if has_spans else None)
+                            if chunks is not None:
+                                if hashlib.sha256(proposal_view).hexdigest() != expected_prop_id:
+                                    raise EC.CheckpointRefused('saved finite proposal_id disagrees with its payload')
+                                held.resize(8192 + chunks.own_bytes)
+                                del proposal_view
+                                finite_proposal = object.__new__(FiniteStockProposal)
+                                object.__setattr__(finite_proposal, '_raw', None)
+                                object.__setattr__(finite_proposal, '_chunks', chunks)
+                                object.__setattr__(finite_proposal, '_proposal_id', expected_prop_id)
+                            else:
+                                held.resize(8192 + len(proposal_view))
+                                proposal_bytes = bytes(proposal_view)
+                                del proposal_view
+                                finite_proposal = object.__new__(FiniteStockProposal)
+                                object.__setattr__(finite_proposal, '_raw', proposal_bytes)
+                                object.__setattr__(finite_proposal, '_chunks', None)
+                                del proposal_bytes
                             object.__setattr__(finite_proposal, '_owner', self._finite)
                             if gcid is not None:
                                 object.__setattr__(finite_proposal, '_graph_content_id', gcid)
-                            if (gspan_t is not None and pspan_t is not None and dspans_t is not None
-                                    and type(getattr(graph, '_json', None)) is bytes):
+                            if has_spans:
                                 object.__setattr__(finite_proposal, '_graph_span', gspan_t)
                                 object.__setattr__(finite_proposal, '_parent_span', pspan_t)
                                 object.__setattr__(finite_proposal, '_delta_spans', dspans_t)
                                 object.__setattr__(finite_proposal, '_graph_origin', weakref.ref(graph))
-                            del proposal_bytes
                             fin = weakref.finalize(finite_proposal, retained.close)
-                            if finite_proposal.proposal_id != expected_prop_id:
+                            if chunks is None and finite_proposal.proposal_id != expected_prop_id:
                                 raise EC.CheckpointRefused('saved finite proposal_id disagrees with its payload')
                         except BaseException:
                             if fin is not None:

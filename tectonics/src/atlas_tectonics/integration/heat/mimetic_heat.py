@@ -499,6 +499,10 @@ class MimeticGeometry:
                                               py_centres, exact, budget, zero))
                 self._encoded, self._cells, self._incidence = encoded, tuple(decoded), tuple(map(tuple, incidence))
                 self._face_ids, self._budget = tuple(faces), budget
+                self._cell_count = len(decoded)
+                incidence_retained = (64+len(encoded)+8192+256*(self._cell_count+len(self._face_ids))
+                                      +sum(64+len(str(fid)) for fid in self._face_ids))
+                self._cells_lease = (live, incidence_retained)
                 self.geometry_id = hashlib.sha256(encoded).hexdigest()
                 # Clear mutable construction containers before releasing work.
                 del faces, centres, py_centres, normals, incidence, keys, decoded
@@ -555,6 +559,10 @@ class MimeticGeometry:
                 self._encoded = None
                 self._cells, self._incidence = tuple(decoded), tuple(map(tuple, incidence))
                 self._face_ids, self._budget = tuple(faces), budget
+                self._cell_count = len(decoded)
+                incidence_retained = (4096+8192+256*(self._cell_count+len(self._face_ids))
+                                      +sum(64+len(str(fid)) for fid in self._face_ids))
+                self._cells_lease = (live, incidence_retained)
                 self.geometry_id = view.geometry_id
                 del faces, centres, normals, incidence, decoded, linked
                 weakref.finalize(self, retained.close)
@@ -566,6 +574,25 @@ class MimeticGeometry:
         finally:
             if not committed:
                 retained.close()
+
+    @property
+    def cell_count(self):
+        return self._cell_count if self._cells is None else len(self._cells)
+
+    def _release_cells(self):
+        """Drop decoded cell metric tuples after heat assembly; keep incidence, face IDs and cell_count."""
+        self._cells = None
+        lease = getattr(self, '_cells_lease', None)
+        if lease is not None:
+            self._cells_lease = None
+            from atlas_shared.execution import process_meter as METER
+            live, kept = lease
+            # The booking exceeds what the process really gives back: keep it until a reading has seen the release.
+            if live.count > kept:
+                with METER.burst(live.budgets[0], live.count-kept):
+                    live.resize(kept)
+            else:
+                live.resize(kept)
 
     def cell_id(self, index):
         """Failure diagnostics must not expand the entire indexed mesh."""

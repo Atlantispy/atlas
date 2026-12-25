@@ -67,7 +67,7 @@ def _in_bounds(ar, projected, e, c, t, low, high):
 
 
 def _equations(ar, meta, geometry, arrays, plan, dt):
-    n = len(geometry._cells)
+    n = geometry.cell_count
     old, cap, source = [ar.decoded_array(arrays[name].tolist(), n)
                         for name in ('input_enthalpy_j', 'input_capacity_j_k', 'input_source_w')]
     timestep = ar.decode(float(dt))
@@ -157,7 +157,7 @@ def _validate(snapshot, call, *, expected_result_id, cancel=None):
     """Independent fixed-route validation; never constructs a heat result."""
     with I._verified_call(call, cancel) as caller, _HC.ledger_access(snapshot, call._budget, cancel, R) as view:
         meta, origin = view.value, caller.value
-        n, nf = len(call._geometry._cells), len(call._geometry._face_ids)
+        n, nf = call._geometry.cell_count, len(call._geometry._face_ids)
         G = R.A.exact_library()
         from atlas_tectonics._private.integration.heat import gmp_resources as GMP
         # The re-check below holds what its exact arithmetic takes where the process meter

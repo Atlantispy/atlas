@@ -491,5 +491,108 @@ class LowAdmission(unittest.TestCase):
             self.assertEqual(free_mock.call_count, 1)
 
 
+class GeometryCellRelease(unittest.TestCase):
+    def test_direct_releases_geometry_cells_only_when_issued(self):
+        from atlas_tectonics._private.integration.heat import hho_k2_solver as high
+        from atlas_tectonics.integration.heat.mimetic_heat import MimeticGeometry
+
+        fixture = _fixture(2, Q(0))
+        record, _, capacity, walls, _ = fixture
+        budget = WorkBudget(4 << 30)
+        src = [0.] * 8
+        # Non-issued call preserves reusable geometry._cells.
+        geom_keep = MimeticGeometry(record, budget=budget)
+        self.assertEqual(geom_keep.cell_count, 8)
+        with F.advance(geom_keep, OLD, capacity, DT, src, walls, conductivity=1.,
+                       absolute_residual_target=HIS.TARGET, budget=budget):
+            pass
+        self.assertIsNotNone(geom_keep._cells)
+        self.assertEqual(geom_keep.cell_count, 8)
+        del geom_keep
+
+        # Issued serial fallback (workers=1) keeps _cells through prepare_low, then releases and shrinks lease.
+        geom_serial = MimeticGeometry(record, budget=budget)
+        before_serial = budget.reserved_bytes
+        prev_workers = FP.configure(workers=1)
+        try:
+            issued_serial = F._IssuedInputs((geom_serial, OLD, capacity, DT, src, walls, 1., HIS.TARGET, budget))
+            with F.advance(geom_serial, OLD, capacity, DT, src, walls, conductivity=1.,
+                           absolute_residual_target=HIS.TARGET, budget=budget, _issued_inputs=issued_serial):
+                pass
+        finally:
+            FP.configure(workers=prev_workers)
+        self.assertIsNone(geom_serial._cells)
+        self.assertEqual(geom_serial.cell_count, 8)
+        self.assertLess(budget.reserved_bytes, before_serial)
+        del geom_serial
+
+        # Issued beside path releases _cells BEFORE high.prepare runs (before the heat solve peak).
+        geom_beside = MimeticGeometry(record, budget=budget)
+        seen_cells_at_prepare = []
+        orig_prepare = high.prepare
+
+        def spy_prepare(*args, geom=geom_beside, **kwargs):
+            seen_cells_at_prepare.append(geom._cells)
+            return orig_prepare(*args, **kwargs)
+
+        if F.METER.supported(budget) and F.METER.fits(budget):
+            prev_workers = FP.configure(workers=2)
+            try:
+                issued_beside = F._IssuedInputs((geom_beside, OLD, capacity, DT, src, walls, 1., HIS.TARGET, budget))
+                with (mock.patch.object(FP, 'LOW_MIN_CELLS', 1),
+                      mock.patch.dict(os.environ, {'ATLAS_HEAT_WORKERS_STRICT': ''}),
+                      mock.patch.object(high, 'prepare', spy_prepare)):
+                    with F.advance(geom_beside, OLD, capacity, DT, src, walls, conductivity=1.,
+                                   absolute_residual_target=HIS.TARGET, budget=budget,
+                                   _issued_inputs=issued_beside) as solved:
+                        _, info = solved.value
+                if info['low_beside']['consumed']:
+                    self.assertEqual(seen_cells_at_prepare, [None])
+                self.assertIsNone(geom_beside._cells)
+                self.assertEqual(geom_beside.cell_count, 8)
+            finally:
+                FP.configure(workers=prev_workers)
+
+    def test_release_cells_over_meter_margin_uses_burst(self):
+        from atlas_shared.execution import process_meter as METER
+        from atlas_shared.execution.budgets import _ResizableLease
+        from atlas_tectonics._private.integration.heat.meter_policy import HEAT
+        from atlas_tectonics.integration.heat.mimetic_heat import MimeticGeometry
+
+        budget = WorkBudget(4 << 30)
+        if not (METER.supported(budget) and METER.fits(budget)):
+            self.skipTest('requires a supported heat process meter that fits the budget')
+        meter = METER.open(budget, HEAT)
+        self.assertIsNotNone(meter)
+        try:
+            drop = 320 << 20                       # exceeds the 256 MiB meter margin without shrinking RSS
+            kept = 1 << 20
+            with _ResizableLease(budget, category='mimetic-heat-retained') as live:
+                live.resize(kept + drop)
+                meter.read()
+                geom = object.__new__(MimeticGeometry)
+                geom._cells = ((),)
+                geom._cell_count = 1
+                geom._cells_lease = (live, kept)
+                bursts = []
+                orig_burst = METER.burst
+
+                @contextmanager
+                def spy_burst(b, count):
+                    bursts.append(count)
+                    with orig_burst(b, count):
+                        yield
+
+                with mock.patch.object(METER, 'burst', spy_burst):
+                    geom._release_cells()
+                meter.read()
+                self.assertEqual(bursts, [drop])
+                self.assertIsNone(geom._cells)
+                self.assertEqual(live.count, kept)
+        finally:
+            METER.finish(meter)
+        self.assertEqual(budget.reserved_bytes, 0)
+
+
 if __name__ == '__main__':
     unittest.main()
