@@ -462,7 +462,7 @@ class Stage1PLM(unittest.TestCase):
         with self.assertRaisesRegex(TectonicsError, 'exceeds declared bound'):
             advance('conservative-plm-gl3', stock, Q(1, 10**15))
         same, _ = advance('conservative-plm-gl3', [Q(1, 7)*volume]*n)       # one density no binary number holds
-        self.assertEqual(set(map(_q, same['exact_face_transfers'][heat])), {Q(1, 7)*q})
+        self.assertLessEqual(set(map(_q, same['exact_face_transfers'][heat])), {ST._short(Q(1, 7)*q, up) for up in (True, False)})
         # A cell that starts empty mixes what crosses it. What leaves and what stays have the mix's one rounded density.
         kept = Q(1, 7919)
         cells[0]['end_volume_m3'], cells[13]['end_volume_m3'] = _enc(volume - q*3/2), _enc(volume + q/2 - kept)
@@ -474,9 +474,10 @@ class Stage1PLM(unittest.TestCase):
         after, rounding = (list(map(_q, rec[key][heat])) for key in ('exact_stocks', 'exact_projection_accounts'))
         self.assertEqual(sum(after) + sum(rounding), sum(stock))
         amounts = list(map(_q, rec['exact_face_transfers'][heat]))
-        mixed, density = (amounts[11] + amounts[-1])/(q*3/2), amounts[12]/(q*3/2 - kept)
+        mixed, density = (amounts[11] + amounts[-1])/(q*3/2), after[12]/kept
         self.assertNotEqual(density, mixed)
-        self.assertEqual((density, after[12]), (Q(float(mixed)), density*kept))
+        self.assertEqual(density, Q(float(mixed)))
+        self.assertIn(amounts[12], [ST._short(density*(q*3/2 - kept), up) for up in (True, False)])
 
     def test_moved_amounts_stop_the_accounts_growing(self):
         for value in (Q(0), Q(1, 3), Q(-7, 3), Q(5, 2**140*3), Q(2**200+1, 7), Q(3, 8), Q(2**127+1, 2**90)):
@@ -529,6 +530,68 @@ class Stage1PLM(unittest.TestCase):
                     graph, rec, _, _ = step(starts, ends, [(0, 1, Q(1, 7)), (0, 2, Q(1, 3))],
                                             {field: [starts[0]*(1+tilt), starts[1]*(1+e), starts[2]*(1-e)]}, Q(1, 10**9))
                 with self.assertRaisesRegex(TectonicsError, 'L1 contraction') if wrong else nullcontext():      # to the nearest fails
+                    DM._transport_audit(graph, rec, {str(i): v for i, v in enumerate(starts)}, policy)
+
+    def test_higher_order_accounts_stop_growing(self):
+        field, heat = ST._QUADRATURE_FIELD, 'enthalpy_j'
+
+        def step(method, centres, pairs, flows, starts, ends, stocks, allowed=Q(1, 10**9)):
+            ids = [str(i) for i in range(len(starts))]
+            graph = dict(cells=[dict(cell_id=k, kind='collar', index=i, start_volume_m3=_enc(starts[i]), end_volume_m3=_enc(ends[i]))
+                                for i, k in enumerate(ids)],
+                         transfers=[dict(face_id='%d-%d' % p, donor=ids[p[0]], receiver=ids[p[1]], volume_m3=_enc(v))
+                                    for p, v in zip(pairs, flows, strict=True)])
+            mesh = _make_mesh([dict(cell_id=k, kind='collar', volume_m3=starts[i], centroid_m=centres[i]) for i, k in enumerate(ids)],
+                              [(ids[i], ids[j]) for i, j in pairs])
+            geometry = {}
+            for (i, j), v in zip(pairs, flows, strict=True):
+                a, b = centres[i], centres[j]
+                geometry['%d-%d' % (i, j)] = dict(
+                    kind='collar_box', uniform_normal_velocity=True, face_centre_m=_mesh_pt([(x+y)/2 for x, y in zip(a, b, strict=True)]),
+                    displacement_m=_mesh_pt([(y-x)*v for x, y in zip(a, b, strict=True)]),
+                    face_bounds_m=[_mesh_pt([side(x, y) for x, y in zip(a, b, strict=True)]) for side in (min, max)])
+            with threadpool_limits(1), PreparedSpatialTransport(
+                graph, budget=WorkBudget(64 << 20), method=method, start_mesh=mesh, transfer_geometry=geometry,
+            ) as op:
+                rec = op.advance(stocks, state_id='s', source_stage_id='flow', nonnegative_fields=(field,),
+                                 max_projection_errors=dict.fromkeys(stocks, allowed)).record()
+            at = [rec['cell_ids'].index(k) for k in ids]
+            return graph, rec, *({k: [_q(rec[key][k][i]) for i in at] for k in stocks}
+                                 for key in ('exact_stocks', 'exact_projection_accounts'))
+
+        square = [(Q(0), Q(0), Q(0)), (Q(1), Q(0), Q(0)), (Q(1), Q(1), Q(0)), (Q(0), Q(1), Q(0))]
+        ring, one = [(0, 1), (1, 2), (2, 3), (3, 0)], [Q(1)]*4
+
+        def exact(value, up=None):
+            return value
+
+        for method in ('conservative-plm', 'conservative-plm-gl3'):
+            stocks, totals = {heat: [Q(3), Q(5, 2), Q(7, 8), Q(4)], field: list(one)}, [Q(0)]*4
+            for turn in range(4):
+                flows = [Q(1, 7+2*turn)]*4
+                with mock.patch.object(ST, '_short', exact):
+                    _, _, unrounded, _ = step(method, square, ring, flows, one, one, stocks)
+                _, rec, stocks, account = step(method, square, ring, flows, one, one, stocks)
+                self.assertEqual(stocks, unrounded)                                             # contents don't change
+                totals = [x+y for x, y in zip(totals, account[heat], strict=True)]
+                self.assertEqual(sum(stocks[heat])+sum(totals), Q(83, 8))
+                for x in totals:
+                    self.assertEqual(x.denominator & (x.denominator-1), 0)
+                amounts = list(map(_q, rec['exact_face_transfers'][heat]))
+                self.assertEqual(rec['field_errors'][heat]['max_transfer_bits'],
+                                 [max(v.numerator.bit_length() for v in amounts), max(v.denominator.bit_length() for v in amounts)])
+
+            # The material check has nothing to spare here. Rounding the other way would fail it.
+            a, b, tiny = Q(1, 3), Q(1, 7), Q(1, 2**135)
+            starts, ends = [3+a+b, 2-a, 2-b], [Q(3), Q(2), Q(2)]
+            fork = [starts[0], 2*(1+Q(1, 2**53)+tiny)-a, 2*(1-Q(1, 2**54)-tiny)-b]
+            policy = {k: _enc(Q(1, 2)) for k in ('max_relative_material_error', 'max_l1_material_error_m3',
+                                                 'max_relative_rebase', 'max_l1_rebase_m3')}
+            short = ST._short
+            for rule, fails in ((exact, False), (short, False), (lambda v, up=None: short(v, not up), True)):
+                with mock.patch.object(ST, '_short', rule):
+                    graph, rec, _, _ = step(method, square[:3], [(0, 1), (0, 2)], [a, b], starts, ends, {field: fork})
+                with self.assertRaisesRegex(TectonicsError, 'L1 contraction') if fails else nullcontext():
                     DM._transport_audit(graph, rec, {str(i): v for i, v in enumerate(starts)}, policy)
 
     def test_t2_three_sector_ring(self):
@@ -804,8 +867,8 @@ class Stage1PLM(unittest.TestCase):
             # Pre-projection exact new_exact == (19/20, 19/20, 21/20, 21/20) -> exact L1 == 1/5!
             mv_b = list(map(_q, r_rec['exact_face_transfers'][B_NAME]))
             pre_b = [b_init[i] + mv_b[(i - 1) % 4] - mv_b[i] for i in range(4)]
-            self.assertEqual(pre_b, [Q(19, 20), Q(19, 20), Q(21, 20), Q(21, 20)])
-            self.assertEqual(sum(abs(x - Q(1)) for x in pre_b), Q(1, 5))
+            for got, want in zip(pre_b, (Q(19, 20), Q(19, 20), Q(21, 20), Q(21, 20)), strict=True):
+                self.assertLessEqual(abs(got - want), Q(1, 2**127))         # two booked amounts of about 1/2
             self.assertEqual(r_rec['option_a_limited_cells']['e_zero'], 2)
             self.assertEqual(r_rec['option_a_limited_cells']['total'], 2)
             # Actual dual_measures.py:97-139 audit passes post-projection.
@@ -1135,7 +1198,7 @@ class Stage1PLM(unittest.TestCase):
             self.assertEqual(_q(p_rec['exact_face_transfers']['c'][0]), Q(7))
             self.assertEqual(_q(p_rec['exact_face_transfers']['c'][1]), Q(7))
             # Positive-start nu=250 transit tr250: avail_stock = 100 + 250*1 = 350, avail_vol = 251.
-            self.assertEqual(_q(p_rec['exact_face_transfers']['c'][10]), Q(250) * Q(350, 251))
+            self.assertIn(_q(p_rec['exact_face_transfers']['c'][10]), [ST._short(Q(250) * Q(350, 251), up) for up in (True, False)])
             # Inactive node emits nothing (0), zero-start receiver recv0 accumulates all inflows and rounds once.
             pat = {k: i for i, k in enumerate(p_rec['cell_ids'])}
             self.assertEqual(_q(p_rec['exact_stocks']['c'][pat['inactive0']]), Q(0))

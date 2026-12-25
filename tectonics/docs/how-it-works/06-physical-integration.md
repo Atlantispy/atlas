@@ -3280,16 +3280,22 @@ on the older `_close_record` route, carry an exact volume into the next
 interval, so shares of a tie can still add digits to those.
 
 The running rounding accounts add up what each interval's transport moved between
-a finite stock and a cell. With `implicit-upwind`, each moved amount is rounded to
+a finite stock and a cell. Each moved amount is booked rounded to
 a power-of-two step of at most 2^-128 of itself (`spatial_transport._short`). The
 same rounded amount leaves one cell and enters the other, and the accounts take up
 the difference, so every balance stays exact. New cell contents don't depend on it.
-Most amounts go to the nearest step. Material volume goes up if the donor's
-concentration is at least 1 and down if it is below, so the check that transport
-never moves material further from its geometry still holds without a tolerance. The
-roundings count towards the field's allowed projection error, so an allowance of
-exactly zero can refuse a step whose amounts need rounding. The two
-`conservative-plm` methods don't round, and their accounts still grow.
+The direction protects the check that transport never moves material further from
+its geometry, which has no tolerance:
+
+- **`implicit-upwind`:** most amounts go to the nearest step. Material volume goes up
+  if the donor's concentration is at least 1 and down if it is below.
+- **`conservative-plm` and `conservative-plm-gl3`:** the new contents are worked out
+  from the exact amounts first. Each booked amount then goes up if the receiver's
+  residual is at least the donor's, and down if not. That never lowers the sum of the
+  residuals' sizes, so a step that passed the check still passes.
+
+The net rounding left in each cell counts towards the field's allowed projection
+error, so an allowance of exactly zero can refuse a step whose amounts need rounding.
 
 #### Order-independent tie resolution on the optimal face
 

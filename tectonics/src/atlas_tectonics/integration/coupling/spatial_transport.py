@@ -2173,17 +2173,13 @@ class PreparedSpatialTransport:
                 max_f_nb = max_f_db = 1
                 max_s_nb = max_s_db = 1
                 total_f_bytes = 0
-                mv_bytes_name = 0
+                exact_mv_bytes = mv_bytes_name = 0
+                est_field_bytes = 0
                 for val in mv:
                     bits = _exact_bits(val)
-                    nb, db = bits
-                    if nb > max_f_nb:
-                        max_f_nb = nb
-                    if db > max_f_db:
-                        max_f_db = db
-                    total_f_bytes += _rational_encoding_storage(bits)
-                    mv_bytes_name += _held(bits)
-                est_field_bytes = 0
+                    exact_mv_bytes += _held(bits)
+                    # Rounded below: the amount (130 bits or fewer besides its scale), and what that adds to two residuals.
+                    est_field_bytes += _held((bits[0]+130, bits[1]+130))+4*_held((130, 130))
                 for i in range(nc):
                     in_prof = [1, 1, 0]
                     for fi in in_faces[i]:
@@ -2231,6 +2227,19 @@ class PreparedSpatialTransport:
                     new_list.append(new_i)
                     res_list.append(new_exact - new_i)
                     c_end_list.append(c_end)
+                # The contents are settled. Round only the booked amounts, and put the difference in both cells' residuals.
+                # Rounding up when the receiver's residual is the larger, else down, never lowers the sum of their sizes,
+                # so the check that transport moves no material further from its geometry can't become harder to pass.
+                for fi, (i, j, _) in enumerate(self._transfers):
+                    amount = _short(mv[fi], res_list[j] >= res_list[i])
+                    change = amount-mv[fi]
+                    mv[fi] = amount
+                    res_list[i] -= change
+                    res_list[j] += change
+                    bits = _exact_bits(amount)
+                    max_f_nb, max_f_db = max(max_f_nb, bits[0]), max(max_f_db, bits[1])
+                    total_f_bytes += _rational_encoding_storage(bits)
+                    mv_bytes_name += _held(bits)
                 new = tuple(new_list)
                 moved_t = tuple(mv)
                 residual = tuple(res_list)
@@ -2251,7 +2260,7 @@ class PreparedSpatialTransport:
                 exact_new[name], exact_faces[name], exact_residual[name] = new, moved_t, residual
                 binary_residual[name] = projection
                 # Account cumulatively across all simultaneously retained fields (matching v1:1187).
-                flux_live_bytes = max(0, flux_live_bytes - mv_bytes_name)
+                flux_live_bytes = max(0, flux_live_bytes - exact_mv_bytes)
                 results_bytes += mv_bytes_name
                 meta_enc_pre += 4 * total_f_bytes
                 for vec in (old, new, residual, projection):

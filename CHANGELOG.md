@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev750 - 2026-12-25
+
+### Fixed
+
+- The saved rounding accounts no longer get longer because of the amounts that `conservative-plm` and `conservative-plm-gl3` transport move. New cell contents are still worked out from the exact amounts and don't change. Only the booked amounts are rounded, each to a power-of-two step of at most 2^-128 of itself, and every balance stays exact. An allowed projection error of exactly zero can now refuse an amount that needs rounding (#144).
+
 ## 0.1.0.dev749 - 2026-12-25
 
 ### Fixed
