@@ -3,6 +3,24 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev734 - 2026-12-25
+
+### Fixed
+
+- `joined_consumer.finish` now gives `LIVE_SPATIAL._Object` its own un-entered `ExitStack` on the `prepacked` compact fast path and closes it only on success, matching `LIVE_SPATIAL.access` so an exception raised after field access keeps child field refs and the parent `spatial_graph` charged and open while the failing frame holds them (`#145`).
+- `live_spatial_patch._Object.__getitem__`, `live_spatial_patch._TransportObject.__getitem__`, and `spatial_validation_patch._Object.__getitem__` now register child field refs with `self.stack.enter_context(child)` instead of `self.stack.callback(child.close)` so an `ExitStack` failure path calls `RecordRef.__exit__` (`_retire()`) rather than bypassing `_retire()` via `Owned.close()` (`#145`).
+- `live_spatial_patch` switches `ReceiptSpan._ensure_spans`, `ReceiptSpan.surface_fields`, `ReceiptSpan.materialize`, `shared_read`, and `cells_only` from `@contextmanager workspace(...)` / `Scratch` to `_workspace(..., 'record-workspace')`, keeping those decoded record and span leases charged on the escaping exception until it is dropped instead of releasing them when the generator frame closes (`#145`).
+- `historical_input_contract.load` drops the `\\`/`//` rejection and checks lexical containment against `os.path.abspath(save_root)` before calling `_ordinary(save_root, directory=True)` (keeping the resolved containment check afterwards), so saves accessed via junctions, 8.3 short names, or UNC shares open cleanly while escaped paths stay refused unprobed (`#144`, `dev730` review follow-up).
+- `run_fresh_interval.review_approval` now requires a `diagnosis` dict carrying a valid `sha256` with a named `FreshRefused` error at adoption time, preserving row 32's removal of duplicate `sealed_lineage` approval re-reads (`#144`, `dev730` review follow-up).
+- `reopen_fresh_restart.restore_retained_interval` moves the `active = IC._read_catalog_image(catalog)[1]` read inside the existing `retained-catalog-restoration` reservation after `del raw`, eliminating the brief unbooked catalogue-sized read while keeping the removed double-booking (`#144`, `dev730` review follow-up).
+
+### Notes
+
+- Clarifies `0.1.0.dev720` outward torque rounding (`differential_pressure.py:463,490`, `wall_measures._outward_own`): equal endpoints stay exact, a near-zero end (`0 < low < step` or `-step < high < 0`) stays unshortened while the opposite end rounds outwards, `:463` passes no `width` cap, and `:490` keeps `(0, q)` unshortened when rounding would exceed `width` (`#144`).
+- `exact_torque_bounds` and `exact_total_torque_error_bounds_n_m` stay in `atlas.differential-pressure-forcing.v1` pending owner confirmation on certified-record retention (`#144`).
+- Clarifies `0.1.0.dev730` row 32 (`sealed_lineage`): the repeatable saving is removing the 2 approval reads per review-adopted parent (and their memory), not a wall-time speedup (which did not repeat on re-measurement).
+- Queue row 47 (`resources.py:8` unused `ExitStack`) was already closed in `0.1.0.dev725`; row 51 (`joined_consumer.py:330` `_measure_policy is not None`) was already closed in `0.1.0.dev727`; row 48 (`resources.py:170` `except ModuleNotFoundError:`) is outside this slice's file set.
+
 ## 0.1.0.dev733 - 2026-12-25
 
 ### Fixed

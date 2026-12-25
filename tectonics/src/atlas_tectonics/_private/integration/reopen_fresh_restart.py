@@ -1250,7 +1250,6 @@ def restore_retained_interval(store_directory, disposition, *, scope, assert_exc
     require(IS._immutable(sealed_file) and RUN.file_hash(sealed_file) == entry['file_sha256'],
             'restored seal differs from its original interval')
     before = sealed['expected_catalog_digest']
-    active = IC._read_catalog_image(catalog)[1] if catalog.exists() else None
     if interval:
         parent = F.read_record(F.adopted_path(directory, interval-1), schema=ADOPTED_SCHEMA,
                                expected_sha256=RUN._sha(disposition['parent_adopted_sha256']))
@@ -1260,6 +1259,7 @@ def restore_retained_interval(store_directory, disposition, *, scope, assert_exc
         raw, original = IC._read_catalog_image(original_catalog)
         history = IC.Catalog.from_bytes(raw)
         del raw
+        active = IC._read_catalog_image(catalog)[1] if catalog.exists() else None
         require(original == disposition['before'] and history.generation == interval+1,
                 'retained catalog does not match its protected disposition')
         history_schema = history.schema

@@ -7,6 +7,7 @@ The descriptor itself is private data and is never installed in the package.
 from dataclasses import dataclass
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 
 from atlas_shared.errors import AtlasError
@@ -182,12 +183,11 @@ def load(workspace, binding, save_root=None):
     rel = Path(relative)
     root = workspace
     if save_root is not None and rel.is_absolute():
-        _require(not relative.startswith(('\\\\', '//'))
-                 and ':' not in relative[len(rel.drive):]
-                 and '..' not in rel.parts,
+        _require(':' not in relative[len(rel.drive):] and '..' not in rel.parts,
                  'Invalid historical input catalogue path')
+        _require(rel.is_relative_to(os.path.abspath(save_root)),
+                 'Historical input catalogue escapes its folder')
         root = _ordinary(save_root, directory=True)
-        _require((root/rel).is_relative_to(root), 'Historical input catalogue escapes its folder')
     else:
         _require('\\' not in relative and ':' not in relative and not rel.anchor
                  and '..' not in rel.parts,

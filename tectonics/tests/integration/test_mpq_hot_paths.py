@@ -428,6 +428,90 @@ class MpqHelperAndTrapTests(unittest.TestCase):
         python_bundle = json.loads(proc.stdout)
         self.assertEqual(gmpy2_bundle, python_bundle)
 
+    def test_joined_consumer_prepacked_retains_child_refs_on_failure(self):
+        import gc
+        from atlas_shared.execution.budgets import _drop_preserved_workspaces
+        from atlas_tectonics._private.codecs.record_tables import RecordCodec
+
+        names = ('component_mass_kg:0', 'enthalpy_j')
+        budget = WorkBudget(64 << 20)
+        scope = create_retained_scope(budget, process_epoch='jc-prepacked-fail')
+        graph_record = dict(
+            cells=[dict(cell_id='c0', kind='exterior', source_key=['p0', 0],
+                        end_volume_m3=MH._enc(Q(1, 2)), geometry_volume_error_m3=[MH._enc(Q(0)), MH._enc(Q(0))])],
+            end_time_s=MH._enc(Q(1, 1)), end_support_id='sup-1', trajectory_id='traj-1',
+            trajectory={'segments': []}, grid_id='grid-1',
+        )
+        raw_graph = json.dumps(graph_record, sort_keys=True, separators=(',', ':')).encode('ascii')
+        packed = RecordCodec().pack_record(graph_record, record_schema='atlas.spatial-working-record.v1',
+                                           scope=scope, check=lambda: None)
+        transported = dict(
+            result_id='tr-1', cell_ids=['c0'],
+            exact_projection_accounts={k: [MH._enc(Q(0))] for k in names},
+            exact_stocks={k: [MH._enc(Q(1))] for k in names},
+        )
+        metric = dict(cells=[dict(logical_cell_id='c0')])
+        old = dict(intervals=0, projection_accounts={k: MH._enc(Q(0)) for k in names})
+        owner = object.__new__(SO.PreparedSpatialOwner)
+        owner.owner_id, owner._names, owner._budget = 'o1', names, budget
+        owner._funding, owner._finite, owner._measure_policy = SimpleNamespace(funding_id='f1'), None, {'s': 1}
+        owner._record_scope, owner._bound = scope, lambda _s: old
+        step = SimpleNamespace(
+            parent=SimpleNamespace(state_id='p0'),
+            graph=SimpleNamespace(geometry_id='g1', _json=raw_graph),
+            result=SimpleNamespace(result_id='tr-1', _snapshot=SimpleNamespace(_metadata=transported)),
+            source=SimpleNamespace(result_id='s1', source_stage=SimpleNamespace(source_audit=SimpleNamespace(result_id='a1'))),
+            finite_proposal=None, measure_audit=b'{}',
+        )
+        heat = SimpleNamespace(array=lambda _k: np.array([1.0], dtype=np.float64))
+        collar = SimpleNamespace(state=SimpleNamespace(result_id='col1', fields=None))
+
+        class _Stop(RuntimeError):
+            pass
+
+        def fail_check(_cancel=None):
+            raise _Stop('cancelled inside cell loop')
+
+        captured = {}
+        with mock.patch.object(JC.EXCHANGE_RECORD, '_compiled_pack_bytes', object()), \
+             mock.patch.object(JC.EXCHANGE_RECORD, '_pack_graph_bytes', lambda *_a, _p=packed, **_kw: (_p, None, None, None)), \
+             mock.patch.object(LIVE_SPATIAL, 'transport_access', lambda *_a, **_kw: nullcontext(transported)), \
+             mock.patch.object(JC.INDEXED, 'mesh_rows', lambda _m: metric), \
+             mock.patch.object(JC, '_grouped_account_records',
+                               lambda *_a, **_kw: nullcontext(SimpleNamespace(value={'account': ('0x0', '0x1'), 'proof': {'rule': 'r'}}))), \
+             mock.patch.object(JC.R, 'check', side_effect=fail_check):
+            exc = None
+            try:
+                JC.finish(owner, step, SimpleNamespace(geometry_id='m1'), heat, collar)
+            except _Stop as stop:
+                exc = stop
+            self.assertIsNotNone(exc)
+            tb = exc.__traceback__
+            finish_frame = None
+            while tb is not None:
+                if tb.tb_frame.f_code.co_name == 'finish':
+                    finish_frame = tb.tb_frame
+                if 'graph' in tb.tb_frame.f_locals and type(tb.tb_frame.f_locals['graph']) is LIVE_SPATIAL._Object:
+                    captured['graph'] = tb.tb_frame.f_locals['graph']
+                tb = tb.tb_next
+            self.assertIn('graph', captured)
+            held_graph = captured['graph']
+            self.assertIn('cells', held_graph.cache)
+            self.assertIsNotNone(held_graph.cache['cells'].ref._view)
+            self.assertGreaterEqual(held_graph.ref._owner.borrow_count, 1)
+            self.assertGreater(budget.reserved_bytes, 0)
+            _drop_preserved_workspaces(exc)
+            # CPython 3.12 caches f_locals until re-read after frame.clear().
+            if finish_frame is not None:
+                _ = finish_frame.f_locals
+        captured.clear()
+        del held_graph, exc, tb, finish_frame
+        gc.collect()
+        scope.close()
+        del packed, step, owner
+        gc.collect()
+        self.assertEqual(budget.reserved_bytes, 0)
+
 
 if __name__ == '__main__':
     unittest.main()

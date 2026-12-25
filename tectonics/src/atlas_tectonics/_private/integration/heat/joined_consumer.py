@@ -222,7 +222,8 @@ The heat result remains private; this is not whole-method resource admission.
                 packed, widths, graph_stack=graph_stack, inputs=_live_inputs)
             del packed, widths
             scope = pack_scope
-            graph = LIVE_SPATIAL._Object(spatial_graph, graph_stack)
+            # Keep child field refs alive on failure until the frame drops, matching LIVE_SPATIAL.access.
+            graph = LIVE_SPATIAL._Object(spatial_graph, ExitStack())
         old = owner._bound(step.parent)
         transported = _live_inputs.enter_context(LIVE_SPATIAL.transport_access(step.result, scope=EXCHANGE_RECORD.required_scope(owner)))
         metric = INDEXED.mesh_rows(mesh)
@@ -322,7 +323,7 @@ The heat result remains private; this is not whole-method resource admission.
                     graph_stack=graph_stack, inputs=_live_inputs)
             else:
                 graph.cache.clear()
-                graph_stack.close()
+                graph.stack.close()
             del graph
             if owner._finite is not None:
                 record['finite_stock_state'] = owner._finite.finish_record(step.finite_proposal, step.result,

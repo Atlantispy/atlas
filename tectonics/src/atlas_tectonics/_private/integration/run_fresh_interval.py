@@ -62,7 +62,7 @@ from atlas_tectonics._private.integration import run_prepared_restart as RUN
 from atlas_tectonics._private.integration import start_gate as SG
 from atlas_tectonics.integration.parallel.worker_bootstrap import bytecode_options
 from atlas_tectonics._private.integration.interval_admission import admitted, protect_profile
-from atlas_tectonics.integration.resources import require_sha256
+from atlas_tectonics.integration.resources import is_sha256, require_sha256
 from atlas_shared.machine import resources_monitor as MONITOR
 
 PROFILE_SCHEMA = 'atlas.fresh-interval-profile.v2'
@@ -462,6 +462,9 @@ def review_approval(store_directory, interval, approval_sha256, *, entry, verdic
             approval.get('verdict_sha256') == verdict_sha256 and approval.get('approver') in REVIEW_APPROVERS and
             type(approval.get('approved_at')) is str and approval['approved_at'],
             'review approval does not name this sealed file, its reader verdict and an approver')
+    diagnosis = approval.get('diagnosis')
+    require(type(diagnosis) is dict and is_sha256(diagnosis.get('sha256')),
+            'review approval requires a written diagnosis with a valid SHA-256')
     return approval
 
 

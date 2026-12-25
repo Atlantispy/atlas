@@ -499,6 +499,100 @@ class WorkBudgetAccountingTests(unittest.TestCase):
         self.assertEqual(len(retained_after_lease), 2)
         self.assertLess(max(retained_after_lease), 4096)
 
+    def test_object_failure_retires_child_and_keeps_live_borrow(self):
+        import gc
+        from atlas_tectonics._private.codecs.content_cache import create_retained_scope
+        from atlas_tectonics._private.codecs.record_tables import RecordCodec
+        from atlas_tectonics._private.integration.geometry import spatial_validation_patch as SV
+
+        budget = R.WorkBudget(16 << 20)
+        scope = create_retained_scope(budget, process_epoch='obj-retire-test')
+        packed = RecordCodec().pack_record(
+            {'cells': [{'cell_id': 'c0'}], 'spatial_graph': {'k': 1}},
+            record_schema='atlas.spatial-working-record.v1', scope=scope, check=lambda: None,
+        )
+        root = packed.root()
+        packed._owner._retire()
+        live_borrow = None
+        try:
+            with contextlib.ExitStack() as stack:
+                live_obj = LIVE_SPATIAL._Object(root, stack)
+                val_obj = SV._Object(root, stack)
+                cells_rows = live_obj['cells']
+                sub_obj = val_obj['spatial_graph']
+                live_borrow = sub_obj.ref.borrow()
+                raise RuntimeError('boom')
+        except RuntimeError:
+            # _retire() cleared unborrowed cells ref while keeping borrowed spatial_graph alive.
+            self.assertIsNone(cells_rows.ref._view)
+            self.assertIsNotNone(live_borrow._view)
+            self.assertGreater(budget.reserved_bytes, 0)
+        del cells_rows, sub_obj, live_obj, val_obj
+        live_borrow.close()
+        root.close()
+        del live_borrow, root
+        gc.collect()
+        scope.close()
+        gc.collect()
+        self.assertEqual(budget.reserved_bytes, 0)
+
+    def test_shared_read_receipt_span_and_cells_only_retain_leases_on_failure(self):
+        import gc
+        budget = R.WorkBudget(64 << 20)
+        fields = dict(origin_m=[0, 0, 0], tangent_u=[1, 0, 0], tangent_v=[0, 1, 0],
+                      coordinate_bounds_m=[0, 1, 0, 1])
+        row = dict(face_id='0', physical_certificate_id='cert-0')
+        record = dict(
+            cells=[dict(cell_id='c0', kind='exterior')],
+            transfers=[row],
+            physical_measure_receipts={'cert-0': dict(face=fields), 'unused': 'x' * 2048},
+        )
+        graph = A._issue(A.SpatialALEGraph, record, budget)
+        base = budget.reserved_bytes
+
+        # 1. shared_read + ReceiptSpan (_ensure_spans, surface_fields, materialize) keep leases on escaping error.
+        try:
+            with LIVE_SPATIAL.shared_read(graph):
+                shared = LIVE_SPATIAL.open_record(graph)
+                span = shared['physical_measure_receipts']
+                span.surface_fields(shared, 'cert-0', ('origin_m',))
+                span.materialize()
+                peak_open = budget.reserved_bytes
+                self.assertGreater(peak_open, base)
+                raise RuntimeError('stop-in-shared-read')
+        except RuntimeError as exc:
+            self.assertGreater(budget.reserved_bytes, base)
+            self.assertTrue(getattr(exc, '_integration_workspace_owners', ()))
+            R._drop_preserved_workspaces(exc)
+        del shared, span
+        gc.collect()
+        self.assertEqual(budget.reserved_bytes, base)
+
+        # 2. cells_only keeps decoded cells lease charged while escaping error holds record.
+        try:
+            with LIVE_SPATIAL.cells_only(graph) as only:
+                self.assertEqual(only['cells'], record['cells'])
+                self.assertGreater(budget.reserved_bytes, base)
+                raise RuntimeError('stop-in-cells-only')
+        except RuntimeError as exc:
+            self.assertGreater(budget.reserved_bytes, base)
+            self.assertTrue(getattr(exc, '_integration_workspace_owners', ()))
+            R._drop_preserved_workspaces(exc)
+        del only
+        gc.collect()
+        self.assertEqual(budget.reserved_bytes, base)
+
+        # 3. GeneratorExit via .close() frees cleanly with no RuntimeError.
+        cm = LIVE_SPATIAL.cells_only(graph)
+        cm.__enter__()
+        self.assertGreater(budget.reserved_bytes, base)
+        cm.gen.close()
+        del cm
+        gc.collect()
+        self.assertEqual(budget.reserved_bytes, base)
+        del graph
+        self.assertEqual(budget.reserved_bytes, 0)
+
 
 if __name__ == '__main__':
     unittest.main()

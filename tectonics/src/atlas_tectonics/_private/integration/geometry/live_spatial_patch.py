@@ -315,7 +315,7 @@ class _Object(VALIDATION._Object):
             if child.kind != 'array':
                 child.close()
                 raise ContractError('complete spatial row array required')
-            self.stack.callback(child.close)
+            self.stack.enter_context(child)
             value = VALIDATION._Rows(child)
             self.cache[key] = value
             return value
@@ -383,7 +383,7 @@ class _TransportObject(_Object):
     def __getitem__(self, key):
         if key not in self.cache and (key.startswith('exact_') or key == 'binary_stock_projection_accounts'):
             child = self.ref.field(key)
-            self.stack.callback(child.close)
+            self.stack.enter_context(child)
             value = _Columns(child, self.stack)
             self.cache[key] = value
         return super().__getitem__(key)
@@ -558,7 +558,7 @@ class ReceiptSpan:
         transfers = record.get('transfers', ())
         # Book the union upper bound before building wanted so neither reader starves the other.
         max_wanted = len(face_intervals) + len(transfers) + 1
-        self.held.enter_context(workspace(self.budget, 65536 + 384 * (1 + max_wanted)))
+        self.held.enter_context(_workspace(self.budget, 65536 + 384 * (1 + max_wanted), 'record-workspace'))
         wanted = {
             row['physical_certificate_id']
             for rows in (face_intervals, transfers)
@@ -579,7 +579,7 @@ class ReceiptSpan:
             if self.view[start] != ord('{'):
                 return None
             # The physical keys derived from these values live through ordering.
-            self.held.enter_context(workspace(self.budget, 4096 + 16 * (end - start)))
+            self.held.enter_context(_workspace(self.budget, 4096 + 16 * (end - start), 'record-workspace'))
             return codec.read_object_members(self.view, names, start=start, budget=self.budget)
         except KeyError:
             return None
@@ -624,7 +624,7 @@ class ReceiptSpan:
     def materialize(self):
         from atlas_tectonics._private.codecs.mesh_tables import _decode_charge_funded
         if self.full is None:
-            self.held.enter_context(workspace(self.budget, _decode_charge_funded(self.view, self.budget)))
+            self.held.enter_context(_workspace(self.budget, _decode_charge_funded(self.view, self.budget), 'record-workspace'))
             with workspace(self.budget, 65536 + len(self.view)):
                 self.full = json.loads(bytes(self.view))
         return self.full
@@ -678,7 +678,7 @@ def shared_read(holder):
         with workspace(budget, 65536 + len(payload) - (last - first) + 4):
             with memoryview(payload) as view:
                 reduced = b''.join((view[:first], b'null', view[last:]))
-            held.enter_context(workspace(budget, _decode_charge_funded(reduced, budget)))
+            held.enter_context(_workspace(budget, _decode_charge_funded(reduced, budget), 'record-workspace'))
             record = json.loads(reduced)
             del reduced
         record['physical_measure_receipts'] = ReceiptSpan(payload, first, last, budget, held)
@@ -753,14 +753,23 @@ def cells_only(holder, times=None):
         start, end = member_span(payload, 'cells')
         with workspace(holder._resource, 65536+end-start):    # the copy alone: it is gone before the value is lent
             part = payload[start:end]
-            held = Scratch(holder._resource, _decode_charge_funded(part, holder._resource))
-            record = {'cells': json.loads(part)}
+            held = _workspace(holder._resource, _decode_charge_funded(part, holder._resource), 'record-workspace')
+            held.__enter__()
+            try:
+                record = {'cells': json.loads(part)}
+            except BaseException:
+                held.__exit__(*sys.exc_info())
             del part
         del payload
-    if times is not None:
-        record['start_time_s'], record['end_time_s'] = times
-    yield record
-    del record, held    # not reached when the reader fails: its frames keep the value and its charge, as workspace does
+    try:
+        if times is not None:
+            record['start_time_s'], record['end_time_s'] = times
+        yield record
+    except BaseException:
+        held.__exit__(*sys.exc_info())
+    else:
+        del record
+        held.__exit__(None, None, None)
 
 
 @contextmanager

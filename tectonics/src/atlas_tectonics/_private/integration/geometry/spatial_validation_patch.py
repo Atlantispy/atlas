@@ -83,7 +83,7 @@ class _Object:
         if key in self.cache:
             return self.cache[key]
         child = self.ref.field(key)
-        self.stack.callback(child.close)
+        self.stack.enter_context(child)
         value = self._convert(key, child)
         self.cache[key] = value
         return value

@@ -70,6 +70,29 @@ class MovedSaveTests(unittest.TestCase):
                             reader.RUN.RestartRefused, 'Invalid historical input|escapes its folder'):
                         load(site, dict(inputs, path=bad), str(root/'now'))
                     self.assertFalse(any(p.startswith(bad) for p in probed), (bad, probed))
+            # A save root whose spelling changes on resolve (junction, 8.3 short name, UNC share) still opens.
+            import os
+            if os.name == 'nt':
+                import subprocess
+                link = root/'junction'
+                made = subprocess.run(['cmd', '/c', 'mklink', '/J', str(link), str(root)],
+                                      capture_output=True, text=True)
+                self.assertEqual(made.returncode, 0, made.stdout + made.stderr)
+                try:
+                    below = link/'now'
+                    j_moved = relocate_profile(row, str(root/'was'), str(below), str(root/'site/native'))
+                    j_got = load(site, j_moved['historical_inputs'], str(below))
+                    self.assertEqual(j_got.path, root/'now/ac/inputs.json')
+                    self.assertEqual(j_got.path_as_given, j_moved['historical_inputs']['path'])
+                finally:
+                    os.rmdir(link)
+                drive, tail = os.path.splitdrive(str(root/'now'))
+                if len(drive) == 2 and drive[1] == ':':
+                    unc = rf'\\localhost\{drive[0]}${tail}'
+                    if Path(unc).is_dir():
+                        u_moved = relocate_profile(row, str(root/'was'), unc, str(root/'site/native'))
+                        u_got = load(site, u_moved['historical_inputs'], unc)
+                        self.assertEqual(u_got.path_as_given, u_moved['historical_inputs']['path'])
 
 
 def _scope():

@@ -98,6 +98,21 @@ class SealedLineage(unittest.TestCase):
             with self.assertRaisesRegex(F.FreshRefused, 'canonical'):
                 F.review_approval(store, 1, sha256(approval_raw).hexdigest(),
                                   entry={'file_sha256': '0' * 64}, verdict_sha256='1' * 64)
+            base_approval = {'schema': F.REVIEW_APPROVAL_SCHEMA, 'interval': 1, 'file_sha256': '0' * 64,
+                             'verdict_sha256': '1' * 64, 'approver': F.REVIEW_APPROVERS[0],
+                             'approved_at': '2026-12-25T00:00:00Z'}
+            for bad_diag in (None, 'text', {}, {'sha256': 'short'}):
+                value = dict(base_approval) if bad_diag is None else dict(base_approval, diagnosis=bad_diag)
+                raw = F.canonical(value)
+                approval.write_bytes(raw)
+                with self.assertRaisesRegex(F.FreshRefused, 'written diagnosis'):
+                    F.review_approval(store, 1, sha256(raw).hexdigest(),
+                                      entry={'file_sha256': '0' * 64}, verdict_sha256='1' * 64)
+            good = dict(base_approval, diagnosis={'sha256': '2' * 64})
+            good_raw = F.canonical(good)
+            approval.write_bytes(good_raw)
+            self.assertEqual(F.review_approval(store, 1, sha256(good_raw).hexdigest(),
+                                               entry={'file_sha256': '0' * 64}, verdict_sha256='1' * 64), good)
 
 
 class MoveAside(unittest.TestCase):
