@@ -81,8 +81,10 @@ being added.
 Length L, speed V and reference viscosity eta0 define internal units. Stress
 scales as eta0 V/L, body force as eta0 V/L^2, integrated force as eta0 V L,
 and power as eta0 V^2 L. These are full 3D forces/powers, not per-unit-strike values.
-The reference path is GMRES with an incomplete velocity-block factor and a
-viscosity-weighted pressure-mass diagonal. A separately selected sparse direct
+The reference path is GMRES with an incomplete velocity-block factor. Its
+pressure preconditioner uses the viscosity-weighted mass diagonal for Q1
+and the factored pressure mass for [enriched pressure](#what-it-does).
+A separately selected sparse direct
 method supplies small independent comparisons; a failed iterative solve never
 silently switches to it. A third method solves the same equations without
 assembling the velocity block

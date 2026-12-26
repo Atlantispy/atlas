@@ -38,6 +38,8 @@ Atlas can represent a plate's motion as rotation about an axis through the plane
 
 For a detailed region, the model can divide the rock into small volumes and calculate slow flow and pressure together. Think of a very viscous substance pushed through a confined space. Where it can go depends on the surrounding material and the conditions at the edges. A regional solution only describes that experiment. For two-way coupling, its reaction must also influence the enclosing calculation.
 
+How well can the computer solve those equations? In one test, rock on one side of a boundary resisted flow 10,000 times as strongly as rock on the other. Atlas could solve the pressure equations two ways and get almost the same answer. Both still missed the known pressure field by about 12% overall. Both used the same coarse grid. [The regional calculation](SYSTEMS_REFERENCE.md#the-regional-calculation) explains how to separate solver error from the detail a grid can represent.
+
 **Look deeper** · [Gravity](../tectonics/docs/I01_GPE.md) · [Rock strength](../tectonics/docs/I01_STRENGTH.md) · [Flow and deformation](../tectonics/docs/how-it-works/05-experimental-dynamics.md) · [Forces and motion](../tectonics/docs/I01_MOTION_COUPLING.md)
 
 ### How closely does a boundary follow a plate?
@@ -76,7 +78,9 @@ For a simple insulated pair of cells, suppose the left cell gives the right one 
 
 The detailed heat calculation estimates how temperature varies inside irregular cells and along their shared surfaces. Neighbours agree on one energy transfer per internal surface. If rounding makes the stored result physically inadmissible, the solver can adjust several transfers together. A change that helps one cell has consequences for its neighbours. Sometimes the solver must refuse the step.
 
-During the third interval of one run, six tiny cells kept swapping between their lower and upper temperature limits. Adjusting transfers to help one cell could undo the correction for another. If the quick search repeats itself, Atlas can now try a slower search for transfers that work together. The original limits still apply.
+During the third interval of one run, six tiny cells kept swapping between their lower and upper temperature limits. Adjusting transfers to help one cell could undo the correction for another. If the quick search repeats itself, Atlas can now try a slower search for transfers that work together.
+
+At 1,523 kelvin the gap between consecutive temperatures a computer can store is larger than the old rounding allowance. Atlas now works out how much rounding each cell can experience from its temperature and the transfers across its faces. The whole system's temperature limits and the energy balance still apply.
 
 An insulated wall lets no heat pass. A wall held at a fixed temperature can supply or absorb heat. A specified power tells the solver how fast energy crosses. These choices affect both the physical experiment and which calculation Atlas uses.
 
@@ -118,7 +122,7 @@ Now pour water into a hollow. How much is available? Where is the lowest way out
 
 ## What happens in one interval
 
-An interval is a span of simulated time. A real computer might spend minutes on a calculation that represents a very long geological change. In the diagnostic chain, Root is the starting point. IV1 is the first advance and IV2 is the second.
+An interval is a span of simulated time. Root is the starting point. IV1, IV2 and IV3 count advances. They tell you nothing about the length of each step. In the standard small test world a step represents one thousandth of a second. In the [Earth-scale example](SYSTEMS_REFERENCE.md#three-small-world-intervals-and-two-at-earth-scale) it represents 3,000 years. In either case the time on a stopwatch measures how long the computer worked.
 
 | Stage | Question it answers | What can go wrong |
 | --- | --- | --- |
@@ -211,7 +215,9 @@ One interval ends at the instant the next begins. Suppose Atlas established that
 
 A checkpoint is a place from which some work can be recovered. A summary is a report. Sharing a summary does not give its recipient the data needed to resume a simulation.
 
-**Move the whole save folder.** A later checkpoint can list just the files that changed since the previous one. Deleting the earlier lists can break the restart. If the computer stopped suddenly, an extra file called `CHAIN-JOURNAL.events.jsonl` can contain the only journal entries for earlier finished intervals. Leave it beside `CHAIN-JOURNAL.json`.
+**Move the whole save folder.** Modern Atlas versions write a complete file list when a chain finishes. To extend that chain, Atlas needs only the last list **and the data it refers to**. An interrupted run may still need earlier lists. If the computer stopped suddenly, `CHAIN-JOURNAL.events.jsonl` can contain the only journal entries for earlier finished intervals. Leave it beside `CHAIN-JOURNAL.json`.
+
+While a step is in progress, Atlas keeps intermediate results so a restart can reuse them. Once it accepts the interval, it clears temporary files it owns and keeps the end measurements that can help start the next step. Leave that cleanup to Atlas. Some older saves use the extension `.log` for calculation data.
 
 When you submit a world or tectonics job again, `preparing` can mean the original submission is still under way. If the job was recorded but its submitter stopped before a worker started, the tools can report `interrupted`. That job can resume. The status alone tells you nothing about whether a physical calculation succeeded.
 
@@ -232,6 +238,10 @@ You can extend a compatible finished chain after updating Atlas. You can also ch
 If the first interval after an update remeasures a region, the save can still be usable. For example, an older save might describe a rotation as a series of short turns. Atlas can use the saved world and calculate the volume again if it cannot match that description to the combined turn.
 
 ## What a pass means
+
+Atlas has [completed three intervals](SYSTEMS_REFERENCE.md#three-small-world-intervals-and-two-at-earth-scale) from a fresh start on the small world. A separate reader opened each result before Atlas accepted it as the next starting point.
+
+In a different test, Atlas followed a region 300 km across on a sphere the size of Earth for two steps of 3,000 years each. With a tighter memory limit it repeated the second step using fewer workers at busy points. All 239 saved arrays matched exactly. That tests whether changing how work is shared changes the result. Predicting real geology over 6,000 years would also require evidence that the model and its inputs describe the region.
 
 In one regional example, Atlas built the starting world, advanced it twice and reopened and accepted each saved state in **25 minutes 28 seconds**. The earlier build took **29 minutes 45 seconds**. Preparing the world actually took longer in the newer build. Most of the saving came in the second interval, which still took more than twice as long as the first. The starting measurements also became more precise, so the two runs produced slightly different numbers. See the [timing breakdown](SYSTEMS_REFERENCE.md#two-complete-regional-intervals).
 

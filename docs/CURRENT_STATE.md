@@ -1,6 +1,8 @@
 # Atlas: current development state
 
-**Source baseline** — `remake` on 25 December 2026, tectonics `0.1.0.dev774` and `atlas-shared` `0.1.57`.
+**Source baseline** — `remake` on 26 December 2026, tectonics `0.1.0.dev793` and `atlas-shared` `0.1.58`.
+
+The standard small world completed three intervals from a fresh start on dev787. A separate Earth-scale regional fixture completed two 3,000-year intervals. Repeating its second interval with a 3 GiB memory limit reproduced all 239 saved arrays from the 8 GiB run. See [test conditions and limits](SYSTEMS_REFERENCE.md#three-small-world-intervals-and-two-at-earth-scale) and the [regional pressure comparison](SYSTEMS_REFERENCE.md#the-regional-calculation) for the distinction between repeatability, solver convergence and physical accuracy.
 
 GMP workers now compute piece volumes, first moments and projected faces for aggregate thermal meshes. With six workers, replaying saved IV2 supports through aggregation took 22.4% less wall time than in dev612. Total processor time stayed roughly flat. Peak logical bookings and sampled reply file sizes grew. The [comparison](../CHANGELOG.md#010dev614---2026-12-23) excludes cold setup, collars, face classification and packaging.
 

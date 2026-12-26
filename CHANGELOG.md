@@ -3,6 +3,15 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev793 - 2026-12-26
+
+### Documentation
+
+- Distinguish the three small-world intervals from the two Earth-scale regional intervals and report their memory measurements (#145).
+- Clarify how Q1 and enriched pressure solves differ, how viscosity jumps affect accuracy and when uniform box solvers apply (#138).
+- Explain how temperature rounding affects heat corrections.
+- Describe which files a restart needs and when Atlas can discard temporary data after adoption (#147).
+
 ## 0.1.0.dev792 - 2026-12-26
 
 ### Changed
