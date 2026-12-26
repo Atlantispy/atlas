@@ -34,6 +34,7 @@ from atlas_tectonics._private.integration.heat import heat_ledger_issuer_patch a
 from atlas_tectonics._private.integration.heat import heat_cold_patch as HEAT_COLD
 from atlas_tectonics._private.integration.geometry import exchange_record_patch as EXCHANGE_RECORD
 from atlas_tectonics._private.integration.heat import indexed_runtime as INDEXED
+from atlas_tectonics.integration.geometry import differential_geometry as GEOMETRY
 from atlas_shared.execution import profiling as TIMING
 from atlas_shared.execution.budgets import MemoryLimitError
 
@@ -114,6 +115,7 @@ def forward(owner, step, mesh, *, boundary, absolute_residual_target, execution,
         absolute_residual_target=absolute_residual_target, execution=execution, cancel=cancel, coarse_policy=coarse_policy)
     TIMING.checkpoint('heat-owner-call-bound')
     LIVE_SPATIAL.release_graph(step.graph)
+    GEOMETRY._ROTATION_TABLE.clear()        # geometry is finished; a later interval refills what it needs
     result = I.advance(call, cancel=cancel)
     receipt = CAS.save(store, result, call, cancel=cancel)
     with HEAT_COLD.ledger_access(result._snapshot, budget=call._budget, cancel=cancel, resources=R) as decoded:
