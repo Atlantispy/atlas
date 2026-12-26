@@ -563,6 +563,9 @@ def advance_successor_interval(m, *, store, expected_root, lineage, budget, arti
                     a.case['collar'], a.case['owner'], a.case['funding'], budget=budget, exterior_owner=a.owner))
                 record['start_owner'] = 'rebuilt-from-admission'
             found = published_root(workflow, store, a)
+            # This private successor advances the reopened head, never the root snapshot.
+            if a.owner is not None:
+                a.owner._initial = None
             before = found.pop('inspect')
             record['root_reproduced'] = {name: found[name] for name in ROOT_IDENTITY}
             head = workflow._head

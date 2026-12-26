@@ -392,9 +392,9 @@
       "purpose": "Keep the cross-direction condition gate, the solve of a partitioned trace at any world size, the recording of its error without a fixed limit, the exact reaction bound and recomputation of solutions after a driving identity change.",
       "module": "tectonics/src/atlas_tectonics/integration/geometry/differential_trace.py",
       "process": "Physical Q2 trace qualification",
-      "entry_point": "python -B -m unittest tests.integration.test_post_ale_tree_sum.ErrorAndWorkTests tests.integration.test_interval_solution_saves tests.integration.test_seeded_world_admission.SeededFixture.test_an_earth_sized_million_year_trace_is_recorded_not_refused",
+      "entry_point": "python -B -m unittest tests.integration.test_post_ale_tree_sum.ErrorAndWorkTests tests.integration.test_interval_solution_saves tests.integration.test_seeded_world_admission.SeededFixture.test_an_earth_sized_million_year_trace_is_recorded_not_refused tests.regional.test_stokes3d_accuracy.StokesAccuracy.test_boundary_width_stage1_linear_strip",
       "owner": "Tectonics geometry",
-      "consumers": ["PreparedDifferentialTrace", "PreparedDifferentialIteration.saved_certify"],
+      "consumers": ["PreparedDifferentialTrace", "PreparedDifferentialIteration.propose", "PreparedDifferentialIteration.saved_certify"],
       "classification": "QUALIFICATION_ONLY",
       "classification_reason": "Offline numerical and restart controls.",
       "classification_refs": ["docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"],
@@ -410,10 +410,12 @@
       "affected_by": [
         "tectonics/src/atlas_tectonics/integration/geometry/differential_trace.py",
         "tectonics/src/atlas_tectonics/integration/coupling/driving.py",
+        "tectonics/src/atlas_tectonics/integration/resources.py",
+        "tectonics/src/atlas_tectonics/integration/coupling/regional_driving.py",
         "tectonics/src/atlas_tectonics/integration/geometry/differential_coupling.py"
       ],
-      "evidence": ["tectonics/tests/integration/test_post_ale_tree_sum.py#ErrorAndWorkTests", "tectonics/tests/integration/test_interval_solution_saves.py#SavedSolution", "tectonics/tests/integration/test_seeded_world_admission.py#SeededFixture.test_an_earth_sized_million_year_trace_is_recorded_not_refused"],
-      "cost_note": "Small directional matrices, one additional seeded proposal and one seeded Earth-sized trace (about 7 s)."
+      "evidence": ["tectonics/tests/integration/test_post_ale_tree_sum.py#ErrorAndWorkTests", "tectonics/tests/integration/test_interval_solution_saves.py#SavedSolution", "tectonics/tests/integration/test_seeded_world_admission.py#SeededFixture.test_an_earth_sized_million_year_trace_is_recorded_not_refused", "tectonics/tests/regional/test_stokes3d_accuracy.py#StokesAccuracy.test_boundary_width_stage1_linear_strip"],
+      "cost_note": "Small directional matrices, one additional seeded proposal, one seeded Earth-sized trace and a boundary strip fixture with two regional solves."
     },
     {
       "id": "atlas.geometry.root-cone-reuse",

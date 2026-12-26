@@ -585,11 +585,13 @@ class StokesAccuracy(_RegionalExecutionAssertions, unittest.TestCase):
 
                 # 2. Undeclared sharp-jump default & unchanged trace identity (assembly level, no solve).
                 with PreparedDifferentialTrace(plan, volume_map, current, layer, **common_args) as sharp:
-                    self.assertNotIn('boundary_width_profile', sharp.descriptor())
-                    self.assertEqual(sharp.trace_id, json_sha256(sharp._definition))
+                    sharp_def = sharp.descriptor()
+                    self.assertNotIn('boundary_width_profile', sharp_def)
+                    self.assertEqual(sharp.trace_id, json_sha256(
+                        {k: v for k, v in sharp_def.items() if k != 'trace_id'}))
                     sharp_id = sharp.trace_id
                     sharp_flux_by_side = {s: 0. for s in ('x0', 'x1', 'y0', 'y1', 'z1')}
-                    for rec, row in zip(sharp._definition['boundary_cell_faces'], sharp._exact_flux, strict=True):
+                    for rec, row in zip(sharp_def['boundary_cell_faces'], sharp._exact_flux, strict=True):
                         omega = opp_rates.ravel()
                         sharp_flux_by_side[rec['side']] += sum(
                             omega[k]*float(row[k][0]+row[k][1])/2 for k in range(6))
@@ -604,10 +606,11 @@ class StokesAccuracy(_RegionalExecutionAssertions, unittest.TestCase):
                     self.assertEqual(right_def['boundary_width_profile']['side'], 'right')
                     self.assertEqual(right_def['boundary_width_profile']['geometry']['placement'], 'ONE_SIDED')
                     self.assertEqual(right_def['boundary_width_profile']['geometry']['label'], 'synthetic')
-                    self.assertEqual(right.trace_id, json_sha256(right._definition))
+                    self.assertEqual(right.trace_id, json_sha256(
+                        {k: v for k, v in right_def.items() if k != 'trace_id'}))
                     self.assertNotEqual(right.trace_id, sharp_id)
                     right_flux_by_side = {s: 0. for s in ('x0', 'x1', 'y0', 'y1', 'z1')}
-                    for rec, row in zip(right._definition['boundary_cell_faces'], right._exact_flux, strict=True):
+                    for rec, row in zip(right_def['boundary_cell_faces'], right._exact_flux, strict=True):
                         omega = opp_rates.ravel()
                         right_flux_by_side[rec['side']] += sum(
                             omega[k]*float(row[k][0]+row[k][1])/2 for k in range(6))
@@ -637,7 +640,8 @@ class StokesAccuracy(_RegionalExecutionAssertions, unittest.TestCase):
                     self.assertEqual(both_def['boundary_width_profile']['side'], 'both')
                     self.assertNotIn('placement', both_def['boundary_width_profile']['geometry'])
                     self.assertEqual(both_def['boundary_width_profile']['geometry']['label'], 'synthetic')
-                    self.assertEqual(both.trace_id, json_sha256(both._definition))
+                    self.assertEqual(both.trace_id, json_sha256(
+                        {k: v for k, v in both_def.items() if k != 'trace_id'}))
                     self.assertNotEqual(both.trace_id, sharp_id)
                     self.assertNotEqual(both.trace_id, right.trace_id)
 

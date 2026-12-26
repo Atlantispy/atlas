@@ -24,7 +24,7 @@ from . import wall_measures as W
 from atlas_tectonics._validation import TectonicsError, frozen
 from atlas_tectonics._validation import shaped_finite_array
 from atlas_tectonics.regional.execution3d import SIDES, _digest_array
-from atlas_tectonics.integration.resources import _retain_failure, json_sha256
+from atlas_tectonics.integration.resources import _retain_failure, canonical_json
 from atlas_shared.exact.exact_arithmetic import CarrySum
 from atlas_shared.execution.budgets import _workspace
 
@@ -1165,7 +1165,7 @@ class PreparedDifferentialTrace:
             self._constraint_bounds = constraint_bounds
             self._lower_eigenvalue = min(incident)/900
             self._duration = duration
-            self._definition = dict(schema=SCHEMA,
+            definition = dict(schema=SCHEMA,
                 **({'current_geometry_id': interval.geometry_id} if static else {'interval_id': interval.interval_id}),
                 native_plan_id=native.plan_id, material_source=plan['material_source'], volume_map_id=volume_map.volume_map_id,
                 network_id=network.network_id, sphere_frame=network.sphere.descriptor(),
@@ -1178,27 +1178,32 @@ class PreparedDifferentialTrace:
                 time_rule='endpoint force lift' if endpoint is not None else 'prescribed prior rate; explicit first-order interval geometry',
                 scope='FE trace discretisation, not numerical FV flux repair or a basal reservoir law')
             if strip is not None:
-                self._definition['boundary_width_profile'] = strip['record']
+                definition['boundary_width_profile'] = strip['record']
             if partition is not None:
-                self._definition['component_partition'] = dict(partition_id=component_partition.partition_id,
+                definition['component_partition'] = dict(partition_id=component_partition.partition_id,
                     funding_id=partition['funding_id'], grid_id=partition['grid_id'],
                     source=partition['source'], independent_constraint_rows=selected,
                     actual_constraint_count=len(exact_constraints),
                     rule='all actual component-mask rows retained; exact dependent equations only removed from numerical KKT',
                     numerical_equations='exact maximum-magnitude column pivots; exact reduced-row basis; positive row max-norm scaling before binary64 conversion',
                     scope='trace predictor; actual final-rate directed streams and GCL remain required')
-                self._definition['component_partition'].update(_unresolved_record(enclosed, resolution, budget))
+                definition['component_partition'].update(_unresolved_record(enclosed, resolution, budget))
                 if static and partition['scope'] == 'physical-interval':
-                    self._definition['component_partition']['evaluation_endpoint'] = 'end'
-                    self._definition['component_partition']['accepted_current_geometry_id'] = interval.geometry_id
+                    definition['component_partition']['evaluation_endpoint'] = 'end'
+                    definition['component_partition']['accepted_current_geometry_id'] = interval.geometry_id
             if interval_predictor:
-                self._definition['interval_predictor'] = dict(force_geometry_id=force_geometry.geometry_id,
+                definition['interval_predictor'] = dict(force_geometry_id=force_geometry.geometry_id,
                     force_network_id=cast(dict, current_force)['network_id'], force_time_s=cast(dict, current_force)['time_s'],
                     candidate_interval_id=interval.interval_id,
                     candidate_plate_angular_velocity_rad_s=data['plate_angular_velocity_rad_s'],
                     rule='frozen time-integrated masks; same-parent mechanics only; final actual-rate geometry audit required',
                     time_rule='explicit first-order accepted-start pressure and state; provisional interval trace operator')
-            self.trace_id = json_sha256(self._definition)
+            # Proposals need only these identities. Keep the receipts in the bytes we hash.
+            self._partition_id = definition.get('component_partition', {}).get('partition_id')
+            self._force_geometry_id = definition.get('interval_predictor', {}).get('force_geometry_id')
+            self._interval_id = definition.get('interval_id')
+            self._definition = canonical_json(definition)
+            self.trace_id = hashlib.sha256(self._definition).hexdigest()
         except BaseException:
             self.close()
             raise
@@ -1208,7 +1213,7 @@ class PreparedDifferentialTrace:
 
     def descriptor(self):
         self._live()
-        return dict(trace_id=self.trace_id, **json.loads(json.dumps(self._definition)))
+        return dict(trace_id=self.trace_id, **json.loads(self._definition))
 
     def modes(self):
         self._live()
@@ -1412,7 +1417,7 @@ def audit_interval_solution(trace, native_faces, force_exchange, *,
     omega = shaped_finite_array(force_exchange.array('omega_rad_s'), (len(plates), 3), 'actual solved plate rates', '', ' has an incompatible shape or nonfinite value')
     expected = interval['plate_angular_velocity_rad_s']
     pair = omega[[plates.index(p) for p in trace._plate_ids]]
-    with budget.reserve(65536+8*(len(trace._definition.get('physical_moment_receipts', ()))+
+    with budget.reserve(65536+8*(len(descriptor['physical_moment_receipts'])+
                                mechanics.nbytes), category='differential-final-trace-audit'):
         account = trace.error_and_work(pair, mechanics.array('velocity_constraint_reaction_n'),
             max_l2_error_squared=max_l2_error_squared, max_work_error=max_work_error,

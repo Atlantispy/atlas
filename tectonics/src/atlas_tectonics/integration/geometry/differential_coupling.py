@@ -245,13 +245,14 @@ class PreparedDifferentialIteration:
         if self._attempts >= self._max_attempts:
             raise TectonicsError('declared same-parent differential iteration attempt limit reached')
         trace = driver._lift._trace
+        trace._live()
         if self._last_interval_id is not None:
-            if (not trace._interval_predictor or trace._interval.interval_id != self._last_interval_id or
-                    (described := trace.descriptor()).get('component_partition', {}).get('partition_id') != self._last_partition_id or
-                    described['interval_predictor']['force_geometry_id'] != self._current.geometry_id):
+            if (not trace._interval_predictor or trace._interval_id != self._last_interval_id or
+                    trace._partition_id != self._last_partition_id or
+                    trace._force_geometry_id != self._current.geometry_id):
                 raise TectonicsError('next attempt requires the preceding actual-rate interval predictor')
         elif (trace._endpoint != 'current' or trace._interval.geometry_id != self._current.geometry_id or
-                trace.descriptor().get('component_partition', {}).get('partition_id') != self._parent_partition.partition_id):
+                trace._partition_id != self._parent_partition.partition_id):
             raise TectonicsError('first attempt requires the actual accepted current geometry')
         self._attempts += 1
         side = self._pressure.descriptor()['reservoir_native_side']
@@ -323,7 +324,7 @@ class PreparedDifferentialIteration:
             source_flow_stage_id=stage.result_id, source_audit_id=stage.source_stage.source_audit.result_id,
             force_exchange_id=force.result_id, native_measure_id=faces.measure_id,
             interval_id=interval.interval_id, partition_id=partition.partition_id, motion_id=motion.motion_id,
-            interval_predictor_id=trace.descriptor().get('interval_id'),
+            interval_predictor_id=trace._interval_id,
             published=False, accepted_heat_state_advanced=False, donor_source_computed=True)
         return _issue(DifferentialForceProposal, record, self._budget, _owner=self,
             source_flow_stage=stage, native_faces=faces, force_exchange=force, interval=interval, partition=partition)

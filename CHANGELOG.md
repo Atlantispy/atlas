@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev799 - 2026-12-26
+
+### Changed
+
+- Successor intervals release the initial exterior snapshot after reopening the adopted state. Pressure traces keep the encoded moment records used for their identity. Force proposals read the identifiers directly without decoding the records. (#145)
+
 ## 0.1.0.dev798 - 2026-12-26
 
 ### Changed
