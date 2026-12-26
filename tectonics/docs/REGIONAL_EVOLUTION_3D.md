@@ -1,9 +1,16 @@
-# Connected regional material and heat evolution
+# Regional mechanics at the start and end of a step
 
-`regional_evolution3d.py` connects the actual
-[three-dimensional mechanical solve](REGIONAL_MECHANICS_3D.md) to conservative
-material/heat carriage, conduction and the next mechanical solve. It is a
-fixed Cartesian Boussinesq branch, not completion of I01, I05, I07 or the planet.
+[`evolution3d.py`](../src/atlas_tectonics/regional/evolution3d.py) connects the
+[three-dimensional mechanical solve](REGIONAL_MECHANICS_3D.md) to the joined
+regional route. It solves the flow at the start of a step, books heating and
+strain, and solves the flow again once material and heat have moved. The
+[joined spatial operators](how-it-works/06-physical-integration.md#moving-geometry-transport-and-heat-limitations)
+do the moving and the conduction. The box is fixed, Cartesian and Boussinesq.
+This isn't completion of I01, I05, I07 or the planet.
+
+Up to `v0.1.0.dev796` this module also had its own `advance`, which moved
+material by a donor-cell method and conducted heat on the fixed box. Only tests
+called it. [Retired paths](../../docs/RETIRED.md) links to its last source.
 
 ## Physical state and one interval
 
@@ -31,7 +38,8 @@ state but does not move that origin, so a box whose top is not the surface is
 still evaluated as if it were; no top-depth input exists. The plan definition
 records the convention as `depth`, as the two-dimensional regional route does.
 
-One explicit requested interval performs:
+One interval has these steps. Atlas calls `source_stage` for the first three
+and `endpoint_from_sources` for the last:
 
 1. Solve mechanics and its local rheology together at the starting state.
    The invariant is `sqrt(D:D/2)` with `D=sym(grad u)`, including all three axes.
@@ -53,19 +61,16 @@ One explicit requested interval performs:
    material-point formula, and accumulate scalar strain. Apply the declared
    volume heating once to donor enthalpy. Optional viscous heating is `2 eta D:D`
    from the actual solve; elastic work and pressure work are not called heat.
-4. Transfer component masses, enthalpy and scalar histories with the same donor
-   volume fractions, debiting finite upstream boundary stocks and returning
-   exports separately. Then solve heat conduction.
+4. The joined route moves component masses, enthalpy and scalar histories, then
+   conducts heat.
 5. Solve endpoint mechanics using the new temperature, composition and damage.
    With the existing finite-mode force coupling, changed regional resistance
    changes the solved motion, not merely a diagnostic colour.
 
 This is explicitly **first-order operator splitting**. Driving and thermal
-boundary values are frozen over the requested interval. There is no hidden
-subdivision, clipping, automatic material replenishment or elastic/fracture
-state reset. Failure publishes no new state and leaves caller inputs/stocks
-unchanged. Callers must carry the returned state **and** remaining stocks into
-the next interval; exports belong to the receiving region/global ledger.
+boundary values are frozen over the interval. There is no hidden subdivision,
+clipping or elastic/fracture state reset. A failure publishes no new state and
+leaves the caller's inputs unchanged.
 
 Tractions and pressures are dynamic, relative to removed reference hydrostatics.
 This branch must not supply a pressure-dependent strength law with that dynamic
@@ -75,7 +80,7 @@ surfaces and arbitrary new fields are not silently discarded or evolved.
 ## Conservative flow, without changing the driving
 
 Continuous Q2/Q1 velocity/pressure elements conserve volume weakly, not exactly
-in every transport cell. `regional_transport3d.py` integrates the actual Q2
+in every transport cell. [`transport3d.py`](../src/atlas_tectonics/regional/transport3d.py) integrates the actual Q2
 normal velocity at 3x3 face Gauss points. It keeps both directions when a face
 contains simultaneous inflow and outflow; taking just its net sign would lose
 real exchange. Signed integration is exact for Q2, whereas positive/negative
@@ -91,36 +96,20 @@ The residual check includes an explicit original-flux machine-roundoff floor,
 including when a field is projected towards zero. These are numerical method
 controls, not scientific error bars or a cosmetic alteration of generated maps.
 
-First-order donor-cell carriage uses an outgoing-volume CFL no greater than one.
-This is robust and conservative but diffuses sharp interfaces. The current
-connection does not claim a sharp-interface or fracture-resolving calculation.
-On the small grids that fit the default memory budget (depending on solver,
-boundary pattern and retained transport/heat work; see
-[memory admission](REGIONAL_MECHANICS_3D.md#solving-and-safe-reuse)),
-a sharp contrast spans only a few cells, and the checked fixture is 3x3x3. This
-first-order numerical diffusion is then large relative to the features the grid can
-represent and spreads a moving contrast over neighbouring cells. Such results are
-not resolution-converged: there is no higher-order limiter, and an interval whose
-outgoing CFL would exceed one is refused, not subdivided.
-Each constituent has separate local face-transfer, domain and finite-exterior
-inventory accounts; trace constituents are not scaled by bulk mass. All six
-sides must declare stocks, including explicit empty stocks for no inflow.
+The joined route reads the face samples and this correction separately from the
+solved velocity. It starts from the exact volume that the solved velocity carries
+through each face and works out its own correction. Saved plan descriptions still name the
+donor-cell method, because plan IDs contain that text. It doesn't select anything.
 
 ## Heat and reuse
 
-`regional_heat3d.py` uses cell-centred finite volumes and backward Euler.
-Interior face conductance is `k A/d`. A fixed-temperature boundary is half a
-cell from the nearest centre; a prescribed flux is positive **outwards**.
-Each of the six faces is explicitly temperature or flux controlled.
-Matrix residual and energy balance must meet fixed `1e-11` relative gates.
-Signed/absolute joule error, individual boundary energies, exchange-scale error
-and the storage-roundoff reference are reported separately. No latent heat,
-adiabatic term, compressible work or phase transition is supplied by this branch.
+[`heat3d.py`](../src/atlas_tectonics/regional/heat3d.py) records the heat grid and
+properties for saved plan IDs. It solves nothing. It also keeps its earlier
+memory booking, because the memory left over decides which mechanics solvers a
+plan admits.
 
-The geometry and projection solver are prepared once. Heat retains one solver keyed
-by duration and boundary kinds; changing only temperatures, fluxes or sources
-reuses it. Mechanics retains one operator for exactly unchanged viscosity, plus
-one endpoint result reusable as the next interval's start when state and driving
+The geometry and projection solver are prepared once. Mechanics retains one
+operator for exactly unchanged viscosity, plus one endpoint result reusable as the next interval's start when state and driving
 identities match. Changed viscosity rebuilds the operator; it is never reused
 because a change merely looks small. Old factors are released before replacement.
 The rebuild goes through `with_viscosity(..., release=True)`: the old plan is
@@ -136,7 +125,7 @@ a fresh plan with the same selection allowance would, so a viscosity drifting ac
 method at that step. A change of method shares no preparation. The evolution
 definition records the selection policy and which of the two methods fit its
 mechanical allowance. This allowance is established after fixed preparation,
-leaving room for the advance workspace. These admission choices stay pinned;
+leaving room for the stage workspace. These admission choices stay pinned;
 temporary pressure on a shared or parent budget can refuse work, but cannot
 silently choose another solver. Every actual reservation still uses the live
 budget. A reopened plan with a different admitted-method mask refuses the saved
@@ -147,7 +136,7 @@ regressions cover changed masks, compatible budgets and temporary contention
 followed by recovery, without rerunning the numerical benchmark campaign.
 Source/runtime identities, frame, parent, source and result hashes remain bound.
 Admission uses the shared byte budget; it is not an operating-system memory cap.
-Transport reserves its direct solver's arrays before building them. Multigrid
+The projection reserves its direct solver's arrays before building them. Multigrid
 reserves native SuperLU initial allocation, factor growth and temporary work
 before execution, and checks realised fill with the same model.
 The corrected accounting can refuse a formerly admitted grid at the same budget;
@@ -158,7 +147,7 @@ examples. This is an allocation estimate, not an allocator or peak-RSS guarantee
 **Declared constitutive start (R7, 1 October 2026).** Every mechanical solve
 starts its fixed-point iteration from zero strain rate. Until this repair it
 started from the strain rate of whatever the plan had solved last: another
-state, another driving, or the start of an advance that was refused afterwards.
+state, another driving, or the start of an interval that was refused afterwards.
 That rate was not an argument, not part of the reuse key and not recorded. The
 same state and driving therefore published different result ids and array bits
 after a different call order and on a new plan continuing a saved state
@@ -167,7 +156,7 @@ log-viscosity tolerance), and near the 32-iteration ceiling the same interval
 was accepted on one history and refused on another. With the declared start a
 result depends only on its state, driving and plan definition. The reused
 endpoint result is exactly what a fresh solve of the next interval's start
-would publish, and a new plan given a saved state and its remaining stocks
+would publish, and a new plan given a saved state
 reproduces the continuous run bit for bit under `auto`, `multigrid`, `gmres`
 and `direct`. Under `auto` the method that prepares each intermediate operator
 is fixed too, because the first operator always serves the zero-rate viscosity.
@@ -193,8 +182,8 @@ of the prototype had recorded 12.6 s and 31.6 s in one unrepeated run.) On the
 before and 4.9 s after (4.2 s and 5.2 s with `multigrid`). Constant and
 rate-independent viscosity is unchanged (about 2.8 s on both trees). An interval that reached the tolerance within 32
 iterations only because of the leftover rate is now refused on every history;
-the ceiling was not raised to compensate. No package module consumes this route
-yet, so today the cost falls on tests and tools.
+the ceiling was not raised to compensate. These timings predate the removal of
+the module's own transport and heat step.
 
 A declared warm start could win the speed back without the hidden input. The
 caller would pass the parent interval's accepted mechanics, whose result id
@@ -209,33 +198,23 @@ ceiling. The measured nonlinear cost above is retained explicitly.
 
 ## What the bounded checks establish
 
-The transport tests cover all directions, exact signed Q2 integration, opposite
-streams, unchanged boundary samples, local/global inventory accounts, exhausted
-stock and CFL refusal. Heat tests use analytical linear fields on each axis,
-independent prescribed energy increments, a discrete eigenmode, time refinement,
-factor reuse, cancellation and resource refusal. Joined controls exercise actual
-solved translation, heat-dependent force-driven motion, three-dimensional
-yielding convention, carried healing/history, once-only viscous heat and repeated
-cooling intervals. They also test immutable state/provenance and failed advances.
+The projection tests cover exact signed Q2 integration, opposite streams through
+one face, unchanged boundary samples, declared correction limits and a box with
+40 cells along one side. The interval tests run both live stages with nothing
+moved between them. They check solved translation on every axis, a flow on a
+2 x 25 x 2 box, heat-dependent force-driven motion, the three-dimensional
+yielding convention, healing of carried damage, viscous heating booked once, and
+cancellation. The small boxes don't show accuracy on a large cube.
 
 Controls added with the declared start (R7) run two yielding intervals under
 `auto`, `multigrid`, `gmres` and `direct`. A new plan continuing from a state
-and stocks rebuilt from their descriptors and arrays must publish the same
+rebuilt from its descriptor and arrays must publish the same
 second interval as the continuous run, and the first interval solved again on a
 plan that has just solved the second must equal its first solution: mechanics
-and state ids, iteration records and arrays identical. An advance refused after
-its start mechanics converged must leave the following advance unchanged, and a
+and state ids, iteration records and arrays identical. A
 force-driven yielding interval must be unchanged by another interval solved in
 between. These establish independence from call history for the tested cases on
-Windows/CPython 3.12.14, not for every platform or BLAS build. The tool below
-still compares rebuilding with reuse on a constant-viscosity fixture, which
-cannot see a starting-rate effect.
-
-The historical [`check_regional_evolution3d.py` (`9e7e9296`, retired)](https://github.com/Atlantispy/atlas/blob/9e7e929692610f860b3cc61ff1429371aa1d8f54/tectonics/tools/check/check_regional_evolution3d.py) script ran the focused joined tests (`tectonics/verify.py --regional3d`) and compared
-rebuilding with prepared reuse on the same small fixture using three interleaved
-measurements. It binds the current package, all three new test files and this
-method description; its new receipt is not a rewrite of old evidence. Windows
-measurements are not Linux verification or a prediction of whole-world runtime.
+Windows/CPython 3.12.14, not for every platform or BLAS build.
 
 Remaining integration is explicit: objective elastic/finite-strain tensor
 history, physically supported separation, moving surfaces/ALE geometry, spherical
@@ -250,9 +229,6 @@ connection does not replace those responsibilities or forget whole-planet scope.
 - [Odsæter, Wheeler, Kvamsdal and Larson, conservative flux postprocessing](https://arxiv.org/html/1605.04076v2):
   weighted correction and fixed-boundary compatibility. Its examples concern
   Darcy flow; this velocity-to-transport application and its tests are Atlas's.
-- [NIST FiPy finite-volume discretisation](https://pages.nist.gov/fipy/en/4.0/numerical/discret.html),
-  equations (1), (3)–(5): transient control-volume balance, diffusive face
-  conductance and volumetric sources. No FiPy dependency/comparison is claimed.
 - [Becker and Fuchs (2023)](https://doi.org/10.1029/2023GC011179):
   the existing explicit scalar weakening/healing law is connected, not replaced.
 - The already documented [Tosi et al. (2015)](https://doi.org/10.1002/2015GC005807)

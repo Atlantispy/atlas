@@ -1,11 +1,12 @@
-"""Fixed-box 3D mechanics/material/heat coupling, with explicit split time steps.
+"""Fixed-box 3D mechanics for the joined regional route: the start of a step and its end.
 
 SPDX-License-Identifier: AGPL-3.0-only
 
 Reuses the declared Boussinesq material and registered constitutive laws. This
-is not moving-surface, elastic, fracture or spherical evolution. Every advance
-solves start mechanics, carries mass/enthalpy/scalar memory, conducts heat, then
-solves endpoint mechanics from the changed material state. No hidden substeps.
+is not moving-surface, elastic, fracture or spherical evolution. ``source_stage``
+solves the starting mechanics and books heating and scalar memory. The joined
+route then moves material and heat, and ``endpoint_from_sources`` solves the
+mechanics of the changed material. No hidden substeps.
 """
 from __future__ import annotations
 
@@ -30,20 +31,6 @@ from . import linear_creep as regional_i01_creep
 from atlas_tectonics.integration.resources import select_budget
 from atlas_tectonics.integration.reuse import ExecutionContext, content_record
 
-
-
-@dataclass(frozen=True)
-class RegionalEvolutionAdvance3D:
-    state: RegionalMechanicalSnapshot
-    initial_mechanics: RegionalMechanicalSnapshot
-    mechanics: RegionalMechanicalSnapshot
-    transport: object
-    heat: object
-    _metadata: bytes
-    source_audit: RegionalMechanicalSnapshot | None = None
-
-    def descriptor(self):
-        return json.loads(self._metadata)
 
 
 @dataclass(frozen=True)
@@ -108,7 +95,7 @@ class PreparedRegionalEvolution3D:
                  frame_id, vertical_datum, include_viscous_heating,
                  divergence_rtol, max_velocity_correction_m_s,
                  max_relative_correction, budget=None, cancel=None,
-                 mechanics_method='auto', transport_method='donor-cell', i01_creep_law=None,
+                 mechanics_method='auto', i01_creep_law=None,
                  radial_constitutive=None, physical_mean_pressure_pa=None,
                  pressure_reference_pa=None, pressure_reference_source=None, pressure_load_partition=None,
                  max_components=16, pressure_space='q1'):
@@ -137,14 +124,14 @@ class PreparedRegionalEvolution3D:
         self._pressure_space = pressure_space
         self._mechanics_selection_bytes = None
         self._stats = dict(mechanical_preparations=0, mechanical_reuses=0,
-                           mechanical_geometry_reuses=0, endpoint_cache_hits=0, accepted_intervals=0,
+                           mechanical_geometry_reuses=0, endpoint_cache_hits=0,
                            mechanical_methods={}, mechanical_method_switches=0)
         try:
             self._transport = PreparedRegionalTransport3D(cells, lengths_m,
                 divergence_rtol=divergence_rtol,
                 max_velocity_correction_m_s=max_velocity_correction_m_s,
                 max_relative_correction=max_relative_correction,
-                budget=self._resource, cancel=cancel, transport_method=transport_method)
+                budget=self._resource, cancel=cancel)
             self.cells, self.lengths_m = tuple(cells), tuple(float(x) for x in lengths_m)
             self._n = int(np.prod(cells))
             # Source-audit arrays and their immutable copies: fewer than 80
@@ -206,7 +193,7 @@ class PreparedRegionalEvolution3D:
                 rheology=rheology, constitutive_scales=asdict(constitutive_scales),
                 mechanical_scales=asdict(mechanical_scales), boundary_types=self._pattern,
                 mechanics_method=mechanics_method,
-                transport_method=transport_method,
+                transport_method='donor-cell',  # part of saved plan IDs; nothing reads it as a choice
                 transport_plan_id=self._transport.plan_id,
                 composition_values=c.tolist(), include_viscous_heating=include_viscous_heating,
                 projection=dict(divergence_rtol=divergence_rtol,
@@ -272,15 +259,6 @@ class PreparedRegionalEvolution3D:
         return dict(self._stats, mechanical_methods=dict(self._stats['mechanical_methods']),
                     heat=self._heat.statistics(),
                     transport=self._transport.statistics(), budget=self._resource.statistics())
-
-    def empty_boundary_stocks(self, tracer_names=()):
-        self._verify()
-        return self._transport.empty_boundary_stocks(len(self._composition),
-            tracer_names=('damage', 'accumulated_strain_ii', *tracer_names))
-
-    def boundary_stock(self, *args, **kwargs):
-        self._verify()
-        return self._transport.boundary_stock(*args, **kwargs)
 
     def initial_state(self, temperature_k, fractions, damage, *, time_s,
                       state_source, scalar_histories=None, material_quadrature_m3=None):
@@ -498,8 +476,7 @@ class PreparedRegionalEvolution3D:
                 heat_source_w_m3, heat_source, coupling=None, cancel=None):
         """Solve initial mechanics and book donor sources, without transport/heat.
 
-        The immutable typed stage is shared by ordinary evolution and a declared
-        enlarged-grid consumer. It does not publish a successor or heat twice.
+        The joined route moves the booked stocks. This publishes no successor state.
         """
         with self._operation(cancel), self._resource.reserve(self._advance_work_bytes,
                 category='regional-evolution3d-source-stage'):
@@ -645,60 +622,6 @@ class PreparedRegionalEvolution3D:
         final, _, _, final_info = self._mechanics(next_state, velocity, tractions,
             gravity, force, meta['driving_source'], coupling, cancel)
         return RegionalSourceEndpoint3D(next_state, cast(RegionalMechanicalSnapshot, final), _json(final_info))
-
-    def advance(self, state, duration_s, *, velocity_m_s, dynamic_traction_pa,
-                gravity_m_s2, additional_body_force_n_m3, driving_source,
-                heat_boundaries, heat_source_w_m3, heat_source, boundary_stocks,
-                coupling=None, cancel=None):
-        """One first-order split interval; returned stocks must replace old stocks.
-
-        Donor source arithmetic is shared with the typed enlarged-grid consumer.
-        Rejection publishes no new state and mutates no input or exterior stock.
-        """
-        with self._operation(cancel), self._resource.reserve(self._advance_work_bytes,
-                category='regional-evolution3d-advance'):
-            stage = self._prepare_source_stage(state, duration_s, velocity_m_s=velocity_m_s,
-                dynamic_traction_pa=dynamic_traction_pa, gravity_m_s2=gravity_m_s2,
-                additional_body_force_n_m3=additional_body_force_n_m3, driving_source=driving_source,
-                heat_source_w_m3=heat_source_w_m3, heat_source=heat_source, coupling=coupling, cancel=cancel)
-            dt = stage.inventory.descriptor()['duration_s']
-            initial, flow, source_audit = stage.initial_mechanics, stage.flow, stage.source_audit
-            initial_info = stage.inventory.descriptor()['initial_constitutive']
-            source = source_audit.array('total_heat_source_w_m3')
-            m, heated_E = stage.inventory.array('component_mass_kg'), stage.inventory.array('enthalpy_j')
-            histories = {k.removeprefix('tracer:'): stage.inventory.array(k)
-                         for k in stage.inventory.array_names if k.startswith('tracer:')}
-            transported: Any = self._transport.advect(m, heated_E, histories, flow, dt,
-                boundary_stocks=boundary_stocks, cancel=cancel)
-            conductive = self._heat.advance(transported.array('enthalpy_j'), dt,
-                heat_boundaries, 0., source_id=heat_source, cancel=cancel)
-            fields = dict(component_mass_kg=transported.array('component_mass_kg'),
-                enthalpy_j=conductive.array('enthalpy_j'))
-            fields.update({'tracer:'+k: transported.array('tracer:'+k) for k in histories})
-            endpoint = self._endpoint_from_sources(stage, fields, transport_id=transported.result_id,
-                heat_id=conductive.result_id, cancel=cancel)
-            next_state, final = endpoint.state, endpoint.mechanics
-            final_info = endpoint.descriptor()
-            step_source = next_state.descriptor()['source']
-            metadata = dict(schema='atlas.regional-evolution3d-advance.v2', plan_id=self.plan_id,
-                parent_state_id=state.result_id, state_id=next_state.result_id, duration_s=dt,
-                initial_mechanics_id=initial.result_id, mechanics_id=final.result_id,
-                transformation_id=step_source, transport_id=transported.result_id,
-                heat_id=conductive.result_id,
-                source_audit_id=source_audit.result_id,
-                initial_constitutive=initial_info, endpoint_constitutive=final_info,
-                mechanical_source=driving_source, heat_source=heat_source,
-                volume_source_energy_j=float(np.sum(source)*self._volume*dt),
-                memory_source=('engineering plastic rate from initial full-stress solve, then conservative advection'
-                    if self._radial_constitutive is not None else
-                    'BF23 exact frozen-coefficient update then advection' if self._rheology_family == 'bf23-memory' else 'no damage evolution law'),
-                time_method=('first-order source/transport/conduction splitting; '+
-                    self._transport.transport_method+' transport; backward-Euler conduction; endpoint mechanics'),
-                scientific_acceptance=False,
-                scope='fixed Cartesian Boussinesq evolution; no elastic tensor, moving surface, fracture or sphere')
-            self._stats['accepted_intervals'] += 1
-            return RegionalEvolutionAdvance3D(next_state, initial, final, transported,
-                conductive, _json(metadata), source_audit)
 
     def close(self):
         if getattr(self, '_closed', True):

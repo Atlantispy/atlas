@@ -1,72 +1,33 @@
-"""Bounded, source-bound backward-Euler heat conduction on a Cartesian box.
+"""The regional heat plan recorded in saved runs, and the cancel check heat code shares.
 
 SPDX-License-Identifier: AGPL-3.0-only
 
-Cell-centred finite volumes with constant volumetric heat capacity and isotropic
-conductivity. Enthalpy is sensible heat c*V*T, in joules per cell, with no latent
-heat or advection. A face flux is positive OUT of the box. Prescribed boundary
-temperatures lie on the physical face, half a cell from its centre.
+Joined heat operators do the conduction. This module keeps the plan's definition,
+because saved plan IDs contain it.
 """
 from __future__ import annotations
 
-from contextlib import contextmanager
 import math
-import threading
 
 import numpy as np
 
-from atlas_tectonics._validation import TectonicsError, scalar, input_shape, snapshot
-from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
+from atlas_tectonics._validation import TectonicsError, scalar
 from . import execution3d as mechanics3d
-from .separable3d import SeparableBoxSolver, separable_bytes
+from .separable3d import separable_bytes
 from atlas_tectonics.integration.resources import check_event_or_callable, select_budget
 from atlas_tectonics.integration.reuse import content_record
-from atlas_tectonics.mechanics.stokes_execution import _native_lease, _factored_scale
-
-SIDES = ('x0', 'x1', 'y0', 'y1', 'z0', 'z1')
+from atlas_tectonics.mechanics.stokes_execution import _factored_scale
 
 
 def _cancel(cancel):
     check_event_or_callable(cancel, '3D regional heat advance cancelled')
 
 
-def _field(value, shape, label, *, scalar_ok=False, positive=False):
-    found = input_shape(value, label)
-    if scalar_ok and not found:
-        number = scalar(value, label, positive=positive)
-        result = np.full(shape, number)
-    elif found != shape:
-        raise TectonicsError(label+' has incorrect shape')
-    else:
-        result = snapshot(value, label)
-    return result
-
-
-def _sum(values, label):
-    try:
-        result = math.fsum(np.asarray(values).ravel())
-    except OverflowError as exc:
-        raise TectonicsError(label+' is outside finite binary64 range') from exc
-    return result
-
-
 class PreparedRegionalHeat3D:
-    """One-owner prepared diffusion plan with one reusable direct solver.
+    """Heat grid, properties and memory booking; it solves nothing.
 
-    Arrays have shape ``(nx, ny, nz)``. Counts are positive integers with no
-    fixed upper limit; the common WorkBudget must admit the work arrays and the
-    solver's axis vectors BEFORE any grid allocation. The allowance is
-    accounting, not an OS RSS guarantee.
-
-    All six boundaries are explicit ``(kind, value)`` tuples. ``temperature``
-    values are positive kelvin; ``flux`` values are signed outward W/m2. A value
-    can be scalar or have the two remaining axes' cell shape in their original
-    order. Sources are signed W/m3, scalar or cell-shaped, held constant over
-    the supplied interval. No automatic subdivision, clipping or latent heat.
-
-    The result uses the immutable named-array snapshot interface, with fields
-    ``temperature_k`` and ``enthalpy_j``. Its descriptor includes the actual
-    matrix residual and the source/each outward-boundary energy in joules.
+    The booking still covers the solver this plan once held. The memory left over
+    decides which mechanics solvers a plan admits, and saved plan IDs record that.
     """
 
     def __init__(self, cells, lengths_m, heat_capacity_j_m3_k,
@@ -78,41 +39,21 @@ class PreparedRegionalHeat3D:
         capacity = scalar(heat_capacity_j_m3_k, 'volumetric heat capacity', positive=True)
         conductivity = scalar(conductivity_w_m_k, 'conductivity', positive=True)
         self._closed = False
-        self._active = False
-        self._owner = threading.get_ident()
-        self._factor = self._factor_key = None
-        self._reservations = []
+        self._guard = None
         self._resource = select_budget(budget)
-        self._cells, self._lengths = tuple(cells), lengths
-        self._capacity, self._conductivity = capacity, conductivity
-        self._stats = dict(advances=0, factorizations=0, factor_reuses=0)
         guard = self._resource.reserve(2*1024**2+2048*math.prod(cells)+separable_bytes(cells),
                                        category='regional-heat3d-plan')
         guard.__enter__()
-        self._reservations.append(guard)
+        self._guard = guard
         try:
-            self._spacing = tuple(_factored_scale(np.asarray([v]), (), (float(n),),
-                                                   'cell spacing').item()
-                                  for v, n in zip(lengths, cells))
-            self._volume = _factored_scale(np.asarray([1.]), self._spacing, (), 'cell volume').item()
-            self._cell_capacity = _factored_scale(np.asarray([capacity]),
-                (self._volume,), (), 'cell heat capacity').item()
-            self._areas = tuple(_factored_scale(np.asarray([1.]),
-                tuple(self._spacing[j] for j in range(3) if j != axis), (), 'face area').item()
-                for axis in range(3))
-            self._rates = tuple(_factored_scale(np.asarray([conductivity]), (),
-                (capacity, h, h), 'diffusion rate').item() for h in self._spacing)
-            self._faces = {}
-            for side in SIDES:
-                axis = 'xyz'.index(side[0])
-                view = [slice(None)]*3
-                view[axis] = 0 if side[1] == '0' else -1
-                self._faces[side] = tuple(view)
+            spacing = tuple(_factored_scale(np.asarray([v]), (), (float(n),), 'cell spacing').item()
+                            for v, n in zip(lengths, cells))
+            volume = _factored_scale(np.asarray([1.]), spacing, (), 'cell volume').item()
             self._definition = dict(schema='atlas.regional-heat3d-plan.v1',
                 cells=list(cells), lengths_m=list(lengths),
                 heat_capacity_j_m3_k=capacity, conductivity_w_m_k=conductivity,
-                cell_volume_m3=self._volume,
-                # Saved plan IDs include this text, so it keeps the name of the first solver.
+                cell_volume_m3=volume,
+                # Saved plan IDs include this text and the limits below; the step they described is gone.
                 method='cell-centred finite volume; backward Euler; sparse LU',
                 boundary_convention='positive outward flux; face temperature at half-cell distance',
                 enthalpy_convention='constant volumetric capacity times cell volume times kelvin',
@@ -128,21 +69,6 @@ class PreparedRegionalHeat3D:
         if self._closed:
             raise TectonicsError('3D heat plan is closed')
 
-    @contextmanager
-    def _operation(self, cancel):
-        self._verify()
-        _cancel(cancel)
-        self._active = True
-        try:
-            with _native_lease(), np.errstate(over='raise', invalid='raise', divide='raise'):
-                try:
-                    yield
-                except FloatingPointError as exc:
-                    raise TectonicsError('3D heat advance exceeds finite binary64 range') from exc
-            _cancel(cancel)
-        finally:
-            self._active = False
-
     def descriptor(self):
         self._verify()
         # Reuse the same canonical JSON representation as the regional solver.
@@ -150,133 +76,14 @@ class PreparedRegionalHeat3D:
         return json.loads(mechanics3d._json(self._definition))
 
     def statistics(self):
-        return dict(self._stats, budget=self._resource.statistics())
-
-    def _boundaries(self, boundaries):
-        fields = {}
-        for side in SIDES:
-            item = boundaries[side]
-            kind, value = item
-            shape = tuple(self._cells[j] for j in range(3) if j != 'xyz'.index(side[0]))
-            fields[side] = (kind, _field(value, shape, 'boundary '+side,
-                                        scalar_ok=True, positive=kind == 'temperature'))
-        return fields
-
-    def _prepare_factor(self, duration, fields, cancel):
-        kinds = tuple(fields[side][0] for side in SIDES)
-        key = (duration, self._capacity, self._conductivity, kinds)
-        if key == self._factor_key:
-            self._stats['factor_reuses'] += 1
-            return
-        # Release the old solver before building a replacement: retained
-        # capacity covers ONE cache entry, never an accumulating duration cache.
-        self._factor = self._factor_key = None
-        fixed = [kind == 'temperature' for kind in kinds]
-        axes = [(n, _factored_scale(np.asarray([rate]), (duration,), (), 'time-scaled diffusion').item(),
-                 *fixed[2*axis:2*axis+2])
-                for axis, (n, rate) in enumerate(zip(self._cells, self._rates, strict=True))]
-        _cancel(cancel)
-        try:
-            factor = SeparableBoxSolver(axes, 1.)
-        except ValueError as exc:       # includes LinAlgError
-            raise TectonicsError('3D heat factorisation failed at the supplied scale') from exc
-        _cancel(cancel)
-        self._factor, self._factor_key = factor, key
-        self._stats['factorizations'] += 1
-
-    def advance(self, enthalpy_j, duration_s, boundaries, source_w_m3, *,
-                source_id, cancel=None):
-        """Advance exactly one requested interval; boundary/source data are fixed.
-
-        The finite-volume equation is c*V*(Tnew-Told) = dt*(source*V -
-        outward boundary power + interior neighbour conductances). No state is
-        retained apart from geometry and the latest solver.
-        """
-        with self._operation(cancel):
-            mechanics3d._name(source_id, 'heat source')
-            duration = scalar(duration_s, 'heat duration', positive=True)
-            old = _field(enthalpy_j, self._cells, 'cell enthalpy', positive=True)
-            sources = _field(source_w_m3, self._cells, 'volumetric heat source', scalar_ok=True)
-            fields = self._boundaries(boundaries)
-            rhs = _factored_scale(old, (), (self._cell_capacity,), 'initial temperature')
-            rhs += _factored_scale(sources, (duration,), (self._capacity,), 'source temperature')
-            for side, (kind, value) in fields.items():
-                axis, face = 'xyz'.index(side[0]), self._faces[side]
-                if kind == 'temperature':
-                    rhs[face] += _factored_scale(value, (2., duration, self._rates[axis]),
-                                                (), 'prescribed temperature contribution')
-                else:
-                    rhs[face] -= _factored_scale(value, (duration,),
-                        (self._capacity, self._spacing[axis]), 'outward heat flux contribution')
-            self._prepare_factor(duration, fields, cancel)
-            _cancel(cancel)
-            temperature = self._factor.solve(rhs)
-            _cancel(cancel)
-            residual = (self._factor.apply(temperature)-rhs).ravel()
-            error = float(np.linalg.norm(residual, np.inf)/max(
-                np.linalg.norm(rhs.ravel(), np.inf), np.finfo(float).tiny))
-            if not math.isfinite(error) or error > 1e-11:
-                raise TectonicsError('3D heat linear residual exceeds fixed acceptance tolerance')
-            enthalpy = _factored_scale(temperature, (self._cell_capacity,), (), 'final enthalpy')
-            source_cells = _factored_scale(sources, (self._volume, duration), (), 'source energy')
-            source_energy = _sum(source_cells, 'total source energy')
-            outward = {}
-            boundary_exchange = []
-            for side, (kind, value) in fields.items():
-                axis = 'xyz'.index(side[0])
-                face_energy = (_factored_scale(temperature[self._faces[side]]-value,
-                    (2., self._conductivity, self._areas[axis], duration),
-                    (self._spacing[axis],), 'boundary energy') if kind == 'temperature'
-                    else _factored_scale(value, (self._areas[axis], duration), (), 'boundary energy'))
-                outward[side] = _sum(face_energy, 'total boundary energy')
-                boundary_exchange.append(_sum(np.abs(face_energy), 'absolute boundary energy'))
-            initial_energy = _sum(old, 'initial total energy')
-            final_energy = _sum(enthalpy, 'final total energy')
-            change = _sum(enthalpy-old, 'enthalpy change')
-            balance = _sum([change, -source_energy, *outward.values()], 'energy balance')
-            energy_scale = max(initial_energy, final_energy, abs(source_energy),
-                               *(abs(v) for v in outward.values()), np.finfo(float).tiny)
-            relative = abs(balance)/energy_scale
-            if not math.isfinite(relative) or relative > 1e-11:
-                raise TectonicsError('3D heat energy balance exceeds fixed acceptance tolerance')
-            # Also expose the increment/flux scale: a large background sensible
-            # heat stock must not disguise the accuracy of a small exchange.
-            # This explicit storage-roundoff reference is diagnostic only; it
-            # is NOT added to or used to relax the fixed acceptance gate above.
-            exchange_scale = max(_sum(np.abs(enthalpy-old), 'absolute enthalpy changes'),
-                _sum(np.abs(source_cells), 'absolute source energy'),
-                _sum(boundary_exchange, 'absolute boundary exchanges'), np.finfo(float).tiny)
-            exchange_relative = abs(balance)/exchange_scale
-            roundoff_allowance = 32.*np.finfo(float).eps*max(initial_energy, final_energy)
-            metadata = dict(schema='atlas.regional-heat3d-step.v1', plan_id=self.plan_id,
-                plan=self._definition, duration_s=duration, source_id=source_id,
-                input_enthalpy_sha256=mechanics3d._digest_array(old),
-                source_w_m3_sha256=mechanics3d._digest_array(sources),
-                boundaries={side:dict(kind=kind, sha256=mechanics3d._digest_array(value))
-                            for side, (kind, value) in fields.items()},
-                linear_relative_residual=error, initial_energy_j=initial_energy,
-                final_energy_j=final_energy, enthalpy_change_j=change,
-                source_energy_j=source_energy, outward_boundary_energy_j=outward,
-                energy_balance_error_j=balance, energy_balance_absolute_error_j=abs(balance),
-                energy_balance_scale_j=energy_scale, energy_balance_relative_residual=relative,
-                energy_exchange_scale_j=exchange_scale,
-                energy_exchange_relative_residual=exchange_relative,
-                energy_roundoff_allowance_j=roundoff_allowance,
-                scientific_acceptance=False, scope='one heat-conduction interval; no advection or phase change')
-            result = RegionalMechanicalSnapshot(metadata,
-                dict(temperature_k=temperature, enthalpy_j=enthalpy))
-            _cancel(cancel)
-            self._stats['advances'] += 1
-            return result
+        return dict(budget=self._resource.statistics())
 
     def close(self):
         if getattr(self, '_closed', True):
             return
         self._closed = True
-        self._factor = self._factor_key = None
-        for guard in reversed(self._reservations):
-            guard.__exit__(None, None, None)
-        self._reservations.clear()
+        if self._guard is not None:
+            self._guard.__exit__(None, None, None); self._guard = None
 
     def __enter__(self):
         self._verify()

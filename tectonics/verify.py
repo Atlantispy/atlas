@@ -38,8 +38,6 @@ SLOW_TESTS = MappingProxyType({
     'tests.integration.test_i02_workflow.InspectionTests.test_invalid_requests_change_nothing': 65.2,
     'tests.integration.test_i02_workflow.LifecycleTests.test_create_advance_inspect_save_load_and_continue_the_real_route': 54.4,
     'tests.integration.test_r3_delivery_contracts.VisualDataTests': 81.1,
-    'tests.regional.test_regional_evolution3d.DeclaredStartTests.test_force_driven_result_is_independent_of_earlier_solves': 35.1,
-    'tests.regional.test_regional_evolution3d.DeclaredStartTests.test_restarted_interval_on_a_new_plan_reproduces_the_continuous_run': 56.8,
     'tests.history.test_tectonic_history.TectonicHistoryTests.test_stopped_resumed_and_warm_histories_preserve_exact_ids_without_replay': 58.0,
     'tests.integration.test_validation_gaps.FocusedGapChecks.test_postcommit_interruption_restores_exact_snapshot_without_repeating_physics': 61.0,
     'tests.integration.test_w01_workflow.RegionalWorkflowTests.test_cold_restore_and_continuation_match_without_resampling': 30.7,

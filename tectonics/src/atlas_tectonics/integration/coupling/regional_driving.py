@@ -281,7 +281,7 @@ class PreparedRegionalDriving:
     provisional omega as the coupled answer. No reduced/fixed reaction may also
     own the replaced boundary. Nonlinear D2 belts are outside this linear port.
 
-    coupling() can be passed straight to RegionalEvolution3D.advance.
+    coupling() can be passed straight to PreparedRegionalEvolution3D.source_stage.
     reconstruct() consumes either actual endpoint snapshot WITHOUT another solve
     or heating operation. Geometry and material-source identities must match;
     viscosity may change under that same source's declared thermal law.

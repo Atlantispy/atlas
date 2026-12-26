@@ -500,8 +500,8 @@ class EvolutionSelectionTests(unittest.TestCase):
         with evolution.prepare() as plan:
             d = plan.descriptor()
             self.assertEqual((d['mechanics_method'], d['mechanics_selection_policy']), ('auto', selection.POLICY))
-            result = evolution.advance(plan, evolution.initial(plan))
-            chosen = result.mechanics.descriptor()['plan']
+            _, end = evolution.interval(plan, evolution.initial(plan))
+            chosen = end.mechanics.descriptor()['plan']
             self.assertEqual((chosen['requested_method'], chosen['method']), ('auto', 'gmres'))
             stats = plan.statistics()
             self.assertEqual(stats['mechanical_methods'], {'gmres': stats['mechanical_preparations']})
@@ -516,28 +516,28 @@ class EvolutionSelectionTests(unittest.TestCase):
         profile = RheologyProfile('thermal-control', 'tosi-linear', 'declared-analytic',
                                   (('contrast_T', 10.), ('contrast_z', 1.)))
         with evolution.prepare(profile, cells=(4, 4, 4)) as plan:
-            result = evolution.advance(plan, evolution.initial(plan))
+            _, end = evolution.interval(plan, evolution.initial(plan), heat_source_w_m3=2.)
             stats = plan.statistics()
             self.assertEqual(stats['mechanical_methods'], {'multigrid': stats['mechanical_preparations']})
             self.assertGreater(stats['mechanical_preparations'], 1)
             self.assertEqual(stats['mechanical_geometry_reuses'], stats['mechanical_preparations']-1)
             self.assertEqual(stats['mechanical_method_switches'], 0)
-            self.assertEqual(result.mechanics.descriptor()['plan']['method'], 'multigrid')
+            self.assertEqual(end.mechanics.descriptor()['plan']['method'], 'multigrid')
 
     def test_saved_states_continue_only_under_their_recorded_method(self):
         import tests.fixtures.regional_evolution3d_fixtures as evolution
         with evolution.prepare(mechanics_method='gmres') as recorded:
-            state = evolution.advance(recorded, evolution.initial(recorded)).state
+            state = evolution.interval(recorded, evolution.initial(recorded))[1].state
             with evolution.prepare(mechanics_method=recorded.descriptor()['mechanics_method']) as same:
                 self.assertEqual(same.plan_id, recorded.plan_id)
-                continued = evolution.advance(same, state)
+                _, continued = evolution.interval(same, state)
                 self.assertEqual(continued.mechanics.descriptor()['plan']['method'], 'gmres')
                 self.assertNotIn('solver_selection', continued.mechanics.descriptor()['plan'])
         with evolution.prepare() as first:
-            state = evolution.advance(first, evolution.initial(first)).state
+            state = evolution.interval(first, evolution.initial(first))[1].state
             with evolution.prepare() as reopened:
                 self.assertEqual(reopened.plan_id, first.plan_id)
-                resumed = evolution.advance(reopened, state).mechanics.descriptor()['plan']
+                resumed = evolution.interval(reopened, state)[1].mechanics.descriptor()['plan']
                 self.assertEqual((resumed['requested_method'], resumed['method']), ('auto', 'gmres'))
 
     def test_saved_auto_state_refuses_a_changed_admission_context(self):
@@ -545,7 +545,7 @@ class EvolutionSelectionTests(unittest.TestCase):
         with evolution.prepare(cells=(4, 4, 4), budget=WorkBudget(256*1024**2)) as recorded:
             admission = recorded.descriptor()['mechanics_selection_admission']
             self.assertEqual(admission, {'gmres': True, 'multigrid': True})
-            first = evolution.advance(recorded, evolution.initial(recorded))
+            _, first = evolution.interval(recorded, evolution.initial(recorded))
             self.assertEqual(first.mechanics.descriptor()['plan']['method'], 'multigrid')
             with evolution.prepare(cells=(4, 4, 4), budget=WorkBudget(75*1024**2)) as reopened:
                 self.assertEqual(reopened.descriptor()['mechanics_selection_admission'],
@@ -558,17 +558,17 @@ class EvolutionSelectionTests(unittest.TestCase):
         import tests.fixtures.regional_evolution3d_fixtures as evolution
         with evolution.prepare(cells=(4, 4, 4), budget=WorkBudget(75*1024**2)) as recorded:
             with self.assertRaisesRegex(MemoryLimitError, 'refused: multigrid is not admitted by the budget'):
-                evolution.advance(recorded, evolution.initial(recorded))
+                evolution.interval(recorded, evolution.initial(recorded))
 
     def test_saved_auto_state_accepts_different_budgets_with_the_same_admission(self):
         import tests.fixtures.regional_evolution3d_fixtures as evolution
         with evolution.prepare(cells=(4, 4, 4), budget=WorkBudget(256*1024**2)) as recorded:
-            first = evolution.advance(recorded, evolution.initial(recorded))
+            _, first = evolution.interval(recorded, evolution.initial(recorded))
             with evolution.prepare(cells=(4, 4, 4), budget=WorkBudget(257*1024**2)) as reopened:
                 self.assertEqual(reopened.descriptor()['mechanics_selection_admission'],
                                  recorded.descriptor()['mechanics_selection_admission'])
                 self.assertEqual(reopened.plan_id, recorded.plan_id)
-                continued = evolution.advance(reopened, first.state)
+                _, continued = evolution.interval(reopened, first.state)
                 self.assertEqual(continued.mechanics.descriptor()['plan']['method'], 'multigrid')
                 self.assertAlmostEqual(continued.state.descriptor()['time_s'], .2)
 
@@ -589,13 +589,13 @@ class EvolutionSelectionTests(unittest.TestCase):
                     with shared.reserve(shared.available_bytes-75*1024**2, category='test-contention'):
                         occupied = shared.reserved_bytes
                         with self.assertRaises(MemoryLimitError):
-                            evolution.advance(plan, state)
+                            evolution.interval(plan, state)
                         self.assertEqual(shared.reserved_bytes, occupied)
                         self.assertEqual(plan.statistics()['mechanical_preparations'], 0)
                     self.assertEqual(shared.reserved_bytes, retained)
                     self.assertEqual(plan.plan_id, plan_id)
                     self.assertEqual(plan.descriptor()['mechanics_selection_admission'], admission)
-                    resumed = evolution.advance(plan, state)
+                    _, resumed = evolution.interval(plan, state)
                     self.assertEqual(resumed.mechanics.descriptor()['plan']['method'], 'multigrid')
                     self.assertEqual(plan.statistics()['mechanical_method_switches'], 0)
 

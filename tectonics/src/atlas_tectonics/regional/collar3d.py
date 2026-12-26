@@ -193,7 +193,7 @@ class PreparedRegionalCollar3D:
             self._guard.__enter__()
             projection = definition['projection']
             self._transport = PreparedRegionalTransport3D(self.cells, self.lengths_m,
-                **projection, transport_method=definition['transport_method'], budget=budget)
+                **projection, budget=budget)
             m = native._material
             self._heat = PreparedRegionalHeat3D(self.cells, self.lengths_m,
                 m.density_kg_m3*m.heat_capacity_j_kg_k, m.conductivity_w_m_k, budget=budget)
@@ -228,10 +228,6 @@ class PreparedRegionalCollar3D:
     def descriptor(self):
         import json
         return json.loads(_json(self._definition))
-
-    def heat_operator(self):
-        """Borrow the actual enlarged operator; its lifetime remains this plan's."""
-        return self._heat
 
     def cell_geometries(self):
         """Exact boxes for a source owner's real full-cell coverage/debit proof."""

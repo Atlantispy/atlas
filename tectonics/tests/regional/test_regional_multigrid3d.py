@@ -485,12 +485,11 @@ class MultigridConsumerTests(unittest.TestCase):
                 mode = np.stack((xyz[:, 0], -xyz[:, 1], np.zeros(len(xyz))), axis=-1)[None]
                 coupling = dict(boundary_modes_m=mode, external_generalized_force_j=np.array([1.]),
                                 external_resistance_j_s=np.array([[1.]]), source='synthetic-exterior-only')
-                result = evolution.advance(plan, state, .02, heat_source_w_m3=2., coupling=coupling,
-                                           boundary_stocks=evolution.full_stocks(plan))
+                _, end = evolution.interval(plan, state, .02, heat_source_w_m3=2., coupling=coupling)
                 stats = plan.statistics()
                 self.assertGreater(stats['mechanical_preparations'], 1)
                 self.assertEqual(stats['mechanical_geometry_reuses'], stats['mechanical_preparations']-1)
-                velocities[method] = result.mechanics.array('velocity_m_s')
+                velocities[method] = end.mechanics.array('velocity_m_s')
         assert_allclose(velocities['multigrid'], velocities['direct'], atol=2e-9)
 
 

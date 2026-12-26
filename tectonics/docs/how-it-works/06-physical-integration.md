@@ -1172,13 +1172,14 @@ on its own.
 Generating such changes from the rock's own physics is later work (section 7). These
 checks show only that supplied changes are committed consistently.
 
-### Carry material and heat through the solved three-dimensional region
+### Solve the three-dimensional region at the start and end of a step
 
-The [connected regional advance](../REGIONAL_EVOLUTION_3D.md) now uses the
-calculated flow to move rock composition, heat and scalar material history.
-All three move together: a parcel cannot leave its heat behind or arrive with
-its earlier weakening forgotten. Material entering the box comes from a finite
-declared supply, and material leaving it is returned as an explicit export.
+The [regional solve](../REGIONAL_EVOLUTION_3D.md) calculates the flow at
+the start of a step, together with its heating and strain. The
+[joined route](#moving-geometry-transport-and-heat-limitations) then moves the
+rock, its heat and its scalar history, and conducts heat. All three move
+together: a parcel cannot leave its heat behind or arrive with its earlier
+weakening forgotten. The region is then solved again with the changed rock.
 
 Where a strength law depends on depth, depth is counted down from the top of
 the box. The box is therefore treated as starting at the surface; the height
@@ -1192,15 +1193,11 @@ an incompatible exterior flow is rejected. This follows the issue explained by
 [ASPECT](https://aspect-documentation.readthedocs.io/en/stable/parameters/Discretization.html)
 and the conservative correction idea of
 [Odsæter and colleagues](https://arxiv.org/html/1605.04076v2). Opposite streams
-through one face are retained rather than cancelled before moving the material.
+through one face are retained rather than cancelled.
 
-Heat then conducts between neighbouring cells and through the declared boundary
-conditions. The finite-volume balance follows the formulation explained by
-[NIST FiPy](https://pages.nist.gov/fipy/en/4.0/numerical/discret.html): heat leaving
-one internal cell enters its neighbour. Each external heat exchange is counted
-separately. Atlas applies its existing temperature/weakening laws, then solves
-the mechanics again. A joined check demonstrates that heating lowers resistance
-and increases force-driven motion: the changed temperature affects the next
+Atlas applies its existing temperature and weakening laws, then solves the
+mechanics again. A check demonstrates that heating lowers resistance and
+increases force-driven motion: the changed temperature affects the next
 calculation, not just the map's colours.
 
 Rock that weakens as it deforms faster cannot be solved in one pass. Atlas
@@ -1245,19 +1242,13 @@ the old returned limiter slopes and advanced state already agree on that fixture
 so those outputs are not sensitive negatives. Issued mixed collar/pressure and
 the separate fraction-threshold ordering boundary remain outside these controls.
 
-Known translations in every direction test carriage; exact heating and cooling
-examples test heat accounts; a yielding example checks the three-dimensional
-strain convention; repeated smaller intervals test time accuracy. The connection
-is deliberately first-order and fixed-box: it does not yet move the surface or
-carry an objectively rotated elastic tensor. Reference mass density stays fixed
-while temperature/composition change buoyancy, as required by this selected
-Boussinesq approximation. Sharp interfaces are numerically spread by donor-cell
-transport, so this is not claimed as a resolved fracture calculation.
-
-Prepared geometry, unchanged mechanical operators and heat solvers are reused
-without retaining every previous interval. The
-[retained bounded record](https://github.com/Atlantispy/atlas/blob/00b999430240365ba35af5640da940620ad8edc1/tectonics/evidence/regional-evolution3d-r1.json), now historical after the package
-membership changed, measured that reuse separately from physical accuracy; it is not a whole-world speed forecast.
+Solved translations in every direction, a force-driven flow, a yielding example
+and one box with 25 cells along one side check these two solves. They don't move
+material or conduct heat; the joined route has its own checks. Reference mass
+density stays fixed while temperature and composition change buoyancy, as
+required by this Boussinesq approximation. An earlier transport and heat step
+for a fixed box was used only by tests and has been
+[retired](../../../docs/RETIRED.md).
 
 ### Moving geometry, transport and heat limitations
 
@@ -2665,17 +2656,10 @@ For each interval record wall contributions and count exposed cut faces
 lying on wall planes. The separate imposed cut load still needs assessment
 for such coincidences.
 
-Run `python -B -m tests.regional.test_time_integration_accuracy --json`
-from the tectonics directory with both packages on the import path.
-The [regional comparison](../../tests/regional/test_time_integration_accuracy.py)
-advances a 3 × 3 × 3 mesh for 0.1 s in 1, 2, 4 and 8 steps. Successive RMS
-differences decreased by factors of 1.91 and 1.95 for cell enthalpy and
-2.02 and 2.01 for specific accumulated strain. These ratios are consistent
-with first-order splitting on this example. The test requires ratios between
-1.5 and 2.5 inclusive. Ratios are null if either RMS is at or below
-10⁻⁸ in the respective units. A separate rotation comparison freezes the rate at the
-start of each step. Constant-rate error stayed below 3 × 10⁻¹⁷ rad and
-feedback error fell from 0.0595 to 0.00982 rad. This tests kinematics alone.
+The [rotation comparison](../../tests/regional/test_time_integration_accuracy.py)
+freezes the rate at the start of each step. Constant-rate error stayed below
+3 × 10⁻¹⁷ rad. With feedback, the error fell from 0.0595 to 0.00982 rad between
+1 and 8 steps. This tests kinematics alone.
 The seeded chain used one 0.001 s step per interval. Its coupled time error
 still requires a refinement study.
 
@@ -2919,7 +2903,7 @@ or transverse diffusion on an irregular mesh.
 
 The owner explicitly selects implicit first-order transport. The geometry
 producer establishes discrete geometric conservation before transport.
-The legacy wording in [snapshot metadata](../../src/atlas_tectonics/regional/collar3d.py#L386)
+The legacy wording in [snapshot metadata](../../src/atlas_tectonics/regional/collar3d.py#L382)
 is bound into result identity and remains for the next identity revision.
 Docstring changes can still affect source fingerprints.
 

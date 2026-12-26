@@ -1220,7 +1220,7 @@ def reopen_prepared_restart(profile, *, sources, guard, record, save, producer, 
                                 'independently read initial workload differs from the producer')
                         del state
                         checks['initial_workload_reproduced'] = True
-                        operations, accepted = FLOW.operations(collar), case['native'].statistics()['accepted_intervals']
+                        operations = FLOW.operations(collar)
                         guard.phase('independent-open-migrated-workflow')
                         with CollarWorkflow.open_migrated(store, published['workflow_id'], base,
                                 budget=budget) as workflow:
@@ -1249,9 +1249,8 @@ def reopen_prepared_restart(profile, *, sources, guard, record, save, producer, 
                         require(store.change_token() == token and store.statistics()['snapshots'] == snapshots,
                                 'independent reopen wrote to the reader store')
                         checks['store_unchanged'] = True
-                        require(FLOW.operations(collar) == operations and
-                                case['native'].statistics()['accepted_intervals'] == accepted,
-                                'independent reopen replayed a native operator or accepted an interval')
+                        require(FLOW.operations(collar) == operations,
+                                'independent reopen replayed a native operator')
                         checks['native_operations_unchanged'] = True
                         record.update(evidence=evidence, history=history, store_route=store_route,
                                       independent_checks=checks)

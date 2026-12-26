@@ -33,18 +33,13 @@ def initial(plan, T=1.5, C=None, damage=0., histories=None):
         time_s=0., state_source='synthetic-initial', scalar_histories=histories)
 
 
-def advance(plan, state, dt=.1, **kwargs):
+def interval(plan, state, dt=.1, **kwargs):
+    """Both live stages of one interval, with nothing moved or conducted between them."""
     values = dict(velocity_m_s=0., dynamic_traction_pa={s: 0. for s in SIDES},
         gravity_m_s2=(0., 0., 0.), additional_body_force_n_m3=0.,
-        driving_source='frozen-synthetic-driving', heat_boundaries={s: ('flux', 0.) for s in SIDES},
-        heat_source_w_m3=0., heat_source='explicit-no-external-heating')
+        driving_source='frozen-synthetic-driving', heat_source_w_m3=0.,
+        heat_source='explicit-no-external-heating')
     values.update(kwargs)
-    if 'boundary_stocks' not in values:
-        values['boundary_stocks'] = plan.empty_boundary_stocks()
-    return plan.advance(state, dt, **values)
-
-
-def full_stocks(plan, T=1.5, C=.25, history=0.):
-    return {s: plan.boundary_stock(s, 10., (10*(1-C), 10*C), 10*T,
-                {'damage': 0., 'accumulated_strain_ii': 0., 'formation': 10*history})
-            for s in SIDES}
+    stage = plan.source_stage(state, dt, **values)
+    fields = {name: stage.inventory.array(name) for name in stage.inventory.array_names}
+    return stage, plan.endpoint_from_sources(stage, fields, transport_id='nothing-moved', heat_id='no-conduction')

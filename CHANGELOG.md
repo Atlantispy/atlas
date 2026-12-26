@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev797 - 2026-12-26
+
+### Removed
+
+- The separate transport and heat step for a fixed 3-D box, which only tests used. Scripts that call `advance` on `PreparedRegionalEvolution3D` or `PreparedRegionalHeat3D`, `advect`, the boundary-stock methods or `heat_operator`, or that pass `transport_method` to the 3-D evolution or transport classes, will stop working. Joined regional runs don't use any of these. Saved plan IDs, solver results and memory bookings were identical before and after in the cases compared. (#138)
+- Counters that only this step increased: `accepted_intervals` from the evolution plan's statistics, and `advances`, `factorizations` and `factor_reuses` from the heat plan's. The restart reader no longer compares the first, which was always zero in real runs. (#138)
+
 ## 0.1.0.dev796 - 2026-12-26
 
 ### Changed

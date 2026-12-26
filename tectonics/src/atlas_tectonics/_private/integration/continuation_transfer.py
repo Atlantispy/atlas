@@ -50,16 +50,3 @@ def parent_geometry_transfer(workflow, parent_partition):
     workflow._refresh()
     return select_parent_transfer(parent_partition, workflow._funding, workflow._collar,
                                   workflow._budget, base._bridge)
-
-
-FRESH_PROCESS_REOPEN_CONTRACT = (
-    'Process A composes the complete final source tree/helpers before any native import and records its actual runtime source identity.',
-    'A tiny fixture may issue explicitly synthetic historical/runtime admissions, but retains actual native/spatial transfers, funding, original complete chain, partition, interval and source-audit bytes.',
-    'Persist the original fixture archive operands and migration root in one temporary working store. Export only original immutable records/arrays plus admitted source evidence, never pickle live plans, owners, budgets or admission objects.',
-    'Process A closes its ArrayStore and all leases, then exits. Process B starts with the SAME composed package/helper bytes, no loaded module replacement and a fresh WorkBudget.',
-    'Historical admission and native origin must retain the authenticated ORIGINAL reader token and complete original inventory. Never recompute provenance from a new connection total_changes or the successor store after root publication; reauthenticate the unchanged readonly original DB/capsule with its stable recorded token.',
-    'Process B restores original archive objects through the reviewed historical adapter, prepares current plans, reissues native/spatial/geometry transfers and separately authenticates runtime compatibility. It must reproduce the exact migration base and root IDs.',
-    'Call CollarWorkflow.open_migrated on the existing root. Compare sequence/time, native/collar IDs and every array, complete spatial/finite/projection records, original funding descriptor/ID, geometry/partition IDs and complete original predecessor manifests.',
-    'Assert no initial_state/funding call exists in the reopen path, native accepted_intervals stays zero, original immutable chain remains unchanged, and every reservation returns when owners/escaped buffers are released.',
-    'Production uses the real source-bound historical admission and reviewed runtime policy, not fixture admissions. No new physics interval is required for this persistence test.',
-)

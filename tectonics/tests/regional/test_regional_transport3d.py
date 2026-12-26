@@ -1,4 +1,4 @@
-"""Focused conservation, face reconstruction and finite-inventory controls.
+"""Focused face reconstruction and volume-conserving projection controls.
 
 SPDX-License-Identifier: AGPL-3.0-only
 """
@@ -8,7 +8,7 @@ import unittest
 from unittest import mock
 
 import numpy as np
-from numpy.testing import assert_allclose, assert_array_equal
+from numpy.testing import assert_array_equal
 
 from atlas_tectonics.regional import transport3d as transport
 from atlas_tectonics._validation import TectonicsError
@@ -25,71 +25,14 @@ def coordinates():
     return np.indices((5, 5, 5)).reshape(3, -1).T/4
 
 
-def constant_stock(plan, mass_density=(2., 3.), h_density=17., history_density=11.):
-    return {s: plan.boundary_stock(s, 1., np.asarray(mass_density), h_density,
-                                   {'plastic': history_density}) for s in transport.SIDES}
-
-
 class RegionalTransport3DTests(unittest.TestCase):
-    def test_all_axes_constant_field_and_boundary_accounts(self):
-        for axis in range(3):
-            with self.subTest(axis=axis), prepare() as plan:
-                velocity = np.zeros((125, 3)); velocity[:, axis] = .2
-                flow = plan.project_velocity(velocity, source_result_id='analytic-translation')
-                mass = np.broadcast_to(np.array([2., 3.])[:, None, None, None]*.125, (2, 2, 2, 2)).copy()
-                heat = np.full((2, 2, 2), 17*.125); history = np.full((2, 2, 2), 11*.125)
-                stocks = constant_stock(plan)
-                result = plan.advect(mass, heat, {'plastic': history}, flow, .5, boundary_stocks=stocks)
-                assert_allclose(result.array('component_mass_kg'), mass, atol=1e-15)
-                assert_allclose(result.array('enthalpy_j'), heat, atol=1e-15)
-                assert_allclose(result.array('tracer:plastic'), history, atol=1e-15)
-                side = 'xyz'[axis]+'0'; outward = 'xyz'[axis]+'1'
-                self.assertAlmostEqual(result.boundary_stocks[side].array('volume_m3').sum(), 3.9)
-                self.assertAlmostEqual(result.exports[outward].array('volume_m3').sum(), .1)
-                assert_array_equal(stocks[side].array('volume_m3'), np.ones((2, 2)))
-                for account in result.descriptor()['accounts']:
-                    self.assertAlmostEqual(account['balance_residual'], 0., delta=2e-14)
-
-    def test_constant_state_with_all_three_simultaneous_streams(self):
-        with prepare() as plan:
-            velocity = np.broadcast_to([.2, -.3, .1], (125, 3))
-            flow = plan.project_velocity(velocity, source_result_id='three-directions')
-            mass = np.broadcast_to(np.array([2., 3.])[:, None, None, None]*.125, (2, 2, 2, 2))
-            result = plan.advect(mass, np.full((2, 2, 2), 17*.125), {'plastic': np.full((2, 2, 2), 11*.125)},
-                flow, .2, boundary_stocks=constant_stock(plan))
-            assert_allclose(result.array('component_mass_kg'), mass, atol=1e-15)
-            self.assertAlmostEqual(result.descriptor()['maximum_outgoing_courant'], .24)
-
-    def test_closed_rest_exact_and_immutable(self):
-        with prepare() as plan:
-            flow = plan.project_velocity(np.zeros((125, 3)), source_result_id='rest')
-            mass = np.arange(1., 17.).reshape(2, 2, 2, 2)
-            history = np.arange(8.).reshape(2, 2, 2)
-            stocks = plan.empty_boundary_stocks(2, ('plastic',))
-            result = plan.advect(mass, -history, {'plastic': history}, flow, 10., boundary_stocks=stocks)
-            assert_array_equal(result.array('component_mass_kg'), mass)
-            assert_array_equal(result.array('enthalpy_j'), -history)
-            assert_array_equal(result.array('tracer:plastic'), history)
-            for name in result.array_names:
-                with self.assertRaises(ValueError):
-                    result.array(name).setflags(write=True)
-            with self.assertRaises(AttributeError):
-                result.result_id = 'changed'
-            with self.assertRaises(TypeError):
-                result.boundary_stocks['x0'] = stocks['x0']
-
-    def test_counterflow_is_not_cancelled_before_donor_selection(self):
+    def test_opposite_streams_through_one_face_are_both_kept(self):
         with prepare() as plan:
             xyz = coordinates(); v = np.zeros_like(xyz); v[:, 0] = xyz[:, 1]-.25
             flow = plan.project_velocity(v, source_result_id='face-counterflow')
             self.assertAlmostEqual(flow.array('net_x_m3_s')[1, 0, 0], 0., delta=2e-17)
             self.assertGreater(flow.array('positive_x_m3_s')[1, 0, 0], 0.)
             self.assertGreater(flow.array('negative_x_m3_s')[1, 0, 0], 0.)
-            mass = np.ones((1, 2, 2, 2)); mass[:, 0] = 0.
-            stocks = {s: plan.boundary_stock(s, 1., [0.], 0.) for s in transport.SIDES}
-            result = plan.advect(mass, np.zeros((2, 2, 2)), {}, flow, .1, boundary_stocks=stocks)
-            self.assertGreater(result.array('component_mass_kg')[0, 0, 0, 0], 0.)
-            self.assertLess(result.array('component_mass_kg:transfer_x')[0, 1, 0, 0], 0.)
 
     def test_projection_corrects_cells_and_preserves_every_boundary_sample(self):
         with prepare() as plan:
@@ -106,6 +49,11 @@ class RegionalTransport3DTests(unittest.TestCase):
                         np.take(flow.array('normal_'+label+'_m_s'), end, axis=axis))
             self.assertEqual(plan.statistics()['factorizations'], 1)
             self.assertFalse(hasattr(plan, '_B'))
+            for name in flow.array_names:
+                with self.assertRaises(ValueError):
+                    flow.array(name).setflags(write=True)
+            with self.assertRaises(AttributeError):
+                flow.result_id = 'changed'
             other = plan.project_velocity(v, source_result_id='same-flow-new-parent')
             assert_array_equal(other.array('net_x_m3_s'), flow.array('net_x_m3_s'))
 
@@ -125,17 +73,6 @@ class RegionalTransport3DTests(unittest.TestCase):
             with self.assertRaisesRegex(TectonicsError, 'correction exceeds'):
                 plan.project_velocity(v, source_result_id='excess-relative-correction')
 
-    def test_finite_stock_exhaustion_atomic_and_exact_emptying(self):
-        with prepare() as plan:
-            v = np.broadcast_to([1., 0., 0.], (125, 3)); flow = plan.project_velocity(v, source_result_id='translation')
-            mass = np.ones((1, 2, 2, 2)); heat = mass[0]*7
-            stocks = plan.empty_boundary_stocks(1)
-            required = flow.array('positive_x_m3_s')[0]*.1
-            stocks['x0'] = plan.boundary_stock('x0', required, [.2], 1.4)
-            result = plan.advect(mass, heat, {}, flow, .1, boundary_stocks=stocks)
-            assert_allclose(result.boundary_stocks['x0'].array('volume_m3'), 0., atol=1e-17)
-            assert_allclose(result.boundary_stocks['x0'].array('component_mass_kg'), 0., atol=1e-16)
-
     def test_cancellation_and_budget_cleanup(self):
         cancel = threading.Event(); cancel.set()
         with self.assertRaises(CancelledError):
@@ -146,15 +83,13 @@ class RegionalTransport3DTests(unittest.TestCase):
             with self.assertRaises(CancelledError):
                 plan.project_velocity(np.zeros((125, 3)), source_result_id='cancelled', cancel=cancel)
             self.assertEqual(budget.reserved_bytes, retained)
-            flow = plan.project_velocity(np.zeros((125, 3)), source_result_id='rest')
             calls = 0
             def later():
                 nonlocal calls
                 calls += 1
                 return calls >= 3
             with self.assertRaises(CancelledError):
-                plan.advect(np.ones((1, 2, 2, 2)), np.zeros((2, 2, 2)), {}, flow, .1,
-                    boundary_stocks=plan.empty_boundary_stocks(1), cancel=later)
+                plan.project_velocity(np.zeros((125, 3)), source_result_id='cancelled-later', cancel=later)
             self.assertEqual(budget.reserved_bytes, retained)
         self.assertEqual(budget.reserved_bytes, 0)
         tiny = WorkBudget(100)

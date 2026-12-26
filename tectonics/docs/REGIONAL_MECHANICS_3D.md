@@ -218,27 +218,22 @@ Since R7 (1 October 2026) the multigrid coarse and pressure-mass factors have
 stopped exporting those copies. The 2 October correction also accounts for their
 native allocation, as described under [What the candidate does](#what-the-candidate-does).
 
-Transport and heat don't use a sparse factor. On a uniform box with constant
-properties, each of their seven-point systems is the sum of one small tridiagonal
-matrix per axis. `SeparableBoxSolver` in `regional/separable3d.py` finds the
-eigenvectors of those three matrices, transforms the right side along each axis,
-divides by the summed eigenvalues and transforms back. Any size of box uses this
-route. It would not work if conductivity, heat capacity or face weights varied
-from cell to cell, or if one side of the box mixed fixed temperature and flux.
+The step that makes the regional flow conserve volume doesn't use a sparse
+factor. On a closed uniform box its seven-point system is the sum of one small
+tridiagonal matrix per axis. `SeparableBoxSolver` in `regional/separable3d.py`
+finds the eigenvectors of those three matrices, transforms the right side along
+each axis, divides by the summed eigenvalues and transforms back. Any size of box
+uses this route. It would not work if face weights varied from cell to cell.
 
-Each solve makes two passes, the second on what the first left over. Both are
-needed: at a diffusion number of 1e5 (conductivity times duration, over
-heat capacity times cell width squared), one pass missed heat's `1e-11` energy
-balance limit in a box with one side held at a fixed temperature. The earlier
-acceptance checks still decide whether an answer is used.
-Transport checks the volume balance of every cell and both correction limits.
-Heat checks its residual and its energy balance. Two passes don't guarantee
-acceptance on very stretched cells or very long steps, which are still refused if
-they miss a limit.
+Each solve makes two passes, the second on what the first left over. The flow
+correction is used only if the volume balance of every cell and both correction
+limits pass. Two passes don't guarantee that on very stretched cells, which are
+still refused if they miss a limit.
 
 Before it builds any arrays, transport reserves `2 MiB + 1024*cells` for retained
-geometry and assembly, and heat reserves `2 MiB + 2048*cells` for its work arrays.
-Each adds the solver's own arrays, in bytes:
+geometry and assembly. The heat plan no longer solves anything but still reserves
+`2 MiB + 2048*cells`, because the memory left over decides which mechanics solvers
+a plan admits. Each adds the box solver's arrays, in bytes:
 `8*(sum(n*n) + max(n)**2 + 8*cells + 64*sum(n))`, where `n` is the cell count along
 each axis. The first two terms are the eigenvectors and SciPy's second copy of the
 longest axis's while it returns them.
@@ -249,13 +244,8 @@ longest axis's while it returns them.
 | 24x24x24 | 245 MiB | 16.4 MiB | 4.3 GiB | 29.9 MiB |
 | 32x32x32 | 24.1 GiB | 36.1 MiB | 24.1 GiB | 68.1 MiB |
 
-Heat was checked against the exact decay of one cosine mode in an insulated cube.
-The error from the grid alone is 0.76% at 8 cells a side, 0.19% at 16, 0.047% at 32
-and 0.012% at 64, so it falls about four times each time the cells are halved. This
-doesn't cover the error from the length of the time step, or an uneven material.
-
-The table shows reservations, not measured process memory. Neither route has a fixed
-upper cell count. Face projection and transport work still reserve their own bytes,
+The table shows reservations, not measured process memory. Neither plan has a fixed
+upper cell count. Face projection still reserves its own bytes,
 so preparing a plan does not promise every operation fits the remaining budget.
 Plan IDs are the same as before, so a saved run's IDs still match. The heat plan's
 recorded method therefore still says `sparse LU`. The package version recorded
@@ -1097,7 +1087,7 @@ and W10 receipts are not rebound or promoted by these new checks.
   factor reuse and sparse storage for the explicitly bounded direct comparison.
 - [Lynch, Rice and Thomas (1964)](https://doi.org/10.1007/BF01386067), "Direct
   solution of partial difference equations by tensor product methods": the method
-  behind the transport and heat solver, which was checked against sparse LU. The
+  behind the volume-conserving flow correction. The
   paper itself was not read for this work.
 - [pyGPlates velocity calculation](https://www.gplates.org/docs/pygplates/generated/pygplates.calculate_velocities):
   rotation-derived global velocities and explicit local-coordinate conversion
