@@ -680,5 +680,127 @@ class LargeGridTests(_RegionalExecutionAssertions, unittest.TestCase):
             self.assertEqual(budget.reserved_bytes, 0)
 
 
+class DiscontinuousP1PressureTests(_RegionalExecutionAssertions, unittest.TestCase):
+    """Discontinuous linear pressure (pressure_space='p1-disc') contracts."""
+
+    def test_p1_disc_net_flux_neutral_and_contracts(self):
+        budget = WorkBudget(1 << 30)
+        with self.assertRaisesRegex(TectonicsError, 'does not support'):
+            prepare(cells=(2, 2, 2), method='multigrid', pressure_space='p1-disc', budget=budget)
+        self.assertEqual(budget.reserved_bytes, 0)
+
+        with prepare(cells=(2, 2, 2), method='auto', pressure_space='p1-disc', budget=budget) as plan:
+            self.assertEqual(plan.method, 'gmres')
+            sel = plan.solver_selection()
+            self.assertIn('multigrid does not support discontinuous linear pressure', sel['unsupported'])
+            self.assertEqual(sel['admission']['gmres']['bytes'], budget.peak_reserved_bytes)
+            xyz = plan.coordinates('velocity')
+            neutral = np.zeros_like(xyz)
+            neutral[:, 0] = (xyz[:, 0]-.5)**2
+            self.assertTrue(plan.net_flux_neutral(neutral))
+            inflow = np.zeros_like(xyz)
+            inflow[:, 0] = xyz[:, 0]
+            self.assertFalse(plan.net_flux_neutral(inflow))
+            with plan.with_viscosity(3., material_source='updated', release=True) as next_plan:
+                self.assertEqual(next_plan.method, 'gmres')
+        self.assertEqual(budget.reserved_bytes, 0)
+
+    def test_p1_disc_pressure_reference_and_closed_mean(self):
+        budget = WorkBudget(1 << 30)
+        with prepare(cells=(2, 2, 2), method='direct', pressure_space='p1-disc',
+                     physical_mean_pressure_pa=11., budget=budget) as plain:
+            plain_res = solve(plain, force=0.)
+            p_coords = plain.coordinates('pressure')
+            p_ref = 3.*p_coords[:, 2]+p_coords[:, 0]*p_coords[:, 1]
+            self.assertIn('physical_pressure_p1_coefficients_pa', plain_res.array_names)
+            self.assertIn('physical_pressure_p1_coefficients_pa',
+                          plain_res.descriptor()['pressure_field_support'])
+
+        results = {}
+        for method in ('direct', 'gmres'):
+            with prepare(cells=(2, 2, 2), method=method, pressure_space='p1-disc',
+                         physical_mean_pressure_pa=11., pressure_reference_pa=p_ref,
+                         pressure_reference_source='synthetic-q1', pressure_load_partition='full',
+                         budget=budget) as plan:
+                q = plan.coordinates('quadrature')
+                force = np.stack((q[..., 1], q[..., 0], np.full(q.shape[:2], 3.)), axis=-1)
+                res = solve(plan, force=force)
+                self.assert_gates(res)
+                self.assertNotIn('relative_pressure_pa', res.array_names)
+                self.assertNotIn('physical_pressure_pa', res.array_names)
+                self.assertNotIn('physical_pressure_p1_coefficients_pa', res.array_names)
+                self.assertIn('relative_pressure_p1_coefficients_pa', res.array_names)
+                self.assertNotIn('physical_pressure_p1_coefficients_pa',
+                                 res.descriptor()['pressure_field_support'])
+                w = plan._mesh.quadrature_weights
+                phys_q = res.array('physical_pressure_q_pa')
+                mean_q = float(np.sum(phys_q*w)/(plan._mesh.nc*np.sum(w)))
+                self.assertAlmostEqual(mean_q, 11., places=10)
+                expected_q = 3.*q[..., 2]+q[..., 0]*q[..., 1]
+                expected_q += 11.-float(np.sum(expected_q*w)/(plan._mesh.nc*np.sum(w)))
+                assert_allclose(phys_q, expected_q, rtol=1e-10, atol=1e-10)
+                assert_allclose(res.array('velocity_m_s'), 0., atol=1e-10)
+                results[method] = res
+        assert_allclose(results['gmres'].array('physical_pressure_q_pa'),
+                        results['direct'].array('physical_pressure_q_pa'), rtol=1e-10, atol=1e-10)
+
+    def test_closed_hydrostatic_lift_respects_physical_datum(self):
+        """Closed all-velocity box + analytic hydrostatic lift publishes physical fields only when a datum is declared."""
+        from atlas_shared.execution.world_spec import validate_world_spec
+        from atlas_tectonics._private.integration.heat.runtime_radial_fixture import differential_fixture_for_world
+        from atlas_tectonics.integration.coupling.pressure_coupling import radial_gravity_field
+        from atlas_tectonics.integration.coupling.radial_pressure import RadialDatum
+        from atlas_tectonics.regional.radial_hydrostatic import radial_hydrostatic_lift
+        from tests.fixtures.seeded_world_fixtures import world
+
+        budget = WorkBudget(1 << 30)
+        spec = validate_world_spec(world(collar_cells=[2, 2, 2]))
+        datum = RadialDatum(100., 1., 1., 70., 1.1, 0., 'zero surface load, radial support')
+        closed_sides = pattern()
+        with differential_fixture_for_world(spec, budget=budget, pressure_space='q1-p0') as case:
+            collar, native = case['collar'], case['native']
+            rho = case['material'].density_kg_m3
+            gravity = radial_gravity_field(collar, datum, budget=budget)
+            parent = case['state'].native_state.result_id
+            force = rho*gravity.array()
+            for space in ('q1', 'q1-p0', 'p1-disc'):
+                with self.subTest(space=space, mean=None):
+                    with prepare(cells=native.cells, lengths=native.lengths_m, boundary=closed_sides,
+                                 frame_id=native._frame, vertical_datum=native._datum,
+                                 material_source=native.plan_id, pressure_space=space,
+                                 physical_mean_pressure_pa=None, method='direct', budget=budget) as plan:
+                        lift = radial_hydrostatic_lift(gravity, plan, density_kg_m3=rho,
+                                                       parent_state_id=parent, time_s=0., budget=budget)
+                        res = solve(plan, force, tractions=zeros(), parent_state_id=parent,
+                                    hydrostatic_lift=lift, residual_body_force_n_m3=0.)
+                        self.assert_gates(res)
+                        self.assertFalse(res.descriptor()['physical_pressure_defined'])
+                        self.assertNotIn('physical_pressure_q_pa', res.array_names)
+                        self.assertNotIn('physical_pressure_pa', res.array_names)
+                        self.assertNotIn('full_cauchy_stress_q_pa', res.array_names)
+                        self.assertIn('analytic_hydrostatic_pressure_q_pa', res.array_names)
+                        self.assertIn('analytic_hydrostatic_velocity_constraint_reaction_n', res.array_names)
+                        assert_allclose(res.array('velocity_m_s'), 0., atol=1e-12)
+                with self.subTest(space=space, mean=0.):
+                    with prepare(cells=native.cells, lengths=native.lengths_m, boundary=closed_sides,
+                                 frame_id=native._frame, vertical_datum=native._datum,
+                                 material_source=native.plan_id, pressure_space=space,
+                                 physical_mean_pressure_pa=0., method='direct', budget=budget) as plan:
+                        lift = radial_hydrostatic_lift(gravity, plan, density_kg_m3=rho,
+                                                       parent_state_id=parent, time_s=0., budget=budget)
+                        res = solve(plan, force, tractions=zeros(), parent_state_id=parent,
+                                    hydrostatic_lift=lift, residual_body_force_n_m3=0.)
+                        self.assert_gates(res)
+                        self.assertTrue(res.descriptor()['physical_pressure_defined'])
+                        self.assertIn('physical_pressure_q_pa', res.array_names)
+                        self.assertIn('full_cauchy_stress_q_pa', res.array_names)
+                        if space == 'p1-disc':
+                            self.assertNotIn('physical_pressure_p1_coefficients_pa', res.array_names)
+                        w = plan._mesh.quadrature_weights
+                        mean_q = float(np.sum(res.array('physical_pressure_q_pa')*w)/(plan._mesh.nc*np.sum(w)))
+                        self.assertAlmostEqual(mean_q, 0., places=12)
+                        assert_allclose(res.array('velocity_m_s'), 0., atol=1e-12)
+
+
 if __name__ == '__main__':
     unittest.main()

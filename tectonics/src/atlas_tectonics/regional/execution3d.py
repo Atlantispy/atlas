@@ -122,8 +122,8 @@ def _selection(cells, lengths, scales, pattern, viscosity_pa_s, available, press
     (``_assembly_bytes``/``_ilu_allowance`` and the multigrid projections),
     without assembling, factoring or solving anything.
     """
-    if pressure_space not in ('q1', 'q1-p0'):
-        raise TectonicsError("pressure_space must be 'q1' or 'q1-p0'")
+    if pressure_space not in ('q1', 'q1-p0', 'p1-disc'):
+        raise TectonicsError("pressure_space must be 'q1', 'q1-p0', or 'p1-disc'")
     nc, nv, np_ = _mesh_counts(cells)
     eta = np.asarray(viscosity_pa_s)        # neither copied nor filled out: nothing is admitted yet
     dimension = _factored_scale(np.asarray(lengths), (), (scales.length_m,), 'scaled box')
@@ -134,6 +134,8 @@ def _selection(cells, lengths, scales, pattern, viscosity_pa_s, available, press
                                                        pattern, pressure_space))
     if pressure_space == 'q1-p0':
         needs['gmres'] += conservative3d.assembly_bytes(nc)+multigrid3d.pressure_mass_allowance(np_)
+    elif pressure_space == 'p1-disc':
+        needs['gmres'] += conservative3d.p1_disc_assembly_bytes(nc)
     try:
         return selection3d.select(features, needs, available, pressure_space)
     except ValueError as exc:
@@ -201,8 +203,8 @@ class PreparedRegionalStokes3D:
         self._cells, self._lengths, self._pattern = tuple(cells), lengths, pattern
         self._identity = dict(frame_id=frame_id, vertical_datum=vertical_datum,
                               physical_mean_pressure_pa=physical_mean_pressure_pa)
-        if pressure_space not in ('q1', 'q1-p0'):
-            raise TectonicsError("pressure_space must be 'q1' or 'q1-p0'")
+        if pressure_space not in ('q1', 'q1-p0', 'p1-disc'):
+            raise TectonicsError("pressure_space must be 'q1', 'q1-p0', or 'p1-disc'")
         self._pressure_space = pressure_space
         if pressure_space != 'q1':
             self._identity['pressure_space'] = pressure_space
@@ -226,6 +228,8 @@ class PreparedRegionalStokes3D:
             if type(_shared) is _SharedPreparation and _shared.key[-1] != method:
                 _shared = None                  # prepared for the other method: nothing is shared
         self._method = method
+        if method == 'multigrid' and pressure_space == 'p1-disc':
+            raise TectonicsError("method='multigrid' does not support pressure_space='p1-disc'")
         self._reused = _shared is not None
         self._stats = dict(solves=0, result_hits=0, coupling_response_hits=0,
                            factorizations=0, krylov_iterations=0)
@@ -253,6 +257,8 @@ class PreparedRegionalStokes3D:
                 self._retain(cell_bytes, 'regional3d-cell-pressure')
                 if method == 'multigrid':
                     projected['structure'] += cell_bytes            # what the realised structure may use
+            elif pressure_space == 'p1-disc':
+                self._retain(conservative3d.p1_disc_assembly_bytes(nc), 'regional3d-cell-pressure')
             entries = 3*math.prod(5*n+1 for n in cells)             # divergence matrix
             if pressure_space == 'q1-p0':
                 entries += 81*nc                                    # and its cell rows
@@ -287,6 +293,9 @@ class PreparedRegionalStokes3D:
                     self._pw, self._pressure_constant = conservative3d.pressure_basis(mesh, self._pw)
                 else:
                     self._B, self._pw, self._pressure_constant = conservative3d.enrich(mesh, self._B, self._pw)
+                self._pd = None
+            elif pressure_space == 'p1-disc':
+                self._B, self._pw, self._pressure_constant = conservative3d.p1_disc_divergence(mesh)
                 self._pd = None
             self._pressure_dofs = self._B.shape[0]
             coord = mesh.velocity_coordinates
@@ -358,6 +367,16 @@ class PreparedRegionalStokes3D:
                         if self._gauge:
                             self._Hw = self._pressure_mass.solve(self._w)
                             self._wHw = float(self._w@self._Hw)
+                elif method == 'gmres' and pressure_space == 'p1-disc':
+                    with _native_lease():
+                        _cancel(cancel)
+                        try:
+                            self._pressure_mass = conservative3d.P1DiscMass(mesh.quadrature_weights, eta)
+                        except (np.linalg.LinAlgError, ValueError) as exc:
+                            raise TectonicsError('3D p1-disc pressure mass refused: '+str(exc)) from exc
+                        if self._gauge:
+                            self._Hw = self._pressure_mass.solve(self._w)
+                            self._wHw = float(self._w@self._Hw)
                 self._P = LinearOperator(self._K.shape, matvec=self._precondition, dtype=float) if method == 'gmres' else None
             self._stats['factorizations'] = 1
             self._shared = _SharedPreparation(key, mesh, self._B if method == 'multigrid' else None,
@@ -376,6 +395,10 @@ class PreparedRegionalStokes3D:
                 self._definition.update(pressure_space=pressure_space,
                     element='Q2/(Q1+P0) tensor-product hexahedron; 3-point Gauss in each direction',
                     pressure_basis='continuous Q1 plus cell indicators except final C-order cell')
+            elif pressure_space == 'p1-disc':
+                self._definition.update(pressure_space=pressure_space,
+                    element='Q2/P1^disc tensor-product hexahedron; 3-point Gauss in each direction',
+                    pressure_basis='cellwise discontinuous linear {1, xi, eta, zeta} on each brick')
             if pressure_reference_pa is not None:
                 self._prepare_pressure_reference(pressure_reference_pa, pressure_reference_source,
                                                  pressure_load_partition)
@@ -441,9 +464,16 @@ class PreparedRegionalStokes3D:
                 natural += np.zeros_like(full)
             else:
                 natural += self._integrate_traction(side, traction)
-        body = self._B[:self._mesh.np].T@deviation_d-deviation_faces
+        if self._pressure_space == 'p1-disc':
+            B_q1 = sparse.csr_matrix((self._mesh._b_data, self._mesh._b_indices, self._mesh._b_ptr),
+                                     shape=(self._mesh.np, 3*self._mesh.nv))
+            pw_q1 = self._mesh._pressure_weights
+        else:
+            B_q1 = self._B[:self._mesh.np]
+            pw_q1 = self._pw[:self._mesh.np]
+        body = B_q1.T@deviation_d-deviation_faces
         reaction = all_faces-natural
-        reference_mean = float(pressure[0]+np.sum(deviation*self._pw[:self._mesh.np])/np.sum(self._pw[:self._mesh.np]))
+        reference_mean = float(pressure[0]+np.sum(deviation*pw_q1)/np.sum(pw_q1))
         if self._gauge and self._mean is not None:
             self._mean -= reference_mean
         self._pressure_reference = dict(pressure=frozen(pressure), body=frozen(body),
@@ -600,7 +630,7 @@ class PreparedRegionalStokes3D:
         nf, np_ = len(self._free), self._pressure_dofs
         zv = self._factor.solve(rhs[:nf])
         rp = rhs[nf:nf+np_]-self._Bf@zv
-        if self._pressure_space == 'q1-p0':
+        if self._pressure_space in ('q1-p0', 'p1-disc'):
             zp = -self._pressure_mass.solve(rp)
             if self._gauge:
                 lam = (rhs[-1]-self._w@zp)/self._wHw
@@ -656,8 +686,9 @@ class PreparedRegionalStokes3D:
         closed incompressible box admits no net inflow at any magnitude. The
         second term bounds the rounding of the computed sum itself.
         """
-        flux = float(np.sum(self._B[:self._mesh.np]@field))
-        rounding = float(np.sum(abs(self._B[:self._mesh.np])@np.abs(field)))
+        B_const = self._B[::4] if self._pressure_space == 'p1-disc' else self._B[:self._mesh.np]
+        flux = float(np.sum(B_const@field))
+        rounding = float(np.sum(abs(B_const)@np.abs(field)))
         return abs(flux) <= 2e-11*self._absolute_boundary_flux(field)+512*_EPS*rounding
 
     def net_flux_neutral(self, field_m):
@@ -1239,6 +1270,8 @@ class PreparedRegionalStokes3D:
         mesh = self._mesh
         if self._pressure_space == 'q1-p0':
             values = conservative3d.evaluate(mesh, u, p)
+        elif self._pressure_space == 'p1-disc':
+            values = conservative3d.evaluate_p1_disc(mesh, u, p)
         else:
             values = mesh.evaluate(u,p)
         gradient = values['gradient_q']
@@ -1284,16 +1317,17 @@ class PreparedRegionalStokes3D:
         arrays = dict(velocity_m_s=convert(u,((V,),()),'velocity'),
             velocity_q_m_s=convert(values['velocity_q'],((V,),()),'quadrature velocity'),
             velocity_gradient_s_inv=convert(gradient,((V,),(L,)),'velocity gradient'),
-            relative_pressure_pa=convert(p[:mesh.np]+datum['mean'],stress_scale,'pressure'),
             extra_plus_viscous_stress_pa=convert(stress,stress_scale,'stress'),
             velocity_constraint_reaction_n=convert(r+datum['reaction'],force_scale,'reaction'),
             natural_boundary_force_n=convert(natural.reshape(-1,3),force_scale,'natural force'))
+        if self._pressure_space != 'p1-disc':
+            arrays['relative_pressure_pa'] = convert(p[:mesh.np]+datum['mean'],stress_scale,'pressure')
         if datum['mean']:
             arrays['datum_free_velocity_constraint_reaction_n'] = convert(
                 r if hydro is None else r+hydro['reaction'].reshape(-1, 3), force_scale, 'datum-free reaction')
             arrays['pressure_datum_velocity_constraint_reaction_n'] = convert(
                 datum['reaction'], force_scale, 'pressure datum reaction')
-        if self._physical:
+        if self._physical and self._pressure_space != 'p1-disc':
             arrays['physical_pressure_pa'] = arrays['relative_pressure_pa']
             if self._pressure_reference is not None:
                 arrays['physical_pressure_pa'] = (arrays['relative_pressure_pa']+
@@ -1312,21 +1346,40 @@ class PreparedRegionalStokes3D:
                 arrays['physical_pressure_q_pa'] = qp
                 if hydro is None:
                     arrays['full_cauchy_stress_q_pa'] = arrays['extra_plus_viscous_stress_pa']-qp[..., None, None]*np.eye(3)
+        elif self._pressure_space == 'p1-disc':
+            coeffs = p.reshape(mesh.nc, 4).copy()
+            coeffs[:, 0] += datum['mean']
+            arrays['relative_pressure_p1_coefficients_pa'] = convert(
+                coeffs, stress_scale, 'p1-disc pressure coefficients')
+            arrays['relative_pressure_q_pa'] = convert(
+                values['pressure_q']+datum['mean'], stress_scale, 'pressure quadrature')
+            if self._physical:
+                if self._pressure_reference is None and hydro is None:
+                    arrays['physical_pressure_p1_coefficients_pa'] = arrays['relative_pressure_p1_coefficients_pa']
+                qp = arrays['relative_pressure_q_pa'].copy()
+                if self._pressure_reference is not None:
+                    qp += np.einsum('qa,ea->eq', mesh._shape_p,
+                        self._pressure_reference['pressure'][mesh.pressure_cells])
+                arrays['physical_pressure_q_pa'] = qp
+                if hydro is None:
+                    arrays['full_cauchy_stress_q_pa'] = (
+                        arrays['extra_plus_viscous_stress_pa']-qp[..., None, None]*np.eye(3))
         if hydro is not None:
             arrays['analytic_hydrostatic_pressure_pa'] = hydro['lift'].array('pressure_pa')
             arrays['analytic_hydrostatic_pressure_q_pa'] = hydro['lift'].array('pressure_q_pa')
-            if self._pressure_space == 'q1-p0':
-                qpressure = arrays['physical_pressure_q_pa']
-            else:
-                qpressure = convert(values['pressure_q']+datum['mean'], stress_scale, 'pressure quadrature')
-                if self._pressure_reference is not None:
-                    qpressure += np.einsum('qa,ea->eq', mesh._shape_p,
-                        self._pressure_reference['pressure'][mesh.pressure_cells])
-            arrays['physical_pressure_q_pa'] = qpressure+arrays['analytic_hydrostatic_pressure_q_pa']
-            if self._pressure_space == 'q1':
-                arrays['physical_pressure_pa'] = arrays['physical_pressure_pa']+arrays['analytic_hydrostatic_pressure_pa']
-            arrays['full_cauchy_stress_q_pa'] = (arrays['extra_plus_viscous_stress_pa']-
-                arrays['physical_pressure_q_pa'][..., None, None]*np.eye(3))
+            if self._physical:
+                if self._pressure_space in ('q1-p0', 'p1-disc'):
+                    qpressure = arrays['physical_pressure_q_pa']
+                else:
+                    qpressure = convert(values['pressure_q']+datum['mean'], stress_scale, 'pressure quadrature')
+                    if self._pressure_reference is not None:
+                        qpressure += np.einsum('qa,ea->eq', mesh._shape_p,
+                            self._pressure_reference['pressure'][mesh.pressure_cells])
+                arrays['physical_pressure_q_pa'] = qpressure+arrays['analytic_hydrostatic_pressure_q_pa']
+                if self._pressure_space == 'q1':
+                    arrays['physical_pressure_pa'] = arrays['physical_pressure_pa']+arrays['analytic_hydrostatic_pressure_pa']
+                arrays['full_cauchy_stress_q_pa'] = (arrays['extra_plus_viscous_stress_pa']-
+                    arrays['physical_pressure_q_pa'][..., None, None]*np.eye(3))
             reaction_h = convert(hydro['reaction'].reshape(-1, 3), force_scale, 'analytic reference reaction')
             arrays['analytic_hydrostatic_velocity_constraint_reaction_n'] = reaction_h
             arrays['velocity_constraint_reaction_n'] = arrays['velocity_constraint_reaction_n']+reaction_h
@@ -1366,7 +1419,9 @@ class PreparedRegionalStokes3D:
         raw_divergence = None if products is None else products.pop('raw_divergence', None)
         if raw_divergence is None:
             raw_divergence = self._B@u.ravel()
-        weak_divergence_max = float(np.max(np.abs(raw_divergence)/self._pw))
+        div_weights = (conservative3d.p1_disc_l1_weights(mesh)
+                       if self._pressure_space == 'p1-disc' else self._pw)
+        weak_divergence_max = float(np.max(np.abs(raw_divergence)/div_weights))
         del raw_divergence
         data = dict(schema='atlas.regional3d-snapshot.v1', plan_id=self.plan_id,
             plan=self._definition, request=metadata, physical_pressure_defined=self._physical,
@@ -1385,6 +1440,16 @@ class PreparedRegionalStokes3D:
                 relative_pressure_cell_coefficients_pa='cellwise discontinuous coefficient; final cell zero',
                 relative_pressure_q_pa='complete Q1+P0 at cell 27-point Gauss rule',
                 physical_pressure_q_pa='complete physical pressure at cell 27-point Gauss rule')
+            data['field_support'] = 'explicit Q2 nodal velocity; cell 27-point Gauss full pressure/stress; pressure_field_support distinguishes coefficients'
+        elif self._pressure_space == 'p1-disc':
+            support = dict(
+                relative_pressure_p1_coefficients_pa='cellwise discontinuous {1, xi, eta, zeta} coefficients',
+                relative_pressure_q_pa='complete P1^disc at cell 27-point Gauss rule')
+            if self._physical:
+                if self._pressure_reference is None and hydro is None:
+                    support['physical_pressure_p1_coefficients_pa'] = 'cellwise discontinuous physical {1, xi, eta, zeta} coefficients'
+                support['physical_pressure_q_pa'] = 'complete physical pressure at cell 27-point Gauss rule'
+            data['pressure_field_support'] = support
             data['field_support'] = 'explicit Q2 nodal velocity; cell 27-point Gauss full pressure/stress; pressure_field_support distinguishes coefficients'
         if hydro_work is not None:
             data['analytic_hydrostatic_work_w'] = hydro_work

@@ -142,7 +142,9 @@ def multigrid_bytes(cells, spacing, pattern, pressure_space='q1'):
 def unsupported(features, pressure_space='q1'):
     """Reasons the workload lies outside multigrid's shown range (empty inside it)."""
     reasons = []
-    if pressure_space != 'q1':
+    if pressure_space == 'p1-disc':
+        reasons.append('multigrid does not support discontinuous linear pressure')
+    elif pressure_space != 'q1':
         reasons.append('multigrid must be requested by name for enriched pressure')
     contrast, aspect = features['log10_viscosity_contrast'], features['element_aspect']
     if contrast > MAX_LOG10_CONTRAST+_TOLERANCE:

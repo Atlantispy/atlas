@@ -676,6 +676,24 @@ Solver residual gates do not bound discretisation errors or field differences on
 unreferenced grids, and general mesh-independent convergence is not claimed.
 The direct solver requires an explicit request and enough memory for the factor.
 
+**Discontinuous linear pressure (`pressure_space='p1-disc'`).** As an opt-in
+alternative for sharp grid-aligned viscosity jumps where continuous Q1
+tangential pressure continuity locks pressure and stress gradients,
+`pressure_space='p1-disc'` uses four cellwise discontinuous basis functions
+`{1, xi, eta, zeta}` per brick (exact on axis-aligned bricks) with an exact
+block-diagonal `1/eta`-weighted 4x4 Cholesky pressure-mass preconditioner
+(`P1DiscMass`). `method='auto'` routes `p1-disc` to assembled `gmres`
+(reserving `p1_disc_assembly_bytes(nc)` under `regional3d-cell-pressure`);
+`method='multigrid'` refuses `p1-disc` before reserving memory. Snapshots
+publish `relative_pressure_p1_coefficients_pa` and `relative_pressure_q_pa`
+without synthetic nodal pressure arrays, and omit
+`physical_pressure_p1_coefficients_pa` when a Q1 `pressure_reference_pa` or
+`analytic_hydrostatic` lift is present (leaving complete physical pressure and
+Cauchy stress at quadrature points whenever a physical pressure datum is
+defined). Active interval runs remain on `q1-p0`, which retains roughly `2.5x`
+lower relative pressure error on smooth high-contrast problems where pressure is
+comparable to stress (`0.511%` vs `1.26%`).
+
 **The rule for Q1 (multigrid first).**
 1. *Admission.* Each method's complete reservation is predicted with the
    formulas that method itself reserves with. Focused tests check that the

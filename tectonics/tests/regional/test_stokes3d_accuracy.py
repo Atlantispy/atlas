@@ -500,6 +500,28 @@ class StokesAccuracy(_RegionalExecutionAssertions, unittest.TestCase):
         self.assertIsNone(_stokes_rate(coarse, dict(coarse, error=1e-13), 'error'))
         self.assertIsNone(_stokes_rate(coarse, dict(coarse, space='q1-p0'), 'error'))
 
+    def test_p1_disc_aligned_jump_direct_gmres_and_accuracy(self):
+        """Closed 8x2x8 10,000x aligned jump: p1-disc direct/gmres parity and jump accuracy."""
+        budget = WorkBudget(2 << 30)
+        direct_row, direct_res = _manufactured(8, 'p1-disc', budget=budget, method='direct',
+                                               contrast=10000, closed=True, field=_jump)
+        gmres_row, gmres_res = _manufactured(8, 'p1-disc', budget=budget, method='gmres',
+                                             contrast=10000, closed=True, field=_jump)
+        for row, res in ((direct_row, direct_res), (gmres_row, gmres_res)):
+            self.assert_gates(res)
+            self.assertLessEqual(row['max_cell_outflow_m3_s'], 1e-10)
+            self.assertLess(row['pressure_relative_l2'], 0.02)
+            self.assertNotIn('relative_pressure_pa', res.array_names)
+            self.assertNotIn('physical_pressure_pa', res.array_names)
+            self.assertIn('relative_pressure_p1_coefficients_pa', res.array_names)
+            self.assertIn('physical_pressure_p1_coefficients_pa', res.array_names)
+        u_d, u_g = direct_res.array('velocity_m_s'), gmres_res.array('velocity_m_s')
+        p_d, p_g = direct_res.array('physical_pressure_q_pa'), gmres_res.array('physical_pressure_q_pa')
+        s_d, s_g = direct_res.array('full_cauchy_stress_q_pa'), gmres_res.array('full_cauchy_stress_q_pa')
+        assert_allclose(u_g, u_d, rtol=1e-8, atol=1e-8*max(1., float(np.max(np.abs(u_d)))))
+        assert_allclose(p_g, p_d, rtol=1e-7, atol=1e-7*max(1., float(np.max(np.abs(p_d)))))
+        assert_allclose(s_g, s_d, rtol=1e-7, atol=1e-7*max(1., float(np.max(np.abs(s_d)))))
+
     def test_boundary_width_stage1_linear_strip(self):
         """Stage 1 aligned two-plate linear strip s(t) = t on (2, 16, 2) uniform box."""
         from fractions import Fraction as Q

@@ -3,6 +3,18 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev795 - 2026-12-26
+
+### Added
+
+- Opt-in discontinuous linear pressure (`pressure_space='p1-disc'`) for `PreparedRegionalStokes3D` (`Q2/P1^disc`, four cellwise reference basis functions `{1, xi, eta, zeta}` per brick) with an exact block-diagonal `1/eta`-weighted Cholesky pressure-mass preconditioner (`P1DiscMass` in `conservative3d.py`, using direct 4x4 forward/backward triangular solves). `method='auto'` routes `p1-disc` to assembled `gmres` (reserving `p1_disc_assembly_bytes(nc)` under `regional3d-cell-pressure`) and `method='multigrid'` refuses `p1-disc` before reserving memory.
+- Results publish `relative_pressure_p1_coefficients_pa` and `relative_pressure_q_pa` directly without synthetic nodal pressure arrays; when physical pressure is defined, `physical_pressure_q_pa` and `full_cauchy_stress_q_pa` are published, and `physical_pressure_p1_coefficients_pa` is published only when neither a Q1 `pressure_reference_pa` nor an `analytic_hydrostatic` lift is present.
+- On the aligned `10,000x` viscosity-jump test (`4 x 2 x 4 -> 8 x 2 x 8 -> 16 x 2 x 16 -> 24 x 2 x 24`, open and closed) measured on the `#123` section 3.2 RMS deviatoric stress scale (`S = 9,998 Pa`) with face-sampled maxima, `p1-disc` recovers second-order pressure and deviatoric-stress accuracy: whole-box `p_rms / S` drops `4.29% -> 1.08% -> 0.269% -> 0.120%` (stiff side `6.07% -> 1.52% -> 0.380% -> 0.169%`), pressure max drops `28.9% -> 7.60% -> 1.92% -> 0.856%`, stiff-side deviatoric stress `RMS / S` drops `4.02% -> 0.935% -> 0.225% -> 0.099%`, and stiff-side deviatoric max drops `19.4% -> 4.49% -> 1.22% -> 0.553%` (`15.7%` closed at `4 x 2 x 4`). At `16 x 2 x 16`, interface traction errors are `0.0177%` total and `0.0626%` worst face (inside `0.5%`), while peak pressure (`1.92%`) and peak deviatoric stress (`1.22%`) still exceed `1%` and meet it at `24 x 2 x 24` (`188` open / `317` closed iterations, `0.89 s` / `1.26 s`, `459.2` / `452.1 MiB` booked at `16 x 2 x 16`; `268` open / `516` closed iterations, `3.05 s` / `5.15 s`, `1,035.0` / `1,024.0 MiB` booked at `24 x 2 x 24`). On smooth high-contrast problems where pressure is comparable to stress, `q1-p0` retains roughly `2.5x` lower relative pressure error (`0.511%` vs `1.26%`), and active interval runs stay on `q1-p0`. (#138)
+
+### Changed
+
+- Extracted shared `_gather_p` / `_scatter_p` helpers in `multigrid3d.py` (used by `PressureMass` and `MultigridStokes`), made `pressure` optional in `TaylorHoodBox.evaluate`, and guarded `analytic_hydrostatic` physical pressure and full Cauchy stress composition behind `self._physical` so closed boxes without a declared mean pressure do not fabricate physical pressure fields across `q1`, `q1-p0`, or `p1-disc`. All tested `q1` and `q1-p0` (`multigrid`, `gmres`, `direct`, open and closed) plans remain bit-identical to `0.1.0.dev794` with unchanged `plan_id` and peak reservations. (#138)
+
 ## 0.1.0.dev794 - 2026-12-26
 
 ### Changed

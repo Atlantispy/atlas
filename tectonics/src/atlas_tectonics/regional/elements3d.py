@@ -257,21 +257,25 @@ class TaylorHoodBox:
             raise ValueError("load produces a non-finite integral")
         return rhs.ravel()
 
-    def evaluate(self, velocity, pressure):
+    def evaluate(self, velocity, pressure=None):
         """Evaluate fields, with gradient_q[..., i, j] = d(u_i)/d(x_j)."""
         velocity = _field(velocity, (self.nv, 3), "velocity")
-        pressure = _field(pressure, (self.np,), "pressure")
+        if pressure is not None:
+            pressure = _field(pressure, (self.np,), "pressure")
         velocity_q = np.empty((self.nc, 27, 3))
         gradient_q = np.empty((self.nc, 27, 3, 3))
-        pressure_q = np.empty((self.nc, 27))
+        pressure_q = None if pressure is None else np.empty((self.nc, 27))
         for cell in range(self.nc):
             local = velocity[self.velocity_cells[cell]]
             velocity_q[cell] = self._shape_v @ local
             # Sum(grad(N)) is zero analytically. Subtract the common nodal
             # offset before contraction to preserve rigid translation exactly.
             gradient_q[cell] = np.einsum("ai,qaj->qij", local-local[0], self._grad_v)
-            pressure_q[cell] = self._shape_p @ pressure[self.pressure_cells[cell]]
-        result = {"velocity_q": velocity_q, "gradient_q": gradient_q, "pressure_q": pressure_q}
+            if pressure is not None:
+                pressure_q[cell] = self._shape_p @ pressure[self.pressure_cells[cell]]
+        result = {"velocity_q": velocity_q, "gradient_q": gradient_q}
+        if pressure_q is not None:
+            result["pressure_q"] = pressure_q
         if not all(np.all(np.isfinite(array)) for array in result.values()):
             raise ValueError("fields produce non-finite quadrature values")
         return result

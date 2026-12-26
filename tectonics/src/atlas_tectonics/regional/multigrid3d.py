@@ -86,6 +86,21 @@ _LOCAL8 = tuple((a, int(i), int(j), int(k)) for a, (i, j, k) in enumerate(_grid(
 _OFFSETS27 = _grid((3, 3, 3)).astype(np.int64)
 
 
+def _gather_p(cells, nodal, out):
+    nx, ny, nz = cells
+    for a, i, j, k in _LOCAL8:
+        out[a] = nodal[i:i+nx, j:j+ny, k:k+nz]
+    return out.reshape(8, -1)
+
+
+def _scatter_p(cells, local, nodal):
+    nx, ny, nz = cells
+    local = local.reshape(8, nx, ny, nz)
+    for a, i, j, k in _LOCAL8:
+        nodal[i:i+nx, j:j+ny, k:k+nz] += local[a]
+    return nodal
+
+
 @njit(nogil=True, fastmath=False, cache=False)
 def _gather27(V, local, offsets):
     """Copy node-major input directly into the component-major element buffer."""
@@ -334,18 +349,12 @@ class PressureMass:
     def solve(self, r):
         if self._cell is None:
             return self.factor.solve(r)
-        nx, ny, nz = self._cells
         cell, n = self._cell, self.factor.shape[0]
         cell[:-1] = r[n:]
-        rq = r[:n].reshape(self._shape).copy()
-        local = (-self._ratio*cell).reshape(8, nx, ny, nz)
-        for a, i, j, k in _LOCAL8:
-            rq[i:i+nx, j:j+ny, k:k+nz] += local[a]
+        rq = _scatter_p(self._cells, -self._ratio*cell, r[:n].reshape(self._shape).copy())
         zq = self.factor.solve(rq.ravel())
-        nodal = zq.reshape(self._shape)
-        for a, i, j, k in _LOCAL8:
-            self._gather[a] = nodal[i:i+nx, j:j+ny, k:k+nz]
-        zc = cell*self._inverse-np.sum(self._ratio*self._gather.reshape(8, -1), axis=0)
+        gathered = _gather_p(self._cells, zq.reshape(self._shape), self._gather)
+        zc = cell*self._inverse-np.sum(self._ratio*gathered, axis=0)
         return np.r_[zq, zc[:-1]]
 
 
@@ -529,18 +538,10 @@ class MultigridStokes:
 
     # ------------------------------------------------------------ element kernels
     def _gather_p(self, P):
-        nx, ny, nz = self.geometry.cells
-        out = self._pgather
-        for a, i, j, k in _LOCAL8:
-            out[a] = P[i:i+nx, j:j+ny, k:k+nz]
-        return out.reshape(8, -1)
+        return _gather_p(self.geometry.cells, P, self._pgather)
 
     def _scatter_p(self, local, P):
-        nx, ny, nz = self.geometry.cells
-        local = local.reshape(8, nx, ny, nz)
-        for a, i, j, k in _LOCAL8:
-            P[i:i+nx, j:j+ny, k:k+nz] += local[a]
-        return P
+        return _scatter_p(self.geometry.cells, local, P)
 
     def apply(self, velocity, pressure=None, divergence=False):
         """Matrix-free ``A u + B^T p`` (and ``B u``) for full node-major vectors."""

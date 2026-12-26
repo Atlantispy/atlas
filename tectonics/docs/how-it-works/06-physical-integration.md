@@ -2829,9 +2829,26 @@ were 1.16 and 0.56.
 At 8 × 2 × 8, 16 × 2 × 16, and 20 × 2 × 20 enriched GMRES completes with the
 shared exact eliminated pressure mass without changing the discrete equations,
 direct solver results, or acceptance gates (matching the direct solve on
-8 × 2 × 8), while the 8 × 2 × 8 stiff-side integrated interface traction error
-(0.966%) and coarse-grid pressure discretisation errors remain above the 0.5%
-high-contrast target.
+8 × 2 × 8), while continuous Q1 tangential pressure continuity across the
+aligned jump still leaves first-order locking (`4.35%` whole-box / `6.15%`
+stiff-side pressure RMS over RMS deviatoric stress `S = 9,998 Pa` at
+`16 × 2 × 16`, and `0.966%` stiff-side integrated interface traction error at
+`8 × 2 × 8`). Opt-in discontinuous linear pressure (`pressure_space='p1-disc'`)
+removes that tangential locking on aligned jumps: on the same `S = 9,998 Pa`
+deviatoric scale with face-sampled maxima across `4 × 2 × 4 → 8 × 2 × 8 →
+16 × 2 × 16 → 24 × 2 × 24` (`10,000×` contrast), whole-box `p_rms / S` drops
+`4.29% → 1.08% → 0.269% → 0.120%` (stiff side `6.07% → 1.52% → 0.380% → 0.169%`),
+pressure max drops `28.9% → 7.60% → 1.92% → 0.856%`, stiff-side deviatoric
+stress `RMS / S` drops `4.02% → 0.935% → 0.225% → 0.099%`, and stiff-side
+deviatoric max drops `19.4% → 4.49% → 1.22% → 0.553%` (`15.7%` closed at
+`4 × 2 × 4`). At `16 × 2 × 16`, interface traction errors are `0.0177%` total
+and `0.0626%` worst face (inside `0.5%`), while peak pressure (`1.92%`) and peak
+deviatoric stress (`1.22%`) still exceed `1%` and meet it at `24 × 2 × 24`
+(`188` open / `317` closed iterations at `16 × 2 × 16` and `268` open / `516`
+closed at `24 × 2 × 24`). On smooth high-contrast problems where pressure is
+comparable to stress, `q1-p0` retains roughly `2.5×` lower relative pressure
+error (`0.511%` vs `1.26%`), so active interval runs stay on `q1-p0` while
+`p1-disc` is available opt-in.
 
 The mixed creep and plasticity example reached 2.94e-12 relative error
 against the study target of 1e-12. The unit test checks stress, creep

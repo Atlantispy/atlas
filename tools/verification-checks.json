@@ -644,17 +644,17 @@
     {
       "id": "atlas.stokes3d.accuracy",
       "module": "tectonics/tests/regional/test_stokes3d_accuracy.py",
-      "entry_point": "StokesAccuracy.test_smooth, test_rate_controls and _convergence series",
-      "purpose": "Compare velocity, absolute and relative pressure errors and divergence at physical quadrature points in both pressure spaces, including aligned discontinuous viscosity.",
+      "entry_point": "StokesAccuracy.test_smooth, test_rate_controls, test_p1_disc_aligned_jump_direct_gmres_and_accuracy and _convergence series",
+      "purpose": "Compare velocity, absolute and relative pressure errors and divergence at physical quadrature points across q1, q1-p0 and p1-disc pressure spaces, including aligned discontinuous viscosity.",
       "process": "Offline regional mechanics qualification",
       "owner": "Atlas tectonics",
       "consumers": ["Regional mechanics and integration reviewers"],
       "classification": "QUALIFICATION_ONLY",
       "classification_reason": "A small global residual need not enforce cell continuity or yield accurate fields.",
-      "classification_refs": ["https://github.com/Atlantispy/atlas/issues/76"],
+      "classification_refs": ["https://github.com/Atlantispy/atlas/issues/76", "https://github.com/Atlantispy/atlas/issues/138"],
       "execution": {"stages":["offline comparison","unit tests"],"trigger":"Explicit --convergence study and small unittest controls","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"tests.regional.test_stokes3d_accuracy"},
-      "on_failure": "Fail unit tests on broken error decrease, rate suppression, velocity mutant or enriched outflow. Report solver refusals and direct enriched outflow misses with nonzero study exit.",
-      "affected_by": ["Regional Stokes elements, enrichment, solver choice, pressure gauge and traction"],
+      "on_failure": "Fail unit tests on broken error decrease, rate suppression, velocity mutant, enriched outflow or p1-disc direct/gmres jump mismatch. Report solver refusals and direct enriched outflow misses with nonzero study exit.",
+      "affected_by": ["Regional Stokes elements, enrichment, discontinuous P1 pressure, solver choice, pressure gauge and traction"],
       "evidence": ["tectonics/tests/regional/test_stokes3d_accuracy.py","tectonics/docs/how-it-works/06-physical-integration.md#measure-regional-stokes-accuracy"]
     },
     {
@@ -703,6 +703,22 @@
       "execution": {"stages":["unit tests"],"trigger":"Explicit unittest or test discovery","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"tests.regional.test_regional_execution3d.LargeGridTests"},
       "on_failure": "Fail on a wrong mesh or matrix size, a failed solve gate, a large array built before refusal or a reservation left behind.",
       "affected_by": ["Regional Stokes cell limits, admission, method selection and sparse index limits"],
+      "evidence": ["tectonics/tests/regional/test_regional_execution3d.py"]
+    },
+    {
+      "id": "atlas.stokes3d.p1-disc-contracts",
+      "module": "tectonics/tests/regional/test_regional_execution3d.py",
+      "entry_point": "DiscontinuousP1PressureTests",
+      "purpose": "Verify discontinuous linear pressure (p1-disc) multigrid refusal, auto-to-gmres booking parity, constant-mode net-flux neutrality, nonconstant Q1 pressure-reference lifting, and closed hydrostatic-lift datum handling across q1, q1-p0 and p1-disc.",
+      "process": "Offline regional mechanics qualification",
+      "owner": "Atlas tectonics",
+      "consumers": ["Regional mechanics and integration reviewers"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "A passing solve gate does not prove that flux neutrality, pressure-reference lifting or closed hydrostatic-lift datum boundaries hold for discontinuous pressure bases.",
+      "classification_refs": ["https://github.com/Atlantispy/atlas/issues/138"],
+      "execution": {"stages":["unit tests"],"trigger":"Explicit unittest or test discovery","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"tests.regional.test_regional_execution3d.DiscontinuousP1PressureTests"},
+      "on_failure": "Fail on multigrid acceptance, booking mismatch, broken neutral-mode detection, wrong lifted mean or fabricated physical pressure without a datum.",
+      "affected_by": ["Regional Stokes discontinuous P1 pressure, solver selection, pressure references and hydrostatic lifts"],
       "evidence": ["tectonics/tests/regional/test_regional_execution3d.py"]
     },
     {
