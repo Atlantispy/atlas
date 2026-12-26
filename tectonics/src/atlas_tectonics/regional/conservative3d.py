@@ -31,25 +31,15 @@ def pressure_basis(mesh, weights):
             np.r_[np.ones(mesh.np), np.zeros(mesh.nc-1)])
 
 
-def enrich(mesh, B, weights, diagonal, viscosity):
-    """Append all but one exact-Gauss cell continuity equation; ``diagonal`` may be None."""
+def enrich(mesh, B, weights):
+    """Append all but one exact-Gauss cell continuity equation."""
     local = -np.einsum('q,qai->ai', mesh.quadrature_weights, mesh._grad_v).reshape(81)
     dofs = (mesh.velocity_cells[:, :, None]*3+np.arange(3)).reshape(mesh.nc, 81)
     C = sparse.coo_matrix((np.tile(local, mesh.nc),
         (np.repeat(np.arange(mesh.nc), 81), dofs.ravel())),
         shape=(mesh.nc, 3*mesh.nv)).tocsr()
     extended_weights, constant = pressure_basis(mesh, weights)
-    # Keep all nc cell inverse-viscosity weights for the all-cells diagonal preconditioner map.
-    extended_diagonal = None if diagonal is None else np.r_[diagonal,
-        np.sum(mesh.quadrature_weights/viscosity, axis=1)]
-    return sparse.vstack((B, C[:-1]), format='csr'), extended_weights, extended_diagonal, constant
-
-
-def inverse_diagonal_map(np_q1, full_diagonal, rhs):
-    """Apply the symmetric all-cells diagonal inverse mass map in the omitted-last-cell basis."""
-    r_last = np.sum(rhs[:np_q1])-np.sum(rhs[np_q1:])
-    z = np.r_[rhs, r_last]/full_diagonal
-    return np.r_[z[:np_q1]+z[-1], z[np_q1:-1]-z[-1]]
+    return sparse.vstack((B, C[:-1]), format='csr'), extended_weights, constant
 
 
 def cell_coefficients(mesh, pressure):

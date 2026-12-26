@@ -660,13 +660,18 @@ open top. This is why `auto` doesn't choose it.
 (These figures come from development runs whose logs are not kept in the
 repository. Other cases are unverified.)
 
-Admission cannot guarantee convergence. Enriched GMRES uses the symmetric
-all-cells diagonal pressure preconditioner map (keeping the omitted-last-cell
-basis and discrete equations unchanged) and completes the 8 x 8 x 8 smooth
-(contrast 1,000) and 8 x 2 x 8 aligned-jump (contrast 10,000)
+Admission cannot guarantee convergence. Enriched GMRES uses the shared exact
+`1/eta`-weighted pressure mass (`PressureMass`, eliminating cell pressures first
+in the omitted-last-cell basis, reserved under `regional3d-pressure-factor` via
+`pressure_mass_allowance` without changing the discrete equations or basis). It
+completes the 8 x 8 x 8 smooth (contrast 1,000; 46 open / 43 closed iterations),
+8 x 2 x 8 aligned-jump (contrast 10,000; 42 open / 48+78 closed iterations,
+matching direct solves on that grid), 16 x 2 x 16 aligned-jump (46+44 open /
+71+67 closed iterations), and 20 x 2 x 20 aligned-jump (44+55 open / 57+71
+closed iterations)
 [high-contrast examples](how-it-works/06-physical-integration.md#measure-regional-stokes-accuracy).
-Iteration counts still grow with grid size and can reach the 1,200-iteration
-per-solve ceiling on larger closed-box jumps.
+Solver residual gates do not bound discretisation errors or field differences on
+unreferenced grids, and general mesh-independent convergence is not claimed.
 The direct solver requires an explicit request and enough memory for the factor.
 
 **The rule for Q1 (multigrid first).**

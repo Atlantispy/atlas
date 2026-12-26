@@ -345,7 +345,7 @@ class MultigridPlanTests(unittest.TestCase):
                     assert_array_equal(result.array(name), expected.array(name))
                 mg = plan._mg
                 coarse_bytes = multigrid3d._native_factor_bytes(mg.coarse.shape[0], mg.matrices[-1].nnz, mg.coarse.nnz)
-                mass_n = mg.mass.shape[0]
+                mass_n = mg.pressure_mass.factor.shape[0]
                 fixed = 1024**2+coarse_bytes+1024*mass_n
                 entries[mass_n] = (multigrid3d.factor_allowance(mg.geometry)-fixed)//24
             with prepare(budget=budget):

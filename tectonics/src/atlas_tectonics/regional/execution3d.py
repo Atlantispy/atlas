@@ -133,7 +133,7 @@ def _selection(cells, lengths, scales, pattern, viscosity_pa_s, available, press
                  multigrid=selection3d.multigrid_bytes(cells, np.asarray(dimension, dtype=float)/np.asarray(cells),
                                                        pattern, pressure_space))
     if pressure_space == 'q1-p0':
-        needs['gmres'] += conservative3d.assembly_bytes(nc)
+        needs['gmres'] += conservative3d.assembly_bytes(nc)+multigrid3d.pressure_mass_allowance(np_)
     try:
         return selection3d.select(features, needs, available, pressure_space)
     except ValueError as exc:
@@ -194,7 +194,7 @@ class PreparedRegionalStokes3D:
         self._active = False
         self._owner = threading.get_ident()
         self._context = self._latest = self._latest_key = self._mode_cache = None
-        self._mg = self._shared = None
+        self._mg = self._shared = self._pressure_mass = self._Hw = self._wHw = None
         self._reservations = []
         self._resource = select_budget(budget)
         self._scales, self._eta0 = scales, eta0
@@ -286,8 +286,8 @@ class PreparedRegionalStokes3D:
                     # The shared divergence matrix already has its cell rows.
                     self._pw, self._pressure_constant = conservative3d.pressure_basis(mesh, self._pw)
                 else:
-                    self._B, self._pw, self._pd, self._pressure_constant = conservative3d.enrich(
-                        mesh, self._B, self._pw, self._pd, eta)
+                    self._B, self._pw, self._pressure_constant = conservative3d.enrich(mesh, self._B, self._pw)
+                self._pd = None
             self._pressure_dofs = self._B.shape[0]
             coord = mesh.velocity_coordinates
             mask = np.zeros((mesh.nv, 3), dtype=bool)
@@ -344,10 +344,20 @@ class PreparedRegionalStokes3D:
                 # stored-entry count for the same realised-factor check instead.
                 if 12*self._factor.nnz+8*(self._factor.shape[0]+1) > allowance:
                     raise MemoryLimitError('realised factor exceeded admitted factor allowance')
-                self._Hw = self._wHw = None
-                if method == 'gmres' and self._gauge and pressure_space == 'q1-p0':
-                    self._Hw = conservative3d.inverse_diagonal_map(mesh.np, self._pd, self._w)
-                    self._wHw = float(self._w@self._Hw)
+                if method == 'gmres' and pressure_space == 'q1-p0':
+                    mass_allowance = multigrid3d.pressure_mass_allowance(mesh.np)
+                    self._retain(mass_allowance, 'regional3d-pressure-factor')
+                    with _native_lease():
+                        _cancel(cancel)
+                        self._pressure_mass = multigrid3d.PressureMass(
+                            mesh.quadrature_weights, mesh._shape_p, eta, mesh.cells,
+                            np.repeat(mesh.pressure_cells, 8, axis=1).ravel(),
+                            np.tile(mesh.pressure_cells, (1, 8)).ravel(), True)
+                        if self._pressure_mass.factor_bytes > mass_allowance:
+                            raise MemoryLimitError('realised pressure-mass factor exceeded admitted factor allowance')
+                        if self._gauge:
+                            self._Hw = self._pressure_mass.solve(self._w)
+                            self._wHw = float(self._w@self._Hw)
                 self._P = LinearOperator(self._K.shape, matvec=self._precondition, dtype=float) if method == 'gmres' else None
             self._stats['factorizations'] = 1
             self._shared = _SharedPreparation(key, mesh, self._B if method == 'multigrid' else None,
@@ -591,7 +601,7 @@ class PreparedRegionalStokes3D:
         zv = self._factor.solve(rhs[:nf])
         rp = rhs[nf:nf+np_]-self._Bf@zv
         if self._pressure_space == 'q1-p0':
-            zp = -conservative3d.inverse_diagonal_map(self._mesh.np, self._pd, rp)
+            zp = -self._pressure_mass.solve(rp)
             if self._gauge:
                 lam = (rhs[-1]-self._w@zp)/self._wHw
                 zp = zp+lam*self._Hw
@@ -1393,6 +1403,7 @@ class PreparedRegionalStokes3D:
         if self._mg is not None:
             self._stats['preconditioner_applications'] = self._mg.applications
         self._factor = self._P = self._K = self._A = self._B = self._Af = self._Bf = None
+        self._pressure_mass = self._Hw = None
         self._mesh = self._latest = self._mode_cache = self._mg = self._shared = None
         self._context = None
         for guard in reversed(self._reservations):

@@ -3,6 +3,18 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev792 - 2026-12-26
+
+### Changed
+
+- Enriched regional 3D Stokes (`pressure_space='q1-p0'`) with `method='gmres'` now needs far fewer iterations at high viscosity contrast, reserving extra memory for the pressure-mass factor (for example, `+16.9 MiB` at `16 x 2 x 16`, booked peak `447.0 -> 463.9 MiB` closed). It shares the exact `1/eta`-weighted eliminated pressure-mass preconditioner (`PressureMass` and `pressure_mass_allowance` in `multigrid3d.py`) with `MultigridStokes`, reserving the factor under `regional3d-pressure-factor` and clearing `_pressure_mass` and `_Hw` on `close()`. `MultigridStokes` drops the retained CSC `_mass_matrix` after factoring while reusing its `_pgather` buffer.
+- On the high-contrast test cases, the reviewed `16 x 2 x 16` closed `10,000x` aligned-jump trigger drops from `300 + 1,200` iterations (hitting the refinement cap in `0.1.0.dev791`) to `71 + 67` iterations (linear residual `7.47e-16`), and open `16 x 2 x 16` completes in `46 + 44` iterations. `8 x 2 x 8` `10,000x` jump completes in `42` open / `48 + 78` closed iterations (with `max |p_gmres - p_direct| / max(1, max |p_direct|)` of `8.42e-9` open and `2.16e-8` closed; relative L2 pressure error against the manufactured field remains `12.45%` open), `8 x 8 x 8` `1,000x` smooth completes in `46` open / `43` closed iterations, and `20 x 2 x 20` `10,000x` jump completes in `44 + 55` open / `57 + 71` closed iterations. Solver residual gates do not bound discretisation errors or field differences on unreferenced grids.
+- On the tested `4 x 4 x 4` contrast-100 smooth cases, `q1` multigrid, `q1-p0` multigrid, `q1` GMRES, and `direct` `q1-p0` (open and closed) are bit-identical with unchanged `plan_id` and peak reservations. Direct `method='auto'` enriched Stokes plans change `plan_id` because `solver_selection` byte counts include `pressure_mass_allowance`; `evolution3d` `auto` changes `plan_id` only inside the narrow `pressure_mass_allowance` admission window; explicit `method='gmres'` keeps its `plan_id`. (#138)
+
+### Removed
+
+- `conservative3d.inverse_diagonal_map` and the unused enriched diagonal extension (`diagonal`, `viscosity` parameters) on `conservative3d.enrich`, superseded by the shared `PressureMass` preconditioner. (#138)
+
 ## 0.1.0.dev791 - 2026-12-25
 
 ### Changed
