@@ -31,7 +31,6 @@ TRACE_SUPPORT = 'atlas.i04-trace-support.v1'
 PLATE_SUPPORT = 'atlas.i04-plate-support.v1'
 # Water depths are admitted only from a labelled test input ('test:' prefix) or a declared D5 producer. No D5
 # producer exists yet (I08), so the producer list is empty.
-MAX_LAYERS = 32          # the retained I01 GPE column bound (cases/i01_gpe_v1.json max_layers)
 
 MISSING_VALUE = 'missing value'
 STALE_IDENTITY = 'stale identity'
@@ -226,7 +225,7 @@ class Columns(_state._Immutable):
 
 def columns_port(header, offsets, thickness_m, reference_density_kg_m3, alpha_per_k, bottom_temperature_k,
                  top_temperature_k, *, unknown=None, sources, water_depth_m=None, water_source=None):
-    """Issue one P1 value. Every known column needs 1..32 layers; values are copied and frozen.
+    """Issue one P1 value. Values are copied and frozen.
 
     ``sources`` names, per point, the declared material or provenance (a nonblank name). Water depth requires a
     ``water_source`` that is a 'test:'-prefixed label (with a nonblank label after the prefix) or a declared D5

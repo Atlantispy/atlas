@@ -195,7 +195,9 @@ def _finite_birth_stocks(registry, supply, column, *, native, source_context, fi
     rows = registry.rows
     selected = [(i, row) for i, row in enumerate(rows)
                 if row['lineage']['kind'] == 'finite-supply' and row['lineage']['supply_id'] == supply.source]
-    with budget.reserve(131072+8*(_width(registry.record())+_width(column.record())+_width(finite_area_m2)),
+    # Each layer's stock names every component twice, so that part grows with layers times components.
+    with budget.reserve(131072+8*(_width(registry.record())+_width(column.record())+_width(finite_area_m2))
+                        +512*len(selected)*len(rows),
                         category='regional-finite-birth-admission'):
         shells = M.layer_geometry(column, budget=budget)
         weights = tuple(g.volume_per_area_m for g in shells)

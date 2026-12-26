@@ -149,7 +149,7 @@ MINORITY_SITES_RULE = ("n_a = floor(N s + 1/2), exact on the Fraction of the bin
 # three products and two sums in the dot), about 1.1e-15; a margin of 1e-12 can only admit extra candidates, which the
 # exact integer signs then decide, and can never drop a true containment.
 PREFILTER_MARGIN = 1e-12
-SUBLAYERS = 10                 # per continental layer: 3 x 10 = 30 <= the P1 bound of 32; an ocean column also has 30
+SUBLAYERS = 10                 # per continental layer: 3 x 10 = 30; an ocean column also has 30
 OCEAN_ROW_RULE = ('30 sublayers; each takes an equal share of 2 (T - T_surface)/(T_base - T_surface) + z/L within its '
                   'layer, with counts rounded to those shares and at least one per layer; layer interfaces exact')
 SURFACE_K, BASE_K = 273.15, 1573.15

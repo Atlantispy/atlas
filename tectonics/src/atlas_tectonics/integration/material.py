@@ -120,7 +120,6 @@ PATCH_ADVANCE_SCHEMA = 'atlas.i05-moving-advance.v3'
 RADIAL_ADVANCE_SCHEMA = 'atlas.i05-moving-advance.v4'
 PRODUCER = 'atlas_tectonics.integration_material'
 NOT_REPRESENTED = 'NOT_REPRESENTED'
-MAX_SUBLAYERS = 32                       # the I01_GPE / P1 column representation bound
 CONDUCTION_PARTY = 'i05|conduction'
 MECHANICAL_HEAT_PARTY = 'i05|mechanical-dissipation'
 UNKNOWN_BOUND = 'UNKNOWN'                # the carried lateral-omission bound after an interval without conduction
@@ -300,10 +299,9 @@ class CohortRecord:
     def __post_init__(self):
         for name in ('cohort_id', 'profile_id', 'thermal_source'):
             object.__setattr__(self, name, _text(getattr(self, name), name))
-        if (type(self.sublayers) not in (tuple, list) or not 1 <= len(self.sublayers) <= MAX_SUBLAYERS
+        if (type(self.sublayers) not in (tuple, list) or not self.sublayers
                 or any(type(s) is not Sublayer for s in self.sublayers)):
-            raise TransportRefused('a cohort record declares 1 to %d Sublayer records' % MAX_SUBLAYERS, MISSING,
-                                   'sublayers')
+            raise TransportRefused('a cohort record declares at least one Sublayer record', MISSING, 'sublayers')
         object.__setattr__(self, 'sublayers', tuple(self.sublayers))
         object.__setattr__(self, 'surface_temperature_k', _number(self.surface_temperature_k, 'surface temperature'))
         object.__setattr__(self, 'base_temperature_k', _optional(self.base_temperature_k, 'base temperature'))
@@ -737,8 +735,8 @@ def restore_moving(record, arrays, sphere, *, budget=None):
     if not hasattr(arrays, 'get'):
         raise TransportRefused('stored moving arrays require a name-to-array mapping', MISSING, 'arrays')
     count = 0 if sphere.material.support is None else len(sphere.material.support.patches)
-    raw = arrays.get('moving.physical_columns')
-    size = 0 if raw is None else np.asarray(raw).nbytes
+    stored = (arrays.get('moving.'+name) for name in ('cohorts', 'patch_heat', 'physical_columns'))
+    size = sum(np.asarray(raw).nbytes for raw in stored if raw is not None)
     # Charge bytes before JSON parsing allocates rows/integers. Rational widths
     # are allowed to grow with exact heating history, within this same budget.
     with select_budget(budget).reserve(PH.restore_workspace(count, size), category='i05-physical-column-restore'):

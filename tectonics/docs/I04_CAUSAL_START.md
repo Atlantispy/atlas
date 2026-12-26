@@ -793,7 +793,7 @@ Atlas desktop process ran, but Codex desktop processes were present.
 - **Plate count.** N = 2 and 3 are not supported by the v1 family. At sampling level 0, I03 refuses some small-N
   worlds on chart conditioning; levels 1 and above build them.
 - **Column representation.** Family P1 columns have 30 sublayers, each linear in temperature (the port's `I01_GPE`
-  representation, at most 32 layers). This is a bounded, declared discretisation, approved in round 1.
+  representation). This is a declared discretisation, approved in round 1.
   - Ocean columns depart from the finite-plate geotherm by up to 1.5 K, and the slab section anomaly differs from the
     continuous profile's by up to 0.003%. Both are the largest over 185 sampled columns, not a proof for every age.
   - Older oceans have one sublayer in each crust rock, so they carry no temperature curve inside it.

@@ -60,7 +60,10 @@ class RegionalVolumeMap:
         lengths, origin = tuple(float(v) for v in lengths_m), tuple(float(v) for v in origin_local_m)
         count = math.prod(cells)
         support = U.required(sphere.material)
-        amount = 65536+32768*count+4*support.workspace_bytes()
+        field = dict(moving._physical_columns)
+        # One described row for each layer of each mapped patch: measured at 6.8 to 7.5 KiB on the Earth-scale world.
+        layer_rows = sum(len(field[patch_id][0]) for patch_id in {patch_id for patch_id, _ in cell_sources})
+        amount = 65536+32768*count+16384*layer_rows+4*support.workspace_bytes()
         with budget.reserve(amount, category='regional-volume-map'), U.geometry_workspace(budget):
             frame, projection, _, _, _ = B._charted(sphere.network, footprint)
             basis = tuple(tuple(Fraction(float(v)) for v in row) for row in frame.basis)
@@ -73,8 +76,7 @@ class RegionalVolumeMap:
                                   for i in range(3))
             spacing = tuple(Fraction(v)/n for v, n in zip(lengths, cells))
             patches = {p.patch_id: p for p in support.patches if p.face_id in footprint.face_ids}
-            field = dict(moving._physical_columns)
-            layers, area, rows, used = {}, {}, [], {}
+            layers, area, rows, used, mapped_cells = {}, {}, [], {}, {}
             V.RadialLayer(sphere.network.sphere.radius_m,
                                      footprint.depth_top_m, footprint.depth_bottom_m, budget=budget)
             for flat, (patch_id, layer_index) in enumerate(cell_sources):
@@ -91,6 +93,7 @@ class RegionalVolumeMap:
                 cell = V.CartesianCell(lower, upper, origin_m=global_origin, basis=basis, budget=budget)
                 layer = layers[patch_id][layer_index]
                 used[(patch_id, layer_index)] = used.get((patch_id, layer_index), Fraction(0))+cell.volume_m3
+                mapped_cells.setdefault((patch_id, layer_index), []).append(flat)
                 rows.append(dict(cell=cell.record(), patch_id=patch_id, sublayer=layer_index,
                     face_id=patch.face_id, cohort_id=patch.cohort_id,
                     plate_id=sphere.network.face_plate(patch.face_id)))
@@ -111,7 +114,7 @@ class RegionalVolumeMap:
                         ideal_box_volume_m3=_exact(debit),
                         remainder_geometry=dict(operation='source radial cone layer minus disjoint native cells',
                             source_patch_id=patch_id, source_layer_id=layer.layer_id,
-                            excluded_cell_indices=[i for i, key in enumerate(cell_sources) if key == (patch_id, j)]),
+                            excluded_cell_indices=mapped_cells.get((patch_id, j), [])),
                         remainder_volume_enclosure_m3=[_exact(v-debit) for v in bounds]))
             request = dict(footprint=footprint.record(), cells=list(cells), lengths_m=list(lengths),
                 origin_local_m=list(origin), cell_sources=[list(row) for row in cell_sources], map_source=map_source)
@@ -200,21 +203,24 @@ class PreparedRegionalOwner:
         self._guard = budget.reserve(amount, category='regional-owner-retained')
         self._guard.__enter__()
         try:
-            self._prepare_radial(native_plan, sphere, moving, footprint, volume_map, plate_ids=plate_ids,
-                                 creep_match=creep_match, budget=budget)
+            mapped = volume_map.record()
+            keys = (tuple(sorted({(row['patch_id'], row['sublayer']) for row in mapped['cell_sources']}))
+                    if self._registry is None else self._registry.source_keys)
+            # The plan describes every source layer before it is hashed: 34 to 37 KiB each on the Earth-scale world.
+            source_rows = len(mapped['source_layers']) if self._registry is None else len(keys)
+            with budget.reserve(49152*source_rows, category='regional-owner-description'):
+                self._prepare_radial(native_plan, sphere, moving, footprint, volume_map, mapped, keys,
+                                     plate_ids=plate_ids, creep_match=creep_match, budget=budget)
         except BaseException:
             self.close()
             raise
 
-    def _prepare_radial(self, native, sphere, moving, footprint, volume_map, *,
+    def _prepare_radial(self, native, sphere, moving, footprint, volume_map, mapped, keys, *,
                         plate_ids, creep_match, budget):
         definition = native.descriptor()
-        mapped = volume_map.record()
         radial = definition['rheology']['family'] == 'radial-3d-creep-plastic'
         binding = volume_map._bind_native(native, mapped)
         rows = mapped['cell_sources']
-        mapped_keys = tuple(sorted({(row['patch_id'], row['sublayer']) for row in rows}))
-        keys = mapped_keys if self._registry is None else self._registry.source_keys
         source_plates = (() if self._registry is None else self._registry.initial_source_plate_ids)
         patch_ids = tuple(sorted({p for p, _ in keys}))
         patches = {p.patch_id: p for p in U.required(sphere.material).patches if p.patch_id in patch_ids}
@@ -229,7 +235,7 @@ class PreparedRegionalOwner:
             patch, record = patches[patch_id], moving.cohort(patches[patch_id].cohort_id)
             heights, areal, _ = field[patch_id]
             layers = M.layer_geometry(record, heights, budget=budget)
-            if patch_id not in {p for p, _ in source_geometry}:
+            if (patch_id, 0) not in source_geometry:
                 # These actual source patches contain no native cell. Their
                 # entire retained cone/layer is reserved, not assigned invented
                 # box intersections. The material support already owns each

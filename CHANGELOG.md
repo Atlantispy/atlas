@@ -3,6 +3,17 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev796 - 2026-12-26
+
+### Changed
+
+- Material columns are no longer limited to 32 layers; the memory budget decides what fits. A new test moves 33-layer columns, creates them at a ridge and restores them. The separate gravity check (32 layers) and column kernel (64) keep their own limits. No run with more than two layers has completed a full interval, and more layers are not shown to be more accurate. (#138)
+- The regional box map finds each layer's cells once instead of rescanning every cell for each layer, and the regional owner decodes the map and its source keys once. The identities and stocks of the four existing routes compared are unchanged. (#138)
+
+### Fixed
+
+- Memory bookings now grow with the number of layers. On an Earth-scale test world with 34 layers, preparing the regional owner used 68 MiB but booked 2.9 MiB; it now books 90.5 MiB. At two layers it books 7.2 MiB instead of 2.1 MiB, for 3.8 MiB used. The regional box map, ridge supply and saved-state restore bookings grow too. The rates are fitted to that world and are not general bounds. (#138)
+
 ## 0.1.0.dev795 - 2026-12-26
 
 ### Added

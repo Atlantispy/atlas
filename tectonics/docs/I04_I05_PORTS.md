@@ -74,7 +74,8 @@ consumers (the starting family's producer and the D1 balance) use the same code 
 
 **P1 columns.**
 - Per support point, layers bottom to top: `thickness_m` (m), `reference_density_kg_m3`, `alpha_per_k` (1/K),
-  `bottom_temperature_k` and `top_temperature_k` (K). This is the `I01_GPE` representation, at most 32 layers.
+  `bottom_temperature_k` and `top_temperature_k` (K). This is the `I01_GPE` representation. The port
+  sets no layer limit; the separate gravity check `tools/check/check_i01_gpe.py` keeps its own limit of 32.
 - Optional `water_depth_m`, admitted only from:
   - a `test:`-labelled test input; or
   - a declared D5 producer. None exists yet (I08), so the list is empty.

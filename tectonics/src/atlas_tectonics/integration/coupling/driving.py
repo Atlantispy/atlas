@@ -21,7 +21,7 @@ faces and boundary edges of one issued I03 network, with no quadrature:
 
 Every force term is either supplied or explicitly declared omitted; a missing one refuses. Net rotation is a
 diagnostic and never subtracted. The column and solve kernels reproduce the retained I01 tools
-(tools/check_i01_gpe.py columns/Datum, tools/check_i01_closures.py solve_torque) without importing them; tests
+(tools/check/check_i01_gpe.py columns/Datum, tools/check/check_i01_closures.py solve_torque) without importing them; tests
 check the equivalence. This is a reduced balance with authored, labelled forcing, not a generated world.
 
 SPDX-License-Identifier: AGPL-3.0-only
@@ -49,8 +49,8 @@ SCHEMA = 'atlas.i04-driving-balance.v1'
 METHOD = 'atlas.plate-torque-resistance.v1'
 ROUTE = 'd1_reduced_known_forcing_v1'
 PREPARED = 'atlas.i04-driving-operator.v1'
-# Retained I01 policy values, unchanged: tools/check_i01_gpe.py POLICY and tools/check_i01_closures.py.
-POLICY = dict(max_columns=32768, max_layers=32, max_density_anomaly=.1, algebra_relative=1e-11)
+# Retained I01 policy values, unchanged: tools/check/check_i01_gpe.py POLICY and tools/check/check_i01_closures.py.
+POLICY = dict(max_columns=32768, max_density_anomaly=.1, algebra_relative=1e-11)
 MAX_CONDITION = 1e12           # check_i01_closures.solve_torque, literal
 TRACE_PARTITION = .5           # declared single-valued plate-boundary trace: the mean of the two sides
 MAX_PLATES = 4096
@@ -75,7 +75,7 @@ class DrivingRefused(TectonicsError):
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# Retained I01 column kernel (tools/check_i01_gpe.py), reproduced: same equations, arithmetic order and refusals.
+# Retained I01 column kernel (tools/check/check_i01_gpe.py), reproduced: same equations, arithmetic order and refusals.
 
 def number(value, name, *, positive=False):
     try:
@@ -157,7 +157,7 @@ def columns(datum, thickness_m, reference_density_kg_m3, alpha_per_k,
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# Retained I01 torque solve (tools/check_i01_closures.py solve_torque), reproduced; the residual is returned.
+# Retained I01 torque solve (tools/check/check_i01_closures.py solve_torque), reproduced; the residual is returned.
 
 def datum_id(datum):
     """The shared datum's identity, for port headers."""

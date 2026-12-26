@@ -123,6 +123,17 @@ class MovingTransport(unittest.TestCase):
         total = sum((value for column in heat_by_patch.values() for value in column), Fraction(0))
         self.assertEqual(total, after._initial+sum(supplied.values(), Fraction(0))+after._rounding)
 
+    def test_a_column_may_have_more_than_32_layers(self):
+        """33 layers move, are born at a ridge and are restored; only the memory budget bounds the count."""
+        moving = X.moving(self.state, layers=33)
+        advance = M.MovingAdvance(0, 1, births=((X.BIRTH_HISTORY, X.birth_column(layers=33)),))
+        step, out = self.advanced(advance=advance, moving=moving)
+        after = out.state
+        self.assertEqual({len(c.sublayers) for c in after.cohorts}, {33})
+        self.assertTrue(any(cohort.startswith('boundary-m02|') for _face, cohort in after.pieces))
+        self.assertTrue(after.closure()['identity_exact'])
+        self.assertEqual(M.restore_moving(after.descriptor(), after.arrays(), step.state).moving_id, after.moving_id)
+
     def test_mixed_bonded_and_broken_cohorts_stay_distinct_in_one_cell(self):
         cohort_of = {'s00-b01': 'bonded-C', 's00-b02': 'broken-C'}
         state = X.crust(self.network, cohort_of=lambda f: cohort_of.get(f, 'inherited-'+self.network.face_plate(f)))
