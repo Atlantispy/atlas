@@ -6795,7 +6795,50 @@ def _clipped_voxel_edge_zero_volume(cell, literals, constraints, time, level, ar
     return None
 
 
-def _component_cube_from_poly(kernel, poly, layer, cell, literals, posed, mask, arena):
+_EMPTY_SHELL = object()
+
+
+def _shell_centre(kernel, poly, vertices, centre, squares, arena):
+    """Return a strict point, _EMPTY_SHELL for a radial exclusion, or None if undecided.
+
+    A strict convex combination with the vertex mean stays inside. Squared
+    distance is continuous along the segment, even when it isn't monotone.
+    Keep one endpoint on each side until the exact cube can be attempted.
+    """
+    lower, upper = squares
+    arena.work(12)
+    squared = O._dot(centre, centre)
+    if lower < squared < upper:
+        return centre
+    inside_hole = squared <= lower
+    extreme = max if inside_hole else min
+    arena.work(8*len(vertices))
+    radius2, end = extreme((O._dot(v, v), v) for v in vertices)
+    if inside_hole and radius2 <= lower:
+        return _EMPTY_SHELL
+    if not inside_hole and radius2 >= upper:
+        from .shell_volume import nearest_to_origin
+        radius2, end = nearest_to_origin(poly, (radius2, end), arena)
+        if radius2 >= upper:
+            return _EMPTY_SHELL
+    if kernel is not B:
+        end = tuple(map(kernel._exact, end))
+    # Even a radially admissible endpoint can be on a face. Only use strict mixtures.
+    # A miss after bounded bisection falls back to spatial subdivision.
+    for _ in range(48):
+        arena.work(24)
+        point = tuple((a+b)/2 for a, b in zip(centre, end, strict=True))
+        squared = O._dot(point, point)
+        if lower < squared < upper:
+            return point
+        if (squared <= lower) == inside_hole:
+            centre = point
+        else:
+            end = point
+    return None
+
+
+def _component_cube_from_poly(kernel, poly, layer, cell, literals, posed, mask, arena, *, shell=None):
     """Keep the centre funded through BOTH the work and arithmetic admissions.
 
     The existing admitted barycentre helpers return Fractions but do not retain
@@ -6811,10 +6854,16 @@ def _component_cube_from_poly(kernel, poly, layer, cell, literals, posed, mask, 
             admitted.enter_context(kernel._arithmetic(
                 (*(v for point in vertices for v in point), len(vertices)), arena.resource))
         else:
+            vertices = poly.points
             admitted.enter_context(kernel._work(
                 poly.bits+V._bits(len(poly.points)), 3*len(poly.points)+1, arena.resource))
         try:
             centre = kernel._barycentre(poly)
+            if shell is not None:
+                admitted.enter_context(V._work((*centre, *shell), arena.resource, convert_values=False))
+                centre = _shell_centre(kernel, poly, vertices, centre, shell, arena)
+                if centre is None or centre is _EMPTY_SHELL:
+                    return centre
             return _component_interior_cube(layer, cell, literals, posed, mask, arena, centre)
         except BaseException as failure:
             _failure_owner = _preserve_workspace(failure, admitted)
@@ -6948,7 +6997,8 @@ def _component_zero_proofs(cell, literals, constraints, time, level, arena, deta
 
 def _component_volume_leaf(layer, cell, literals, constraints, time, level, arena, *, witness_point=False,
                            detail=None, _clip_arena=None, _posed=None, _mask=0, _radial=None, _cone_query=None,
-                           _loose_witness=False, _bounds_memo=None, _layer_squares=None, _tight_out=None):
+                           _loose_witness=False, _bounds_memo=None, _layer_squares=None, _tight_out=None,
+                           _shell_out=None):
     clipping = arena if _clip_arena is None else _clip_arena
     minimum, maximum = cell._radial_bounds() if _radial is None else _radial
     lower2 = _layer_square(layer, 0, arena, _layer_squares)
@@ -7079,6 +7129,18 @@ def _component_volume_leaf(layer, cell, literals, constraints, time, level, aren
             if witness_point:
                 point = K._barycentre_admitted(bottom_surrogate_candidate, clipping)
             values[0] = stronger
+    if (_shell_out is not None and radial_partial and exact_angular and angular
+            and values[0] < values[1]):
+        if not values[0]:
+            cube = _component_cube_from_poly(K, angular, layer, cell, literals, posed, _mask,
+                                             clipping, shell=(lower2, upper2))
+            if cube is _EMPTY_SHELL:
+                return (Q(0), Q(0)), None
+            if cube is not None:
+                values[0], point = cube
+        if values[0]:
+            from .shell_volume import shell_volume
+            _shell_out[0] = shell_volume(angular, layer.bottom_radius_m, layer.top_radius_m, 96, clipping)
     if _tight_out is not None and values[0] != values[1] and poly is not box:
         # The loop ends on the outer polyhedron, which holds all of the true component in this cell.
         _tight_out[0] = K._tight_local_bounds(poly, cell, clipping)
@@ -7119,7 +7181,7 @@ def _padded_box_contained(cell, normal, error, offset, sign, arena):
 def _component_volume_certificate(layer, cell, literals, constraints, time, level, arena, *,
                                   detail=None, _clip_arena=None, mask=0, _cone_query=None,
                                   _loose_witness=False, _radial=None, _bounds_memo=None, _layer_squares=None,
-                                  _tight_out=None):
+                                  _tight_out=None, _initial_shell=False):
     """Volume enclosure, explicit point, inherited mask and independent witness.
 
     Bits prove whole-box containment in the TRUE angular halfspace. Descendant
@@ -7129,11 +7191,19 @@ def _component_volume_certificate(layer, cell, literals, constraints, time, leve
     """
     clipping = arena if _clip_arena is None else _clip_arena
     if detail is not None:
+        shell = [None] if _initial_shell else None
         bounds, point = _component_volume_leaf(layer, cell, literals, constraints, time, level,
             arena, witness_point=True, detail=detail, _clip_arena=clipping,
             _cone_query=_cone_query, _loose_witness=_loose_witness, _radial=_radial,
-            _bounds_memo=_bounds_memo, _layer_squares=_layer_squares, _tight_out=_tight_out)
-        return bounds, point, mask, bounds[0]
+            _bounds_memo=_bounds_memo, _layer_squares=_layer_squares, _tight_out=_tight_out, _shell_out=shell)
+        # Only the original inner polyhedron or cube witnesses physical support.
+        witness = bounds[0]
+        if shell is not None and shell[0] is not None:
+            low, high = shell[0]
+            bounds = max(witness, low), min(bounds[1], high)
+            if bounds[0] > bounds[1]:
+                raise V.VolumeError('disjoint radial shell and clipped component enclosures')
+        return bounds, point, mask, witness
     radial_bounds = cell._radial_bounds() if _radial is None else _radial
     minimum, maximum = radial_bounds
     upper2 = _layer_square(layer, 1, arena, _layer_squares)
@@ -7640,6 +7710,8 @@ def _component_volume_bounds_decoded(support, logical_cell_id, record, arena, *,
     # original algorithm. Each child is a subset; no accuracy target changes.
     loose_witness = (positive_witness and relative_error is None and
                      width >= 2*cell.volume_m3)
+    initial_shell = (endpoint == 'start' and positive_witness and width > 0
+                     and relative_error is not None and relative_error > 0)
     def outward(pair):
         if relative_error is None:
             return _volume_outward(pair, quantum)
@@ -7659,7 +7731,8 @@ def _component_volume_bounds_decoded(support, logical_cell_id, record, arena, *,
                 answer = _component_volume_certificate(layer, current_cell, component['constraints'],
                     record['constraints'], time, level, arena, detail=detail,
                     _clip_arena=scratch, mask=mask, _cone_query=arena._component_ray_cache, _loose_witness=loose_witness,
-                    _layer_squares=layer_squares, _tight_out=tight)
+                    _layer_squares=layer_squares, _tight_out=tight,
+                    _initial_shell=initial_shell and level == 0)
                 bounds, at, mask, witness_volume = answer
                 packed = outward(bounds)
                 # The leaf frame/polygons have returned. Admit every exact

@@ -207,6 +207,34 @@ own cells, so a thin background sliver closes against its geometry.
 The initial differential partition groups funded patches and components by
 face while keeping their declared traversal order.
 
+For an initial component crossing a radial boundary, the angular planes
+already cut the box into a convex polyhedron. With exact planes and a
+positive witness, a request with positive relative and absolute tolerances
+can measure the curved layer from the edges of that polyhedron.
+
+For radius R, the vector field x min(1, R³/|x|³)/3 has divergence one inside
+the ball and zero outside. Its normal flux is continuous at the sphere.
+Subtracting the inner field from the outer field therefore measures just the
+layer. A face through the origin contributes zero. On an offset face, a
+second application of the divergence theorem in the face plane reduces the
+flux to integrals along its oriented straight edges. The calculation orders
+the sphere crossings exactly and bounds the square roots and arctangents
+outwards. It needs no count of connected patches on either sphere.
+
+An integral cannot supply a material point. The original inner polyhedron
+still supplies one when available. Otherwise the solver starts at the
+vertex mean. If the mean lies below the layer, it uses the farthest vertex.
+If the mean and all vertices lie at or above the outer radius, it finds
+the closest point to the origin, including edge and face interiors and
+the origin itself when contained. An exact radial range that only touches
+or misses the layer proves zero volume. For a crossing the solver seeks a
+strictly interior point along the segment from the mean towards the chosen
+endpoint. It bounds a cube about that point against the box, every relevant
+plane and both radii. Only that physical subset supplies the witness.
+A missed point leaves the component undecided. The existing subdivision
+and stopping rules resolve outstanding width or witness requirements.
+The package version separates measurement cache entries across methods.
+
 Both initial and moving partitions process boxes in grid order. On ordered
 axes the squared distance to the origin separates into three terms in the
 common orthonormal frame. The walk adds the exact minima and maxima for
@@ -3645,6 +3673,19 @@ An optional `world_preset` of `'earth-scale-e1-d2-v1'` sets the Earth-scale test
 (Earth radius 6,371 km, 300 km box, 0–660 km depth, Option B material and pressure scales,
 a 1e27 N m torque pair and a 3,000-year step) on a matching three-plate seeded profile; it
 is a test world for memory and recovery checks, not a calibrated Earth model.
+
+The private two-band funding fixture uses that geometry with a synthetic
+temperature table. From the surface to 7 km depth the temperature rises by
+1 K to 1473 K in the west and 1573 K elsewhere. Below that it stays constant
+to 660 km. The radial volume integral sets one mean per band. The box and
+its basal reserve draw from the deeper band. Each ridge side starts with
+two separate stocks at 1523 K. Their physical heat and admission rounding
+are accounted for separately. Initial volume measurements resolve both bands.
+The thermal mesh cannot combine all pieces of one thin component into a
+single star-shaped cell. Three inner faces and one outer face require
+incompatible positions for its centre. The fixture has no selectable run
+profile and establishes no interval or restart result.
+
 `world_preflight` checks a seeded world before any mechanics. It refuses
 unsupported plate counts and collar geometry that cannot fit, and it reports the
 observed partition attempt, spherical faces and box plates. The command-line

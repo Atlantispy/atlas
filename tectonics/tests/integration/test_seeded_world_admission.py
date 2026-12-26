@@ -366,6 +366,81 @@ class FixtureRoutes(unittest.TestCase):
             m0 = sum(TRACE.W._decode(v) for k, v in r0.items() if k.startswith('component_mass_kg:'))
             self.assertEqual(TRACE.W._decode(r0['enthalpy_j']), m0*1200*1523)
 
+    def test_two_band_funding_keeps_the_surface_stock_and_both_ridge_layers(self):
+        earth = validate_world_spec(world(3, 6371000., lengths_m=[300000.]*3, depth_range_m=[0., 660000.]))
+        radius, h, bottom = Q(6371000), Q(7000), Q(660000)
+        upper = (radius**3-(radius-h)**3)/(3*radius**2)
+        lower = ((radius-h)**3-(radius-bottom)**3)/(3*radius**2)
+        deficit = h/2-h**2/(3*radius)+h**3/(12*radius**2)
+        decode = TRACE.W._decode
+        with RF.differential_fixture_for_world(earth, budget=WorkBudget(1 << 30), pressure_space='q1-p0',
+                                               material_quadrature=True, preset=RF.S8_DEPTH_PRESET) as case:
+            sphere, moving = case['source'][:2]
+            cells = case['volume_map'].record()['cell_sources']
+            self.assertEqual([row['sublayer'] for row in cells], [1]*8)
+            self.assertEqual([r.sublayer for r in case['reservoirs']], [1]*4)
+            west = cells[0]['cohort_id']
+            patches = sphere.material.support.patches
+            self.assertEqual(len({c.profile_id for c in moving.cohorts}), 2)
+            fields = dict(moving._physical_columns)
+            for patch in patches:
+                cohort = moving.cohort(patch.cohort_id)
+                self.assertEqual(cohort.kappa, (.3, .3))
+                self.assertEqual(cohort.radial_depths_m, (0., h, bottom))
+                delta = -50 if patch.cohort_id == west else 50
+                self.assertEqual(fields[patch.patch_id][1], (3300*1200*(delta*upper-deficit),
+                                                             3300*1200*delta*lower))
+
+            registry = case['registry'].rows
+            keys = sorted((p.patch_id, j) for p in patches for j in (0, 1))
+            self.assertEqual([(r['lineage']['patch_id'], r['lineage']['sublayer'])
+                              for r in registry[:len(keys)]], keys)
+            self.assertEqual(len(registry), len(keys)+4)
+            funding = case['funding'].descriptor()
+            # Neither the native cells nor the basal carve may spend the shallow stock.
+            self.assertEqual([(r['patch_id'], r['sublayer']) for r in funding['exterior_remainder']], keys)
+            for account, remainder in zip(funding['source_accounts'], funding['exterior_remainder'], strict=True):
+                if account['sublayer'] == 0:
+                    self.assertEqual(remainder['stocks'], account['source'])
+            basal = funding['basal_inventory']['stocks']
+            self.assertEqual(len(basal), 4)
+            for row in basal:
+                patch, j = row['lineage']['source_key']
+                self.assertEqual(j, 1)
+                mass = 3300*150000**2*37500
+                temperature = 1523+fields[patch][1][1]/(3300*1200*lower)
+                self.assertEqual(decode(row['exact']['enthalpy_j']), mass*1200*temperature)
+
+            births = [r for r in case['finite_rows'] if r['lineage']['kind'] == 'declared-finite-shell-birth']
+            self.assertEqual(len(births), 4)
+            self.assertEqual([s.side for s in case['supplies']], ['left', 'right'])
+            for side, supply in enumerate(case['supplies']):
+                column = case['birth_columns'][supply.source]
+                source_id = RF.birth_source_id(supply, column)
+                self.assertEqual(column.radial_depths_m, (0., h, bottom))
+                for j, thickness in enumerate((upper, lower)):
+                    index = len(keys)+2*side+j
+                    row = births[2*side+j]
+                    line = row['lineage']
+                    self.assertEqual(registry[index]['lineage'], {
+                        'kind': 'finite-supply', 'source_id': source_id,
+                        'supply_id': supply.source, 'sublayer': j})
+                    self.assertEqual((line['source_id'], line['sublayer'], line['component_id']),
+                                     (source_id, j, registry[index]['component_id']))
+                    volume = (radius/10)**2*thickness
+                    mass = 3300*volume
+                    self.assertEqual(decode(row['volume_m3']), volume)
+                    self.assertEqual(decode(row['exact'][f'component_mass_kg:{index}']), mass)
+                    self.assertEqual(volume+decode(line['admission_volume_projection_m3']),
+                                     decode(line['declared']['volume_m3']))
+                    self.assertEqual(mass+decode(line['admission_projection'][f'component_mass_kg:{index}']),
+                                     decode(line['declared']['mass_kg']))
+                    energy = decode(row['exact']['enthalpy_j'])
+                    self.assertEqual(energy, mass*1200*1523)
+                    self.assertEqual(decode(line['declared']['relative_heat_j']), 0)
+                    self.assertEqual(energy+decode(line['admission_projection']['enthalpy_j']),
+                                     decode(line['declared']['absolute_heat_j']))
+
     def test_plan_preparation_and_diagnostics_helpers(self):
         from pathlib import Path
         from atlas_tectonics._private.integration import plan_preparation as PP

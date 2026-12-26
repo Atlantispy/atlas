@@ -1,5 +1,7 @@
 from contextlib import contextmanager
+from dataclasses import asdict
 from fractions import Fraction
+from itertools import pairwise
 import math
 
 import numpy as np
@@ -13,6 +15,7 @@ from atlas_tectonics._fixtures.tests import i03_fixtures as F
 
 from atlas_tectonics.integration.geometry import sphere as S
 from atlas_tectonics.integration import material as M
+from atlas_tectonics.integration.resources import json_sha256
 
 from atlas_tectonics.integration import bridges as B
 from atlas_tectonics.integration.coupling import regional_evolution as O
@@ -156,7 +159,7 @@ def seeded_physical_source(world, budget, *, alpha_per_k=0., provenance=None,
                            temperatures_k=(1.25, 1.75), enthalpy_reference_k=1.,
                            material_id='synthetic', creep_law_id='test:constant-creep',
                            profile_id='test:physical-profile', thermal_id='test:thermal',
-                           region_id='test:regional-owner'):
+                           region_id='test:regional-owner', thermal_profiles=None):
     """The fixture's source tuple for a validated seeded ``world``, after the checks that need the generated world.
 
     Yields ``(source, layout)``: ``source`` has ``physical_source``'s shape, and ``layout`` carries the grid,
@@ -194,7 +197,10 @@ def seeded_physical_source(world, budget, *, alpha_per_k=0., provenance=None,
     r, t_, b_ = map(Fraction, (radius, top, bottom))
     (ox, oy, oz), qy, qz = map(Fraction, origin), Fraction(ly), Fraction(lz)
     reserve = qz/nz/4  # r3 section 3: the seeded basal reservoir depth, used for construction too
-    if not (oz - reserve > -b_ and (r+oz+qz)**2 + ox**2 + oy**2 < (r-t_)**2):
+    # Both seeded tables use the same cuts. The whole box and reserve must fit the deepest band.
+    depths = thermal_profiles[0].depths_m if thermal_profiles else (top, bottom)
+    cell_layer = len(depths)-2
+    if not (oz - reserve > -b_ and (r+oz+qz)**2 + ox**2 + oy**2 < (r-Fraction(depths[cell_layer]))**2):
         raise SeededWorldRefused('the collar box and its basal reservoir do not fit inside the radial shell')
 
     def wide_enough(directions):
@@ -220,21 +226,30 @@ def seeded_physical_source(world, budget, *, alpha_per_k=0., provenance=None,
     material = F.material(network, phases=('crust',), basis=None,
         mass_per_area_kg_m2={'crust': float(Fraction(density)*factor)}, thickness_m={'crust': float(factor)})
     sphere = S.initial_sphere(network, material)
+    profiles = []
+    for side, temperature in enumerate(temperatures_k):
+        if thermal_profiles:
+            table = thermal_profiles[side]
+            identity, provenance_id, knots = json_sha256(asdict(table)), table.source_id, table.temperatures_k
+        else:
+            identity, provenance_id, knots = profile_id, thermal_id, (temperature, temperature)
+        layers = tuple(M.Sublayer(material_id, 'crust', z1-z0, density, alpha_per_k, k_w_m_k,
+                                 heat_capacity_j_kg_k, 0., t0, t1, creep_law_id, 0.)
+                       for (z0, z1), (t0, t1) in zip(pairwise(depths), pairwise(knots), strict=True))
+        profiles.append((identity, provenance_id, layers))
     records = []
     for cohort in material.cohorts:
-        temperature = temperatures_k[0] if cohort.cohort_id == 'inherited-'+pair[0] else temperatures_k[1]
-        layer = M.Sublayer(material_id, 'crust', bottom-top, density, alpha_per_k, k_w_m_k,
-                           heat_capacity_j_kg_k, 0., temperature, temperature, creep_law_id, 0.)
-        records.append(M.CohortRecord(cohort.cohort_id, profile_id, thermal_id, (layer,),
-            enthalpy_reference_k, None, None, (.3,), M.BondRecord(cohort.cohort_id, False, 'UNKNOWN'),
-            volume_convention=V.PHYSICAL_RADIAL_SHELL, reference_radius_m=radius, radial_depths_m=(top, bottom)))
+        identity, provenance_id, layers = profiles[0 if cohort.cohort_id == 'inherited-'+pair[0] else 1]
+        records.append(M.CohortRecord(cohort.cohort_id, identity, provenance_id, layers,
+            enthalpy_reference_k, None, None, (.3,)*len(layers), M.BondRecord(cohort.cohort_id, False, 'UNKNOWN'),
+            volume_convention=V.PHYSICAL_RADIAL_SHELL, reference_radius_m=radius, radial_depths_m=depths))
     moving = M.declare_moving(sphere, tuple(records), enthalpy_reference_k=enthalpy_reference_k, budget=budget)
     footprint = B.Footprint(region_id, faces, 0., 0., 0., top, bottom, '3d')
     patches = {p.face_id: p for p in sphere.material.support.patches}
     split = (lambda i, j: (i+.5)*lx/nx - lx/2 < 0) if plates == 3 else (lambda i, j: (j+.5)*ly/ny - ly/2 < 0)
     # Cells are ordered x, then y, then z; each takes the face on its own side of the boundary.
     with budget.reserve(4096 + 128*nx*ny*nz, category='seeded-cell-sources'):
-        sources = tuple((patches[faces[0 if split(i, j) else 1]].patch_id, 0)
+        sources = tuple((patches[faces[0 if split(i, j) else 1]].patch_id, cell_layer)
                         for i in range(nx) for j in range(ny) for _ in range(nz))
         layout = dict(cells=(nx, ny, nz), radius_m=radius, depth_range_m=(top, bottom), plate_ids=pair,
                       reservoir_depth_m=reserve, control_plates=control_plates,

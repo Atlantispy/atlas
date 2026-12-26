@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev798 - 2026-12-26
+
+### Changed
+
+- Initial volume measurements can now bound a spherical layer directly from clipped cell faces. Exact radial extrema distinguish empty intersections from thin cuts. The calculation retains a separate interior witness and falls back to subdivision when needed. The optional two-layer Earth fixture resolves all 2,380 initial components, but its thermal mesh still fails because a thin component has no point from which every face is visible. (#138)
+
 ## 0.1.0.dev797 - 2026-12-26
 
 ### Removed

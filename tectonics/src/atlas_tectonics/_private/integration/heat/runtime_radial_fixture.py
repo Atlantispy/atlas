@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 
 from fractions import Fraction as Q
+from itertools import pairwise
 
 import gzip
 
@@ -19,6 +20,7 @@ from atlas_tectonics._private.regional import runtime_regional_source as F
 from atlas_tectonics._private.integration.runtime_collar_funding import fund
 
 from atlas_tectonics.integration import material as M
+from atlas_tectonics.history.geological_records import ThermalInitialProfile
 
 from atlas_tectonics.integration.coupling import radial_strength as R
 
@@ -50,6 +52,7 @@ from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics._fixtures.tests.i04_differential_modes import ForceControl
 
 E1_D2_PRESET = 'earth-scale-e1-d2-v1'
+S8_DEPTH_PRESET = 'earth-scale-s8-depth-v1'
 _E1_D2_RHO0_Q = Q(3300)
 _E1_D2_G_Q = Q(981, 100)
 _E1_D2_ALPHA_Q = Q(3, 10**5)
@@ -70,13 +73,21 @@ def _preset_physics(preset, world):
     oz = -(top+bottom)/2 - lz/2
     p0 = _E1_D2_RHO0_Q*_E1_D2_G_Q*(-oz)
     delta_t = _E1_D2_T_EAST_Q - _E1_D2_T_WEST_Q
+    temperatures = (float(_E1_D2_T_WEST_Q), float(_E1_D2_T_EAST_Q))
+    profiles = None
+    if preset == S8_DEPTH_PRESET:
+        # Synthetic source knots, independent of the thermal boundary conditions.
+        profiles = tuple(ThermalInitialProfile(
+            f's8:{side}', S8_DEPTH_PRESET, 'tabulated', (0., 7000., 660000.), (t-1., t, t),
+            interpolation='linear', extrapolation='refuse')
+            for side, t in zip(('west', 'east'), temperatures, strict=True))
     return dict(
         source_kwargs=dict(
             alpha_per_k=float(_E1_D2_ALPHA_Q),
             density_kg_m3=float(_E1_D2_RHO0_Q),
             k_w_m_k=float(_E1_D2_K_Q),
             heat_capacity_j_kg_k=float(_E1_D2_CP_Q),
-            temperatures_k=(float(_E1_D2_T_WEST_Q), float(_E1_D2_T_EAST_Q)),
+            temperatures_k=temperatures, thermal_profiles=profiles,
             enthalpy_reference_k=float(_E1_D2_T_REF_Q),
             material_id='e1d2-mantle',
             creep_law_id='e1d2:constant-creep',
@@ -111,7 +122,7 @@ def _preset_physics(preset, world):
         plasticity_note='e1d2 Option B creep-only mantle material',
         constitutive_note='e1d2 Option B starting-force thermal density and radial geometry',
         diffusive_note='e1d2 Option B SI scales',
-        birth_profile_id='e1d2:birth-profile',
+        birth_profile_id='s8:birth-profile' if profiles else 'e1d2:birth-profile',
         birth_note='e1d2:authored-T1523',
         supply_prefix='e1d2:finite-ridge-',
         supply_note='e1d2:explicit-ridge-birth',
@@ -272,20 +283,22 @@ def _build_differential_fixture(original, *, budget, reference_pa, pressure_spac
                   for j in range(len(source[1].cohort(p.cohort_id).sublayers)))
     ridges = [b for b in sphere.network.boundaries if b.kind == 'ridge']
     # These are explicit NEW birth declarations, not resampled inherited heat.
-    # Two finite one-square-metre reservoirs at T=1.5 K (or preset t_born_f) have virgin history.
-    born_layer = M.Sublayer(mat_id, 'crust', bottom-top, rho_f, alpha_f, k_f, cp_f, 0.,
-                            t_born_f, t_born_f, creep_id, 0.)
+    # The fixture uses common shell cuts. Each ridge side needs one stock per band.
+    depths = moving.cohorts[0].radial_depths_m
+    born_layers = tuple(M.Sublayer(mat_id, 'crust', z1-z0, rho_f, alpha_f, k_f, cp_f, 0.,
+                                  t_born_f, t_born_f, creep_id, 0.) for z0, z1 in pairwise(depths))
     column = M.BirthColumn(birth_profile_id, birth_note,
-        (born_layer,), t_born_f, t_born_f, volume_convention='physical_radial_shell',
-        reference_radius_m=radius_m, radial_depths_m=(top, bottom))
-    factor = M.volume_per_area(column, budget=budget)[0]
-    heat = M.declared_areal_heat(column, t_ref_f, budget=budget)[0]
+        born_layers, t_born_f, t_born_f, volume_convention='physical_radial_shell',
+        reference_radius_m=radius_m, radial_depths_m=depths)
+    factor = sum(M.volume_per_area(column, budget=budget), Q(0))
+    # Match the per-layer binary64 booking used by finite_birth_stocks.
+    heat = sum((Q(float(v)) for v in M.declared_areal_heat(column, t_ref_f, budget=budget)), Q(0))
     # A two-plate world has only its transform: no ridge supply and no trench sink.
     supplies = tuple(Supply(ridge.boundary_id, side, supply_prefix+side,
         mat_id, supply_note, (('crust', float(rho_q*factor)),),
         (('crust', float(factor)),), float(heat), birth_history, True)
         for ridge in ridges for side in ('left', 'right'))
-    capacity = len(keys)+len(supplies)
+    capacity = len(keys)+len(supplies)*len(born_layers)
     pattern = {s: ('traction',)*3 if s == 'z0' else ('velocity',)*3 for s in SIDES}
     with threadpool_limits(1), PreparedRegionalEvolution3D(cells, source[4], material, None,
             diff_scales, mech_scales, pattern, composition_values=(0.,)*capacity,
@@ -305,11 +318,13 @@ def _build_differential_fixture(original, *, budget, reference_pa, pressure_spac
                 material_id=layer.material_id, creep_law_id=layer.creep_law_id,
                 composition_value=0., profile=profile))
         for supply in supplies:
-            rows.append(dict(lineage=dict(kind='finite-supply', source_id=birth_source_id(supply, column),
-                supply_id=supply.source, sublayer=0),
-                plate_id=ridges[0].left_plate_id if supply.side == 'left' else ridges[0].right_plate_id,
-                material_id=born_layer.material_id, creep_law_id=born_layer.creep_law_id,
-                composition_value=0., profile=profile))
+            source_id = birth_source_id(supply, column)
+            plate = ridges[0].left_plate_id if supply.side == 'left' else ridges[0].right_plate_id
+            for j, layer in enumerate(born_layers):
+                rows.append(dict(lineage=dict(kind='finite-supply', source_id=source_id,
+                    supply_id=supply.source, sublayer=j), plate_id=plate,
+                    material_id=layer.material_id, creep_law_id=layer.creep_law_id,
+                    composition_value=0., profile=profile))
         registry = ComponentRegistry(rows, budget=budget, max_components=capacity,
                                      initial_source_plate_ids=tuple(sorted(sphere.network.plate_ids)))
         with O.PreparedRegionalOwner(native, sphere, source[1], source[2], plate_ids=plate_ids,

@@ -635,7 +635,7 @@ class KnownAnswers(unittest.TestCase):
             with self.assertRaises(ZeroDivisionError), D._defer_worker_measure_id():
                 1/0
             self.assertTrue(hasattr(measure(), '_measure_id'))
-        # The assembled bounds of a subdividing partition carry the same id from a worker's measures.
+        # The assembled partition bounds carry the same id from a worker's measures.
         lines = (0, Q(1, 2), 1)
         cells, names = _shell(lines, (2, Q(11, 10), Q(19, 10)), [(1, -1, 0)], budget)
         serial = _initial(lines, cells, names, Q(1, 16), budget, relative=Q(1, 16))[1]
@@ -661,7 +661,69 @@ class KnownAnswers(unittest.TestCase):
             self.assertTrue(_passed(row), row)
         inputs, row = _octant(Q(1, 16), budget, Q(1, 16))
         self.assertTrue(_passed(row), row)
+        # The inner sphere cuts the origin voxel. Its physical witness is only a subset.
+        cell = next(c for c in inputs[1].record()['cells'] if tuple(c['voxel_index']) == (0, 0, 0))
+        query, = cell['initial_accuracy']['queries']
+        self.assertEqual(query['leaves'], 1)
+        self.assertTrue(0 < W._decode(cell['positive_witness_m3']) < W._decode(cell['volume_bounds_m3'][0]))
         self.assertTrue(_passed(_facets(_mesh(inputs, Q(2), None, budget))))
+
+    def test_shell_centre(self):
+        from atlas_tectonics.integration.geometry.shell_volume import nearest_to_origin
+        budget = WorkBudget(64 << 20)
+        for lower, upper, nearest, empty in (
+                ((-3,)*3, (3,)*3, (0, 0, 0), False),
+                ((-1,)*3, (7,)*3, (0, 0, 0), False),
+                ((-3,)*3, (9,)*3, (0, 0, 0), False),
+                ((1, -1, -1), (7, 1, 1), (1, 0, 0), False),
+                ((1, 1, -3), (5, 5, 3), (1, 1, 0), False),
+                ((1, 1, 2), (4,)*3, (1, 1, 2), True),
+                ((Q(-1, 2),)*3, (Q(1, 2),)*3, (0, 0, 0), True)):
+            with self.subTest(lower=lower), D.B._Arena(budget) as arena:
+                box = V.CartesianCell(lower, upper, budget=budget)
+                poly = D.B._owned_box(box, arena)
+                vertices = D.B._points(poly)
+                vertex = min((V._dot(v, v), v) for v in vertices)
+                square, foot = nearest_to_origin(poly, vertex, arena)
+                self.assertEqual((square, foot), (V._dot(nearest, nearest), nearest))
+                self.assertTrue(all(V._dot(foot, v) >= square for v in vertices))
+                point = D._shell_centre(D.B, poly, vertices, D.B._barycentre(poly), (Q(1), Q(4)), arena)
+                if empty:
+                    self.assertIs(point, D._EMPTY_SHELL)
+                else:
+                    self.assertTrue(1 < V._dot(point, point) < 4)
+                    self.assertTrue(all(a < x < b for a, x, b in zip(lower, point, upper, strict=True)))
+
+        # The box crosses the shell. The clipped face x = floor has all corners outside.
+        layer = V.RadialLayer(2, 0, 1, budget=budget)
+        box = V.CartesianCell((0, -3, -3), (6, 3, 3), budget=budget)
+        for floor in (Q(21, 10), Q(2), Q(19, 10), 2-Q(1, 1 << 60)):
+            with self.subTest(floor=floor), D.B._Arena(budget) as arena:
+                plane = dict(_plane((1, 0, 0)), offset=V._encoded(floor))
+                shell = [None]
+                bounds, point = D._component_volume_leaf(
+                    layer, box, (('x', 1),), {'x': plane}, Q(0), 0, arena,
+                    witness_point=True, detail={}, _shell_out=shell)
+                if floor >= 2:
+                    self.assertEqual((bounds, point), ((0, 0), None))
+                elif floor == Q(19, 10):
+                    self.assertTrue(floor < point[0] < 2)
+                    self.assertTrue(0 < bounds[0] <= shell[0][0])
+                else:
+                    # A nonempty sliver beyond the 48 halvings must remain undecided.
+                    self.assertEqual((bounds[0], point, shell[0]), (0, None, None))
+                    self.assertGreater(bounds[1], 0)
+
+        # Only the edge x = y = 1 reaches the shell among the clipped box's edges.
+        with D.B._Arena(budget) as arena:
+            cuts = {name: dict(_plane(normal), offset=V._encoded(Q(1)))
+                    for name, normal in (('x', (1, 0, 0)), ('y', (0, 1, 0)))}
+            shell = [None]
+            bounds, point = D._component_volume_leaf(
+                layer, box, (('x', 1), ('y', 1)), cuts, Q(0), 0, arena,
+                witness_point=True, detail={}, _shell_out=shell)
+            self.assertTrue(0 < bounds[0] <= shell[0][0])
+            self.assertTrue(point[0] > 1 and point[1] > 1 and V._dot(point, point) < 4)
 
     def test_initial_width_is_shared_only_when_the_relative_bound_cannot_cover_the_total(self):
         budget = WorkBudget(256 << 20)

@@ -5,6 +5,54 @@
   "coverage_evidence": [],
   "checks": [
     {
+      "id": "atlas.geometry.shell-angles",
+      "module": "tectonics/tests/integration/test_shell_angles.py",
+      "entry_point": "ShellAnglesTests",
+      "purpose": "Check directed root and angle bounds against exact identities and high precision values, including refusal and lease ownership.",
+      "process": "Initial volume qualification",
+      "owner": "Atlas tectonics",
+      "consumers": ["Spherical layer edge integrals"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline geometry controls.",
+      "classification_refs": ["docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"],
+      "execution": {"stages":["unit tests"],"trigger":"Explicit unittest or test discovery","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"tests.integration.test_shell_angles"},
+      "on_failure": "Fail the focused geometry suite.",
+      "affected_by": ["Root scaling, half-angle reduction, series truncation and resource admission"],
+      "evidence": ["tectonics/tests/integration/test_shell_angles.py"]
+    },
+    {
+      "id": "atlas.geometry.shell-volume",
+      "module": "tectonics/tests/integration/test_shell_volume.py",
+      "entry_point": "ShellVolumeTests",
+      "purpose": "Check analytic layer volumes, oriented and tangent cuts, both exact kernels, resource refusal and scratch lifetime.",
+      "process": "Initial volume qualification",
+      "owner": "Atlas tectonics",
+      "consumers": ["Initial component measurements"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline geometry controls.",
+      "classification_refs": ["docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"],
+      "execution": {"stages":["unit tests"],"trigger":"Explicit unittest or test discovery","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"tests.integration.test_shell_volume"},
+      "on_failure": "Fail the focused geometry suite.",
+      "affected_by": ["Edge direction, face order, crossing splits, cancellation, angle bounds and memory admission"],
+      "evidence": ["tectonics/tests/integration/test_shell_volume.py"]
+    },
+    {
+      "id": "atlas.geometry.shell-root-witness",
+      "module": "tectonics/tests/integration/geometry/test_enclosure_known_answers.py",
+      "entry_point": "KnownAnswers.test_shell_and_octant and KnownAnswers.test_shell_centre",
+      "purpose": "Compare shell and octant volumes with known answers, verify one-leaf resolution with a separate physical witness and distinguish radial exclusion, contact, an origin endpoint, strict face and edge cuts through the active kernel and undecided slivers.",
+      "process": "Initial volume qualification",
+      "owner": "Atlas tectonics",
+      "consumers": ["Initial component measurements", "Differential mesh"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline known answers and witness controls.",
+      "classification_refs": ["docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"],
+      "execution": {"stages":["unit tests"],"trigger":"Explicit unittest or test discovery","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"tests.integration.geometry.test_enclosure_known_answers.KnownAnswers"},
+      "on_failure": "Fail the focused geometry suite.",
+      "affected_by": ["Radial cuts, root selection, witness search, enclosure assembly and mesh facets"],
+      "evidence": ["tectonics/tests/integration/geometry/test_enclosure_known_answers.py#KnownAnswers"]
+    },
+    {
       "id": "atlas.geometry.box-cut-parity",
       "module": "tectonics/tests/integration/test_wave3b_budgets_gmp.py",
       "entry_point": "ExactGmpWave3BTests.test_cut_volume_and_side_parity_across_straddle_nonstraddle_and_degenerate",
@@ -1425,6 +1473,33 @@
       "evidence": [
         "tectonics/tests/integration/test_pressure_transport_saves.py#DerivedControlsWiring.test_joined_and_continuation_controls_thread_endpoint_checkpoints"
       ]
+    },
+    {
+      "id": "atlas.heat.seeded-two-band-funding",
+      "purpose": "Keep both shell integrals, lower-band cell histories and two funded layers with matching registry lineage on each ridge side.",
+      "module": "tectonics/tests/integration/test_seeded_world_admission.py",
+      "process": "Private seeded Earth fixture admission",
+      "entry_point": "python -B -m unittest tests.integration.test_seeded_world_admission.FixtureRoutes.test_two_band_funding_keeps_the_surface_stock_and_both_ridge_layers",
+      "owner": "Atlas tectonics",
+      "consumers": ["Regional initial funding", "Finite ridge inventory"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Exercise the real funding fixture before partition or interval execution.",
+      "classification_refs": ["https://github.com/Atlantispy/atlas/issues/138"],
+      "execution": {
+        "stages": ["unit tests"],
+        "trigger": "Changes to seeded source projection or initial stock funding",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "actual_enabled": "ON_WHEN_INVOKED",
+        "control": "Python unittest"
+      },
+      "on_failure": "Fail the test and correct the source or stock mapping before using the case.",
+      "affected_by": [
+        "tectonics/src/atlas_tectonics/_private/regional/runtime_regional_source.py",
+        "tectonics/src/atlas_tectonics/_private/integration/heat/runtime_radial_fixture.py",
+        "tectonics/src/atlas_tectonics/integration/coupling/regional_inventory.py"
+      ],
+      "evidence": ["tectonics/tests/integration/test_seeded_world_admission.py#FixtureRoutes.test_two_band_funding_keeps_the_surface_stock_and_both_ridge_layers"]
     },
     {
       "id": "atlas.heat.control-funding",
