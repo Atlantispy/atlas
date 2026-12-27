@@ -930,7 +930,7 @@ def _store_configuration(store):
 def run_fresh_interval(profile, *, sources, guard, record, save, mode, stop_before_advance=False, seed=None,
                        start_gate=None, query_stages=None, interval=None, parent_adopted_sha256=None,
                        recorded=None, require_heat_pool=False, diagnostic_captures=False, resume_measurements=None,
-                       earlier_saves=None):
+                       earlier_saves=None, s8_footprints=None):
     """Run A or run B under the selected pinned sources and the live external guard.
 
     ``stop_before_advance`` (run B only, the smoke): stop after the adopted workflow is
@@ -1023,7 +1023,7 @@ def run_fresh_interval(profile, *, sources, guard, record, save, mode, stop_befo
                     extra={'workflow_id': root['workflow_id'], 'root': root, 'producer_pid': os.getpid()})
             with _focused_capture(output):
                 record['sealed'] = FRESH.create_root(m, open_store=open_store, budget=budget, artifacts=output,
-                                                     phase=guard.phase, finish_root=finish_root,
+                                                     phase=guard.phase, finish_root=finish_root, s8_footprints=s8_footprints,
                                                      measurements=measurements)
             record.update(same_process_cold_reopen=False, same_process_cold_reopen_reason=ROOT_REOPEN_DEFERRED)
             save()
@@ -1061,7 +1061,10 @@ def run_fresh_interval(profile, *, sources, guard, record, save, mode, stop_befo
                 if lineage is not None and 'transport_method' not in expected_root:
                     # Resolve a historical owner once without changing the pinned runner receipt.
                     expected_root = dict(expected_root, transport_method=FRESH._saved_method(store, expected_root))
-                skip_seed = lineage is not None and expected_root['transport_method'] is not None
+                if lineage is None:
+                    expected_root = FRESH._root_options(store, expected_root)
+                skip_seed = (expected_root.get('s8-layer-v1', False) if lineage is None
+                             else expected_root['transport_method'] is not None)
                 if seed is not None and not skip_seed:
                     guard.phase('seed-initial-measurements')
                     diagnostic = diagnostic_tree(sources)

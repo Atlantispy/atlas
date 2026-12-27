@@ -29,7 +29,8 @@ def normalised_boundary(geometry, boundary, *, cancel=None):
     return normalised
 
 
-def prepare_geometry(geometry, conductivity, boundary, *, cancel=None):
+def prepare_geometry(geometry, conductivity, boundary, *, closed=frozenset(), cancel=None):
+    """LOW rows. An inner face named in ``closed`` conducts nothing."""
     from atlas_tectonics._exact_runtime import selected
     G = selected.library()
     q_type = Q if G is None else G.mpq
@@ -60,7 +61,7 @@ def prepare_geometry(geometry, conductivity, boundary, *, cancel=None):
                          for owner, _ in linked]
         if len(linked) == 2:
             j, _ = linked[1]
-            conductance = area_squared/(distances[0]/k[i]+distances[1]/k[j])
+            conductance = zero if fid in closed else area_squared/(distances[0]/k[i]+distances[1]/k[j])
             kind, far = 'interior', ('cell', j)
         elif normalised[fid][0] == 'temperature':
             conductance = k[i]*area_squared/distances[0]

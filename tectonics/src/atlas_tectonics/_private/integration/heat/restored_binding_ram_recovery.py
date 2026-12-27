@@ -19,7 +19,7 @@ RestoredHeatBinding = B1.RestoredHeatBinding
 
 def restore(store, receipt, *, owner, parent_spatial_state, parent_collar_state, spatial_state,
             collar_state, mesh, transport_snapshot, source_audit, exchange, execution,
-            absolute_residual_target, expected_heat_result_id, budget, cancel=None):
+            absolute_residual_target, expected_heat_result_id, budget, cancel=None, coarse_policy=None):
     """Authenticate stored I12 heat against separately restored committed state.
 
     The workflow reader must provide its committed parent/head and expected ID;
@@ -29,5 +29,5 @@ def restore(store, receipt, *, owner, parent_spatial_state, parent_collar_state,
     return B1._restore(store, receipt, owner, parent_spatial_state, parent_collar_state, spatial_state,
                        collar_state, mesh, transport_snapshot, source_audit, exchange, execution,
                        absolute_residual_target, expected_heat_result_id, budget, cancel,
-                       context_for=B1._context, binding_type=RestoredHeatBinding,
+                       context_for=B1._context, binding_type=RestoredHeatBinding, coarse_policy=coarse_policy,
                        collar_value=B1._collar_value, finish_verify=B1._verify)

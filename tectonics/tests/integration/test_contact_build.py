@@ -1,0 +1,832 @@
+from collections import defaultdict
+from fractions import Fraction as Q
+from functools import cache
+import copy
+import hashlib
+import math
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+
+from atlas_shared.execution.budgets import WorkBudget, _ResizableLease
+from atlas_tectonics._private.codecs import mesh_tables
+from atlas_tectonics._private.integration.coupling.s8_layer import _index_transfers
+from atlas_tectonics._private.integration.heat import contact_build, contact_cells, contact_layer
+from atlas_tectonics._private.integration.heat.contact_build import born
+from atlas_tectonics._private.integration.heat.contact_layer import CONDUCTIVITY, DURATION, HEAT_CAPACITY, Refused
+from atlas_tectonics.integration.heat.mimetic_heat import _enc, _q
+
+RING, SLICES, DEPTHS = (5711000, 6371000), 6, (0., 25000., 60000.)
+SWEPT = [Q(v)*10**13 for v in (3, 8, 12, 12, 8, 3)]         # m3 through each slice in one interval of 60 m at the rim
+TOP = Q(float(Q(60/float(RING[1]*DURATION))*DURATION))*RING[1]                 # 60 m at the rim, as the rates give it
+ROCK = dict(duration_s=DURATION, conductivity=CONDUCTIVITY, heat_capacity=HEAT_CAPACITY)
+
+
+def world(kind):
+    """Two plates of half ring slabs, L and R, on either side of the plane x = 0, one motion step apart.
+
+    Each plate has a near and a far slab in every slice. A ridge fills the near ones with new rock and pushes the same
+    amount on into the far ones; at a trench the left plate's rock runs the other way and into the sink.
+    """
+    at = lambda depth, radius, i: np.array([depth, radius*math.cos(math.pi*(i/SLICES-.5)), radius*math.sin(math.pi*(i/SLICES-.5))])
+    home, faces, rows, transfers, exchanges = {}, {}, [], [], []
+    volume = Q(10)**17
+    for side, plate in ((-1, 'L'), (1, 'R')):
+        for i in range(SLICES):
+            for row in range(2):
+                cell = f'{plate}{i}{"nf"[row]}'
+                home[cell] = plate
+                rows.append(dict(cell_id=cell, kind='exterior', end_volume_m3=_enc(volume)))
+                corners = {(a, b, c): at(side*DEPTHS[row+a], RING[b], i+c) for a in (0, 1) for b in (0, 1) for c in (0, 1)}
+                middle = sum(corners.values())/8
+                walls = {(0, c): f'{plate}{i}:{row}' if row or c else f'contact{i}' for c in (0, 1)}
+                walls[0, 1] = f'{plate}{i}:{row+1}'
+                walls |= {(2, c): f'{plate}:{i+c}:{row}' for c in (0, 1)} | {(1, c): f'{cell}:rim{c}' for c in (0, 1)}
+                for (axis, end), name in walls.items():
+                    ring = []
+                    for u, v in ((0, 0), (1, 0), (1, 1), (0, 1)):
+                        key = [u, v]
+                        key.insert(axis, end)
+                        ring.append(corners[tuple(key)])
+                    ring = faces[name][0] if name in faces else np.array(ring)
+                    out = np.cross(ring[1]-ring[0], ring[2]-ring[0])@(ring.mean(0)-middle)
+                    faces.setdefault(name, (ring, []))[1].append((cell, 1 if out > 0 else -1))
+            if kind == 'ridge' or plate == 'L':
+                near, far, rock = f'{plate}{i}n', f'{plate}{i}f', _enc(SWEPT[i]/(2 if kind == 'ridge' else 1))
+                a, b = (near, far) if kind == 'ridge' else (far, near)
+                transfers.append(dict(face_id=f'{plate}{i}:1', donor=a, receiver=b, volume_m3=rock))
+                exchanges.append(dict(face_id=f'{kind}:{plate}{i}', physical_cell_id=near, volume_m3=rock, stock_id=(
+                    'new'+plate if kind == 'ridge' else 'slab'), direction='supply' if kind == 'ridge' else 'export'))
+    # Rock that reaches the contact's cells from elsewhere, and a cell without rock.
+    exchanges.append(dict(face_id='base', physical_cell_id='R0n', volume_m3=_enc(Q(5)), stock_id='basal:b', direction='supply'))
+    rows.append(dict(cell_id='empty', kind='exterior', end_volume_m3=_enc(Q(0))))
+    transfers += [dict(face_id='nothing'+b, donor=a, receiver=b, volume_m3=_enc(Q(1, 10**60)))
+                  for a, b in (('R0n', 'empty'), ('empty', 'R0n'))]
+    stocks = [dict(stock_id=s, stock_kind=k, start_volume_m3=_enc(Q(10**18)), end_volume_m3=_enc(Q(10**18)))
+              for s, k in (('newL', 'source'), ('newR', 'source'), ('slab', 'sink'), ('basal:b', 'reservoir'))]
+    faces['contact1'][1].reverse()                              # as if the mesh listed the right cell first
+    return dict(cells=rows, transfers=transfers, selected_finite_inventory_volumes=stocks,
+                trajectory=turning(-1 if kind == 'trench' else 1)), exchanges, home, faces
+
+
+def turning(left, right=0., axis=(0, 0, 1)):
+    """A trajectory in which the plates turn this many times 60 m at the rim in the last interval."""
+    rate = lambda times: [_enc(Q(60*times/float(RING[1]*DURATION))*v) for v in axis]
+    return dict(segments=[dict(plate_angular_velocity_rad_s=dict(L=rate(9), R=rate(9))),
+                          dict(plate_angular_velocity_rad_s=dict(L=rate(left), R=rate(right), X=rate(left), B=rate(2*left)))])
+
+
+def turned(graph, plate):
+    return np.array([float(_q(v)*DURATION) for v in graph['trajectory']['segments'][-1]['plate_angular_velocity_rad_s'][plate]])
+
+
+def build(record, graph, exchanges, home, faces, names, walls=None, coldest=1000, **rock):
+    return contact_build.build(record, graph, _index_transfers(graph, exchanges), home, faces, names, Q(coldest), walls, **rock)
+
+
+def group(kind):
+    return dict(group_id='g', members=[kind], age=0, h_by_cell={}, contacts=[], layers={kind: born(
+        boundary(kind, 'left' if kind == 'trench' else None), dict(L=0, R=100), RING, new_k=50)})
+
+
+def boundary(kind, side=None):
+    return SimpleNamespace(kind=kind, left_plate_id='L', right_plate_id='R', subducting_side=side)
+
+
+@cache
+def intervals(kind):
+    """Two intervals in a row. Start cells of the second carry other names than the graph's."""
+    graph, exchanges, home, faces = world(kind)
+    first = build(group(kind), graph, exchanges, home, faces, {}, **ROCK)
+    again = copy.deepcopy(first['post_record'])
+    for row in again['layers'].values():
+        row['shares'] = [{'old '+cell: heat for cell, heat in part.items()} for part in row['shares']]
+    names = {'old '+cell: cell for cell in home}
+    second = build(again, graph, exchanges, home, faces, names, **ROCK)
+    return first, second
+
+
+def held(entry):
+    """Cell -> the joules of all contacts' shares in it."""
+    found = defaultdict(Q)
+    for row in entry['post_record']['layers'].values():
+        for part in row['shares']:
+            for cell, heat in part.items():
+                found[cell] += _q(heat)
+    return found
+
+
+class Build(unittest.TestCase):
+    def test_a_new_contact_has_the_sinking_plate_on_the_left_and_the_temperatures_of_its_rock(self):
+        limits = lambda row: [_q(row['layer'][key]) for key in ('T_L', 'T_R', 'T_low', 'T_high')]
+        kelvin = dict(L=1573, R=1473)
+        for kind, side, plates, want in (('ridge', None, ['L', 'R'], [1573, 1473, 1473, 1600]),
+                                         ('trench', 'left', ['L', 'R'], [1573, 1473, 1473, 1573]),
+                                         ('trench', 'right', ['R', 'L'], [1473, 1573, 1473, 1573])):
+            with self.subTest(kind=kind, side=side):
+                row = born(boundary(kind, side), kelvin, RING, new_k=1600, opening=(5900000, 6000000, 100000))
+                self.assertEqual((row['plates'], limits(row)), (plates, want))
+                self.assertEqual((row['axis'], _q(row['turned']), row['shares']), (None, 0, [{}, {}]))
+                self.assertEqual([_q(v) for v in row['layer']['opening']], [5900000, 6000000, 100000])
+        with self.assertRaisesRegex(Refused, 'slide'):
+            born(boundary('transform'), kelvin, RING, new_k=1600)
+
+    def test_each_interval_uses_the_rates_of_its_own_trajectory(self):
+        for kind, sign in (('ridge', 1), ('trench', -1)):
+            graph, exchanges, home, faces = world(kind)
+            first = build(group(kind), graph, exchanges, home, faces, None, **ROCK)['post_record']
+            slower = dict(graph, trajectory=turning(.875*sign, -.125*sign))             # same motion, both plates turning
+            steady = build(first, slower, exchanges, home, faces, None, **ROCK)
+            second = steady['post_record']['layers'][kind]
+            changed = build(steady['post_record'], dict(graph, trajectory=turning(.625*sign, -.25*sign)), exchanges, home, faces,
+                            None, **ROCK)
+            third = build(first, dict(graph, trajectory=turning(.875*sign)), exchanges, home, faces, None,
+                          **ROCK)['post_record']['layers'][kind]
+            with self.subTest(kind=kind):
+                moved = lambda row: [float(_q(row['layer'][key])) for key in ('slowest_m', 'fastest_m', 'travel_m')]
+                for row, want in ((first['layers'][kind], [60, 60, 60]), (second, [60, 60, 120]), (third, [52.5, 60, 112.5])):
+                    np.testing.assert_allclose(moved(row), want, rtol=1e-15)
+                self.assertNotEqual(second['layer']['profiles'], third['layer']['profiles'])
+                self.assertEqual([bool(_q(v)) for v in second['axis']], [False, False, True])
+                # The right plate lies at positive x. A turn from x to y takes the contact, at positive y, to negative x.
+                self.assertEqual(_q(first['layers'][kind]['turned']), 0)
+                for entry, want, charge in ((steady, 7.5, 'transfer_error_j'), (changed, 22.5, 'transfer_estimate_j')):
+                    self.assertAlmostEqual(float(_q(entry['post_record']['layers'][kind]['turned']))*RING[1], want*sign, 12)
+                    issued = entry['group_fields']['contacts'][kind]
+                    self.assertIn(charge, issued)
+                    self.assertAlmostEqual(float(_q(issued['top_m'])), 60 if entry is steady else 52.5, 12)
+                    self.assertLess(_q(issued['transfer_j']), 0)
+                    self.assertEqual(_q(issued['sink_j']) > 0, kind == 'trench')
+
+    def test_a_contact_whose_motion_stops_turns_round_or_tilts_is_refused(self):
+        graph, exchanges, home, faces = world('trench')
+        started = build(group('trench'), graph, exchanges, home, faces, None, **ROCK)['post_record']
+        for row, motion, reason in ((group('trench'), turning(1), 'together'), (started, turning(1), 'together'),
+                                    (group('trench'), turning(.5, .5), 'together'), (started, turning(-1, axis=(0, 1e-9, 1)), 'axis')):
+            with self.subTest(motion=motion), self.assertRaisesRegex(Refused, reason):
+                build(row, dict(graph, trajectory=motion), exchanges, home, faces, None, **ROCK)
+        graph, exchanges, home, faces = world('ridge')
+        with self.assertRaisesRegex(Refused, 'apart'):
+            build(group('ridge'), dict(graph, trajectory=turning(-1)), exchanges, home, faces, None, **ROCK)
+
+    def test_transport_and_heat_step_together_give_every_cell_its_share(self):
+        for kind in ('ridge', 'trench'):
+            _, _, home, faces = world(kind)
+            start = {}
+            for age, entry in enumerate(intervals(kind), 1):
+                with self.subTest(kind=kind, age=age):
+                    books = defaultdict(Q, start)
+                    for (_, giver, taker), heat in entry['transfer_anomaly_j'].items():
+                        books[giver] -= heat
+                        books[taker] += heat
+                    self.assertEqual({c: h for c, h in books.items() if h and c in home},
+                                     {c: _q(h) for c, h in entry['post_record']['h_by_cell'].items()})
+                    for face, heat in entry['group_fields']['flows'].items():
+                        giver, taker = (cell for cell, _ in faces[face][1])
+                        books[giver] -= _q(heat)
+                        books[taker] += _q(heat)
+                    start = held(entry)
+                    self.assertEqual({c: h for c, h in books.items() if h and c in home}, start)
+                    self.assertEqual(entry['post_record']['age'], age)
+                    self.assertEqual(entry['post_record']['layers'][kind]['layer']['age'], age)
+
+    def test_the_layer_warms_the_cold_side_and_sits_near_the_contact(self):
+        for kind in ('ridge', 'trench'):
+            left, right = intervals(kind)[1]['post_record']['layers'][kind]['shares']
+            for part, sign, plate in ((left, 1, 'L'), (right, -1, 'R')):
+                self.assertTrue(all(sign*_q(h) >= 0 for h in part.values()))
+                near, far = (sum(abs(_q(h)) for c, h in part.items() if c[2] == row) for row in 'nf')
+                self.assertGreater(near, 10*far)
+                self.assertEqual({c[0] for c in part}, {plate})
+
+    def test_the_crossing_and_the_sink_are_the_solved_ones(self):
+        for kind in ('ridge', 'trench'):
+            _, _, _, faces = world(kind)
+            record = group(kind)['layers'][kind]['layer']
+            for entry in intervals(kind):
+                record, heat = contact_layer.move(record, TOP, **ROCK)
+                flows, contacts = entry['group_fields']['flows'], entry['post_record']['contacts']
+                self.assertEqual([[f, 1 if faces[f][1][0][0][0] == 'L' else -1] for f, _ in contacts], contacts)
+                self.assertEqual(sorted(f for f, _ in contacts), [f'contact{i}' for i in range(SLICES)])
+                self.assertEqual(sum(sign*_q(flows[f]) for f, sign in contacts), heat['transfer_j'])
+                self.assertEqual(entry['post_record']['layers'][kind]['layer'], record)
+                if kind == 'trench':
+                    self.assertEqual(sum(h for k, h in entry['transfer_anomaly_j'].items() if k[2] == 'finite-stock:slab'),
+                                     heat['sink_j'])
+
+    def test_faster_rock_passes_less_at_a_ridge_and_more_at_a_trench(self):
+        # New rock keeps the plates of a ridge apart; a sinking plate brings fresh cold. The end slices turn slowest.
+        for kind, sign in (('ridge', -1), ('trench', 1)):
+            flows = intervals(kind)[1]['group_fields']['flows']
+            cross = [abs(_q(flows[f'contact{i}'])) for i in range(SLICES)]
+            self.assertGreater(sign*(cross[2]/cross[0]-1), .05)
+            self.assertAlmostEqual(float(cross[2]/cross[3]), 1, 9)
+
+    def test_new_rock_comes_at_its_own_temperature_and_the_difference_from_the_solve_is_reported(self):
+        entry = intervals('ridge')[0]
+        _, heat = contact_layer.move(group('ridge')['layers']['ridge']['layer'], TOP, **ROCK)
+        gap = Q(0)
+        for right, (plate, contrast) in enumerate((('L', 50), ('R', -50))):
+            came = [entry['transfer_anomaly_j'][f'ridge:{plate}{i}', f'finite-stock:new{plate}', f'{plate}{i}n']
+                    for i in range(SLICES)]
+            self.assertEqual(came, [rock/2*contrast*HEAT_CAPACITY for rock in SWEPT])
+            gap += abs(sum(came)-heat['supply_j'][right])
+        self.assertGreater(gap, 0)
+        self.assertEqual(_q(entry['group_fields']['contacts']['ridge']['supply_gap_j']), gap)
+
+    def test_rock_that_sinks_in_another_amount_than_the_solve_has_it_is_reported(self):
+        graph, exchanges, home, faces = world('trench')
+        area = contact_layer.moments(group('trench')['layers']['trench']['layer'])(1)
+        for times in (-.5, -2):                                 # the solve swallows less than the graph sends, or more
+            graph['trajectory'] = turning(times)
+            found = build(group('trench'), graph, exchanges, home, faces, {}, **ROCK)['group_fields']['contacts']['trench']
+            gaps = [sum(SWEPT)-_q(found['top_m'])*v for v in area]
+            self.assertTrue(all((gap > 0) == (times == -.5) for gap in gaps))
+            self.assertEqual(_q(found['sink_gap_j']), max(map(abs, gaps))*100*HEAT_CAPACITY)
+
+    def test_every_face_of_a_cell_with_layer_heat_is_listed_and_other_rock_carries_none(self):
+        for kind in ('ridge', 'trench'):
+            graph, exchanges, _, _ = world(kind)
+            rows = [(t['face_id'], t['donor'], t['receiver']) for t in graph['transfers']]
+            for x in exchanges:
+                ends = 'finite-stock:'+x['stock_id'], x['physical_cell_id']
+                rows.append((x['face_id'], *(ends if x['direction'] == 'supply' else ends[::-1])))
+            first, second = (entry['transfer_anomaly_j'] for entry in intervals(kind))
+            self.assertEqual(set(second), set(rows))
+            if kind == 'ridge':                                 # nothing at the start: these cells only receive
+                self.assertEqual(set(first), set(rows))
+            self.assertEqual((second['base', 'finite-stock:basal:b', 'R0n'], second['nothingempty', 'R0n', 'empty']), (0, 0))
+
+    def test_what_the_walls_do_stays_in_the_ordinary_heat(self):
+        graph, exchanges, home, faces = world('trench')
+        first, plain = intervals('trench')
+        record = copy.deepcopy(first['post_record'])
+        record['Rwall'] = {'old L2n': _enc(Q(10)**22), 'old R4f': _enc(Q(-7))}
+        names = {'old '+cell: cell for cell in home} | {cell: cell for cell in home}
+        slab, basal = ('trench:L2', 'L2n', 'finite-stock:slab'), ('trench:L3', 'L3n', 'finite-stock:slab')
+        walls = dict(W={'L2:1': Q(5), 'R1:1': Q(-8)}, dX={'contact2': Q(3)}, dI={'contact2': Q(4), 'R1:1': Q(1)},
+                     dS={slab: Q(10)**20, basal: Q(-6)})
+        entry = build(record, graph, exchanges, home, faces, names, walls, **ROCK)
+        fields, before = entry['group_fields'], plain['group_fields']
+        # The layer's own part is the same to the last digit.
+        self.assertEqual(entry['post_record']['layers'], plain['post_record']['layers'])
+        self.assertEqual((fields['Hmid'], fields['flows']), (before['Hmid'], before['flows']))
+        self.assertEqual({f: _q(v) for f, v in fields['P'].items()}, {'L2:1': 5, 'R1:1': -7, 'contact2': 7})
+        self.assertEqual({c: _q(v) for c, v in fields['DP'].items()},
+                         {'L2n': 12, 'L2f': -5, 'R1n': -7, 'R1f': 7, 'R2n': -7})
+        self.assertEqual({c: _q(v) for c, v in fields['Hfinal'].items()}, held(entry))
+        self.assertEqual(fields['closed_faces'], ['L2:1', 'R1:1'])
+        # 1.2e14 of 1.0012e17 m3 leaves L2n, and that share of its walls' heat goes with it.
+        brought = float(Q(10)**22*SWEPT[2]/(Q(10)**17+SWEPT[2]))
+        extra = {key: heat-plain['transfer_anomaly_j'][key] for key, heat in entry['transfer_anomaly_j'].items()}
+        extra = {key: heat for key, heat in extra.items() if heat}
+        self.assertEqual(set(extra), {slab, basal})
+        self.assertAlmostEqual(float(extra[slab])/(1e20-brought), 1, 9)
+        self.assertEqual(extra[basal], -6)
+        paid = {cell: _q(v) for cell, v in fields['k'].items()}
+        self.assertEqual(paid, {'L2n': extra[slab], 'L3n': -6})
+        for cell in home:
+            after, middle = (_q(row.get(cell, _enc(Q(0)))) for row in (entry['post_record']['h_by_cell'], fields['Hmid']))
+            self.assertEqual(after+paid.get(cell, 0), middle)
+        self.assertEqual({key: _q(v) for key, v in fields['K'].items()}, extra)
+        self.assertEqual(fields['unpaid'], {})
+        # Before the heat step it holds what it had, less what the sink has now taken in all: exactly dS.
+        self.assertEqual(sum(map(_q, fields['Rpre'].values())), 10**22-7-(10**20-6))
+        self.assertFalse([cell for cell in fields['Rpre'] if cell.startswith('finite-stock')])
+        # The next interval starts from it. A reservoir's part is still there to come back; without dS, the sink takes nothing.
+        after = dict(entry['post_record'], Rwall=dict(fields['Rpre'], **{'finite-stock:basal:b': _enc(Q(3))}))
+        again = build(after, graph, exchanges, home, faces, None, **ROCK)['group_fields']
+        self.assertEqual(sum(map(_q, again['Rpre'].values())), 10**22-7-(10**20-6)+3)
+        self.assertGreater(_q(again['Rpre']['finite-stock:basal:b']), 2)
+        self.assertEqual(set(again['K']), {slab, basal})
+        self.assertEqual({key: -_q(v) for key, v in again['K'].items()}, {key: _q(v) for key, v in again['A'].items()})
+        self.assertEqual((_q(fields['Rpre']['L3n']), _q(fields['Rpre']['R4f'])), (6, -7))
+        self.assertAlmostEqual(float(_q(fields['Rpre']['L2n'])/(10**22-10**20)), 1, 9)
+        with self.assertRaisesRegex(Refused, 'no name in the graph'):
+            build(dict(record, Rwall={'lost': _enc(Q(1))}), graph, exchanges, home, faces, names, **ROCK)
+
+    def test_ordinary_heat_that_could_run_out_is_refused_before_any_rock_moves(self):
+        graph, exchanges, home, faces = world('trench')
+        faces['L2:2'][1].insert(0, ('box', -1))         # a wall whose first cell is the collar's, so heat out of it comes in
+        graph['cells'].extend(dict(cell_id=cell, kind='collar', end_volume_m3=_enc(size))
+                              for cell, size in [('box', Q(10)**17), ('other', Q(10)**16)])
+        record, capacity = group('trench'), Q(10)**17*HEAT_CAPACITY
+        run = lambda coldest, **walls: build(record, graph, exchanges, home, faces, None, walls, coldest, **ROCK)
+        self.assertEqual(run(300, W={'L2:2': 299*capacity})['group_fields']['P'].keys(), {'L2:2'})
+        for walls in (dict(W={'L2:2': -301*capacity}), dict(W={'L2:1': 301*capacity}), dict(dX={'L2:1': -301*capacity}),
+                      dict(dI={'contact2': 302*capacity}),
+                      dict(dS={('trench:L2', 'L2n', 'finite-stock:slab'): 301*capacity})):
+            with self.subTest(**walls), self.assertRaisesRegex(Refused, 'could run out'):
+                run(300, **walls)
+        # A change inside the collar is passed on. Both cells beside that face are the collar's.
+        faces['inside'] = (faces['L2:2'][0], [('box', -1), ('other', 1)])
+        fields = run(300, dI={'inside': 299*capacity})['group_fields']
+        self.assertEqual(fields['P'], {'inside': _enc(299*capacity)})
+        self.assertEqual(fields['DP'], {'box': _enc(299*capacity), 'other': _enc(-299*capacity)})
+        # Combine wall and inner debits, then reverse the inner flow from the smaller cell.
+        run(300, W={'L2:2': 299*capacity}, dI={'inside': capacity-1})
+        with self.assertRaisesRegex(Refused, 'box could run out'):
+            run(300, W={'L2:2': 299*capacity}, dI={'inside': capacity})
+        with self.assertRaisesRegex(Refused, 'other could run out'):
+            run(300, dI={'inside': -30*capacity})
+        for name in ('W', 'dX'):
+            with self.assertRaisesRegex(Refused, "isn't the plates'"):
+                run(300, **{name: {'inside': Q(0)}})
+        # The layer's own heat at the end counts, to the last joule.
+        near = _q(run(300)['post_record']['layers']['trench']['shares'][0]['L2n'])
+        run(300, dX={'contact2': 300*capacity+near-1})
+        with self.assertRaisesRegex(Refused, 'L2n could run out'):
+            run(300, dX={'contact2': 300*capacity+near})
+        # Beyond the layer's reach this cell pays the sink but has neither an end share nor an ordinary face move.
+        home['payer'] = 'L'
+        graph['cells'].append(dict(cell_id='payer', kind='exterior', end_volume_m3=_enc(Q(10)**17)))
+        faces['L1:2'][1].append(('payer', -faces['L1:2'][1][0][1]))
+        exchanges.append(dict(exchanges[1], face_id='far', physical_cell_id='payer'))
+        payment = {('far', 'payer', 'finite-stock:slab'): Q(1)}
+        fields = run(300, dS=payment)['group_fields']
+        self.assertEqual(_q(fields['k']['payer']), 1)
+        self.assertNotIn('payer', fields['Hfinal'])
+        self.assertNotIn('payer', fields['DP'])
+
+    def test_refusals(self):
+        graph, exchanges, home, faces = world('ridge')
+        record = intervals('ridge')[0]['post_record']
+        with self.assertRaisesRegex(Refused, 'no name in the graph'):
+            build(record, graph, exchanges, home, faces, {c: None if c == 'L0n' else c for c in home}, **ROCK)
+        with self.assertRaisesRegex(Refused, 'no name in the graph'):
+            build(record, graph, exchanges, home, faces, {c: 'elsewhere' for c in home}, **ROCK)
+
+    def test_contacts_that_would_share_new_rock_a_sink_or_all_their_faces_are_refused(self):
+        for kind, plates, shared in (('ridge', ['L', 'R'], True), ('trench', ['L', 'R'], True), ('trench', ['R', 'L'], True),
+                                     ('ridge', ['L', 'X'], True), ('ridge', ['X', 'R'], True), ('trench', ['L', 'X'], True),
+                                     ('trench', ['X', 'R'], False), ('trench', ['R', 'X'], False)):
+            with self.subTest(kind=kind, plates=plates):
+                graph, exchanges, home, faces = world(kind)
+                record = group(kind)
+                record['layers']['z'] = dict(record['layers'][kind], plates=plates)
+                with self.assertRaisesRegex(Refused, 'shares its' if shared else 'do not touch'):
+                    build(record, graph, exchanges, home, faces, None, **ROCK)
+
+    def test_cells_keep_their_names_where_the_graph_has_no_others(self):
+        graph, exchanges, home, faces = world('ridge')
+        entry = build(intervals('ridge')[0]['post_record'], graph, exchanges, home, faces, None, **ROCK)
+        self.assertEqual(entry, intervals('ridge')[1])
+
+    def test_one_face_may_lead_into_two_sinks(self):
+        graph, exchanges, home, faces = world('trench')
+        graph['selected_finite_inventory_volumes'].append(dict(graph['selected_finite_inventory_volumes'][2], stock_id='deep'))
+        exchanges.append(dict(exchanges[2], stock_id='deep'))
+        moved = build(group('trench'), graph, exchanges, home, faces, None, **ROCK)['transfer_anomaly_j']
+        _, heat = contact_layer.move(group('trench')['layers']['trench']['layer'], TOP, **ROCK)
+        both = [moved['trench:L2', 'L2n', 'finite-stock:'+stock] for stock in ('slab', 'deep')]
+        self.assertGreater(min(both), 0)
+        self.assertEqual(sum(h for k, h in moved.items() if k[2].startswith('finite-stock')), heat['sink_j'])
+
+    def test_layer_heat_that_rock_carries_through_the_walls_counts_in_the_shares(self):
+        graph, exchanges, home, faces = world('trench')
+        graph['cells'].append(dict(cell_id='box', kind='collar', end_volume_m3=_enc(Q(10)**15)))
+        keys = ('in', 'L0n', 'box'), ('out', 'box', 'R5n')
+        graph['transfers'] += [dict(face_id=f, donor=a, receiver=b, volume_m3=_enc(Q(10)**12)) for f, a, b in keys]
+        record = group('trench')
+        plain = build(record, graph, exchanges, home, faces, None, **ROCK)
+        record['layers']['trench']['layer']['opening'] = [_enc(Q(v)) for v in (5900000, 6000000, 100000)]
+        walls = dict(m=dict(zip(keys, (3*Q(10)**20, -Q(10)**20), strict=True)), I={}, inner_j={'box': 4*Q(10)**20})
+        shut, carried = (build(record, graph, exchanges, home, faces, None, w, **ROCK) for w in (None, walls))
+        whole = lambda entry: [sum(map(_q, part.values())) for part in entry['post_record']['layers']['trench']['shares']]
+        self.assertEqual([a-b for a, b in zip(whole(carried), whole(shut), strict=True)], [-3*10**20, -10**20])
+        self.assertEqual([carried['transfer_anomaly_j'][key] for key in keys], [3*10**20, -10**20])
+        self.assertEqual([plain['transfer_anomaly_j'].get(key, 0) for key in keys], [0, 0])
+        books = defaultdict(Q)
+        for (_, giver, taker), heat in carried['transfer_anomaly_j'].items():
+            books[giver] -= heat
+            books[taker] += heat
+        self.assertEqual({c: h for c, h in books.items() if h and (c in home or c == 'box')},
+                         {c: _q(h) for c, h in carried['post_record']['h_by_cell'].items()})
+        self.assertEqual(books['box'], 4*10**20)
+        # A closed crossing and an open connector. Start from a renamed share and keep the change out of the layer.
+        graph['cells'].extend(dict(cell_id=cell, kind='collar', end_volume_m3=_enc(Q(10)**15))
+                              for cell in ('next', 'right'))
+        faces['tile'] = (faces['L0:2'][0], [('right', -1), ('box', 1)])
+        faces['open'] = (faces['L0:2'][0], [('box', 1), ('next', -1)])
+        record['h_by_cell'] = {'old next': _enc(Q(13))}
+        total = books['box']
+        walls.update(I={'tile': Q(-7)}, dI={'tile': Q(2)}, inner_j={'box': total-12, 'next': Q(18), 'right': Q(7)})
+
+        def joined(births=None):
+            return build(record, graph, exchanges, home, faces, {'old next': 'next'}, walls, births=births, **ROCK)
+
+        entry = joined()
+        fields = entry['group_fields']
+        self.assertEqual(fields['Hmid'], entry['post_record']['h_by_cell'])
+        self.assertEqual(_q(fields['Hmid']['next']), 13)
+        self.assertEqual(_q(fields['Hmid']['box']), total)
+        self.assertEqual({c: _q(fields['Hfinal'][c]) for c in walls['inner_j']}, walls['inner_j'])
+        self.assertEqual([_q(fields['flows'][f]) for f in ('tile', 'open')], [-7, 5])
+        self.assertEqual(fields['closed_faces'], ['tile'])
+        self.assertEqual(fields['DP'], {'right': _enc(Q(2)), 'box': _enc(Q(-2))})
+        walls['I']['tile'] = Q(0)
+        with self.assertRaisesRegex(Refused, 'does not balance'):
+            joined()
+        walls['inner_j'].update(box=total-5, right=Q(0))
+        fields = joined()['group_fields']
+        self.assertEqual(fields['closed_faces'], ['tile'])
+        self.assertNotIn('tile', fields['flows'])
+        # Conduction alone. Both collar cells still need their incident rock rows, even with zero anomaly.
+        graph['transfers'] = [row for row in graph['transfers'] if row['face_id'] not in ('in', 'out')]
+        graph['transfers'] += [dict(face_id='tile', donor=a, receiver=b, volume_m3=_enc(Q(1)))
+                               for a, b in (('box', 'right'), ('right', 'box'))]
+        right_size = 10**15 + Q(1, 7)
+        graph['cells'][-1]['end_volume_m3'] = _enc(right_size)
+        births = {cell: Q(0 if plate == 'L' else 100) for cell, plate in home.items()}
+        births.update(box=Q(0), right=Q(200, 3), next=Q(50))
+        bounds = {cell: (Q(0), Q(100)) for cell in ('box', 'next', 'right', 'L0n')}
+        walls = dict(I={'tile': Q(-7)}, inner_j={'box': Q(6), 'next': Q(0), 'right': Q(7)},
+                     share_bounds_k=bounds)
+        entry = joined(births)
+        fields = entry['group_fields']
+        self.assertEqual([entry['transfer_anomaly_j']['tile', a, b]
+                          for a, b in (('box', 'right'), ('right', 'box'))], [0, 0])
+        self.assertEqual(_q(fields['flows']['tile']), -7)
+        sizes = dict(box=10**15, right=right_size)
+        self.assertEqual({c: _q(v) for c, v in fields['capacity_j_k'].items()},
+                         {c: HEAT_CAPACITY*sizes.get(c, 10**17) for c in fields['Hfinal']})
+        self.assertEqual({c: _q(v) for c, v in fields['birth_temperature_k'].items()},
+                         {c: births[c] for c in fields['Hfinal']})
+        self.assertEqual(fields['share_bounds_k'], {c: [_enc(Q(0)), _enc(Q(100))] for c in ('box', 'right')})
+        record['layers']['trench']['layer']['opening'] = None
+        with self.assertRaisesRegex(Refused, 'exactly one contact with an opening'):
+            build(record, graph, exchanges, home, faces, None, dict(m={keys[0]: Q(1)}), **ROCK)
+
+    def test_basal_return_is_mixed_before_transport_and_stays_out_of_thermal_cells(self):
+        from atlas_tectonics._private.integration.coupling.s8_layer import _validate_proved_pair
+        from atlas_tectonics._private.integration.heat.contact_streams import aggregate_basal, extract
+
+        graph, exchanges, home, faces = world('trench')
+        graph['cells'].append(dict(cell_id='box', kind='collar', end_volume_m3=_enc(Q(10)**15)))
+        graph['selected_finite_inventory_volumes'][-1].update(
+            start_volume_m3=_enc(Q(5)), end_volume_m3=_enc(Q(5)),
+            stock_lineage=dict(kind='finite-basal-reservoir', physical_cell_id='block'))
+        graph['native_directed_volumes'] = dict(faces=[dict(face_id='base', side='z0', upper=0)])
+        exchanges[-1]['physical_cell_id'] = 'box'
+        exchanges.append(dict(exchanges[-1], face_id='back', direction='export'))
+        index = _index_transfers(graph, exchanges)
+        streams = extract(graph, index, home, faces, {}, {'box': 0}, Q(100))
+        record = dict(group('trench'), birth_time_s=_enc(Q(0)), provenance={})
+        record['layers']['trench']['layer']['opening'] = [_enc(Q(v)) for v in (5900000, 6000000, 100000)]
+        node = 'finite-stock:basal:b'
+        incoming = {('back', 'box', node): Q(10)}
+        basal = aggregate_basal(streams, index, record, {'trench': incoming}, incoming_error_j={})
+        walls = dict(m=incoming, basal=basal, I={}, inner_j={'box': Q(-5)})
+        entry = contact_build.build(record, graph, index, home, faces, None, Q(1000), walls, **ROCK)
+        post = entry['post_record']
+        self.assertEqual(_q(post['h_by_cell'][node]), 5)
+        self.assertEqual(post['basal_by_lineage'], basal.basal_by_lineage)
+        self.assertEqual(entry['transfer_anomaly_j']['base', node, 'box'], 5)
+        self.assertEqual(_q(entry['group_fields']['Hmid']['box']), -5)
+        for key in ('Hmid', 'Hfinal', 'capacity_j_k'):
+            self.assertNotIn(node, entry['group_fields'][key])
+        proof = _validate_proved_pair({}, entry, valid_keys=index[4], dup_keys=index[5], geom_kinds=index[1])
+        self.assertIsInstance(proof, tuple, proof)
+        self.assertEqual(proof[6], {node})
+
+    def test_heat_that_leaves_with_rock_at_zero_is_charged(self):
+        for kind, left, drift in (('trench', -2, -1), ('ridge', 2, 1.5)):       # the contact moves over the base too
+            with self.subTest(kind=kind):
+                graph, exchanges, home, faces = world(kind)
+                graph['trajectory'] = turning(left, left+(1 if kind == 'trench' else -1))
+                cuts = {}
+                run = lambda: build(group(kind), graph, exchanges, home, faces, None, cuts=cuts, **ROCK)
+                charge = lambda: _q(run()['group_fields']['contacts'][kind]['left_out_estimate_j'])/HEAT_CAPACITY
+                plain = charge()                    # five m3 come in from the base, and next to nothing from an empty cell
+                self.assertAlmostEqual(float(plain), 5*100, 9)
+                graph['cells'].append(dict(cell_id='box', kind='collar', end_volume_m3=_enc(Q(10)**15)))
+                graph['transfers'].append(dict(face_id='in', donor='L0n', receiver='box', volume_m3=_enc(Q(7))))
+                self.assertAlmostEqual(float(charge()-plain), 7*100, 9)         # the collar's own limit isn't known here
+                # A matching volume alone cannot identify an exit. The two turns use opposite rims.
+                rim = 'L0n:rim0' if left > 0 else 'L0n:rim1'
+                ring, owners = faces[rim]
+                turn = turned(graph, 'L')
+                rock = owners[0][1]*contact_cells.carried(turn, ring)
+                self.assertGreater(rock, 1e6)
+                exchanges.append(dict(face_id='out', physical_cell_id='L0n', volume_m3=_enc(Q(rock)+5), stock_id='basal:b',
+                                      direction='export'))
+                self.assertAlmostEqual(float(charge()-plain)/(100*(rock+5)+700), 1, 9)
+                cuts['L0n', 'finite-stock:basal:b'] = rim
+                near = 100*contact_cells.left_out(run()['post_record']['layers'][kind]['layer'], np.array([-1., 0, 0]), turn,
+                                                  turn/left*drift, [ring])
+                self.assertLess(near, 50*rock)
+                self.assertAlmostEqual(float(charge()-plain)/(near+1200), 1, 9)     # and 5 m3 the face doesn't explain
+                cuts.clear()
+                for lost in ('L0n:rim', ''):        # that face has gone, or all of them, as where no rock is left
+                    for name in [name for name, (_, cells) in faces.items() if [cell for cell, _ in cells] == ['L0n']]:
+                        if name.startswith(lost):
+                            del faces[name]
+                    self.assertAlmostEqual(float(charge()-plain)/(100*(rock+5)+700), 1, 9)
+
+    def test_a_ridges_heat_that_reaches_the_trenchs_sink_is_charged_to_the_ridge(self):
+        # L sinks under R in the lower slices and spreads from B in the upper ones.
+        graph, exchanges, home, faces = world('trench')
+        graph['selected_finite_inventory_volumes'] += world('ridge')[0]['selected_finite_inventory_volumes'][:2]
+        exchanges += [row for row in world('ridge')[1] if row['physical_cell_id'][1:] in ('3n', '4n', '5n')]
+        home |= {cell: 'B' for cell in home if cell[0] == 'R' and cell[1] in '345'}
+        record = group('trench')
+        record['layers']['ridge'] = dict(group('ridge')['layers']['ridge'], plates=['L', 'B'])
+        graph['trajectory'] = turning(-20, -19)
+        graph['trajectory']['segments'][-1]['plate_angular_velocity_rad_s']['B'] = turning(-21)['segments'][-1][
+            'plate_angular_velocity_rad_s']['L']
+        done = build(record, graph, exchanges, home, faces, None, **ROCK)
+        charged, (left, right, new) = done['group_fields']['contacts'], (turned(graph, plate) for plate in 'LRB')
+        # Past the trench, which moves with R, go L's rock and the ridge, halfway between L and B.
+        want = 100*contact_cells.left_out(done['post_record']['layers']['ridge']['layer'], np.array([-1., 0, 0]), left-right,
+                                          (left+new)/2-right, [faces[f'contact{i}'][0] for i in range(3)])
+        self.assertGreater(want, 10**6)
+        self.assertAlmostEqual(float(_q(charged['ridge']['left_out_estimate_j'])/HEAT_CAPACITY)/want, 1, 3)
+        self.assertLess(_q(charged['trench']['left_out_estimate_j']), 10**3*HEAT_CAPACITY)
+
+    def test_birth_field_books_signed_windows_and_what_the_rock_carries(self):
+        from atlas_tectonics._private.integration.heat import contact_field, contact_tiles
+        if __package__:
+            from .test_contact_paths import field
+            from .test_contact_tiles import face
+        else:
+            from test_contact_paths import field
+            from test_contact_tiles import face
+
+        graph, exchanges, home, faces = world('trench')
+        graph['trajectory'] = turning(2, 1)
+        # Place the trench at +X with normal +Y at birth, then turn the
+        # end mesh with R. The fixed tile added below stays at Y=0.
+        angle = turned(graph, 'R')[2]
+        c, s = math.cos(angle), math.sin(angle)
+        frame = np.array([[-s, c, 0], [c, s, 0], [0, 0, -1]])
+        faces = {k: (ring @ frame, owners) for k, (ring, owners) in faces.items()}
+        graph['selected_finite_inventory_volumes'][-1]['stock_lineage'] = dict(
+            kind='finite-basal-reservoir', physical_cell_id='block')
+        graph['native_directed_volumes'] = dict(faces=[
+            dict(face_id='tile', side=None, lower=0, upper=4, signed_volume_m3=_enc(Q(2)))])
+        graph['cells'].extend(dict(cell_id=c, kind='collar', index=i, end_volume_m3=_enc(Q(10)**15))
+                              for c, i in [('a', 0), ('e', 4)])
+        graph['transfers'].append(dict(face_id='tile', donor='a', receiver='e', volume_m3=_enc(Q(2))))
+        faces['tile'] = face(5900000, 5900002, 'ea')
+        wall = 'L0n:rim0'
+        faces[wall][1].append(('a', -1))
+        other = 'R0n:rim0'
+        faces[other][1].insert(0, ('e', 1))
+        record = group('trench')
+        record['layers']['trench']['layer']['opening'] = [_enc(Q(v)) for v in (5853500, 6191000, 250000)]
+        sink = 'trench:L2', 'L2n', 'finite-stock:slab'
+        parts = [dict(kind='contact', target='contact1'), dict(kind='sink', target=sink)]
+        near = [dict(kind='wall', target=wall, window=w) for w in [(0., .5), (.5, 1.)]]
+        outside = [dict(target=wall, wall='x+', y_m=(-100000., -60000.), span_m=(-125000., 0.), window=(0., 1.)),
+                   dict(target=other, wall='y+', x_m=(5891000., 6041000.), z_m=(-125000., 0.), window=(0., 1.))]
+        interior = field(0., dz=-2.)
+        interior.power = interior.power*1e-7
+
+        def incoming(wall, point, fraction, clock):
+            np.testing.assert_array_equal(wall, 3)
+            return 1480+fraction, np.zeros_like(point), 1., 0.
+
+        def solved(layer, **data):
+            value, slope = data['inner'](5966000., 20., 125000., .5)
+            self.assertAlmostEqual(float(value), 1480.5)
+            self.assertAlmostEqual(slope[2], .5*(1-6e-7*float(DURATION/HEAT_CAPACITY)))
+            self.assertEqual(_q(layer['opening'][0]), 5891000)
+            self.assertEqual(data['top_m'], TOP)
+            self.assertEqual(data['turned'](.5), float(TOP/RING[1])/2)
+            self.assertEqual([p['key'] for p in data['patches']], [0, 1, 2, 3])
+            self.assertEqual(trial.tiles.tiles['tile'][0], -1)
+            step = SimpleNamespace(start=0., end=1., cuts=([5891000., 6191000.], [-1., 1.], [-125000., 125000.]),
+                                   at=lambda x, *_: (np.full(x.shape, 3.), None))
+            with patch.object(contact_tiles.FixedTiles, '__call__', lambda tiles, now: seen.append((tiles, now))):
+                data['watch'](step)
+            self.assertEqual(seen.pop(), (trial.tiles, step))
+            self.assertEqual(trial.rock.sides, dict(L=0, R=1))
+            trial.tiles.by_face['tile'] = Q(7), Q(-2)
+            return contact_field.Solved(dict(enumerate((10., -2., 11., 13.))), {})
+
+        def targets(sheet, tiles, streams):
+            heat = tiles.by_face['tile'][0]-streams.m['tile', 'a', 'e']
+            return {'a': heat, 'e': -heat}, dict.fromkeys('ae', (Q(0), Q(100)))
+
+        seen = []
+        trial = contact_tiles.BirthTrial(interior, parts, targets, Q(100), None, None, plates='LR', incoming=incoming)
+        with patch.object(contact_field, 'solve', solved), patch.object(contact_tiles, 'birth_walls', return_value=(near, outside)):
+            result = build(record, graph, exchanges, home, faces, None, dict(field=trial), **ROCK)
+        fields = result['group_fields']
+        # The X+ tail uses source cell (Y,Z,X)=(0,0,1), the Y+ end uses (1,0,0).
+        depth = 2/3*math.sqrt(float(contact_layer.DIFFUSED)/math.pi)
+        tail = Q(1e-7*float(DURATION)*(40000*125000)*depth)
+        end = Q(4e-7*float(DURATION)*(150000*125000)*depth)
+        self.assertEqual({k: _q(v) for k, v in fields['P'].items()},
+                         {wall: -8-tail, other: end, 'contact1': -11, 'tile': -2})
+        self.assertEqual(set(trial.outside.error_j), {wall, other})
+        self.assertEqual(_q(fields['flows']['tile']), 7)
+        self.assertEqual(_q(fields['k']['L2n']), 13)
+        # Halfway between the plates at the contact, and 3 K from the walls. Only the supply from the reservoir is unknown.
+        self.assertAlmostEqual(float(result['transfer_anomaly_j']['tile', 'a', 'e']/HEAT_CAPACITY), 2*(50+3), 5)
+        self.assertAlmostEqual(float(_q(fields['contacts']['trench']['stream_gap_j'])/HEAT_CAPACITY), 5*100, 9)
+        self.assertEqual(trial.carried.bound, {('tile', 'a', 'e'): False})
+
+        # Even a converging pair must refuse an end mesh at the wrong angle.
+        graph['trajectory'] = turning(1, 0)
+        with self.assertRaisesRegex(Refused, 'trench at'):
+            build(record, graph, exchanges, home, faces, None, dict(field=trial), **ROCK)
+
+        # Mirror Y and reverse spin. The plates still converge, but the sinking plate is now at +Y.
+        mirrored = {k: (ring[::-1] * [1, -1, 1], owners) for k, (ring, owners) in faces.items()}
+        graph['trajectory'] = turning(-2, -1)
+        with self.assertRaisesRegex(Refused, 'trench at'):
+            build(record, graph, exchanges, home, mirrored, None, dict(field=trial), **ROCK)
+
+    def test_carried_heat_counts_only_in_the_contact_with_the_opening(self):
+        # L sinks under R in the lower slices and spreads from B in the upper ones.
+        graph, exchanges, home, faces = world('trench')
+        graph['cells'].append(dict(cell_id='box', kind='collar', end_volume_m3=_enc(Q(10)**15)))
+        graph['transfers'].append(dict(face_id='in', donor='L0n', receiver='box', volume_m3=_enc(Q(10)**12)))
+        graph['selected_finite_inventory_volumes'] += world('ridge')[0]['selected_finite_inventory_volumes'][:2]
+        exchanges += [row for row in world('ridge')[1] if row['physical_cell_id'][1:] in ('3n', '4n', '5n')]
+        home |= {cell: 'B' for cell in home if cell[0] == 'R' and cell[1] in '345'}
+        record = group('trench')
+        record['layers']['trench']['layer']['opening'] = [_enc(Q(v)) for v in (5900000, 6000000, 100000)]
+        record['layers']['ridge'] = dict(group('ridge')['layers']['ridge'], plates=['L', 'B'])
+        shut, carried = (build(record, graph, exchanges, home, faces, None, walls, **ROCK)['post_record']['layers']
+                         for walls in (None, dict(m={('in', 'L0n', 'box'): Q(10)**20}, I={}, inner_j={'box': Q(10)**20})))
+        whole = lambda layers, name: [sum(map(_q, part.values())) for part in layers[name]['shares']]
+        self.assertEqual(whole(carried, 'ridge'), whole(shut, 'ridge'))
+        self.assertEqual(whole(shut, 'trench')[0]-whole(carried, 'trench')[0], 10**20)
+
+
+class Produce(unittest.TestCase):
+    """The same ridge from a packed mesh, whose cells and faces have hashes for names."""
+
+    def setUp(self):
+        graph, exchanges, home, faces = world('ridge')
+        self.name = name = lambda text: hashlib.sha256(text.encode()).hexdigest()
+        point = lambda p: [_enc(Q(float(v))) for v in p]
+        one, middle = _enc(Q(1)), [_enc(Q(0))]*3
+        record = dict(schema='test.v1', support_tables={}, faces=[
+            dict(face_id=name(f), centroid_m=middle, area_vector_m2=middle, owners=[name('mesh '+c) for c, _ in cells],
+                 vertices_m=[point(p) for p in ring]) for f, (ring, cells) in faces.items()], cells=[
+            dict(cell_id=name('mesh '+c), logical_cell_id=name(c), plate_id=plate, volume_m3=one, centroid_m=middle,
+                 faces=[[name(f), sign] for f, (_, cells) in faces.items() for o, sign in cells if o == c])
+            for c, plate in home.items()])
+        cut = next(f for f in record['faces'] if f['face_id'] == name('L0n:rim0'))
+        cut['reservoir_cut'] = dict(cell_id=name('base'), axis=0, end=1)
+        outward = faces['L0n:rim0'][1][0][1]*contact_cells.carried(turned(graph, 'L'), faces['L0n:rim0'][0])
+        exchanges.append(dict(face_id='out', physical_cell_id='L0n', volume_m3=_enc(Q(outward)), stock_id='basal:b',
+                              direction='export'))
+        self.outward = outward
+        self.exchanges = exchanges
+        self.budget = WorkBudget(1 << 30)
+        meta, arrays = mesh_tables.pack_mesh(record, support_writer=None, budget=self.budget)
+        view = mesh_tables.CompactMesh(meta, arrays, support_reader=None, expected_geometry_id=meta['geometry_id'],
+                                       budget=self.budget)
+        for row in graph['cells']:
+            row['cell_id'] = name(row['cell_id'])
+        for row in graph['transfers']:
+            row['donor'], row['receiver'] = name(row['donor']), name(row['receiver'])
+        for row in exchanges:
+            row['physical_cell_id'] = name(row['physical_cell_id'])
+        # The origin solver consumes the closed graph. Keep the prescribed end cells and recover their starts.
+        change = defaultdict(Q)
+        for row in graph['transfers']:
+            change[row['donor']] -= _q(row['volume_m3'])
+            change[row['receiver']] += _q(row['volume_m3'])
+        for row in exchanges:
+            received = _q(row['volume_m3']) * (1 if row['direction'] == 'supply' else -1)
+            change[row['physical_cell_id']] += received
+            change[row['stock_id']] -= received
+        for row in graph['cells']:
+            row['start_volume_m3'] = _enc(_q(row['end_volume_m3']) - change[row['cell_id']])
+        for row in graph['selected_finite_inventory_volumes']:
+            row['end_volume_m3'] = _enc(_q(row['start_volume_m3']) + change[row['stock_id']])
+        def energy(volume, kelvin):
+            return dict(enthalpy_j=_enc(_q(volume)*HEAT_CAPACITY*kelvin))
+        cells = [dict(cell_id=r['cell_id'], exact=energy(r['start_volume_m3'], 1000)) for r in graph['cells']]
+        stocks = [dict(stock_id=r['stock_id'], kind=r['stock_kind'], volume_m3=r['start_volume_m3'],
+                       exact=energy(r['start_volume_m3'], 1000)) for r in graph['selected_finite_inventory_volumes']]
+        stocks[-1]['lineage'] = dict(kind='finite-basal-reservoir', physical_cell_id=name('base'))
+        self.inputs = dict(mesh=SimpleNamespace(_compact=view), cell_map=None, transfer_index=_index_transfers(graph, exchanges),
+                           state=dict(cells=cells, finite_stock_state=dict(stocks=stocks)),
+                           source_flow_stage=SimpleNamespace(duration_s=DURATION), cancel=None,
+                           material=SimpleNamespace(conductivity_w_m_k=CONDUCTIVITY, density_kg_m3=3300, heat_capacity_j_kg_k=1200))
+        self.graph = graph
+
+    def produce(self, active, triggers=None, **history):
+        from contextlib import nullcontext
+        with nullcontext() if self.budget is None else _ResizableLease(self.budget) as lease:
+            proved, refused, self.origins = contact_build.produce(
+                dict(sources={}, active=active, retired={}, **history), self.graph, triggers_by_pair=triggers,
+                lease=lease, **self.inputs)
+            return proved, refused
+
+    def test_a_packed_mesh_gives_the_same_layers(self):
+        used = self.budget.reserved_bytes
+        proved, refused = self.produce({'g': group('ridge'), 'still': dict(age=3)})
+        self.assertEqual(refused, {})
+        self.assertEqual(set(proved), {'g'})
+        fields = proved['g']['group_fields']
+        self.assertEqual(set(fields['birth_temperature_k']), set(fields['Hfinal']))
+        self.assertEqual(_q(fields['birth_temperature_k'][self.name('L0n')]), 0)
+        self.assertEqual(_q(self.origins['origin_rounding_k']), 0)
+        self.assertEqual(_q(self.origins['next_origin_rounding_k']), Q(1, 2**61))
+        self.assertIn('finite-stock:basal:b', self.origins['retained_origins'])
+        lost = proved['g']['group_fields']['contacts']['ridge']['left_out_estimate_j']
+        self.assertLess(_q(lost)/HEAT_CAPACITY, 50*self.outward)
+        there, here = (entry['post_record']['layers']['ridge'] for entry in (proved['g'], intervals('ridge')[0]))
+        self.assertEqual(there['layer'], here['layer'])
+        for mine, plain in zip(there['shares'], here['shares'], strict=True):
+            self.assertEqual(set(mine), {self.name(cell) for cell in plain})
+            for cell, heat in plain.items():
+                self.assertAlmostEqual(float(_q(mine[self.name(cell)])/_q(heat)), 1, 12)
+        self.assertEqual(self.budget.reserved_bytes, used)
+
+    def test_a_refusal_leaves_the_other_groups_their_proofs_and_what_was_folded_back_is_left_alone(self):
+        old = group('ridge')
+        old['layers']['ridge']['layer']['age'] = 333
+        proved, refused = self.produce({'g': group('ridge'), 'old': old})
+        self.assertEqual((set(proved), set(refused)), ({'g'}, {'old'}))
+        self.assertIn('interval 334', refused['old'][0])
+        self.assertEqual(self.produce({'old': old}), ({}, refused))
+        self.assertIsNone(self.origins)
+        for triggers in ({'old': ['x']}, {'late': ['x']}):
+            proved, refused = self.produce({'g': group('ridge'), 'old': dict(old, members=['late'])}, triggers)
+            self.assertEqual((set(proved), refused), ({'g'}, {}))
+        self.assertEqual(self.produce({'g': group('ridge')}, {'ridge': ['x']}), ({}, {}))
+
+    def test_it_works_without_a_budget_or_members(self):
+        self.budget = None
+        alone = group('ridge')
+        del alone['members']
+        self.assertEqual(set(self.produce({'g': alone})[0]), {'g'})
+
+    def test_an_older_group_cannot_restart_its_origins(self):
+        older = dict(group('ridge'), age=1)
+        self.assertEqual(self.produce({'g': older}), ({}, {'g': ['missing committed origins after birth']}))
+        self.assertIsNone(self.origins)
+
+    def test_a_missing_collar_keeps_its_plate_origins_for_the_other_group(self):
+        other = dict(group('trench'), group_id='other')
+        other['layers']['trench'] = born(
+            SimpleNamespace(kind='trench', left_plate_id='B', right_plate_id='C', subducting_side='left'),
+            dict(B=40, C=80), RING, new_k=None, opening=(5891000, 6191000, 300000))
+        home, faces, basal = contact_build.read(self.inputs['mesh']._compact, {'L', 'R'})
+        home[self.name('R5f')], home[self.name('R4f')] = 'B', 'C'
+        with patch.object(contact_build, 'read', return_value=(home, faces, basal)):
+            proved, refused = self.produce({'g': group('ridge'), 'other': other})
+        self.assertEqual(refused, {'other': ['missing collar solution']})
+        self.assertEqual(set(proved), {'g'})
+        expected = 40+60*SWEPT[5]/(2*10**17)
+        self.assertLessEqual(abs(_q(self.origins['retained_origins'][self.name('R5f')])-expected), Q(1, 2**61))
+
+    def test_history_follows_the_retained_mixture_and_an_idle_reservoir(self):
+        size = _enc(Q(8))
+        self.graph['selected_finite_inventory_volumes'].append(
+            dict(stock_id='idle', stock_kind='reservoir', start_volume_m3=size, end_volume_m3=size))
+        self.inputs['state']['finite_stock_state']['stocks'].append(
+            dict(stock_id='idle', kind='reservoir', volume_m3=size, lineage={},
+                 exact=dict(enthalpy_j=_enc(8*HEAT_CAPACITY*723))))
+        self.inputs['transfer_index'] = _index_transfers(self.graph, self.exchanges)
+        first, refused = self.produce({'g': group('ridge')})
+        self.assertFalse(refused)
+        prior = self.origins
+        self.assertEqual(_q(prior['retained_origins']['finite-stock:idle']), 723)
+        # Repeat the same closed rows to isolate the history handoff from changes of geometry.
+        second, refused = self.produce({'g': first['g']['post_record']}, **prior)
+        self.assertFalse(refused)
+        self.assertEqual(set(second), {'g'})
+        self.assertEqual(_q(self.origins['origin_rounding_k']), Q(1, 2**61))
+        self.assertEqual(_q(self.origins['next_origin_rounding_k']), Q(1, 2**60))
+        cell = self.name('R0n')
+        self.assertGreater(_q(self.origins['retained_origins'][cell]), _q(prior['retained_origins'][cell]))
+
+    def test_start_floor_uses_issued_inventory_and_whole_source_before_any_fold(self):
+        start = self.inputs['state']
+        stock = start['finite_stock_state']['stocks'][0]
+        # 50 K of new rock above the left plate. Its whole source must pay, even for a tiny supply.
+        stock['exact']['enthalpy_j'] = _enc(50*HEAT_CAPACITY*_q(stock['volume_m3']))
+        self.assertEqual(self.produce({'g': group('ridge')}), ({}, {'g': ['non-positive ordinary heat at start']}))
+        stock['exact']['enthalpy_j'] = _enc(800*HEAT_CAPACITY*_q(stock['volume_m3']))
+        first, second = self.graph['cells'][:2]
+        first.update(kind='collar', index=0)
+        v = _q(first['start_volume_m3'])*HEAT_CAPACITY
+        stage = SimpleNamespace(inventory=SimpleNamespace(array=lambda key: np.array([float(320*v)])))
+        # One hot group folding away cannot fund another group's positive share.
+        debit_capacity = _q(second['start_volume_m3'])*HEAT_CAPACITY
+        groups = {i: dict(h_by_cell={'parent': _enc(k*debit_capacity)}) for i, k in enumerate((750, -700))}
+        seeds = {}
+        floor = lambda: contact_build._coldest(groups, start, self.graph, {'parent': second['cell_id']},
+                                              {}, self.inputs['transfer_index'], stage, seeds=seeds)
+        self.assertEqual(floor(), 250)
+        self.assertEqual(seeds[first['cell_id']], Q(float(320*v))/v)
+        del groups[0]
+        self.assertEqual(floor(), Q(float(320*v))/v)
+        basal = start['finite_stock_state']['stocks'][-1]
+        basal['exact']['enthalpy_j'] = _enc(200*HEAT_CAPACITY*_q(basal['volume_m3']))
+        self.assertEqual(floor(), 200)
+
+
+if __name__ == '__main__':
+    unittest.main()

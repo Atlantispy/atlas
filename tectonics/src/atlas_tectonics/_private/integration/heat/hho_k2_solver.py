@@ -95,8 +95,11 @@ def _face_counts(nf,inc_total):
 
 
 @contextmanager
-def assemble(geometry,conductivity,*,budget,cancel=None):
-    """Create one local stiffness store. The caller retains the geometry."""
+def assemble(geometry,conductivity,*,budget,closed=frozenset(),cancel=None):
+    """Create one local stiffness store. The caller retains the geometry.
+
+    No heat crosses the inner faces named in ``closed``.
+    """
     _check(cancel)
     nc,nf = len(geometry._cells),_face_count(geometry._incidence)
     width = inc_total = bound = 0
@@ -164,7 +167,10 @@ def assemble(geometry,conductivity,*,budget,cancel=None):
         cells.bind(store)
         first = np.array([linked[0][0] for linked in geometry._incidence])
         last = np.array([linked[-1][0] for linked in geometry._incidence])
-        owner = NS(cells=cells,K_store=store,walls=walls,first=first,last=last,
+        open_faces = np.flatnonzero(first != last)
+        if closed:
+            open_faces = open_faces[[geometry._face_ids[j] not in closed for j in open_faces]]
+        owner = NS(cells=cells,K_store=store,walls=walls,first=first,last=last,open_faces=open_faces,
                    face_ids=geometry._face_ids,budget=budget,conductivity=k)
         try:
             yield owner
@@ -474,10 +480,10 @@ class _FactorBlocks(_Table):
 
 
 def _topology(a, mask, stack, cancel, op_lease):
-    ef = np.flatnonzero(a.first != a.last)
+    ef = a.open_faces
     size = 6 * len(ef)
     index = np.full(len(mask), -1, np.int64 if size > _INDEX32_MAX else np.int32)
-    perm = region_order(a, cancel)
+    perm = region_order(a, ef, cancel)
     ef_ord = ef[perm]
     del perm
     index[ef_ord] = np.arange(len(ef), dtype=index.dtype)

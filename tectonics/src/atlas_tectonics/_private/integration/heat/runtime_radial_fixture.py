@@ -167,18 +167,18 @@ def capture_ale_replay(path, *, partition, interval, native, projection, directe
 
 @contextmanager
 def radial_differential_fixture(*, budget=None, reference_pa=0., pressure_space='q1',
-                                material_quadrature=False):
+                                material_quadrature=False, capture_birth=False):
     """Prepare a fresh source; dual admission is explicit, never a save migration."""
     budget = WorkBudget(256 << 20) if budget is None else budget
     original = list(F.physical_source(budget))
     original[-1] = (-.5, 1., -2.)
     yield from _build_differential_fixture(original, budget=budget, reference_pa=reference_pa,
-        pressure_space=pressure_space, material_quadrature=material_quadrature)
+        pressure_space=pressure_space, material_quadrature=material_quadrature, capture_birth=capture_birth)
 
 
 @contextmanager
 def differential_fixture_for_world(world, *, budget=None, reference_pa=0., pressure_space='q1',
-                                   material_quadrature=False, preset=None):
+                                   material_quadrature=False, preset=None, capture_birth=False):
     """The fixture's preparation on a validated seeded world instead of the fixed radial-differential source."""
     budget = WorkBudget(256 << 20) if budget is None else budget
     physics = _preset_physics(preset, world)
@@ -186,7 +186,7 @@ def differential_fixture_for_world(world, *, budget=None, reference_pa=0., press
     with F.seeded_physical_source(world, budget, **source_kwargs) as (source, layout):
         yield from _seeded_fixture(world, source, layout, budget=budget, reference_pa=reference_pa,
                                    pressure_space=pressure_space, material_quadrature=material_quadrature,
-                                   physics=physics)
+                                   physics=physics, capture_birth=capture_birth)
 
 
 def _seeded_fixture(world, source, layout, physics=None, **options):
@@ -229,7 +229,7 @@ def _below(value):
 
 def _build_differential_fixture(original, *, budget, reference_pa, pressure_space, material_quadrature,
                                 cells=(2, 2, 2), radius_m=10., depth_range_m=(0., 3.), plate_ids=('A', 'B'),
-                                reservoir_depth_m=Q(1, 4), seeded=None, physics=None):
+                                reservoir_depth_m=Q(1, 4), seeded=None, physics=None, capture_birth=False):
     # plan_preparation.load_preparation cuts this text at the initial funding line; keep that line verbatim.
     nx, ny, nz = cells
     top, bottom = depth_range_m
@@ -331,7 +331,7 @@ def _build_differential_fixture(original, *, budget, reference_pa, pressure_spac
             creep_match=dict(creep_law_id=creep_id, law=law.record()),
             volume_map=volume_map,
             basal_side='z0', budget=budget, component_registry=registry,
-            material_quadrature=material_quadrature) as owner, \
+            material_quadrature=material_quadrature, capture_birth=capture_birth) as owner, \
              PreparedRegionalCollar3D(native, volume_map, ((0, 0),)*3,
                 budget=budget, component_registry=registry) as collar:
             initial_funding = fund(source, owner, collar, budget)

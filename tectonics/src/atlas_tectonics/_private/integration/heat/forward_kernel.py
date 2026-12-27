@@ -54,7 +54,7 @@ import sys
 import threading
 from time import perf_counter
 from types import MethodType, SimpleNamespace
-from typing import cast
+from typing import NamedTuple, cast
 
 from atlas_tectonics._private.integration.heat import geometry_inventory as GEOMETRY
 from atlas_tectonics._private.integration.heat import low_geometry_kernel as LOW_GEOMETRY
@@ -255,21 +255,34 @@ def _forward_info(info, began, amount, proof, refinements, small_counts):
     return info
 
 
+class Layers(NamedTuple):
+    """Heat that thin contact layers carry apart from the mesh.
+
+    The call's own energies are then the background, without the layers' share.
+    """
+    closed: frozenset       # the contact faces: no background heat crosses them
+    old: list               # energy of each cell with its layers' share, J
+    moves: dict             # exact energy the layers send through an inner face, outward from its first cell, J
+    background: object = None  # loaded background B (after _unround), J
+    delta: object = None       # exact signed split rounding Q(Etr) - Q(B) - Hmid per cell, J
+
+
 def _direct_boundary(boundary):
     return all(kind != 'power' or float(value) == 0 for kind, value in boundary.values())
 
 
 def _direct(geometry, old, capacity, dt, source, boundary, k, target, budget, check,
-            stage, work, sealed_output, counts, coarse_policy, *, release_cells=False):
+            stage, work, sealed_output, counts, coarse_policy, *, release_cells=False, layers=None):
     from . import hho_k2_solver as high, hho_k2_finish as inward
 
     keep = work.stack.enter_context
+    closed = frozenset() if layers is None else layers.closed
     # LOW reads nothing the high operator produces: where the call can use a worker, one child computes it
     # while this process assembles, and is ended before the prepare and solve stages.
     with FUNCTIONS.PARALLEL.low_beside(geometry, k, boundary, old, capacity, dt, source, target, budget,
-                                       check) as beside:
+                                       check, closed) as beside:
         stage('heat-hho-assemble')
-        with high.assemble(geometry, k, budget=budget, cancel=beside.check(check)) as assembly:
+        with high.assemble(geometry, k, budget=budget, closed=closed, cancel=beside.check(check)) as assembly:
             beside.join(check)
             if release_cells and beside.done and FUNCTIONS.PARALLEL.strict():   # else LOW may yet be computed here
                 geometry._release_cells()
@@ -292,12 +305,13 @@ def _direct(geometry, old, capacity, dt, source, boundary, k, target, budget, ch
         stage('prepare-issued-metric-low')
         low = beside.take(budget, keep, check)
         if low is None:
-            prepared = keep(GEOMETRY.prepare_low(geometry, k, boundary, budget=budget, cancel=check)).value
+            prepared = keep(GEOMETRY.prepare_low(geometry, k, boundary, budget=budget, closed=closed,
+                                                 cancel=check)).value
             if release_cells:
                 geometry._release_cells()
             stage('heat-low-predictor')
             low = keep(LOW.solve(prepared, old, capacity, dt, source, target=target,
-                                 budget=budget, cancel=check)).value
+                                 budget=budget, closed=bool(closed), cancel=check)).value
             walls, weights, face_ids = (prepared['boundary'], [r['conductance'] for r in prepared['rows']],
                                         prepared['face_ids'])
             temperature = low['temperature']
@@ -309,13 +323,21 @@ def _direct(geometry, old, capacity, dt, source, boundary, k, target, budget, ch
                 LOW._solves[at] += count
             walls, weights, face_ids = dict(low['boundary']), low['conductances'], list(geometry._face_ids)
             temperature, = low['temperature']
+    layer_facts = {}
+    if closed:
+        # A part with one exact temperature carries no heat. The high solve leaves rounding there, which FINISH
+        # could not book: every such cell already sits at the edge of its allowed range.
+        uniform = [f for f, (i, j, _) in enumerate(low['faces']) if j is not None and low['uniform_cells'][i]]
+        layer_facts['layers'] = dict(closed=len(closed), zeroed_transfers=sum(1 for f in uniform if transfers[f]))
+        transfers[uniform] = 0.
     stage('finish-conservative-ledger')
     issue, info = inward.finish(old, capacity, dt, source, walls,
                                 low['energy'], low['faces'], weights,
                                 temperature, transfers, face_ids,
                                 low_residual=low['residual_exact'], target=target, budget=budget,
-                                cancel=check, _sealed_output=sealed_output)
+                                cancel=check, _sealed_output=sealed_output, layers=layers)
     result = keep(issue).value
+    info.update(layer_facts)
     info.update(facts := dict(route='direct_hho_k2', workers=1, k_used=iterations, direct_coarse_solver=solver,
                               actual_lu_nnz=fill, krylov_basis=krylov_basis, heat_stores=heat_stores,
                               low_beside=beside.record,
@@ -326,7 +348,7 @@ def _direct(geometry, old, capacity, dt, source, boundary, k, target, budget, ch
 
 
 def _run(geometry, old, capacity, dt, source, boundary, k, target, budget, check, stage, observe, issued=False,
-         owned_guard=False, counts=None, sealed_output=None, saves=None, coarse_policy=None):
+         owned_guard=False, counts=None, sealed_output=None, saves=None, coarse_policy=None, layers=None):
     """Own all producer frames until success; return before final union transfer.
 
 The outer ``advance`` frame never borrows producer temporaries. On an escaping
@@ -335,6 +357,19 @@ frame disappears before the returned result graph replaces its entire stack.
 """
     from atlas_tectonics._private.integration.heat import gmp_resources as R
     from threadpoolctl import threadpool_limits
+    if layers is not None:
+        if any(kind == 'temperature' or float(value) for kind, value in boundary.values()):
+            raise ValueError('Contact layers need insulated outer walls')
+        unknown = (layers.closed | layers.moves.keys()).difference(
+            fid for fid, linked in zip(geometry._face_ids, geometry._incidence, strict=True) if len(linked) == 2)
+        if unknown:                             # an old mesh's face would silently drop its heat
+            from .hho_k2_finish import LayersUnplaced
+            raise LayersUnplaced(sorted(unknown))
+
+    def direct_only():
+        if layers is not None:
+            raise ValueError('Contact layers take only the direct heat route')
+
     began = perf_counter()
     # Same protective orchestration inventory as F6: snapshots, boundary sets,
     # sources and the finite ladder's owner/metadata references. Numerical stage
@@ -369,12 +404,14 @@ frame disappears before the returned result graph replaces its entire stack.
         # #91 Slice B: when the complete finish issue is saved, restore it before geometry, order, or predictors.
         saved_issue = None if saves is None else saves.take_finish('issue', budget, check=check)
         if saved_issue is not None:
+            direct_only()
             stage('finish-conservative-ledger')
             result, info = FINISH._restore_issue(saved_issue, len(old), work, budget, check, began, amount, saves)
             return SPARSE.P.OwnedSolve((result, _forward_info(info, began, amount, None, [], None)), work)
         # The saved pair is in original order. A LOW-only restore still needs the inverse map for HIGH.
         pair = None if saves is None else saves.take('low-high', budget=budget, check=check)
         if pair is not None:
+            direct_only()
             retain(budget.reserve(SAVES.held(pair), category='heat-saved-predictors'))
             saves.taken.append('low-high')
             normalized = LOW_GEOMETRY.normalised_boundary(geometry, boundary, cancel=check)
@@ -386,7 +423,8 @@ frame disappears before the returned result graph replaces its entire stack.
                 with threadpool_limits(1):
                     return _direct(geometry, old, capacity, dt, source, boundary, k, target,
                                    budget, check, stage, work, sealed_output, counts, coarse_policy,
-                                   release_cells=issued)
+                                   release_cells=issued, layers=layers)
+            direct_only()
             if taken is not None:
                 retain(budget.reserve(SAVES.held(taken), category='heat-saved-predictors'))
                 saves.taken.append('low')
@@ -652,7 +690,7 @@ A class whose module is not loaded cannot have made the hook, so nothing is impo
 
 def advance(geometry, old, capacity, dt, source, boundary, *, conductivity,
             absolute_residual_target, budget, cancelled=None, observe=None, _issued_inputs=None,
-            _sealed_output=None, _predictor_saves=None, coarse_policy=None):
+            _sealed_output=None, _predictor_saves=None, coarse_policy=None, _layers=None):
     """Return a compact owner of (sealed result, diagnostics), with fixed physics.
 
 Caller inputs/native metric stay caller-owned and immutable. Both routes
@@ -702,7 +740,7 @@ work; no old-generation credit precedes independent output admission.
     try:
         raw = _run(geometry, old, capacity, dt, source, boundary, Q(value),
                    absolute_residual_target, budget, check, stage, observe, issued, owned_guard, counts,
-                   _sealed_output, saves, coarse_policy)
+                   _sealed_output, saves, coarse_policy, _layers)
         try:
             # _run has gone: no omitted LOW/HIGH/prepared/proof temporaries survive
             # in a producer frame when its entire old stack closes atomically.

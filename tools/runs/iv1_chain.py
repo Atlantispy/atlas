@@ -2144,6 +2144,7 @@ class Chain:
         self.attempt = Path(profile['output_directory'])
         self.store = Path(profile['store_directory'])
         self.transport_method = 'implicit-upwind'  # run A creates a new root with this default
+        self.s8_root = False
         self.queries = workspace/profile['completed_query_directory']
         self.journal_dir = Path(config['journal_directory']).absolute()
         self.env = {}                                   # built after the pre-checks, inside the journaled try
@@ -4215,6 +4216,7 @@ class Chain:
         attempt = str(self.attempt.resolve())
         spec = {'schema': OR.SPEC_SCHEMA, 'gate_path': str(OR.gate_path(attempt, mode, n)), 'attempt': attempt,
                 'transport_method': self.transport_method,
+                **({'s8-layer-v1': True} if self.s8_root else {}),
                 'stage': mode, 'interval': n, 'profile_sha256': self.profile_sha,
                 'launcher': OG.process_identity(os.getpid()), 'launcher_nonce': secrets.token_hex(32),
                 'timeout_seconds': settings['wait_seconds'][mode], 'wait_basis': settings['wait_basis']}
@@ -4417,10 +4419,11 @@ class Chain:
             else:
                 root_receipt, root_sha = self.stage('root')
                 self.transport_method = root_receipt.get('published_root', {}).get('transport_method') or 'implicit-upwind'
+                self.s8_root = root_receipt.get('published_root', {}).get('s8-layer-v1', False)
                 stored = root_receipt.get('initial_measurement_store')
                 require(type(stored) is dict and is_sha(stored.get('sha256')) and type(stored.get('filename')) is str,
                         'run A does not name its measurement store')
-                seed = (root_sha, stored['sha256'])
+                seed = None if self.s8_root else (root_sha, stored['sha256'])
                 self.stage('interval', seed=seed)
                 start_k = 2
             for k in range(start_k, intervals + 1):

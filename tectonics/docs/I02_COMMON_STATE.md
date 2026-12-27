@@ -145,10 +145,43 @@ finite-strain time gates:
 | Work and heat | 2.46e-5 | 1e-4 | met |
 | Plastic history, worst point | 3.89e-4 | 1e-4 | **missed by 3.9 times** |
 
-So 256 steps are not shown to be enough for the plastic history of that case. Every change
-was smaller than from 64 to 128 steps. The point with the largest history change and its
-cause were not identified. The run had no independent reference solution, no second
-depth resolution and no compression case.
+Every change was smaller than from 64 to 128 steps.
+
+The same case was later run with 256, 512 and 1,024 steps on `v0.1.0.dev693`. A separate
+solver then integrated the same 128-point equations through time, which gives an estimate
+of the time-step error itself:
+
+| Steps | Largest plastic-history error | Gate | All five gates |
+| --- | --- | --- | --- |
+| 256 | 1.70e-4 | 1e-4 | **missed, on history only** |
+| 512 | 4.63e-5 | 1e-4 | met |
+| 1,024 | 1.20e-5 | 1e-4 | met |
+
+For this case, 256 steps miss the plastic-history gate and 512 meet it. We divide the
+largest absolute error by the column's largest gain. The error peaks at 14.2 km reference
+depth. The step-count comparison shows a gradual build-up whose cause remains unknown.
+Tightening the separate solver's tolerance tenfold changed plastic history by at most
+1.7e-8 on the same normalised scale.
+
+The separate solver also repeated the case with 16, 32, 64 and 128 points in each layer.
+A result counts as settled if each doubling at least halves the change. At 32 points,
+the difference from 128 points plus the last change is:
+
+| Quantity | Share of the 128-point value | Limit | Settled |
+| --- | --- | --- | --- |
+| Logarithmic stretch | 1.09e-4 | 3e-3 | yes |
+| Work of the driving force | 1.21e-4 | 3e-3 | yes |
+| Heat | 3.64e-5 | 1e-2 | yes |
+| Thermal energy | 1.56e-4 | 1e-2 | yes |
+| Mean plastic history | 4.91e-4 | 1e-2 | yes |
+| Final stretching speed | 2.64e-4 | 3e-3 | **no: the last change is 0.58 of the one before** |
+
+These are comparisons between grids, not proven bounds. The first table's worst point was
+not compared between grids.
+
+This covers one extending case. It does not test the shared equations or inputs, geometry
+feedback, other durations, compression or stronger weakening, so it gives no general
+minimum step count or grid.
 
 ## 5. Ownership, units and bases
 

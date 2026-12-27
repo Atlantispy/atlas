@@ -9,6 +9,7 @@ growth estimate is used. Selected GMP is gated when the method is invoked.
 JSON views follow resources r4; the metric decode is released after its one
 cell-order check instead of being carried through projection and issuance.
 """
+from fractions import Fraction
 from itertools import zip_longest
 import sys
 
@@ -25,7 +26,17 @@ def _hex(value):
     return [hex(int(value.numerator)), hex(int(value.denominator))]
 
 
-def _encode(record, exact, geometry, ordered_cell_ids, arrays, state_id, dt, cancel, record_scope=None, *, issued_inputs=False):
+def _layer_values(record, bundled, field):
+    raw = getattr(record, field) if bundled else record.get(field)
+    if raw is None:
+        return None
+    if bundled:
+        return raw
+    return tuple(Fraction(int(n), int(d)) for n, d in raw)
+
+
+def _encode(record, exact, geometry, ordered_cell_ids, arrays, state_id, dt, cancel, record_scope=None, *,
+            issued_inputs=False, layer_loaded=None, layer_delta=None):
     from atlas_tectonics._private.integration.heat.finish_issue_owned import _IssuedSealBundle
     bundled = type(record) is _IssuedSealBundle
     metadata = dict(schema=PUBLIC.PROJECTED_SNAPSHOT,
@@ -46,6 +57,14 @@ def _encode(record, exact, geometry, ordered_cell_ids, arrays, state_id, dt, can
         exact_source_energy_j=_hex(exact['source_total']),
         exact_outward_boundary_energy_j=_hex(exact['outward']),
         accounting='Native storage residual is TOTAL public residual; signed exact face amounts are not projected to binary64.')
+    if layer_loaded is not None:
+        metadata['layer_loaded_enthalpy_j'] = (
+            list(map(_hex, layer_loaded)) if record_scope is None
+            else HEAT_LEDGER.exact_rows(layer_loaded, record_scope, lambda: R.check(cancel)))
+    if layer_delta is not None:
+        metadata['layer_split_delta_j'] = (
+            list(map(_hex, layer_delta)) if record_scope is None
+            else HEAT_LEDGER.exact_rows(layer_delta, record_scope, lambda: R.check(cancel)))
     # Native projection has already checked and captured these sequences. Its
     # owner stays live until the independent immutable snapshot is admitted.
     if not issued_inputs:
@@ -123,6 +142,14 @@ def _project(result, geometry, *, cell_ids, enthalpy_j, capacity_j_k, source_w,
         exact = numerical.value
         groups = tuple(exact[key] for key in ('new', 'public', 'canonical'))
         groups += ((exact['target'], exact['source_total'], exact['outward']),)
+        from atlas_tectonics._private.integration.heat.finish_issue_owned import _IssuedSealBundle
+        bundled = type(record) is _IssuedSealBundle
+        layer_loaded = _layer_values(record, bundled, 'layer_loaded_enthalpy_j')
+        layer_delta = _layer_values(record, bundled, 'layer_split_delta_j')
+        if layer_loaded:
+            groups += (layer_loaded,)
+        if layer_delta:
+            groups += (layer_delta,)
         # Native mpq getters can allocate part copies. Fund those from owned
         # object allocation before inspecting bit lengths in the codec plan.
         largest = max(sys.getsizeof(value) for group in groups for value in group)
@@ -132,7 +159,7 @@ def _project(result, geometry, *, cell_ids, enthalpy_j, capacity_j_k, source_w,
                                              HEAT_LEDGER.compact_codec_bytes(exact, R, budget, cancel), cancel=cancel,
                                              category='private-heat-projection-actual-codec'))
         projected = _encode(record, exact, geometry, ordered, arrays, state_id, dt, cancel, record_scope,
-                            issued_inputs=issued_inputs)
+                            issued_inputs=issued_inputs, layer_loaded=layer_loaded, layer_delta=layer_delta)
         if result._sealed is not blob or geometry.geometry_id != INDEXED.metric_identity(geometry, cancel=cancel):
             raise ValueError('Private result or actual metric identity changed during projection')
         projected['metadata']['projection_resource_policy'] = dict(

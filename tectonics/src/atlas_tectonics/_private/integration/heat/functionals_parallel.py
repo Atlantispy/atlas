@@ -2626,7 +2626,7 @@ class _LowBeside:
         self.pool = self.worker = self.folder = None
         self.done, self.looked = False, 0.
 
-    def start(self, geometry, k, boundary, old, capacity, dt, source, target, budget, check):
+    def start(self, geometry, k, boundary, old, capacity, dt, source, target, budget, check, closed=frozenset()):
         """Start the child if the call can use one. Returns why not, or None."""
         import decimal
         import psutil
@@ -2703,7 +2703,7 @@ class _LowBeside:
             with _filed(open, inputs, 'wb') as stream:
                 # The step's own vectors go whole, as the objects they are: one number a cell.
                 _put_rows(stream, 'head', [dict(k=k, old=old, capacity=capacity, dt=dt, source=source, target=target,
-                                                geometry_id=geometry.geometry_id)], check, budget=budget)
+                                                closed=closed, geometry_id=geometry.geometry_id)], check, budget=budget)
                 for name, rows in (('boundary', list(boundary.items())), ('face_ids', face_ids),
                                    ('incidence', incidence), ('cells', picked)):
                     _put_rows(stream, name, rows, check, budget=budget)
@@ -2898,10 +2898,12 @@ def _low_worker():
                                    geometry_id=head['geometry_id'], _cells=[
                                        (None, None, faces, None, None, normals, distances)
                                        for faces, normals, distances in given.pop('cells')])
-        prepared = low_geometry_kernel.prepare_geometry(geometry, head['k'], dict(given.pop('boundary', ())))
+        prepared = low_geometry_kernel.prepare_geometry(geometry, head['k'], dict(given.pop('boundary', ())),
+                                                        closed=head['closed'])
         geometry = None
         with low_solver_kernel.solve(prepared, head['old'], head['capacity'], head['dt'], head['source'],
-                                     target=head['target'], budget=WorkBudget(hello['ledger'])) as solved:
+                                     target=head['target'], budget=WorkBudget(hello['ledger']),
+                                     closed=bool(head['closed'])) as solved:
             low = solved.value
 
             def wire_conductance(value):
@@ -2919,6 +2921,7 @@ def _low_worker():
                                    ('residual_exact', low['residual_exact']), ('temperature', [low['temperature']]),
                                    ('report', [low_solver_kernel.report()]),
                                    ('conductances', conductances),
+                                   ('uniform_cells', low.get('uniform_cells', ())),
                                    ('energy', low['energy']), ('faces', low['faces'])):
                     _put_rows(stream, name, rows, lambda: None)
         os.replace(hello['result']+'.part', hello['result'])

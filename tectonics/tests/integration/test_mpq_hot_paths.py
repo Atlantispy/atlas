@@ -111,6 +111,7 @@ def _snapshot_bundle(streamed=False):
     class _Heat:
         result_id = 'heat-1'
         _snapshot = SimpleNamespace(_metadata=heat_meta)
+        _result = SimpleNamespace(_contact_history=None)
 
         def descriptor(self):
             return heat_meta
@@ -604,7 +605,7 @@ class MpqHelperAndTrapTests(unittest.TestCase):
                     source=SimpleNamespace(result_id='s1', source_stage=SimpleNamespace(source_audit=SimpleNamespace(result_id='a1'))),
                     finite_proposal=None, measure_audit=b'{}',
                 )
-                heat = SimpleNamespace(result_id='hr-1', array=lambda _k: np.array([1.0], dtype=np.float64),
+                heat = SimpleNamespace(result_id='hr-1', _result=SimpleNamespace(_contact_history=None), array=lambda _k: np.array([1.0], dtype=np.float64),
                                        reference=lambda: {}, plan_descriptor=lambda: {})
                 collar = SimpleNamespace(state=SimpleNamespace(
                     result_id='col1',

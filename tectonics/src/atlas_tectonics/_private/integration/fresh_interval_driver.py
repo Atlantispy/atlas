@@ -213,7 +213,7 @@ def preparation_ids(case, owner):
 
 def admission(m, *, budget, artifacts, phase, measurements=None, initial_workers=0, before_measurements=None,
               launch_load=None, observe_heat_width=None, start_state=True, keep_workers=False,
-              transport_method='implicit-upwind'):
+              transport_method='implicit-upwind', s8_footprints=None):
     """r9's deterministic admission with r9's execution contexts and measurement cache open.
 
     A plain function returning the context manager, not a decorated one: the loaded-source
@@ -228,7 +228,7 @@ def admission(m, *, budget, artifacts, phase, measurements=None, initial_workers
     ``before_measurements``: called once, after the fixture and the partition and before
     the store opens; a reader copies its producer's store there. The store's path and contents
     are this function's alone: a seeded store is the runner's copy, made before the store opens.
-    ``start_state``: when False (successor intervals), skip initial partition, initial metrics,
+    ``start_state``: when False (restored roots and successor intervals), skip initial partition, initial metrics,
     and initial spatial owner creation because CollarWorkflow.open restores the owner from the
     sealed root.
     """
@@ -236,7 +236,8 @@ def admission(m, *, budget, artifacts, phase, measurements=None, initial_workers
                                       measurements=measurements, initial_workers=initial_workers,
                                       before_measurements=before_measurements, launch_load=launch_load,
                                       observe_heat_width=observe_heat_width, start_state=start_state,
-                                      keep_workers=keep_workers, transport_method=transport_method)
+                                      keep_workers=keep_workers, transport_method=transport_method,
+                                      s8_footprints=s8_footprints)
 
 
 # A2: queries per Plan09 admission batch (the pool accepts 1 to 64; its default is 16).
@@ -245,7 +246,7 @@ INITIAL_BATCH_JOBS = 64
 
 def _admission(m, *, budget, artifacts, phase, measurements=None, initial_workers=0, before_measurements=None,
                launch_load=None, observe_heat_width=None, start_state=True, keep_workers=False,
-               transport_method='implicit-upwind'):
+               transport_method='implicit-upwind', s8_footprints=None):
     # Plan09 eight-worker initial admission (R1): producers, and since o2 the ordinary reader. 0 = serial (an overlap
     # reader, Plan11 section 4).
     from atlas_tectonics.integration.parallel.initial_parallel import initial_ceiling
@@ -265,8 +266,11 @@ def _admission(m, *, budget, artifacts, phase, measurements=None, initial_worker
     with m.J.I.F.FUNCTIONS.PARALLEL.chosen_again(again), \
             m.ExecutionContext('reference') as reference_execution, \
             m.ExecutionContext('scipy') as heat_execution, \
-            m.radial_differential_fixture(budget=budget, **FIXTURE) as case:
+            m.radial_differential_fixture(budget=budget, **FIXTURE,
+                **({} if s8_footprints is None else dict(capture_birth=True))) as case:
         if not start_state:
+            # Restoring bypasses initial_spatial_owner, which declares these for the joined report.
+            case['created_tracers'] = CREATED_TRACERS
             yield SimpleNamespace(case=case, reference_execution=reference_execution,
                                   heat_execution=heat_execution)
             return
@@ -290,7 +294,7 @@ def _admission(m, *, budget, artifacts, phase, measurements=None, initial_worker
             measurements(statistics, bounds)            # the store is closed: its bytes are final
         with m.spatial.initial_spatial_owner(case, partition, bounds, mesh, created_tracers=CREATED_TRACERS,
                 measure_policy=dict(m.D.POLICY, **case.get('measure_policy_widths', {})), heat_method=m.J.METHOD,
-                transport_method=transport_method) as owner:
+                transport_method=transport_method, s8_footprints=s8_footprints) as owner:
             yield SimpleNamespace(case=case, current=current, partition=partition, owner=owner,
                                   reference_execution=reference_execution, heat_execution=heat_execution,
                                   initial_parallel=None if initial_pass is None else dict(initial_pass.report))
@@ -314,6 +318,7 @@ def published_root(workflow, store, a):
     root = json.loads(workflow._root)
     return {'workflow_id': workflow.workflow_id, 'root_key': root['key'], 'kind': root['kind'],
             'transport_method': _owner_method(root),
+            **({'s8-layer-v1': True} if 's8-layer-v1' in (root.get('exterior_owner') or {}) else {}),
             'sequence': root['sequence'], 'inspect': workflow.inspect(), 'producer_pid': os.getpid(),
             'root_metadata_sha256': json_sha256(root),
             'store_limits': asdict(store.limits), 'store_compression': asdict(store.compression),
@@ -322,7 +327,7 @@ def published_root(workflow, store, a):
 
 
 def create_root(m, *, open_store, budget, artifacts, phase, finish_root, measurements=None,
-                transport_method='implicit-upwind'):
+                transport_method='implicit-upwind', s8_footprints=None):
     """Run A: admit and create the sequence-0 root on a fresh compact store; nothing advances.
 
     RC1 derives a fresh root's workflow ID from the collar plan, the funding and
@@ -336,7 +341,7 @@ def create_root(m, *, open_store, budget, artifacts, phase, finish_root, measure
     _seed_pinned()
     with admission(m, budget=budget, artifacts=artifacts, phase=phase,
                    measurements=measurements, initial_workers=initial_admission_workers(), keep_workers=True,
-                   transport_method=transport_method) as a:
+                   transport_method=transport_method, s8_footprints=s8_footprints) as a:
         collar, funding = a.case['collar'], a.case['funding']
         workflow_id = m.Workflow._identity(collar, funding,
                                            m.Workflow._exterior_inputs(a.owner, collar, funding, budget))
@@ -347,6 +352,20 @@ def create_root(m, *, open_store, budget, artifacts, phase, finish_root, measure
             _require(workflow.workflow_id == workflow_id and workflow.inspect()['intervals'] == 0,
                      'a fresh root must be sequence zero under the admission workflow ID')
             return finish_root(workflow, store, published_root(workflow, store, a))
+
+
+def _root_options(store, root):
+    """Resolve trimmed run receipts once, without changing the published identity."""
+    if 'transport_method' in root:
+        return root
+    saved = store.metadata(root['root_key'])
+    return {**root, 'transport_method': _owner_method(saved),
+            's8-layer-v1': 's8-layer-v1' in (saved.get('exterior_owner') or {})}
+
+
+def _open_root(m, a, store, root, budget):
+    return m.Workflow.open(store, root['workflow_id'], a.case['collar'], a.case['owner'],
+                           a.case['funding'], budget=budget, exterior_owner=getattr(a, 'owner', None))
 
 
 def reopen_root(m, *, store, expected_root, budget, artifacts, phase, measurements=None,
@@ -360,14 +379,16 @@ def reopen_root(m, *, store, expected_root, budget, artifacts, phase, measuremen
     ``measurements``: see admission.
     """
     _seed_pinned()
-    if transport_method is None:
-        transport_method = _saved_method(store, expected_root) or 'implicit-upwind'
-    with admission(m, budget=budget, artifacts=artifacts, phase=phase,
+    expected_root = _root_options(store, expected_root)
+    restore = expected_root.get('s8-layer-v1', False)
+    transport_method = transport_method or expected_root['transport_method'] or 'implicit-upwind'
+    with admission(m, start_state=not restore, budget=budget, artifacts=artifacts, phase=phase,
                    measurements=measurements, initial_workers=initial_admission_workers(),
                    transport_method=transport_method) as a:
         phase('reopen-adopted-fresh-root')
-        with m.Workflow.open(store, expected_root['workflow_id'], a.case['collar'], a.case['owner'],
-                             a.case['funding'], budget=budget, exterior_owner=a.owner) as workflow:
+        with _open_root(m, a, store, expected_root, budget) as workflow:
+            if restore:
+                a.owner = workflow._exterior_owner
             found = published_root(workflow, store, a)
             before = found.pop('inspect')
             return {**{name: found[name] for name in ROOT_IDENTITY}, 'inspect': before}
@@ -410,16 +431,28 @@ def advance_first_interval(m, *, store, expected_root, budget, artifacts, phase,
             _require(configured >= 2, f'Matched ordinary interval deferred: configured heat workers {configured}; '
                                      'required minimum 2 ' + ('at the heat stage' if again else 'before geometry'))
 
-    if transport_method is None:
-        transport_method = _saved_method(store, expected_root) or 'implicit-upwind'
+    expected_root = _root_options(store, expected_root)
+    restore = expected_root.get('s8-layer-v1', False)
+    transport_method = transport_method or expected_root['transport_method'] or 'implicit-upwind'
     with samples_saved(), guard.check3.forward(budget, [name for _, name in _stages(m)
                                       if name != 'actual-differential-geometry']), \
-            admission(m, budget=budget, artifacts=artifacts, phase=phase,
+            admission(m, start_state=not restore, budget=budget, artifacts=artifacts, phase=phase,
                    measurements=measurements, initial_workers=width, launch_load=load,
                    observe_heat_width=observe_heat_width, transport_method=transport_method) as a, \
             m.geometry_observer.observe(guard, stages, ticks, joined=m.joined,
                                         geometry=m.G.enclose_differential_ale) as end_mesh_scope, \
-            m.threadpool_limits(1), query_checkpoints(a.heat_execution) as checkpoints:
+            m.threadpool_limits(1), query_checkpoints(a.heat_execution) as checkpoints, ExitStack() as root_scope:
+        def open_for_advance(scope):
+            batch = scope.enter_context(ExitStack())
+            batch.enter_context(store.store_set.read_batch())
+            workflow = scope.enter_context(_open_root(m, a, store, expected_root, budget))
+            return batch, workflow
+
+        if restore:
+            # Pressure uses the original issued exterior stock. Keep its reopen and advance in one read batch.
+            a.current, a.partition = m.spatial.initial_partition(a.case, **INITIAL_PARTITION)
+            saved_root = open_for_advance(root_scope)
+            a.owner = saved_root[1]._exterior_owner
         _bind_record_scope(store, a.owner, budget)
         record['selector_gate_before_advance'] = m.prepared_interval_driver.selector_gate(m.PF)
         save()
@@ -445,10 +478,8 @@ def advance_first_interval(m, *, store, expected_root, budget, artifacts, phase,
         def prepared(driver, pressure, datum, **extra):
             TIMING.checkpoint('pressure-and-force-selection-complete')
             phase('prepare-actual-force-selected-interval')
-            with ExitStack() as batch, ExitStack() as opened:
-                batch.enter_context(store.store_set.read_batch())
-                workflow = opened.enter_context(m.Workflow.open(store, expected_root['workflow_id'],
-                    a.case['collar'], a.case['owner'], a.case['funding'], budget=budget, exterior_owner=a.owner))
+            with ExitStack() as opened:
+                batch, workflow = saved_root if restore else open_for_advance(opened)
                 found = published_root(workflow, store, a)
                 before = found.pop('inspect')
                 record['root_reproduced'] = {name: found[name] for name in ROOT_IDENTITY}

@@ -613,7 +613,9 @@ def reopen_fresh_interval(profile, *, sources, guard, record, save, producer, mo
             requested = 0                                   # nothing is measured, so no pool
             # Overlap admits before the producer gate. Only the launcher knows the method then.
             source_root = overlap_spec if overlap_spec is not None else producer['root']
+            restore = source_root.get('s8-layer-v1', False)
             admission = FRESH.admission(m, budget=budget, artifacts=output, phase=guard.phase, initial_workers=requested,
+                start_state=not restore,
                 before_measurements=seed, transport_method=source_root.get('transport_method') or 'implicit-upwind',
                 measurements=lambda statistics, bounds: seeded.update(measured=statistics['snapshots']-seeded['seed_snapshots']))
             if overlap_spec is not None:
@@ -631,7 +633,7 @@ def reopen_fresh_interval(profile, *, sources, guard, record, save, producer, mo
                 record['memory_before_open_pending'] = SG.child_admit(start_gate, MONITOR.free_memory())
                 save()
             # o2 C2: the admission route actually used (never keyed initial_parallel: chain driver :881).
-            report = a.initial_parallel
+            report = None if restore else a.initial_parallel
             admission_record = record['initial_admission'] = {'requested_workers': requested,
                 'route': 'parallel' if report and report.get('opened') and report.get('adopted', 0) > 0 else 'serial',
                 'report': None if report is None else {k: (v if v is None or isinstance(v, (bool, int, float, str))
@@ -664,16 +666,25 @@ def reopen_fresh_interval(profile, *, sources, guard, record, save, producer, mo
                 record.update(view_digest=view.catalog_digest, accepted_catalog_digest=view.accepted_catalog_digest)
                 checks['pending_file_verified'] = True
                 token = store.change_token()
-                require(FRESH.preparation_ids(a.case, a.owner) == root['preparation_ids'],
-                        'independently rebuilt runtime, plans or owner differ from run A')
-                checks['source_bound_admission'] = True
+                def check_preparation():
+                    require(FRESH.preparation_ids(a.case, a.owner) == root['preparation_ids'],
+                            'runtime, plans or owner differ from run A')
+                    checks['source_bound_admission'] = True
+
+                if not restore:
+                    check_preparation()
                 from atlas_tectonics._private.codecs import compact_contracts
                 compact_contracts.open_proofs = True    # the full core's open proves; never off (N-2)
                 guard.phase('independent-open-fresh-workflow')
                 # One store-set read batch for the whole stage: one file check before, one after.
                 with WG.collect_proofs(store) as proofs, view.read_batch(), m.Workflow.open(
                         store, runner['workflow_id'], a.case['collar'], a.case['owner'], a.case['funding'],
-                        budget=budget, exterior_owner=a.owner) as workflow:
+                        budget=budget, exterior_owner=None if restore else a.owner) as workflow:
+                    if restore:
+                        a.owner = workflow._exterior_owner
+                        check_preparation()
+                        admission_record.update(route='restored-from-root',
+                            source_bound_admission='runtime and plans rebuilt, spatial owner restored from committed root')
                     found = FRESH.published_root(workflow, store, a)
                     checks['root_identity'] = True
                     table = WG.WidthTable(producer['interval'])

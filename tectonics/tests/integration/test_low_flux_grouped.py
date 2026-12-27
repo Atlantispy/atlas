@@ -245,7 +245,7 @@ class LowFluxGroupedTests(unittest.TestCase):
             ):
                 results[route] = LOW._solve(
                     prepared, old, capacity, 1.0, source, target='1e-12', budget=None,
-                    workspace=None, cancel=None, observe=None,
+                    workspace=None, closed=False, cancel=None, observe=None,
                 )
             if route == 'gmp':
                 self.assertEqual(seen_exact, [(True, type(None), None)])

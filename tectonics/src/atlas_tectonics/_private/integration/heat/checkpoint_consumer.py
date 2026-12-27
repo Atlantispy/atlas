@@ -55,9 +55,11 @@ def _projected(meta):
     return rule
 
 
-def _in_bounds(ar, projected, e, c, t, low, high):
-    """One cell: exact stock within c*[low, high]; stored temperature by the snapshot's rule."""
+def _in_bounds(ar, projected, e, c, t, low, high, delta=None):
+    """One cell: exact stock within c*[low, high] (+ delta if split); stored temperature by the snapshot's rule."""
     bottom, top = ar.op('multiply', c, low), ar.op('multiply', c, high)
+    if delta is not None:
+        bottom, top = ar.op('add', bottom, delta), ar.op('add', top, delta)
     if ar.less(e, bottom) or ar.less(top, e):
         return False
     if projected:
@@ -83,6 +85,16 @@ def _equations(ar, meta, geometry, arrays, plan, dt):
         ar.put(source_array, at, ar.op('multiply', timestep, s))
         ar.put(loaded, at, ar.op('add', e, source_array[1][at]))
     source = source_array[1]
+    has_layer_split = 'layer_loaded_enthalpy_j' in meta
+    if has_layer_split:
+        bg_loaded = ar.decoded_array(meta['layer_loaded_enthalpy_j'], n)
+        deltas = ar.decoded_array(meta['layer_split_delta_j'], n)
+        hull_loaded = ar.array(n)
+        for at, (e, s) in enumerate(zip(bg_loaded, source, strict=True)):
+            ar.put(hull_loaded, at, ar.op('add', e, s))
+    else:
+        deltas = None
+        hull_loaded = None
     zero = ar.G.mpq(0)
     plus, minus = [[zero] for _ in range(n)], [[] for _ in range(n)]    # outward_cells = 0 + out - in
     outward = ar.G.mpq(0)
@@ -109,11 +121,14 @@ def _equations(ar, meta, geometry, arrays, plan, dt):
                 if not ar.equal(amount, ar.op('multiply', timestep, ar.decode(float(value)))):
                     raise ValueError('Stored prescribed outward physical transfer changed')
                 ar.put(loaded, at, ar.op('subtract', loaded[1][at], amount))
+                if hull_loaded is not None:
+                    ar.put(hull_loaded, at, ar.op('subtract', hull_loaded[1][at], amount))
     ar.cell_sums(plus, minus, into=outward_cells)
     del plus, minus    # same values as held: drop them first, then credit held at its last use
     ar.release_arrays(held[1])
     hull = ar.array(n+wall_at)
-    for at, (e, c) in enumerate(zip(loaded[1], cap, strict=True)):
+    hull_src = loaded[1] if hull_loaded is None else hull_loaded[1]
+    for at, (e, c) in enumerate(zip(hull_src, cap, strict=True)):
         ar.put(hull, at, ar.op('divide', e, c))
     for at, value in enumerate(walls[1]):
         ar.put(hull, n+at, value)
@@ -122,8 +137,8 @@ def _equations(ar, meta, geometry, arrays, plan, dt):
         low = ar.minimum(low, value)
         high = value if ar.less(high, value) else high
     projected = _projected(meta)
-    for e, c, t in zip(new, cap, temperature, strict=True):
-        if not _in_bounds(ar, projected, e, c, t, low, high):
+    for at, (e, c, t) in enumerate(zip(new, cap, temperature, strict=True)):
+        if not _in_bounds(ar, projected, e, c, t, low, high, None if deltas is None else deltas[at]):
             raise ValueError('Stored exact/public heat leaves original loaded bounds')
     for at in range(n):
         retained = ar.op('subtract', ar.op('add', ar.op('subtract', new[at], old[at]), outward_cells[1][at]), source[at])

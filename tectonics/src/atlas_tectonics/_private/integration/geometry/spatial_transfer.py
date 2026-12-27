@@ -28,12 +28,12 @@ _OWNER = frozenset(('schema', 'owner_id', 'funding_id', 'collar_plan_id', 'sourc
     'initial_mesh_id', 'component_keys', 'native_initial_state_id', 'epoch_s', 'method',
     'heat_method', 'projection_allowances', 'conductivity_w_m_k', 'heat_capacity_j_kg_k',
     'source_fields', 'scope', 'measure_policy'))
-_OWNER_OPTIONAL = ('component_registry', 'finite_stocks', 'initial_geometry')
+_OWNER_OPTIONAL = ('component_registry', 'finite_stocks', 'initial_geometry', 's8-layer-v1')
 _STATE = frozenset(('schema', 'state_id', 'owner_id', 'funding_id', 'time_s', 'intervals',
     'parent_state_id', 'collar_state_id', 'support_id', 'trajectory_id', 'trajectory',
     'grid_id', 'thermal_mesh_id', 'thermal_mesh', 'cells', 'projection_accounts',
     'measure_policy', 'native_material_quadrature_m3'))
-_STATE_OPTIONAL = ('finite_stock_state',)
+_STATE_OPTIONAL = ('finite_stock_state', 's8-layer-v1')
 _STOCKS = ('volume_m3', 'mass_kg', 'enthalpy_j', 'source_kappa_mass_kg')
 _STATE_HEADER = ('schema', 'state_id', 'owner_id', 'funding_id', 'time_s', 'intervals',
     'parent_state_id', 'collar_state_id', 'support_id', 'trajectory_id', 'grid_id', 'thermal_mesh_id')
@@ -373,7 +373,8 @@ def admit_migrated_spatial_owner(*, collar, native_transfer, funding_record, fun
             initial = original['initial_geometry']
             N._keys(initial, ('family', 'initial_bounds_id', 'partition_id', 'current_geometry_id'), label='original initial geometry')
             owner._initial_geometry = json.loads(N._json(initial))
-        owner._definition = owner._make_definition(funding_record, original['grid_id'], original['initial_mesh_id'], original['method'])
+        owner._definition = owner._make_definition(funding_record, original['grid_id'], original['initial_mesh_id'], original['method'],
+                                                   s8=original.get('s8-layer-v1'))
         owner.owner_id = N._hash(content_record(owner._definition))
         state = object.__new__(SpatialExteriorState)
         object.__setattr__(state, '_snapshot', _retained_snapshot(new_body, spatial_arrays,

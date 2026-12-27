@@ -917,15 +917,18 @@ class PreparedSpatialTransport:
                         face_meta.append((row.get('face_id', _MISSING), row.get('physical_certificate_id')))
                     out = ()
                     diagonal = ()
+                    face_ids = None
                 else:
                     face_meta = ()
                     out = [zero]*nc
                     transfers = []
+                    face_ids = []
                     for row in faces:
                         donor, receiver = row.get('donor'), row.get('receiver')
                         volume = _q(row['volume_m3'], exact)
                         i, j = keys[donor], keys[receiver]
                         transfers.append((i, j, volume)); out[i] += volume
+                        face_ids.append(row.get('face_id'))
                     diagonal = tuple(b+f for b, f in zip(end, out))
                 surface_cache = dict(physical_surfaces or {})
                 physical, _ = _physical_cell_keys(geometry, stock_keys=stock_keys,
@@ -969,7 +972,9 @@ class PreparedSpatialTransport:
                     inverse[original] = ordered
                 self._order, self._inverse = order, tuple(inverse)
                 self._keys, self._start, self._end = tuple(keys), tuple(start), tuple(end)
+                self._face_ids = None if face_ids is None else tuple(face_ids)
                 self._transfers, self._diagonal = tuple(transfers), diagonal
+                del face_ids
                 if plm:
                     self._matrix = None
                     self._floor = ()
@@ -1331,7 +1336,7 @@ class PreparedSpatialTransport:
             self._active = False
 
     def advance(self, stocks, *, state_id, source_stage_id, max_projection_errors,
-                nonnegative_fields, cancel=None):
+                nonnegative_fields, cancel=None, layer_anomaly=None):
         """Exact extensive fields ordered by graph cell IDs, before any diffusion.
 
         max_projection_errors is an explicit absolute bound in each field's
@@ -1352,7 +1357,15 @@ class PreparedSpatialTransport:
         krylov_iterations counts every solve, kept or not.
         """
         nc = len(self._keys); nf = len(self._transfers)
+        has_layer = layer_anomaly is not None
+        if has_layer:
+            from atlas_tectonics._private.integration.coupling.s8_layer import LayerTransportPlan
+            if not isinstance(layer_anomaly, LayerTransportPlan):
+                raise TectonicsError('layer_anomaly must be a LayerTransportPlan')
         if self._method in PLM_METHODS:
+            if has_layer and (layer_anomaly.active_pairs or layer_anomaly.cell_anomaly_j
+                              or layer_anomaly.transfer_anomaly_j):
+                raise TectonicsError('S8 layer anomaly is excluded on PLM v2 transport methods')
             return self._advance_plm(stocks, state_id=state_id, source_stage_id=source_stage_id,
                                      max_projection_errors=max_projection_errors,
                                      nonnegative_fields=nonnegative_fields, cancel=cancel)
@@ -1368,7 +1381,30 @@ class PreparedSpatialTransport:
         zero = exact(0)
         two = exact(2)
         backward_limit = COMPONENTWISE_BACKWARD_ERROR if exact is Q else exact(COMPONENTWISE_BACKWARD_ERROR)
+        layer_field = None
+        if has_layer:
+            layer_field = layer_anomaly.field_name
+            if layer_field not in stocks:
+                raise TectonicsError(f'layer anomaly field {layer_field} missing from stocks')
+            allowance += 128*(nc+nf)+16*_width((layer_anomaly.cell_anomaly_j, layer_anomaly.transfer_anomaly_j))
         with self._operation(cancel, allowance) as leases:
+            h_parent = h_end = m_faces = None
+            if has_layer:
+                raw_h, raw_m = layer_anomaly.align_indexed(self._keys, self._face_ids, self._transfers)
+                _cancel(cancel)
+                h_parent = tuple(v if type(v) is exact else exact(v.numerator, v.denominator) for v in raw_h)
+                m_faces = tuple(v if type(v) is exact else exact(v.numerator, v.denominator) for v in raw_m)
+                dm = [zero]*nc
+                for (i, j, _), amount in zip(self._transfers, m_faces, strict=True):
+                    dm[i] += amount; dm[j] -= amount
+                h_end = tuple(hp-d for hp, d in zip(h_parent, dm, strict=True))
+                leases.enter_context(self._budget.reserve(16*_width(h_end), category='spatial-transport-step'))
+                for i in range(nc):
+                    if self._start[i] == zero and h_parent[i] != zero:
+                        raise TectonicsError(f'stranded start layer anomaly on zero-volume cell {self._keys[i]}')
+                    if self._end[i] == zero and h_end[i] != zero:
+                        raise TectonicsError(f'stranded end layer anomaly on zero-volume cell {self._keys[i]}')
+                _cancel(cancel)
             exact_old, exact_new, exact_faces, exact_residual, binary_residual, projected = {}, {}, {}, {}, {}, {}
             field_errors, iterations = {}, [0]
             for name in sorted(stocks):
@@ -1380,14 +1416,25 @@ class PreparedSpatialTransport:
                 except (ValueError, TypeError, OverflowError) as exc:
                     raise TectonicsError('finite exact spatial stocks and absolute bounds required') from exc
                 exact_old[name] = old
+                is_layer_field = layer_anomaly is not None and name == layer_field
+                if is_layer_field:
+                    solve_old = tuple(e-h for e, h in zip(old, h_parent, strict=True))
+                    for i, (e_val, bg_val, vs) in enumerate(zip(old, solve_old, self._start, strict=True)):
+                        if vs > zero:
+                            if e_val <= zero or bg_val <= zero:
+                                raise TectonicsError(f'{name} non-positive heat on positive-volume start cell {self._keys[i]}')
+                            if not (_project(e_val) > 0. and _project(bg_val) > 0.):
+                                raise TectonicsError(f'{name} non-positive represented heat on positive-volume start cell {self._keys[i]}')
+                else:
+                    solve_old = old
                 refinements, refining, single = 0, False, None
-                densities = {v/vol for v, vol in zip(old, self._start) if vol > 0}
+                densities = {v/vol for v, vol in zip(solve_old, self._start) if vol > 0}
                 if len(densities) == 1:
                     # Exact free-stream preservation is implied by GCL, not a
                     # fitted solver exception. Empty transit cells are included.
                     concentration = (next(iter(densities)),)*nc
                 else:
-                    scale = max(map(abs, old), default=zero)
+                    scale = max(map(abs, solve_old), default=zero)
                     if not scale:
                         concentration = (zero,)*nc
                     else:
@@ -1395,7 +1442,7 @@ class PreparedSpatialTransport:
                         # size entry of this field is as wide as its scale.
                         leases.enter_context(self._budget.reserve(8*nc*_width(scale),
                                                                   category='spatial-transport-step'))
-                        rhs = tuple(v/scale for v in old)
+                        rhs = tuple(v/scale for v in solve_old)
                         def callback(_):
                             iterations[0] += 1; _cancel(cancel)
                         def solve(values):
@@ -1447,7 +1494,8 @@ class PreparedSpatialTransport:
                             for i, j, volume in self._transfers:
                                 moved = volume/self._diagonal[i]*weights[i]
                                 defect[j] += moved; size[j] += abs(moved)
-                            fed = [s-abs(w) >= f for s, w, f in zip(size, weights, floor)]
+                            fed = ([s > zero and s-abs(w) >= f for s, w, f in zip(size, weights, floor, strict=True)]
+                                   if has_layer else [s-abs(w) >= f for s, w, f in zip(size, weights, floor)])
                             backward = max((abs(r)/s for r, s, k in zip(defect, size, fed) if k), default=zero)
                             largest = max((abs(r) for r, k in zip(defect, fed) if k), default=zero)
                             if previous is None:
@@ -1473,17 +1521,41 @@ class PreparedSpatialTransport:
                         # rational width by current geometry, not number of
                         # preceding intervals. Its actual error is included
                         # in the exact local conservation residual below.
-                        concentration = tuple(exact(_project(w*scale/d)) for w, d in zip(weights, self._diagonal))
+                        concentration = (
+                            tuple(exact(_project(w*scale/d)) if d else zero for w, d in zip(weights, self._diagonal, strict=True))
+                            if has_layer else
+                            tuple(exact(_project(w*scale/d)) for w, d in zip(weights, self._diagonal))
+                        )
                 while True:
                     try:
                         if name in nonnegative_fields and any(c < 0 for c in concentration):
                             raise TectonicsError('negative implicit concentration; no clipping permitted')
-                        new = tuple(v*c for v, c in zip(self._end, concentration))
-                        # Exact, these widen the running accounts with every interval. Material volume is
-                        # rounded away from concentration 1, so its audit still holds without a tolerance.
-                        moved = tuple(_short(volume*concentration[i],
-                                             concentration[i] >= 1 if name == _QUADRATURE_FIELD else None)
-                                      for i, _, volume in self._transfers)
+                        if is_layer_field:
+                            bg_new = tuple(v*c for v, c in zip(self._end, concentration, strict=True))
+                            bg_moved = tuple(_short(volume*concentration[i], None) for i, _, volume in self._transfers)
+                            new = tuple(bg+h for bg, h in zip(bg_new, h_end, strict=True))
+                            moved = tuple(bm+m for bm, m in zip(bg_moved, m_faces, strict=True))
+                            for i, (bg_val, e_val, ve) in enumerate(zip(bg_new, new, self._end, strict=True)):
+                                if ve > zero:
+                                    background_ok = bg_val > zero and _project(bg_val) > 0.
+                                    if background_ok and e_val > zero and _project(e_val) > 0.:
+                                        continue
+                                    what = 'heat' if bg_val <= zero or e_val <= zero else 'represented heat'
+                                    reason = f'{name} non-positive {what} on positive-volume end cell {self._keys[i]}'
+                                    if single is None and layer_anomaly.group_fields:
+                                        layer_anomaly.refuse_endpoint(i, self._keys, self._transfers,
+                                                                      not background_ok, reason)
+                                    raise TectonicsError(reason)
+                            combined_conc = tuple(n/v if v > zero else c
+                                                  for n, v, c in zip(new, self._end, concentration, strict=True))
+                        else:
+                            new = tuple(v*c for v, c in zip(self._end, concentration))
+                            # Exact, these widen the running accounts with every interval. Material volume is
+                            # rounded away from concentration 1, so its audit still holds without a tolerance.
+                            moved = tuple(_short(volume*concentration[i],
+                                                 concentration[i] >= 1 if name == _QUADRATURE_FIELD else None)
+                                          for i, _, volume in self._transfers)
+                            combined_conc = concentration
                         residual = [a-b for a, b in zip(old, new)]
                         for (i, j, _), amount in zip(self._transfers, moved):
                             residual[i] -= amount; residual[j] += amount
@@ -1500,7 +1572,11 @@ class PreparedSpatialTransport:
                     # A refused refined candidate gives way to the single
                     # solve's, judged as without refinement: these checks
                     # never refuse a field that the single solve passes.
-                    concentration = tuple(exact(_project(w*scale/d)) for w, d in zip(single, self._diagonal))
+                    concentration = (
+                        tuple(exact(_project(w*scale/d)) if d else zero for w, d in zip(single, self._diagonal, strict=True))
+                        if has_layer else
+                        tuple(exact(_project(w*scale/d)) for w, d in zip(single, self._diagonal))
+                    )
                     refinements, single = 0, None
                 exact_new[name], exact_faces[name], exact_residual[name] = new, moved, tuple(residual)
                 binary_residual[name] = projection
@@ -1518,15 +1594,29 @@ class PreparedSpatialTransport:
                     # accounts and over the same cells: those whose old stock
                     # and inflow together reach the floor.
                     feed = list(map(abs, old))
-                    for (_, j, _), amount in zip(self._transfers, moved):
-                        feed[j] += abs(amount)
-                    backward = max((abs(r)/(s+abs(d*c)) for r, s, d, c, f in zip(
-                        residual, feed, self._diagonal, concentration, self._floor) if s >= f), default=zero)
+                    if is_layer_field:
+                        denom = [abs(o)+abs(n) for o, n in zip(old, new, strict=True)]
+                        for (i, j, _), amount in zip(self._transfers, moved, strict=True):
+                            mag = abs(amount)
+                            feed[j] += mag
+                            denom[i] += mag
+                            denom[j] += mag
+                        backward = max((abs(r)/den for r, s, den, f in zip(
+                            residual, feed, denom, self._floor, strict=True) if s > zero and den > zero and s >= f), default=zero)
+                    else:
+                        for (_, j, _), amount in zip(self._transfers, moved):
+                            feed[j] += abs(amount)
+                        if has_layer:
+                            backward = max((abs(r)/(s+abs(d*c)) for r, s, d, c, f in zip(
+                                residual, feed, self._diagonal, concentration, self._floor, strict=True) if s > zero and s >= f), default=zero)
+                        else:
+                            backward = max((abs(r)/(s+abs(d*c)) for r, s, d, c, f in zip(
+                                residual, feed, self._diagonal, concentration, self._floor) if s >= f), default=zero)
                     field_errors[name].update(componentwise_refinements=refinements,
                         componentwise_backward_error=float(backward),
                         componentwise_backward_error_limit=float(COMPONENTWISE_BACKWARD_ERROR))
                 projected['stock:'+name] = binary
-                projected['density:'+name] = np.asarray(list(map(_project, concentration)))
+                projected['density:'+name] = np.asarray(list(map(_project, combined_conc)))
             metadata = dict(schema='atlas.spatial-implicit-transport.v1', geometry_id=self.geometry_id,
                 state_id=state_id, source_stage_id=source_stage_id, cell_ids=list(self._keys),
                 method='first-order backward-Euler upwind on exact-GCL integrated directed face measures',
@@ -1539,12 +1629,14 @@ class PreparedSpatialTransport:
                 krylov_iterations=iterations[0],
                 numerical_contract='projection accounts are signed numerical errors, never physical sources',
                 accuracy='first order; geometry and time/space refinement require independent acceptance')
+            if layer_anomaly is not None:
+                metadata['s8_layer_binding'] = layer_anomaly.binding_record()
             if LIVE_SPATIAL.EARLY_RELEASE:
                 # The metadata now holds every exact table encoded; the
                 # rational tuples would otherwise live through the pack.
                 del exact_old, exact_new, exact_faces, exact_residual, binary_residual
                 if projected:      # the loop ran: with no stock it bound none of these
-                    del old, new, moved, residual, projection, concentration, densities
+                    del old, new, moved, residual, projection, concentration, combined_conc, densities
             snapshot = LIVE_TRANSPORT.make_snapshot(metadata, projected, self._budget, RegionalMechanicalSnapshot, check=lambda: _cancel(cancel))
             result = object.__new__(SpatialTransportResult)
             object.__setattr__(result, '_snapshot', snapshot); object.__setattr__(result, '_budget', self._budget)
@@ -2669,7 +2761,7 @@ class PreparedSpatialTransport:
             self._closed = True
             self._matrix = None
             # Closed plans retain identity/statistics, not uncharged bulk data.
-            for name in ('_encoded', '_keys', '_start', '_end', '_transfers', '_diagonal', '_floor',
+            for name in ('_encoded', '_keys', '_start', '_end', '_face_ids', '_transfers', '_diagonal', '_floor',
                          '_order', '_inverse', '_plm'):
                 setattr(self, name, None)
             if self._guard is not None:

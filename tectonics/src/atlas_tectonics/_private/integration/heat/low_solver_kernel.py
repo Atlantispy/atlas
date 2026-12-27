@@ -275,8 +275,21 @@ def existing_target(prepared, old, capacity, dt, source, reference):
         return str(target)
 
 
+def _uniform_cells(prepared, loaded):
+    """True for each cell whose connected part has one exact loaded temperature. No outer wall has a set temperature."""
+    import numpy as np
+    from scipy.sparse import coo_array
+    from scipy.sparse.csgraph import connected_components
+    pairs = [(row['owners'][0][0], row['owners'][1][0]) for row in prepared['rows']
+             if row['kind'] == 'interior' and row['conductance']]
+    ends = np.array(pairs, dtype=np.intp).reshape(-1, 2).T
+    _, part = connected_components(coo_array((np.ones(len(pairs)), tuple(ends)), shape=(len(loaded),)*2), directed=False)
+    uneven = {part[i] for i, j in pairs if loaded[i] != loaded[j]}
+    return [p not in uneven for p in part]
+
+
 def solve(prepared, old, capacity, dt, source, *, target, budget,
-          cancel=None, observe=None):
+          closed=False, cancel=None, observe=None):
     """Return P.OwnedSolve; value expires on close, with full retained charge.
 
     No arbitrary solver callback or already-solved state is accepted. Inputs
@@ -286,6 +299,9 @@ def solve(prepared, old, capacity, dt, source, *, target, budget,
     before exact E/C, physical transfers, residuals and public audit allocation.
     Assembly and sparse allowances remain separately charged and retained;
     all metadata owners are retained too. No whole-method admission is claimed.
+    ``closed`` says that ``prepared`` has closed inner faces. A cut-off part with
+    one exact temperature then keeps its exact energies, which have no rounding
+    to push it outside its bounds, and ``uniform_cells`` marks its cells.
     """
     _cancel(cancel)
     A.exact_library()  # Gate before importing the GMP-dependent resource helper.
@@ -305,7 +321,7 @@ def solve(prepared, old, capacity, dt, source, *, target, budget,
         _observe(observe, 'low-workspace-admitted')
         value = _solve(prepared, old, capacity, dt, source, target=target, budget=budget,
             workspace=workspace,
-            cancel=cancel, observe=observe)
+            closed=closed, cancel=cancel, observe=observe)
         return P.OwnedSolve(value, workspace)
     except BaseException:
         workspace.__exit__(*sys.exc_info())
@@ -313,7 +329,7 @@ def solve(prepared, old, capacity, dt, source, *, target, budget,
 
 
 def _solve(prepared, old, capacity, dt, source, *, target, budget, workspace,
-           cancel, observe):
+           closed, cancel, observe):
     """r1 result contract with sparse backend and a cooperative cancel callback.
 
     Numerical output fields retain r1 semantics. Diagnostic spectrum values
@@ -336,6 +352,7 @@ def _solve(prepared, old, capacity, dt, source, *, target, budget, workspace,
     walls = [Q(value) for kind, value in prepared['boundary'].values() if kind == 'temperature']
     lower, upper = min(loaded+walls), max(loaded+walls)
     constant = lower == upper
+    uniform = _uniform_cells(prepared, loaded) if closed else None
     _cancel(cancel)
     if constant:
         ledger_plan = _admit_ledger(workspace, prepared, old, capacity, dt, source, target,
@@ -396,6 +413,9 @@ def _solve(prepared, old, capacity, dt, source, *, target, budget, workspace,
         _solves[1] += fallback is not None
         if fallback is None:
             _settle(solved, state, cancel)
+        if uniform is not None:
+            state = dict(state, energy=[c*t if same else e for e, c, t, same in
+                                        zip(state['energy'], cap, loaded, uniform, strict=True)])
         ledger_plan = _admit_ledger(workspace, prepared, old, capacity, dt, source, target,
             budget, returned=state, cancel=cancel, observe=observe)
         energy = list(map(Q, state['energy']))
@@ -449,7 +469,7 @@ def _solve(prepared, old, capacity, dt, source, *, target, budget, workspace,
         raise ValueError('Actual public stock ledger failed existing global heat gate')
     _cancel(cancel)
     _observe(observe, 'low-ledger-accepted')
-    return dict(staging=dict(native_origin_bound=False, production_resource_admitted=False,
+    return dict({} if uniform is None else dict(uniform_cells=uniform), staging=dict(native_origin_bound=False, production_resource_admitted=False,
             inventory_coverage_certified=False, production_acceptance=False,
             retained_owner_required=True), energy=energy, temperature=np.asarray(public_temperature),
         absolute_temperature=np.asarray(public_temperature), public_energy=public_energy,

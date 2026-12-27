@@ -658,7 +658,7 @@ class CollarWorkflow:
                         differential_partition, differential_solution,
                         heat_boundary=None, finite_exchanges=None, cancel=None,
                         heat_execution=None, absolute_heat_residual_target=None,
-                        endpoint_checkpoints=None):
+                        endpoint_checkpoints=None, s8_walls=None):
         """One actual joint advection/heat/endpoint and one atomic publication.
 
         No callback or raw record can substitute for the issued source stage,
@@ -687,25 +687,157 @@ class CollarWorkflow:
         TIMING.checkpoint('spatial-transport-inputs-ready')
         # One decode of the graph serves the exterior and the collar transport, which each held one in turn.
         # It ends here: the heat solve and the steps after it open their own, so nothing new is held over them.
-        with _LIVE_SPATIAL.shared_read(graph):
-            step = self._exterior_owner.transport(self._exterior_state, source_flow_stage, graph,
-                                                   finite_exchanges=finite_exchanges, cancel=cancel,
-                                                   endpoint_checkpoints=endpoint_checkpoints,
-                                                   differential_partition=differential_partition)
-            TIMING.checkpoint('exterior-transport-complete')
-            transport = self._collar.transport_from_spatial(source_flow_stage, step.result, graph,
-                method=self._exterior_owner._definition['method'],
-                finite_proposal=step.finite_proposal, cancel=cancel)
-            TIMING.checkpoint('collar-transport-complete')
-        if private_heat:
-            # R3: where this workflow's own heat checkpoint save starts (None: today's path).
-            _r3_mark = self._r3_write_mark()
-            heat = self._exterior_owner.heat(step, mesh, boundary=heat_boundary, cancel=cancel,
-                execution=heat_execution, absolute_residual_target=absolute_heat_residual_target,
-                checkpoint_store=self._store)
-            self._r3_after_heat_checkpoint(_r3_mark)
-        else:
-            heat = self._exterior_owner.heat(step, mesh, boundary=heat_boundary, cancel=cancel)
+        _s8_enabled = self._exterior_owner._definition.get('s8-layer-v1') not in (None, 'unresolved')
+        _s8_budget = getattr(self._exterior_owner, '_budget', None) if _s8_enabled else None
+        _s8_triggers = {} if _s8_enabled else None
+        _s8_trigger_lease = None
+        _s8_unresolved = ()
+        try:
+            while True:
+                layer_plan = _s8_active = step = transport = heat = _r3_mark = None
+                try:
+                    with _LIVE_SPATIAL.shared_read(graph):
+                        transport_kwargs = {}
+                        if _s8_enabled:
+                            from atlas_tectonics._private.integration.coupling.s8_layer import (
+                                STATE_KEY as _S8_STATE_KEY,
+                                prepare_transport_disposition as _prepare_s8_disposition,
+                            )
+                            _state_record = _COMPACT_SPATIAL.logical_record(self._exterior_state)
+                            _raw_s8_layer = _state_record.get(_S8_STATE_KEY)
+                            if _raw_s8_layer is not None:
+                                if not _s8_unresolved:
+                                    from atlas_tectonics._private.integration.heat.contact_history import (
+                                        Unresolved as _s8_unresolved,
+                                    )
+                                _s8_method = self._exterior_owner._definition['method']
+                                from atlas_tectonics.integration.coupling.spatial_transport import PLM_METHODS as _PLM_METHODS
+                                with _LIVE_SPATIAL.record_access(graph, scope=getattr(self._exterior_owner, '_record_scope', None)) as _graph_record:
+                                    _s8_admit = (type(_raw_s8_layer) is dict and bool(_raw_s8_layer.get('active'))
+                                                 and _s8_method not in _PLM_METHODS)
+                                    with ExitStack() as _s8_scratch:
+                                        if _s8_budget is not None:
+                                            from atlas_tectonics.integration.coupling.regional_inventory import _width as _s8_width
+                                            _s8_rows = (
+                                                len(_graph_record.get('cells', ()))
+                                                + len(_graph_record.get('transfers', ()))
+                                                + len(_graph_record.get('selected_finite_inventory_volumes') or ())
+                                                + len(finite_exchanges or ())
+                                            ) if _s8_admit else 0
+                                            _s8_scratch.enter_context(_s8_budget.reserve(
+                                                4096 + 2 * _s8_width(_raw_s8_layer) + 512 * _s8_rows,
+                                                category='s8-layer-disposition-scratch'))
+                                        _s8_proved = _s8_cell_map = _s8_index = _s8_origins = None
+                                        _s8_reasons = _s8_triggers
+                                        if _s8_admit:
+                                            from atlas_tectonics._private.integration.coupling import s8_layer as _s8
+                                            if any(type(rec) is dict and _s8._is_moving_record(rec)
+                                                   and pid not in _s8_triggers
+                                                   and not any(m in _s8_triggers for m in (rec.get('members') or ()))
+                                                   for pid, rec in _raw_s8_layer['active'].items()):
+                                                _s8_cell_map = _s8.start_cell_map(_graph_record, finite_exchanges)
+                                                _s8_index = _s8._index_transfers(_graph_record, finite_exchanges)
+                                                from atlas_tectonics._private.integration.heat import contact_build
+                                                _s8_lease = None
+                                                if _s8_budget is not None:
+                                                    from atlas_shared.execution.budgets import _ResizableLease
+                                                    _s8_lease = _s8_scratch.enter_context(
+                                                        _ResizableLease(_s8_budget, category='s8-moving-contacts'))
+                                                _s8_proved, _refused, _s8_origins = contact_build.produce(
+                                                    _raw_s8_layer, _graph_record, mesh=mesh,
+                                                    source_flow_stage=source_flow_stage, material=self._collar._native._material,
+                                                    cell_map=_s8_cell_map, state=_state_record,
+                                                    transfer_index=_s8_index, triggers_by_pair=_s8_triggers or None,
+                                                    lease=_s8_lease, cancel=cancel, walls=s8_walls)
+                                                # Geometry scratch is gone. Proofs and their disposition copy still coexist.
+                                                if _s8_lease is not None:
+                                                    _s8_lease.resize(2 * _s8_width(_s8_proved) + _s8_width(_refused)
+                                                                     + _s8_width(_s8_origins))
+                                                _s8_reasons = _s8_triggers | _refused
+                                                del _refused
+                                                _cancel(cancel)
+                                        layer_plan = _prepare_s8_disposition(
+                                            _raw_s8_layer,
+                                            _graph_record,
+                                            method=_s8_method,
+                                            parent_state_id=self._exterior_state.state_id,
+                                            proved_transfers_by_pair=_s8_proved,
+                                            origin_state=_s8_origins,
+                                            triggers_by_pair=_s8_reasons or None,
+                                            finite_exchanges=finite_exchanges,
+                                            cell_map=_s8_cell_map, transfer_index=_s8_index,
+                                        )
+                                        if _s8_budget is not None:
+                                            # The plan outlives scratch on both fresh and restored transport.
+                                            from atlas_tectonics.integration.resources import _retain_result
+                                            _retain_result(layer_plan, _s8_width((
+                                                layer_plan.post_transport_state, layer_plan.cell_anomaly_j,
+                                                layer_plan.transfer_anomaly_j, layer_plan.active_pairs,
+                                                layer_plan.closed_faces,
+                                            )), _s8_budget, 'spatial-owner-retained')
+                                        del _s8_proved, _s8_cell_map, _s8_index, _s8_reasons, _s8_origins
+                                    del _graph_record
+                                transport_kwargs['layer_plan'] = layer_plan
+                            del _raw_s8_layer, _state_record
+                        if layer_plan is not None:
+                            _s8_active = set(layer_plan.active_pairs) | {
+                                mid for rec in layer_plan.post_transport_state['active'].values()
+                                for mid in (rec.get('members') or ())
+                            }
+                        step = self._exterior_owner.transport(self._exterior_state, source_flow_stage, graph,
+                                                               finite_exchanges=finite_exchanges, cancel=cancel,
+                                                               endpoint_checkpoints=endpoint_checkpoints,
+                                                               differential_partition=differential_partition,
+                                                               **transport_kwargs)
+                        layer_plan = None
+                        transport_kwargs.clear()
+                        TIMING.checkpoint('exterior-transport-complete')
+                        transport = self._collar.transport_from_spatial(source_flow_stage, step.result, graph,
+                            method=self._exterior_owner._definition['method'],
+                            finite_proposal=step.finite_proposal, cancel=cancel)
+                        TIMING.checkpoint('collar-transport-complete')
+                    if private_heat:
+                        # R3: where this workflow's own heat checkpoint save starts (None: today's path).
+                        _r3_mark = self._r3_write_mark()
+                        heat = self._exterior_owner.heat(step, mesh, boundary=heat_boundary, cancel=cancel,
+                            execution=heat_execution, absolute_residual_target=absolute_heat_residual_target,
+                            checkpoint_store=self._store)
+                        self._r3_after_heat_checkpoint(_r3_mark)
+                    else:
+                        heat = self._exterior_owner.heat(step, mesh, boundary=heat_boundary, cancel=cancel)
+                    break
+                except _s8_unresolved as exc:
+                    if not _s8_active:
+                        raise
+                    newly_folded = {pid: items for pid, items in exc.reasons.items()
+                                    if pid in _s8_active and items}
+                    if not newly_folded:
+                        raise
+                    step = transport = heat = _r3_mark = _s8_active = None
+                    layer_plan = None
+                    transport_kwargs.clear()
+                    from atlas_shared.execution.budgets import _drop_preserved_workspaces
+                    _drop_preserved_workspaces(exc)
+                    if _s8_budget is not None:
+                        from atlas_shared.execution import process_meter as _HEAT_PROCESS_METER
+                        from atlas_tectonics._private.integration.heat import meter_policy as _HEAT_METER_POLICY
+                        _HEAT_PROCESS_METER.settle(_s8_budget, _HEAT_METER_POLICY.HEAT)
+                        if _s8_trigger_lease is None:
+                            from atlas_shared.execution.budgets import _ResizableLease
+                            _s8_trigger_lease = _ResizableLease(_s8_budget, category='s8-layer-triggers')
+                        # Previously folded ids cannot appear in the active set again.
+                        prior = _s8_trigger_lease.count or _s8_width(_s8_triggers)
+                        _s8_trigger_lease.resize(prior + sum(
+                            _s8_width(pid) + _s8_width(items) for pid, items in newly_folded.items()))
+                    _s8_triggers.update(newly_folded)
+                    del newly_folded
+                    TIMING.checkpoint('contact-fold-back')
+                    _cancel(cancel)
+        finally:
+            _s8_triggers = None
+            if _s8_trigger_lease is not None:
+                _s8_trigger_lease.__exit__(None, None, None)
+                _s8_trigger_lease = None
         # Share one read of an evicted closed graph across heat adoption and finish; drop before publish.
         with _LIVE_SPATIAL.shared_bytes(graph):
             adopted_heat = self._collar.heat_from_spatial(transport, heat, mesh, cancel=cancel)

@@ -58,6 +58,8 @@ class _IssuedSealBundle:
     target: object
     source_total: object
     outward: object
+    layer_loaded_enthalpy_j: object = None
+    layer_split_delta_j: object = None
     _workspace: object = field(default=None, repr=False, compare=False)
     _finalizer: object = field(default=None, repr=False, compare=False)
 
@@ -184,7 +186,8 @@ def _codec_plan(record, ar):
     return C.codec_inventory(chars, component, max(text, 64, len('result_id')))
 
 
-def _issue(ar, old, cap, new, faces, face_ids, source, retained, target, fixed, powers, sealed_output):
+def _issue(ar, old, cap, new, faces, face_ids, source, retained, target, fixed, powers, sealed_output,
+           layer_background=None, layer_delta=None):
     check = ar.check
     cap_public = [ar.public(c) for c in cap]
     stocks = [ar.public(e) for e in new]
@@ -205,8 +208,22 @@ def _issue(ar, old, cap, new, faces, face_ids, source, retained, target, fixed, 
         loaded_vals = loaded[1]
     else:
         loaded_vals = load[1]
+    if layer_background is not None:
+        hull_load = ar.array(len(old))
+        for i, (e, s) in enumerate(zip(layer_background, source, strict=True)):
+            ar.put(hull_load, i, ar.op('add', e, s))
+        if non_fixed_exterior:
+            hull_loaded = ar.copy(hull_load[1])
+            for f in non_fixed_exterior:
+                i = faces[f][0]
+                ar.put(hull_loaded, i, ar.op('subtract', hull_loaded[1][i], faces[f][2]))
+            hull_vals = hull_loaded[1]
+        else:
+            hull_vals = hull_load[1]
+    else:
+        hull_vals = loaded_vals
     hull = ar.array(len(old)+len(fixed))
-    for i, (e, c) in enumerate(zip(loaded_vals, cap, strict=True)):
+    for i, (e, c) in enumerate(zip(hull_vals, cap, strict=True)):
         ar.put(hull, i, ar.op('divide', e, c))
     for i, value in enumerate(fixed.values(), start=len(old)):
         ar.put(hull, i, value)
@@ -214,9 +231,15 @@ def _issue(ar, old, cap, new, faces, face_ids, source, retained, target, fixed, 
     for value in hull[1][1:]:
         bottom = ar.minimum(bottom, value)
     bounds = bottom, ar.maximum(hull[1])
-    exact_bounds = all(not ar.less(e, ar.op('multiply', c, bounds[0]))
-                       and not ar.less(ar.op('multiply', c, bounds[1]), e)
-                       for c, e in zip(cap, new, strict=True))
+    if layer_delta is not None:
+        exact_bounds = all(
+            not ar.less(ar.op('subtract', e, d), ar.op('multiply', c, bounds[0]))
+            and not ar.less(ar.op('multiply', c, bounds[1]), ar.op('subtract', e, d))
+            for c, e, d in zip(cap, new, layer_delta, strict=True))
+    else:
+        exact_bounds = all(not ar.less(e, ar.op('multiply', c, bounds[0]))
+                           and not ar.less(ar.op('multiply', c, bounds[1]), e)
+                           for c, e in zip(cap, new, strict=True))
     public_bounds = exact_bounds and all(map(math.isfinite, temperatures))    # implied enclosure: PUBLIC.enclosed
     if not exact_bounds or not public_bounds:
         raise ValueError('Corrected state leaves its declared loaded/prescribed/Dirichlet convex hull')
@@ -280,6 +303,10 @@ def _issue(ar, old, cap, new, faces, face_ids, source, retained, target, fixed, 
         public_global_relative=ar.native_float(relative), optional_supply=dict(status='NOT_REQUESTED_NOT_AN_ADMISSION_REQUIREMENT'),
         exact_public_global_residual=global_total,
         global_balance_evaluation='exact stock/source/exterior identity after all per-cell and projection checks')
+    if layer_background is not None:
+        record['layer_loaded_enthalpy_j'] = layer_background
+    if layer_delta is not None:
+        record['layer_split_delta_j'] = layer_delta
     ar.retained_record = record
     ar.codec = _codec_plan(record, ar)
     ar.containers += ar.codec.total_bytes
@@ -296,6 +323,10 @@ def _bundle_retained_bytes(record, sealed):
         record['corrected_energy_exact'], record['exact_cell_residual'],
         record['stock_projection_residual'], record['public_cell_residual'],
     )
+    if 'layer_loaded_enthalpy_j' in record:
+        scalars += (record['layer_loaded_enthalpy_j'],)
+    if 'layer_split_delta_j' in record:
+        scalars += (record['layer_split_delta_j'],)
     phys_faces = record['physical_faces']
     boundary_t = record['boundary_temperature']
     boundary_q = record['prescribed_boundary_energy']
@@ -349,6 +380,10 @@ def _attach_issued_bundle(sealed_output, record, sealed, budget):
             target=record['independently_supplied_absolute_residual_target'],
             source_total=record['exact_global_source_energy'],
             outward=record['exact_global_outward_energy'],
+            layer_loaded_enthalpy_j=(tuple(record['layer_loaded_enthalpy_j'])
+                                     if 'layer_loaded_enthalpy_j' in record else None),
+            layer_split_delta_j=(tuple(record['layer_split_delta_j'])
+                                 if 'layer_split_delta_j' in record else None),
             _workspace=bundle_stack,
         )
         object.__setattr__(bundle, '_finalizer',
@@ -470,7 +505,7 @@ def _seal_record(record, check):
 
 
 def issue(old, cap, new, faces, face_ids, source, retained, target, fixed, powers,
-          check, *, budget, _sealed_output=None):
+          check, *, budget, _sealed_output=None, layer_background=None, layer_delta=None):
     """Own sealed native-free numerical result; borrowed values expire on close."""
     def checkpoint():
         if check is not None and check():
@@ -500,12 +535,17 @@ def issue(old, cap, new, faces, face_ids, source, retained, target, fixed, power
         owned.arithmetic = ar
         old, cap, new, source, retained = [ar.copy(values)[1]
                                          for values in (old, cap, new, source, retained)]
+        if layer_background is not None:
+            layer_background = ar.copy(layer_background)[1]
+        if layer_delta is not None:
+            layer_delta = ar.copy(layer_delta)[1]
         faces = ar.copy(faces)[1]
         fixed, powers = dict(fixed), dict(powers)
         ar.copy(fixed.values())
         ar.copy(powers.values())
         result = _issue(ar, old, cap, new, faces, face_ids, source, retained,
-                        target, fixed, powers, _sealed_output)
+                        target, fixed, powers, _sealed_output,
+                        layer_background=layer_background, layer_delta=layer_delta)
         # The numerical/encoder producer frame is gone. The complete exact
         # record and sealed immutable bytes stay owned, but bytearray/chunk
         # buffers no longer exist. Exceptions never take this return credit.

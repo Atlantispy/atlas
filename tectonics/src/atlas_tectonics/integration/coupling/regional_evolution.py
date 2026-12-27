@@ -186,9 +186,10 @@ class PreparedRegionalOwner:
 
     def __init__(self, native_plan, sphere, moving, footprint, *,
                  plate_ids, creep_match, budget, volume_map,
-                 component_registry=None, basal_side=None, material_quadrature=False):
+                 component_registry=None, basal_side=None, material_quadrature=False, capture_birth=False):
         self._guard = None
         self._material_quadrature = material_quadrature
+        self._birth_temperatures = {} if capture_birth else None
         self._basal_side = basal_side
         self._registry = component_registry
         # Charge geometry serialisation before making decimal strings/copies.
@@ -227,7 +228,8 @@ class PreparedRegionalOwner:
         field, heat = dict(moving._physical_columns), dict(moving._patch_heat)
         mat, reference = native._material, Fraction(moving.enthalpy_reference_k)
         rho, cp = Fraction(mat.density_kg_m3), Fraction(mat.heat_capacity_j_kg_k)
-        source, geometry, temperature, memory = {}, {}, {}, {}
+        source, geometry, memory = {}, {}, {}
+        temperature = {} if self._birth_temperatures is None else self._birth_temperatures
         source_geometry = {(row['patch_id'], row['sublayer']): row for row in mapped['source_layers']}
         additional_geometry = []
         component_index = {key: i for i, key in enumerate(keys)}

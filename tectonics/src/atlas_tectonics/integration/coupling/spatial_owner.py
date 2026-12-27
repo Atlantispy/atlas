@@ -43,6 +43,7 @@ from atlas_tectonics.integration.geometry.dual_measures import B_NAME, policy_re
 TRANSPORT_SAVE_SCHEMA = 'private.completed-spatial-transport.v1'
 TRANSPORT_SAVE_CONTRACT = 'atlas.spatial-transport-save.v2'
 TRANSPORT_GL3_TEMP_SAVE_CONTRACT = 'atlas.spatial-transport-save.v3'
+TRANSPORT_S8_LAYER_SAVE_CONTRACT = 'atlas.spatial-transport-save.v4'
 
 
 
@@ -161,6 +162,7 @@ class SpatialOwnerTransport:
     finite_proposal: object = field(repr=False, compare=False)
     measure_audit: bytes = field(repr=False, compare=False)
     _owner: object = field(repr=False, compare=False)
+    layer_plan: object = field(default=None, repr=False, compare=False)
     _graph_times: object = field(default=None, repr=False, compare=False)
 
     def __init__(self, *args, **kwargs):
@@ -522,7 +524,7 @@ class PreparedSpatialOwner:
     """
     def __init__(self, funding, collar, initial_bounds, initial_mesh, *,
                  method, max_projection_errors, budget, measure_policy, finite_stocks=None,
-                 heat_method='hybrid-mimetic'):
+                 heat_method='hybrid-mimetic', s8_birth=None):
         from atlas_tectonics.integration.geometry.differential_geometry import DifferentialInitialBounds
         self._closed, self._guard = False, None
         self._heat_label = HEAT_METHODS[heat_method][0]
@@ -544,8 +546,6 @@ class PreparedSpatialOwner:
         self._guard = budget.reserve(65536+3*_width(f)+3*_width(b), category='spatial-owner-plan')
         self._guard.__enter__()
         try:
-            self._definition = self._make_definition(f, b['grid_id'], initial_mesh.geometry_id, method)
-            self.owner_id = _hash(content_record(self._definition))
             exterior = [r for r in b['cells'] if r['kind'] == 'exterior']
             mesh_ids = {r['logical_cell_id'] for r in mesh['cells'] if r['kind'] == 'exterior'}
             allocated = {}
@@ -577,6 +577,14 @@ class PreparedSpatialOwner:
                     if static:
                         allocated[row['cell_id']]['geometry_volume_error_m3'] = [
                             _enc(_q(value)-volume) for value in row[key_bounds]]
+            layer_history = selection = None
+            if s8_birth is not None:
+                from atlas_tectonics._private.integration.heat import contact_history
+                layer_history = contact_history.birth(*s8_birth, allocated, f['time_s'])
+                selection = _hash(layer_history) if layer_history is not None else 'unresolved'
+            self._definition = self._make_definition(f, b['grid_id'], initial_mesh.geometry_id, method,
+                                                     s8=selection)
+            self.owner_id = _hash(content_record(self._definition))
             initial = dict(schema='atlas.spatial-exterior-state.v1', owner_id=self.owner_id,
                 funding_id=funding.funding_id, time_s=f['time_s'], intervals=0, parent_state_id=None,
                 collar_state_id=None, support_id=support_id, trajectory_id=prior,
@@ -586,6 +594,8 @@ class PreparedSpatialOwner:
                 projection_accounts={k: _enc(0) for k in self._names})
             if self._finite is not None:
                 initial['finite_stock_state'] = self._finite.initial().record()
+            if layer_history is not None:
+                initial['s8-layer-v1'] = layer_history
             initial['measure_policy'] = self._measure_policy
             arrays = funding.arrays()
             represented = arrays['component_mass_kg']
@@ -619,7 +629,7 @@ class PreparedSpatialOwner:
         self._nonnegative = tuple(k for k in self._names if k != 'enthalpy_j')
         self._finite = finite_stocks
 
-    def _make_definition(self, funding, grid_id, initial_mesh_id, method):
+    def _make_definition(self, funding, grid_id, initial_mesh_id, method, *, s8=None):
         definition: dict[str, Any] = dict(schema='atlas.spatial-exterior-owner.v1', funding_id=self._funding.funding_id,
             collar_plan_id=self._collar.plan_id, source=funding['source'], grid_id=grid_id,
             initial_mesh_id=initial_mesh_id, component_keys=funding['component_keys'],
@@ -637,6 +647,8 @@ class PreparedSpatialOwner:
         if self._initial_geometry is not None:
             definition['initial_geometry'] = self._initial_geometry
             definition['scope'] = 'finite funded differential exterior and complete regional grid; explicit supported motion family'
+        if s8 is not None:
+            definition['s8-layer-v1'] = s8
         definition['measure_policy'] = self._measure_policy
         return definition
 
@@ -680,7 +692,8 @@ class PreparedSpatialOwner:
                     initial = definition['initial_geometry']
                     self._initial_geometry = json.loads(_json(initial))
                 self._definition = self._make_definition(f, definition['grid_id'],
-                                                         definition['initial_mesh_id'], definition['method'])
+                                                         definition['initial_mesh_id'], definition['method'],
+                                                         s8=definition.get('s8-layer-v1'))
                 self.owner_id = _hash(content_record(self._definition))
                 guard = budget.reserve(8192+3*_width(self._definition)+_width(self._errors)+_width(self._names),
                                        category='spatial-owner-definition')
@@ -757,7 +770,7 @@ class PreparedSpatialOwner:
             return close_spatial_ale(bounds, starts, budget=self._budget)
 
     def transport(self, state, source, graph, *, finite_exchanges=None, cancel=None,
-                  endpoint_checkpoints=None, differential_partition=None):
+                  endpoint_checkpoints=None, differential_partition=None, layer_plan=None):
         """One joint solve from actual native donor fields and spatial history."""
         from atlas_tectonics.regional.heat3d import _cancel
         _cancel(cancel)
@@ -777,6 +790,9 @@ class PreparedSpatialOwner:
                 owner_id=self.owner_id,
                 finite_exchanges_sha256=exchanges_digest,
             )
+
+            if layer_plan is not None:
+                transport_request['layer_plan_sha256'] = _hash(layer_plan.binding_record())
 
             def _span(raw, limit, label):
                 if (type(raw) is not list or len(raw) != 2
@@ -930,7 +946,7 @@ class PreparedSpatialOwner:
                     del audit_view
                     _retain(step, 4096 + len(measure_audit), self._budget)
                 for k, v in dict(parent=state, source=source, graph=graph, result=transport_result,
-                                 finite_proposal=finite_proposal, measure_audit=measure_audit, _owner=self,
+                                 finite_proposal=finite_proposal, measure_audit=measure_audit, _owner=self, layer_plan=layer_plan,
                                  _graph_times=graph_times).items():
                     object.__setattr__(step, k, v)
                 return step
@@ -942,6 +958,8 @@ class PreparedSpatialOwner:
                     and 'enthalpy_j' in self._names)
                 else TRANSPORT_SAVE_CONTRACT
             )
+            if layer_plan is not None:
+                save_contract = TRANSPORT_S8_LAYER_SAVE_CONTRACT
             restored = endpoint_checkpoints.blob_before(
                 'transport', TRANSPORT_SAVE_SCHEMA, save_contract,
                 transport_request, self._budget, _restore_transport)
@@ -1013,7 +1031,8 @@ class PreparedSpatialOwner:
                     transport_graph, stocks, prepared = cast(tuple, finite_proposal._transport_operator(construct))
                 with prepared as operator:
                     result = operator.advance(stocks, state_id=state.state_id, source_stage_id=source.result_id,
-                        max_projection_errors=self._errors, nonnegative_fields=self._nonnegative, cancel=cancel)
+                        max_projection_errors=self._errors, nonnegative_fields=self._nonnegative, cancel=cancel,
+                        **({} if layer_plan is None else dict(layer_anomaly=layer_plan)))
                 del stock_keys, construct, prepared, stocks
             del key_workspace
             prior = {}
@@ -1029,14 +1048,14 @@ class PreparedSpatialOwner:
             del transport_graph
             step = object.__new__(SpatialOwnerTransport)
             for k, v in dict(parent=state, source=source, graph=graph, result=result,
-                             finite_proposal=finite_proposal, measure_audit=measure_audit, _owner=self,
+                             finite_proposal=finite_proposal, measure_audit=measure_audit, _owner=self, layer_plan=layer_plan,
                              # For the heat binding, which reads these two and the cells of a graph kept as bytes:
                              # with them it need not decode the graph again.
                              _graph_times=(g['start_time_s'], g['end_time_s'])
                              if type(graph._json) is bytes and 'start_time_s' in g and 'end_time_s' in g
                              else None).items():
                 object.__setattr__(step, k, v)
-            _retain(step, 4096+len(measure_audit), self._budget)
+            _retain(step, 4096 + len(measure_audit), self._budget)
             if endpoint_checkpoints is not None:
                 from atlas_tectonics.integration import endpoint_checkpoints as EC
                 snap = step.result._snapshot

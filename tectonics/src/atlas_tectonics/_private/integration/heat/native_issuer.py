@@ -29,6 +29,7 @@ that supports the runtime, as that kernel describes. Nothing else differs.
 """
 
 from concurrent.futures import CancelledError
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from decimal import Decimal
 from fractions import Fraction
@@ -164,6 +165,7 @@ class OwnerHeatCall:
     _budget: object = field(repr=False)
     _execution: object = field(repr=False)
     _origin_objects: tuple = field(repr=False)
+    _logical: tuple = field(repr=False)
     _plan: bytes = field(repr=False)
     _fixture: bool
     _record_scope: object = field(repr=False)
@@ -179,9 +181,12 @@ class OwnerHeatCall:
         return self._snapshot.descriptor()
 
 
-def _make_call(metadata, arrays, geometry, execution, plan, origins, *, fixture=False, record_scope=None):
+def _make_call(metadata, arrays, geometry, execution, plan, origins, *, fixture=False, record_scope=None, logical=()):
     """Internal construction; fixture origins are NEVER owner-admitted."""
     budget = geometry._budget
+    if not fixture and getattr(origins[1], 'layer_plan', None) is not None:
+        plan['s8-layer-v1'] = origins[1].parent.state_id
+        plan['s8-disposition'] = origins[1].layer_plan.disposition_id
     plan_bytes, plan_codec = _json_encoding_capacity(plan, budget)
     target_work = RESOURCES.target_bytes(plan['absolute_residual_target_decimal'], budget=budget)
     identity_work = 65536
@@ -190,11 +195,11 @@ def _make_call(metadata, arrays, geometry, execution, plan, origins, *, fixture=
         out = object.__new__(OwnerHeatCall)
         object.__setattr__(out, "_record_scope", scope)
         for key, value in dict(_geometry=geometry, _budget=budget, _execution=execution,
-                               _origin_objects=tuple(origins), _fixture=fixture).items():
+                               _origin_objects=tuple(origins), _logical=logical, _fixture=fixture).items():
             object.__setattr__(out, key, value)
         encoded = _json(plan)
         object.__setattr__(out, '_plan', encoded)
-        owned = budget.reserve(2048+len(encoded), category='private-heat-call-definition-owned')
+        owned = budget.reserve(2048+len(encoded)+256*len(logical), category='private-heat-call-definition-owned')
         owned.__enter__()
         try:
             weakref.finalize(out, owned.__exit__, None, None, None)
@@ -256,8 +261,12 @@ def bind_owner_call(owner, step, mesh, *, boundary, absolute_residual_target,
         columns = {key: i for i, key in enumerate(t['cell_ids'])}
         cp = owner._collar._native._material.heat_capacity_j_kg_k
         old, capacity = [], []
+        logical = [] if step.layer_plan is not None else None
         for row in m['cells']:
-            at = columns[row['logical_cell_id']]
+            logical_id = row['logical_cell_id']
+            if logical is not None:
+                logical.append(logical_id)
+            at = columns[logical_id]
             old.append(_project(_q(t['exact_stocks']['enthalpy_j'][at])))
             mass = sum((_q(t['exact_stocks']['component_mass_kg:'+str(i)][at])
                         for i in range(owner._component_count)), Fraction(0))
@@ -295,7 +304,7 @@ def bind_owner_call(owner, step, mesh, *, boundary, absolute_residual_target,
         arrays = dict(enthalpy_j=np.asarray(old), capacity_j_k=np.asarray(capacity),
                       source_w=np.zeros(len(old)))
         out = _make_call(meta, arrays, geometry, execution, plan,
-                         (owner, step, mesh, step.result._snapshot))
+                         (owner, step, mesh, step.result._snapshot), logical=tuple(logical or ()))
         return out
 
 
@@ -310,7 +319,7 @@ def _bind_indexed_owner_call(owner, step, mesh, *, g, t, origin, target,
         duration_s=step.source.duration_s, component_count=owner._component_count,
         heat_capacity_j_kg_k=owner._collar._native._material.heat_capacity_j_kg_k,
         conductivity_w_m_k=owner._definition['conductivity_w_m_k'],
-        boundary=boundary, budget=owner._budget, cancel=cancel)
+        boundary=boundary, budget=owner._budget, cancel=cancel, keep_logical=step.layer_plan is not None)
     immutable = getattr(prepared, '_descriptor_data', None)
     if immutable is not None:
         descriptor = None
@@ -350,7 +359,7 @@ def _bind_indexed_owner_call(owner, step, mesh, *, g, t, origin, target,
         source_policy='already-booked-transport; zero added heat source',
         native_origin_signature=origin)
     out = _make_call(meta, arrays, prepared.geometry, execution, plan,
-                     (owner, step, mesh, step.result._snapshot))
+                     (owner, step, mesh, step.result._snapshot), logical=prepared._logical)
     del meta, plan, arrays, cell_ids, boundary_map, descriptor, prepared
     del assembly
     return out
@@ -365,6 +374,7 @@ class ComposedHeatResult:
     _budget: object = field(repr=False)
     _geometry: object = field(repr=False)
     _plan_definition: bytes = field(repr=False)
+    _contact_history: object = field(default=None, repr=False)
 
     def __init__(self, *args, **kwargs):
         raise TypeError('Composed results are issued only by a forward producer')
@@ -416,17 +426,32 @@ def _advance_verified(call, meta, plan, cancel):
     inputs = {name: call._snapshot.array(name) for name in call._snapshot.array_names}
     values = {name: array.tolist() for name, array in inputs.items()}
     conductivity = plan['conductivity_w_m_k']
-    issued_inputs = F._IssuedInputs((call._geometry, values['enthalpy_j'], values['capacity_j_k'],
+    old = values['enthalpy_j']
+    state = finish = None
+    layer_options, naming = {}, nullcontext()
+    if 's8-layer-v1' in plan:
+        from atlas_tectonics._private.integration.heat import contact_history
+        owner, step = call._origin_objects[:2]
+        state = step.layer_plan.post_transport_state
+        if state['active']:
+            material = owner._collar._native._material
+            old, layers, finish = contact_history.prepare(
+                state, call._logical, values, meta['duration_s'], conductivity[0],
+                material.density_kg_m3 * material.heat_capacity_j_kg_k,
+                boundary=plan['boundary'])
+            layer_options['_layers'] = layers
+            naming = contact_history.naming(state['active'], call._logical, groups=state.get('groups'))
+    issued_inputs = F._IssuedInputs((call._geometry, old, values['capacity_j_k'],
         meta['duration_s'], values['source_w'], plan['boundary'], conductivity[0],
         plan['absolute_residual_target_decimal'], call._budget))
     # The fixed issuer supplies the exact bytes created by the owned sealer.
     sealed_output = []
-    with F.advance(call._geometry, values['enthalpy_j'], values['capacity_j_k'],
+    with naming, F.advance(call._geometry, old, values['capacity_j_k'],
             meta['duration_s'], values['source_w'], plan['boundary'],
             conductivity=conductivity[0],
             absolute_residual_target=plan['absolute_residual_target_decimal'],
             budget=call._budget, cancelled=cancel, _issued_inputs=issued_inputs,
-            coarse_policy=plan.get('direct_coarse_policy'),
+            coarse_policy=plan.get('direct_coarse_policy'), **layer_options,
             _sealed_output=sealed_output, _predictor_saves=PREDICTOR_SAVES.open_saves(call.call_id)) as numerical_owner:
         del issued_inputs
         try:
@@ -468,7 +493,13 @@ def _advance_verified(call, meta, plan, cancel):
             object.__setattr__(result, '_budget', call._budget)
             object.__setattr__(result, '_geometry', call._geometry)
             object.__setattr__(result, '_plan_definition', call._plan)
-            lease = call._budget.reserve(1024+len(call._plan), category='private-heat-result-plan')
+            retained = 1024 + len(call._plan)
+            if finish is not None:
+                from atlas_tectonics.integration.coupling.regional_inventory import _width
+                state = finish(projected['arrays']['enthalpy_j'])
+                retained += _width(state)
+            object.__setattr__(result, '_contact_history', state)
+            lease = call._budget.reserve(retained, category='private-heat-result-plan')
             lease.__enter__()
             try:
                 weakref.finalize(result, lease.__exit__, None, None, None)

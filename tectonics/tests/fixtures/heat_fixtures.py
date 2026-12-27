@@ -1,6 +1,6 @@
 """Manufactured sheared grids and compact heat fixtures with shared accuracy scoring."""
 from fractions import Fraction as Q
-from itertools import pairwise
+from itertools import accumulate, pairwise
 import hashlib
 import math
 
@@ -12,9 +12,10 @@ from atlas_tectonics.integration.heat import mimetic_heat as MH
 from atlas_tectonics.integration.coupling.regional_inventory import _q
 
 
-def sheared_grid(n=2, shear=Q(1, 4), *, indexed=False):
-    """Valid MimeticGeometry record with non-dyadic rationals."""
-    h = Q(1, n)
+def sheared_grid(n=2, shear=Q(1, 4), *, indexed=False, size=1):
+    """Valid MimeticGeometry record with non-dyadic rationals. ``size``: the whole width, or one width per row."""
+    widths = [Q(size, n)]*n if isinstance(size, int) else list(map(Q, size))
+    ticks = list(accumulate(widths, initial=Q(0)))
     faces, cells = {}, []
     point = lambda x: (x[0]+shear*x[1], x[1], x[2])
     def ident(label):
@@ -28,9 +29,9 @@ def sheared_grid(n=2, shear=Q(1, 4), *, indexed=False):
                 fi = tuple(i+end if j == axis else i for j, i in enumerate(index))
                 fid = ident(f'face:{axis}:'+','.join(map(str, fi)))
                 if fid not in faces:
-                    area = h*h
+                    area = math.prod(widths[i] for j, i in enumerate(index) if j != axis)
                     normal = ((area, -shear*area, Q(0)), (Q(0), area, Q(0)), (Q(0), Q(0), area))[axis]
-                    centre = point(tuple((i if j == axis else i+Q(1, 2))*h for j, i in enumerate(fi)))
+                    centre = point(tuple(ticks[i] if j == axis else ticks[i]+widths[i]/2 for j, i in enumerate(fi)))
                     faces[fid] = dict(face_id=fid, centroid_m=list(map(MH._enc, centre)),
                                       area_vector_m2=list(map(MH._enc, normal)))
                     if indexed:
@@ -39,22 +40,27 @@ def sheared_grid(n=2, shear=Q(1, 4), *, indexed=False):
                             v = list(fi)
                             v[(axis+1) % 3] += a
                             v[(axis+2) % 3] += b
-                            vertices.append(list(map(MH._enc, point([i*h for i in v]))))
+                            vertices.append(list(map(MH._enc, point([ticks[i] for i in v]))))
                         faces[fid].update(vertices_m=vertices, owners=[])
                 if indexed:
                     faces[fid]['owners'].append(cid)
                 linked.append([fid, -1 if end == 0 else 1])
-        centre = point(tuple((i+Q(1, 2))*h for i in index))
-        cells.append(dict(cell_id=cid, volume_m3=MH._enc(h**3), centroid_m=list(map(MH._enc, centre)), faces=linked))
+        centre = point(tuple(ticks[i]+widths[i]/2 for i in index))
+        cells.append(dict(cell_id=cid, volume_m3=MH._enc(math.prod(widths[i] for i in index)),
+                          centroid_m=list(map(MH._enc, centre)), faces=linked))
         if indexed:
             cells[-1].update(kind='collar', index=list(index), physical_cell_id=cid,
                              physical_support={'voxel_id': cid})
     return dict(schema='test.mimetic-metric.v1', cells=cells, faces=list(faces.values()))
 
 
-def heat_fixture(n, shear):
+def heat_fixture(n, shear, *, reverse=False, size=1):
     budget = WorkBudget(1 << 30)
-    grid = sheared_grid(n, shear, indexed=True)
+    grid = sheared_grid(n, shear, indexed=True, size=size)
+    if reverse:         # each inner face is then first met from the cell its normal points into
+        grid['cells'].reverse()
+        for face in grid['faces']:
+            face['owners'].reverse()
     grid['support_tables'] = {}
     meta, arrays = mesh_tables.pack_mesh(grid, support_writer=None, budget=budget)
     view = mesh_tables.CompactMesh(meta, arrays, support_reader=None,

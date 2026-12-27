@@ -339,9 +339,11 @@ class _Laplacian:
         return x
 
 
-def _box(initial, neighbours, faces, fixed):
+def _box(initial, neighbours, faces, fixed, closed):
     lo, hi = initial.copy(), initial.copy()
     for f, (i, j, _) in enumerate(faces):
+        if f in closed:
+            continue
         if j is None:
             if f not in fixed:
                 continue
@@ -363,9 +365,9 @@ def _decay(ar, old, new, cap, temperature):
 
 
 class _Finish:
-    def __init__(self, ar, old, cap, source, fixed, low_faces, low_T, high, residual):
+    def __init__(self, ar, old, cap, source, fixed, low_faces, low_T, high, residual, closed_faces=frozenset()):
         self.ar, self.check = ar, ar.check
-        self.old, self.cap, self.fixed = old, cap, fixed
+        self.old, self.cap, self.fixed, self.closed_faces = old, cap, fixed, closed_faces
         self.closed = not fixed and not any(source)
         self.faces = low_faces
         self.high = np.asarray(high, dtype=float)
@@ -381,7 +383,7 @@ class _Finish:
         walls = list(map(float, fixed.values()))
         self.floor = min(public.min(), min(walls, default=inf))
         self.ceiling = max(public.max(), max(walls, default=-inf))
-        lo, hi = _box(self.initial, low_T, low_faces, fixed)
+        lo, hi = _box(self.initial, low_T, low_faces, fixed, closed_faces)
         self.lo = np.maximum(lo, self.floor)
         self.hi = np.minimum(hi, self.ceiling)
         face_round = [Q(0)]*len(cap)
@@ -397,6 +399,8 @@ class _Finish:
             eps_i = own if own > EPS else EPS
             self.eps.append(eps_i)
             l, h = Q(float(l)), Q(float(h))
+            if closed_faces:    # a uniform cut-off part is its own box, and rounding can put that just past the bound
+                l, h = min(l, upper), max(h, lower)
             left, right = c*max(l, lower), c*min(h, upper)
             if left > right:
                 raise Refused('empty clamped box')
@@ -440,7 +444,7 @@ class _Finish:
             envelope = (rounding[i]+abs(Q(float(stock[i]))-stock[i]))/c + abs(public-cast)
             if abs(ideal[i]/c-target) > eps_i or abs(public-target) > eps_i+envelope:
                 return False
-        lo, hi = _box(self.initial, t, self.faces, self.fixed)
+        lo, hi = _box(self.initial, t, self.faces, self.fixed, self.closed_faces)
         excess = np.maximum(lo-t, t-hi)
         misses = int(np.count_nonzero(excess > 1e-9))
         signs = _decay(self.ar, self.old, stock, self.cap, t) if self.closed else []
@@ -507,6 +511,9 @@ class _Finish:
 
     def membership(self, t):
         return (t > self.hi).astype(int)-(t < self.lo).astype(int)
+
+    def outside(self, stock):
+        return np.array([(e > h)-(e < l) for e, (l, h) in zip(stock, self.limits, strict=True)])
 
     def target(self, i, side):
         l, h = self.box[i]
@@ -594,11 +601,14 @@ class _Finish:
             for i in map(int, np.flatnonzero(add)):
                 psi[i], goal[i] = Q(0), self.target(i, side[i])
 
-    def arm(self, oracle, active):
+    def arm(self, oracle, active, exact=False):
         op = self.op
         scale = op.diag/self.capacity
         seen = set()
         solves = r1 = 0
+        shown = active
+        if exact:       # also hold the cells whose miss the rounded temperature doesn't show, exactly at their limits
+            active = np.where(shown, shown, self.outside(self.stock))
         while active.any():
             key = active.tobytes()
             if key in seen or solves == 64:
@@ -606,7 +616,8 @@ class _Finish:
             seen.add(key)
             on = active != 0
             sides = {int(i): int(active[i]) for i in np.flatnonzero(on)}
-            targets = {i: self.target(i, side) for i, side in sides.items()}
+            targets = {i: self.target(i, side) if shown[i] else self.limits[i][int(side > 0)]
+                       for i, side in sides.items()}
             target_T = np.where(active > 0, self.hi, self.lo)
             energy = self.stock
             psi = {}
@@ -627,9 +638,11 @@ class _Finish:
                 potential = np.zeros(len(t))
                 for i, value in psi.items():
                     potential[i] = float(value)
-                new = self.membership(t-scale*potential)
+                new = rounded = self.membership(t-scale*potential)
+                if exact:
+                    new = np.where(rounded, rounded, np.where(on, active*(active*potential < 0), self.outside(energy)))
                 if not np.array_equal(active, new):
-                    active = new
+                    active, shown = new, rounded
                     break
                 converged = (bool(np.all(np.abs(t[on]-target_T[on]) <= self.eps_f[on]))
                              and bool(np.all(self.lo-t <= self.eps_f))
@@ -693,37 +706,47 @@ class _Finish:
 
     def _limited(self, weights, dt, cancel, budget):
         self.op = _Laplacian(len(self.cap), self.faces, weights, dt, self.check, cancel, budget)
-        # The quick search can repeat itself, or hold a whole isolated group. Then start from the one that always ends.
-        for quick in (True, False):
-            active = self.membership(self.public(self.stock)) if quick else self.descend()
-            for oracle in (False, True):
+        error = ()      # the refusal's text only: the exception itself would keep this search's arrays alive
+
+        def attempt(start, oracles=(False, True), exact=False):
+            nonlocal error
+            try:
+                active = start()
+            except Refused as exc:
+                error = exc.args
+                return None
+            for oracle in oracles:
                 try:
-                    result = self.arm(oracle, active)
+                    result = self.arm(oracle, active, exact)
                 except Refused as exc:
-                    error = exc
+                    error = exc.args
                     continue
                 if result is not None:
                     self.stats['arm'] = 'exact_Q_flux' if oracle else 'issued_F'
                     return result
-                error = Refused('no admissible inward issue')
-            if not active.any():
-                break       # nothing to hold, so the slower search would find the same
-        if self.closed and self._decay == [True, False, False]:
+                error = ('no admissible inward issue',)
+            return None
+
+        # The quick search can repeat itself, or hold a whole isolated group. Then start from the one that always ends.
+        shown = self.membership(self.public(self.stock))
+        result = attempt(lambda: shown)
+        if result is None and shown.any():
+            result = attempt(self.descend)
+        refusal = error
+        if result is None and self.closed and self._decay == [True, False, False]:
             # ulp(bound)/16 lets the saved value round back to the old one while exact energy drops past what the remainder can add.
             self._retry = True
-            try:
-                result = self.arm(True, self.descend())
-            except Refused:
-                pass
-            else:
-                if result is not None:
-                    self.stats['arm'] = 'exact_Q_flux'
-                    return result
-        raise error
+            result = attempt(self.descend, (True,))
+            self._retry = False
+        if result is None:      # the correction itself can bring out a hidden miss, so try this whatever the start shows
+            result = attempt(lambda: shown, exact=True)
+        if result is None:
+            raise Refused(*refusal)
+        return result
 
 
 def _correct(ar, old, cap, dt, source, boundary, low_energy, low_faces, weights,
-             low_T, high, ids, residual, cancel):
+             low_T, high, ids, residual, cancel, closed):
     old, cap, src = [[Q(float(v)) for v in seq] for seq in (old, cap, source)]
     src = [Q(dt)*v for v in src]
     fixed, powers = {}, {}
@@ -742,17 +765,62 @@ def _correct(ar, old, cap, dt, source, boundary, low_energy, low_faces, weights,
                                          [(i, j, rational(v)) for i, j, v in low_faces], load)
     else:
         residual = list(map(rational, residual))
-    step = _Finish(ar, old, cap, src, fixed, low_faces, low_T, high, residual)
+    step = _Finish(ar, old, cap, src, fixed, low_faces, low_T, high, residual,
+                   frozenset(f for f, fid in enumerate(ids) if fid in closed))
     flux, stock = step.select(weights, dt, cancel)
     step.stats['edited_faces'] = int(np.count_nonzero(flux != step.high))
     faces = [(i, j, Q(float(v))) for (i, j, _), v in zip(low_faces, flux, strict=True)]
     return (old, cap, stock, faces, ids, src, residual), fixed, powers, step.stats
 
 
+def _join(args, layers):
+    """Add the layers' own energy and exact transfers to a finished background. The residual stays the same."""
+    old, cap, stock, faces, ids, src, residual = args
+    combined = list(map(rational, layers.old))
+    stock = [e+b-a for e, a, b in zip(combined, old, stock, strict=True)]
+    for f, (i, j, amount) in enumerate(faces):
+        if ids[f] in layers.moves:
+            moved = rational(layers.moves[ids[f]])
+            stock[i] -= moved
+            stock[j] += moved
+            faces[f] = i, j, amount+moved
+    return combined, cap, stock, faces, ids, src, residual
+
+
+class LayersOutside(ValueError):
+    """Layer heat takes ``cells`` (positions in the call) out of range; ``faces`` are the layer faces they touch."""
+    def __init__(self, cells, faces):
+        super().__init__(f'Contact layers take cells {cells} outside the loaded range, through faces {", ".join(faces)}')
+        self.cells, self.faces = cells, faces
+
+
+class LayersUnplaced(ValueError):
+    """Layer heat names ``faces`` that are not between two cells of this mesh."""
+    def __init__(self, faces):
+        super().__init__('Contact layers name faces that are not between two cells: '+', '.join(faces))
+        self.faces = faces
+
+
+def _outside(args, layers):
+    """Cells outside the range of the loaded temperatures, and the layer faces that touch them."""
+    old, cap, stock, faces, ids, src, _ = args
+    base = old if layers.background is None else list(map(rational, layers.background))
+    deltas = [Q(0)]*len(stock) if layers.delta is None else list(map(rational, layers.delta))
+    loaded = [(e+s)/c for e, s, c in zip(base, src, cap, strict=True)]
+    lower, upper = min(loaded), max(loaded)
+    cells = [i for i, (e, d, c) in enumerate(zip(stock, deltas, cap, strict=True))
+             if not lower <= (e-d)/c <= upper]
+    return cells, [ids[f] for f, (i, j, _) in enumerate(faces)
+                   if ids[f] in layers.moves and (i in cells or j in cells)]
+
+
 def finish(old, capacity, dt, source, normalized_boundary, low_energy, low_faces,
            low_conductances, low_T, high_F, face_ids, *, low_residual=None,
-           target, budget, cancel=None, _sealed_output=None):
-    """Return (issue owner, diagnostics). Never blend a failed closed candidate."""
+           target, budget, cancel=None, _sealed_output=None, layers=None):
+    """Return (issue owner, diagnostics). Never blend a failed closed candidate.
+
+    With ``layers`` the inputs are the background alone, and the one issue holds both.
+    """
     def check():
         _check(cancel)
         METER.tick(budget)
@@ -765,8 +833,19 @@ def finish(old, capacity, dt, source, normalized_boundary, low_energy, low_faces
         with g.context(precision=288):
             args, fixed, powers, info = _correct(ar, old, capacity, float(dt), source,
                 normalized_boundary, low_energy, low_faces, low_conductances,
-                low_T, high_F, face_ids, low_residual, cancel)
+                low_T, high_F, face_ids, low_residual, cancel, frozenset() if layers is None else layers.closed)
+            if layers is not None:
+                args = _join(args, layers)
         ar.settle((args, fixed, powers))
-        owner = finish_issue_owned.issue(*args, rational(target), fixed, powers, check,
-                                         budget=budget, _sealed_output=_sealed_output)
+        layer_bg = None if layers is None or layers.background is None else list(map(rational, layers.background))
+        layer_delta = None if layers is None or layers.delta is None else list(map(rational, layers.delta))
+        try:
+            owner = finish_issue_owned.issue(*args, rational(target), fixed, powers, check,
+                                             budget=budget, _sealed_output=_sealed_output,
+                                             layer_background=layer_bg, layer_delta=layer_delta)
+        except ValueError as error:
+            cells, touching = ((), ()) if layers is None else _outside(args, layers)
+            if not cells:
+                raise
+            raise LayersOutside(cells, touching) from error
         return owner, info

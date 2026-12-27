@@ -57,6 +57,7 @@ class IndexedHeatPreparation:
     _fields: tuple
     _budget: object
     _descriptor_data: object = field(default=None, repr=False, compare=False)
+    _logical: tuple = field(default=(), repr=False, compare=False)
 
     @property
     def may_advance(self):
@@ -88,7 +89,7 @@ class IndexedHeatPreparation:
 
 def prepare_indexed_inputs(mesh, graph, transported, *, graph_id, funding_id,
         source_stage_id, parent_state_id, duration_s, component_count,
-        heat_capacity_j_kg_k, conductivity_w_m_k, boundary, budget, cancel=None):
+        heat_capacity_j_kg_k, conductivity_w_m_k, boundary, budget, cancel=None, keep_logical=False):
     """Prepare actual indexed metrics and exact-order binary64 owner inputs.
 
     This deliberately accepts explicit previously-authenticated operands, not
@@ -167,7 +168,7 @@ def prepare_indexed_inputs(mesh, graph, transported, *, graph_id, funding_id,
     raw_meta = canonical_json(meta)
     # Only exact output bytes plus bounded tuple/array-wrapper overhead survive
     # success. The original projection/constructor copy work does NOT survive.
-    retained = _Allocation(budget, len(raw_meta)+sum(a.nbytes for a in arrays.values())+4096,
+    retained = _Allocation(budget, (256*len(logical) if keep_logical else 0)+len(raw_meta)+sum(a.nbytes for a in arrays.values())+4096,
                            'indexed-heat-inputs-retained')
     fields = tuple((key, _Bytes(value.tobytes(), retained)) for key, value in arrays.items())
     immutable_meta = MappingProxyType({
@@ -175,7 +176,8 @@ def prepare_indexed_inputs(mesh, graph, transported, *, graph_id, funding_id,
         'cell_ids': tuple(cell_ids),
         'boundary': MappingProxyType({fid: tuple(entry) for fid, entry in boundary.items()}),
     })
-    result = IndexedHeatPreparation(geometry, mesh, _Bytes(raw_meta, retained), fields, budget, immutable_meta)
+    result = IndexedHeatPreparation(geometry, mesh, _Bytes(raw_meta, retained), fields, budget, immutable_meta,
+                                    tuple(logical) if keep_logical else ())
     R.check(cancel)
     # Held failures keep scratch and row/header owners in this frame. Success
     # discards all scratch-only containers before releasing that reservation.

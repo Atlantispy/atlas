@@ -262,13 +262,13 @@ def admit(geometry, conductivity, boundary, *, budget, cancel=None):
         raise
 
 
-def prepare_low(geometry, conductivity, boundary, *, budget, cancel=None):
+def prepare_low(geometry, conductivity, boundary, *, budget, closed=frozenset(), cancel=None):
     """Own LOW rows without materialising a second copy of the HHO metric."""
     owner = admit(geometry, conductivity, boundary, budget=budget, cancel=cancel)
     try:
         amount = owner.value.total_bytes - dict(owner.value.components)[DECODE]
         owner._workspace.resize_before_allocation_or_after_drop(amount)
-        owner._value = LOW.prepare_geometry(geometry, conductivity, boundary, cancel=cancel)
+        owner._value = LOW.prepare_geometry(geometry, conductivity, boundary, closed=closed, cancel=cancel)
         return owner
     except BaseException:
         owner.__exit__(*sys.exc_info())

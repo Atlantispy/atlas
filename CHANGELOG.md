@@ -3,6 +3,17 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev801 - 2026-12-27
+
+### Added
+
+- An opt-in heat layer for plate contacts. Regional transport and heat can carry the layer through a step, restore its history and roll back a refused step. Existing runs keep their previous results. A heat step refused only for a rounding-sized miss can now finish. (#138)
+- Experimental moving-contact calculations for the collar, including heat carried by rock and estimates of uncertainty. A missing collar solution leaves the affected group unresolved. The live coupled calculation and its restart still need scientific qualification. (#138)
+
+### Documentation
+
+- Updated the long plastic-history example with a separate time integration and a comparison of four depth grids. The final stretching speed still misses the depth convergence criterion. (#138)
+
 ## 0.1.0.dev800 - 2026-12-27
 
 ### Documentation

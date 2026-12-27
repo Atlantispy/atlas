@@ -80,7 +80,7 @@ def _context(owner, parent_spatial_state, parent_collar_state, state, collar_sta
     # the committed exchange or a part of it; they are funded here for as long
     # as the caller's scope lives.
     work.stack.enter_context(_SV.codec_scope(exchange, budget, cancel, R.codec_for_value))
-    work.stack.enter_context(_HC.state_view(parent_spatial_state._snapshot, budget, cancel, R))
+    parent = work.stack.enter_context(_HC.state_view(parent_spatial_state._snapshot, budget, cancel, R)).value
     current = work.stack.enter_context(_HC.state_view(state._snapshot, budget, cancel, R)).value
     if mesh.is_compact:
         thermal = _IndexedThermal(mesh, budget)
@@ -90,6 +90,9 @@ def _context(owner, parent_spatial_state, parent_collar_state, state, collar_sta
     work.stack.enter_context(R.decoded(source_audit._metadata, budget=budget, cancel=cancel))
     plan, ref = exchange['joined_heat_plan'], exchange['joined_heat']
     plan = _HC.native_plan(plan, work.stack)
+    from .contact_history import KEY, authenticate
+    authenticate(parent_spatial_state.state_id if KEY in parent else None, plan, transport, current,
+                 exchange['joined_heat_id'])
     if owner._finite is None and 'finite_proposal' in exchange:
         raise ValueError('Committed finite proposal has no actual stock owner')
     duration = ref['duration_s']

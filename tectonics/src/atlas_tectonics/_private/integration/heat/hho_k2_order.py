@@ -4,18 +4,15 @@ import numpy as np
 from atlas_shared.formulas.graph_order import dissect_edge_order
 from atlas_tectonics._private.integration.heat.low_geometry_kernel import _check
 
-def region_order(a, cancel):
+def region_order(a, faces, cancel):
+    """Order these faces, each between two cells, by their positions in ``faces``."""
     pairs = defaultdict(list)
     weight = [0]*len(a.cells)
-    count = 0
-    for j, (i,k) in enumerate(zip(a.first,a.last,strict=True)):
+    for j, face in enumerate(faces):
         if j%1024 == 0:
             _check(cancel)
-        if i == k:
-            continue
-        u,v = sorted((int(i),int(k)))
-        pairs[u,v].append(count)
-        count += 1
+        u,v = sorted((int(a.first[face]),int(a.last[face])))
+        pairs[u,v].append(j)
         weight[u] += 6
         weight[v] += 6
     edges = {}

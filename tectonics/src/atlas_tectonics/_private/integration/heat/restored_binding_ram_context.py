@@ -239,6 +239,8 @@ def _context(owner, parent_spatial_state, parent_collar_state, state, collar_sta
     # The selected fields are separately owned copies, never uncharged aliases.
     work.stack.enter_context(R.extracted(parent_view,
         {'intervals': R.ALL, 'time_s': R.ALL}, budget=budget, cancel=cancel))
+    from .contact_history import KEY, authenticate
+    parent_id = parent_spatial_state.state_id if KEY in parent_view.value else None
     parent_view.close()
     if _indexed_spatial(state._snapshot, (parent_spatial_state, state)):
         current = work.stack.enter_context(_indexed_metadata_view(state._snapshot, budget, cancel)).value
@@ -256,6 +258,7 @@ def _context(owner, parent_spatial_state, parent_collar_state, state, collar_sta
         'duration_s': R.ALL}, budget=budget, cancel=cancel))
     audit_view.close()
     plan, ref = exchange['joined_heat_plan'], exchange['joined_heat']
+    authenticate(parent_id, plan, transport_view.value, current, exchange['joined_heat_id'])
     # The exchange remains caller-owned throughout restoration/validation. Keep
     # the original metadata shape without re-copying its authenticated children.
     # Only this shallow dict table is new; use the existing copy/table inventory.

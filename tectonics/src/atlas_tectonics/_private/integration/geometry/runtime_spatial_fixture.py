@@ -55,7 +55,7 @@ def projection_allowances(totals, created_tracers=()):
 
 @contextmanager
 def initial_spatial_owner(case, partition, bounds, mesh, *, measure_policy, created_tracers=(),
-                          heat_method='hybrid-mimetic', transport_method='implicit-upwind'):
+                          heat_method='hybrid-mimetic', transport_method='implicit-upwind', s8_footprints=None):
     budget, funding = case['budget'], case['funding']
     policy_record(measure_policy)  # All six limits exist before owner preparation.
     arrays = funding.arrays()
@@ -83,9 +83,13 @@ def initial_spatial_owner(case, partition, bounds, mesh, *, measure_policy, crea
             totals[name] += abs(W._decode(row['exact'][name]))
     errors = projection_allowances(totals, created_tracers)
     case['created_tracers'] = tuple(created_tracers)
+    birth = None
+    if s8_footprints is not None:
+        from atlas_tectonics._private.integration.heat import contact_history
+        birth = contact_history.source_table(case), s8_footprints
     with PreparedFiniteStocks(case['registry'].registry_id, case['finite_rows'],
             field_names=names, nonnegative_fields=positive, budget=budget) as finite, \
          PreparedSpatialOwner(funding, case['collar'], bounds, mesh, method=transport_method,
             max_projection_errors=errors, finite_stocks=finite, budget=budget,
-            measure_policy=measure_policy, heat_method=heat_method) as owner:
+            measure_policy=measure_policy, heat_method=heat_method, s8_birth=birth) as owner:
         yield owner

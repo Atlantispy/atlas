@@ -12,7 +12,7 @@ import psutil
 
 from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError, _drop_preserved_workspaces
 from atlas_tectonics._private.integration.heat import (
-    checkpoint_consumer as reader, finish_issue_owned, gmp_resources,
+    checkpoint_consumer as reader, finish_issue_owned, forward_kernel, gmp_resources,
     heat_interval_spec, hho_k2_finish as inward, low_geometry_kernel,
     meter_policy, native_projection, public_float)
 from atlas_tectonics.integration.heat.mimetic_heat import MimeticGeometry
@@ -79,6 +79,41 @@ class InwardFinish(unittest.TestCase):
                             lo, hi = sorted((Q(args['old'][0]), Q(c)*Q(t)))
                             self.assertTrue(public_float.enclosed(record['temperature_k'][0], Q(c), lo, hi))
                         self.assertEqual(budget.reserved_bytes, 0)
+
+    def test_a_miss_too_small_for_the_rounded_temperature_is_corrected(self):
+        # Two plates, each at one temperature, with their contact closed. Rounding in HIGH takes heat out of the
+        # coldest cell or puts it into the hottest, too little for the rounded temperature to show.
+        budget, cold, hot = WorkBudget(1 << 30), 300., 1601.
+        warmer, cooler = math.nextafter(cold, hot), math.nextafter(hot, cold)
+        faces = [(0, 1, 0), (1, 2, 0), (2, 3, 0)]
+        # In the last case another cell misses by enough to show, so both kinds of miss need correcting at once.
+        level = [cold, warmer, cooler, hot]
+        for name, old, flux in (('cold', level, [1e-17, 0., 0.]), ('hot', level, [0., 0., 1e-17]),
+                                ('both', level, [1e-17, 0., 1e-17]), ('beside', [cold, warmer, hot, 1500.], [1e-17, 0., -1e-3])):
+            with self.subTest(name):
+                owner, info = inward.finish(old, [1.]*4, 1., [0.]*4, {}, old, faces, [1e-5]*3, old, flux, ['a', 'b', 'c'],
+                                            low_residual=[0]*4, target=TARGET, budget=budget,
+                                            layers=forward_kernel.Layers(frozenset('b'), old, {}))
+                with owner:
+                    record = owner.value.record()
+                    self.assertTrue(info['issued_1A'] and record['exact_bounds_pass'])
+                    for got, want in zip(record['enthalpy_j'], old, strict=True):
+                        self.assertAlmostEqual(got, want, delta=2*math.ulp(hot) if name == 'beside' else 0)
+                self.assertEqual(budget.reserved_bytes, 0)
+
+    def test_a_cell_held_for_a_hidden_miss_is_released_when_the_correction_warms_it(self):
+        # Cell 3 needs an ordinary correction, and its heat reaches cell 0, which starts with a hidden miss.
+        cold, near = 300., math.nextafter(300., 301.)
+        old = [cold, 300.5, cold, near, near, cold, 300.5, 300.5]
+        rows = [(0, 1, .3, -5e-19), (1, 2, .01, 8.296775312580891e-07), (2, 3, .01, -9e-18), (3, 4, .01, .06221519809270704),
+                (4, 5, .3, 9e-19), (5, 6, 0., 0.), (0, 5, .01, -2.0400072402085724e-19), (6, 7, 1., -3e-18), (0, 5, 1., 8.97961886373542e-19)]
+        names, budget = list('abcdefghi'), WorkBudget(1 << 30)
+        owner, _ = inward.finish(old, [1.]*8, 1., [0.]*8, {}, old, [(i, j, 0) for i, j, _, _ in rows], [w for _, _, w, _ in rows],
+                                 old, [q for _, _, _, q in rows], names, low_residual=[0]*8, target=TARGET, budget=budget,
+                                 layers=forward_kernel.Layers(frozenset('f'), old, {}))
+        with owner:
+            self.assertGreater(owner.value.record()['temperature_k'][0], 300.01)
+        self.assertEqual(budget.reserved_bytes, 0)
 
     def test_fixed_inward_error_cannot_issue(self):
         budget = WorkBudget(1 << 30)

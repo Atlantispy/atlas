@@ -773,9 +773,9 @@ class DirectHeat(unittest.TestCase):
         # A chain, a separate pair with two faces and an isolated wall cell.
         mesh = core.NS(cells=range(6), first=np.array([0, 3, 1, 5, 3]),
                        last=np.array([1, 4, 2, 5, 4]))
-        order = core.region_order(mesh, None)
+        order = core.region_order(mesh, [0, 1, 2, 4], None)
         np.testing.assert_array_equal(np.sort(order), np.arange(4))
-        np.testing.assert_array_equal(core.region_order(mesh, None), order)
+        np.testing.assert_array_equal(core.region_order(mesh, [0, 1, 2, 4], None), order)
         np.testing.assert_array_equal(order[-2:], [1, 3])
 
     def test_region_order_cancels_inside_pair(self):
@@ -795,7 +795,7 @@ class DirectHeat(unittest.TestCase):
             return pairs
         with patch.object(ordering, 'dissect_edge_order', ordered):
             with self.assertRaises(CancelledError):
-                core.region_order(mesh, cancel)
+                core.region_order(mesh, range(2049), cancel)
 
     def test_recovery_scalar_term_keeps_the_numpy_bits_and_errors(self):
         edge = (0., -0., 5e-324, 2.**-600, 1e-160, 1., 1/3, 2.**511, 1.3e300, 1.7e308, np.inf, np.nan)
@@ -1144,7 +1144,7 @@ class DirectHeat(unittest.TestCase):
         cells.m[:] = np.eye(10)[0]
         data.flags.writeable = False
         cells.bind(core.NS(is_ram=True, shape=data.shape, ram_view=lambda lo, hi: data[lo:hi]))
-        a = core.NS(cells=cells, first=first, last=last, walls={}, budget=budget)
+        a = core.NS(cells=cells, first=first, last=last, open_faces=np.arange(5), walls={}, budget=budget)
         cap = np.array([16.-len(ids) for ids in owned])
         groups = [set(pair) for pair in zip(first[order], last[order], strict=True)]
         supports = [core.modes(np.array([k for k,g in enumerate(groups) if g & pair]))
@@ -1702,7 +1702,7 @@ class DirectHeat(unittest.TestCase):
         cells = np.arange(side**3).reshape((side,)*3)
         ends = [np.stack((a[:-1].ravel(),a[1:].ravel()),1) for a in (np.moveaxis(cells,x,0) for x in range(3))]
         left,right = np.random.default_rng(1).permutation(np.concatenate(ends)).T
-        pairs = core.region_order(core.NS(cells=range(side**3),first=left,last=right),None)
+        pairs = core.region_order(core.NS(cells=range(side**3),first=left,last=right),range(len(left)),None)
         m = len(left)
         offsets = k*np.arange(m+1)
         at = core.sparse.csr_matrix((np.ones(2*m),(np.tile(np.arange(m),2),np.concatenate((left,right)))))

@@ -421,7 +421,7 @@ class LowConductances(unittest.TestCase):
             with inputs.open('wb') as stream:
                 FP._put_rows(stream, 'head', [dict(
                     k=1., old=[0.]*4, capacity=[1.]*4, dt=DT, source=[0.]*4,
-                    target=HIS.TARGET, geometry_id='g')], lambda: None)
+                    target=HIS.TARGET, geometry_id='g', closed=frozenset())], lambda: None)
                 for name, rows in (('face_ids', ['f0']), ('incidence', [[(0, 1)]]),
                                    ('cells', [((0,), ((1., 0., 0.),), (1.,))])):
                     FP._put_rows(stream, name, rows, lambda: None)

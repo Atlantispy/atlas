@@ -332,6 +332,10 @@ The heat result remains private; this is not whole-method resource admission.
             if owner._finite is not None:
                 record['finite_stock_state'] = owner._finite.finish_record(step.finite_proposal, step.result,
                                                                             _result_record=transported)
+            history = heat._result._contact_history
+            if history is not None:
+                from . import contact_history
+                record[contact_history.KEY] = contact_history.committed(history, step.layer_plan.disposition_id, heat.result_id)
             record['measure_policy'] = owner._measure_policy
             record['native_material_quadrature_m3'] = [O._enc(q_type(float(v))) for v in native.array(O.B_NAME).flat]
             state = owner._issue(record, _projected_fields=projected_fields)
