@@ -3,6 +3,15 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev800 - 2026-12-27
+
+### Documentation
+
+- Compare regional pressure options at a sharp viscosity boundary.
+- Explain which uniform box solver remains after retirement of the standalone transport and heat step.
+- Describe how available memory limits layer counts and why a measured starting volume can still pose problems for the heat mesh.
+- Distinguish memory used before the heat solve from retained and peak storage during continuation.
+
 ## 0.1.0.dev799 - 2026-12-26
 
 ### Changed

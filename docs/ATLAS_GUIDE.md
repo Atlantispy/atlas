@@ -38,7 +38,9 @@ Atlas can represent a plate's motion as rotation about an axis through the plane
 
 For a detailed region, the model can divide the rock into small volumes and calculate slow flow and pressure together. Think of a very viscous substance pushed through a confined space. Where it can go depends on the surrounding material and the conditions at the edges. A regional solution only describes that experiment. For two-way coupling, its reaction must also influence the enclosing calculation.
 
-How well can the computer solve those equations? In one test, rock on one side of a boundary resisted flow 10,000 times as strongly as rock on the other. Atlas could solve the pressure equations two ways and get almost the same answer. Both still missed the known pressure field by about 12% overall. Both used the same coarse grid. [The regional calculation](SYSTEMS_REFERENCE.md#the-regional-calculation) explains how to separate solver error from the detail a grid can represent.
+In one test, rock on one side of a boundary resisted flow 10,000 times as strongly as rock on the other. Two ways of solving the same equations agreed closely on a coarse grid. Both still missed the known pressure field by about 12% overall. Why? A computer can solve the equations very precisely even when the grid leaves out important detail.
+
+Imagine drawing a pressure graph along the boundary. An experimental option lets the slope on one side differ from the slope on the other. It worked well when the boundary lined up with the grid. In a test where the material changed smoothly, the usual method gave the more accurate pressure. Atlas still uses that method for interval runs. [See how the two methods compare](SYSTEMS_REFERENCE.md#the-regional-calculation).
 
 **Look deeper** · [Gravity](../tectonics/docs/I01_GPE.md) · [Rock strength](../tectonics/docs/I01_STRENGTH.md) · [Flow and deformation](../tectonics/docs/how-it-works/05-experimental-dynamics.md) · [Forces and motion](../tectonics/docs/I01_MOTION_COUPLING.md)
 
@@ -171,6 +173,8 @@ The heat solver can work through a large table on disk a section at a time. In o
 
 A memory reservation is space the program sets aside in its budget. The operating system measures memory differently. Idle workers, result buffers and the main calculation can all need space at once. This helps explain why eight processor cores need not mean eight workers.
 
+The number of rock layers matters too. A column can now carry more than 32 layers when there is room. Atlas moved and restored columns with 33 layers in a focused test. Other calculations have their own limits. The [layer tests](SYSTEMS_REFERENCE.md#layers-and-starting-volumes) show why adding detail to a column and running a whole interval with that detail are separate achievements.
+
 [Execution and resources](SYSTEMS_REFERENCE.md#execution-and-resources) · [Machine limits](../shared/docs/machine.md)
 
 ### How does moving rock become a heat map?
@@ -178,6 +182,8 @@ A memory reservation is space the program sets aside in its budget. The operatin
 Imagine a layer of rock cutting across a stack of square tiles. A tile may hold part of the layer, or several pieces that belong to different bodies of rock. Atlas needs the volume of each piece and the area it shares with its neighbours. Heat can pass through a shared face. A cut drawn purely to divide the work should disappear when its two sides belong to the same heat cell.
 
 Atlas first finds points inside the rock to guide the grid. Once the grid is settled, workers can cut different parts of the layer at the same time. They can skip a block of tiles entirely above or below it. When a cut is needed, one slice gives both halves. The workers can measure the pieces while they still have the shapes in hand. The main process takes the pieces in order and matches the faces.
+
+**Can Atlas measure a piece of rock yet still struggle to calculate its temperature?** Yes. Imagine standing inside a curved corridor. You know how much space it holds, but you cannot see around the bend. The heat method needs a point from which straight lines can reach every face of a cell without leaving it. In a separate Earth-sized test with a thin upper layer, Atlas measured all 2,380 pieces. One curved piece failed that visibility requirement, so the test stopped before heat could flow.
 
 In [one replay of the second interval](SYSTEMS_REFERENCE.md#building-the-thermal-mesh), six workers helped bring assembly and joining down from about 70 seconds to 54. The processors together did about as much work as before. The workers sent larger replies because they included measurements the main process used to calculate.
 
