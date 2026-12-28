@@ -3,6 +3,15 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev802 - 2026-12-28
+
+### Documentation
+
+- Explain how the optional contact layer tracks heat at plate boundaries. The full coupled route remains inactive and both moving contacts remain unresolved.
+- Describe what the two-interval restart test establishes about saved heat history.
+- Explain how the heat solver handles rounding near temperature limits.
+- Separate time-step accuracy from depth resolution in the long-duration stretching column experiment.
+
 ## 0.1.0.dev801 - 2026-12-27
 
 ### Added

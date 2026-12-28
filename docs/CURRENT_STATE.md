@@ -1,6 +1,6 @@
 # Atlas: current development state
 
-**Source baseline** — `remake` on 27 December 2026, tectonics `0.1.0.dev800` and `atlas-shared` `0.1.58`.
+**Source baseline** — `remake` on 28 December 2026, tectonics `0.1.0.dev802` and `atlas-shared` `0.1.58`.
 
 The standard small world completed three intervals from a fresh start on dev787. A separate Earth-scale regional fixture completed two 3,000-year intervals. Repeating its second interval with a 3 GiB memory limit reproduced all 239 saved arrays from the 8 GiB run. See [test conditions and limits](SYSTEMS_REFERENCE.md#three-small-world-intervals-and-two-at-earth-scale) and the [regional pressure comparison](SYSTEMS_REFERENCE.md#the-regional-calculation) for the distinction between repeatability, solver convergence and physical accuracy.
 

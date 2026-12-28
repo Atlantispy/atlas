@@ -90,6 +90,14 @@ Imagine a temperature estimate that is slightly too warm across a whole region. 
 
 **Look deeper** · [Heat and phase changes](../tectonics/docs/I01_PHASE_ENERGY.md) · [Heat through columns](../tectonics/docs/W03_THERMAL_COLUMNS.md) · [Heat solver and rounding](SYSTEMS_REFERENCE.md#heat-from-equations-to-stored-values)
 
+### Why keep a temperature profile at a plate boundary?
+
+Imagine two blocks of rock with the same average temperature. One has a hot skin and a cool centre. The other is warm throughout. If the outermost hundred metres of each block sink into a trench, the first block carries more heat down with it. The average alone lost the detail that mattered.
+
+In one Atlas experiment, heat spreads a characteristic distance of about 280 metres in 3,000 years. A single cell in the regional map can be much wider. An optional calculation keeps a finer temperature profile on each side of the contact. It tracks heat passing between the plates and heat travelling with the rock. While it does so, the main heat calculation closes that route so the same heat cannot cross twice.
+
+In a controlled two-step example, Atlas saved the heat history, reopened it and obtained the same answer as an uninterrupted calculation. The experiment still needs to establish how much heat crosses the walls of the detailed region when rock enters slowly. The full moving-contact calculation remains inactive. [See the contact experiment and its limits](../tectonics/docs/CONTACT_HEAT.md).
+
 ### How deep should an old ocean be?
 
 Ocean floor generally cools and sinks as it moves away from a ridge. Atlas can compare its calculations with a published cooling plate called HWR-2. For ocean floor older than 120 million years, the earlier synthetic example gave depths about 1.3 km too shallow. The reference plate fits the depth observations much better. Those observations helped set its parameters, so predicting depths at independent sites remains a separate test. Generated worlds still use their existing settings. See [ocean-floor calibration](https://github.com/Atlantispy/atlas/issues/128).
@@ -244,6 +252,8 @@ You can extend a compatible finished chain after updating Atlas. You can also ch
 If the first interval after an update remeasures a region, the save can still be usable. For example, an older save might describe a rotation as a series of short turns. Atlas can use the saved world and calculate the volume again if it cannot match that description to the combined turn.
 
 ## What a pass means
+
+Imagine stretching a column of rock and recording how much permanent deformation builds up at each depth. In [one long experiment](../tectonics/docs/I02_COMMON_STATE.md#long-durations), 256 time steps gave a good estimate for four of the five quantities tested. The largest error in accumulated deformation, at 14.2 km depth, still exceeded the target. With 512 steps all five met their targets. Sampling the column at more depths revealed a separate problem. The estimate of the final stretching speed still changed too much to meet the rule for convergence.
 
 Atlas has [completed three intervals](SYSTEMS_REFERENCE.md#three-small-world-intervals-and-two-at-earth-scale) from a fresh start on the small world. A separate reader opened each result before Atlas accepted it as the next starting point.
 
