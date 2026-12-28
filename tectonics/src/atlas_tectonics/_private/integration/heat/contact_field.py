@@ -38,6 +38,7 @@ DEGREE = 4
 STRIP = 70000.                                     # half-width in s, m
 
 _LAG, _MIX = np.linalg.eig(RATE)
+_UNSET = object()
 _UNMIX = np.linalg.inv(_MIX)
 
 
@@ -79,15 +80,14 @@ def profile_upper_bytes(record, degree=DEGREE):
 
 
 def collar_scratch_bytes(record, *, max_tile_points=0, degree=DEGREE, has_prior=False,
-                         has_entrant=False, has_carried_rock=False):
+                         has_carried_rock=False):
     """Deterministic upper bound (bytes) above WORKSPACE for one moving collar solve.
 
     Covers retained profiles (prior + returned), Interior.rock interior batch,
-    BirthSheet / contact_paths.backtrace entrant batches (15 float64 + 1 int8
-    per point plus shifted stencil and _ROCK_BATCH active-row gather), optional
-    TrenchEntry complex contour batches (has_entrant), FixedTiles step.at
-    polynomial gather, optional CarriedRock watch scratch (has_carried_rock),
-    and Beyond/Streams scratch.
+    BirthSheet / contact_paths.backtrace batches (15 float64 + 1 int8 per
+    point plus shifted stencil and _ROCK_BATCH active-row gather), FixedTiles
+    step.at polynomial gather, optional CarriedRock watch scratch with what
+    rock carries in (has_carried_rock), and Beyond/Streams scratch.
     """
     from .contact_interior import _ROCK_BATCH
 
@@ -103,10 +103,6 @@ def collar_scratch_bytes(record, *, max_tile_points=0, degree=DEGREE, has_prior=
         tile_sheet = max_tile_points * 256 + min(max_tile_points, _ROCK_BATCH) * 2048
         tile_at = 5 * max_tile_points * ((degree + 1) ** 3) * 8
         tile_b = max(tile_sheet, tile_at) + max_tile_points * 128
-    entry_b = 0
-    if has_entrant:
-        entry_n = max(ns * nz_in, nx_in * ns, max_tile_points)
-        entry_b = entry_n * 384 + (16 << 20)
     carried_b = 0
     if has_carried_rock:
         nx_half = (high - low + 2 * degree - 1) // (2 * degree) + 2
@@ -114,7 +110,7 @@ def collar_scratch_bytes(record, *, max_tile_points=0, degree=DEGREE, has_prior=
         ny_half = s.count
         rock_pts = 16 * max(nx_half * nz_half, nx_half * ny_half, nz_half * ny_half)
         carried_b = rock_pts * 6144 + 5 * rock_pts * ((degree + 1) ** 3) * 8
-    return profile_b + max(rock_b, tile_b, entry_b, carried_b) + 65536
+    return profile_b + max(rock_b, tile_b, carried_b) + 65536
 
 
 @lru_cache(1)
@@ -316,7 +312,78 @@ def _wall_span(ends, shift):
     return (0. if a is None else float(a)-shift, 0. if b is None else float(b)-shift)
 
 
-def _pass(window, patches, step, found):
+def _sink_moment(section, x, z, trace, cancel):
+    """Integral of X times the s=0 trace inside a convex cut and its shell."""
+    from .contact_rock import _nodes
+    from .contact_tiles import shell_span
+
+    ring, inner, outer, cosine = section
+    if not ring:
+        return 0.
+    vertices = np.asarray(ring, float)
+    levels = set(vertices[:, 1])
+    low_z, high_z = min(levels), max(levels)
+    levels.update(z.edges[(low_z < z.edges) & (z.edges < high_z)])
+    # In (X/cosine, Z) both shell rims are circles. Split at every
+    # crossing with a mesh line or polygon edge before sampling in Z.
+    radii2 = float(inner), float(outer)
+    xs = vertices[:, 0]
+    knots2 = (x.edges[(xs.min() < x.edges) & (x.edges < xs.max())]/cosine)**2
+    for radius2 in radii2:
+        roots = np.sqrt(radius2-knots2[knots2 < radius2])
+        levels.update(v for v in np.r_[-roots, roots] if low_z < v < high_z)
+    edges = []
+    for (a, b), (c, d) in zip(vertices, np.roll(vertices, -1, axis=0), strict=True):
+        if b == d:
+            continue
+        edges.append((a, b, c, d))
+        # Between these crossings each X integral ends in the same element.
+        knots = x.edges[(min(a, c) < x.edges) & (x.edges < max(a, c))]
+        if knots.size:
+            levels.update(np.clip(b+(knots-a)/(c-a)*(d-b), min(b, d), max(b, d)))
+
+        # Same segment quadratic as circular_moments._disk_moments_scalar.
+        u, dx, dz = a/cosine, (c-a)/cosine, d-b
+        square, dot = dx*dx+dz*dz, u*dx+b*dz
+        for radius2 in radii2:
+            offset = math.fsum((u*u, b*b, -radius2))
+            disc = dot*dot-square*offset
+            if disc > 0:
+                q = -dot-math.copysign(math.sqrt(disc), dot)
+                for t in (q/square, offset/q):
+                    if 0 < t < 1:
+                        levels.add(min(max(b, d), max(min(b, d), b+t*dz)))
+
+    # Degree at most 2p+2 in Z for straight cuts. Integrating to a
+    # curved rim with the same rule gives an estimate only.
+    order = len(z.climb)+1
+    cuts = np.array(sorted(levels))
+    at, by_z = (v.reshape(-1, order) for v in _nodes(cuts, order))
+    total = 0.
+    for low, high, places, weights in zip(cuts[:-1], cuts[1:], at, by_z, strict=True):
+        _cancel(cancel)
+        left, right = np.sort([a+(places-b)/(d-b)*(c-a) for a, b, c, d in edges
+                               if min(b, d) <= low and high <= max(b, d)], axis=0)
+        inside, outside = shell_span(section, places)
+        left, right = np.maximum(left, inside), np.minimum(right, outside)
+        active = left < right
+        if not active.any():
+            continue
+        left, right = left[active], right[active]
+        places, weights = places[active], weights[active]
+        first = x.edges.searchsorted(left.min(), side='right')-1
+        last = x.edges.searchsorted(right.max())
+        spans = np.clip(x.edges[first:last+1], left[:, None], right[:, None])
+        deep, by_x = _nodes(spans, len(x.climb))
+        values = z.dense(places)@trace.T
+        element, (basis, _) = x.rows(deep.ravel())
+        nodes = x.index[element].reshape(*deep.shape, len(x.climb))
+        samples = values[np.arange(len(places))[:, None, None], nodes]
+        total += np.einsum('z,zx,zx,zxi,zxi->', weights, by_x, deep, basis.reshape(nodes.shape), samples)
+    return total
+
+
+def _pass(window, patches, step, found, cancel=None):
     """Add what passes these patches in this step, K m3. All have this window."""
     case, (x, s, z) = step.case, step.case.axes
     start, end = max(window[0], step.start), min(window[1], step.end)
@@ -348,6 +415,10 @@ def _pass(window, patches, step, found):
                     at, on = s.points(*_wall_span(ends, place*tan))
                     found[patch['key']] -= weight*share*_D*sign*(x.dense(place)[0]@dz@(on@s.dense(at)))
                 continue
+            if patch['kind'] == 'sink' and 'section' in patch:
+                moment = _sink_moment(patch['section'](f), x, z, w3[:, s.at(0.), :], cancel)
+                found[patch['key']] += weight*(case.left-case.right)*(1+tan**2)*moment
+                continue
             (deep, by_x), (at, by_z) = x.points(*patch['x_m']), z.points(*patch['z_m'])
             u = w3@(by_z@z.dense(at))
             value, slope = (u@s.dense(0., k)[0] for k in (0, 1))
@@ -378,7 +449,8 @@ def _covered(case, patch):
     return x[0] <= a and b <= x[-1] and z[0] <= c and d <= z[-1] and clear
 
 
-def solve(record, *, prior, since, top_m, turned, inner, rock, patches, watch, lease, cancel, degree=DEGREE):
+def solve(record, *, prior, since, top_m, turned, inner, rock, patches, watch, lease, cancel, degree=DEGREE,
+          course=_UNSET):
     """The change in one interval that starts ``since`` intervals after birth, and what it passes on.
 
     ``record`` is the trench's layer, whose opening is the collar. ``prior`` is the profile this returned for the interval
@@ -394,11 +466,15 @@ def solve(record, *, prior, since, top_m, turned, inner, rock, patches, watch, l
     the third direction. Either y_m endpoint may be None to follow the trench. Supply increasing limits throughout
     the window, splitting at passage or reversal. 'contact' and 'sink' are how much more heat crosses the trench from left to right by
     conduction, and how much more it swallows, over ``x_m`` and ``z_m`` beside the collar.
+    A sink section(f) gives a convex (X,Z) ring in metres or (), squared inner and outer radii,
+    and the positive cosine of the turn. The section is on the positive X branch.
+    Its x_m and z_m then bound the whole window for coverage only. Split at changes of support.
     """
     if (prior is None) != (since == 0):
         raise Refused('the change at the walls starts at birth')
     lease.resize(WORKSPACE)
-    course = contact_outer.changed(prior['outer'], since, top_m, cancel) if prior else None
+    if course is _UNSET:
+        course = contact_outer.changed(prior['outer'], since, top_m, cancel) if prior else None
     case = _Case(record, since, top_m, course, turned, inner, rock, degree)
     if not all(_covered(case, patch) for patch in patches):
         raise Refused('a patch beyond the reach of the field')
@@ -415,7 +491,7 @@ def solve(record, *, prior, since, top_m, turned, inner, rock, patches, watch, l
         step = Step(case, start, end, now)
         step.solve(cancel)
         for window, some in together.items():
-            _pass(window, some, step, found)
+            _pass(window, some, step, found, cancel)
         if watch:
             watch(step)
         now, start = (step.w[-1].copy(), step.data[-1]), end

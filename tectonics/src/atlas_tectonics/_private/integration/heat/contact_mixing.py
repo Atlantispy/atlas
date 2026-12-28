@@ -8,8 +8,68 @@ that concentration, and shrinks as rock leaves. So it never is more than all tha
 at least the rock that stays when everything leaves first. Below it is the same.
 """
 from fractions import Fraction as Q
+from typing import NamedTuple
 
-from .contact_layer import Refused
+from atlas_tectonics.integration.heat.mimetic_heat import _q
+from .contact_layer import DURATION, HEAT_CAPACITY, Refused
+from .contact_score import Term
+
+
+class StockLimits(NamedTuple):
+    plates: tuple               # all plate birth temperatures, min and max
+    rock: tuple                 # physical extrema enclosing every inlet, K
+    stocks: dict                # physical ranges during this interval, also cover the end
+    outlets: dict               # physical and sampled trial outlets through this interval, K
+    stock_k: Q                  # greatest difference from any plate
+    sides: dict                 # fixed basal node -> side of Y=0
+
+    def entry_k(self, left, right):
+        """Wall comparison uses the supplying tile's side throughout history."""
+        plates = left, right
+        return max((abs(t-plates[self.sides[node]]) for node, pair in self.outlets.items()
+                    for t in pair), default=Q(0))
+
+
+def stock_limits(streams, index, baseline, power, *, fresh=None, prior=None):
+    """Bound continuous, perfectly mixed stocks without assuming when rock returns.
+
+    At uniform birth, fresh supplies the seeds outside the plates and the range
+    including ridge supplies. Conduction and mixing preserve this hull. Even
+    recirculating parcels see at most one interval of the extreme source.
+    Keep the trial out of the physical hull. Its BasalEntry uses float(baseline)
+    before the signed anomaly is known.
+    """
+    if prior is None:
+        seeds, plates, (low, high), sides = fresh
+        held = {node: (seeds[node],)*2 for node in streams.basal if index[2][node]}
+        outlets = {}
+    else:
+        plates, (low, high), held = prior.plates, prior.rock, prior.stocks
+        sides = prior.sides
+        outlets = prior.outlets.copy()
+    rate = DURATION/HEAT_CAPACITY
+    rock = low+min(0, Q(float(power.min())))*rate, high+max(0, Q(float(power.max())))*rate
+    stocks = {}
+    for node in streams.basal:
+        start, ins, outs = _rows(streams, index, node)
+        came = sum((size for _, size in ins), Q(0))
+        gone = sum((size for _, size in outs), Q(0))
+        # At cumulative inflow x the volume is at least start-gone+x.
+        # Removing all outflow first therefore maximises dilution.
+        rest = max(Q(0), start-gone)
+        if rest:
+            stocks[node] = tuple((rest*t+came*v)/(rest+came)
+                                 for t, v in zip(held[node], rock, strict=True))
+        else:
+            stocks[node] = rock
+        if gone:
+            trial = Q(float(baseline[node]))
+            a, b = outlets.get(node, (trial, trial))
+            lo, hi = stocks[node]
+            outlets[node] = min(a, trial, lo), max(b, trial, hi)
+    cold, hot = plates
+    difference = max((max(b-cold, hot-a) for a, b in outlets.values()), default=Q(0))
+    return StockLimits(plates, rock, stocks, outlets, difference, sides)
 
 
 def _rows(streams, index, node):
@@ -59,6 +119,64 @@ def stray(streams, index, held_j, incoming_j, limits, *, held_error_j, incoming_
     return error, swing
 
 
+class Supplied(NamedTuple):
+    terms: dict                 # of each route out of a stock, for contact_score.outputs
+    swing_k: dict               # by stock the least and most K off its own plate's birth temperature, while it has held rock
+    returned: tuple | None      # of stocks' rock in the collar since birth: the most K and K m3 that it is wrong by
+
+
+def supplied(trial, index, known, own_k, swing_k, returned=(Q(0), Q(0))):
+    """How far the heat booked for rock out of the stocks can be out, and how far the stocks themselves are off, in any interval.
+
+    ``known`` has what `contact_motion.stream` gave, and the terms here take the place of those for the same routes.
+    ``own_k`` is the birth temperature of each stock's own plate. ``swing_k`` and ``returned`` are the last interval's
+    result. For the first one ``swing_k`` is twice what the stock starts off its own plate. The new one covers it, so the
+    greatest of ``swing_k`` holds for all rock that came out so far.
+    ``index`` is the graph's, for what each stock holds.
+
+    Rock that comes in has its plate's temperature, what is booked on top, and is out by all that `stream` found, which has
+    to be all there is. When it comes nobody knows, see `stray`. No rock is outside ``trial.limits``. Then some of it came out
+    of a stock before, and the collar was solved with another temperature for that, see `echo`.
+    The collar's own heating isn't in here. It adds to any rock at most what it adds to rock that stays in the collar.
+    A stock that something isn't known of is in neither result, and its routes keep the full charge.
+    """
+    streams, record = trial.streams, trial.rock.outside.record
+    plates, hull = [_q(record[name]) for name in ('T_L', 'T_R')], [HEAT_CAPACITY*v for v in trial.limits.rock]
+    came, off, limits, held, sure = {}, {}, {}, {}, {}
+    for key, port in streams.ports.items():
+        if key[2] in streams.basal:
+            size, side = port.volume_m3, trial.rock._side(port)
+            terms = (dict(contents=Term(streams.charge_j[key], bound=trial.carried.bound.get(key, True))) | known[key]).values()
+            if returned and side is not None and all(term.bound and term.interval_j is not None for term in terms):
+                came[key] = HEAT_CAPACITY*size*plates[side]+streams.m[key]
+                off[key] = sum(term.interval_j for term in terms)+HEAT_CAPACITY*min(size*returned[0], returned[1])
+                mean = came[key]/size if size else hull[0]          # what is booked can be a little outside
+                limits[key] = min(hull[0], mean), max(hull[1], mean)
+    for node, ends in swing_k.items():
+        size, (low, high) = HEAT_CAPACITY*index[2][node], (own_k[node]+v for v in ends)
+        held[node], sure[node] = size*(low+high)/2, size*(high-low)/2
+    used = {node: HEAT_CAPACITY*trial.stock_outlet_k[node] for node in streams.basal if node in trial.stock_outlet_k}
+
+    def swings(wrong):
+        return stray(streams, index, held, came, limits, held_error_j=sure,
+                     incoming_error_j={key: None if wrong[key] is None else off[key]+wrong[key] for key in off})[1]
+    most, wrong = echo(streams, index, swings(dict.fromkeys(off, Q(0))), used)
+    swing = {node: ends for node, ends in swings(wrong).items() if ends}
+    found, risen = {}, Q(0)
+    for key, port in streams.ports.items():
+        if key[1] in streams.basal:
+            risen += port.volume_m3
+        if key[1] in swing:
+            booked = port.volume_m3*used[key[1]]+streams.m[key]
+            error = max(port.volume_m3*swing[key[1]][1]-booked, booked-port.volume_m3*swing[key[1]][0])
+            found[key] = dict(known[key], contents=Term(error))
+    if returned and most is not None:
+        most /= HEAT_CAPACITY
+        returned = max(returned[0], most), returned[1]+risen*most
+    return Supplied(found, {node: tuple(v/HEAT_CAPACITY-own_k[node] for v in ends) for node, ends in swing.items()},
+                    None if most is None else returned)
+
+
 def echo(streams, index, swing, used):
     """The most by which rock that came out of a stock is wrong, J/m3, if the collar was solved with ``used`` by stock,
     and the most heat, J, that this can make each inlet wrong.
@@ -70,15 +188,16 @@ def echo(streams, index, swing, used):
     rows = {node: _rows(streams, index, node) for node in swing}
     risen = sum((size for _, _, outlets in rows.values() for _, size in outlets), Q(0))
     first = again = Q(0)
+    unknown = dict.fromkeys(key for _, inlets, _ in rows.values() for key, _ in inlets)
     for node, (start, inlets, outlets) in rows.items():
         if not outlets:                             # nothing of it is in the collar
             continue
         if swing[node] is None:
-            return None, dict.fromkeys(key for _, inlets, _ in rows.values() for key, _ in inlets)
+            return None, unknown
         first = max(first, swing[node][1]-used[node], used[node]-swing[node][0])
         least, back = start-sum(size for _, size in outlets), min(risen, sum(size for _, size in inlets))
-        if least <= back:
-            raise Refused(f'too much rock goes through {node} in one interval')
+        if least <= back:                           # it could grow without end
+            return None, unknown
         again = max(again, Q(back)/least)
     most = first/(1-again)
     return most, {key: min(size, risen)*most for _, inlets, _ in rows.values() for key, size in inlets}

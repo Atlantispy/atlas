@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev803 - 2026-12-28
+
+### Added
+
+- Track moving plate contacts from birth and retain the collar temperature profile for restart in the opt-in heat model.
+- Estimate heat omitted from cells, sinks and trench crossings. Account for the collar cells' allocated heat in the field error.
+- Add offline calculations for background heat at tiles and walls and for the effects of neighbouring contacts. The coupled route remains inactive. Both moving contacts still need a live two-interval comparison with a reopened run.
+
 ## 0.1.0.dev802 - 2026-12-28
 
 ### Documentation

@@ -5,17 +5,16 @@ taken heat from the other plate, or lost some to it. This adds that up over the 
 temperature and the same flow that the collar's heat is solved with. Heat made in the rock is ordinary and isn't in here.
 """
 from fractions import Fraction as Q
+from functools import cached_property
 import math
 from typing import NamedTuple
 
 import numpy as np
-from scipy.special import erfc
 
 from atlas_tectonics.integration.heat.mimetic_heat import _q
 from atlas_tectonics.regional.execution3d import _cancel
-from . import contact_outer
+from . import contact_corner, contact_outer
 from .contact_layer import DIFFUSED, DURATION, HEAT_CAPACITY, Refused
-from .contact_paths import backtrace
 
 _AXIS = {'z': 0, 'x': 1, 'y': 2}                    # native sides are named east, north, up
 _PART = (1, 4, 2)                                   # of a native cell's number, by axis
@@ -37,6 +36,7 @@ class _Face(NamedTuple):
     sides: tuple                                    # 0 for the left plate's rock, 1 for the right one's, by direction
     heat: np.ndarray                                # K m3 along the axis and against it
     error: np.ndarray
+    walls: np.ndarray                               # the part of heat that the solve added
 
 
 def _nodes(breaks, points):
@@ -55,9 +55,12 @@ class CarriedRock:
     change.
     """
 
-    def __init__(self, sheet, outside, streams, faces, sides, top_m, turned, cancel):
+    def __init__(self, sheet, outside, streams, faces, sides, top_m, turned, cancel,
+                 *, course=None, prior_travel=0.):
         self.sheet, self.outside, self.streams, self.faces, self.sides = sheet, outside, streams, faces, sides
         self.top, self.turned, self.cancel = float(top_m), turned, cancel
+        self.since = int(getattr(sheet, 'since', 0))
+        self.course, self.prior_travel = course, float(prior_travel)
         self.through = {}
         for key, port in streams.ports.items():
             if port.native and port.donor[0] != 'reservoir' and port.native['side'] not in ('x0', 'x1'):
@@ -69,6 +72,19 @@ class CarriedRock:
             fine, rough = (self._add(face, signs, (0., 1.), None, self._alone, n) for n in (8, 6))
             face.heat[:] = fine
             face.error[:] = abs(fine-rough)
+
+    @cached_property
+    def shifts(self):
+        """Face -> what is known of it, and the speed that the projection put on it, m an interval."""
+        found = {}
+        for port in self.streams.ports.values():
+            if port.native and port.native['face_id'] not in found:
+                name = port.native['face_id']
+                face = self.through[name][0] if name in self.through else self._native(port.native)
+                corner = [np.array([pair[0]]) for pair in face.span]
+                put = face.speed(*corner)[0]-self.sheet.interior.rock(*corner, 0.)[0, face.axis]
+                found[name] = face, float(DURATION)*float(put)
+        return found
 
     def _native(self, row):
         interior, lower, upper = self.sheet.interior, row['lower'], row['upper']
@@ -85,7 +101,7 @@ class CarriedRock:
         short = float(_q(row['signed_volume_m3']))/float(DURATION)-(area*interior.rock(x, y, z, 0.)[..., axis]).sum()
         speed = short/area.sum()
         return _Face(axis, span, lambda x, y, z: interior.rock(x, y, z, 0.)[..., axis]+speed, (lower, upper),
-                     (0, 1) if axis == 1 else (half[1],)*2, np.zeros(2), np.zeros(2))
+                     (0, 1) if axis == 1 else (half[1],)*2, *np.zeros((3, 2)))
 
     def _add(self, face, signs, window, step, kelvin, points):
         """K m3 along the axis and against it, in this part of the interval."""
@@ -115,7 +131,8 @@ class CarriedRock:
                 if step:
                     cuts = np.add.outer(front, step.cuts[1])
                 else:                               # the rock inside carries the layer along, and outside it turns
-                    layer = (2*math.sqrt(float(DIFFUSED)*f)+self.outside.moves*f)*_LAYER
+                    width = 2*math.sqrt(float(DIFFUSED)*(self.since+f))
+                    layer = (width+self.outside.prior_moves+self.outside.moves*f)*_LAYER
                     cuts = np.hstack([np.add.outer(middle, layer) for middle in (0*x, front)[:1+(None in face.owners)]])
                 y, by_y = _nodes(np.sort(np.clip(cuts, *face.span[1])), points)
             place = np.broadcast_arrays(x[:, None, None], y[:, :, None], z)
@@ -134,15 +151,10 @@ class CarriedRock:
         """K above the birth temperature of the giver's plate, as if there were no walls."""
         sheet = self.sheet
         if face.owners[way] is None:
-            above = contact_outer.temperature(self.outside.record, x, y, self.top, f, self.turned(f))-sheet.left
+            above = contact_outer.temperature(
+                self.outside.record, x, y, self.top, self.since+f, self.turned(f), self.course)-sheet.left
         else:
-            path = backtrace(sheet.interior, x, y, z, f, cancel=self.cancel, stop_at_wall=sheet.incoming is not None)
-            above, born = np.empty(len(x)), path.wall == 0
-            above[born] = sheet.jump/2*erfc(-path.point[born, 1]/(2*np.sqrt(path.clock[born])))
-            if not born.all():
-                hit = ~born
-                came = sheet.incoming(path.wall[hit], path.point[hit], path.fraction[hit], path.clock[hit])
-                above[hit] = came[0]-sheet.left
+            above = sheet.isolated_above(x, y, z, f)
         return above-sheet.jump*face.sides[way]
 
     def __call__(self, step):
@@ -151,11 +163,16 @@ class CarriedRock:
         for face, signs in self.through.values():
             fine, rough = (self._add(face, signs, (step.start, step.end), step, changed, n) for n in (4, 3))
             face.heat[:] += fine
+            face.walls[:] += fine
             face.error[:] += abs(fine-rough)
 
-    def book(self):
+    def book(self, before=None):
         """The heat of every route. A face knows the heat of all that goes one way. The largest route from the right plate
-        gets it, and whatever little goes elsewhere keeps its full charge. Nothing is certain about another plate's rock."""
+        gets it, but for the rock beside a new contact that leaves to the other plate by the outer wall. Whatever little
+        else there is keeps its full charge. Nothing is certain about another plate's rock.
+
+        ``before`` is the greatest `contact_motion.gap` of the intervals before this one. Without it the rock beside the contact
+        keeps its full charge after the first interval."""
         m, error, bound, largest, ports = {}, {}, {}, {}, self.streams.ports
         for key, port in ports.items():
             if port.donor[0] == 'reservoir':
@@ -171,11 +188,23 @@ class CarriedRock:
                 error[key], bound[key] = self._apart(port, side, error[key])
         for (name, way), key in largest.items():
             face = self.through[name][0]
-            others = sum((error[k] for k, p in ports.items() if k in m and k != key and p.native
-                          and (p.native['face_id'], (1-p.sign)//2) == (name, way)), Q(0))
-            m[key], bound[key] = HEAT_CAPACITY*Q(face.heat[way]), False
-            error[key] = HEAT_CAPACITY*Q(face.error[way])+others
+            others = [k for k, p in ports.items() if k in m and k != key and p.native
+                      and (p.native['face_id'], (1-p.sign)//2) == (name, way)]
+            for k in others:
+                if way != 0 or face.axis != 0 or face.owners[1] is not None or not ports[k].patches:
+                    continue
+                ends = face.sides[0], self._taker(ports[k])
+                heat = contact_corner.carried(self, face, ends, before) if ends[0] != ends[1] else None
+                if heat:
+                    m[k], error[k] = (ports[k].volume_m3*Q(v) for v in heat)
+            m[key], bound[key] = HEAT_CAPACITY*Q(face.heat[way])-sum(m[k] for k in others), False
+            error[key] = HEAT_CAPACITY*Q(face.error[way])+sum(error[k] for k in others)
         return Booked(m, error, bound)
+
+    def _taker(self, port):
+        """The plate that has the cell behind the cut: 0 for the left and 1 for the right one."""
+        x, y, _ = np.mean(self.faces[port.patches[0][0]][0], 0)
+        return int(contact_outer.depths(x, y, (self.turned(1.),))[0] > 0)
 
     def _side(self, port):
         return port.donor[1]//4 if port.donor[0] == 'collar' else self.sides.get(port.donor[1])
@@ -190,20 +219,28 @@ class CarriedRock:
             ring = np.asarray(self.faces[port.patches[0][0]][0], float)
             low, high = ring.min(0), ring.max(0)
             x, y = zip(low[:2], high[:2], strict=True)
-        depth = contact_outer.depths(*np.meshgrid(x, y), (0., self.turned(1.)))
+        spans = *self.outside.turn_span, self.turned(1.)
+        depth, age = contact_outer.depths(*np.meshgrid(x, y), spans), self.since+1
         here = 0 if depth.max() <= 0 else 1 if depth.min() >= 0 else None
-        # Rock that never was nearer than this has met no more than the outermost part of the layer. That is certain only
-        # at the ends of the collar. A cut under the block is where it was at the end, not where all of it went through.
-        left = 0. if here is None else np.abs(depth).min()-max(self.outside.moves, abs(self.top))
-        if left > 0 and side == here:
-            most = contact_outer._off(self.outside.record, left, 1.)
-            return HEAT_CAPACITY*port.volume_m3*Q(float(most)), bool(port.native)
-        if left > 0 or side is None or port.native:
+        # Nothing has moved further than this since birth, in the block or in the plates.
+        radius = float(_q(self.outside.record['ring'][1]))
+        near = max(self.outside.total_moves, self.prior_travel+abs(self.top)+radius*max(map(abs, spans)))
+        left = 0. if here is None else np.abs(depth).min()-near
+        if side is None or left > 0 and side != here:
             return charge, False
-        flat = np.flatnonzero(low == high)
-        if len(flat) != 1 or flat[0] == 1:
+        if port.native or low[1] == high[1]:        # the block and what it takes from stand still, so all came by here
+            if left <= 0:
+                return charge, False
+            # Rock that never was nearer than this has met no more than the outermost part of the layer.
+            most = contact_outer._off(self.outside.record, left, float(age))
+            return HEAT_CAPACITY*port.volume_m3*Q(float(most)), True
+        if low[0] != high[0]:
             raise Refused('rock beside the block needs a flat cut')
-        axis, speed = int(flat[0]), float(port.volume_m3)/float(np.prod((high-low)[low != high]))/float(DURATION)
-        face = _Face(axis, list(zip(low, high, strict=True)), lambda x, y, z: np.full(x.shape, speed), (None, None),
-                     (side,)*2, None, None)
-        return HEAT_CAPACITY*Q(abs(self._add(face, {1}, (0., 1.), None, self._alone, 8)[0])), False
+        # A plate turns about the planet's axis, so its rock goes up at its distance from y = 0 times the turn. All that is
+        # nearer than ``near`` may have the other plate's heat, and beyond it erfc/2 of that by the distance.
+        turn, spread = self.turned(1.)-self.turned(0.), age*float(DIFFUSED)
+        if side == 0:
+            turn += self.top/radius
+        metres = near*near/2+near*math.sqrt(spread/math.pi)+spread/2
+        most = abs(self.sheet.jump*turn)*(high[2]-low[2])*metres*(1+1e-9)
+        return min(charge, HEAT_CAPACITY*Q(float(most))), True

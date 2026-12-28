@@ -88,6 +88,154 @@ class FixedTiles:
             self.by_face[face] = total, change
 
 
+_REACH = 60000.  # fixed physical Y, leaving clearance in the moving 70 km strip
+
+
+def _sink_windows(lo, hi, a, b, bottom2, top2, turn):
+    """Birth meridian crossing a world-aligned box. Other cuts need their own events.
+
+    The radial coordinate R on the meridian projects to (R cos t, R sin t).
+    In R,Z the shell, rays and Z slab are fixed. Their radial extrema occur
+    at corners or at a shell's equator. Keep squared radii exact until atan2.
+    """
+    if not turn:
+        return ((0., 1.),)
+    xs, ys, zs = zip(lo, hi, strict=True)
+    radii = set()
+    for shell in (bottom2, top2):
+        if zs[0] <= 0 <= zs[1]:
+            radii.add(shell)
+        for z in zs:
+            radii.add(shell-z*z)
+        for x, _, z in (a, b):
+            radii.add(shell*x*x/(x*x+z*z))
+    for x, _, z in (a, b):
+        if z:
+            radii.update((height*x/z)**2 for height in zs)
+    times = {0., 1.}
+
+    def meet(x, y):
+        fraction = math.atan2(y, x)/turn
+        if 0. < fraction < 1.:
+            times.add(fraction)
+
+    for x in xs:
+        for y in ys:
+            meet(x, y)
+        for r2 in radii:
+            if r2 > x*x:
+                meet(x, math.copysign(math.sqrt(r2-x*x), turn))
+    for y in ys:
+        for r2 in radii:
+            if r2 > y*y:
+                meet(math.sqrt(r2-y*y), y)
+    return tuple(pairwise(sorted(times)))
+
+
+def posed_sink_windows(support, receipt, target, budget):
+    """One selected outward trench segment, first interval, world X,Y,Z.
+
+    The caller matches the support and left donor to this export and uses
+    the same right-plate turn in the field. Keep the voxel bounds for
+    _covered. section(f) gives the exact linear ring before shell clipping,
+    squared shell radii, and the uniquely rounded positive cosine.
+    """
+    from contextlib import ExitStack
+
+    from atlas_tectonics.integration.geometry import differential_geometry as D
+    from atlas_tectonics.integration.geometry import wall_measures as W
+    from atlas_tectonics._private.integration.geometry.partition_routing_patch import _interface_operand
+
+    with ExitStack() as held:
+        origin = _interface_operand(support, held)
+        record, component, layer, cell = D._support_component(origin, receipt['logical_cell_id'], budget)
+    name = receipt['constraint_name']
+    cuts = record['constraints']
+    edge = cuts[name]
+    if edge['kind'] != 'moving-ray-edge':
+        raise Refused('sink requires a two-ray trench')
+    rays = D._constraint_edge_ray_paths(edge)
+    path = D._rigid_plane_path(edge, decoded_rays=rays)
+    rock = D._load_vec(record['material_angular_velocity_rad_s'])
+    if path is None or any(rock[:2]) or any(d[1] or any(w[:2]) or prior for d, w, prior in rays):
+        raise Refused('sink needs one axial turn from the birth meridian')
+    # A stationary pole can have a different stored rate to the other ray.
+    normal, _, rate = path
+    a, b = (d for d, _, _ in rays)
+    sign = next(s for key, s in component['constraints'] if key == name)
+    literals = tuple((key, s) for key, s in component['constraints'] if key != name)
+    normal_y = normal[1]
+    if -sign*normal_y*(rock[2]-rate[2]) <= 0:
+        raise Refused('sink needs outward relative motion at positive X')
+    duration = W._decode(record['duration_s'])
+    with D.B._arithmetic(cell._geometry(), budget):
+        lo, hi = cell._bounds()
+        planes = D.O._box_planes(cell)
+    if lo[0] <= 0:
+        raise Refused('sink voxel crosses the rotation axis')
+    bounds = ((lo[0], hi[0]), (lo[2], hi[2]))
+    face = ((0, 0, 0), (1, 0, 0), (0, 0, 1))
+    extrema = D._face_coordinate_extrema(face, bounds)
+
+    bottom, top = layer.bottom_radius_m**2, layer.top_radius_m**2
+
+    def section(f):
+        t = Q(f)*duration
+        with D.B._Arena(budget) as arena:
+            (x, y, _), e = W._pose_vector((Q(1), Q(0), Q(0)), rate, t, t, 24, arena)
+            if x <= e:
+                raise Refused('sink no longer a graph over X,Z')
+            cosine = x-e, x+e
+            if float(cosine[0]) != float(cosine[1]):
+                raise Refused('unresolved sink shell projection')
+            slope = D._product((y-e, y+e), (1/cosine[1], 1/cosine[0]))
+            inner = outer = W._rectangle(bounds)
+
+            def clip(u, v, offset, sign):
+                nonlocal inner, outer
+                lower, upper = D._boxed_constraint_lines(face, extrema, (u, (0, 0), v), offset, sign)
+                inner = W._clip2(inner, lower, arena)
+                outer = W._clip2(outer, upper, arena)
+
+            # Nonnegative coefficients of the two rays in the meridian.
+            for ray, direction in ((a, normal_y), (b, -normal_y)):
+                factor = -ray[0]
+                # A positive cosine factor cancels on a horizontal ray.
+                v = D._wp23_scale(cosine, factor) if ray[2] else (factor, factor)
+                clip((ray[2], ray[2]), v, 0, 1 if direction > 0 else -1)
+
+            def halfspace(normal, error, offset, sign):
+                nx, ny, nz = normal
+                low, high = D._product((ny-error, ny+error), slope)
+                clip((nx-error+low, nx+error+high), (nz-error, nz+error), offset, sign)
+
+            for plane in planes:
+                halfspace(plane[:3], 0, plane[3], -1)
+            for key, side in literals:
+                if not outer:
+                    break
+                halfspace(*D._constraint_pose(cuts[key], t, t, 24, arena), side)
+            if inner != outer:
+                raise Refused('sink edge needs a non-rational or unresolved pose')
+            return outer, bottom, top, float(cosine[0])
+
+    windows = _sink_windows(lo, hi, a, b, bottom, top, float(rate[2]*duration))
+    return tuple(dict(kind='sink', target=target, section=section, window=window,
+                      x_m=bounds[0], z_m=bounds[1]) for window in windows)
+
+
+def shell_span(section, z):
+    """Positive world X interval of the shell at each Z in the field quadrature.
+
+    X² / cos²(turn) + Z² = radius². Intersect with the straight ring separately.
+    """
+    ring, bottom, top, cosine = section
+    if not ring:
+        return np.zeros_like(z, dtype=float), np.zeros_like(z, dtype=float)
+    square = np.square(z, dtype=float)
+    return tuple(cosine*np.sqrt(np.maximum(0., float(radius2)-square)) for radius2 in (bottom, top))
+
+
 def birth_walls(faces, collar, interior, turn):
     """Split the first interval's end faces into field patches and outstanding cuts.
 
@@ -98,7 +246,7 @@ def birth_walls(faces, collar, interior, turn):
 
     dx, dy, dz = interior.step
     far = interior.middle[0]+dx
-    reach = 60000.  # fixed physical Y, leaving clearance in the moving 70 km strip
+    reach = _REACH
     slope = math.tan(turn)
     if abs(turn) >= math.pi/2 or abs(far*slope) > min(STRIP-reach, dy-STRIP):
         raise Refused('the field cannot cover this moving strip inside the collar')
@@ -144,6 +292,23 @@ def birth_walls(faces, collar, interior, turn):
     return near, outside
 
 
+def continuation_walls(faces, collar, interior, start_turn, end_turn):
+    """Validate start_turn and sign continuity, then delegate end_turn splitting to birth_walls."""
+    from .contact_field import STRIP
+
+    dx, dy, _ = interior.step
+    far = interior.middle[0]+dx
+    limit = min(STRIP-_REACH, dy-STRIP)
+    t0, t1 = float(start_turn), float(end_turn)
+    if abs(t0) >= math.pi/2 or abs(far*math.tan(t0)) > limit:
+        raise Refused('the field cannot cover this moving strip inside the collar')
+    if t0*t1 < 0:
+        raise Refused('contact reverses across Y=0 within one interval; window split required')
+    if t0 != 0. and t1 == 0.:
+        raise Refused('contact retreats onto Y=0 within one interval; window split required')
+    return birth_walls(faces, collar, interior, t1)
+
+
 def _max_tile_points(tiles, field_record, degree):
     """Worst-case quadrature point count across FixedTiles callbacks for one interval."""
     from . import contact_field
@@ -176,6 +341,10 @@ class BirthTrial:
     They do not cover the split source timing or certify deformation.
     """
 
+    fresh = prior_limits = limits = before = None
+    single_opening = False
+    prior_stock = stock_history = None
+
     def __init__(self, interior, patches, targets, contrast_k, lease, cancel, *, plates, incoming=None, budget=None):
         self.interior, self.patches, self.targets = interior, tuple(patches), targets
         self.incoming, self.plates = incoming, plates
@@ -183,20 +352,34 @@ class BirthTrial:
         budgets = getattr(lease, 'budgets', ())
         self.budget = budget if budget is not None else (budgets[0] if budgets else None)
 
-    def solve(self, layer, top, on, contact, graph, index, home, faces, cuts, *, budget=None):
+    def solve(self, layer, top, on, contact, graph, index, home, faces, cuts, *,
+              group=None, opening=None, births=None, names=None, stock_outlet_k=None, budget=None):
+        from . import contact_outer
+        from .contact_interior import BirthSheet
+
+        sheet = BirthSheet(self.interior, layer, self.cancel, incoming=self.incoming)
+        collar = {r['cell_id']: r['index'] for r in graph['cells'] if r['kind'] == 'collar'}
+        turn = float(on)
+        near, outside_patches = birth_walls(faces, collar, self.interior, turn)
+        outside = contact_outer.Beyond(layer, self.interior, plates=contact_outer.rigid(layer, top, turn))
+        return self._run(layer, top, since=0, turned=lambda f: f*turn, sheet=sheet, near=near,
+                         outside_patches=outside_patches, outside=outside, contact=contact,
+                         graph=graph, index=index, home=home, faces=faces, cuts=cuts,
+                         collar=collar, budget=budget,
+                         group=group, opening=opening, births=births, names=names, stock_outlet_k=stock_outlet_k)
+
+    def _run(self, layer, top, *, since, turned, sheet, near, outside_patches, outside,
+             contact, graph, index, home, faces, cuts, collar, budget=None,
+             prior_profile=None, prior_travel=0., birth_entry=None,
+             group=None, opening=None, births=None, names=None, stock_outlet_k=None):
         from contextlib import ExitStack
         import weakref
         from atlas_shared.execution.budgets import _ResizableLease
         from . import contact_field, contact_outer, contact_streams
-        from .contact_interior import BirthSheet
         from .contact_rock import CarriedRock
 
         active_budget = self.budget if self.budget is not None else budget
-        sheet = BirthSheet(self.interior, layer, self.cancel, incoming=self.incoming)
         field_record = sheet.field_record(layer)
-        collar = {r['cell_id']: r['index'] for r in graph['cells'] if r['kind'] == 'collar'}
-        turn = float(on)
-        near, outside = birth_walls(faces, collar, self.interior, turn)
         self.tiles = FixedTiles(faces, collar, self.cancel)
         with ExitStack() as stack:
             field_lease = self.lease
@@ -207,8 +390,8 @@ class BirthTrial:
                 max_pts = _max_tile_points(self.tiles, field_record, contact_field.DEGREE)
                 one_prof = contact_field.profile_upper_bytes(field_record, contact_field.DEGREE)
                 total_above = contact_field.collar_scratch_bytes(
-                    field_record, max_tile_points=max_pts, has_prior=False,
-                    has_entrant=self.incoming is not None, has_carried_rock=True,
+                    field_record, max_tile_points=max_pts, has_prior=prior_profile is not None,
+                    has_carried_rock=True,
                 )
                 profile_lease = _ResizableLease(active_budget, category='s8-collar-retained-profile')
                 profile_lease.__enter__()
@@ -220,34 +403,69 @@ class BirthTrial:
                 if field_lease is None:
                     owned_field_lease = True
                     field_lease = stack.enter_context(_ResizableLease(active_budget, category='s8-collar-field'))
-            self.outside = contact_outer.Beyond(layer, self.interior)
-            wall, crossing, sink = {}, {}, {}
-            for patch in outside:
-                key = patch['target']
-                wall[key] = wall.get(key, Q(0))+Q(self.outside(patch))
-            self.streams = contact_streams.extract(graph, index, home, faces, cuts, collar, self.contrast_k)
-            self.rock = CarriedRock(sheet, self.outside, self.streams, faces,
-                                    {p: i for i, p in enumerate(self.plates)}, top, lambda f: f*turn, self.cancel)
+            if prior_profile is not None and field_lease is not None:
+                field_lease.resize(contact_field.WORKSPACE)
+            course = (contact_outer.changed(prior_profile['outer'], since, top, self.cancel)
+                      if prior_profile is not None else None)
+            rock = None
+            keep_course = False
+            try:
+                self.outside = outside
+                wall, crossing, sink = {}, {}, {}
+                self.streams = contact_streams.extract(graph, index, home, faces, cuts, collar, self.contrast_k)
+                # The route scorer needs the mixed birth baseline separately from the signed anomaly in m.
+                self.birth_temperature_k = births
+                self.stock_outlet_k = stock_outlet_k
+                if (self.incoming is None and stock_outlet_k is not None
+                        and (not since or (since == 1 and birth_entry is not None))):
+                    from .contact_basal_entry import BasalEntry
+                    from .contact_entrant import TrenchEntry
+                    if self.fresh is not None or self.prior_limits is not None:
+                        from .contact_mixing import stock_limits
+                        self.limits = stock_limits(
+                            self.streams, index, stock_outlet_k, self.interior.power,
+                            fresh=self.fresh, prior=self.prior_limits)
+                    # The trial uses mixed birth temperatures and zero anomaly. The
+                    # signed return is only known after book(), not a feedback bound.
+                    trench = TrenchEntry(layer, top, turned, self.cancel, course=course)
+                    if since:
+                        # Targets still sample this course after rock.book(). Drop the
+                        # transient inlet before ExitStack releases the field memory.
+                        keep_course = course is not None
+                        stack.callback(setattr, sheet, 'incoming', None)
+                        stack.callback(setattr, trench, 'course', None)
+                    sheet.incoming = BasalEntry(self.interior, self.streams, stock_outlet_k, self.streams.m,
+                                                trench, birth=birth_entry)
+                self.rock = rock = CarriedRock(sheet, self.outside, self.streams, faces,
+                                               {p: i for i, p in enumerate(self.plates)}, top, turned, self.cancel,
+                                               course=course, prior_travel=prior_travel)
 
-            def watch(step):
-                self.tiles(step)
-                self.rock(step)
+                def watch(step):
+                    self.tiles(step)
+                    rock(step)
 
-            patches = [*near, *self.patches]
-            solved = contact_field.solve(
-                field_record, prior=None, since=0, top_m=top, turned=lambda f: f*turn,
-                inner=sheet, rock=self.interior.rock, patches=[dict(p, key=i) for i, p in enumerate(patches)],
-                watch=watch, lease=field_lease, cancel=self.cancel)
-            if owned_field_lease:
-                field_lease.resize(0)
+                patches = [*near, *self.patches]
+                solved = contact_field.solve(
+                    field_record, prior=prior_profile, since=since, top_m=top, turned=turned,
+                    inner=sheet, rock=self.interior.rock, patches=[dict(p, key=i) for i, p in enumerate(patches)],
+                    watch=watch, lease=field_lease, cancel=self.cancel, course=course)
+                self.carried = rock.book(self.before)
+                self.opening, self.collar = opening, collar
+                basal = self._book_streams(index, group, opening)
+                for patch in outside_patches:
+                    key = patch['target']
+                    wall[key] = wall.get(key, Q(0))+Q(outside(patch))
+            finally:
+                course = None
+                if rock is not None:
+                    rock.course = None
+                if owned_field_lease and not keep_course:
+                    field_lease.resize(0)
             if profile_lease is not None:
                 profile_lease.resize(contact_field.profile_bytes(solved.profile))
                 weakref.finalize(solved.profile['change'], profile_lease.__exit__, None, None, None)
                 handed_off = True
             self.solved = solved
-            self.carried = self.rock.book()
-            self.streams = self.streams._replace(
-                m=self.streams.m | self.carried.m, charge_j=self.streams.charge_j | self.carried.error_j)
             # Convert to first-owner out once, before adding windows. A positive
             # sink correction already means more heat removed from the donor.
             across = dict(contact.faces)
@@ -265,10 +483,109 @@ class BirthTrial:
             for key in wall:
                 if faces[key][1][0][0] not in collar:
                     wall[key] = -wall[key]
-            end, limits = self.targets(sheet, self.tiles, self.streams)
+            targets = self.targets
+            if targets is None and (not since or sheet.incoming is not None):
+                from .contact_targets import collar_targets
+                targets = collar_targets(layer, graph, faces, births=births or {}, start=group['h_by_cell'],
+                                         names=names, moves=outside.total_moves)
+            end, limits = targets(sheet, self.tiles, self.streams)
         self.booked = dict(W=wall, dX=crossing, dS=sink, m=self.streams.m,
                            stream_gap_j=sum(self.streams.charge_j.values(), Q(0)),
                            I={k: v[0] for k, v in self.tiles.by_face.items()},
                            dI={k: v[1] for k, v in self.tiles.by_face.items()},
                            inner_j=end, share_bounds_k=limits)
+        if basal is not None:
+            self.booked['basal'] = basal
         return self.booked
+
+    def _book_streams(self, index, group, opening):
+        """Finish the port book while the course is live and before evaluating walls."""
+        from . import contact_mixing, contact_motion, contact_streams
+        from .contact_layer import _q
+
+        basal = None
+        moves = self.carried.m
+        if self.streams.basal:
+            if group is None:
+                raise Refused('basal returns need the opening contact group')
+            # Only the opening owns this field. Other layers book zero with unknown omission.
+            inlets = {key: Q(0) for node in self.streams.basal
+                      for key in index[3].get(node, ()) if key[2] == node}
+            incoming = dict.fromkeys(group['layers'], inlets)
+            incoming[opening] = moves
+            errors = {key: self.carried.error_j[key] for key in inlets if self.carried.bound[key]}
+            basal = contact_streams.aggregate_basal(
+                self.streams, index, group, incoming, incoming_error_j={opening: errors})
+            moves = moves | basal.outlet_j
+        charges = self.streams.charge_j | self.carried.error_j
+        self.streams = self.streams._replace(m=moves, charge_j=charges)
+        fresh, self.fresh = self.fresh, None
+        if self.limits is None:
+            return basal
+        plates = tuple(_q(self.outside.record[key]) for key in ('T_L', 'T_R'))
+        if self.single_opening:
+            self.stream_terms = contact_motion.stream(self, before=self.before, stock_k=self.limits.stock_k)
+        if self.single_opening and (fresh is not None or self.prior_stock is not None):
+            own = {node: plates[self.limits.sides[node]] for node in self.streams.basal}
+            if fresh is not None:
+                seeds = fresh[0]
+                history = ({node: (seeds[node]-t,)*2 for node, t in own.items() if index[2][node]},)
+            else:
+                history = self.prior_stock
+            found = contact_mixing.supplied(self, index, self.stream_terms, own, *history)
+            self.stock_history = found.swing_k, found.returned
+            self.stream_terms.update(found.terms)
+            for key, causes in found.terms.items():
+                if all(term.bound and term.interval_j is not None for term in causes.values()):
+                    charges[key] = sum(term.interval_j for term in causes.values())
+            if self.limits.outlets.keys() <= found.swing_k.keys():
+                self.outside.entry_k = float(max((abs(v) for node in self.limits.outlets
+                                                  for v in found.swing_k[node]), default=0))
+                return basal
+        self.outside.entry_k = float(self.limits.entry_k(*plates))
+        return basal
+
+
+class LaterTrial(BirthTrial):
+    """Private age >= 1 continuation field input sharing BirthTrial's solve and booked contract.
+
+    ``turns`` holds cumulative contact angles up to the start of this interval (length
+    ``since + 1``); ``solve(..., on, ...)`` appends ``turns[-1] + float(on)``.
+    ``prior_travel`` is the required sum of prior ``|top_m|`` (m). ``course`` is computed
+    inside ``_run`` after ``field_lease`` reservation. For interval two pass the
+    birth trial's rock.sheet.incoming as birth_entry to use both stock histories
+    through target evaluation. Longer histories require an explicit incoming.
+    Inactive component; ``BirthTrial`` stays unchanged for age == 0.
+    """
+
+    def __init__(self, interior, patches, targets, contrast_k, lease, cancel, *,
+                 plates, prior_interiors, prior_profile, turns, prior_travel,
+                 incoming=None, budget=None, birth_entry=None, prior_limits=None, prior_stock=None, before=None):
+        self.prior_stock = prior_stock
+        self.prior_limits, self.before = prior_limits, before
+        self.birth_entry = birth_entry
+        super().__init__(interior, patches, targets, contrast_k, lease, cancel,
+                         plates=plates, incoming=incoming, budget=budget)
+        self.prior_interiors = tuple(prior_interiors)
+        self.prior_profile = prior_profile
+        self.turns = tuple(float(t) for t in turns)
+        self.prior_travel = float(prior_travel)
+
+    def solve(self, layer, top, on, contact, graph, index, home, faces, cuts, *,
+              group=None, opening=None, births=None, names=None, stock_outlet_k=None, budget=None):
+        from . import contact_outer
+        from .contact_interior import CarriedSheet
+
+        since = int(layer['age'])
+        sheet = CarriedSheet(self.interior, self.prior_interiors, layer, self.cancel, incoming=self.incoming)
+        turns_full = (*self.turns, self.turns[-1]+float(on)) if self.turns else ()
+        outside = contact_outer.Beyond(layer, self.interior, self.prior_interiors, turns=turns_full)
+        turn_start, turn_end = turns_full[-2], turns_full[-1]
+        collar = {r['cell_id']: r['index'] for r in graph['cells'] if r['kind'] == 'collar'}
+        near, outside_patches = continuation_walls(faces, collar, self.interior, turn_start, turn_end)
+        return self._run(layer, top, since=since, turned=lambda f: turn_start+f*(turn_end-turn_start),
+                         sheet=sheet, near=near, outside_patches=outside_patches, outside=outside,
+                         prior_profile=self.prior_profile, prior_travel=self.prior_travel, birth_entry=self.birth_entry,
+                         contact=contact, graph=graph, index=index, home=home, faces=faces,
+                         cuts=cuts, collar=collar, budget=budget,
+                         group=group, opening=opening, births=births, names=names, stock_outlet_k=stock_outlet_k)

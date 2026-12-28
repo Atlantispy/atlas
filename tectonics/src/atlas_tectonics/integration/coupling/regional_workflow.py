@@ -743,7 +743,7 @@ class CollarWorkflow:
                                                     from atlas_shared.execution.budgets import _ResizableLease
                                                     _s8_lease = _s8_scratch.enter_context(
                                                         _ResizableLease(_s8_budget, category='s8-moving-contacts'))
-                                                _s8_proved, _refused, _s8_origins = contact_build.produce(
+                                                _s8_proved, _refused, _s8_origins = contact_build.for_disposition(
                                                     _raw_s8_layer, _graph_record, mesh=mesh,
                                                     source_flow_stage=source_flow_stage, material=self._collar._native._material,
                                                     cell_map=_s8_cell_map, state=_state_record,

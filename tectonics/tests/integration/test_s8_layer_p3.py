@@ -1678,7 +1678,7 @@ class TestMovingGroupAndReservoirDisposition(unittest.TestCase):
             self.assertIs(state, raw_state)
             seen_calls.append((mesh, source_flow_stage, cell_map, triggers_by_pair))
             return {'grp-0': dict(
-                post_record=_post(grp_rec, {'A': Q(100)}),
+                post_record=_post(grp_rec, {'A': Q(100)}, layers={}),
                 transfer_anomaly_j={},
                 group_fields={'Rpre': {'A': Q(5)}},
             )}, {}, dict(origin_rounding_k=_enc(Q(1, 2**61)), retained_origins={'A': _enc(Q(1000))},
@@ -1782,7 +1782,7 @@ class TestMovingGroupAndReservoirDisposition(unittest.TestCase):
                      transfer_index, triggers_by_pair, lease, cancel, material, state, walls=None):
             seen_maps.append(cell_map)
             return {'grp-b': dict(
-                post_record=_post(grp_b, {'B_NEW': Q(70), 'B_DST': Q(30)}),
+                post_record=_post(grp_b, {'B_NEW': Q(70), 'B_DST': Q(30)}, layers={}),
                 transfer_anomaly_j={('f-b-move', 'B_NEW', 'B_DST'): Q(30)},
                 group_fields={'Rpre': {'B_NEW': Q(0)}},
             )}, {'grp-a': ['a_failed']}, None

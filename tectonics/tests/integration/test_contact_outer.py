@@ -267,5 +267,151 @@ class Beyond(unittest.TestCase):
         with self.assertRaisesRegex(Refused, 'first interval'):
             contact_outer.Beyond(moved, self.rock())
 
+    def _exact_multi(self, wall, spans, stage_powers, drifts):
+        """Independent multi-interval Gaussian Duhamel integral with per-stage drift vectors."""
+        d_val, t_sec = float(DIFFUSED), float(DURATION)
+        axis, side = 'xyz'.index(wall[0]), 1 if wall[1] == '+' else -1
+        middle, total = np.array([6041e3, 0., 0.]), 0.
+        bell = lambda v: math.exp(-.5*v*v)/math.sqrt(2*math.pi)
+        rest = lambda v: v*ndtr(v)+bell(v)
+        roots, weights = np.polynomial.legendre.leggauss(20)
+        since = len(stage_powers)-1
+        for root, weight in zip((roots+1)/2, weights/2, strict=True):
+            tau = since+root
+            for k, power in enumerate(stage_powers):
+                t_hi, t_lo = min(tau, float(k+1)), float(k)
+                if t_hi <= t_lo:
+                    continue
+                for r2, w2 in zip((roots+1)/2, weights/2, strict=True):
+                    t_emit = t_lo+(t_hi-t_lo)*r2
+                    age = tau-t_emit
+                    shift = np.zeros(3)
+                    for m in range(k, since+1):
+                        dt_m = min(tau, float(m+1))-max(t_emit, float(m))
+                        if dt_m > 0:
+                            shift += drifts[m]*dt_m
+                    spread = math.sqrt(2*d_val*age)
+                    for box in np.ndindex(2, 2, 2):
+                        part = 1.
+                        for a, half in enumerate(box):
+                            low = middle[a]+(half-1)*150e3+shift[a]
+                            if a == axis:
+                                at_w = middle[a]+side*150e3
+                                part *= side*(bell((at_w-low-150e3)/spread)-bell((at_w-low)/spread))/spread
+                            else:
+                                part *= spread*np.subtract(*(
+                                    np.subtract(*(rest((v-edge)/spread) for v in spans[a][::-1]))
+                                    for edge in (low, low+150e3)))
+                        total += weight*w2*(t_hi-t_lo)*part*power[box]
+        return total*d_val*t_sec
+
+    def _rock_with_drift(self, power, drift):
+        st = self.rock(power)
+        st.nodes = np.broadcast_to(np.asarray(drift, float)[:, None, None, None]/float(DURATION), st.nodes.shape)
+        return st
+
+    def test_multi_interval_duhamel_telescoping_and_bounds(self):
+        rec0, st0 = trench(), self.rock()
+        patch = dict(wall='x+', y_m=(60e3, 150e3), span_m=(0., 150e3), window=(0., 1.), target='t')
+        b0, b0_exp = contact_outer.Beyond(rec0, st0), contact_outer.Beyond(rec0, st0, prior_stages=())
+        self.assertEqual(b0(patch), b0_exp(patch))
+        self.assertEqual(b0.error_j, b0_exp.error_j)
+
+        p_stages = [self.POWER, self.POWER*2.5, self.POWER*.5]
+        ints = [self.rock(p) for p in p_stages]
+        rec2 = dict(trench(), age=2)
+        turns2 = (Q(0), Q(-1, 300000), Q(-2, 300000), Q(-3, 300000))
+        beyond = contact_outer.Beyond(rec2, ints[2], ints[:2], turns=turns2)
+        cases = (
+            ('y+', dict(x_m=(5891e3, 6041e3), z_m=(0., 150e3)), ((5891e3, 6041e3), None, (0., 150e3))),
+            ('x+', dict(y_m=(60e3, 150e3), span_m=(0., 150e3)), (None, (60e3, 150e3), (0., 150e3))),
+            ('z+', dict(y_m=(-150e3, -60e3), span_m=(6041e3, OUTER)), ((6041e3, OUTER), (-150e3, -60e3), None)),
+        )
+        for wall, where, spans in cases:
+            key = f"k_{wall}"
+            found = beyond({**where, 'wall': wall, 'window': (0., 1.), 'target': key})
+            exact = self._exact_multi(wall, spans, p_stages, [self.DRIFT]*3)
+            with self.subTest(wall=wall):
+                self.assertGreater(exact, 0.)
+                self.assertLessEqual(abs(found-exact), beyond.error_j[key])
+
+        uni = np.full((2, 2, 2), 1e-7)
+        s0, s1 = self.rock(uni), self.rock(uni)
+        p_y = dict(wall='y+', x_m=(5891e3, 6041e3), z_m=(0., 150e3), window=(0., 1.), target='y')
+        q0 = contact_outer.Beyond(dict(trench(), age=0), s0)(p_y)
+        q1 = contact_outer.Beyond(dict(trench(), age=1), s1, [s0], turns=(0., 0., 0.))(p_y)
+        self.assertAlmostEqual(q1/q0, 2.**1.5-1., places=12)
+
+    def test_suffix_transverse_drift_bounds_later_stage_motion(self):
+        # Stage 0 stationary below z=0, stage 1 zero power with +Z drift (3000 m and 300 m cases).
+        p0 = np.zeros((2, 2, 2))
+        p0[:, :, 0] = 1e-7
+        p1 = np.zeros((2, 2, 2))
+        for dz in (3000., 300.):
+            drifts = [np.zeros(3), np.array([0., 0., dz])]
+            s0, s1 = self._rock_with_drift(p0, drifts[0]), self._rock_with_drift(p1, drifts[1])
+            beyond = contact_outer.Beyond(dict(trench(), age=1), s1, [s0], turns=(0., 0., 0.))
+            found = beyond(dict(wall='x+', y_m=(60e3, 150e3), span_m=(0., 150e3), window=(0., 1.), target='z'))
+            exact = self._exact_multi('x+', (None, (60e3, 150e3), (0., 150e3)), [p0, p1], drifts)
+            with self.subTest(dz=dz):
+                self.assertGreater(exact, 0.)
+                self.assertLessEqual(abs(found-exact), beyond.error_j['z'])
+
+    def test_opposite_sign_stage_powers_keep_positive_deformation_bound(self):
+        c0 = contact_outer._duhamel_coeff(1, 0)
+        c1 = contact_outer._duhamel_coeff(1, 1)
+        p0 = np.full((2, 2, 2), 1e-7)
+        p1 = np.full((2, 2, 2), -1e-7*c0/c1)
+        s0_still, s1_still = self._rock_with_drift(p0, np.zeros(3)), self._rock_with_drift(p1, np.zeros(3))
+        normal_only = np.array([200., 0., 0.])
+        s0_drift, s1_drift = self._rock_with_drift(p0, normal_only), self._rock_with_drift(p1, normal_only)
+        rec1 = dict(trench(), age=1)
+        patch = dict(wall='x+', y_m=(60e3, 150e3), span_m=(0., 150e3), window=(0., 1.), target='opp')
+        b_still = contact_outer.Beyond(rec1, s1_still, [s0_still], turns=(0., 0., 0.))
+        b_drift = contact_outer.Beyond(rec1, s1_drift, [s0_drift], turns=(0., 0., 0.))
+        self.assertAlmostEqual(b_still(patch), 0., places=12)
+        self.assertAlmostEqual(b_drift(patch), 0., places=12)
+        self.assertGreater(b_drift.error_j['opp'], b_still.error_j['opp'])
+
+    def test_multi_interval_refusals_history_turns_drift_and_out_and_back_crossing(self):
+        st = self.rock()
+        with self.assertRaisesRegex(Refused, 'stage history length'):
+            contact_outer.Beyond(dict(trench(), age=2), st, prior_stages=[st], turns=(0., 0., 0., 0.))
+        with self.assertRaisesRegex(Refused, 'turns history required'):
+            contact_outer.Beyond(dict(trench(), age=1), st, prior_stages=[st])
+        with self.assertRaisesRegex(Refused, 'turns history length'):
+            contact_outer.Beyond(dict(trench(), age=1), st, prior_stages=[st], turns=(0., 0.))
+        s0, s1 = self._rock_with_drift(self.POWER, [0., 3000., 0.]), self._rock_with_drift(self.POWER, [0., 3000., 0.])
+        b = contact_outer.Beyond(dict(trench(), age=1), s1, [s0], turns=(0., 0., 0.))
+        self.assertEqual(b.total_moves, b.prior_moves+b.moves)
+        # age >= 1 refuses only when away <= 0 (cumulative drift reaches or crosses the wall).
+        with self.assertRaisesRegex(Refused, 'too near the trench'):
+            b(dict(wall='x+', y_m=(b.total_moves*.5, 150e3), span_m=(0., 150e3), window=(0., 1.), target='t'))
+        # Out-and-back turn (0 -> 0.02 -> 0 rad) crosses y_m=[60e3, 150e3] at x=6191e3 (6191e3*tan(0.02) ~ 123.8 km).
+        s_still = self._rock_with_drift(self.POWER, np.zeros(3))
+        b_cross = contact_outer.Beyond(dict(trench(), age=1), s_still, [s_still], turns=(0., 0.02, 0.))
+        with self.assertRaisesRegex(Refused, 'crossed by the trench history'):
+            b_cross(dict(wall='x+', y_m=(60e3, 150e3), span_m=(0., 150e3), window=(0., 1.), target='t'))
+
+    def test_older_heat_normal_drift_factor_and_interval5_60km_patch(self):
+        # 3-interval y+ normal-drift: stage 0 heats uniformly, stage 1 drifts 200 m / 250 m through y+, stage 2 booked.
+        p0 = np.full((2, 2, 2), 1e-7)
+        p_zero = np.zeros((2, 2, 2))
+        for dy in (200., 250.):
+            drifts = [np.zeros(3), np.array([0., dy, 0.]), np.zeros(3)]
+            sts = [self._rock_with_drift(p, dr) for p, dr in zip((p0, p_zero, p_zero), drifts, strict=True)]
+            beyond = contact_outer.Beyond(dict(trench(), age=2), sts[2], sts[:2], turns=(0., 0., 0., 0.))
+            found = beyond(dict(wall='y+', x_m=(5891e3, 6041e3), z_m=(0., 150e3), window=(0., 1.), target='n'))
+            exact = self._exact_multi('y+', ((5891e3, 6041e3), None, (0., 150e3)), [p0, p_zero, p_zero], drifts)
+            with self.subTest(dy=dy):
+                self.assertGreater(exact, 0.)
+                self.assertLessEqual(abs(found-exact), beyond.error_j['n'])
+        # Interval 5 (age=5): 60 km patch is inside 100*sqrt(DIFFUSED*6), must be accepted and bounded by _off.
+        st_still = self._rock_with_drift(p_zero, np.zeros(3))
+        b5 = contact_outer.Beyond(dict(trench(), age=5), st_still, [st_still]*5, turns=(0.,)*7)
+        q5 = b5(dict(wall='x+', y_m=(60e3, 150e3), span_m=(0., 150e3), window=(0., 1.), target='i5'))
+        self.assertEqual(q5, 0.)
+        self.assertGreater(b5.error_j['i5'], 0.)
+
 if __name__ == '__main__':
     unittest.main()

@@ -1,7 +1,7 @@
 """What the contacts of one group do to the mesh in one interval, worked out before its rock moves (#138)."""
 from fractions import Fraction as Q
-from functools import partial
 from itertools import combinations
+import math
 
 import numpy as np
 
@@ -9,9 +9,10 @@ from atlas_tectonics._private.integration.coupling.s8_layer import _STOCK_PREFIX
 from atlas_tectonics.integration.heat.mimetic_heat import _enc, _q
 from . import contact_cells, contact_origins, contact_walls
 from .contact_carry import settle
-from .contact_layer import HEAT_CAPACITY, Refused, birth_moving, move
+from .contact_layer import DIFFUSED, HEAT_CAPACITY, Refused, birth_moving, move
 from .contact_mesh import contact, read
 from .contact_plan import Side, _joint, plate
+from .contact_shares import strain
 
 CELL_BYTES, FACE_BYTES = 16000, 1600        # 41 MB on the saved mesh, where reading and building together peak at 34 MB
 _HALF_MIN_J = Q(1, 2**1075)                # ties round to zero in binary64
@@ -56,7 +57,7 @@ def motion(row, graph, home, faces, duration_s):
 
     Returns the axis (its length is no matter), the unit axis, the contact, the angle by which the plates near each
     other, the angle by which the right plate, and the contact with it at a trench, turns away from the left one, and
-    how each plate turns, as vectors in rad.
+    how each plate turns, as exact vectors in rad.
     """
     rates = graph['trajectory']['segments'][-1]['plate_angular_velocity_rad_s']
     left, right = ([_q(v) for v in rates[plate_id]] for plate_id in row['plates'])
@@ -75,44 +76,254 @@ def motion(row, graph, home, faces, duration_s):
     near, on = (Q(float(np.array([float(v*duration_s) for v in rate])@unit)*ahead) for rate in (turn, right))
     if (near > 0) != trench:
         raise apart
-    return axis, unit, found, near, on, [np.array([float(v*duration_s) for v in rate]) for rate in (left, right)]
+    return axis, unit, found, near, on, [np.array([v*Q(duration_s) for v in rate]) for rate in (left, right)]
 
 
-def _left_out(layers, where, sides, faces, moved, rocks, cuts):
-    """Contact -> about the most of its layer, K m3, that went or came with rock whose heat nobody booked.
+_SPARE = 1+1e-10                          # more than all rounding of such sums and chances
+_NOW = math.sqrt(4*float(DIFFUSED))      # how far heat spreads in one interval, m
+_ALL = np.array([[-1e9]*3, [1e9]*3])       # m, more than the planet
 
-    Only a unique outward cut to the receiving block can narrow the estimate to the layer near that face.
-    Charge the signed volume discrepancy and unlocated rock at full contrast. Also count the other contact's
-    layer near the trench where a plate sinks. Net volumes alone cannot resolve opposing streams.
+
+def _chance(far, wide):
+    """An estimate of the chance that heat comes so far, m, in a shell whose walls send it back: a rule of thumb that counts
+    both ways along three axes. It never rounds to nothing."""
+    return min(1., contact_cells.WAYS*math.erfc(max(0., far-1e-6)/wide)*_SPARE+1e-300)
+
+
+def _hull(*places):
+    return np.array((np.min([at.min(0) for at in places], 0), np.max([at.max(0) for at in places], 0)))
+
+
+def _opening_crossing(layer, outside, tilt, most, lost, spans):
+    """An estimate of what heat that nobody booked changes a trench's crossing by outside its opening, K m3, for each of
+    ``spans``: how many intervals, how far the collar's rock moved, m, and what turned, rad. None if the trench comes too
+    near to the block's walls.
+
+    ``lost`` is all such heat, and at most ``most`` K at a place. The weight falls evenly round the axis from the trench,
+    less the solid angle under which a sheet is seen that fills the opening and ends inside the block, where there is no
+    rock. So it jumps by one at the trench below and beside the opening and not in it. ``tilt`` is the most that the trench
+    has turned from +X, rad. What heat does at the shells and the block's walls hardly depends on ``lost``: a small number
+    says that the walls are far, not that little is missing.
     """
-    silent = [(key, m3) for key, m3 in rocks.items() if m3 and key not in moved]
-    found = {}
+    (inner, outer), (low, top) = (map(float, map(_q, ends)) for ends in (layer['ring'], layer['opening'][:2]))
+    base = float(outside.interior.middle[0]-outside.interior.step[0])
+    half_y, half_z = map(float, outside.interior.step[1:])
+    deep, tan, sec = base-low, math.tan(tilt), 1/math.cos(tilt)
+    slant, shift, far = deep/2, top*tan, math.hypot(top*sec, half_z)            # the sheet's lower corners are cut off
+    near = low+slant
+    if not (0 < slant < half_z and shift < half_y and far < outer and near > inner):
+        return None
+    area = (2*half_z*(top-base)+slant*(2*half_z-slant))*sec
+    rim = 4*half_z-2*slant+2*(top-base)*sec+2*slant*math.hypot(sec, 1)
+    shells = 2*area*(outer/(outer**2-far**2)+inner**2/(near*(near**2-inner**2)))
+    side_y, side_z, wide = 2*half_z*deep, 2*half_y*deep, half_y+shift
+    walls = (2*half_z*(1/math.pi+math.sin(tilt))*sec*math.log((top-low)/slant)                  # below
+             + side_y*area/(math.pi*(half_y-shift)**3)                                          # Y walls
+             + half_z/math.pi*(math.log1p((wide/slant)**2)+math.log1p((wide/(top-base))**2))    # the collar's base
+             + (sec+tan)*math.hypot(wide, 2*half_z)
+             + ((sec+tan)/2+sec)*math.hypot(deep, wide)+side_z/math.pi*(1/(2*half_z-slant)+1/(2*half_z))        # Z walls
+             + (side_y+4*half_y*half_z)/(math.pi*low))                                          # round the axis
+    found = []
+    for intervals, moved_m, turned in spans:
+        edge = 0.
+        if lost and most:                       # as much of it as fits may lie round the sheet's six edges
+            reach = math.sqrt(6*lost/(2*math.pi*most*rim))
+            edge = (moved_m+outer*turned+top*sec**2*tan*turned)*(most*(rim*reach+6*reach**2)+6*lost/(2*math.pi*reach))
+        found.append(_SPARE*((2+(turned+moved_m/near)/(2*math.pi))*lost+edge
+                             + float(DIFFUSED)*intervals*most*(shells+walls)))
+    return tuple(found)
+
+
+def _left_out(layers, where, faces, home, booked, rocks, cuts, strayed_m, stretch, opening=None):
+    """An estimate of each contact's layer that went or came since birth with rock whose heat nobody booked: what sinks
+    and what crosses can be off by, K m3, and how much of all that each cell can feel now, as a function of the cell and
+    its volume. Also adds this interval to what each layer's row keeps of it in ``left_out``.
+
+    ``booked`` has the routes whose heat is in each contact's own layer, and under None those that need no charge here for
+    any of them: inside a plate, into the sink and out of a ridge. Heat that a route takes is missing where it was and
+    where it went, so it counts twice for the contact. It is felt only where it went.
+
+    A cut to the block takes the layer near it, whichever way the rock turns through it there, and the volume that this
+    doesn't explain, each way by itself, at full contrast. Between cells heat only comes on a path from the contact. A
+    reservoir mixes: what it returns holds no more than all that it ever got, and may come out anywhere. Such heat can
+    leave again from any cell into another reservoir, so all that came into any is added once more to each. This counts
+    a cut's own heat twice, but needs no order. Also count this layer where the plate ends at another contact: rock sinks
+    there with it, or new rock comes in without.
+
+    A crossing also changes as rock turns about the axis, and as heat meets the block's walls, for a weight that falls
+    evenly round the axis. For a trench with an ``opening``, which is its walls and the most that it has turned from +X in
+    rad, it is a pair: now, and since birth (`_opening_crossing`). At any other opening nobody knows, and it is None. All is
+    None after interval 2, for collar walls from elsewhere (``strayed_m`` is None), if a cut is in pieces or so skew that the
+    contact sweeps too much of it, or if that was so in an earlier interval.
+
+    ``strayed_m`` is the most that the collar's rock moved along any axis since birth, and exp(``stretch``) what its
+    volume changes can make of heat. The boxes stay in space, so a turn that all plates share counts for them, too.
+    """
+    kept = {name: row.pop('left_out', None if row['layer']['age'] > 1 else {}) for name, row in layers.items()}
+    if (strayed_m is None or None in kept.values() or None in cuts.values()
+            or any(row['layer']['age'] not in (1, 2) for row in layers.values())):
+        return None, None
+    corners = {}
+    for ring, owners in faces.values():
+        for cell, _ in owners:
+            corners.setdefault(cell, []).append(ring)
+    corners = {cell: np.concatenate(rings) for cell, rings in corners.items()}
+    # Nothing in reach of a contact moves past a face further than ``fast`` in the interval, or ``passed`` past the contact
+    # since birth. Later ``far_m`` adds up all intervals.
+    radius = max(float(_q(row['layer']['ring'][1])) for row in layers.values())
+    far_m = 2*radius*sum(np.linalg.norm(turn.astype(float)) for _, turns in where.values() for turn in turns)
+    before_m = {name: float(_q(old['turned_m'])) if old else 0. for name, old in kept.items()}
+    turned_m, strayed_m = max(before_m.values())+far_m, math.sqrt(3)*strayed_m
+    fast = strayed_m+far_m
+    passed = 2*fast+2*max(before_m.values())+2*sum(abs(float(_q(row['layer']['travel_m']))) for row in layers.values())
+    ever = {name: math.sqrt(4*float(DIFFUSED)*row['layer']['age']) for name, row in layers.items()}
+
+    def met(name, cell):
+        """The chance that heat in this cell has met the contact. One without rock at the end has no place."""
+        if cell not in corners:
+            return 1.
+        depth = corners[cell]@where[name][0].across
+        return _chance(max(depth.min(), -depth.max())-passed, ever[name])
     # A trench lies at the edge of its right plate, and a ridge halfway.
     drifts = {name: right if layers[name]['layer']['kind'] == 'trench' else (left+right)/2
               for name, (_, (left, right)) in where.items()}
+    stock = lambda node: node.startswith(_STOCK_PREFIX)
+    issued = {}
+    for key, m3 in rocks.items():
+        issued[key[1:]] = issued.get(key[1:], Q(0))+m3
+    # The block's walls, m2: heat that spreads along them changes a crossing by its contrast, times two to be generous.
+    walls_m2 = math.fsum(np.linalg.norm(contact_cells.areas([faces[face][0] for face in cuts.values()]), axis=1)) if cuts else 0.
+    opened = [float(_q(row['layer']['opening'][0])) for row in layers.values() if row['layer']['opening']]
+    found, felt, grown = {}, [], math.exp(stretch)
     for name, row in layers.items():
-        found[name] = 0.
-        for right, plate_id in enumerate(row['plates']):
-            side, turn = sides[plate_id][name], where[name][1][right]
-            near = partial(contact_cells.left_out, row['layer'], where[name][0].across*(1 if right else -1))
-            own, lost = side.start.keys() | side.end.keys(), 0.
-            for (_, giver, taker), m3 in silent:
-                m3 = float(m3)
-                face = cuts.get((giver, taker))
-                if giver in own and face is not None:
-                    ring, owners = faces[face]
-                    outward = owners[0][1]*contact_cells.carried(turn, ring)
-                    if outward > 0:
-                        lost += near(turn, drifts[name], [ring])+abs(outward-m3)
+        layer, plates, old, total, new = row['layer'], row['plates'], kept[name], 0., {}
+        most = float(_q(layer['T_high'])-_q(layer['T_low']))
+        stocks = {node: float(_q(heat)/HEAT_CAPACITY) for node, heat in old.get('stocks', {}).items()}
+        rest, known = {}, booked[None] | booked.get(name, set())
+        for key, m3 in rocks.items():
+            if m3 and key not in known:
+                rest[key[1:]] = rest.get(key[1:], 0.)+float(m3)
+        side = lambda cell: 'L' if home.get(cell) == plates[0] else 'R'
+
+        def near(right, turn, drift, ring, out=1):
+            return contact_cells.left_out(layer, where[name][0].across*(1 if right else -1), turn.astype(float),
+                                          drift.astype(float), [ring], out)
+
+        def charge(label, heat, box, path):
+            """``box`` holds all places where this went. Only heat on a ``path`` from the contact is less far from it."""
+            if heat:
+                felt.append((name, most, heat, box, _NOW, fast, path))
+                if label in new:
+                    was, at, _ = new[label]
+                    new[label] = was+heat, _hull(at, box), path
+                else:
+                    new[label] = heat, box, path
+        again, boxes = [], {}                                   # volumes into reservoirs, and where they return by a cut
+        try:
+            for (cell, node), face in cuts.items():
+                ring, owners = faces[face]
+                box = boxes[node, cell] = _hull(ring)
+                if home.get(cell) not in plates:
+                    continue
+                right = plates.index(home[cell])
+                turn = where[name][1][right]
+                out, gap = contact_cells.carried_with_error(turn.astype(float), ring)
+                out = Q(owners[0][1]*out)
+                gap = _SPARE*float(gap+sum(abs(max(way, 0)-issued.get(ends, 0))
+                                           for way, ends in ((out, (cell, node)), (-out, (node, cell)))))
+                lost, back = near(right, turn, drifts[name], ring, owners[0][1])
+                flat = int(np.ptp(ring, 0).argmin())
+                at = f'{flat} {round(box[0, flat]/1e3)}'
+                charge(f'{side(cell)} cut {at}', most*back, box, True)
+                charge(f'{side(cell)} gap {at}', most*gap, box, False)
+                total += 2*most*(lost+gap)
+                stocks[node] = stocks.get(node, 0.)+most*(lost+gap)
+                again.append((node, float(issued.get((cell, node), 0))))
+                rest.pop((cell, node), None)
+            for other, end in layers.items():
+                for right, plate_id in enumerate(plates):
+                    if other == name or plate_id not in end['plates'][:1 if end['layer']['kind'] == 'trench' else 2]:
                         continue
-                if giver in own or taker in own:
-                    lost += m3
-            for other, trench in layers.items():
-                if other != name and trench['layer']['kind'] == 'trench' and trench['plates'][0] == plate_id:
-                    lost += near(turn-drifts[other], drifts[name]-drifts[other],
-                                 [faces[face][0] for face, _ in where[other][0].faces])
-            found[name] += lost*max(abs(float(limit)) for limit in side.limits)
-    return found
+                    # The plates turn rigidly, and no volume issued there holds any of this layer in the books.
+                    for face, _ in where[other][0].faces:
+                        ring = faces[face][0]
+                        lost, _ = near(right, where[name][1][right]-drifts[other], drifts[name]-drifts[other], ring)
+                        charge(' '.join(['LR'[right], other, *(str(round(x/1e6)) for x in ring.mean(0))]), most*lost,
+                               _hull(ring), True)
+                        total += most*lost
+        except contact_cells.StripDomainRefused:
+            for each in layers.values():
+                each.pop('left_out', None)
+            return None, None
+        for (a, b), m3 in rest.items():
+            if stock(b):
+                heat = most*m3*(1 if stock(a) else met(name, a))
+                stocks[b] = stocks.get(b, 0.)+heat
+                if stock(a):
+                    charge('L stocks', heat, _ALL, False)
+                else:
+                    again.append((b, m3))
+                total += heat if stock(a) else 2*heat
+        pool = sum(stocks.values())
+        for node, m3 in again:
+            heat = min(pool, most*m3)
+            stocks[node] += heat
+            total += 2*heat
+        for (a, b), m3 in rest.items():
+            if stock(b):
+                continue
+            box = boxes.get((a, b), corners.get(b))
+            if stock(a):
+                supply = b in home and (b, a) not in cuts
+                heat = most*m3 if supply else min(stocks.get(a, math.inf), most*m3)
+                charge(f'{side(b)} {"supply" if supply else "return "+a} {b}', heat, _ALL if box is None else _hull(box), False)
+                total += heat if supply else 0.
+            else:
+                path = a in corners and b in corners
+                heat = most*m3*max(met(name, a), met(name, b))
+                charge(f'{side(b)} astray{"" if path else " anywhere"}', heat,
+                       _hull(corners[a], corners[b]) if path else _ALL, path)
+                total += 2*heat
+        total = total*_SPARE+(float(_q(old['all_j'])/HEAT_CAPACITY)*_SPARE if old else 0.)
+        kept_m2 = walls_m2+(float(_q(old['walls_m2'])) if old else 0.)
+        sides = {label: (float(_q(heat)/HEAT_CAPACITY), np.array(box), path)
+                 for label, (heat, box, path) in old.get('sides', {}).items()}
+        for heat, box, path in sides.values():
+            felt.append((name, most, heat, box, ever[name], fast+before_m[name], path))
+        for label, (heat, box, path) in new.items():
+            if label in sides:
+                was, at, _ = sides[label]
+                heat, box = was+heat, _hull(at, box)
+            sides[label] = heat*_SPARE, box, path
+        row['left_out'] = dict(
+            all_j=_enc(Q(total)*HEAT_CAPACITY), turned_m=_enc(Q(before_m[name]+far_m)), walls_m2=_enc(Q(kept_m2)),
+            stocks={node: _enc(Q(heat)*HEAT_CAPACITY) for node, heat in stocks.items()},       # nought is known, too
+            sides={label: [_enc(Q(heat)*HEAT_CAPACITY), box.tolist(), path] for label, (heat, box, path) in sides.items()})
+        crossed, inner = None, opened[0] if opened else float(_q(layer['ring'][0]))
+        if not layer['opening']:
+            round_ = (turned_m/float(_q(layer['ring'][1]))+strayed_m/inner)/(2*math.pi)
+            crossed = _SPARE*(total*(2*grown-1+round_*grown)+2*float(DIFFUSED)*most*kept_m2/(2*math.pi*inner))
+        elif opening is not None and layer['kind'] == 'trench':
+            outside, tilt = opening
+            outer = float(_q(layer['ring'][1]))
+            crossed = _opening_crossing(layer, outside, tilt, most, total*grown, (
+                (1, math.sqrt(3)*outside.moves, far_m/outer), (layer['age'], strayed_m, turned_m/outer)))
+        found[name] = total*grown*_SPARE, crossed
+
+    def feels(cell, volume):
+        if cell not in corners:
+            return sum(heat for _, _, heat, *_ in felt)*_SPARE*grown
+        low, high = _hull(corners[cell])
+        total, chances = 0., {}
+        for name, most, heat, box, wide, gone, path in felt:
+            chance = _chance(max(0., *(low-box[1]-gone), *(box[0]-high-gone)), wide)
+            if path:
+                if name not in chances:
+                    chances[name] = met(name, cell)
+                chance = min(chance, chances[name])
+            total += min(heat, most*volume*chance)
+        return total*_SPARE*grown
+    return found, feels
 
 
 def _contrast(layer, right):
@@ -202,7 +413,8 @@ def _inside(start, names, faces, walls):
     return middle, crossing | settle(need, opened)
 
 
-def build(group, graph, index, home, faces, names, coldest, walls=None, *, cuts=None, births=None, budget=None, **rock):
+def build(group, graph, index, home, faces, names, coldest, walls=None, *, cuts=None, births=None,
+          stock_outlet_k=None, budget=None, **rock):
     """One group's proved transfers, its record after transport and what the heat step needs, for the layer plan.
 
     ``group['layers']`` maps each contact to its two ``plates``, left first, the ``axis`` they turn about (None before
@@ -242,8 +454,8 @@ def build(group, graph, index, home, faces, names, coldest, walls=None, *, cuts=
 
     stocks = {_STOCK_PREFIX+row['stock_id'].removeprefix(_STOCK_PREFIX): _q(row['end_volume_m3'])
               for row in graph.get('selected_finite_inventory_volumes') or ()}
-    walls = walls or {}
-    carried = {}
+    walls, strayed, stretch, opening = walls or {}, 0., 0., None
+    carried, booked = {}, {None: set()}       # the second one's routes by contact, for `_left_out`
     sides, layers, contacts, moved, flows, charged, where, trenches = {}, {}, [], {}, {}, {}, {}, {}
     if (walls.get('m') or 'field' in walls or 'basal' in walls) and sum(
             bool(row['layer']['opening']) for row in group['layers'].values()) != 1:
@@ -269,11 +481,20 @@ def build(group, graph, index, home, faces, names, coldest, walls=None, *, cuts=
         layer, heat = move(old, top, **rock)
         if old['opening']:
             if 'field' in walls:
-                walls = walls['field'].solve(old, top, on, found, graph, index, home, faces, cuts or {}, budget=budget)
-            if 'basal' in walls:
-                walls = dict(walls, m=walls['m'] | walls['basal'].outlet_j)
+                trial = walls['field']
+                walls = trial.solve(old, top, on, found, graph, index, home, faces, cuts or {},
+                                    group=group, opening=name, births=births, names=names,
+                                    stock_outlet_k=stock_outlet_k, budget=budget)
+                strayed = trial.outside.total_moves
+                opening = trial.outside, float(max(abs(_q(row['turned'])), abs(turned)))
+                stretch = math.sqrt(3)*sum(map(strain, trial.outside.stages))
+            else:
+                strayed = None
+                if 'basal' in walls:
+                    walls = dict(walls, m=walls['m'] | walls['basal'].outlet_j)
             carried = {key: value/HEAT_CAPACITY for key, value in walls.get('m', {}).items()}
             moved.update(carried)
+            booked[name] = set(carried)
         cross = _crossing(old, found, unit, faces, heat)
         contacts += found.faces
         where[name] = found, turns
@@ -303,6 +524,7 @@ def build(group, graph, index, home, faces, names, coldest, walls=None, *, cuts=
                 for key, m3 in rocks.items():
                     if kind(key[1]) == 'source' and home.get(key[2]) == plate_id:
                         moved[key] = m3*contrast
+                        booked[None].add(key)
                         supplied[key[2]] = supplied.get(key[2], Q(0))+moved[key]
                 gap += abs(sum(supplied.values())-heat['supply_j'][right]/HEAT_CAPACITY)
             elif not right:
@@ -336,6 +558,7 @@ def build(group, graph, index, home, faces, names, coldest, walls=None, *, cuts=
         plan = plate(own, mine, arcs, [(*key[:2], rocks[key]) for key in outlets], inner)
         moved.update(zip((arc[:3] for arc in arcs), plan.moves, strict=True))
         moved.update(zip(outlets, plan.out, strict=True))
+        booked[None].update((arc[:3] for arc in arcs), outlets)
         after.update(plan.after)
         flows.update(plan.flows)
         changed.update(plan.changed)
@@ -383,8 +606,15 @@ def build(group, graph, index, home, faces, names, coldest, walls=None, *, cuts=
     for cell in reached:
         for key in beside.get(cell, ()):
             transfers.setdefault(key, Q(0))
-    for name, heat in _left_out(layers, where, sides, faces, moved, rocks, cuts or {}).items():
-        charged[name]['left_out_estimate_j'] = _enc(Q(heat)*HEAT_CAPACITY)
+    # Wall recipients and sink payers need scores even without an end share.
+    scored = {cell: size for cell, size in capacity.items() if cell in final_j or cell in out or cell in paid}
+    lost, feels = _left_out(layers, where, faces, home, booked, rocks, cuts or {}, strayed, stretch, opening)
+    left_out = {} if lost is None else dict(left_out_cells_j=_joules({
+        cell: Q(feels(cell, float(size/HEAT_CAPACITY))) for cell, size in scored.items()}))
+    for name, (heat, crossed) in (lost or {}).items():
+        charged[name].update(left_out_j=_enc(Q(heat)*HEAT_CAPACITY),
+                             crossing_left_out_j=[_enc(Q(v)*HEAT_CAPACITY) for v in crossed] if isinstance(crossed, tuple)
+                             else None if crossed is None else _enc(Q(crossed)*HEAT_CAPACITY))
     coded = _coded(middle)
     held = _coded(final_j)
     births = births or {}
@@ -396,9 +626,11 @@ def build(group, graph, index, home, faces, names, coldest, walls=None, *, cuts=
         post.update(h_by_cell=post['h_by_cell'] | _coded(basal.retained_j),
                     carved_reservoirs=list(basal.retained_j), basal_by_lineage=basal.basal_by_lineage)
     return dict(transfer_anomaly_j=transfers, headroom=headroom, post_record=post,
-                group_fields=dict(Hmid=coded, Hfinal=held, DP=_coded(out),
-                                  capacity_j_k={c: _enc(capacity[c]) for c in held},
-                                  birth_temperature_k={c: _enc(births[c]) for c in held if c in births},
+                group_fields=dict(left_out, Hmid=coded, Hfinal=held, DP=_coded(out),
+                                  capacity_j_k={cell: _enc(size) for cell, size in scored.items()},
+                                  # Zero collar anomaly still leaves the mixed birth temperature to score.
+                                  birth_temperature_k={c: _enc(births[c]) for c, heat in final_j.items()
+                                                       if (heat or c in inside) and c in births},
                                   share_bounds_k={c: [_enc(lo), _enc(hi)] for c, (lo, hi) in limits.items()
                                                   if c in inside and c in held},
                                   k=_coded(paid), K=_coded(extra), unpaid=_coded(unpaid),
@@ -428,12 +660,12 @@ def produce(layers, graph, *, mesh, cell_map, transfer_index, triggers_by_pair, 
         lease.resize(CELL_BYTES*view.cell_count+FACE_BYTES*view.face_count)
     rock = dict(duration_s=source_flow_stage.duration_s, conductivity=material.conductivity_w_m_k,
                 heat_capacity=material.density_kg_m3 * material.heat_capacity_j_kg_k)
-    plates, opening = set(), False
+    plates, openings = set(), 0
     for row in groups.values():
         for one in row['layers'].values():
             plates.update(one['plates'])
-            opening = opening or bool(one['layer']['opening'])
-    home, faces, basal = read(view, plates, include_collar=opening)
+            openings += bool(one['layer']['opening'])
+    home, faces, basal = read(view, plates, include_collar=bool(openings))
     at_birth = not any(row['age'] for row in groups.values())
     seeds = {} if at_birth else None
     coldest = _coldest(active, state, graph, cell_map, home, transfer_index, source_flow_stage, seeds=seeds)
@@ -453,27 +685,49 @@ def produce(layers, graph, *, mesh, cell_map, transfer_index, triggers_by_pair, 
             raise Refused('missing committed origins after birth')
         inherited = Q(0) if at_birth else _q(layers['next_origin_rounding_k'])
         # Match home and the seed exclusions even for a plate whose collar is missing.
+        plate_births = contact_origins.plate_birth_map(active)
         origins = contact_origins.step_origins(
-            graph, transfer_index, home, cell_map, plate_births=contact_origins.plate_birth_map(active),
+            graph, transfer_index, home, cell_map, plate_births=plate_births,
             prior_origins=None if at_birth else layers['retained_origins'], initial_births=seeds,
             cancel=cancel, lease=lease)
     except Refused as error:
         refused.update({key: [str(error)] for key in groups})
         return {}, refused, None
     finite = state.get('finite_stock_state')
-    nodes = {s['lineage']['physical_cell_id']: _STOCK_PREFIX + s['stock_id'].removeprefix(_STOCK_PREFIX)
-             for s in (finite or {}).get('stocks', ()) if s['kind'] == 'reservoir'
-             and s['lineage'].get('kind') == 'finite-basal-reservoir'} if basal else {}
+    nodes, sides = {}, {}
+    moving_birth = at_birth and any(w and 'field' in w for w in (walls or {}).values())
+    if basal or moving_birth:
+        for s in (finite or {}).get('stocks', ()):
+            if s['kind'] == 'reservoir' and s['lineage'].get('kind') == 'finite-basal-reservoir':
+                node = _STOCK_PREFIX + s['stock_id'].removeprefix(_STOCK_PREFIX)
+                nodes[s['lineage']['physical_cell_id']] = node
+                if moving_birth:
+                    # Native z0 face indices are (Y,Z), even for cut-only or idle stocks.
+                    sides[node] = s['lineage']['reservoir']['face_index'][0]
     cuts = {(owner, nodes[cell]): face for (owner, cell), face in basal.items() if cell in nodes}
     if lease is not None and (cuts or any(len(row['layers']) > 1 for row in groups.values())):
         lease.resize(lease.count + contact_cells.exit_scratch(len(view._arrays['f.vertex'])))
     lease_budgets = getattr(lease, 'budgets', ()) if lease is not None else ()
     trial_budget = lease_budgets[0] if lease_budgets else None
+    fresh = None
     for key, row in groups.items():
         _cancel(cancel)
         try:
-            proved[key] = build(row, graph, transfer_index, home, faces, cell_map, coldest, (walls or {}).get(key),
-                                cuts=cuts, births=origins.birth_temperature_k, budget=trial_budget, **rock)
+            wall = (walls or {}).get(key)
+            if wall and 'field' in wall:
+                wall['field'].single_opening = openings == 1
+            if at_birth and wall and 'field' in wall:
+                if fresh is None:
+                    values = list(plate_births.values())
+                    plate_range = min(values), max(values)
+                    values.extend(seeds.values())
+                    values.extend(_q(one['layer']['T_new']) for group in active.values()
+                                  for one in group.get('layers', {}).values() if one['layer']['kind'] == 'ridge')
+                    fresh = seeds, plate_range, (min(values), max(values)), sides
+                wall['field'].fresh = fresh
+            proved[key] = build(row, graph, transfer_index, home, faces, cell_map, coldest, wall,
+                                cuts=cuts, births=origins.birth_temperature_k, stock_outlet_k=origins.stock_outlet_k,
+                                budget=trial_budget, **rock)
         except Refused as error:
             refused[key] = [str(error)]
     # Separate groups can cool one another through the open mesh.
@@ -485,3 +739,63 @@ def produce(layers, graph, *, mesh, cell_map, transfer_index, triggers_by_pair, 
                 del proved[key]
                 refused[key] = ['ordinary heat could run out after a neighbouring payment']
     return proved, refused, origins.history(inherited) if proved else None
+
+
+def for_disposition(layers, graph, *, walls, lease, cancel, **inputs):
+    """Only the workflow hands off birth profiles and restart state. Direct produce callers own their trials."""
+    attempts = {}
+    if walls:
+        from copy import copy
+
+        # Each retry borrows the inputs but owns its solve outputs. Dropping
+        # copies releases even refused profiles via BirthTrial's finalizer.
+        attempts = {key: dict(row, field=copy(row['field'])) for key, row in walls.items()
+                    if row and 'field' in row}
+        if attempts:
+            walls = {**walls, **attempts}
+    result = produce(layers, graph, walls=walls, lease=lease, cancel=cancel, **inputs)
+    proved = result[0]
+    if proved:
+        from atlas_tectonics.integration.coupling.regional_inventory import _width
+        from atlas_tectonics.regional.execution3d import _cancel
+        from . import contact_basal_entry, contact_field, contact_history, contact_motion, contact_profile
+
+        for key, proof in proved.items():
+            rows = proof['post_record']['layers'].values()
+            opening = next((r for r in rows if r['layer']['opening']), None)
+            if opening is None:
+                continue
+            if key not in attempts:
+                if opening['layer']['age'] != 1:
+                    opening.pop('wall_restart', None)
+                    opening.pop('birth_entry', None)
+                continue
+            _cancel(cancel)
+            trial = attempts[key]['field']
+            restart = entry = None
+            extra = 4 * contact_field.profile_bytes(trial.solved.profile)
+            if opening['layer']['age'] == 1:
+                rock = trial.rock
+                restart = contact_history.encode_wall_restart(
+                    prior_interiors=(trial.interior,),
+                    turns=(0., rock.turned(1.)),
+                    prior_travel=abs(rock.top),
+                    prior_limits=trial.limits,
+                    prior_stock=trial.stock_history,
+                    before=contact_motion.gap(trial),
+                )
+                entry = contact_basal_entry.encode_birth_entry(rock.sheet.incoming)
+                extra += _width(restart) + (_width(entry) if entry is not None else 0)
+            else:
+                opening.pop('wall_restart', None)
+                opening.pop('birth_entry', None)
+            if lease is not None:
+                # One contiguous f64 copy plus Base64 bytes, ASCII text, and birth restart state.
+                # The workflow reprices all surviving proofs immediately after return.
+                lease.resize(lease.count + extra)
+            opening['profile'] = contact_profile.encode(trial.solved.profile)
+            if restart is not None:
+                opening['wall_restart'] = restart
+                opening['birth_entry'] = entry
+            del trial.solved
+    return result

@@ -1,4 +1,5 @@
 """Issued mechanical field and fixed heat faces of the unpadded three-plate collar (#138)."""
+from copy import copy
 from fractions import Fraction as Q
 import math
 
@@ -6,7 +7,7 @@ import numpy as np
 
 from atlas_tectonics.regional.surface_stokes import _q2
 from atlas_tectonics.integration.heat.mimetic_heat import _enc, _q
-from .contact_layer import CONDUCTIVITY, DURATION, Refused
+from .contact_layer import CONDUCTIVITY, DURATION, MOST_AGE, Refused
 
 
 _ROCK_BATCH = 8192  # 81 gathered doubles per point, just over 5 MiB per full batch
@@ -18,6 +19,8 @@ class Interior:
     A chart is one native cell. The stage uses local Y,Z,X order for both nodes and vectors.
     The tile and strip calculations use physical X,Y,Z throughout.
     """
+
+    past = 0.                                       # cells beyond the walls to which the same polynomials go on
 
     def __init__(self, source_flow_stage):
         owner = source_flow_stage._owner
@@ -31,8 +34,9 @@ class Interior:
         stage = source_flow_stage.source_stage
         local = stage.initial_mechanics.array('velocity_m_s').reshape(5, 5, 5, 3)
         world = local.transpose(2, 0, 1, 3)[..., [2, 0, 1]]
+        self._world = world
         # A view of eight 3x3x3 blocks, sharing all face, edge and corner nodes.
-        self.nodes = np.lib.stride_tricks.sliding_window_view(world, (3, 3, 3), axis=(0, 1, 2))[::2, ::2, ::2]
+        self.nodes = _node_views(world)
         self.power = stage.source_audit.array('total_heat_source_w_m3').transpose(2, 0, 1)
 
     def sample(self, x, y, z, *, lower=(False, False, False)):
@@ -65,7 +69,7 @@ class Interior:
         sides = (False, False, False) if lower is None else lower
         for coord, mid, step, below in zip((x, y, z), self.middle, self.step, sides, strict=True):
             d = np.asarray(coord, dtype=float)-mid
-            if np.any(np.abs(d) > step):
+            if np.any(np.abs(d) > step*(1+self.past)):
                 raise Refused('outside the collar, use the exterior field')
             high = d >= 0 if below is False else (d > 0) | ((d == 0) & np.logical_not(below))
             cells.append(high.astype(np.intp))
@@ -85,6 +89,31 @@ class Interior:
         da, db, dc = slopes
         return velocity, np.stack((at(da, b, c), at(a, db, c), at(a, b, dc)), axis=-1), self.power[tuple(cells)]
 
+    def to_saved(self):
+        """Return IEEE-754 hex representation of this interior's arrays."""
+        return dict(
+            middle=[float(v).hex() for v in self.middle],
+            step=[float(v).hex() for v in self.step],
+            world=[float(v).hex() for v in self._world.ravel()],
+            power=[float(v).hex() for v in self.power.ravel()],
+        )
+
+    @classmethod
+    def from_saved(cls, data):
+        """Restore an Interior bit-for-bit from ``to_saved`` output."""
+        world = np.array([float.fromhex(v) for v in data['world']], dtype=float).reshape(5, 5, 5, 3)
+        obj = object.__new__(cls)
+        obj.middle = tuple(float.fromhex(v) for v in data['middle'])
+        obj.step = np.array([float.fromhex(v) for v in data['step']], dtype=float)
+        obj._world = world
+        obj.nodes = _node_views(world)
+        obj.power = np.array([float.fromhex(v) for v in data['power']], dtype=float).reshape(2, 2, 2)
+        return obj
+
+
+def _node_views(world):
+    return np.lib.stride_tricks.sliding_window_view(world, (3, 3, 3), axis=(0, 1, 2))[::2, ::2, ::2]
+
 
 class BirthSheet:
     """Isolated first-interval leading term, for the wall solver and fixed tiles.
@@ -93,98 +122,113 @@ class BirthSheet:
     error. In a Q2 field this is a trial. It omits the normal residual and the
     smoothing of jumps in the cell source. Never use it as a committed profile.
 
-    incoming(wall, XYZ, fraction, clock) supplies an isolated entrant profile
-    evaluated with the inside Y clock (m²), before inside heating. Return K,
-    its XYZ partials, and partials per interval fraction and per m². All
-    arguments are batches. The caller must supply the actual donor history.
+    Rock that came in through a wall counts as here since birth, on a path that
+    goes on beyond the wall in the same polynomials. So the slope at a wall is
+    not that of a skin as thin as the rock that came in, whose far side the wall
+    solver never sees. That solver puts right what the rock outside is instead.
+    Nothing true lies beyond a wall, only a smooth way on: a tenth of a cell is
+    far more than rock moves, and changes the polynomials little.
+
+    incoming(wall, XYZ, fraction, clock) is only kept for `CarriedRock`. It gives
+    the K of entering rock, with the inside Y clock (m²), before inside heating.
     """
 
     def __init__(self, interior, layer, cancel, *, incoming=None):
         if layer['age']:
             raise Refused('the inner layer needs its carried profile after birth')
-        self.interior, self.cancel = interior, cancel
+        self.interior, self.since, self.cancel = interior, 0, cancel
+        self.stages = (interior,)
+        self.endless = (_endless(interior),)
         self.incoming = incoming
         left = _q(layer['T_L'])
         self.left, self.jump = float(left), float(_q(layer['T_R'])-left)
 
     def __call__(self, x, y, z, f):
-        """K and physical XYZ derivatives in K/m at positive fractional age."""
+        """K and physical XYZ derivatives in K/m at fractional interval age."""
         from scipy.special import erfc
-        from .contact_paths import backtrace
+        from .contact_paths import backtrace_stages
 
-        if f <= 0:
+        if self.since == 0 and f <= 0:
             raise Refused('the birth step has no pointwise slope')
-        coords = np.broadcast_arrays(x, y, z)
-        trace = self.incoming is not None
-        path = backtrace(self.interior, *coords, f, cancel=self.cancel, stop_at_wall=trace)
-        born = path.wall == 0
-        temperature = path.heating.copy()
-        grad = np.empty_like(path.point)
-        dclock = np.empty_like(path.clock)
-        label = path.point[..., 1][born]
-        width = 2*np.sqrt(path.clock[born])
+        xyz = np.broadcast_arrays(x, y, z)
+        path = backtrace_stages(self.endless, *xyz, f, cancel=self.cancel)
+        label, width = path.point[..., 1], 2*np.sqrt(path.clock)
         normal = label/width
-        temperature[born] += self.left+.5*self.jump*erfc(-normal)
+        temperature = path.heating+(self.left+.5*self.jump*erfc(-normal))
         slope = self.jump*np.exp(-normal**2)/(math.sqrt(math.pi)*width)
-        grad[born] = slope[:, None]*path.gradient[born]
-        dclock[born] = -.5*slope*label/path.clock[born]
-        if not born.all():
-            self._entry(path, ~born, temperature, grad, dclock)
-        # Immediate hits have analytic clock and source slopes. A displaced
-        # sample there could reach birth instead, especially at early times.
-        leg = path.clock > 0
-        if not leg.any():
-            return temperature, grad
-        xyz = [c[leg] for c in coords]
-        heat, clock, weight = path.heating[leg], path.clock[leg], dclock[leg]
-        wall = path.wall[leg] if trace else None
+        grad = slope[..., None]*path.gradient
+        dclock = -.5*slope*label/path.clock
         for axis, (coord, mid, step) in enumerate(zip(xyz, self.interior.middle, self.interior.step, strict=True)):
-            shifted = xyz.copy()
+            shifted = list(xyz)
             # Stay in the same chart. On its seam follow the birth side.
-            side = np.where(coord == mid, path.point[..., axis][leg], coord)
+            side = np.where(coord == mid, path.point[..., axis], coord)
             sign = np.where(side < mid, -1., 1.)
             shifted[axis] = coord+np.where(abs(coord-mid) > .5*step, -sign, sign)*(step*2**-24)
             delta = shifted[axis]-coord
-            other = backtrace(self.interior, *shifted, f, cancel=self.cancel, stop_at_wall=trace)
-            if trace and np.any(other.wall != wall):
-                raise Refused('unresolved change of entry on the slope stencil')
-            grad[..., axis][leg] += ((other.heating-heat)+weight*(other.clock-clock))/delta
+            other = backtrace_stages(self.endless, *shifted, f, cancel=self.cancel)
+            grad[..., axis] += ((other.heating-path.heating)+dclock*(other.clock-path.clock))/delta
             del other
         return temperature, grad
 
-    def _entry(self, path, hit, temperature, grad, dclock):
-        from .contact_layer import DIFFUSED, HEAT_CAPACITY
+    def isolated_above(self, x, y, z, f, *, steps=16):
+        """Return isolated temperature above T_L (K) without finite-difference gradients."""
+        from scipy.special import erfc
+        from .contact_paths import backtrace_stages
 
-        wall, point, clock = path.wall[hit], path.point[hit], path.clock[hit]
-        inverse = path.inverse[hit]
-        travel = float(DURATION)*self.interior.rock(*point.T, 0.)
-        normal = np.arange(len(wall)), abs(wall)-1
-        speed = travel[normal]
-        if np.any(wall*speed >= 0):
-            raise Refused('entry needs inward transverse motion')
-        # Differentiate the fixed wall equation at the hit. The entry
-        # point varies as inverse + travel (outer product) dt/dXYZ.
-        dt = -inverse[normal]/speed[:, None]
-        value, space, rate, spread = self.incoming(wall, point, path.fraction[hit], clock)
-        temperature[hit] += value
-        dclock[hit] = spread
-        along = rate+np.einsum('ni,ni->n', space, travel)
-        zero = clock == 0
-        if zero.any():
-            # At zero inside duration only the local integrands contribute.
-            # No unique source derivative is assumed on a cell seam.
-            offset = point[zero]-self.interior.middle
-            if np.any(offset == 0):
-                raise Refused('entry slope on a power seam')
-            power = self.interior.power[tuple((offset > 0).T.astype(np.intp))]
-            along[zero] -= float(DURATION/HEAT_CAPACITY)*power+float(DIFFUSED)*dclock[hit][zero]
-        grad[hit] = np.einsum('ni,nij->nj', space, inverse)+along[:, None]*dt
+        path = backtrace_stages(self.stages, x, y, z, f, steps=steps, cancel=self.cancel,
+                                stop_at_wall=self.incoming is not None)
+        born = path.wall == 0
+        above = np.empty(born.shape, dtype=float)
+        if born.any():
+            label, width = path.point[..., 1][born], 2*np.sqrt(path.clock[born])
+            above[born] = .5*self.jump*erfc(-label/width)
+        if not born.all():
+            hit = ~born
+            above[hit] = self.incoming(path.wall[hit], path.point[hit],
+                                       path.fraction[hit], path.clock[hit])-self.left
+        return above
 
     def field_record(self, layer):
         """The exterior opening includes the buried block. The field starts above it."""
         x, _, _ = self.interior.middle
         dx, _, dz = self.interior.step
         return dict(layer, opening=[_enc(Q(value)) for value in (x-dx, x+dx, 2*dz)])
+
+
+class CarriedSheet(BirthSheet):
+    """Isolated age >= 1 inner collar sheet with the same interface as BirthSheet.
+
+    Chains reverse characteristics back to birth with the full 3x3 Gram matrix so
+    T_inner_{since+1}(0) == T_inner_{since}(1) identically (0 ULP), continuing paths
+    past walls with ``past = 0.1`` (no entry skin slopes). ``incoming`` is kept for
+    ``CarriedRock`` (K-only).
+
+    shortcut: O(since) backtrace cost and omits cross-stream X/Z diffusion; entering
+    rock is refused once it travels > 0.1 cell (15 km) past a wall (~220 intervals at
+    68 m/iv, ~110 at 136 m/iv). Upgrade to a 3D Axis PDE inner sheet before then.
+    """
+
+    def __init__(self, interior, prior_stages, layer, cancel, *, incoming=None):
+        since = int(layer['age'])
+        if since < 1:
+            raise Refused('birth interval uses BirthSheet')
+        prior_stages = tuple(prior_stages)
+        if len(prior_stages) != since:
+            raise Refused('stage history length must equal layer age')
+        if since > MOST_AGE-1:
+            raise Refused(f'age {since} exceeds supported collar horizon {MOST_AGE-1}')
+        self.interior, self.since, self.cancel = interior, since, cancel
+        self.incoming = incoming
+        self.stages = (*prior_stages, interior)
+        self.endless = tuple(_endless(st) for st in self.stages)
+        left = _q(layer['T_L'])
+        self.left, self.jump = float(left), float(_q(layer['T_R'])-left)
+
+
+def _endless(stage):
+    continued = copy(stage)
+    continued.past = .1
+    return continued
 
 
 def fixed_tiles(faces, collar_index):

@@ -1,5 +1,6 @@
 import math
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -37,7 +38,7 @@ def left_out(kind, age, travel, turn, ring, drift=0.):
     contact drifts over the face, at many times. The face is given as (depth, out, along) of three corners."""
     record = dict(kind=kind, age=age, travel_m=_enc(contact_layer.Q(travel)), ring=[_enc(5700000), _enc(int(OUTER))])
     a, b, c = (d*INTO+o*AWAY+z*AXIS for d, o, z in ring)
-    found = contact_cells.left_out(record, INTO, turn*AXIS, drift*AXIS, [np.array([a, b, c])])
+    found = contact_cells.left_out(record, INTO, turn*AXIS, drift*AXIS, [np.array([a, b, c])])[0]
     u, v = (w.ravel()/600 for w in np.meshgrid(np.arange(600)+.5, np.arange(600)+.5))
     u, v = np.where(u+v < 1, u, 1-u), np.where(u+v < 1, v, 1-v)
     points, normal = a+u[:, None]*(b-a)+v[:, None]*(c-a), np.cross(b-a, c-a)/2
@@ -48,7 +49,7 @@ def left_out(kind, age, travel, turn, ring, drift=0.):
     for time in times:
         wide = math.sqrt(4*float(contact_layer.DIFFUSED)*(age-1+time))
         limit = np.vectorize(math.erfc)(np.maximum((points@INTO+back*(1-time)-gone)/wide, 0))
-        total += (speed*limit).mean()/len(times)
+        total += (speed*np.minimum(1, contact_cells.WAYS*limit)).mean()/len(times)
     return found, total
 
 
@@ -67,6 +68,9 @@ class Cells(unittest.TestCase):
                 found, exact = left_out(kind, age, travel, turn, ring)
                 self.assertGreater(found, exact*.999)
                 self.assertLess(found, exact*(2 if ring[0][1] == 0 else 1.6))
+
+    def test_a_far_face_counts_for_more_than_nothing(self):
+        self.assertGreater(left_out('trench', 1, 68, 7e-6, [(9e5, 6e6, 0), (9e5+3000, 6e6, 0), (9e5, 6e6, 3000)])[0], 0)
 
     def test_a_contact_that_moves_away_counts_from_where_it_was(self):
         near = [(0, 6e6, 0), (3000, 6e6, 0), (0, 6e6, 3000)]
@@ -91,17 +95,51 @@ class Cells(unittest.TestCase):
         ring = np.array([d*INTO+(radius+d)*AWAY+z*AXIS
                          for d, z in ((0, 0), (width, 0), (width, height), (0, height))])
         flux = 7e-6*height*(radius*(width+sweep)+width**2-sweep**2)
-        found = contact_cells.left_out(dict(kind='trench', age=333), INTO, 7e-6*AXIS, sweep/radius*AXIS, [ring])
+        found = contact_cells.left_out(dict(kind='trench', age=333), INTO, 7e-6*AXIS, sweep/radius*AXIS, [ring])[0]
         self.assertAlmostEqual(found/flux, 1, delta=.001)
+
+    def test_a_slanted_strip_reaches_as_far_as_the_contact_swept(self):
+        radius, turn, slope = 6e6, 1e-2, INTO-10*AWAY
+        ring = np.array([radius*AWAY+d*slope+z*AXIS for d, z in ((0, 0), (100, 0), (100, 600), (0, 600))])
+        run = lambda angle: contact_cells.left_out(dict(kind='trench', age=333), INTO, 7e-6*AXIS, angle*AXIS, [ring])
+        with patch.object(contact_cells, '_triangles', wraps=contact_cells._triangles) as cut:
+            run(turn)
+        far = min((strip@INTO).min() for strip in cut.call_args.args[0])
+        self.assertAlmostEqual(far/(-radius*math.tan(turn)/(1-10*math.tan(turn))), 1, 9)
+        self.assertGreater(-far, radius*turn*(1+4*turn))
+        for angle in (.11, 1.6):
+            with self.assertRaises(contact_cells.StripDomainRefused):
+                run(angle)
+
+    def test_what_comes_back_is_told_from_what_leaves(self):
+        # A plane at a fixed AWAY: rock passes it at turn times the depth, so one way beyond the contact and the other before.
+        plane = lambda a, b: np.array([d*INTO+6e6*AWAY+z*AXIS for d, z in ((a, 0), (b, 0), (b, 1000), (a, 1000))])
+        run = lambda ring, drift=0., out=1, turn=7e-6: contact_cells.left_out(
+            dict(kind='trench', age=333), INTO, turn*AXIS, drift*AXIS, [ring], out)
+        beyond = plane(0, 200)
+        way = 1 if contact_cells.carried_with_error(7e-6*AXIS, beyond)[0] > 0 else -1
+        for turn, out in ((7e-6, way), (-7e-6, -way)):
+            both, back = run(beyond, out=out, turn=turn)
+            self.assertAlmostEqual(both/(7e-6*200**2/2*1000), 1, 1)
+            self.assertLess(back, .02*both)                     # what rounding could hide in many small pieces
+            self.assertEqual(run(beyond, out=-out, turn=turn), (both, both))
+        # The edge was 300 m further back at some time, where rock passes the other way.
+        both, back = run(beyond, drift=5e-5, out=way)
+        self.assertAlmostEqual(back/(7e-6*300**2/2*1000), 1, 1)
+        self.assertGreater(both, run(beyond, out=way)[0]+.99*back)
+        both, back = run(plane(-100, 100), out=way)
+        self.assertAlmostEqual(both/back, 2, delta=.1)
 
     def test_the_rock_through_a_face(self):
         ring = np.array([d*INTO+o*AWAY+z*AXIS for d, o, z in [(0, 6e6, 0), (3000, 6e6, 0), (3000, 6e6, 2000), (0, 6e6, 2000)]])
-        self.assertAlmostEqual(abs(contact_cells.carried(1e-5*AXIS, ring))/(1e-5*1500*3000*2000), 1, 12)
+        self.assertAlmostEqual(abs(contact_cells.carried_with_error(1e-5*AXIS, ring)[0])/(1e-5*1500*3000*2000), 1, 12)
 
     def test_nothing_is_left_out_far_from_the_contact_or_through_a_face_that_rock_runs_along(self):
         far = [(300000, 6e6, 0), (450000, 6e6, 0), (300000, 6e6, 150000)]
         self.assertLess(left_out('trench', 333, 22600, 7e-6, far)[0], 1e-100)
-        self.assertEqual(left_out('trench', 333, 22600, 7e-6, [(0, 6e6, 0), (150000, 6e6, 0), (0, 6.1e6, 0)])[0], 0)
+        along = left_out('trench', 333, 22600, 7e-6, [(0, 6e6, 0), (150000, 6e6, 0), (0, 6.1e6, 0)])[0]
+        self.assertGreater(along, 0)                            # rounding could hide a little
+        self.assertLess(along, 1e-6*3e11)
 
     def test_a_cell_inside_a_uniform_layer_holds_it_over_its_whole_volume(self):
         for right in (False, True):

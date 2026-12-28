@@ -4,7 +4,7 @@ from typing import NamedTuple
 import numpy as np
 
 from atlas_tectonics.regional.execution3d import _cancel
-from .contact_interior import _ROCK_BATCH
+from .contact_interior import _ROCK_BATCH, _q2
 from .contact_layer import DIFFUSED, DURATION, HEAT_CAPACITY, Refused
 
 
@@ -27,16 +27,16 @@ def _segment(interior, start, width):
     Cut at the first internal plane or wall. The internal Q2 velocity is
     continuous but its derivative and funded heating can jump.
     """
-    centre = interior.middle
+    centre, reach = interior.middle, interior.step*(1+interior.past)
     offset = start-centre
     dt = width[:, None]*float(DURATION)
     a = -dt*interior.rock(*start.T, 0.)
     probe = start+.5*a
     # An Euler predictor can already be outside. Use the nearest wall
     # velocity for the trial parabola only. Integrate only up to the hit.
-    beyond = abs(probe-centre) > interior.step
+    beyond = abs(probe-centre) > reach
     if beyond.any():
-        np.clip(probe, centre-interior.step, centre+interior.step, out=probe)
+        np.clip(probe, centre-reach, centre+reach, out=probe)
     # On departure the normal direction selects the trace even when
     # the midpoint rounds back onto the plane. Keep its Q2 coordinate.
     seam = offset == 0
@@ -51,7 +51,7 @@ def _segment(interior, start, width):
     if turns.any():
         extremum = offset[turns]-.25*a[turns]**2/b[turns]
         if (np.any(extremum*offset[turns] <= 0) or
-                np.any(np.abs(extremum) > np.broadcast_to(interior.step, start.shape)[turns])):
+                np.any(np.abs(extremum) > np.broadcast_to(reach, start.shape)[turns])):
             raise Refused('unresolved turning path at a collar plane')
 
     # A zero normal speed on a seam gives no outgoing side. A stationary
@@ -63,9 +63,23 @@ def _segment(interior, start, width):
             opposite = lower[rows]
             opposite[:, axis] = True
             _, other, q = interior.sample(*probe[rows].T, lower=opposite.T)
-            if (np.any(b[rows, axis] != 0) or np.any(other != jac[rows]) or
-                    np.any(q != power[rows])):
+            if np.any(b[rows, axis] != 0) or np.any(q != power[rows]):
                 raise Refused('unresolved tangent trace on a collar seam')
+            if np.any(other != jac[rows]):
+                # Only the normal column uses distinct nodes; accept numerical agreement within
+                # 8*eps of contributing physical derivative terms (16*eps/step on _q2 weights,
+                # not analytic continuity). Zero-weight nodes contribute 0.
+                tol = np.zeros_like(other)
+                for side in (lower[rows], opposite):
+                    high = (probe[rows] > centre) | ((probe[rows] == centre) & ~side)
+                    parts = [np.abs(_q2(v)[int(k == axis)]) for k, v in enumerate(
+                        (2*((probe[rows]-centre)/interior.step)+np.where(high, -1., 1.)).T)]
+                    size = np.einsum('npijk,ni,nj,nk->np',
+                                     np.abs(interior.nodes[tuple(high.T.astype(np.intp))]), *parts)
+                    np.maximum(tol[..., axis], 16*np.finfo(float).eps*size/interior.step[axis],
+                               out=tol[..., axis])
+                if np.any(~(np.abs(other-jac[rows]) <= tol)):
+                    raise Refused('unresolved tangent trace on a collar seam')
 
     crossing = ~seam & (offset*end <= 0)
     # The Euler probe is not the path itself. Decline if it landed in
@@ -74,9 +88,9 @@ def _segment(interior, start, width):
         raise Refused('ambiguous midpoint chart on a collar path')
     # A reverse departure from an exact wall hits at time zero, even
     # when the entire displacement rounds away in world coordinates.
-    leaving = (abs(offset) == interior.step) & (offset*a > 0)
-    wall = leaving | (~crossing & ((abs(end) > interior.step) |
-                                   ((abs(end) == interior.step) & (abs(offset) < interior.step))))
+    leaving = (abs(offset) == reach) & (offset*a > 0)
+    wall = leaving | (~crossing & ((abs(end) > reach) |
+                                   ((abs(end) == reach) & (abs(offset) < reach))))
     if np.any(beyond & ~(wall | crossing)):
         raise Refused('unresolved midpoint outside the collar')
     event = crossing | wall
@@ -85,7 +99,7 @@ def _segment(interior, start, width):
 
     # Root with the sign of the incoming normal velocity, rationalised
     # to keep the small root of a nearly linear displacement.
-    plane = np.where(wall, np.copysign(interior.step, end), 0.)
+    plane = np.where(wall, np.copysign(reach, end), 0.)
     event &= ~leaving
     d, v, c = offset[event]-plane[event], a[event], b[event]
     disc = v*v-4*d*c
@@ -106,7 +120,7 @@ def _segment(interior, start, width):
     if np.any(reached.sum(axis=1) > 1):
         raise Refused('simultaneous collar wall entries')
     side = (reached*np.sign(plane)) @ np.arange(1, 4)
-    if np.any(np.abs(point-centre) > interior.step):
+    if np.any(np.abs(point-centre) > reach):
         raise Refused('backward path leaves the collar')
     cut = (r[:, 0] > 0) & ((r[:, 0] < 1) | beyond.any(axis=1) |
                           (crossing & ((probe-centre)*offset <= 0)).any(axis=1))
@@ -119,16 +133,14 @@ def _segment(interior, start, width):
     return point, width*r[:, 0], jac, power, side
 
 
-def _batch(interior, point, f, steps, cancel, wall, fraction, stop_at_wall):
+def _batch(interior, point, f, steps, cancel, wall, fraction, stop_at_wall,
+           *, inverse, gram, heating, stage_idx=0):
     n = len(point)
     eye = np.eye(3)
-    inverse = np.broadcast_to(eye, (n, 3, 3)).copy()
-    gram = np.zeros_like(inverse)
-    heating = np.zeros(n)
     if f == 0:
-        if np.any(np.abs(point-interior.middle) > interior.step):
+        if np.any(np.abs(point-interior.middle) > interior.step*(1+interior.past)):
             raise Refused('birth label outside the collar')
-        return inverse, gram[:, 1, 1], heating
+        return
 
     active = slice(None)
     for remaining in range(steps-1, -1, -1):
@@ -165,7 +177,7 @@ def _batch(interior, point, f, steps, cancel, wall, fraction, stop_at_wall):
                     raise Refused('backward path reaches the collar wall')
                 stopped = done if isinstance(rows, slice) else rows[done]
                 wall[stopped] = side[done]
-                fraction[stopped] = remaining*(f/steps)+(left[done]-used[done])
+                fraction[stopped] = stage_idx+remaining*(f/steps)+(left[done]-used[done])
                 more &= ~done
             if not more.any():
                 break
@@ -177,28 +189,73 @@ def _batch(interior, point, f, steps, cancel, wall, fraction, stop_at_wall):
             active = np.flatnonzero(wall == 0)
             if not len(active):
                 break
-    return inverse, float(DIFFUSED)*gram[:, 1, 1], heating
+    return
 
 
 def backtrace(interior, x, y, z, f, *, steps=16, cancel=None, stop_at_wall=False):
     """Map broadcast XYZ (m) at scalar fraction f of the first interval to birth.
 
     Stop at birth or, if requested, first wall entry in reverse time.
+    The walls lie ``interior.past`` cells further out.
     wall is signed axis (1=X, 2=Y, 3=Z), zero for birth. fraction is
     the entry time from birth. Return XYZ there, inverse at FIXED time,
     Y diffusion clock (m²) and funded heating (K) on the inside leg only.
-    No derivative of the hit time, exterior continuation or error bound.
+    No derivative of the hit time or error bound.
     Caller owns 15 doubles and one signed byte per point plus batch scratch.
     """
+    return backtrace_stages((interior,), x, y, z, f, steps=steps, cancel=cancel,
+                            stop_at_wall=stop_at_wall)
+
+
+def backtrace_stages(stages, x, y, z, f, *, steps=16, cancel=None, stop_at_wall=False):
+    """Chain reverse characteristics from stages[-1] at fraction f back to stages[0] at birth.
+
+    Reuses _batch with the full 3x3 Gram chain rule (A = A_0 A_1, G = A_0 G_1 A_0^T + G_0).
+    When stop_at_wall is True, wall holds the signed axis of the first entry and fraction
+    holds the cumulative time since birth in [0, len(stages) - 1 + f]. Exact shared-endpoint
+    touches pass to the earlier stage's leaving check.
+    """
+    stages = tuple(stages)
+    if not stages:
+        raise Refused('backtrace_stages requires at least one stage')
     coords = np.broadcast_arrays(x, y, z)
     shape = coords[0].shape
     size = coords[0].size
+    since = len(stages)-1
     out = Paths(np.empty((size, 3)), np.empty((size, 3, 3)), np.empty(size), np.empty(size),
                 np.zeros(size, np.int8), np.zeros(size))
+    eye = np.eye(3)
     for first in range(0, size, _ROCK_BATCH):
         part = slice(first, first+_ROCK_BATCH)
+        pts = out.point[part]
         for axis, coord in enumerate(coords):
-            out.point[part, axis] = coord.flat[part]
-        out.inverse[part], out.clock[part], out.heating[part] = _batch(
-            interior, out.point[part], float(f), steps, cancel, out.wall[part], out.fraction[part], stop_at_wall)
+            pts[:, axis] = coord.flat[part]
+        inv, heat = out.inverse[part], out.heating[part]
+        inv[:] = eye
+        heat[:] = 0.
+        gram = np.zeros((len(pts), 3, 3))
+        w, fr = out.wall[part], out.fraction[part]
+        # Keep zero-copy slice views until stop_at_wall actually stops a subset of rows.
+        live = slice(None)
+        for s_idx in range(since, -1, -1):
+            span = float(f) if s_idx == since else 1.
+            if isinstance(live, slice):
+                _batch(stages[s_idx], pts, span, steps, cancel, w, fr, stop_at_wall,
+                       inverse=inv, gram=gram, heating=heat, stage_idx=s_idx)
+                if stop_at_wall and s_idx and np.any(w != 0):
+                    live = np.flatnonzero(w == 0)
+                    if not len(live):
+                        break
+            else:
+                p_sub, i_sub, g_sub, h_sub = pts[live], inv[live], gram[live], heat[live]
+                w_sub, fr_sub = w[live], fr[live]
+                _batch(stages[s_idx], p_sub, span, steps, cancel, w_sub, fr_sub, stop_at_wall,
+                       inverse=i_sub, gram=g_sub, heating=h_sub, stage_idx=s_idx)
+                pts[live], inv[live], gram[live], heat[live] = p_sub, i_sub, g_sub, h_sub
+                w[live], fr[live] = w_sub, fr_sub
+                if s_idx:
+                    live = live[w[live] == 0]
+                    if not len(live):
+                        break
+        out.clock[part] = float(DIFFUSED)*gram[:, 1, 1]
     return Paths(*(a.reshape(shape+a.shape[1:]) for a in out))

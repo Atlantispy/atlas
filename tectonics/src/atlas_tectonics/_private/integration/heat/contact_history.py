@@ -2,12 +2,90 @@
 from contextlib import contextmanager
 from fractions import Fraction as Q
 import math
+from typing import NamedTuple
 
 from atlas_tectonics._private.integration.coupling.s8_layer import _STOCK_PREFIX
 from atlas_tectonics.integration.heat.mimetic_heat import _enc, _q
 
 KEY = 's8-layer-v1'
 _HALF_MIN_J = Q(1, 2**1075)             # binary64 round-to-nearest-even ties to zero
+
+
+class WallRestartHistory(NamedTuple):
+    """Saved multi-interval collar history for LaterTrial.
+
+    The caller supplies ``prior_profile`` and ``birth_entry`` separately.
+    Each saved stage is ~7 kB in JSON (fine for two intervals; cumulative if
+    carried across hundreds of intervals).
+    """
+
+    prior_interiors: tuple
+    turns: tuple
+    prior_travel: float
+    prior_limits: object
+    prior_stock: tuple | None
+    before: float | None
+
+    def later_trial_kwargs(self):
+        """Return the six saved kwargs matching LaterTrial."""
+        return self._asdict()
+
+
+def encode_wall_restart(*, prior_interiors, turns, prior_travel,
+                        prior_limits=None, prior_stock=None, before=None):
+    """Encode multi-interval collar wall-restart history into a JSON-safe dict."""
+    limits = None if prior_limits is None else dict(
+        plates=[_enc(v) for v in prior_limits.plates],
+        rock=[_enc(v) for v in prior_limits.rock],
+        stocks={node: [_enc(lo), _enc(hi)] for node, (lo, hi) in prior_limits.stocks.items()},
+        outlets={node: [_enc(lo), _enc(hi)] for node, (lo, hi) in prior_limits.outlets.items()},
+        stock_k=None if prior_limits.stock_k is None else _enc(prior_limits.stock_k),
+        sides={node: int(side) for node, side in prior_limits.sides.items()},
+    )
+    stock = None if prior_stock is None else dict(
+        swing_k={node: [_enc(lo), _enc(hi)] for node, (lo, hi) in prior_stock[0].items()},
+        returned=None if prior_stock[1] is None else [_enc(v) for v in prior_stock[1]],
+    )
+    return dict(
+        prior_interiors=[st.to_saved() for st in prior_interiors],
+        turns=[float(v).hex() for v in turns],
+        prior_travel=float(prior_travel).hex(),
+        prior_limits=limits,
+        prior_stock=stock,
+        before=None if before is None else float(before).hex(),
+    )
+
+
+def restore_wall_restart(row):
+    """Restore WallRestartHistory from one selected opening layer row, or None if absent."""
+    raw = row.get('wall_restart') if row else None
+    if raw is None:
+        return None
+    from .contact_interior import Interior
+    from .contact_mixing import StockLimits
+
+    lim = raw['prior_limits']
+    limits = None if lim is None else StockLimits(
+        plates=tuple(_q(v) for v in lim['plates']),
+        rock=tuple(_q(v) for v in lim['rock']),
+        stocks={node: (_q(lo), _q(hi)) for node, (lo, hi) in lim['stocks'].items()},
+        outlets={node: (_q(lo), _q(hi)) for node, (lo, hi) in lim['outlets'].items()},
+        stock_k=None if lim['stock_k'] is None else _q(lim['stock_k']),
+        sides=dict(lim['sides']),
+    )
+    stk = raw['prior_stock']
+    stock = None if stk is None else (
+        {node: (_q(lo), _q(hi)) for node, (lo, hi) in stk['swing_k'].items()},
+        None if stk['returned'] is None else tuple(_q(v) for v in stk['returned']),
+    )
+    return WallRestartHistory(
+        prior_interiors=tuple(Interior.from_saved(item) for item in raw['prior_interiors']),
+        turns=tuple(float.fromhex(v) for v in raw['turns']),
+        prior_travel=float.fromhex(raw['prior_travel']),
+        prior_limits=limits,
+        prior_stock=stock,
+        before=None if raw['before'] is None else float.fromhex(raw['before']),
+    )
 
 
 def _coded(heats):
@@ -69,6 +147,34 @@ def source_table(case):
     return table
 
 
+class MovingContact(NamedTuple):
+    """A plate boundary for `birth`, with what `contact_build.born` takes besides the plates' temperatures."""
+    boundary: object
+    ring: tuple
+    opening: tuple | None = None
+    new_k: Q | None = None                  # K, at a ridge only
+
+
+def moving_contacts(case):
+    """The boundaries of the start world. The one under the collar, a trench, opens for its box and the blocks below.
+
+    The fixture must have kept its birth temperatures (``capture_birth``), and gives all new rock at a ridge one. The box
+    must be the centred one of 2x2x2 cells that `contact_interior.Interior` takes, with all blocks equally deep. Only
+    `joined_consumer.METHOD` with implicit upwind transport carries these layers on, and interval 1 needs ``s8_walls``.
+    """
+    sphere, moving, footprint = case['source'][:3]
+    cohort = moving.cohorts[0]              # the fixture cuts all of them at the same depths
+    top, bottom = (Q(cohort.reference_radius_m)-Q(cohort.radial_depths_m[i]) for i in (0, -1))
+    (near, _, south), (far, _, north) = case['collar'].box_geometry()._bounds()
+    near -= Q(case['reservoirs'][0].depth_m)
+    around = {sphere.network.face_plate(face) for face in footprint.face_ids}
+    new_k = {row['lineage']['source_context']['boundary_id']: _q(row['lineage']['physical_temperature_k'])
+             for row in case['finite_rows'] if row['kind'] == 'source'}
+    return tuple(MovingContact(
+        one, (bottom, top), (near, far, north-south) if {one.left_plate_id, one.right_plate_id} == around else None,
+        new_k.get(one.boundary_id)) for one in sphere.network.boundaries)
+
+
 def _side(table, allocated, cells):
     temperature = None
     for cell, *_ in cells:
@@ -82,10 +188,66 @@ def _side(table, allocated, cells):
     return temperature
 
 
-def birth(table, footprints, allocated, time_s):
-    """Only new roots reach this function. No physical footprint means no certified pair."""
+def _moving_birth(table, contacts, allocated, time_s, mesh_cells):
+    """One record per set of contacts whose plates connect them, as `contact_build.build` takes it."""
+    from .contact_build import born
+    from .contact_layer import Refused
+
+    cells, beside = {}, {}
+    for row in mesh_cells:
+        plate = row.get('plate_id')
+        if row['logical_cell_id'] in allocated:             # without rock it has no temperature
+            cells.setdefault(plate, []).append((row['logical_cell_id'],))
+        for face, _ in row['faces']:
+            beside.setdefault(face, []).append(plate)
+    kelvin = {plate: _side(table, allocated, own) for plate, own in cells.items()}
+    rows, groups, retired = {}, {}, {}
+    for one in contacts:
+        boundary, reason = one.boundary, 'uncertified birth'
+        name, pair = boundary.boundary_id, [boundary.left_plate_id, boundary.right_plate_id]
+        left, right = (kelvin.get(plate) for plate in pair)
+        if left is not None and right is not None:
+            if left == right and one.new_k in (None, left):
+                continue
+            try:
+                rows[name] = born(boundary, kelvin, one.ring, new_k=one.new_k, opening=one.opening)
+                continue
+            except Refused as error:
+                reason = str(error)
+        retired[name] = dict(pair_id=name, generation=0, status='UNRESOLVED', reason=reason,
+                             provenance=dict(kind=boundary.kind, plates=pair))
+    for name, row in rows.items():
+        plates, members = frozenset(row['plates']), [name]
+        for known in [known for known in groups if known & plates]:
+            members += groups.pop(known)
+            plates |= known
+        groups[plates] = members
+    between = {}
+    for face, own in beside.items():
+        if len(own) == 2:
+            between.setdefault(frozenset(own), []).append((face, own[0]))
+    active = {}
+    for members in map(sorted, groups.values()):
+        key = 'moving:'+'+'.join(members)
+        active[key] = dict(
+            group_id=key, members=members, age=0, birth_time_s=_enc(Q(time_s)), h_by_cell={},
+            provenance=dict(boundary_ids=members), layers={name: rows[name] for name in members},
+            # In the mesh's own order of a face's cells, as `contact_mesh.contact` has them.
+            contacts=[[face, 1 if first == rows[name]['plates'][0] else -1] for name in members
+                      for face, first in sorted(between.get(frozenset(rows[name]['plates']), ()))])
+    return active, retired, [cell for plate in set().union(*groups) for cell, in cells[plate]]
+
+
+def birth(table, footprints, allocated, time_s, mesh_cells=()):
+    """Only new roots reach this function. No physical footprint means no certified pair.
+
+    `moving_contacts` in place of footprints gives groups that move with their plates, found on the start mesh.
+    """
     if not footprints:
         return None
+    if isinstance(footprints[0], MovingContact):
+        active, retired, held = _moving_birth(table, footprints, allocated, time_s, mesh_cells)
+        return _started(table, allocated, active, retired, held)
     from . import contact_layer as layer
 
     active, retired = {}, {}
@@ -112,9 +274,13 @@ def birth(table, footprints, allocated, time_s):
             pair[key] = [[cell, _enc(far), face, sign] for cell, far, face, sign in rows]
             pair['h_by_cell'].update((cell, _enc(0)) for cell, *_ in rows)
         active[foot.pair_id] = pair
+    return _started(table, allocated, active, retired, (cell for pair in active.values() for cell in pair['h_by_cell']))
+
+
+def _started(table, allocated, active, retired, held):
     if not active and not retired:
         return None
-    keys = {tuple(allocated[cell]['source_key']) for pair in active.values() for cell in pair['h_by_cell']}
+    keys = {tuple(allocated[cell]['source_key']) for cell in held}
     sources = [[p, j, _enc(table[p, j])] for p, j in sorted(keys)]
     return dict(sources=sources, active=active, retired=retired)
 

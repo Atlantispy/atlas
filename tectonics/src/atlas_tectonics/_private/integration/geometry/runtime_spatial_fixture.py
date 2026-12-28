@@ -86,7 +86,10 @@ def initial_spatial_owner(case, partition, bounds, mesh, *, measure_policy, crea
     birth = None
     if s8_footprints is not None:
         from atlas_tectonics._private.integration.heat import contact_history
-        birth = contact_history.source_table(case), s8_footprints
+        # 'moving' asks for the start world's own ridges and trenches, whose layers move with the plates.
+        # `moving_contacts` says what that takes.
+        birth = contact_history.source_table(case), (
+            contact_history.moving_contacts(case) if s8_footprints == 'moving' else s8_footprints)
     with PreparedFiniteStocks(case['registry'].registry_id, case['finite_rows'],
             field_names=names, nonnegative_fields=positive, budget=budget) as finite, \
          PreparedSpatialOwner(funding, case['collar'], bounds, mesh, method=transport_method,

@@ -1,14 +1,18 @@
 """How far a finite stock strays from its once-per-interval mix (#138)."""
 from fractions import Fraction as Q
 import random
+from types import SimpleNamespace
 import unittest
 
 from atlas_tectonics._private.integration.coupling.s8_layer import _index_transfers
-from atlas_tectonics._private.integration.heat.contact_layer import Refused
-from atlas_tectonics._private.integration.heat.contact_mixing import echo, stray
+from atlas_tectonics._private.integration.heat.contact_layer import HEAT_CAPACITY as C, Refused
+from atlas_tectonics._private.integration.heat.contact_mixing import echo, stray, supplied
+from atlas_tectonics._private.integration.heat.contact_score import Term
 from atlas_tectonics._private.integration.heat.contact_streams import aggregate_basal, extract, mix_basal
+from atlas_tectonics.integration.heat.mimetic_heat import _enc
 
 NODE = 'finite-stock:base'
+PLATES = dict(T_L=_enc(Q(1473)), T_R=_enc(Q(1573)))
 
 
 def world(start, comes, goes):
@@ -166,8 +170,8 @@ class Mixing(unittest.TestCase):
         found, wrong = echo(*world(Q(12), {'a': Q(50)}, {'p': Q(2)}), {NODE: (Q(2), Q(3))}, {NODE: Q(2)})
         self.assertEqual((found, wrong), (Q(5, 4), {inward('a'): Q(5, 2)}))
         self.assertEqual(echo(*world(Q(10), {'a': Q(2)}, {}), {NODE: None}, {}), (0, {inward('a'): 0}))
-        with self.assertRaisesRegex(Refused, 'too much'):
-            echo(*world(Q(5), {'a': Q(2)}, {'p': Q(4)}), {NODE: (Q(2), Q(3))}, {NODE: Q(2)})
+        # Here it could grow without end.
+        self.assertEqual(echo(*world(Q(5), {'a': Q(2)}, {'p': Q(4)}), {NODE: (Q(2), Q(3))}, {NODE: Q(2)}), (None, {inward('a'): None}))
 
     def test_the_bounds_go_into_the_record(self):
         streams, index = world(Q(10), {'a': Q(2)}, {'p': Q(4)})
@@ -177,6 +181,138 @@ class Mixing(unittest.TestCase):
         found = aggregate_basal(streams, index, dict(age=0), {'trench': incoming}, incoming_error_j={'trench': nothing},
                                 mixing_error_j={'trench': error})
         self.assertEqual(found.mixing_error_j, error)
+
+
+class Supplied(unittest.TestCase):
+    """Rock out of a stock that rock comes into."""
+    OWN = {NODE: Q(1473)}
+
+    def now(self, start, comes, goes, booked, *, used=None, off=0, side=0, **known):
+        """``comes`` has m3 and K above the giver's plate as booked, by face. ``booked`` is K of all that leaves, and ``used``
+        what the collar was solved with."""
+        streams, index = world(start, {f: size for f, (size, _) in comes.items()}, goes)
+        used = booked if used is None else used
+        streams = streams._replace(m={inward(f): C*size*kelvin for f, (size, kelvin) in comes.items()} |
+                                   {outward(f): C*size*(booked-used) for f, size in goes.items()})
+        rock = SimpleNamespace(_side=lambda port: side, outside=SimpleNamespace(record=PLATES))
+        trial = SimpleNamespace(rock=rock, streams=streams, carried=SimpleNamespace(bound={}), stock_outlet_k={NODE: used},
+                                limits=SimpleNamespace(rock=(Q(1473), Q(1623))))
+        exact = dict(path=Term(Q(0)), field=Term(Q(0)))
+        return trial, index, {key: dict(exact, contents=Term(C*Q(off), **known)) if key[2] == NODE else exact for key in streams.ports}
+
+    def swing(self, *temperatures):
+        return {NODE: tuple(Q(t)-self.OWN[NODE] for t in temperatures)}
+
+    def test_no_order_of_arrival_is_further_off(self):
+        """Three intervals of rock that comes and goes in any order, from either plate, each inlet's heat out by some J.
+        Some of what comes in left the stock before, and the collar took it to have another temperature then."""
+        pick, tight = random.Random(138), 0
+        for trial in range(150):
+            side, volume = pick.randrange(2), Q(pick.choice((40, 200)))
+            plate, own = Q((1473, 1573)[side]), self.OWN[NODE]
+            kelvin = plate+pick.randint(0, 50)*pick.choice((0, 1))
+            heat, swing, before, collar = volume*kelvin, self.swing(kelvin, kelvin), (Q(0), Q(0)), []
+            share = pick.choice((0, .5, 1))
+            for _ in range(3):
+                start, off = volume, pick.choice((0, 1, 5))
+                used = heat/volume+pick.randint(-3, 3)
+                kinds = {f: Q(pick.randint(1473, 1623)) for f in 'ab'}
+                sizes, goes = ({f: Q(pick.randint(1, 6)) for f in names} for names in ('ab', 'pq'))
+                booked, sent, seen = dict.fromkeys('ab', Q(0)), dict.fromkeys('pq', Q(0)), [kelvin := heat/volume]
+                events = [(way, f, size/4) for way, rows in (('in', sizes), ('out', goes)) for f, size in rows.items() for _ in range(4)]
+                pick.shuffle(events)
+                for way, f, size in events:
+                    if way == 'out':
+                        collar.append([size, heat/volume, used])
+                        sent[f] += size*heat/volume
+                        heat, volume = heat*(1-size/volume), volume-size
+                        continue
+                    volume += size
+                    while size and collar and pick.random() < share:
+                        old = pick.choice(collar)
+                        part = min(size, old[0])
+                        heat, booked[f] = heat+part*old[1], booked[f]+part*old[2]
+                        size, old[0] = size-part, old[0]-part
+                        collar = [row for row in collar if row[0]]
+                    heat, booked[f] = heat+size*kinds[f], booked[f]+size*kinds[f]
+                    seen.append(heat/volume)
+                comes = {f: (sizes[f], booked[f]/sizes[f]-plate+pick.choice((-1, 1))*Q(off)/sizes[f]) for f in 'ab'}
+                mean = (start*kelvin+sum(size*(plate+k) for size, k in comes.values()))/(start+sum(sizes.values()))
+                found = supplied(*self.now(start, comes, goes, mean, used=used, off=off, side=side), self.OWN, swing, before)
+                self.assertLessEqual(found.swing_k[NODE][0], min(seen)-own)
+                self.assertGreaterEqual(found.swing_k[NODE][1], max(seen)-own)
+                self.assertEqual(found.terms.keys(), set(map(outward, 'pq')))
+                for f, value in sent.items():
+                    terms = found.terms[outward(f)]
+                    self.assertEqual((terms['path'], terms['field']), (Term(Q(0)), Term(Q(0))))
+                    self.assertTrue(terms['contents'].bound)
+                    most = terms['contents'].interval_j/C
+                    self.assertLessEqual(abs(value-goes[f]*mean), most)
+                    tight = max(tight, abs(value-goes[f]*mean)/most)
+                swing, before = found.swing_k, found.returned
+        self.assertGreater(tight, .7)
+
+    def test_a_stock_that_nothing_comes_into_is_exact(self):
+        for booked, off in ((1500, 0), (1498, 2)):
+            found = supplied(*self.now(Q(10), {}, {'p': Q(4)}, Q(booked)), self.OWN, self.swing(1500, 1500))
+            self.assertEqual((found.terms[outward('p')]['contents'].interval_j, found.swing_k), (4*C*off, self.swing(1500, 1500)))
+
+    def test_it_is_the_heat_that_came_and_not_what_could(self):
+        """Rock 1 K warmer than the stock, 2 m3 into 10. It could be 150 K warmer, but it is known not to be."""
+        swing, booked = self.swing(1473, 1473), Q(1473)+Q(1, 6)
+        found = supplied(*self.now(Q(10), {'a': (Q(2), Q(1))}, {'p': Q(4)}, booked), self.OWN, swing)
+        # 1/3 K if all 4 m3 left first. The collar was told 1/6 K, so what comes back is out by e = 1/6 + e*2/6.
+        self.assertEqual(found.returned, (Q(1, 4), 4*Q(1, 4)))
+        self.assertEqual(found.swing_k, self.swing(1473, 1473+Q(2+2*Q(1, 4), 6)))
+        self.assertEqual(found.terms[outward('p')]['contents'], Term(4*C*(Q(5, 12)-Q(1, 6))))
+        # The other plate's rock is 100 K warmer than that.
+        found = supplied(*self.now(Q(10), {'a': (Q(2), Q(1))}, {}, Q(1473), side=1), self.OWN, swing)
+        self.assertEqual(found.swing_k, self.swing(1473, 1473+Q(2*101, 10)))
+        found = supplied(*self.now(Q(10), {'a': (Q(2), Q(1))}, {'p': Q(4)}, booked), self.OWN, swing)
+        # A route that was issued without rock changes nothing.
+        same = self.now(Q(10), {'a': (Q(2), Q(1)), 'b': (Q(0), Q(0))}, {'p': Q(4)}, booked)
+        self.assertEqual(supplied(*same, self.OWN, swing), found)
+        # Booked a little colder than any rock is. Nothing left, so nothing comes back.
+        found = supplied(*self.now(Q(10), {'a': (Q(2), Q(-1, 10))}, {}, Q(1473)), self.OWN, swing)
+        self.assertEqual(found, ({}, self.swing(1473-Q(2, 100), 1473), (0, 0)))
+
+    def test_rock_of_the_intervals_before_comes_back_too(self):
+        """4 m3 that are out by 3 K are still in the collar, and 2 m3 come in, or 5 m3, more than there is of it."""
+        for size, most in ((2, 6), (5, 12)):
+            now = self.now(Q(10), {'a': (Q(size), Q(10))}, {}, Q(1473))
+            found = supplied(*now, self.OWN, self.swing(1473, 1473), (Q(3), Q(12)))
+            self.assertEqual(found.swing_k, self.swing(1473, 1473+Q(10*size+most, 10)))
+            self.assertEqual(found.returned, (3, 12))
+
+    def test_the_least_and_most_so_far_are_where_the_next_interval_starts(self):
+        now = self.now(Q(10), {}, {'p': Q(4)}, Q(1474))
+        found = supplied(*now, self.OWN, {NODE: (Q(-1), Q(2))})
+        self.assertEqual(found.swing_k, {NODE: (-1, 2)})
+        self.assertEqual(found.terms[outward('p')]['contents'], Term(4*C*2))
+
+    def test_what_nobody_knows_keeps_its_charge(self):
+        start, comes, goes, swing = Q(10), {'a': (Q(2), Q(1))}, {'p': Q(4)}, self.swing(1473, 1473)
+        nothing = {}, {}, None
+        for off, known, held in ((0, {}, {}), (0, dict(bound=False), swing)):
+            self.assertEqual(supplied(*self.now(start, comes, goes, Q(1473), off=off, **known), self.OWN, held), nothing)
+        now, index, known = self.now(start, comes, goes, Q(1473))
+        known[inward('a')]['path'] = Term(None)
+        self.assertEqual(supplied(now, index, known, self.OWN, swing), nothing)
+        # Once it isn't known what is in the collar, it isn't in the next interval either.
+        now, index, known = self.now(start, comes, goes, Q(1473))
+        self.assertEqual(supplied(now, index, known, self.OWN, swing, None), nothing)
+        # Nor is it if nothing leaves a stock then, or only rock that is known.
+        for goes_now in {}, goes:
+            now = self.now(start, {}, goes_now, Q(1473))
+            self.assertIsNone(supplied(*now, self.OWN, swing, None).returned)
+        # Without `contents` the charge that is there counts, if it is certain.
+        now, index, known = self.now(Q(100), comes, {}, Q(1473))
+        del known[inward('a')]['contents']
+        self.assertEqual(supplied(now, index, known, self.OWN, swing).swing_k, self.swing(1473, 1473+Q(2*(1+100), 100)))
+        now.carried.bound[inward('a')] = False
+        self.assertEqual(supplied(now, index, known, self.OWN, swing).swing_k, {})
+        # So much rock goes through that its error could grow without end.
+        self.assertEqual(supplied(*self.now(Q(5), comes, goes, Q(1473)), self.OWN, swing), nothing)
 
 
 if __name__ == '__main__':

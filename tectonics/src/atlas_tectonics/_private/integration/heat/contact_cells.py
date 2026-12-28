@@ -12,10 +12,9 @@ import numpy as np
 from scipy.special import erfc
 
 from atlas_tectonics.integration.heat.mimetic_heat import _q
-from .contact_layer import COUNT, DIFFUSED, NODES, REACH, _EDGES, _curve, shape, weights
+from .contact_layer import COUNT, DIFFUSED, NODES, REACH, Refused, _EDGES, _curve, shape, weights
 
-_POINTS, _SHARES = (v/2 for v in np.polynomial.legendre.leggauss(3))
-_POINTS = _POINTS+.5
+_THREE = np.polynomial.legendre.leggauss(3)
 _DEPTHS = np.array([float(edge) for edge in _EDGES[COUNT:]])
 
 
@@ -46,11 +45,29 @@ def heat(record, right, away, into, faces):
 
     Three points a side are enough on Atlas's global meshes. A large cell that straddles the axis may need more.
     """
+    beyond, nodes = _beyond(record, right), [float(node) for node in NODES]
+
+    def deeper(z, element, speed):
+        value = np.zeros(len(z))
+        for j, node in enumerate(nodes):
+            a, b, c, d = beyond[j][element].T
+            term = a+z*(b+z*(c+z*d))
+            for other in nodes[:j]+nodes[j+1:]:
+                term = term*(speed-other)/(node-other)
+            value += term
+        return value
+    return integrate(deeper, _DEPTHS, float(_q(record['ring'][1])), away, into, faces, _THREE, _THREE)
+
+
+def integrate(deeper, depths, outer, away, into, faces, by_t, by_s, *, straight=False):
+    """`heat` for any layer. ``deeper(z, element, speed)`` is its heat, K m, beyond the part z of an element between
+    ``depths``. ``straight`` reads the depth straight across and the speed from the distance along ``away``: then the sum is
+    exact for polynomials that the two rules hold."""
     corners, owners = [], []
     for ring, cells in faces:
         ring = np.asarray(ring)
         depth, out = ring@into, ring@away
-        if depth.min() < REACH and out.max() > -REACH:              # else all of it lies deeper than the layer
+        if depth.min() < depths[-1] and out.max() > -depths[-1]:      # else all of it lies deeper than the layer
             corners += [(ring[0], ring[i], ring[i+1]) for i in range(1, len(ring)-1)]
             owners += [cells]*(len(ring)-2)
     shares = {cell: 0. for _, cells in faces for cell, _ in cells}
@@ -67,34 +84,28 @@ def heat(record, right, away, into, faces):
     part = np.divide(middle[:, 0]-low[:, 0], span, out=np.zeros(len(span)), where=span > 0)
     across = low+part[:, None]*(high-low)
     total = np.zeros(len(flat))
-    beyond, nodes = _beyond(record, right), [float(node) for node in NODES]
-    outer = float(_q(record['ring'][1]))
     for tip, size in ((low, part), (high, 1-part)):
         run = middle[:, 0]-tip[:, 0]
-        cuts = np.divide(_DEPTHS[None]-tip[:, :1], run[:, None], out=np.ones((len(run), len(_DEPTHS))),
+        cuts = np.divide(depths[None]-tip[:, :1], run[:, None], out=np.ones((len(run), len(depths))),
                          where=run[:, None] != 0)
         cuts = np.sort(np.concatenate([np.zeros((len(run), 1)), np.clip(cuts, 0, 1), np.ones((len(run), 1))], 1), 1)
         which, k = np.nonzero(np.diff(cuts, axis=1) > 0)
         start, length = cuts[which, k], cuts[which, k+1]-cuts[which, k]
-        for p, share_p in zip(_POINTS, _SHARES, strict=True):
+        for p, share_p in zip(by_t[0]/2+.5, by_t[1]/2, strict=True):
             t = start+length*p
-            for s, share_s in zip(_POINTS, _SHARES, strict=True):
+            for s, share_s in zip(by_s[0]/2+.5, by_s[1]/2, strict=True):
                 side = middle[which]+s*(across[which]-middle[which])
                 x, y = (tip[which]+t[:, None]*(side-tip[which])).T
-                radius, angle = np.hypot(x, y), np.arctan2(x, y)
-                depth = np.maximum(radius*np.where(angle < -math.pi/2, angle+2*math.pi, angle), 0)
-                inside = np.nonzero((depth < _DEPTHS[-1]) & (radius > 0))[0]
+                if straight:
+                    radius, depth = y, np.maximum(x, 0)
+                else:
+                    radius, angle = np.hypot(x, y), np.arctan2(x, y)
+                    depth = np.maximum(radius*np.where(angle < -math.pi/2, angle+2*math.pi, angle), 0)
+                inside = np.nonzero((depth < depths[-1]) & (radius > 0))[0]
                 depth, radius, row = depth[inside], radius[inside], which[inside]
-                element = np.searchsorted(_DEPTHS, depth, 'right')-1
-                z, speed = (depth-_DEPTHS[element])/np.diff(_DEPTHS)[element], radius/outer
-                value = np.zeros(len(row))
-                for j, node in enumerate(nodes):
-                    a, b, c, d = beyond[j][element].T
-                    term = a+z*(b+z*(c+z*d))
-                    for other in nodes[:j]+nodes[j+1:]:
-                        term = term*(speed-other)/(node-other)
-                    value += term
-                along = (normal[row, 0]*y[inside]-normal[row, 1]*x[inside])/radius
+                element = np.searchsorted(depths, depth, 'right')-1
+                value = deeper((depth-depths[element])/np.diff(depths)[element], element, radius/outer)
+                along = normal[row, 0] if straight else (normal[row, 0]*y[inside]-normal[row, 1]*x[inside])/radius
                 np.subtract.at(total, row, share_p*share_s*size[row]*length[inside]*t[inside]*along*value)
     for cells, amount in zip(owners, total.tolist(), strict=True):
         for cell, sign in cells:
@@ -110,12 +121,35 @@ def _areas(corners):
     return np.cross(corners[:, 1]-corners[:, 0], corners[:, 2]-corners[:, 0])/2
 
 
-def carried(turn, ring):
-    """The rock, m3, that a turn by ``turn`` (a vector, rad) carries through a flat face, along the face's normal."""
+def areas(faces):
+    """The area vectors, m2, of the triangles that flat faces are made of."""
+    return _areas(_triangles(faces))
+
+
+def _far(corners):
+    return np.linalg.norm(corners, axis=2).max(1)
+
+
+def _rounding(corners, rate, far):
+    """An estimate, m3, of what rounding can do to the rock that a turn by ``rate`` rad carries through triangles that reach
+    ``far`` m from the centre."""
+    one, two = (np.linalg.norm(corners[:, i]-corners[:, 0], axis=1) for i in (1, 2))
+    return 16*np.finfo(float).eps*rate*far*(one*two+far*(one+two))
+
+
+def carried_with_error(turn, ring):
+    """The rock, m3, that a turn by ``turn`` (a vector, rad) carries through a flat face, along the face's normal, and
+    an estimate of the most that rounding can put it off."""
     corners = _triangles([ring])
-    return float((np.cross(turn, corners.mean(1))*_areas(corners)).sum())
+    return (float((np.cross(turn, corners.mean(1))*_areas(corners)).sum()),
+            Q(float(_rounding(corners, np.linalg.norm(turn), _far(corners)).sum())))
 
 
+class StripDomainRefused(Refused):
+    """The contact sweeps along a face at too flat an angle for `left_out`."""
+
+
+WAYS = 6            # a rule of thumb for walls that send heat back: it may come either way along three axes
 _SPLIT = 10000
 
 
@@ -125,19 +159,22 @@ def exit_scratch(vertices):
     return 768*max(3*vertices, 4*_SPLIT)
 
 
-def left_out(record, into, turn, drift, faces):
-    """About the most of the layer's heat, K m3 for each K of contrast, that rock turning by ``turn`` carries through
-    these flat faces in one interval, counting both ways as loss. ``into`` is as for `heat`, and ``drift`` is how the
-    contact itself turns past the faces, about the same axis.
+def left_out(record, into, turn, drift, faces, out=1):
+    """An estimate of the most of the layer's heat, K m3 for each K of contrast, that rock turning by ``turn`` carries through these flat
+    faces in one interval: both ways together, and against ``out``, which is 1 or -1 along their corners' normals. The
+    faces may only move at their edge on the contact, in their own planes. ``into`` is as for `heat`, and ``drift`` is how
+    the contact itself turns past the faces, about the same axis.
 
     Conduction reaches a depth d with no more than erfc((d-g)/sqrt(4 D t)) of the contrast, where g is how far the rock
     has moved away from the contact since birth. The contact counts as near as it came at any time, and a face that ends
-    at it is extended in its own plane by the contact's travel measured along ``into``. Triangles are cut
-    into four until that no longer matters, and each piece takes its fastest corner and its nearest.
+    at it is extended in its own plane by the contact's travel measured along ``into``, and by more, as the contact also
+    tilts by that angle. Such a face may not grow wider that way, as a rectangle doesn't. That chance counts `WAYS` times,
+    an estimate. Triangles are cut into four until that no longer matters, and each piece takes its fastest corner and its
+    nearest.
     """
-    rate, total = np.linalg.norm(turn), 0.
+    rate, total, back = np.linalg.norm(turn), 0., 0.
     if not faces or not rate:
-        return total
+        return total, back
     gone = np.linalg.norm(drift)
     strips = []
     if gone:
@@ -152,28 +189,36 @@ def left_out(record, into, turn, drift, faces):
             normal = np.cross(ring[first]-ring[first-1], ring[depth.argmax()]-ring[first])
             # Project into the face, then restore one metre of advance along the contact normal.
             step = np.cross(normal, np.cross(into, normal))
-            step /= step@into
+            ahead = step@into
+            slant = np.linalg.norm(step/ahead-into)*math.tan(gone) if ahead > 0 and gone < math.pi/2 else 1.
+            if slant >= 1:
+                raise StripDomainRefused('the contact sweeps too much of a cut')
+            step *= math.tan(gone)/(gone*(1-slant))*(1+1e-12)/ahead
             for i in hits:
                 ends = ring[[i-1, i]]
                 passed = np.linalg.norm(np.cross(drift, ends), axis=1)
-                strips.append(np.vstack((ends, (ends-passed[:, None]*step)[::-1])))
+                strips.append(np.vstack((ends[::-1], ends-passed[:, None]*step)))
     corners = _triangles([*faces, *strips])
     del strips
     if record['kind'] == 'ridge':
         gone += float(_q(record['travel_m'])/_q(record['ring'][1]))/2
     wide = math.sqrt(4*float(DIFFUSED)*record['age'])
     for level in range(14):                                         # 150 km becomes 20 m
-        area, moved = _areas(corners), np.cross(turn, corners)
+        area, moved, far = _areas(corners), np.cross(turn, corners), _far(corners)
         near = (corners@into).min(1)-gone*np.linalg.norm(moved, axis=2).max(1)/rate
-        part = np.abs(np.einsum('nij,nj->ni', moved, area)).max(1)*erfc(np.maximum(near, 0)/wide)
+        near -= np.maximum(1e-6, 64*np.finfo(float).eps*(1+gone)*far)
+        held = np.minimum(1, WAYS*erfc(np.maximum(near, 0)/wide)*(1+1e-12)+1e-300)
+        flow, off = out*np.einsum('nij,nj->ni', moved, area), (level+2)*_rounding(corners, rate, far)
+        part, against = (np.abs(flow).max(1)+off)*held, (np.maximum(-flow, 0).max(1)+off)*held
         coarse = part > (total+part.sum())/_SPLIT
         if level == 13 or not coarse.any():
             break
         total += part[~coarse].sum()
+        back += against[~coarse].sum()
         a, b, c = np.moveaxis(corners[coarse], 1, 0)
         ab, bc, ca = (a+b)/2, (b+c)/2, (c+a)/2
         corners = np.concatenate([np.stack(new, 1) for new in ((a, ab, ca), (ab, b, bc), (ca, bc, c), (ab, bc, ca))])
-    return float(total+part.sum())
+    return float(total+part.sum())*(1+1e-10), float(back+against.sum())*(1+1e-10)
 
 
 def through(record, away, axis, faces):

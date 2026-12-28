@@ -301,14 +301,17 @@ def _spread(y):
         return float(Decimal('.5')+total/Decimal('3.14159265358979323846264338327950288').sqrt())
 
 
-def reference(record, tops):
+def reference(record, tops, watch=None):
     """Bounds of a whole contact's true heat, J, in each interval and since birth, for a record as it was at birth and
-    the plates' relative motion in each interval, m at the outer radius."""
+    the plates' relative motion in each interval, m at the outer radius.
+
+    ``watch`` gets the solved layer as it is at the end, for `contact_shares.shares`."""
     ridge, moment = record['kind'] == 'ridge', moments(record)
     left, right = _q(record['T_L']), _q(record['T_R'])
     new = _q(record['T_new']) if ridge else left
     unit = (right-left) or (new-left) or Q(1)
     layer = _Layer(ridge, float((right-left)/unit), float((new-left)/unit))
+    layer.unit = float(unit)
     parts = []                                      # the integral over the contact of each polynomial in s
     for n in range(SHARE+2):
         powers = [Q((-1)**(n+k)*math.comb(n, k)*math.comb(n+k, k)) for k in range(n+1)]
@@ -352,12 +355,15 @@ def reference(record, tops):
                 row[name+'_reference_j'] = joules(np.array([modes[0]-old[0], modes[1]+old[1]]), off, more-less)
             rows.append(row)
             last = now
+    if watch:
+        watch(layer)
     return rows
 
 
-def score(record, tops, heats):
-    """The reference with the most that a run's (transfer_j, sink_j) of each interval can be off, and all since birth."""
-    rows, sums = reference(record, tops), [Q(0), Q(0)]
+def score(record, tops, heats, watch=None):
+    """The reference with the most that a run's (transfer_j, sink_j) of each interval can be off, and all since birth.
+    ``watch`` is as for `reference`."""
+    rows, sums = reference(record, tops, watch), [Q(0), Q(0)]
     for row, heat in zip(rows, heats, strict=True):
         sums = [a+b for a, b in zip(sums, heat, strict=True)]
         for i, name in enumerate(('transfer', 'sink')[:1 if record['kind'] == 'ridge' else 2]):
@@ -407,7 +413,7 @@ _COLLAR = 'field', 'outside', 'timing', 'streams'
 CAUSES = {'crossing': ('solution', 'background', 'left out', 'past range', *_COLLAR),
           'sink': ('solution', 'background', 'left out', 'past range', 'volume', 'unpaid', 'mixing', *_COLLAR),
           'supply': ('volume',), 'tile': ('background', *_COLLAR), 'wall': ('background', *_COLLAR),
-          'walls': ('background', *_COLLAR), 'stream': ('contents', 'path'), 'outlet': ('sink payment',),
+          'walls': ('background', *_COLLAR), 'stream': ('contents', 'path', 'field'), 'outlet': ('sink payment',),
           'cell': ('shares', 'scaling', 'sink payment', 'left out', 'past range', 'mixing', 'capacity', 'origins',
                    'background', 'mesh', *_COLLAR)}
 LIMIT = Q(1, 1000)                                  # of its scale, for every result
@@ -421,7 +427,8 @@ def _collar(fields, opening, trial):
         return dict.fromkeys(_COLLAR, Term(Q(0)))   # the rest of the group is background to this contact
     known = {}
     if trial is not None:
-        known['outside'] = Term(sum(map(Q, trial.outside.error_j.values()), Q(0)), bound=False)
+        off = trial.outside.error_j.values()
+        known['outside'] = Term(None if None in off else sum(map(Q, off), Q(0)), bound=not trial.outside.guessed)
     gaps = [_q(row['stream_gap_j']) for row in fields['contacts'].values() if 'stream_gap_j' in row]
     certain = trial is not None and all(trial.carried.bound.values())
     return dict(known, streams=Term(sum(gaps), bound=certain)) if gaps else known
@@ -436,13 +443,25 @@ def _with(rows, terms):
     return rows
 
 
-def outputs(name, built, *, trial=None, rocks=None, terms=None):
+def _sure(row):
+    """J that certainly flowed in the interval, or None if nobody bounded some error. `judge` adds it up since birth."""
+    if row['scale_j'] is not None:
+        return row['scale_j']
+    known = [row['terms'].get(cause, Term(None)) for cause in CAUSES['wall']]
+    if any(term.interval_j is None or not term.bound for term in known):
+        return None
+    return max(Q(0), row['heat_j']-sum((term.interval_j for term in known), Q(0)))
+
+
+def outputs(name, built, *, trial=None, rocks=None, terms=None, scales=None):
     """Every heat that one contact booked in an interval, with what is known of its error, for `judge`.
 
     ``built`` is what `contact_build.build` returned. ``trial`` is the collar's solve, for its ``booked`` W, dX, dS, I
     and dI, its ``streams``, ``carried`` and ``outside``. ``rocks`` are the graph's volumes by (face, giver, taker). ``terms``
-    adds errors by (contact, kind, place) and cause: `score` and `drift` give some. An 'outlet' is only a piece of rock
-    into the sink that was made to pay; the others have no row here.
+    adds errors by (contact, kind, place) and cause: `score` and `drift` give some. ``scales`` has the J that certainly went
+    through a wall, by face: what the contrast sends without the heating and the heating without the contrast, each less its
+    error. They may cancel, so that the net heat says little. An 'outlet' is only a piece of rock into the sink that was
+    made to pay; the others have no row here.
     """
     fields, record = built['group_fields'], built['post_record']
     found, layer = fields['contacts'][name], record['layers'][name]['layer']
@@ -458,18 +477,21 @@ def outputs(name, built, *, trial=None, rocks=None, terms=None):
             cause: value if isinstance(value, Term) else Term(value) for cause, value in known.items()
             if value is not None})
 
-    has = lambda key: _q(found[key]) if key in found else None
-    shared = dict(past_range=_q(fields['past_j']), left_out=Term(has('left_out_estimate_j'), bound=False))
+    has = lambda key: _q(found[key]) if found.get(key) is not None else None
+    missed = lambda key: Term(*[has(key)]*2, bound=False)           # an estimate, of all since birth
+    pair = opening and found.get('crossing_left_out_j')             # now, and since birth
+    around = Term(*map(_q, pair), bound=False) if pair else missed('crossing_left_out_j')
+    shared = dict(past_range=_q(fields['past_j']))
     if opening and trial is None:
         crossed = sunk = None
     else:
         sides = dict(record['contacts'])
         crossed = has('transfer_j')+sum(sides[face]*heat for face, heat in booked.get('dX', {}).items())
         sunk = has('sink_j')+sum(booked.get('dS', {}).values())
-    add('crossing', None, crossed, solution=has('transfer_error_j'), **shared, **collar)
+    add('crossing', None, crossed, solution=has('transfer_error_j'), left_out=around, **shared, **collar)
     if trench:
         add('sink', None, sunk, solution=has('sink_error_j'), volume=has('sink_gap_j'), mixing=_mixing(fields),
-            unpaid=sum(abs(_q(v)) for v in fields['unpaid'].values()), **shared, **collar)
+            unpaid=sum(abs(_q(v)) for v in fields['unpaid'].values()), left_out=missed('left_out_j'), **shared, **collar)
         for key, heat in fields['K'].items():
             rock = None if rocks is None else HEAT_CAPACITY*rocks[key]*min(contrast, MOST_K)
             add('outlet', key, None, rock, sink_payment=abs(_q(heat)))
@@ -481,13 +503,19 @@ def outputs(name, built, *, trial=None, rocks=None, terms=None):
     for face, heat in booked['I'].items():
         add('tile', face, heat+booked['dI'][face])
     for face, heat in booked['W'].items():
-        add('wall', face, heat, outside=Term(Q(trial.outside.error_j.get(face, 0)), bound=face not in trial.outside.error_j))
+        off = trial.outside.error_j.get(face, 0)
+        add('wall', face, heat, outside=Term(None if off is None else Q(off), bound=face not in trial.outside.guessed))
     for key, port in trial.streams.ports.items():
         add('stream', key, trial.streams.m[key], HEAT_CAPACITY*port.volume_m3*contrast,
             contents=Term(trial.streams.charge_j[key], bound=trial.carried.bound.get(key, True)))
     add('walls', None, sum(map(abs, booked['W'].values()), Q(0)))
     _with(rows, terms)
-    each = [row['terms'] for (_, kind, _), row in rows.items() if kind == 'wall']
+    for face, heat in (scales or {}).items():
+        rows[name, 'wall', face]['scale_j'] = heat
+    faces = [row for (_, kind, _), row in rows.items() if kind == 'wall']
+    sizes, each = [_sure(row) for row in faces], [row['terms'] for row in faces]
+    if None not in sizes:
+        rows[name, 'walls', None]['scale_j'] = sum(sizes, Q(0))
     for cause in CAUSES['walls']:
         if all(cause in known and known[cause].interval_j is not None for known in each):
             total = sum((known[cause].interval_j for known in each), Q(0))
@@ -500,16 +528,13 @@ def _mixing(fields):
 
 
 def cells(built, contrast_k, *, trial=None, origin_rounding_k=None, terms=None):
-    """The temperature of every cell that holds a share, for `judge`, as heat. The arguments are as for `outputs`.
+    """The temperature of each scored cell, including unshared wall and sink cells, for `judge`, as heat.
 
     ``origin_rounding_k`` is what the group's birth temperatures were off by when the interval began.
     """
     fields, record = built['group_fields'], built['post_record']
     collar = _collar(fields, any(row['layer']['opening'] for row in record['layers'].values()), trial)
-    left = [row.get('left_out_estimate_j') for row in fields['contacts'].values()]
     shared = {'past range': Term(_q(fields['past_j'])), 'mixing': Term(_mixing(fields)), **collar}
-    if None not in left:
-        shared['left out'] = Term(sum(map(_q, left)), bound=False)
     rows = {}
     for cell, held in fields['capacity_j_k'].items():
         size = _q(held)
@@ -517,6 +542,9 @@ def cells(built, contrast_k, *, trial=None, origin_rounding_k=None, terms=None):
                  for cause, key in (('scaling', 'changed'), ('sink payment', 'k'))}
         if cell in fields.get('capacity_gap_k', {}):
             known['capacity'] = Term(size*abs(_q(fields['capacity_gap_k'][cell])))
+        left = fields.get('left_out_cells_j')       # an estimate, of all since birth. Nought isn't listed
+        left = None if left is None else _q(left[cell]) if cell in left else Q(0)
+        known['left out'] = Term(left, left, bound=False)
         if origin_rounding_k is not None:
             known['origins'] = Term(*[size*Q(origin_rounding_k)]*2)
         rows[None, 'cell', cell] = dict(age=record['age'], heat_j=None, scale_j=size*min(Q(contrast_k), MOST_K),
@@ -541,7 +569,7 @@ def _worst(before):
 def judge(rows, before=None):
     """Hold each result of `outputs` and `cells` to its limit, for the interval and since birth.
 
-    All causes are added up without signs. Heat is held to 0.1% of what certainly flowed: the booked heat less its error,
+    All causes are added up without signs. Heat is held to 0.1% of what certainly flowed: the row's own scale or the booked heat less its error,
     added up over the intervals whichever way it went, as long as each one's error had a bound. A cell is held to 0.1% of the contrast, or 1 K. A result has
     ``passed`` only if every cause has a bound; ``why`` tells what is in the way. Not passed means unresolved, since a
     bound that is too large proves nothing wrong.

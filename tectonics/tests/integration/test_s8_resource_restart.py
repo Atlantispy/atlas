@@ -74,6 +74,7 @@ class _DummyInterior:
     rock = contact_interior.Interior.rock
     sample = contact_interior.Interior.sample
     _evaluate = contact_interior.Interior._evaluate
+    past = contact_interior.Interior.past
 
 
 def _collar_box_faces():
@@ -145,19 +146,12 @@ class Block13CollarResourceCover(unittest.TestCase):
         self.assertGreaterEqual(p_bytes, raw_arrays)
         self.assertEqual(p_bytes, p_upper)
 
-        # Measure real tracemalloc peaks: no-entry wall, transverse non-seam entrant batch, rock, Beyond.
-        incoming_calls = []
-
-        def counting_incoming(wall, point, frac, clock):
-            n = len(wall)
-            incoming_calls.append(n)
-            return np.zeros(n), np.zeros((n, 3)), np.zeros(n), np.zeros(n)
-
+        # Measure real tracemalloc peaks: wall, wall that rock came in through, rock, Beyond.
         interior = _DummyInterior()
-        sheet = contact_interior.BirthSheet(interior, record, None, incoming=counting_incoming)
+        sheet = contact_interior.BirthSheet(interior, record, None)
         # Inward X velocity (-1e-7 m/s -> ~-9.5 km/interval): reverse time exits X+ cleanly on off-seam points.
         interior_in = _DummyInterior(vel_x=-1e-7, vel_y=0., vel_z=0.)
-        sheet_in = contact_interior.BirthSheet(interior_in, record, None, incoming=counting_incoming)
+        sheet_in = contact_interior.BirthSheet(interior_in, record, None)
         s_off = s[s != 0.]
         z_off = z[(z != 0.) & (np.abs(z) < 150000.)]
 
@@ -194,7 +188,6 @@ class Block13CollarResourceCover(unittest.TestCase):
         finally:
             tracemalloc.stop()
 
-        self.assertGreater(sum(incoming_calls), 0)
         bound_birth = contact_field.collar_scratch_bytes(record, max_tile_points=0, has_prior=False)
         bound_next = contact_field.collar_scratch_bytes(record, max_tile_points=0, has_prior=True)
         self.assertGreaterEqual(bound_birth, p_bytes + max(peak_wall, peak_entry, peak_rock, peak_beyond))
@@ -236,7 +229,7 @@ class Block13CollarResourceCover(unittest.TestCase):
         observed_solve_peaks = []
         observed_target_res = []
 
-        def fake_solve(rec, *, prior, since, top_m, turned, inner, rock, patches, watch, lease, cancel, degree=contact_field.DEGREE):
+        def fake_solve(rec, *, prior, since, top_m, turned, inner, rock, patches, watch, lease, cancel, degree=contact_field.DEGREE, course=None):
             if lease is not None:
                 lease.resize(contact_field.WORKSPACE)
             observed_solve_peaks.append(active_budget.reserved_bytes)
@@ -366,7 +359,7 @@ class Block13CollarResourceCover(unittest.TestCase):
         )
         observed = {}
 
-        def fake_solve(rec, *, prior, since, top_m, turned, inner, rock, patches, watch, lease, cancel, degree=contact_field.DEGREE):
+        def fake_solve(rec, *, prior, since, top_m, turned, inner, rock, patches, watch, lease, cancel, degree=contact_field.DEGREE, course=None):
             if lease is not None:
                 lease.resize(contact_field.WORKSPACE)
             observed['reserved'] = budget.reserved_bytes
@@ -405,19 +398,14 @@ class Block13CollarResourceCover(unittest.TestCase):
         self.assertIn('s8_walls', sig.parameters)
         self.assertIsNone(sig.parameters['s8_walls'].default)
 
-    def test_entrant_and_carried_rock_callback_scratch_cover_tile_free_cases(self):
+    def test_carried_rock_scratch_covers_a_collar_without_tiles(self):
         record = birth_moving(
             'trench', Q(1500), Q(1600), low=Q(1500), high=Q(1600),
             inner_m=5711000, outer_m=6371000, opening=(5891000, 6191000, 300000),
         )
         p_upper = contact_field.profile_upper_bytes(record, contact_field.DEGREE)
         base_tile_free = contact_field.collar_scratch_bytes(record, max_tile_points=0)
-        with_entrant = contact_field.collar_scratch_bytes(record, max_tile_points=0, has_entrant=True)
         with_carried = contact_field.collar_scratch_bytes(record, max_tile_points=0, has_carried_rock=True)
-
-        # Tile-free entrant cover must exceed base rock_b and bound TrenchEntry (13.47 MB) + BirthSheet live (~1.5 MB).
-        self.assertGreater(with_entrant, base_tile_free)
-        self.assertGreaterEqual(with_entrant - p_upper, 18_000_000)
 
         # Tile-free CarriedRock cover must exceed base rock_b and bound measured 12.08 MB + step.at (7.04 MB) = 19.12 MB.
         self.assertGreater(with_carried, base_tile_free)
@@ -425,7 +413,6 @@ class Block13CollarResourceCover(unittest.TestCase):
 
         # Odd element-count ceiling check: (high - low) // degree == 17 -> ceil(17 / 2) + 2 == 11 (not 10).
         x, s, z, low, high, near, nxt = contact_field._collar_dims(record, contact_field.DEGREE)
-        nx_in, ns, nz_in = high - low + 1, len(s.x), nxt - near + 1
         d = contact_field.DEGREE
         self.assertEqual((high - low) // d % 2, 1)
         nx_half = (high - low + 2 * d - 1) // (2 * d) + 2
@@ -434,17 +421,7 @@ class Block13CollarResourceCover(unittest.TestCase):
         expected_carried_b = expected_rock_pts * 6144 + 5 * expected_rock_pts * ((d + 1) ** 3) * 8
         self.assertEqual(with_carried, p_upper + expected_carried_b + 65536)
 
-        # entry_no_tile check: when max_tile_points exceeds wall sizes, entry_n must track max_tile_points.
-        wall_max = max(ns * nz_in, nx_in * ns)
-        big_tile = wall_max + 2000
-        # Use degree=1 so tile_b (max_tile_points * 320 + ...) stays below entry_b (big_tile * 384 + 16 MiB).
-        b_no_entry = contact_field.collar_scratch_bytes(record, max_tile_points=big_tile, degree=1, has_entrant=False)
-        b_with_entry = contact_field.collar_scratch_bytes(record, max_tile_points=big_tile, degree=1, has_entrant=True)
-        b_wall_only = contact_field.collar_scratch_bytes(record, max_tile_points=wall_max, degree=1, has_entrant=True)
-        self.assertGreater(b_with_entry, b_no_entry)
-        self.assertEqual(b_with_entry - b_wall_only, (big_tile - wall_max) * 384)
-
-        # The tile-free trial reserves the larger of the two callback allowances.
+        # The tile-free trial reserves exactly that.
         interior = _DummyInterior()
         faces, graph = _collar_box_faces()
         del faces['tile_y0']  # tile-free collar!
@@ -452,16 +429,12 @@ class Block13CollarResourceCover(unittest.TestCase):
         home = {'ext_x': 'R', 'ext_y': 'R'}
         contact = SimpleNamespace(faces=[])
         field_record = contact_interior.BirthSheet(interior, record, None).field_record(record)
-        exact_entrant_peak = contact_field.WORKSPACE + contact_field.collar_scratch_bytes(
-            field_record, max_tile_points=0, has_entrant=True, has_carried_rock=True,
+        exact_peak = contact_field.WORKSPACE + contact_field.collar_scratch_bytes(
+            field_record, max_tile_points=0, has_carried_rock=True,
         )
         observed_peaks = []
 
-        def dummy_incoming(wall, point, frac, clock):
-            n = len(wall)
-            return np.zeros(n), np.zeros((n, 3)), np.zeros(n), np.zeros(n)
-
-        def fake_solve(rec, *, prior, since, top_m, turned, inner, rock, patches, watch, lease, cancel, degree=contact_field.DEGREE):
+        def fake_solve(rec, *, prior, since, top_m, turned, inner, rock, patches, watch, lease, cancel, degree=contact_field.DEGREE, course=None):
             if lease is not None:
                 lease.resize(contact_field.WORKSPACE)
             observed_peaks.append(budget.reserved_bytes)
@@ -473,23 +446,23 @@ class Block13CollarResourceCover(unittest.TestCase):
             )
             return contact_field.Solved({p['key']: 0. for p in patches}, prof)
 
-        budget = WorkBudget(exact_entrant_peak)
+        budget = WorkBudget(exact_peak)
         trial = contact_tiles.BirthTrial(
             interior, (), lambda s, t, st: ({}, {}), Q(100), None, None,
-            plates='LR', incoming=dummy_incoming, budget=budget,
+            plates='LR', budget=budget,
         )
         with mock.patch.object(contact_field, 'solve', side_effect=fake_solve):
             trial.solve(record, Q(60), Q(0), contact, graph, index, home, faces, {})
-        self.assertEqual(observed_peaks[-1], exact_entrant_peak)
+        self.assertEqual(observed_peaks[-1], exact_peak)
         del trial.solved
         gc.collect()
         self.assertEqual(budget.reserved_bytes, 0)
 
-        # 1 byte below exact_entrant_peak refuses cleanly with 0 leaked bytes.
-        tight = WorkBudget(exact_entrant_peak - 1)
+        # 1 byte below exact_peak refuses cleanly with 0 leaked bytes.
+        tight = WorkBudget(exact_peak - 1)
         trial_tight = contact_tiles.BirthTrial(
             interior, (), lambda s, t, st: ({}, {}), Q(100), None, None,
-            plates='LR', incoming=dummy_incoming, budget=tight,
+            plates='LR', budget=tight,
         )
         with mock.patch.object(contact_field, 'solve', side_effect=fake_solve):
             with self.assertRaises(MemoryLimitError):

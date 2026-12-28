@@ -135,9 +135,6 @@ class Rock(unittest.TestCase):
         want = C*3*ALONG*outer(FAR, turned, 0., SIDE, 1600)
         self.assertAlmostEqual(float(into.m[key])/want, 1, places=5)
         self.assertLess(float(into.error_j[key])/abs(want), 1e-2)
-        ring = np.array([[5853500., 0., 0.], [5853500., SIDE, 0.], [5853500., SIDE, ALONG], [5853500., 0., ALONG]])
-        under = rock(sheet(0., 0., 0.), {key: cut(SIDE*ALONG, ('plate', 'right'))}, {'cut': (ring, ())}, turned).book()
-        self.assertAlmostEqual(float(under.error_j[key])/(C*ALONG*-outer(5853500., turned, 0., SIDE, 1600)), 1, places=5)
 
     def test_rock_may_carry_the_layer_a_long_way(self):
         key = 'f', 'a', 'b'
@@ -198,24 +195,24 @@ class Rock(unittest.TestCase):
         side = np.array([[5853500., -SIDE, 0.], [5891000., -SIDE, 0.], [5891000., -SIDE, ALONG], [5853500., -SIDE, ALONG]])
         ports = {('w', 'p', 'a'): port(7, ('plate', 'left'), 'x0', None, 0, 1), ('k', 'p', 's'): cut(7, ('plate', 'left'))}
         found = rock(sheet(0., 60., 0.), ports, {'cut': (side, ())}).book()
-        for key, sure in zip(ports, (True, False), strict=True):
-            self.assertEqual((found.m[key], found.bound[key]), (0, sure))
+        for key in ports:
+            self.assertEqual((found.m[key], found.bound[key]), (0, True))
             self.assertTrue(0 < found.error_j[key] < 1e-200)
-        side[:, 1] = -2000, -2000, -3000, -3000     # the rock may have been 1.25^3 times 60 m nearer
+        side[:, 1] = -2000                          # the rock may have been 1.25^3 times 60 m nearer
         found = rock(sheet(0., 60., 0.), {key: ports[key]}, {'cut': (side, ())}).book()
         self.assertAlmostEqual(float(found.error_j[key])/(7*C*100*math.exp(-(2000-60*1.25**3)**2/(4*D))), 1, places=6)
 
-    def test_the_contact_may_turn_up_to_a_far_cut(self):
-        def turned(f):
-            return -1990/5853500*f
-        key = 'k', 'p', 's'                         # and away from one that it touched
-        for low, high, plate, base in ((-SIDE, -2000., 'left', 1500), (0., SIDE, 'right', 1600)):
-            ring = np.array([[5853500., y, z] for y, z in ((low, 0.), (high, 0.), (high, ALONG), (low, ALONG))])
-            route = cut((high-low)*ALONG, ('plate', plate))
-            found = rock(sheet(0., 60., 0.), {key: route}, {'cut': (ring, ())}, turned).book()
-            want = C*ALONG*abs(outer(5853500., turned, low, high, base))
-            self.assertEqual((found.m[key], found.bound[key]), (0, False))
-            self.assertAlmostEqual(float(found.error_j[key])/want, 1, delta=1e-3)
+    def test_a_far_cut_allows_for_the_turn_of_the_plates(self):
+        side = np.array([[5853500., 0., 0.], [5891000., 0., 0.], [5891000., 0., ALONG], [5853500., 0., ALONG]])
+        key, turn = ('k', 'p', 's'), 5e-5
+        for y in -2000., -300.:
+            side[:, 1] = y
+            found = rock(sheet(0., 60., 0.), {key: cut(7, ('plate', 'left'))}, {'cut': (side, ())}, lambda f: turn*f).book()
+            if y == -300:                           # the plates have moved further than that
+                self.assertEqual((found.error_j[key], found.bound[key]), (HEAT_CAPACITY*700, False))
+                continue
+            want = 7*C*100*math.exp(-(2000-70-FAR*turn)**2/(4*D))
+            self.assertAlmostEqual(float(found.error_j[key])/want, 1, places=6)
 
     def test_far_rock_of_another_plate_may_have_any_heat(self):
         def ring(end):
@@ -228,15 +225,28 @@ class Rock(unittest.TestCase):
                 found = rock(sheet(0., 60., 0.), given, {'cut': (ring(end), ())}, contrast=170).book()
                 self.assertEqual((found.m[key], found.error_j[key], found.bound[key]), (0, HEAT_CAPACITY*170*7, False))
 
-    def test_under_the_block_only_the_size_is_known(self):
+    def test_plates_turn_past_the_cuts_under_the_block(self):
+        key = 'k', 'p', 's'
+        for turn, plates in ((-3e-6, ('left', 'right')), (2e-6, ('left',)), (-2e-5, ('left', 'right'))):
+            for plate in plates:                    # y from and to, and the birth temperature
+                low, high, birth = (-SIDE, 0., 1500) if plate == 'left' else (0., SIDE, 1600)
+                rate = abs(turn+(70/FAR if plate == 'left' else 0))
+                ring = np.array([[5853500., y, z] for y, z in ((low, 0.), (high, 0.), (high, ALONG), (low, ALONG))])
+                route = cut(rate*SIDE**2/2*ALONG, ('plate', plate))
+                found = rock(sheet(0., 0., 0.), {key: route}, {'cut': (ring, ())}, lambda f: turn*f).book()
+
+                def line(f):                        # the rock there goes in at its distance from y = 0 times the turn
+                    return quad(lambda y: abs(y*(float(contact_outer.temperature(
+                        LAYER, 5853500., y, 70., f, turn*f))-birth)), max(low, -4000.), min(high, 4000.), limit=200)[0]
+                want = C*ALONG*rate*mean(line)
+                self.assertEqual((found.m[key], found.bound[key]), (0, True))
+                self.assertTrue(want < found.error_j[key] < 8*want, float(found.error_j[key])/want)
+
+    def test_a_little_rock_under_the_block_has_no_more_than_its_charge(self):
         ring = np.array([[5853500., -SIDE, 0.], [5853500., 0., 0.], [5853500., 0., ALONG], [5853500., -SIDE, ALONG]])
         key = 'k', 'p', 's'
-        found = rock(sheet(0., 0., 0.), {key: cut(SIDE*ALONG, ('plate', 'left'))}, {'cut': (ring, ())}).book()
-        low = C*ALONG*mean(lambda f: quad(lambda y: float(contact_outer.temperature(LAYER, 5853500., y, 70., f, 0.))-1500,
-                                          -6000*math.sqrt(f), 0,
-                                          limit=200)[0])
-        self.assertEqual((found.m[key], found.bound[key]), (0, False))
-        self.assertAlmostEqual(float(found.error_j[key])/low, 1, places=5)
+        found = rock(sheet(0., 0., 0.), {key: cut(7, ('plate', 'left'))}, {'cut': (ring, ())}).book()
+        self.assertEqual((found.error_j[key], found.bound[key]), (HEAT_CAPACITY*700, True))
 
     def test_another_shape_is_refused(self):
         ring = np.array([[5853500., -SIDE, 0.], [5853600., 0., 0.], [5853500., 0., ALONG]])
@@ -253,6 +263,123 @@ class Rock(unittest.TestCase):
     def test_a_reservoirs_rock_is_left_to_its_owner(self):
         stock = {('b', 's', 'a'): port(1, ('reservoir', 'x'), 'z0', None, 0, 1)}
         self.assertEqual(rock(sheet(0., 0., 0.), stock).book().m, {})
+
+
+
+class CarriedRockLater(unittest.TestCase):
+    TILE = 150000.*ALONG
+
+    def _later(self, interiors, layer, ports, *, faces=None, turned=lambda f: 0., turns=None,
+               top_m=70., course=None, prior_travel=0., incoming=None, contrast=100):
+        from atlas_tectonics._private.integration.heat.contact_interior import CarriedSheet
+
+        prior, current = interiors[:-1], interiors[-1]
+        field = CarriedSheet(current, prior, layer, None, incoming=incoming)
+        if turns is None:
+            turns = (0.,)*(len(interiors)+1)
+        outside = contact_outer.Beyond(layer, current, prior, turns=turns)
+        streams = Streams({}, {k: HEAT_CAPACITY*contrast*p.volume_m3 for k, p in ports.items()}, ports, ())
+        return CarriedRock(field, outside, streams, faces or {}, {'left': 0, 'right': 1},
+                           top_m, turned, None, course=course, prior_travel=prior_travel)
+
+    def test_carried_rock_through_contact_matches_two_interval_exact(self):
+        layer1 = dict(LAYER, age=1)
+        s0, s1 = sheet(0., 40., 0.).interior, sheet(0., 60., 0.).interior
+        key, m3 = ('f', 'a', 'b'), 60.*self.TILE
+        found = self._later([s0, s1], layer1, {key: port(m3, ('collar', 0), None, 0, 4, 1)}).book()
+        want = C*m3*50.*mean(lambda f: erfc((40.+60.*f)/(2*math.sqrt(D*(1.+f)))))
+        self.assertAlmostEqual(float(found.m[key])/want, 1, places=8)
+        self.assertIsInstance(found.m[key], Q)
+        self.assertLess(float(found.error_j[key])/abs(want), 1e-6)
+        self.assertFalse(found.bound[key])
+
+    def test_carried_rock_along_contact_uses_prior_moves_and_three_stage_incoming(self):
+        layer2 = dict(LAYER, age=2)
+        s0 = sheet(0., 500., 0.).interior
+        s1 = sheet(0., 100., 0.).interior
+        s2 = sheet(30., 8., 0.).interior
+        key, m3 = ('f', 'a', 'b'), 30.*SIDE*ALONG
+        found = self._later([s0, s1, s2], layer2, {key: port(m3, ('collar', 0), None, 0, 1, 1)}).book()
+
+        def layer(f):
+            width = 2*math.sqrt(D*(2.+f))
+            shift = 600.+8.*f
+            cuts = sorted({min(max(y, -SIDE), 0.) for y in (-SIDE, shift-9*width, shift, shift+9*width, 0.)})
+            return sum(quad(lambda y: 50.*erfc(-(y-shift)/width), a, b, epsrel=1e-10)[0] for a, b in pairwise(cuts))
+        self.assertAlmostEqual(float(found.m[key])/(C*30.*ALONG*mean(layer)), 1, places=6)
+
+        # Three-stage K-only incoming verifies cumulative fraction in [0, 3] and live shrink.
+        seen = []
+
+        def k_only_incoming(wall, point, fraction, clock):
+            seen.append((wall.copy(), fraction.copy()))
+            return np.full(len(wall), 1520.)
+
+        s0_w, s1_w, s2_w = sheet(-5., 0., 0.).interior, sheet(-50., 0., 0.).interior, sheet(-50., 0., 0.).interior
+        cs = self._later([s0_w, s1_w, s2_w], layer2, {}, incoming=k_only_incoming).sheet
+        self.assertIs(type(cs).isolated_above, BirthSheet.isolated_above)
+        above = cs.isolated_above(np.array([6190990., 6190950., 6041000.]),
+                                  np.array([100., 50., -50.]), np.array([100., 100., 100.]), .5)
+        self.assertEqual(len(seen), 1)
+        np.testing.assert_array_equal(seen[0][0], [1, 1])
+        np.testing.assert_allclose(seen[0][1], [2.3, 1.5], atol=1e-12)
+        np.testing.assert_allclose(above[:2], [20., 20.])
+
+    def test_carried_rock_exterior_inflow_with_course_change(self):
+        layer1 = dict(LAYER, age=1)
+        s0, s1 = sheet(-3., 0., 0.).interior, sheet(-3., 0., 0.).interior
+        course = contact_outer.changed(70., 1, 30.)
+        key = ('f', 'a', 'b')
+        route = port(3*SIDE*ALONG, ('plate', 'left'), 'z1', 1, None, -1)
+        with_course = self._later([s0, s1], layer1, {key: route}, top_m=30., course=course).book()
+        without = self._later([s0, s1], layer1, {key: route}, top_m=30., course=None).book()
+
+        # Vectorised Gauss-Legendre on course's own Y knots and time steps (degree <= 8 in Y, 3 in t).
+        from atlas_tectonics._private.integration.heat.contact_rock import _nodes
+
+        y_knots = np.array([-30000., -14000., -6000., -2500., -1000., -400., -150., -60., 0.])
+        y, wy = _nodes(y_knots, 12)
+        f_vals, wf = _nodes(course.starts, 4)
+        vals = np.array([
+            contact_outer.temperature(layer1, FAR, y, 30., 1.+f, 0., course)-1500
+            for f in f_vals
+        ])
+        want = C*3*ALONG*float(wf @ (vals @ wy))
+        self.assertAlmostEqual(float(with_course.m[key])/want, 1, places=5)
+        self.assertGreater(abs(float(without.m[key]-with_course.m[key]))/abs(want), 1e-2)
+
+    def test_carried_rock_apart_uses_total_moves_turn_span_prior_travel_and_age_end(self):
+        layer1 = dict(LAYER, age=1)
+        s0, s1 = sheet(0., 20., 0.).interior, sheet(0., 60., 0.).interior
+        key = ('k', 'p', 's')
+        side = np.array([[5853500., -2000., 0.], [5891000., -2000., 0.], [5891000., -2000., ALONG], [5853500., -2000., ALONG]])
+        route, faces = cut(7, ('plate', 'left')), {'cut': (side, ())}
+        for top, before, near in ((70., 70., 80*1.25**3), (100., 400., 500.)):
+            found = self._later([s0, s1], layer1, {key: route}, faces=faces, top_m=top, prior_travel=before).book()
+            want = 7*C*100*math.exp(-(2000-near)**2/(4*D*2.))
+            self.assertEqual((found.m[key], found.bound[key]), (0, True))
+            self.assertAlmostEqual(float(found.error_j[key])/want, 1, places=6)
+        # The plates turned that far and back again, so what is here now may have been at the contact.
+        swept = self._later([s0, s1], layer1, {key: route}, faces=faces, turns=(0., -1990/5853500, 0.)).book()
+        self.assertEqual((swept.error_j[key], swept.bound[key]), (HEAT_CAPACITY*700, False))
+
+    def test_plates_turn_past_the_cuts_in_a_later_interval(self):
+        """What goes in by the base now is by the turn of this interval, and its heat by all since birth."""
+        layer1, still, key = dict(LAYER, age=1), sheet(0., 0., 0.).interior, ('k', 'p', 's')
+        for before, turn, top in ((-3e-6, -3e-6, 70.), (-2e-5, -1e-6, 70.), (3e-6, -3e-6, 70.), (0., -1e-6, 0.)):
+            for plate, low, high, birth in (('left', -SIDE, 0., 1500), ('right', 0., SIDE, 1600)):
+                rate = abs(turn+(top/FAR if plate == 'left' else 0))
+                ring = np.array([[5853500., y, z] for y, z in ((low, 0.), (high, 0.), (high, ALONG), (low, ALONG))])
+                found = self._later(
+                    [still, still], layer1, {key: cut(rate*SIDE**2/2*ALONG, ('plate', plate))}, faces={'cut': (ring, ())},
+                    turns=(0., before, before+turn), turned=lambda f, a=before, b=turn: a+b*f, top_m=top, prior_travel=top).book()
+
+                def line(f, a=before, b=turn, top=top, low=low, high=high, birth=birth):
+                    return quad(lambda y: abs(y*(float(contact_outer.temperature(
+                        layer1, 5853500., y, top, 1+f, a+b*f))-birth)), max(low, -6000.), min(high, 6000.), limit=200)[0]
+                want = C*ALONG*rate*mean(line)
+                self.assertEqual((found.m[key], found.bound[key]), (0, True))
+                self.assertTrue(want < found.error_j[key] < 8*want, float(found.error_j[key])/want)
 
 
 if __name__ == '__main__':

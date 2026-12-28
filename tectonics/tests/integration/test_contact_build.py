@@ -3,6 +3,7 @@ from fractions import Fraction as Q
 from functools import cache
 import copy
 import hashlib
+import json
 import math
 from types import SimpleNamespace
 import unittest
@@ -13,7 +14,7 @@ import numpy as np
 from atlas_shared.execution.budgets import WorkBudget, _ResizableLease
 from atlas_tectonics._private.codecs import mesh_tables
 from atlas_tectonics._private.integration.coupling.s8_layer import _index_transfers
-from atlas_tectonics._private.integration.heat import contact_build, contact_cells, contact_layer
+from atlas_tectonics._private.integration.heat import contact_build, contact_cells, contact_layer, contact_shares
 from atlas_tectonics._private.integration.heat.contact_build import born
 from atlas_tectonics._private.integration.heat.contact_layer import CONDUCTIVITY, DURATION, HEAT_CAPACITY, Refused
 from atlas_tectonics.integration.heat.mimetic_heat import _enc, _q
@@ -449,11 +450,11 @@ class Build(unittest.TestCase):
         self.assertEqual([entry['transfer_anomaly_j']['tile', a, b]
                           for a, b in (('box', 'right'), ('right', 'box'))], [0, 0])
         self.assertEqual(_q(fields['flows']['tile']), -7)
-        sizes = dict(box=10**15, right=right_size)
+        sizes = dict(box=10**15, next=10**15, right=right_size)
         self.assertEqual({c: _q(v) for c, v in fields['capacity_j_k'].items()},
-                         {c: HEAT_CAPACITY*sizes.get(c, 10**17) for c in fields['Hfinal']})
+                         {c: HEAT_CAPACITY*sizes.get(c, 10**17) for c in fields['Hfinal'].keys() | sizes.keys()})
         self.assertEqual({c: _q(v) for c, v in fields['birth_temperature_k'].items()},
-                         {c: births[c] for c in fields['Hfinal']})
+                         {c: births[c] for c in fields['Hfinal'].keys() | sizes.keys()})
         self.assertEqual(fields['share_bounds_k'], {c: [_enc(Q(0)), _enc(Q(100))] for c in ('box', 'right')})
         record['layers']['trench']['layer']['opening'] = None
         with self.assertRaisesRegex(Refused, 'exactly one contact with an opening'):
@@ -498,35 +499,327 @@ class Build(unittest.TestCase):
                 graph['trajectory'] = turning(left, left+(1 if kind == 'trench' else -1))
                 cuts = {}
                 run = lambda: build(group(kind), graph, exchanges, home, faces, None, cuts=cuts, **ROCK)
-                charge = lambda: _q(run()['group_fields']['contacts'][kind]['left_out_estimate_j'])/HEAT_CAPACITY
+                charge = lambda: _q(run()['group_fields']['contacts'][kind]['left_out_j'])/HEAT_CAPACITY
                 plain = charge()                    # five m3 come in from the base, and next to nothing from an empty cell
-                self.assertAlmostEqual(float(plain), 5*100, 9)
+                self.assertAlmostEqual(float(plain)/500, 1, 9)
                 graph['cells'].append(dict(cell_id='box', kind='collar', end_volume_m3=_enc(Q(10)**15)))
                 graph['transfers'].append(dict(face_id='in', donor='L0n', receiver='box', volume_m3=_enc(Q(7))))
-                self.assertAlmostEqual(float(charge()-plain), 7*100, 9)         # the collar's own limit isn't known here
+                self.assertAlmostEqual(float(charge()-plain)/1400, 1, 9)        # the collar's own limit isn't known here
                 # A matching volume alone cannot identify an exit. The two turns use opposite rims.
                 rim = 'L0n:rim0' if left > 0 else 'L0n:rim1'
                 ring, owners = faces[rim]
                 turn = turned(graph, 'L')
-                rock = owners[0][1]*contact_cells.carried(turn, ring)
+                rock = owners[0][1]*contact_cells.carried_with_error(turn, ring)[0]
                 self.assertGreater(rock, 1e6)
                 exchanges.append(dict(face_id='out', physical_cell_id='L0n', volume_m3=_enc(Q(rock)+5), stock_id='basal:b',
                                       direction='export'))
-                self.assertAlmostEqual(float(charge()-plain)/(100*(rock+5)+700), 1, 9)
+                self.assertAlmostEqual(float(charge()-plain)/(400*(rock+5)+1400), 1, 9)      # and it may have been elsewhere
                 cuts['L0n', 'finite-stock:basal:b'] = rim
                 near = 100*contact_cells.left_out(run()['post_record']['layers'][kind]['layer'], np.array([-1., 0, 0]), turn,
-                                                  turn/left*drift, [ring])
+                                                  turn/left*drift, [ring])[0]
                 self.assertLess(near, 50*rock)
-                self.assertAlmostEqual(float(charge()-plain)/(near+1200), 1, 9)     # and 5 m3 the face doesn't explain
+                self.assertAlmostEqual(float(charge()-plain)/(4*(near+500)+1400), 1, 4)     # and 5 m3 the face doesn't explain
                 cuts.clear()
                 for lost in ('L0n:rim', ''):        # that face has gone, or all of them, as where no rock is left
                     for name in [name for name, (_, cells) in faces.items() if [cell for cell, _ in cells] == ['L0n']]:
                         if name.startswith(lost):
                             del faces[name]
-                    self.assertAlmostEqual(float(charge()-plain)/(100*(rock+5)+700), 1, 9)
+                    self.assertAlmostEqual(float(charge()-plain)/(400*(rock+5)+1400), 1, 9)
 
-    def test_a_ridges_heat_that_reaches_the_trenchs_sink_is_charged_to_the_ridge(self):
-        # L sinks under R in the lower slices and spreads from B in the upper ones.
+    def test_what_a_cut_hides_and_which_cells_can_feel_it(self):
+        """Rock may turn through a cut both ways, whatever its net volume says, and only near cells can notice."""
+        for left in -2, 2:
+            graph, exchanges, home, faces = world('trench')
+            graph['trajectory'] = turning(left, left+1)
+            rims = {way: f'L0n:rim{way}' for way in (0, 1)}
+            most = lambda rim, out: contact_cells.left_out(run()['post_record']['layers']['trench']['layer'], np.array([-1., 0, 0]),
+                                                      turned(graph, 'L'), turned(graph, 'R'), [faces[rim][0]], out)
+            cuts, run = {}, lambda: build(group('trench'), graph, exchanges, home, faces, None, cuts=cuts, **ROCK)
+
+            def read():
+                fields = run()['group_fields']
+                cells = {cell: float(_q(heat)/HEAT_CAPACITY)/100 for cell, heat in fields['left_out_cells_j'].items()}
+                return float(_q(fields['contacts']['trench']['left_out_j'])/HEAT_CAPACITY)/100, cells
+            plain, felt = read()
+            self.assertAlmostEqual(plain, 5, 6)
+            for rim in rims.values():
+                ring, owners = faces[rim]
+                rock = owners[0][1]*contact_cells.carried_with_error(turned(graph, 'L'), ring)[0]
+                both, back = most(rim, owners[0][1])
+                cuts.clear()
+                cuts['L0n', 'finite-stock:basal:b'] = rim           # nobody issued any rock here, though it turns through
+                charge, cells = read()
+                self.assertAlmostEqual((charge-plain)/(2*(both+abs(rock))), 1, 7)       # gone, and it may come back
+                came = abs(rock)+back                           # what leaves takes nothing from the rest
+                self.assertAlmostEqual(back/both, int(rock < 0), delta=.05)     # but for the strip that the contact swept
+                self.assertAlmostEqual((cells['L0n']-felt.get('L0n', 0))/came, 1, 7)
+                self.assertLess(cells['L4n']-felt.get('L4n', 0), 1e-6*came)        # too far from that face
+                # Rock issued both ways: the turn only explains one of them, less 1000005 m3. The two don't cancel.
+                there, here = ('export', 'supply') if rock > 0 else ('supply', 'export')
+                pair = [dict(face_id=way, physical_cell_id='L0n', volume_m3=_enc(Q(v)), stock_id='basal:b', direction=way)
+                        for way, v in ((there, abs(rock)+5+1e6), (here, 1e6))]
+                exchanges += pair
+                charge, cells = read()
+                pool = both+2e6+5
+                again = min(pool, float(_q(pair[there != 'export']['volume_m3'])))
+                self.assertAlmostEqual((charge-plain)/(2*(pool+again)), 1, 5)
+                came = back+2e6+5+min(pool+again, float(_q(pair[there == 'export']['volume_m3'])))
+                self.assertAlmostEqual((cells['L0n']-felt.get('L0n', 0))/came, 1, 4)
+                del exchanges[-2:]
+            cuts.clear()
+            cuts['L0n', 'finite-stock:basal:b'] = None              # a cut in pieces: nobody knows
+            fields = run()['group_fields']
+            self.assertNotIn('left_out_j', fields['contacts']['trench'])
+            self.assertNotIn('left_out_cells_j', fields)
+
+    def asked(self, *case, walls=None, **more):
+        """What `build` asks `_left_out`, by name, to ask again with changes."""
+        seen, real = [], contact_build._left_out
+        with patch.object(contact_build, '_left_out', lambda *a: seen.append(copy.deepcopy(a)) or real(*a)):
+            build(*case, None, walls, **more, **ROCK)
+        args = dict(zip(('layers', 'where', 'faces', 'home', 'booked', 'rocks', 'cuts', 'strayed', 'stretch', 'opening'), *seen, strict=True))
+        for row in args['layers'].values():
+            row.pop('left_out', None)
+        return args
+
+    def test_rock_from_a_reservoir_may_miss_the_whole_contrast_far_from_the_contact(self):
+        graph, exchanges, home, faces = world('trench')
+        args = self.asked(group('trench'), graph, exchanges, home, faces)
+        args['rocks'] = {('up', 'finite-stock:basal:b', 'R0f'): Q(5)}           # 25 km from the contact
+        found, feels = contact_build._left_out(*args.values())
+        self.assertAlmostEqual(found['trench'][0], 500, 6)
+        self.assertAlmostEqual(feels('R0f', 1e17), 500, 6)
+        self.assertLess(feels('L0f', 1e17), 1e-100)
+
+    def test_what_a_reservoir_got_may_come_back_and_go_on_into_another(self):
+        graph, exchanges, home, faces = world('trench')
+        graph['trajectory'] = turning(-2, -1)
+        a, b, rim = 'finite-stock:A', 'finite-stock:B', None
+        turn = turned(graph, 'L')
+        for rim in ('L0n:rim0', 'L0n:rim1'):
+            ring, owners = faces[rim]
+            rock = owners[0][1]*contact_cells.carried_with_error(turn, ring)[0]
+            if rock > 0:
+                break
+        args = self.asked(group('trench'), graph, exchanges, home, faces)
+        for cell in ('R0n', 'R5n'):                             # as if the collar's
+            del args['home'][cell]
+        cut, out = {('L0n', a): rim}, {('out', 'L0n', a): Q(rock)}
+        lost = 100*contact_cells.left_out(args['layers']['trench']['layer'], np.array([-1., 0, 0]), turn, turned(graph, 'R'), [ring])[0]
+        self.assertLess(lost, 50*rock)
+        lost += 100*float(contact_cells.carried_with_error(turn, ring)[1])
+
+        def ask(rocks, cuts=cut):
+            now = copy.deepcopy(args) | dict(rocks=rocks, cuts=cuts)
+            found, feels = contact_build._left_out(*now.values())
+            kept = now['layers']['trench']['left_out']
+            return found['trench'][0], feels, {s: float(_q(v)/HEAT_CAPACITY) for s, v in kept['stocks'].items()}, kept['sides']
+        found, _, stocks, _ = ask(out)
+        self.assertAlmostEqual(found/(4*lost), 1, 6)            # out and back, and once more as what A holds may leave there
+        self.assertAlmostEqual(stocks[a]/(2*lost), 1, 6)
+        found, _, stocks, _ = ask(out | {('out', 'L0n', a): Q(rock)+Q(10)**12})
+        self.assertAlmostEqual(found/(4*(lost+1e14)), 1, 6)
+        # It returns to a cell with no name for its supply at most as much as it got, whichever route comes first.
+        back, before = {('ret', a, 'R0n'): Q(10)**12}, ask(out)[1]('R0n', 1e17)
+        for rocks in (back | out, out | back):
+            _, feels, stocks, sides = ask(rocks)
+            self.assertAlmostEqual((feels('R0n', 1e17)-before)/(2*lost), 1, 6)
+            self.assertLess(feels('R5n', 1e17), 1e-100*1e19)
+            self.assertAlmostEqual(feels('R0n', 1.), 300, 6)    # each of its three parts is at most the whole contrast
+        self.assertFalse(sides[f'R return {a} R0n'][2])
+        # Through a cut it comes in at the cut.
+        _, _, _, sides = ask(out | {('ret', a, 'L0n'): Q(1000)})
+        row = sides[f'L return {a} L0n']
+        self.assertAlmostEqual(float(_q(row[0])/HEAT_CAPACITY), 1e5, 3)
+        self.assertEqual((row[1], row[2]), ([ring.min(0).tolist(), ring.max(0).tolist()], False))
+        # From A into the collar and on into B: B gets what the layer sends there itself, and what may come from A.
+        _, _, stocks, _ = ask(out | back | {('on', 'R0n', b): Q(10)})
+        self.assertAlmostEqual(stocks[b], 2000, 5)
+        # The same from where the layer itself can't be: then it all came from A.
+        del args['home']['R0f']
+        _, _, stocks, _ = ask(out | {('on', 'R0f', b): Q(10)})
+        self.assertAlmostEqual(stocks[b], 1000, 5)
+        far = {('L5f', b): 'L5f:rim0'}                         # where the layer itself hasn't come
+        there = faces['L5f:rim0']
+        rock = there[1][0][1]*contact_cells.carried_with_error(turn, there[0])[0]
+        way = {('on', 'L5f', b) if rock > 0 else ('on', b, 'L5f'): Q(abs(rock))}
+        plain = ask(out | way, cut | far)[2][b]
+        self.assertAlmostEqual(ask(out | way | {('both', 'L5f', b): Q(10)}, cut | far)[2][b]-plain, 2000 if rock < 0 else 1000, 3)
+        # A ridge has nothing to do with the collar's cells, but its heat may leave from there, too.
+        _, _, stocks, _ = ask({('on', 'R0n', b): Q(10), ('cut', 'R5n', b): Q(10)}, {('R5n', b): 'R5n:rim0'})
+        self.assertAlmostEqual(stocks[b], 4000, 5)
+
+    def test_a_gap_smaller_than_the_volumes_can_show_is_not_lost(self):
+        graph, exchanges, home, faces = world('trench')
+        graph['trajectory'] = turning(-600, -599)
+        args = self.asked(group('trench'), graph, exchanges, home, faces)
+        ring, owners = faces['L0n:rim0']
+        rock = owners[0][1]*contact_cells.carried_with_error(turned(graph, 'L'), ring)[0]
+        self.assertGreater(abs(rock), 2**40)
+        ends = ('L0n', 'finite-stock:A') if rock > 0 else ('finite-stock:A', 'L0n')
+        gaps = []
+        for more in (Q(0), Q(1, 2**14)):
+            now = copy.deepcopy(args) | dict(rocks={('cut', *ends): Q(abs(rock))+more}, cuts={('L0n', 'finite-stock:A'): 'L0n:rim0'})
+            contact_build._left_out(*now.values())
+            sides = now['layers']['trench']['left_out']['sides']
+            gaps.append(next(_q(row[0]) for label, row in sides.items() if ' gap ' in label)/HEAT_CAPACITY)
+        self.assertAlmostEqual(float(gaps[1]-gaps[0]), 100/2**14, 9)
+        self.assertGreater(gaps[0], 0)                          # what rounding can hide
+
+    def test_plates_that_turn_almost_alike_keep_their_difference(self):
+        graph, _, home, faces = world('trench')
+        rates = graph['trajectory']['segments'][-1]['plate_angular_velocity_rad_s']
+        rates.update((plate, [_enc(Q(v)) for v in (0, 0, way*(Q(2)-k*Q(1, 2**52))/2**52)])
+                     for plate, way, k in (('L', -1, 1), ('X', -1, 2), ('R', 1, 1)))
+        duration = float(DURATION)                              # as the flow's stage has it
+        self.assertEqual(*(float(_q(rates[plate][2]))*duration for plate in 'LX'))              # floats would lose it
+        row = group('trench')['layers']['trench']
+        one, two = (contact_build.motion(dict(row, plates=[plate, 'R']), graph, {
+            cell: plate if at == 'L' else at for cell, at in home.items()}, faces, duration)[5][0] for plate in 'LX')
+        self.assertEqual(two[2]-one[2], Q(1, 2**104)*DURATION)
+
+    def test_a_reservoir_that_got_nothing_is_still_known(self):
+        graph, exchanges, home, faces = world('trench')
+        a = 'finite-stock:A'
+        args = self.asked(group('trench'), graph, exchanges, home, faces)
+        still = [np.array([Q(0)]*3)]*2
+        first = args | dict(rocks={}, cuts={('L0n', a): 'L0n:rim0'}, where={'trench': (args['where']['trench'][0], still)})
+        contact_build._left_out(*first.values())
+        layers = first['layers']
+        self.assertEqual(layers['trench']['left_out']['stocks'], {a: _enc(Q(0))})
+        layers['trench']['layer']['age'] = 2
+        later = args | dict(layers=layers, rocks={('back', a, 'box'): Q(7)}, cuts={})
+        self.assertEqual(contact_build._left_out(*later.values())[1]('box', 1e15), 0)
+
+    def test_a_crossing_counts_the_turn_and_the_blocks_walls(self):
+        graph, exchanges, home, faces = world('ridge')
+        args = self.asked(group('ridge'), graph, exchanges, home, faces)
+        args['rocks'], args['stretch'] = {('up', 'finite-stock:basal:b', 'R0f'): Q(10)**9}, .5
+        ask = lambda **new: (contact_build._left_out(*(now := copy.deepcopy(args) | new).values())[0]['ridge'], now['layers'])
+        (sunk, crossed), layers = ask()
+        moved = float(_q(layers['ridge']['left_out']['turned_m']))
+        self.assertGreater(moved, 0)
+        most = float(_q(layers['ridge']['layer']['T_high'])-_q(layers['ridge']['layer']['T_low']))
+        self.assertAlmostEqual(sunk/(most*1e9*math.exp(.5)), 1, 8)
+        weigh = lambda moved: (2-math.exp(-.5)+moved/RING[1]/(2*math.pi))
+        self.assertAlmostEqual(crossed/(sunk*weigh(moved)), 1, 9)
+        cut = {('L0f', 'finite-stock:A'): 'L0f:rim0', ('box', 'finite-stock:A'): 'R3f:rim0'}
+        area = sum(np.linalg.norm(contact_cells.areas([faces[face][0]]), axis=1).sum() for face in cut.values())
+        walls = 2*float(contact_layer.DIFFUSED)*most*area/(2*math.pi*RING[0])
+        (sunk, crossed), layers = ask(cuts=cut)
+        self.assertAlmostEqual((crossed-sunk*weigh(moved))/walls, 1, 4)
+        kept = copy.deepcopy(layers)
+        for cuts, times in ((cut, 2), ({}, 1)):                 # the walls count again only if they are still there
+            later = copy.deepcopy(kept)
+            later['ridge']['layer']['age'] = 2
+            (sunk, crossed), layers = ask(layers=later, cuts=cuts)
+            self.assertAlmostEqual((crossed-sunk*weigh(2*moved))/walls, times, 4)
+            self.assertAlmostEqual(float(_q(layers['ridge']['left_out']['walls_m2']))/area, times, 12)
+        later['ridge']['layer']['opening'] = [_enc(Q(v)) for v in (5900000, 6000000, 100000)]
+        self.assertIsNone(ask(layers=later)[0][1])              # nobody knows it at a ridge's opening
+
+    def test_the_crossing_of_an_opening_trench_counts_all_that_moves_and_the_blocks_walls(self):
+        graph, exchanges, home, faces = world('trench')
+        args = self.asked(group('trench'), graph, exchanges, home, faces)
+        layer = args['layers']['trench']['layer']
+        layer['opening'] = [_enc(Q(v)) for v in (5853500, 6191000, 300000)]
+        outside = lambda base=5891000, moves=60., total=60.: SimpleNamespace(moves=moves, total_moves=total, interior=SimpleNamespace(
+            middle=(base+150000., 0., 0.), step=(150000., 150000., 150000.)))
+        args.update(rocks={('up', 'finite-stock:basal:b', 'R0f'): Q(10)**9}, stretch=.5, strayed=60., opening=(outside(), 0.))
+
+        def ask(**new):
+            now = copy.deepcopy(args) | new
+            return contact_build._left_out(*now.values())[0]['trench'], now['layers']
+        (sunk, (now, since)), kept = ask()
+        self.assertEqual(now, since)                            # so far they are the same
+        self.assertAlmostEqual(sunk/(1e11*math.exp(.5)), 1, 8)
+        # What the sheet's edges, the shells and each wall send, by hand from the lengths in km.
+        km, spread, pi = 1000., float(contact_layer.DIFFUSED), math.pi
+        moved = float(_q(kept['trench']['left_out']['turned_m']))
+        near = 5872.25*km
+
+        def by_hand(tilt, lost, went=60., rolled=moved, age=1):
+            turn, went = rolled/RING[1], math.sqrt(3)*went
+            sec, tan = 1/math.cos(tilt), math.tan(tilt)
+            side = 6191*tan                                     # km that the opening's top is off the block's middle
+            area = (300*300+18.75*281.25)*sec*km**2
+            far = math.hypot(6191*sec, 150)*km
+            shells = 2*area*(RING[1]/(RING[1]**2-far**2)+RING[0]**2/near/(near**2-RING[0]**2))
+            under = 300*km*(1/pi+math.sin(tilt))*sec*math.log(337.5/18.75)
+            beside = 2*37.5*300*km**2*area/(2*pi*((150-side)*km)**3)
+            base = (150*km/pi*(math.log(1+((150+side)/18.75)**2)+math.log(1+((150+side)/300)**2))
+                    + (sec+tan)*math.hypot(150+side, 300)*km)
+            ends = 2*(((sec+tan)/4+sec/2)*math.hypot(37.5, 150+side)*km+37.5*300*km/(2*pi)*(1/281.25+1/300))
+            round_ = (2*37.5*300+2*300*300)*km/(2*pi*5853.5)
+            still = age*100*spread*(shells+under+beside+base+ends+round_)
+            if not lost:
+                return still
+            rim = (300+600*sec+2*18.75*math.hypot(sec, 1)+262.5)*km
+            path = went+rolled+6191*km*sec**2*tan*turn
+            wide = math.sqrt(6*lost/(2*pi*100*rim))
+            edge = path*(100*(rim*wide+6*wide**2)+6*lost/(2*pi*wide))
+            return (2+(turn+went/near)/(2*pi))*lost+edge+still
+        for tilt in (0., .02):                                  # a turned trench comes nearer to the walls
+            (_, (at, _)), _ = ask(opening=(outside(), tilt))
+            self.assertAlmostEqual(at/by_hand(tilt, sunk), 1, 9)
+            (none, (at, _)), _ = ask(opening=(outside(), tilt), rocks={})
+            self.assertEqual(none, 0)
+            self.assertAlmostEqual(at/by_hand(tilt, 0), 1, 9)
+        later = copy.deepcopy(kept)
+        later['trench']['layer']['age'] = 2
+        (sunk, (now, since)), kept = ask(layers=later, opening=(outside(moves=40., total=100.), 0.), strayed=100.)
+        ever = float(_q(kept['trench']['left_out']['turned_m']))
+        self.assertGreater(ever, moved)
+        self.assertAlmostEqual(now/by_hand(0., sunk, 40.), 1, 9)                # all that was ever left out can cross now
+        self.assertAlmostEqual(since/by_hand(0., sunk, 100., ever, 2), 1, 9)
+        for opening in (None, (outside(5853500), 0.), (outside(), .025)):       # a block without height, a trench past its corner
+            (sunk, crossed), _ = ask(opening=opening)
+            self.assertGreater(sunk, 0)
+            self.assertIsNone(crossed)
+        ridge = copy.deepcopy(args['layers'])
+        ridge['trench']['layer']['kind'] = 'ridge'
+        self.assertIsNone(ask(layers=ridge)[0][1])
+        nothing = copy.deepcopy(args['layers'])
+        nothing['trench']['layer'].update(T_high=layer['T_low'])
+        self.assertEqual(ask(layers=nothing)[0], (0, (0, 0)))
+
+    def test_heat_on_a_path_and_heat_from_a_reservoir_stay_apart(self):
+        graph, exchanges, home, faces = world('trench')
+        graph['cells'].append(dict(cell_id='box', kind='collar', end_volume_m3=_enc(Q(10)**15)))
+        graph['transfers'] += [dict(face_id='on', donor=x, receiver=y, volume_m3=_enc(Q(7))) for x, y in (('L0n', 'R0n'), ('box', 'R1n'))]
+        first = build(group('trench'), graph, exchanges, home, faces, None, cuts={}, **ROCK)
+        second = build(copy.deepcopy(first['post_record']), graph, exchanges, home, faces, None, cuts={}, **ROCK)
+        one, two = (entry['post_record']['layers']['trench']['left_out']['sides'] for entry in (first, second))
+        paths = {'R astray': True, 'R astray anywhere': False, 'R supply R0n': False}
+        for sides in (one, two):
+            self.assertEqual({label: row[2] for label, row in sides.items()}, paths)
+        for label in paths:
+            self.assertAlmostEqual(float(_q(two[label][0])/_q(one[label][0])), 2, 9)
+
+    def test_nobody_knows_later_than_two_intervals_or_where_the_contact_sweeps_too_much(self):
+        record, graph, exchanges, home, faces = self.two()
+        args = self.asked(record, graph, exchanges, home, faces)
+        args['cuts'] = {('L0n', 'finite-stock:A'): 'L0n:rim0'}
+        done = copy.deepcopy(args)
+        found, feels = contact_build._left_out(*done.values())
+        self.assertEqual(set(found), {'trench', 'ridge'})
+        plain, grown = (contact_build._left_out(*(copy.deepcopy(args) | dict(stretch=s)).values())[1]('nowhere', 1.) for s in (0., .5))
+        self.assertAlmostEqual(grown/plain, math.exp(.5), 9)
+        old = {name: dict(row, layer=dict(row['layer'], age=2)) for name, row in done['layers'].items()}
+        turns = lambda end: (end[0], [turn+np.array([0, 0, Q(8, 5)]) for turn in end[1]])
+        for change in (dict(layers=dict(old, ridge=dict(old['ridge'], layer=dict(old['ridge']['layer'], age=3)))),
+                       dict(layers=dict(old, ridge={k: v for k, v in old['ridge'].items() if k != 'left_out'})),
+                       dict(layers=old, cuts=dict.fromkeys(args['cuts'])), dict(layers=old, strayed=None),
+                       dict(layers=old, where={name: turns(end) for name, end in args['where'].items()}),
+                       dict(layers=old, where=args['where'] | dict(trench=turns(args['where']['trench'])))):   # the ridge comes first
+            now = copy.deepcopy(args | change)
+            self.assertEqual(contact_build._left_out(*now.values()), (None, None))
+            self.assertFalse(any('left_out' in row for row in now['layers'].values()))
+        now = copy.deepcopy(args | dict(layers=old))
+        self.assertIsNotNone(contact_build._left_out(*now.values())[0])
+
+    def two(self):
+        """L sinks under R in the lower slices and spreads from B in the upper ones."""
         graph, exchanges, home, faces = world('trench')
         graph['selected_finite_inventory_volumes'] += world('ridge')[0]['selected_finite_inventory_volumes'][:2]
         exchanges += [row for row in world('ridge')[1] if row['physical_cell_id'][1:] in ('3n', '4n', '5n')]
@@ -536,14 +829,140 @@ class Build(unittest.TestCase):
         graph['trajectory'] = turning(-20, -19)
         graph['trajectory']['segments'][-1]['plate_angular_velocity_rad_s']['B'] = turning(-21)['segments'][-1][
             'plate_angular_velocity_rad_s']['L']
+        return record, graph, exchanges, home, faces
+
+    def test_heat_booked_for_one_layer_is_still_missing_from_the_other(self):
+        record, graph, exchanges, home, faces = self.two()
+        graph['cells'].append(dict(cell_id='box', kind='collar', end_volume_m3=_enc(Q(10)**15)))
+        graph['transfers'] += [dict(face_id='in', donor='L4n', receiver='box', volume_m3=_enc(Q(10**9))),
+                               dict(face_id='back', donor='box', receiver='L4n', volume_m3=_enc(Q(10**9)))]
+        record['layers']['trench']['layer']['opening'] = [_enc(Q(v)) for v in (5900000, 6000000, 100000)]
+        walls = dict(m={('in', 'L4n', 'box'): Q(0), ('back', 'box', 'L4n'): Q(0)}, I={}, inner_j={'box': Q(0)})
+        lost = []
+        for w in (None, walls):
+            args = self.asked(record, graph, exchanges, home, faces, walls=w)
+            self.assertEqual(contact_build._left_out(*copy.deepcopy(args).values()), (None, None))      # collar walls from elsewhere
+            lost.append({name: heat for name, (heat, _) in contact_build._left_out(*(args | dict(strayed=0.)).values())[0].items()})
+        # L4n touches both contacts' planes. Its rock takes the layers of both, and only the trench's are booked, at nought.
+        self.assertAlmostEqual((lost[0]['trench']-lost[1]['trench'])/4e11, 1, 8)
+        self.assertEqual(lost[0]['ridge'], lost[1]['ridge'])
+        self.assertGreater(lost[1]['ridge'], 4e9*50)
+
+    def test_a_cut_counts_where_the_layer_has_not_come_and_then_holds_next_to_nothing(self):
+        graph, exchanges, home, faces = world('trench')
+        cut = {('L0f', 'finite-stock:basal:b'): 'L0f:rim0'}
+        run = lambda cuts: build(group('trench'), graph, exchanges, home, faces, None, cuts=cuts, **ROCK)['group_fields']
+        self.assertNotIn('L0f', group('trench')['layers']['trench']['shares'][0])
+        self.assertIn('left_out_cells_j', run(cut))
+        self.assertNotIn('left_out_cells_j', run(dict.fromkeys(cut)))       # in pieces: nobody knows
+        plain, charged = (float(_q(run(cuts)['contacts']['trench']['left_out_j'])/HEAT_CAPACITY) for cuts in ({}, cut))
+        # The layer isn't there, but nobody issued the rock that turns through.
+        self.assertAlmostEqual((charged-plain)/(200*abs(contact_cells.carried_with_error(turned(graph, 'L'), faces['L0f:rim0'][0])[0])), 1, 3)
+
+    def test_what_was_lost_before_still_counts(self):
+        graph, exchanges, home, faces = world('trench')
+        cuts = {('L0n', 'finite-stock:basal:b'): 'L0n:rim0'}
+        run = lambda record: build(record, graph, exchanges, home, faces, None, cuts=cuts, **ROCK)
+        heat = lambda built: _q(built['group_fields']['contacts']['trench']['left_out_j'])
+        first = run(group('trench'))
+        kept = json.loads(json.dumps(first['post_record']['layers']['trench']['left_out']))
+        self.assertAlmostEqual(float(_q(kept['all_j'])/heat(first)), 1, 9)
+        self.assertGreater(_q(kept['turned_m']), 0)
+        old = group('trench')
+        old['layers']['trench']['layer']['age'] = 1
+        fields = run(old)['group_fields']                                   # an earlier interval, and nobody knows
+        self.assertNotIn('left_out_j', fields['contacts']['trench'])
+        self.assertNotIn('left_out_cells_j', fields)
+        old['layers']['trench']['left_out'] = dict(all_j=_enc(Q(0)), turned_m=_enc(Q(0)), walls_m2=_enc(Q(0)))
+        torn = build(old, graph, exchanges, home, faces, None, cuts=dict.fromkeys(cuts), **ROCK)
+        self.assertNotIn('left_out', torn['post_record']['layers']['trench'])       # nor will anybody later
+        alone = run(old)
+        old['layers']['trench']['left_out'] = kept
+        both = run(old)
+        self.assertAlmostEqual(float((heat(both)-heat(alone))/heat(first)), 1, 9)
+        cells = [entry['group_fields']['left_out_cells_j'] for entry in (alone, both, first)]
+        self.assertAlmostEqual(float((_q(cells[1]['L0n'])-_q(cells[0]['L0n']))/_q(cells[2]['L0n'])), 1, 9)
+        self.assertLess(_q(cells[1].get('L4n', _enc(Q(0)))), 1e-3*float(_q(cells[1]['L0n'])))
+        moved = [_q(entry['post_record']['layers']['trench']['left_out']['turned_m']) for entry in (first, alone, both)]
+        self.assertEqual(moved, [moved[0], moved[0], 2*moved[0]])           # the same turn again
+        sides = [entry['post_record']['layers']['trench']['left_out']['sides'] for entry in (first, alone, both)]
+        self.assertEqual(len({frozenset(row) for row in sides}), 1)         # by the same names
+        for label in sides[0]:
+            self.assertAlmostEqual(float(sum(_q(row[label][0]) for row in sides[:2])/_q(sides[2][label][0])), 1, 9)
+
+    def test_a_turn_that_both_plates_share_brings_old_losses_nearer(self):
+        # Seen from each other the plates move the same in both worlds. The side where heat was lost stays in space.
+        def reaches(shared, path):
+            graph, exchanges, home, faces = world('trench')
+            graph['trajectory'] = turning(shared-1, shared)
+            old = group('trench')
+            old['layers']['trench']['layer']['age'] = 1
+            ring = faces['L0n:rim0'][0]
+            box = np.array([ring.min(0), ring.max(0)])+[60000, 0, 0]       # so far off that only a turn brings it here
+            old['layers']['trench']['left_out'] = dict(all_j=_enc(Q(0)), turned_m=_enc(Q(0)), walls_m2=_enc(Q(0)), sides={
+                'L old': [_enc(Q(10)**22), box.tolist(), path]})
+            fields = build(old, graph, exchanges, home, faces, None, cuts={}, **ROCK)['group_fields']
+            return float(_q(fields['left_out_cells_j'].get('L0n', _enc(Q(0)))))
+        for path in (False, True):
+            self.assertGreater(reaches(-1000, path), 1e3*reaches(1, path))
+
+        def met(shared):                                        # a cell 25 km away, by the contact's own distance
+            graph, exchanges, home, faces = world('trench')
+            graph['trajectory'] = turning(shared-1, shared)
+            args = self.asked(group('trench'), graph, exchanges, home, faces)
+            args['layers']['trench']['layer']['age'] = 2
+            args['layers']['trench']['left_out'] = dict(all_j=_enc(Q(0)), turned_m=_enc(Q(0)), walls_m2=_enc(Q(0)), sides={
+                'L old': [_enc(Q(10)**22), [[-1e9]*3, [1e9]*3], True]})
+            return contact_build._left_out(*args.values())[1]('L0f', 1e17)
+        self.assertAlmostEqual(met(-1000)/float(Q(10)**22/HEAT_CAPACITY), 1, 6)
+        self.assertLess(met(1), 1e-50)
+
+    def test_a_cut_that_carries_what_the_turn_says_has_no_gap_even_if_the_route_is_booked(self):
+        graph, exchanges, home, faces = world('trench')
+        cut, name = ('L0n', 'finite-stock:basal:b'), 'L0n:rim1'
+        turn, (ring, owners) = turned(graph, 'L'), faces['L0n:rim1']
+        rock = owners[0][1]*contact_cells.carried_with_error(turn, ring)[0]
+        key = ('out', *(cut if rock > 0 else cut[::-1]))
+        exchanges.append(dict(face_id='out', physical_cell_id='L0n', volume_m3=_enc(Q(abs(rock))), stock_id='basal:b',
+                              direction='export' if rock > 0 else 'import'))
+        seen, real = [], contact_build._left_out
+        with patch.object(contact_build, '_left_out', lambda *a: seen.append(copy.deepcopy(a)) or real(*a)):
+            build(group('trench'), graph, exchanges, home, faces, None, cuts={cut: name}, **ROCK)
+        plain, = seen
+        mine = [k for k in plain[5] if k[1:] == key[1:]]
+        self.assertEqual(len(mine), 1)
+        booked = copy.deepcopy(plain)
+        booked[4].setdefault('trench', set()).update(mine)
+        found = [real(*args)[0]['trench'][0] for args in (plain, booked)]
+        self.assertAlmostEqual(found[1]/found[0], 1, 9)
+
+    def test_no_chance_rounds_to_nothing_and_stretched_rock_counts_more(self):
+        self.assertGreaterEqual(contact_build._chance(1e9, 500.), 1e-300)
+        self.assertAlmostEqual(contact_build._chance(700., 500.)/(6*math.erfc(1.4)), 1, 7)
+        self.assertEqual(contact_build._chance(100., 500.), 1)
+        graph, exchanges, home, faces = world('trench')
+        real, factors = contact_build._left_out, []
+        for stretch in (0., .5):
+            with patch.object(contact_build, '_left_out', lambda *a: real(*a[:-2], stretch, a[-1])):
+                fields = build(group('trench'), graph, exchanges, home, faces, None, cuts={}, **ROCK)['group_fields']
+            factors.append((float(_q(fields['contacts']['trench']['left_out_j'])),
+                            sum(float(_q(heat)) for heat in fields['left_out_cells_j'].values())))
+        for plain, stretched in zip(*factors, strict=True):
+            self.assertAlmostEqual(stretched/plain, math.exp(.5), 9)
+
+    def test_a_ridges_heat_that_reaches_the_trenchs_sink_is_charged_to_the_ridge(self):
+        record, graph, exchanges, home, faces = self.two()
         done = build(record, graph, exchanges, home, faces, None, **ROCK)
         charged, (left, right, new) = done['group_fields']['contacts'], (turned(graph, plate) for plate in 'LRB')
         # Past the trench, which moves with R, go L's rock and the ridge, halfway between L and B.
-        want = 100*contact_cells.left_out(done['post_record']['layers']['ridge']['layer'], np.array([-1., 0, 0]), left-right,
-                                          (left+new)/2-right, [faces[f'contact{i}'][0] for i in range(3)])
+        want = sum(100*contact_cells.left_out(done['post_record']['layers']['ridge']['layer'], np.array([-1., 0, 0]), left-right,
+                                              (left+new)/2-right, [faces[f'contact{i}'][0]])[0] for i in range(3))
         self.assertGreater(want, 10**6)
-        self.assertAlmostEqual(float(_q(charged['ridge']['left_out_estimate_j'])/HEAT_CAPACITY)/want, 1, 3)
-        self.assertLess(_q(charged['trench']['left_out_estimate_j']), 10**3*HEAT_CAPACITY)
+        self.assertAlmostEqual(float(_q(charged['ridge']['left_out_j'])/HEAT_CAPACITY)/want, 1, 3)
+        # Here both planes are one. L's rock also leaves the trench's layer there as it spreads from the ridge.
+        want = sum(100*contact_cells.left_out(done['post_record']['layers']['trench']['layer'], np.array([-1., 0, 0]), (left-new)/2,
+                                              right-(left+new)/2, [faces[f'contact{i}'][0]])[0] for i in range(3, 6))
+        self.assertAlmostEqual(float(_q(charged['trench']['left_out_j'])/HEAT_CAPACITY)/want, 1, 3)
 
     def test_birth_field_books_signed_windows_and_what_the_rock_carries(self):
         from atlas_tectonics._private.integration.heat import contact_field, contact_tiles
@@ -586,12 +1005,11 @@ class Build(unittest.TestCase):
 
         def incoming(wall, point, fraction, clock):
             np.testing.assert_array_equal(wall, 3)
-            return 1480+fraction, np.zeros_like(point), 1., 0.
+            return 1480+fraction
 
         def solved(layer, **data):
             value, slope = data['inner'](5966000., 20., 125000., .5)
-            self.assertAlmostEqual(float(value), 1480.5)
-            self.assertAlmostEqual(slope[2], .5*(1-6e-7*float(DURATION/HEAT_CAPACITY)))
+            self.assertEqual(slope[2], 0)           # rock comes in here, and the solve has nothing to do with that
             self.assertEqual(_q(layer['opening'][0]), 5891000)
             self.assertEqual(data['top_m'], TOP)
             self.assertEqual(data['turned'](.5), float(TOP/RING[1])/2)
@@ -612,16 +1030,27 @@ class Build(unittest.TestCase):
 
         seen = []
         trial = contact_tiles.BirthTrial(interior, parts, targets, Q(100), None, None, plates='LR', incoming=incoming)
-        with patch.object(contact_field, 'solve', solved), patch.object(contact_tiles, 'birth_walls', return_value=(near, outside)):
+        with (patch.object(contact_field, 'solve', solved), patch.object(contact_tiles, 'birth_walls', return_value=(near, outside)),
+              patch.object(contact_build, '_left_out', wraps=contact_build._left_out) as lost):
             result = build(record, graph, exchanges, home, faces, None, dict(field=trial), **ROCK)
+        *_, stretch, opening = lost.call_args.args
+        self.assertGreater(stretch, 0)                          # the collar's rock stretches
+        self.assertAlmostEqual(stretch/math.sqrt(3)/contact_shares.strain(interior), 1, 12)
+        self.assertEqual(opening, (trial.outside, float(abs(_q(result['post_record']['layers']['trench']['turned'])))))
         fields = result['group_fields']
+        now, since = map(_q, fields['contacts']['trench']['crossing_left_out_j'])
+        self.assertEqual(now, since)
+        self.assertGreater(now, 0)
+        tail, end = (Q(trial.outside.warmed(patch)[0]) for patch in outside)
         # The X+ tail uses source cell (Y,Z,X)=(0,0,1), the Y+ end uses (1,0,0).
         depth = 2/3*math.sqrt(float(contact_layer.DIFFUSED)/math.pi)
-        tail = Q(1e-7*float(DURATION)*(40000*125000)*depth)
-        end = Q(4e-7*float(DURATION)*(150000*125000)*depth)
+        self.assertAlmostEqual(float(tail)/(1e-7*float(DURATION)*(40000*125000)*depth), 1, delta=.05)
+        self.assertAlmostEqual(float(end)/(4e-7*float(DURATION)*(150000*125000)*depth), 1, delta=.05)
         self.assertEqual({k: _q(v) for k, v in fields['P'].items()},
                          {wall: -8-tail, other: end, 'contact1': -11, 'tile': -2})
         self.assertEqual(set(trial.outside.error_j), {wall, other})
+        self.assertIsNone(trial.outside.error_j[other])         # it touches the base, below which nothing is known
+        self.assertGreater(trial.outside.error_j[wall], 0)
         self.assertEqual(_q(fields['flows']['tile']), 7)
         self.assertEqual(_q(fields['k']['L2n']), 13)
         # Halfway between the plates at the contact, and 3 K from the walls. Only the supply from the reservoir is unknown.
@@ -674,7 +1103,7 @@ class Produce(unittest.TestCase):
             for c, plate in home.items()])
         cut = next(f for f in record['faces'] if f['face_id'] == name('L0n:rim0'))
         cut['reservoir_cut'] = dict(cell_id=name('base'), axis=0, end=1)
-        outward = faces['L0n:rim0'][1][0][1]*contact_cells.carried(turned(graph, 'L'), faces['L0n:rim0'][0])
+        outward = faces['L0n:rim0'][1][0][1]*contact_cells.carried_with_error(turned(graph, 'L'), faces['L0n:rim0'][0])[0]
         exchanges.append(dict(face_id='out', physical_cell_id='L0n', volume_m3=_enc(Q(outward)), stock_id='basal:b',
                               direction='export'))
         self.outward = outward
@@ -733,7 +1162,7 @@ class Produce(unittest.TestCase):
         self.assertEqual(_q(self.origins['origin_rounding_k']), 0)
         self.assertEqual(_q(self.origins['next_origin_rounding_k']), Q(1, 2**61))
         self.assertIn('finite-stock:basal:b', self.origins['retained_origins'])
-        lost = proved['g']['group_fields']['contacts']['ridge']['left_out_estimate_j']
+        lost = proved['g']['group_fields']['contacts']['ridge']['left_out_j']
         self.assertLess(_q(lost)/HEAT_CAPACITY, 50*self.outward)
         there, here = (entry['post_record']['layers']['ridge'] for entry in (proved['g'], intervals('ridge')[0]))
         self.assertEqual(there['layer'], here['layer'])

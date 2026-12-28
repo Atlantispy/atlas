@@ -8,7 +8,9 @@ import weakref
 import numpy as np
 
 from atlas_tectonics._private.integration.heat.contact_layer import CONDUCTIVITY, DURATION, Refused
-from atlas_tectonics._private.integration.heat.contact_tiles import FixedTiles
+from atlas_tectonics._private.integration.heat.contact_interior import Interior
+from atlas_tectonics._private.integration.heat.contact_tiles import FixedTiles, continuation_walls
+from .test_contact_interior import source
 
 
 def face(a, b, pair):
@@ -71,3 +73,276 @@ class Tiles(unittest.TestCase):
         watch = FixedTiles({'whole': (corners, owners)}, index, None)
         with self.assertRaises(Refused):
             watch(Step(0., 1., lambda f: -math.atan(3)*f))
+
+    def test_continuation_walls_splits_and_refusals(self):
+        interior = Interior(source())
+        interior.step = np.full(3, 150e3)
+        collar = {'c0': 0}
+        self.assertEqual(continuation_walls({}, collar, interior, Q(0), Q(0)), ([], []))
+        t1 = Q(-1, 10000)
+        y_end = 6191000.*math.tan(float(t1))
+        faces = {
+            'x_cut': (
+                np.array([[6191000., -150000., 0.], [6191000., y_end, 0.],
+                          [6191000., y_end, 150000.], [6191000., -150000., 150000.]]),
+                [('c0', 1), ('ext', -1)],
+            ),
+        }
+        near, outside = continuation_walls(faces, collar, interior, Q(-1, 20000), t1)
+        self.assertEqual(len(near), 1)
+        self.assertEqual(near[0]['y_m'], (-60000., None))
+        self.assertEqual(len(outside), 1)
+        self.assertEqual(outside[0]['y_m'], (-150000., -60000.))
+        near_ret, _ = continuation_walls(faces, collar, interior, Q(-1, 5000), t1)
+        self.assertEqual(near_ret[0]['y_m'], (-60000., None))
+        bad_cases = (
+            (Q(-2, 1000), Q(-1, 1000), 'moving strip'),
+            (Q(-1, 1000), Q(-2, 1000), 'moving strip'),
+            (Q(-1, 500000), Q(1, 500000), 'reverses across Y=0'),
+            (Q(-1, 500000), Q(0), 'retreats onto Y=0'),
+            (math.pi/2, 0., 'moving strip'),
+        )
+        for start_t, end_t, pattern in bad_cases:
+            with self.subTest(start=start_t, end=end_t), self.assertRaisesRegex(Refused, pattern):
+                continuation_walls({}, collar, interior, start_t, end_t)
+
+
+class LaterTrialTests(unittest.TestCase):
+    def _fixture(self):
+        from atlas_tectonics._private.integration.heat.contact_layer import birth_moving
+        from .test_s8_resource_restart import _DummyInterior, _collar_box_faces
+
+        record0 = birth_moving(
+            'trench', Q(1500), Q(1600), low=Q(1500), high=Q(1600),
+            inner_m=5711000, outer_m=6371000, opening=(5891000, 6191000, 300000),
+        )
+        faces, graph = _collar_box_faces()
+        index = (set(), {}, {}, {}, {}, set())
+        home = {'ext_x': 'R', 'ext_y': 'R'}
+        contact = SimpleNamespace(faces=[])
+        return record0, _DummyInterior(), faces, graph, index, home, contact
+
+    def _profile(self, outer=60.):
+        from atlas_tectonics._private.integration.heat import contact_field
+
+        return dict(
+            change=np.zeros((16, 16, 16), dtype=float),
+            need={'x+': np.zeros((16, 8)), 'z-': np.zeros((8, 16)), 'z+': np.zeros((8, 16))},
+            outer=outer,
+            degree=contact_field.DEGREE,
+        )
+
+    def test_two_interval_birth_to_later_handoff_course_lifecycle_and_budget(self):
+        import gc
+        from unittest import mock
+        from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
+        from atlas_tectonics._private.integration.heat import contact_field, contact_outer, contact_rock, contact_tiles
+        from atlas_tectonics._private.integration.heat.contact_interior import CarriedSheet
+
+        record0, s0, faces, graph, index, home, contact = self._fixture()
+        record1, s1 = dict(record0, age=1), self._fixture()[1]
+        collar = {r['cell_id']: r['index'] for r in graph['cells'] if r['kind'] == 'collar'}
+        birth = contact_tiles.BirthTrial(s0, (), lambda *_: ({}, {}), Q(100), None, None, plates='LR')
+        rec_f = CarriedSheet(s1, [s0], record1, None).field_record(record1)
+        max_pts = contact_tiles._max_tile_points(
+            contact_tiles.FixedTiles(faces, collar, None), rec_f, contact_field.DEGREE,
+        )
+        one_prof = contact_field.profile_upper_bytes(rec_f, contact_field.DEGREE)
+        birth_above = contact_field.collar_scratch_bytes(rec_f, max_tile_points=max_pts, has_carried_rock=True)
+        later_above = contact_field.collar_scratch_bytes(
+            rec_f, max_tile_points=max_pts, has_prior=True, has_carried_rock=True,
+        )
+        self.assertEqual(later_above-birth_above, one_prof)
+
+        seen, target_res = [], []
+
+        def fake_solve(rec, *, prior, since, top_m, turned, inner, rock, patches, watch, lease, cancel,
+                       degree=contact_field.DEGREE, course=contact_field._UNSET):
+            if lease is not None:
+                lease.resize(contact_field.WORKSPACE)
+            seen.append((prior, since, top_m, course, inner, turned(0.), turned(1.), active_budget.reserved_bytes))
+            return contact_field.Solved({p['key']: 0. for p in patches}, self._profile(top_m))
+
+        def spy_targets(sheet, tiles, streams):
+            target_res.append(active_budget.reserved_bytes)
+            if sheet.incoming is not None and sheet.since:
+                self.assertIs(sheet.incoming.trench.course, seen[-1][3])
+                x = sheet.interior.middle[0]
+                points = np.array([[x, 10., 0.], [x, 10., 0.]])
+                result = sheet.incoming(np.ones(2), points, np.array([.5, 1.5]), np.zeros(2))
+                expected = [contact_outer.temperature(record0, x, 10., 60., .5, -5e-7),
+                            contact_outer.temperature(record1, x, 10., 30., 1.5, -2e-6, seen[-1][3])]
+                np.testing.assert_allclose(result, expected, atol=1e-10, rtol=0)
+            return {}, {}
+
+        # Interval 0: BirthTrial unchanged.
+        active_budget = WorkBudget(contact_field.WORKSPACE+birth_above)
+        birth.budget, birth.targets = active_budget, spy_targets
+        with (mock.patch.object(contact_field, 'solve', side_effect=fake_solve),
+              mock.patch.object(contact_outer, 'changed', wraps=contact_outer.changed) as spy_changed):
+            booked0 = birth.solve(record0, Q(60), Q(-1, 1_000_000), contact, graph, index, home, faces, {},
+                                  stock_outlet_k={})
+        self.assertEqual(spy_changed.call_count, 0)
+        self.assertEqual((seen[-1][1], seen[-1][0], seen[-1][3]), (0, None, None))
+        self.assertEqual(set(booked0), {'W', 'dX', 'dS', 'm', 'stream_gap_j', 'I', 'dI', 'inner_j', 'share_bounds_k'})
+        prior_profile = birth.solved.profile
+
+        # Interval 1 (changed speed 60 -> 30): turns up to start, on appended as increment,
+        # changed() called ONCE after field_lease reservation and shared through targets.
+        exact_peak = contact_field.WORKSPACE+later_above
+        active_budget = WorkBudget(exact_peak)
+        later = contact_tiles.LaterTrial(
+            s1, (), spy_targets, Q(100), None, None, plates='LR',
+            prior_interiors=(s0,), prior_profile=prior_profile, turns=(0., -1e-6),
+            prior_travel=60., budget=active_budget, birth_entry=birth.rock.sheet.incoming,
+        )
+        book_res = []
+        orig_book = contact_rock.CarriedRock.book
+
+        def spy_book(rock_self, before):
+            book_res.append((active_budget.reserved_bytes, rock_self.course is not None))
+            return orig_book(rock_self, before)
+
+        with (mock.patch.object(contact_field, 'solve', side_effect=fake_solve),
+              mock.patch.object(contact_outer, 'changed', wraps=contact_outer.changed) as spy_changed,
+              mock.patch.object(contact_rock.CarriedRock, 'book', autospec=True, side_effect=spy_book)):
+            booked1 = later.solve(record1, Q(30), Q(-2, 1_000_000), contact, graph, index, home, faces, {},
+                                  stock_outlet_k={})
+        self.assertEqual(spy_changed.call_count, 1)
+        # The rock releases its reference after book. Targets still need the inlet.
+        self.assertEqual(book_res, [(exact_peak, True)])
+        prior_seen, since_seen, top_seen, course_seen, inner_seen, t0_seen, t1_seen, peak_seen = seen[-1]
+        self.assertIs(prior_seen, prior_profile)
+        self.assertEqual((since_seen, top_seen), (1, Q(30)))
+        self.assertIsNotNone(course_seen)
+        self.assertIsNone(later.rock.course)
+        self.assertEqual((later.rock.since, later.rock.prior_travel), (1, 60.))
+        self.assertEqual(later.outside.turn_span, (-3e-6, 0.))
+        self.assertAlmostEqual(t0_seen, -1e-6, places=15)
+        self.assertAlmostEqual(t1_seen, -3e-6, places=15)
+        self.assertIsInstance(inner_seen, CarriedSheet)
+        self.assertEqual(peak_seen, exact_peak)
+        self.assertIsNone(inner_seen.incoming)
+        self.assertEqual(target_res[-1], (exact_peak-one_prof)+contact_field.profile_bytes(later.solved.profile))
+        self.assertEqual(set(booked1), set(booked0))
+        del birth.solved, later.solved
+        gc.collect()
+        self.assertEqual(active_budget.reserved_bytes, 0)
+
+        # Constant speed (60 -> 60): changed() called ONCE, course=None passed explicitly so
+        # contact_field.solve's _UNSET sentinel skips a second call.
+        active_budget = WorkBudget(exact_peak)
+        later_const = contact_tiles.LaterTrial(
+            s1, (), spy_targets, Q(100), None, None, plates='LR',
+            prior_interiors=(s0,), prior_profile=prior_profile, turns=(0., 0.),
+            prior_travel=60., budget=active_budget,
+        )
+        with (mock.patch.object(contact_field, 'solve', side_effect=fake_solve),
+              mock.patch.object(contact_outer, 'changed', wraps=contact_outer.changed) as spy_changed):
+            later_const.solve(record1, Q(60), Q(0), contact, graph, index, home, faces, {})
+        self.assertEqual(spy_changed.call_count, 1)
+        self.assertIsNone(seen[-1][3])
+        self.assertIsNone(later_const.rock.course)
+        del later_const.solved
+        gc.collect()
+        self.assertEqual(active_budget.reserved_bytes, 0)
+
+        # exact_peak - 1 MUST fail BEFORE contact_outer.changed() runs, leaking 0 bytes.
+        tight_budget = WorkBudget(exact_peak-1)
+        later_tight = contact_tiles.LaterTrial(
+            s1, (), spy_targets, Q(100), None, None, plates='LR',
+            prior_interiors=(s0,), prior_profile=prior_profile, turns=(0., 0.),
+            prior_travel=60., budget=tight_budget,
+        )
+        with (mock.patch.object(contact_field, 'solve', side_effect=fake_solve),
+              mock.patch.object(contact_outer, 'changed', wraps=contact_outer.changed) as spy_changed):
+            with self.assertRaises(MemoryLimitError):
+                later_tight.solve(record1, Q(30), Q(0), contact, graph, index, home, faces, {})
+        self.assertEqual(spy_changed.call_count, 0)
+        self.assertEqual(tight_budget.reserved_bytes, 0)
+        self.assertFalse(hasattr(later_tight, 'solved'))
+
+        # Refusal inside solve leaks 0 bytes.
+        def failing_solve(*args, **kwargs):
+            if kwargs.get('lease') is not None:
+                kwargs['lease'].resize(contact_field.WORKSPACE)
+            raise Refused('synthetic continuation refusal')
+
+        ref_budget = WorkBudget(1 << 30)
+        later_ref = contact_tiles.LaterTrial(
+            s1, (), spy_targets, Q(100), None, None, plates='LR',
+            prior_interiors=(s0,), prior_profile=prior_profile, turns=(0., 0.),
+            prior_travel=60., budget=ref_budget,
+        )
+        with mock.patch.object(contact_field, 'solve', side_effect=failing_solve):
+            with self.assertRaisesRegex(Refused, 'synthetic continuation refusal'):
+                later_ref.solve(record1, Q(30), Q(0), contact, graph, index, home, faces, {})
+        self.assertIsNone(later_ref.rock.course)
+        self.assertEqual(ref_budget.reserved_bytes, 0)
+        self.assertFalse(hasattr(later_ref, 'solved'))
+
+    def test_contact_field_course_unset_sentinel_and_required_prior_travel(self):
+        from unittest import mock
+        from atlas_tectonics._private.integration.heat import contact_field, contact_outer, contact_tiles
+
+        record0, s0, faces, graph, index, home, contact = self._fixture()
+        record1, s1 = dict(record0, age=1), self._fixture()[1]
+        prof = self._profile(60.)
+
+        # prior_travel is required keyword-only; course/turned options were removed.
+        with self.assertRaises(TypeError):
+            contact_tiles.LaterTrial(
+                s1, (), lambda *_: ({}, {}), Q(100), None, None, plates='LR',
+                prior_interiors=(s0,), prior_profile=prof, turns=(0., 0.),
+            )
+        for removed in ('course', 'turned'):
+            with self.assertRaises(TypeError):
+                contact_tiles.LaterTrial(
+                    s1, (), lambda *_: ({}, {}), Q(100), None, None, plates='LR',
+                    prior_interiors=(s0,), prior_profile=prof, turns=(0., 0.),
+                    prior_travel=60., **{removed: None},
+                )
+
+        # Explicit course=None bypasses contact_outer.changed() inside contact_field.solve;
+        # omitting course (default _UNSET) invokes contact_outer.changed() once.
+        dummy_lease = SimpleNamespace(resize=lambda n: None)
+        rec = dict(record1, opening=record0['opening'])
+        with (mock.patch.object(contact_outer, 'changed', return_value=None) as spy_changed,
+              mock.patch.object(contact_field, '_Case', side_effect=Refused('stop_after_changed'))):
+            with self.assertRaisesRegex(Refused, 'stop_after_changed'):
+                contact_field.solve(rec, prior=prof, since=1, top_m=60., turned=lambda f: 0.,
+                                    inner=None, rock=None, patches=[], watch=None, lease=dummy_lease,
+                                    cancel=None, course=None)
+            self.assertEqual(spy_changed.call_count, 0)
+            with self.assertRaisesRegex(Refused, 'stop_after_changed'):
+                contact_field.solve(rec, prior=prof, since=1, top_m=60., turned=lambda f: 0.,
+                                    inner=None, rock=None, patches=[], watch=None, lease=dummy_lease,
+                                    cancel=None)
+            self.assertEqual(spy_changed.call_count, 1)
+
+    def test_later_trial_delegates_refusals_to_sheet_beyond_and_walls(self):
+        from atlas_tectonics._private.integration.heat import contact_tiles
+
+        record0, s0, faces, graph, index, home, contact = self._fixture()
+        record1, s1 = dict(record0, age=1), self._fixture()[1]
+        prof = self._profile(60.)
+        cases = (
+            (dict(prior_interiors=(s0,), prior_profile=prof, turns=(0., 0.), prior_travel=60.),
+             record0, Q(0), 'BirthSheet'),
+            (dict(prior_interiors=(), prior_profile=prof, turns=(0., 0.), prior_travel=60.),
+             record1, Q(0), 'stage history'),
+            (dict(prior_interiors=(s0,), prior_profile=prof, turns=(0.,), prior_travel=60.),
+             record1, Q(0), 'turns history'),
+            (dict(prior_interiors=(s0,), prior_profile=prof, turns=(), prior_travel=60.),
+             record1, Q(0), 'turns history'),
+            (dict(prior_interiors=(s0,), prior_profile=prof, turns=(0., -1e-5), prior_travel=60.),
+             record1, Q(2, 100000), 'reverses across Y=0'),
+            (dict(prior_interiors=(s0,), prior_profile=prof, turns=(0., 1e-5), prior_travel=60.),
+             record1, Q(-1, 100000), 'retreats onto Y=0'),
+        )
+        for kwargs, rec, on, pattern in cases:
+            trial = contact_tiles.LaterTrial(
+                s1, (), lambda *_: ({}, {}), Q(100), None, None, plates='LR', **kwargs,
+            )
+            with self.subTest(pattern=pattern), self.assertRaisesRegex(Refused, pattern):
+                trial.solve(rec, Q(30), on, contact, graph, index, home, faces, {})
