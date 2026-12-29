@@ -166,7 +166,9 @@ The optional [contact layer](../tectonics/docs/CONTACT_HEAT.md) represents the t
 
 For active layers, implicit upwind transport allocates the anomaly to cells and finite stocks. The direct heat solve advances the remaining background with the contact closed, then incorporates the layer's signed face transfers once. The [regional workflow](../tectonics/src/atlas_tectonics/integration/coupling/regional_workflow.py) can retire an unresolved group and retry from the prior state. A completed interval can therefore contain fewer resolved contacts than it started with. Inspect the active and retired records before interpreting a result.
 
-The [restart fixture](../tectonics/tests/integration/test_s8_resource_restart.py) covers stored heat shares and origins. Coupled continuation also needs the temperature field at the regional walls. The [published assessment](https://github.com/Atlantispy/atlas/issues/138#issuecomment-8132192025) leaves both moving contacts unresolved.
+The [regional handoff](../tectonics/src/atlas_tectonics/_private/integration/heat/contact_build.py#L744) stores a solved collar profile and, at birth, the history needed to initialise a later wall calculation. The [restart fixture](../tectonics/tests/integration/test_s8_resource_restart.py) covers heat shares and origins. [Separate wall tests](../tectonics/tests/integration/test_contact_wall_restart.py) recover the encoded history and reproduce selected wall calculations. A live two-interval comparison through the coupled solver remains open for both moving contacts.
+
+The [error assessment](../tectonics/src/atlas_tectonics/_private/integration/heat/contact_score.py#L456) separates heat crossing the interface, heat carried into a sink and cell temperature errors expressed in joules. Estimates of omitted heat carry `bound=False`. They cannot certify a temperature or a flux. The [contact chapter](../tectonics/docs/CONTACT_HEAT.md#what-the-error-estimates-cover) gives the time limits and wall assumptions.
 
 ### Composed spatial solve
 

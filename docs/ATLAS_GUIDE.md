@@ -96,7 +96,9 @@ Imagine two blocks of rock with the same average temperature. One has a hot skin
 
 In one Atlas experiment, heat spreads a characteristic distance of about 280 metres in 3,000 years. A single cell in the regional map can be much wider. An optional calculation keeps a finer temperature profile on each side of the contact. It tracks heat passing between the plates and heat travelling with the rock. While it does so, the main heat calculation closes that route so the same heat cannot cross twice.
 
-In a controlled two-step example, Atlas saved the heat history, reopened it and obtained the same answer as an uninterrupted calculation. The experiment still needs to establish how much heat crosses the walls of the detailed region when rock enters slowly. The full moving-contact calculation remains inactive. [See the contact experiment and its limits](../tectonics/docs/CONTACT_HEAT.md).
+The edge of the detailed region matters too. Rock entering through a wall brings heat with it. Heat can also spread through that wall while the rock hardly moves. Atlas now estimates how much heat the calculation may have missed in individual cells, across a trench and in sinking rock. An estimate can flag a problem without telling us the largest possible error.
+
+In a controlled two-step example, Atlas reopened the saved heat history and got the same answer as an uninterrupted calculation. It can now also save the temperature profile at the walls. The full moving-contact calculation remains inactive. We still need to compare two complete steps with and without a restart, keeping both contacts active. [See the contact experiment and its limits](../tectonics/docs/CONTACT_HEAT.md).
 
 ### How deep should an old ocean be?
 

@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev804 - 2026-12-29
+
+### Documentation
+
+- Explain how Atlas initialises moving plate contacts and saves the collar temperature profile for restart.
+- Clarify why estimates of omitted heat are not error bounds and why missing estimates leave uncertainty unresolved.
+- Describe the restart tests and the outstanding comparison of uninterrupted and restarted runs with both moving contacts active.
+
 ## 0.1.0.dev803 - 2026-12-28
 
 ### Added
