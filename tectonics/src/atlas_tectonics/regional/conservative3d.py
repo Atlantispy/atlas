@@ -96,6 +96,10 @@ class P1DiscMass:
         if not np.all(np.isfinite(m)):
             raise ValueError('inverse-viscosity P1 pressure mass is not finite')
         self._L = np.linalg.cholesky(m)
+        self.factor_bytes = self._L.nbytes
+
+    def nbytes(self):
+        return 0
 
     def solve(self, r):
         b = np.asarray(r, dtype=float).reshape(self._L.shape[0], 4)

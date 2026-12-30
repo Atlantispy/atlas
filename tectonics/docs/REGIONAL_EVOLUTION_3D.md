@@ -44,7 +44,7 @@ and `endpoint_from_sources` for the last:
 1. Solve mechanics and its local rheology together at the starting state.
    The invariant is `sqrt(D:D/2)` with `D=sym(grad u)`, including all three axes.
    Fixed-point iteration must reach a maximum log-viscosity change of `1e-8`
-   within 32 iterations, in addition to the retained force/work residual gates.
+   within 32 iterations (96 for power-law creep without plasticity), in addition to the retained force/work residual gates.
    Those gates are relative to their own operands (see
    [solving and safe reuse](REGIONAL_MECHANICS_3D.md#solving-and-safe-reuse)), so
    the mechanical scales chosen here change conditioning, not acceptance. Each

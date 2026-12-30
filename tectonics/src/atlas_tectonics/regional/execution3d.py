@@ -149,10 +149,11 @@ class _SharedPreparation:
     the multigrid candidate, masks, patterns and transfers). Its key is checked
     against the new plan's cells, scaled dimensions, boundary pattern and method.
     """
-    __slots__ = ('key', 'mesh', 'B', 'geometry')
+    __slots__ = ('key', 'mesh', 'B', 'geometry', 'pressure_constant')
 
-    def __init__(self, key, mesh, B, geometry):
+    def __init__(self, key, mesh, B, geometry, pressure_constant):
         self.key, self.mesh, self.B, self.geometry = key, mesh, B, geometry
+        self.pressure_constant = pressure_constant
 
 
 class PreparedRegionalStokes3D:
@@ -228,8 +229,6 @@ class PreparedRegionalStokes3D:
             if type(_shared) is _SharedPreparation and _shared.key[-1] != method:
                 _shared = None                  # prepared for the other method: nothing is shared
         self._method = method
-        if method == 'multigrid' and pressure_space == 'p1-disc':
-            raise TectonicsError("method='multigrid' does not support pressure_space='p1-disc'")
         self._reused = _shared is not None
         self._stats = dict(solves=0, result_hits=0, coupling_response_hits=0,
                            factorizations=0, krylov_iterations=0)
@@ -258,7 +257,10 @@ class PreparedRegionalStokes3D:
                 if method == 'multigrid':
                     projected['structure'] += cell_bytes            # what the realised structure may use
             elif pressure_space == 'p1-disc':
-                self._retain(conservative3d.p1_disc_assembly_bytes(nc), 'regional3d-cell-pressure')
+                cell_bytes = conservative3d.p1_disc_assembly_bytes(nc)
+                self._retain(cell_bytes, 'regional3d-cell-pressure')
+                if method == 'multigrid':
+                    projected['structure'] += cell_bytes
             entries = 3*math.prod(5*n+1 for n in cells)             # divergence matrix
             if pressure_space == 'q1-p0':
                 entries += 81*nc                                    # and its cell rows
@@ -280,14 +282,19 @@ class PreparedRegionalStokes3D:
             if method == 'multigrid':
                 # No assembled velocity block: the divergence matrix is geometric.
                 self._A = self._pd = None
-                self._B = (sparse.csr_matrix((mesh._b_data, mesh._b_indices, mesh._b_ptr),
-                           shape=(mesh.np, 3*mesh.nv)) if _shared is None else _shared.B)
-                self._pw = np.array(mesh._pressure_weights)
+                if _shared is not None:
+                    self._B = _shared.B
+                elif pressure_space != 'p1-disc':
+                    self._B = sparse.csr_matrix((mesh._b_data, mesh._b_indices, mesh._b_ptr),
+                                                shape=(mesh.np, 3*mesh.nv))
+                if pressure_space != 'p1-disc':
+                    self._pw = np.array(mesh._pressure_weights)
             else:
                 with _native_lease():
                     self._A, self._B, self._pw, self._pd = mesh.assemble(eta, cancel=cancel)
-            self._pressure_constant = np.ones(mesh.np)
-            if pressure_space == 'q1-p0':
+            if pressure_space == 'q1':
+                self._pressure_constant = np.ones(mesh.np)
+            elif pressure_space == 'q1-p0':
                 if method == 'multigrid' and _shared is not None:
                     # The shared divergence matrix already has its cell rows.
                     self._pw, self._pressure_constant = conservative3d.pressure_basis(mesh, self._pw)
@@ -295,7 +302,10 @@ class PreparedRegionalStokes3D:
                     self._B, self._pw, self._pressure_constant = conservative3d.enrich(mesh, self._B, self._pw)
                 self._pd = None
             elif pressure_space == 'p1-disc':
-                self._B, self._pw, self._pressure_constant = conservative3d.p1_disc_divergence(mesh)
+                if method == 'multigrid' and _shared is not None:
+                    self._pressure_constant = _shared.pressure_constant
+                else:
+                    self._B, self._pw, self._pressure_constant = conservative3d.p1_disc_divergence(mesh)
                 self._pd = None
             self._pressure_dofs = self._B.shape[0]
             coord = mesh.velocity_coordinates
@@ -329,7 +339,10 @@ class PreparedRegionalStokes3D:
             self._physical = not self._gauge or physical_mean_pressure_pa is not None
             self._mean = physical_mean_pressure_pa
             # q1-p0: the physical integral of a function, not a sum of coefficients.
-            self._w = self._pw/np.sum(self._pw[:mesh.np] if pressure_space == 'q1-p0' else self._pw)
+            if pressure_space == 'p1-disc' and method == 'multigrid' and _shared is not None:
+                self._w = _shared.geometry.w
+            else:
+                self._w = self._pw/np.sum(self._pw[:mesh.np] if pressure_space == 'q1-p0' else self._pw)
             if method == 'multigrid':
                 self._prepare_multigrid(eta, pattern, projected, _shared, cancel)
             else:
@@ -380,7 +393,8 @@ class PreparedRegionalStokes3D:
                 self._P = LinearOperator(self._K.shape, matvec=self._precondition, dtype=float) if method == 'gmres' else None
             self._stats['factorizations'] = 1
             self._shared = _SharedPreparation(key, mesh, self._B if method == 'multigrid' else None,
-                                              self._mg.geometry if method == 'multigrid' else None)
+                                              self._mg.geometry if method == 'multigrid' else None,
+                                              self._pressure_constant if method == 'multigrid' and pressure_space == 'p1-disc' else None)
             self._definition = dict(schema='atlas.regional3d-plan.v1', cells=list(cells),
                 lengths_m=list(lengths), scales=asdict(scales), reference_viscosity_pa_s=eta0,
                 viscosity_sha256=_digest_array(self._eta), boundary_types=pattern,
@@ -409,6 +423,8 @@ class PreparedRegionalStokes3D:
                                                   levels=self._mg.levels())
                 if pressure_space == 'q1-p0':
                     self._definition['solver']['schur'] = multigrid3d.CELL_PRESSURE_SCHUR
+                elif pressure_space == 'p1-disc':
+                    self._definition['solver']['schur'] = multigrid3d.P1_DISC_SCHUR
             self.plan_id = _hash(content_record(self._definition))
             self._verify()
             self._stats['prepare_seconds'] = perf_counter()-start
@@ -495,7 +511,8 @@ class PreparedRegionalStokes3D:
         mesh = self._mesh
         with _native_lease():
             _cancel(cancel)
-            geometry = (multigrid3d.StructuredGeometry(mesh, pattern, self._fixed, self._free, self._B, cancel, self._w)
+            geometry = (multigrid3d.StructuredGeometry(mesh, pattern, self._fixed, self._free, self._B, cancel,
+                                                       self._w, self._pressure_space)
                         if shared is None else shared.geometry)
             allowance = multigrid3d.factor_allowance(geometry)
             self._retain(allowance, 'regional3d-multigrid-factor')

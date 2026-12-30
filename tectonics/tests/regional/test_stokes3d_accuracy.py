@@ -24,7 +24,7 @@ from atlas_tectonics.regional.execution import RegionalMechanicsScales
 
 from tests.fixtures.seeded_world_fixtures import world
 from tests.fixtures.regional_execution3d_fixtures import (
-    _RegionalExecutionAssertions, _process_memory, pattern, prepare, quadrature, request, solve, zeros,
+    _RegionalExecutionAssertions, _process_memory, jump_field, pattern, prepare, quadrature, request, solve, zeros,
 )
 
 
@@ -53,21 +53,9 @@ def _smooth(points, contrast, *, velocity_only=False):
 
 def _jump(points, contrast, *, velocity_only=False):
     """At x=1/2 the pressure jumps but normal and shear traction agree."""
-    pi = np.pi
     x, _, z = np.moveaxis(points, -1, 0)
-    eta = np.where(x < .5, 1., contrast)
-    a = pi*(x-.5)
-    phi = np.sin(a)/pi+(np.cos(a)-1)/eta
-    derivative = np.cos(a)-pi*np.sin(a)/eta
-    sz, cz = np.sin(pi*z), np.cos(pi*z)
-    u = np.stack((phi*cz, np.zeros_like(x), -derivative*sz/pi), axis=-1)
-    if velocity_only:
-        return u
-    p = 2*eta*derivative*cz+np.cos(pi*x)*sz
-    # phi'' + pi^2 phi = -pi^2/eta on both sides.
-    force = np.stack((-pi**2*cz-pi*np.sin(pi*x)*sz, np.zeros_like(x),
-                      -4*pi*eta*derivative*sz+pi*np.cos(pi*x)*cz), axis=-1)
-    return u, p, eta, force
+    field = jump_field(x-.5, z, contrast=contrast, phase_x=x, velocity_only=velocity_only)
+    return field if velocity_only else field[:4]
 
 
 def _flow(result, weights, eta, budget):
@@ -369,7 +357,7 @@ class StokesAccuracy(_RegionalExecutionAssertions, unittest.TestCase):
                 velocity = _smooth(plan.coordinates('velocity')/source[4], 10, velocity_only=True)
                 args = (plan, coupled, 0., velocity, zeros())
                 inputs = request(epoch_id=sphere.network.epoch_id, parent_state_id=moving.moving_id)
-                with mock.patch.object(strength, 'MAX_ITERATIONS', 1):
+                with mock.patch.object(strength, 'POWER_LAW_MAX_ITERATIONS', 1):
                     with self.assertRaisesRegex(strength.RadialStrengthRefused, 'did not converge'):
                         strength.solve_radial_strength(*args, **inputs)
                 result = strength.solve_radial_strength(*args, **inputs)

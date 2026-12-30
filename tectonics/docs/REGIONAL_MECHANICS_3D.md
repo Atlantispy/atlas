@@ -674,7 +674,9 @@ tangential pressure continuity locks pressure and stress gradients,
 block-diagonal `1/eta`-weighted 4x4 Cholesky pressure-mass preconditioner
 (`P1DiscMass`). `method='auto'` routes `p1-disc` to assembled `gmres`
 (reserving `p1_disc_assembly_bytes(nc)` under `regional3d-cell-pressure`);
-`method='multigrid'` refuses `p1-disc` before reserving memory. Snapshots
+explicit `method='multigrid'` uses the same blocks (128 bytes per brick for
+the factors) without a sparse Q1 pressure factorisation. Joined intervals
+retain `q1-p0`. Snapshots
 publish `relative_pressure_p1_coefficients_pa` and `relative_pressure_q_pa`
 without synthetic nodal pressure arrays, and omit
 `physical_pressure_p1_coefficients_pa` when a Q1 `pressure_reference_pa` or

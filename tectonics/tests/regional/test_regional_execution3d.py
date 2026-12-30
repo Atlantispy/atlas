@@ -17,6 +17,7 @@ import numpy as np
 from numpy.testing import assert_allclose, assert_array_equal
 
 from atlas_tectonics.regional import execution3d as regional_execution3d
+from atlas_tectonics.regional.solver_selection3d import multigrid_bytes
 from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics.regional.execution import RegionalMechanicsScales
 from atlas_tectonics.regional.execution3d import SIDES
@@ -685,14 +686,32 @@ class DiscontinuousP1PressureTests(_RegionalExecutionAssertions, unittest.TestCa
 
     def test_p1_disc_net_flux_neutral_and_contracts(self):
         budget = WorkBudget(1 << 30)
-        with self.assertRaisesRegex(TectonicsError, 'does not support'):
-            prepare(cells=(2, 2, 2), method='multigrid', pressure_space='p1-disc', budget=budget)
-        self.assertEqual(budget.reserved_bytes, 0)
+        mg_budget = WorkBudget(1 << 30)
+        cells = (4, 2, 4)
+        q = quadrature(cells)
+        eta = np.where(q[..., 0] < .5, 1., 1e4)
+        with prepare(cells=cells, eta=eta, method='direct', pressure_space='p1-disc', budget=mg_budget) as direct:
+            boundary = cross_shear(direct.coordinates('velocity'))
+            reference = solve(direct, velocity=boundary)
+        with prepare(cells=cells, method='multigrid', pressure_space='p1-disc', budget=mg_budget) as mg:
+            self.assertEqual(mg.method, 'multigrid')
+            self.assertIn('4x4 Cholesky', mg.descriptor()['solver']['schur'])
+            self.assertIsNone(mg._mg.geometry.mass_rows)
+            self.assertIsNone(mg._mg.geometry.mass_cols)
+            self.assertIsNone(mg._mg._pgather)
+            with mg.with_viscosity(eta, material_source='updated', release=True) as next_mg:
+                self.assertTrue(next_mg.statistics()['geometry_reused'])
+                result = solve(next_mg, velocity=boundary)
+                self.assert_gates(result)
+                for name in ('velocity_m_s', 'relative_pressure_q_pa'):
+                    expected = reference.array(name)
+                    assert_allclose(result.array(name), expected, rtol=0., atol=1e-8*np.max(np.abs(expected)))
+        self.assertEqual(mg_budget.reserved_bytes, 0)
 
         with prepare(cells=(2, 2, 2), method='auto', pressure_space='p1-disc', budget=budget) as plan:
             self.assertEqual(plan.method, 'gmres')
             sel = plan.solver_selection()
-            self.assertIn('multigrid does not support discontinuous linear pressure', sel['unsupported'])
+            self.assertIn('multigrid must be requested by name for discontinuous linear pressure', sel['unsupported'])
             self.assertEqual(sel['admission']['gmres']['bytes'], budget.peak_reserved_bytes)
             xyz = plan.coordinates('velocity')
             neutral = np.zeros_like(xyz)
@@ -717,7 +736,7 @@ class DiscontinuousP1PressureTests(_RegionalExecutionAssertions, unittest.TestCa
                           plain_res.descriptor()['pressure_field_support'])
 
         results = {}
-        for method in ('direct', 'gmres'):
+        for method in ('direct', 'gmres', 'multigrid'):
             with prepare(cells=(2, 2, 2), method=method, pressure_space='p1-disc',
                          physical_mean_pressure_pa=11., pressure_reference_pa=p_ref,
                          pressure_reference_source='synthetic-q1', pressure_load_partition='full',
@@ -741,8 +760,19 @@ class DiscontinuousP1PressureTests(_RegionalExecutionAssertions, unittest.TestCa
                 assert_allclose(phys_q, expected_q, rtol=1e-10, atol=1e-10)
                 assert_allclose(res.array('velocity_m_s'), 0., atol=1e-10)
                 results[method] = res
-        assert_allclose(results['gmres'].array('physical_pressure_q_pa'),
-                        results['direct'].array('physical_pressure_q_pa'), rtol=1e-10, atol=1e-10)
+        for method in ('gmres', 'multigrid'):
+            assert_allclose(results[method].array('physical_pressure_q_pa'),
+                            results['direct'].array('physical_pressure_q_pa'), rtol=1e-10, atol=1e-10)
+
+    def test_p1_disc_multigrid_reservation(self):
+        budget = WorkBudget(1 << 30)
+        sides = pattern()
+        sides['z0'] = ('traction',)*3
+        with prepare(cells=(4, 4, 4), boundary=sides, method='multigrid', pressure_space='p1-disc', budget=budget):
+            self.assertEqual(budget.peak_reserved_bytes, multigrid_bytes((4,)*3, (.25,)*3, sides, 'p1-disc'))
+        self.assertEqual(budget.reserved_bytes, 0)
+        self.assertLess(multigrid_bytes((32,)*3, (1/32,)*3, sides, 'p1-disc'),
+                        multigrid_bytes((32,)*3, (1/32,)*3, sides, 'q1-p0'))
 
     def test_closed_hydrostatic_lift_respects_physical_datum(self):
         """Closed all-velocity box + analytic hydrostatic lift publishes physical fields only when a datum is declared."""

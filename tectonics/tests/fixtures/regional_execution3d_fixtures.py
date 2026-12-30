@@ -23,6 +23,46 @@ def quadrature(cells=(2, 2, 2), lengths=(1., 1., 1.)):
     return (index[:, None, :]+(reference[None, :, :]+1)/2)*spacing
 
 
+def jump_field(xi, z_local, *, contrast=10_000., phase_x=None, velocity_only=False):
+    """Continuous traction at xi=0, with pressure phase in local or box coordinates."""
+    pi = np.pi
+    eta = np.where(xi < 0, 1., contrast)
+    a, b = pi*xi, pi*z_local
+    sx, cx = np.sin(a), np.cos(a)
+    sz, cz = np.sin(b), np.cos(b)
+    phi = sx/pi+(cx-1)/eta
+    derivative = cx-pi*sx/eta
+    zero = np.zeros_like(xi)
+    velocity = np.stack((phi*cz, zero, -derivative*sz/pi), axis=-1)
+    if velocity_only:
+        return velocity
+    if phase_x is not None:
+        phase = pi*phase_x
+        sx, cx = np.sin(phase), np.cos(phase)
+    amplitude = 2*eta*derivative
+    normal = amplitude*cz
+    pressure = normal+cx*sz
+    force = np.stack((-pi**2*cz-pi*sx*sz, zero,
+                      -2*pi*amplitude*sz+pi*cx*cz), axis=-1)
+    # phi'' + pi^2 phi = -pi^2/eta, so the shear is independent of viscosity.
+    stress = np.zeros((*xi.shape, 3, 3))
+    stress[..., 0, 0] = normal
+    stress[..., 2, 2] = -normal
+    stress[..., 0, 2] = stress[..., 2, 0] = pi*sz
+    return velocity, pressure, eta, force, stress
+
+
+def traceless_deviatoric_stress(result):
+    stress = result.array('extra_plus_viscous_stress_pa')
+    trace = np.trace(stress, axis1=-2, axis2=-1)
+    return stress-(trace/3)[..., None, None]*np.eye(3)
+
+
+def max_cell_outflow(result, weights):
+    div = np.trace(result.array('velocity_gradient_s_inv'), axis1=-2, axis2=-1)
+    return float(np.max(abs(div @ weights)))
+
+
 def prepare(*, cells=(2, 2, 2), lengths=(1., 1., 1.), eta=2., boundary=None, **kwargs):
     defaults = dict(scales=RegionalMechanicsScales(1., 1.), reference_viscosity_pa_s=2.,
                     frame_id='synthetic-Cartesian-right-handed', vertical_datum='box-bottom-z-zero',

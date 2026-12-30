@@ -199,7 +199,9 @@ class PreparedRegionalEvolution3D:
                 projection=dict(divergence_rtol=divergence_rtol,
                     max_velocity_correction_m_s=max_velocity_correction_m_s,
                     max_relative_correction=max_relative_correction),
-                constitutive_log_tolerance=1e-8, constitutive_max_iterations=32,
+                constitutive_log_tolerance=1e-8,
+                constitutive_max_iterations=(32 if radial_constitutive is None
+                                             else radial.max_iterations_for(radial_constitutive)),
                 constitutive_start='zero strain rate at every mechanical solve',
                 pressure='dynamic relative to removed reference hydrostatics',
                 sampling='piecewise-constant cell temperature/composition/damage; Gauss-point depth and strain',

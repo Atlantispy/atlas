@@ -133,9 +133,11 @@ def multigrid_bytes(cells, spacing, pattern, pressure_space='q1'):
         levels += 1
         shape, free = coarse_shape, coarse
         coords = [c[k] for c, k in zip(coords, keeps)]
+    nc = math.prod(cells)
     geometry = SimpleNamespace(levels=[dict(free=range(free))] if levels else [], free1=range(fine),
-                               np=int(np.prod(np.asarray(cells)+1)))
-    enrichment = conservative3d.assembly_bytes(math.prod(cells)) if pressure_space == 'q1-p0' else 0
+                               np=int(np.prod(np.asarray(cells)+1)), nc=nc, pressure_space=pressure_space)
+    enrichment = (conservative3d.assembly_bytes(nc) if pressure_space == 'q1-p0'
+                  else conservative3d.p1_disc_assembly_bytes(nc) if pressure_space == 'p1-disc' else 0)
     return projected['structure']+projected['work']+enrichment+multigrid3d.factor_allowance(geometry)
 
 
@@ -143,7 +145,7 @@ def unsupported(features, pressure_space='q1'):
     """Reasons the workload lies outside multigrid's shown range (empty inside it)."""
     reasons = []
     if pressure_space == 'p1-disc':
-        reasons.append('multigrid does not support discontinuous linear pressure')
+        reasons.append('multigrid must be requested by name for discontinuous linear pressure')
     elif pressure_space != 'q1':
         reasons.append('multigrid must be requested by name for enriched pressure')
     contrast, aspect = features['log10_viscosity_contrast'], features['element_aspect']

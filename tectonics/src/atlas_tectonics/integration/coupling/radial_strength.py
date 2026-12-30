@@ -4,6 +4,7 @@ This is a same-time constitutive/mechanical adapter, not a plastic-history
 transport law. Hydrostatic radial stress is never substituted for mean stress.
 SPDX-License-Identifier: AGPL-3.0-only
 """
+from contextlib import ExitStack
 from dataclasses import asdict, dataclass
 from fractions import Fraction
 import math
@@ -17,6 +18,7 @@ from atlas_tectonics.integration.heat import patch_heat as H
 from atlas_tectonics.integration import support as U
 from . import regional_evolution as O
 from atlas_tectonics._validation import TectonicsError
+from atlas_tectonics.mechanics.anderson import AndersonPolicy, _propose, history_bytes
 from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
 from atlas_tectonics.regional.execution3d import _array, _cancel
 from atlas_tectonics.integration.resources import select_budget
@@ -26,6 +28,8 @@ RESPONSE = 'atlas.radial-strength-response.v1'
 YIELD = 'atlas.drucker-prager-3d-middle-circumscribed.v1'
 LOG_TOL = 1e-8                 # Existing regional constitutive same-state gate.
 MAX_ITERATIONS = 32           # Existing regional evolution iteration ceiling.
+POWER_LAW_MAX_ITERATIONS = 96
+POWER_LAW_ANDERSON = AndersonPolicy(coefficient_l1_limit=40.0)
 FAMILY = 'radial-3d-creep-plastic'
 PLASTIC_HISTORY = 'radial_plastic_kappa'
 
@@ -309,6 +313,15 @@ class RadialStrengthResult:
     constitutive_log_residual: float
 
 
+def max_iterations_for(source) -> int:
+    if any(m.plastic_viscosity_pa_s is not None for m in source._materials):
+        return MAX_ITERATIONS
+    if any(k == 'n' and v != 1.0
+           for creep in source._creep for item in creep.mechanisms for k, v in item):
+        return POWER_LAW_MAX_ITERATIONS
+    return MAX_ITERATIONS
+
+
 def solve_radial_strength(plan, source, body_force_n_m3, velocity_m_s, traction_pa, *,
         parent_state_id, epoch_id, time_s, force_source, boundary_source, coupling=None, cancel=None,
         hydrostatic_lift=None, residual_body_force_n_m3=None):
@@ -324,10 +337,20 @@ def solve_radial_strength(plan, source, body_force_n_m3, velocity_m_s, traction_
                    force_source=force_source, boundary_source=boundary_source, cancel=cancel)
     if hydrostatic_lift is not None or residual_body_force_n_m3 is not None:
         request.update(hydrostatic_lift=hydrostatic_lift, residual_body_force_n_m3=residual_body_force_n_m3)
+    max_iters = max_iterations_for(source)
+    accelerate = max_iters != MAX_ITERATIONS
     current = plan
     try:
-        with plan._resource.reserve(65536+32768*len(source._materials), category='radial-strength-mechanics'):
-            for iteration in range(1, MAX_ITERATIONS+1):
+        with ExitStack() as stack:
+            stack.enter_context(plan._resource.reserve(
+                65536+32768*len(source._materials), category='radial-strength-mechanics'))
+            if accelerate:
+                policy = POWER_LAW_ANDERSON
+                stack.enter_context(plan._resource.reserve(
+                    history_bytes(plan._eta.size, policy), category='anderson-history'))
+                images, errors = [], []
+                best_diff, last_was_anderson = math.inf, False
+            for iteration in range(1, max_iters+1):
                 if coupling is None:
                     solved = current.solve(body_force_n_m3, velocity_m_s, traction_pa, **request)
                 else:
@@ -353,7 +376,9 @@ def solve_radial_strength(plan, source, body_force_n_m3, velocity_m_s, traction_
                 response = evaluate_radial_strength(source, strain, pressure,
                                                     budget=plan._resource, cancel=cancel)
                 eta = response.array('viscosity_pa_s')
-                difference = float(np.max(np.abs(np.log(eta)-np.log(current._eta))))
+                log_new = np.log(eta)
+                residual = log_new-np.log(current._eta)
+                difference = float(np.max(np.abs(residual)))
                 if difference <= LOG_TOL:
                     fields = {k: response.array(k) for k in response.array_names}
                     fields['native_viscosity_pa_s'] = current._eta
@@ -364,9 +389,36 @@ def solve_radial_strength(plan, source, body_force_n_m3, velocity_m_s, traction_
                         volume_map_id=meta['volume_map_id'], numerical_trace='pressure corrected to -tr(sigma)/3; '
                         'numerical volumetric viscous work is separate, not plastic/creep heat'), fields)
                     return RadialStrengthResult(solved, response, iteration, difference)
+                if iteration == max_iters:
+                    break
+                next_eta = eta
+                if accelerate:
+                    degraded = last_was_anderson and difference > 2*best_diff
+                    last_was_anderson = False
+                    if degraded:
+                        # Restart from this evaluated Picard image.
+                        images.clear()
+                        errors.clear()
+                    else:
+                        best_diff = min(best_diff, difference)
+                        images.append(log_new.ravel())
+                        errors.append(residual.ravel())
+                        keep = policy.depth+1
+                        del images[:-keep], errors[:-keep]
+                        if len(images) >= max(2, policy.warmup_maps):
+                            cand, _ = _propose(images, errors, log_new.size, policy)
+                            if cand is not None:
+                                with np.errstate(over='ignore', under='ignore', invalid='ignore'):
+                                    cand_eta = np.exp(cand).reshape(eta.shape)
+                                if np.isfinite(cand_eta).all() and np.all(cand_eta > 0.):
+                                    next_eta = cand_eta
+                                    last_was_anderson = True
+                                else:
+                                    images.clear()
+                                    errors.clear()
                 # The plan's owner declaration remains stable across iterations;
                 # the actual current source is separately bound in the response.
-                current = current.with_viscosity(eta, material_source=plan._definition['material_source'],
+                current = current.with_viscosity(next_eta, material_source=plan._definition['material_source'],
                                                 cancel=cancel, release=current is not plan)
             raise RadialStrengthRefused('3D radial constitutive iteration did not converge; no history or heat booked')
     finally:

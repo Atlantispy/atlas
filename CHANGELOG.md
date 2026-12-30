@@ -3,6 +3,19 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev805 - 2026-12-30
+
+### Changed
+
+- Regional Stokes now supports explicit matrix-free multigrid with discontinuous linear pressure (`p1-disc`). It uses the same cellwise pressure mass factors and basis as assembled GMRES. Automatic selection still chooses GMRES where admitted. Restart plan IDs can change if the revised memory forecast changes which solvers are allowed. Existing `q1-p0` interval saves are unaffected. (#138)
+- Power-law creep (`n > 1`) without plasticity can now converge in fewer solves. Custom saves made with the old 32-iteration plan for this case cannot resume under the revised 96-iteration plan. Shipped worlds and plans with plasticity keep the 32-iteration limit. (#138)
+
+### Added
+
+- Independent reference tests cover differential lift, pressure forcing and coupled regional driving, plus nonlinear radial creep, Drucker–Prager plasticity, pressure strengthening and carried plastic history.
+- Regional Stokes tests cover smooth viscosity contrasts of 30 and 300 and 10,000-fold jumps aligned with grid faces, cutting cells or sloping 3/4 in the x-z plane. The tests share analytical jump and deviatoric stress fixtures.
+- The stress-scaled regression still permits a stiff-side shear force of 13.69 N against 2 N exact on the aligned 8 × 2 × 8 grid. Weak-side relative stress errors exceed 100% on the sloping jump. These accuracy questions, finer smooth high-contrast grids, sharp-boundary plate-speed convergence and the choice of interval pressure space remain open.
+
 ## 0.1.0.dev804 - 2026-12-29
 
 ### Documentation

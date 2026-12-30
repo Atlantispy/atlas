@@ -39,6 +39,7 @@ from scipy import sparse
 from scipy.linalg import eig, lstsq, norm as scipy_norm
 from scipy.sparse.linalg import splu
 
+from . import conservative3d
 from atlas_tectonics.integration.resources import check_event_or_callable
 
 # Fixed numerical settings; the caller records them in its plan identity.
@@ -59,6 +60,7 @@ SETTINGS = dict(operator='matrix-free Q2 (shared reference gradients), assembled
 # Recorded instead of SETTINGS['schur'] when the pressure space has cell pressures.
 CELL_PRESSURE_SCHUR = ('sparse LU of the 1/eta-weighted Q1 pressure mass after exact elimination '
                        'of the cell pressures')
+P1_DISC_SCHUR = 'exact block-diagonal 4x4 Cholesky of the 1/eta-weighted discontinuous P1 pressure mass'
 
 
 def _check(cancel):
@@ -233,8 +235,9 @@ def factor_allowance(geometry):
     """
     coarse = len(geometry.levels[-1]['free']) if geometry.levels else len(geometry.free1)
     coarse_entries = min(coarse*(coarse+1), int(288*(coarse/3)**(4/3)))
-    return (1024**2+_native_factor_bytes(coarse, min(coarse*coarse, 81*coarse), coarse_entries)
-            + pressure_mass_allowance(geometry.np))
+    pressure = (128*geometry.nc if geometry.pressure_space == 'p1-disc'
+                else pressure_mass_allowance(geometry.np))
+    return 1024**2+_native_factor_bytes(coarse, min(coarse*coarse, 81*coarse), coarse_entries)+pressure
 
 
 def pressure_mass_allowance(np_):
@@ -365,7 +368,7 @@ class StructuredGeometry:
     pattern, nested transfer operators and the pressure-mass pattern. It keeps
     no viscosity or solution data, so a changed-coefficient plan may reuse it.
     """
-    def __init__(self, mesh, pattern, fixed, free, B, cancel=None, weights=None):
+    def __init__(self, mesh, pattern, fixed, free, B, cancel=None, weights=None, pressure_space='q1'):
         _check(cancel)
         self.cells = tuple(mesh.cells)
         self.nc, self.nv, self.np = mesh.nc, mesh.nv, mesh.np
@@ -374,6 +377,7 @@ class StructuredGeometry:
         self.pattern = {k: tuple(v) for k, v in pattern.items()}
         self.fixed, self.free = fixed, free
         self.B = B
+        self.pressure_space = pressure_space
         self.pressures = B.shape[0]         # Q1 nodes, then every cell but the last if enriched
         # CSR retains the pressure-index summation order of the former CSC
         # product, while avoiding a full velocity result before free-row gather.
@@ -430,10 +434,13 @@ class StructuredGeometry:
                                     restrict=prolong.T.tocsr()))
             shape, free_fine = coarse_shape, free_coarse
             coords = [c[k] for c, k in zip(coords, keeps)]
-        # Pressure-mass pattern (element pressure nodes).
-        cells = np.asarray(mesh.pressure_cells)
-        self.mass_rows = np.repeat(cells, 8, axis=1).ravel()
-        self.mass_cols = np.tile(cells, (1, 8)).ravel()
+        # Pressure-mass pattern (element pressure nodes; unused for block-diagonal p1-disc).
+        if pressure_space == 'p1-disc':
+            self.mass_rows = self.mass_cols = None
+        else:
+            cells = np.asarray(mesh.pressure_cells)
+            self.mass_rows = np.repeat(cells, 8, axis=1).ravel()
+            self.mass_cols = np.tile(cells, (1, 8)).ravel()
         # Weights of the pressure mean; the caller's, which must cover any cell pressures.
         self.w = mesh._pressure_weights/np.sum(mesh._pressure_weights) if weights is None else weights
 
@@ -480,7 +487,7 @@ class MultigridStokes:
         self._local = np.empty((27, 3, nx, ny, nz))                        # element buffers
         self._stress = np.empty((27, 3, 3, g.nc))
         self._gradient = np.empty((81, 3*g.nc))
-        self._pgather = np.empty((8, nx, ny, nz))
+        self._pgather = None if g.pressure_space == 'p1-disc' else np.empty((8, nx, ny, nz))
         self._rowsum = None
         self.applications = 0
         # The fine level works on full-length vectors held at zero on constrained
@@ -512,8 +519,11 @@ class MultigridStokes:
         self.coarse = _spd_factor(matrices[-1])
         # Schur approximation: 1/eta-weighted pressure mass, exactly factored.
         _check(cancel)
-        self.pressure_mass = PressureMass(g.weights, g.shape_p, eta, g.cells, g.mass_rows, g.mass_cols,
-                                          g.pressures > g.np, gather=self._pgather)
+        if g.pressure_space == 'p1-disc':
+            self.pressure_mass = conservative3d.P1DiscMass(g.weights, eta)
+        else:
+            self.pressure_mass = PressureMass(g.weights, g.shape_p, eta, g.cells, g.mass_rows, g.mass_cols,
+                                              g.pressures > g.np, gather=self._pgather)
         self.Sw = self.pressure_mass.solve(g.w)
         self.wSw = float(g.w@self.Sw)
 
@@ -553,9 +563,12 @@ class MultigridStokes:
         gradient = np.matmul(g.gmat, local.reshape(27, 3*nc), out=self._gradient).reshape(27, 3, 3, nc)
         stress = self._stress
         if pressure is not None:
-            pq = g.shape_p@self._gather_p(pressure[:g.np].reshape(g.pshape))  # (q, nc)
-            if g.pressures > g.np:
-                pq[:, :-1] += pressure[g.np:]
+            if g.pressure_space == 'p1-disc':
+                pq = conservative3d._P1_SHAPE@pressure.reshape(nc, 4).T
+            else:
+                pq = g.shape_p@self._gather_p(pressure[:g.np].reshape(g.pshape))  # (q, nc)
+                if g.pressures > g.np:
+                    pq[:, :-1] += pressure[g.np:]
             pq *= g.weights[:, None]
             _symmetric_stress(gradient, self._etaw_q, pq, True, stress)
         else:
@@ -567,6 +580,8 @@ class MultigridStokes:
         if not divergence:
             return out
         div = np.einsum('qdde->qe', gradient)*g.weights[:, None]
+        if g.pressure_space == 'p1-disc':
+            return out, -(conservative3d._P1_SHAPE.T@div).T.ravel()
         p = np.zeros(g.pshape)
         self._scatter_p(-(g.shape_p.T@div), p)
         if g.pressures > g.np:
