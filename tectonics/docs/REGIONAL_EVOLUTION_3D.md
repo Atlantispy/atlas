@@ -43,12 +43,14 @@ and `endpoint_from_sources` for the last:
 
 1. Solve mechanics and its local rheology together at the starting state.
    The invariant is `sqrt(D:D/2)` with `D=sym(grad u)`, including all three axes.
-   Fixed-point iteration must reach a maximum log-viscosity change of `1e-8`
-   within 32 iterations (96 for power-law creep without plasticity), in addition to the retained force/work residual gates.
+   The largest absolute difference between the log viscosity used for the
+   solve and the log viscosity predicted from its result must be at most
+   `1e-8`. The iteration limit is 32, or 96 for radial power-law creep
+   without plasticity. The force and work residual gates also apply.
    Those gates are relative to their own operands (see
    [solving and safe reuse](REGIONAL_MECHANICS_3D.md#solving-and-safe-reuse)), so
    the mechanical scales chosen here change conditioning, not acceptance. Each
-   Picard solve that would previously have returned zero or inaccurate velocity
+   mechanical solve that would previously have returned zero or inaccurate velocity
    for small dimensionless loads is now either accurate or refused.
    Every such solve starts its fixed-point iteration from zero strain rate, that
    is from the law's zero-rate viscosity, and never from the rate left by an
@@ -56,6 +58,17 @@ and `endpoint_from_sources` for the last:
    `constitutive_start`. A published result is therefore a function of the
    state, the frozen driving and the plan definition alone
    ([heat and reuse](#heat-and-reuse) gives the reason and the cost).
+
+   For a [radial strength source](../src/atlas_tectonics/integration/coupling/radial_strength.py)
+   with a nonlinear creep mechanism and no plastic viscosity in any material,
+   Atlas uses [Anderson acceleration](../src/atlas_tectonics/mechanics/anderson.py).
+   It combines recent log-viscosity fields using their residuals, then
+   evaluates the proposed viscosity in the next mechanical solve. If that
+   residual exceeds twice the best so far, Atlas clears the mixing history
+   and uses the viscosity predicted by the current solve for the next step.
+   The iteration limit forms part of the saved plan. A custom save that
+   specified 32 for this case cannot resume under the 96-iteration plan.
+   Sources with plasticity retain the original update and limit.
 2. Convert solved Q2 velocity to shared conservative transport-face streams.
 3. Update the registered BF23 scalar memory by its exact frozen-coefficient
    material-point formula, and accumulate scalar strain. Apply the declared

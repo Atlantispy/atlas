@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev806 - 2026-12-30
+
+### Documentation
+
+- Explain how a whole-box stress comparison can hide large errors in local shear at a material boundary.
+- Describe the coupled reference cases and how Atlas updates viscosity for power-law creep without plasticity.
+- Explain why custom saves using the old 32-iteration limit for this case cannot resume under the 96-iteration plan.
+
 ## 0.1.0.dev805 - 2026-12-30
 
 ### Changed

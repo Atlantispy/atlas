@@ -40,7 +40,11 @@ For a detailed region, the model can divide the rock into small volumes and calc
 
 In one test, rock on one side of a boundary resisted flow 10,000 times as strongly as rock on the other. Two ways of solving the same equations agreed closely on a coarse grid. Both still missed the known pressure field by about 12% overall. Why? A computer can solve the equations very precisely even when the grid leaves out important detail.
 
-Imagine drawing a pressure graph along the boundary. An experimental option lets the slope on one side differ from the slope on the other. It worked well when the boundary lined up with the grid. In a test where the material changed smoothly, the usual method gave the more accurate pressure. Atlas still uses that method for interval runs. [See how the two methods compare](SYSTEMS_REFERENCE.md#the-regional-calculation).
+Imagine drawing a pressure graph along the boundary. An experimental option lets the slope on one side differ from the slope on the other. It improved the pressure estimate across the box when the boundary lined up with the grid. In a test where the material changed smoothly, the usual method gave the more accurate pressure. Atlas still uses that method for interval runs.
+
+Now ask how hard the two sides pull on each other. In a test with a known answer of 2 newtons, Atlas estimated 13.69 newtons from the stiff side. The test passed because it judged the error against the much larger stresses across the box. To judge the pull on the boundary, we need to compare it with the 2 newtons directly. [See the measurements](SYSTEMS_REFERENCE.md#the-regional-calculation).
+
+Rock can also become easier to deform as it flows faster. That creates a circular problem. Atlas needs the rock's resistance to calculate the flow, and the flow to calculate the resistance. In some experiments it uses several recent guesses to choose the next one. It still has to solve for the flow again to see whether the two agree.
 
 **Look deeper** · [Gravity](../tectonics/docs/I01_GPE.md) · [Rock strength](../tectonics/docs/I01_STRENGTH.md) · [Flow and deformation](../tectonics/docs/how-it-works/05-experimental-dynamics.md) · [Forces and motion](../tectonics/docs/I01_MOTION_COUPLING.md)
 
