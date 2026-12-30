@@ -1302,6 +1302,12 @@ second interval from all heat leaving since birth. Both estimates use the
 same wall and edge solutions. The calculation bounds each stage’s heating
 error before adding contributions that can have opposite signs.
 
+Atlas works through each wall in time order. It keeps the endpoint values
+needed for the next step and releases the earlier solutions. Independent
+walls can run in separate processes when there is room for them. The parent
+uses the same calculation for any remaining walls and collects the results
+in wall order.
+
 The later published optimisation source contains a moving-control-volume route
 alongside the fixed-box and W07 methods described above. The following statements
 refer to that named source snapshot. They do not silently change the method of
@@ -1786,6 +1792,11 @@ the solver's working vectors, if any, were held in memory or on disk.
    a cell they are measured from the mesh's own point, which every face can see.
    Their integrals and weights use 160-bit arithmetic, and they don't share
    matrices.
+   For a bent cell, interval arithmetic can establish the signs of the
+   centroid contributions and the rounded values needed for assembly.
+   If the bounds leave a sign or rounding decision uncertain, Atlas uses
+   exact fractions for the cell. Small six-face cells with simple inputs
+   already take the exact route directly.
    Each matrix is symmetric, so Atlas keeps half of it, 16 rows at a time, and
    rebuilds the whole matrix each time it is read. In ordinary arithmetic the
    two halves round differently by a few units in the last place, and the

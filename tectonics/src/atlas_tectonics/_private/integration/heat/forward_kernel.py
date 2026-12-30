@@ -66,7 +66,7 @@ from atlas_tectonics._private.integration.heat import mpfr_sparse_core as SPARSE
 from atlas_tectonics._private.integration.heat import decimal_inventory as INVENTORY  # noqa: F401  read as F.INVENTORY by native_issuer
 from atlas_tectonics._private.integration.heat import finish_kernel_owned as FINISH
 from atlas_tectonics._private.integration.heat import stage_lifetime as LIFE
-from atlas_shared.execution import process_meter as METER
+from atlas_shared.execution import process_meter as METER, profiling
 from atlas_tectonics._private.integration.heat.meter_policy import HEAT as METER_POLICY
 from atlas_tectonics._private.integration.heat import physical_order as ORDER
 from atlas_tectonics._private.integration.heat import door as DOOR
@@ -737,6 +737,7 @@ work; no old-generation credit precedes independent output admission.
 
     def stage(name):
         check()
+        profiling.checkpoint(name+'-start')
         if observe is not None:
             observe(name)
 
@@ -754,6 +755,7 @@ work; no old-generation credit precedes independent output admission.
 
         def stage(name):
             check()
+            profiling.checkpoint(name+'-start')
             meter.stage(name)
             if observe is not None:
                 observe(name)

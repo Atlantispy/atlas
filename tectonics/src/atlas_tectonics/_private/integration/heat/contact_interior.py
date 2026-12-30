@@ -10,7 +10,7 @@ from atlas_tectonics.integration.heat.mimetic_heat import _enc, _q
 from .contact_layer import CONDUCTIVITY, DIFFUSED, DURATION, HEAT_CAPACITY, MOST_AGE, Refused
 
 
-_ROCK_BATCH = 8192  # 81 gathered doubles per point, just over 5 MiB per full batch
+_ROCK_BATCH = 8192  # 27 weights per point, under 2 MiB per full batch
 
 
 class Interior:
@@ -44,7 +44,7 @@ class Interior:
 
         Select the lower trace on midplanes by axis and optionally by point. This is the mechanical
         field before any face projection. Power is the split source, not resolved pointwise heating.
-        The caller owns scratch for the batch, including 81 doubles per gathered node block.
+        The caller owns scratch for the batch, including 27 weights per point.
         """
         return self._evaluate(x, y, z, lower)
 
@@ -65,29 +65,36 @@ class Interior:
         return out.reshape(coords[0].shape+(3,))
 
     def _evaluate(self, x, y, z, lower):
-        cells, basis, slopes = [], [], []
-        sides = (False, False, False) if lower is None else lower
-        for coord, mid, step, below in zip((x, y, z), self.middle, self.step, sides, strict=True):
-            d = np.asarray(coord, dtype=float)-mid
+        *coords, a, b, c = np.broadcast_arrays(x, y, z, *((False,)*3 if lower is None else lower))
+        cell, basis, slopes, shape = 0, [], [], coords[0].shape
+        for coord, mid, step, below in zip(coords, self.middle, self.step, (a, b, c), strict=True):
+            d = np.asarray(coord, dtype=float).ravel()-mid
             if np.any(np.abs(d) > step*(1+self.past)):
                 raise Refused('outside the collar, use the exterior field')
-            high = d >= 0 if below is False else (d > 0) | ((d == 0) & np.logical_not(below))
-            cells.append(high.astype(np.intp))
+            high = (d > 0) | ((d == 0) & ~below.ravel())
+            cell = 2*cell+high
             values, derivative = _q2(2*(d/step)+np.where(high, -1., 1.))
             basis.append(values)
             if lower is not None:
                 slopes.append(derivative*(2/step))
-        nodes = self.nodes[tuple(cells)]
+        nodes = self.nodes.reshape(8, 3, 27)
+        found = [rows for c in range(8) if len(rows := np.flatnonzero(cell == c))]
 
         def at(i, j, k):
-            return np.einsum('...pijk,...i,...j,...k->...p', nodes, i, j, k)
+            # One product for all the points in a cell. BLAS adds up in another order than a sum point by point.
+            weights = ((i[:, :, None]*j[:, None]).reshape(-1, 9, 1)*k[:, None]).reshape(-1, 27)
+            out = np.empty((len(cell), 3))
+            for rows in found:
+                out[rows] = weights[rows]@nodes[cell[rows[0]]].T
+            return out.reshape(*shape, 3)
 
         velocity = at(*basis)
         if lower is None:
             return velocity
         a, b, c = basis
         da, db, dc = slopes
-        return velocity, np.stack((at(da, b, c), at(a, db, c), at(a, b, dc)), axis=-1), self.power[tuple(cells)]
+        return (velocity, np.stack((at(da, b, c), at(a, db, c), at(a, b, dc)), axis=-1),
+                self.power.reshape(8)[cell].reshape(shape))
 
     def to_saved(self):
         """Return IEEE-754 hex representation of this interior's arrays."""

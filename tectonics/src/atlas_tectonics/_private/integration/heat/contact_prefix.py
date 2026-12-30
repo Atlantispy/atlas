@@ -310,7 +310,8 @@ def prepare(built, trial, rocks, cell_map, *, terms, cell_contrast_k, origin_rou
     profiling.checkpoint('s8-contact-tiles')
     # The tiles endpoint also starts the wall work.
     wall_errors, scales = wall_terms(name, layer, trial.outside, trial.near, trial.outside_patches,
-                                     trial.booked, rock.faces, collar, booked_total=walls)
+                                     trial.booked, rock.faces, collar, booked_total=walls,
+                                     session=getattr(trial, 'wall_session', None))
     profiling.checkpoint('s8-contact-walls')
     for errors in (tile_errors, wall_errors):
         for key, causes in errors.items():

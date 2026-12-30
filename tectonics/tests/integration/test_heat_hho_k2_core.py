@@ -2,6 +2,7 @@
 from concurrent.futures import CancelledError
 from fractions import Fraction as Q
 import gc
+from itertools import pairwise
 import math
 import sys
 from types import SimpleNamespace as NS
@@ -1357,6 +1358,40 @@ class DirectHeat(unittest.TestCase):
         with self.assertRaisesRegex(H.Refused, 'nonpositive star height'):
             with core.assemble(geometry([Q(11, 10), Q(11, 10), Q(1, 2)], budget), 1., budget=budget):
                 pass
+
+    def test_certified_bent_cell_matches_the_exact_route(self):
+        # The L-shaped prism again, tilted and stretched by thirds and sevenths so that no result is a round number.
+        H = core.closure
+        mpq, I = H.g.mpq, H._Directed()
+        ring = [(0, 0), (3, 0), (3, 1), (1, 1), (1, 3), (0, 3)]
+        flat = [([(*p, z) for p in ring[::2*z-1]], (mpq(11, 10), mpq(11, 10), z)) for z in (0, 1)]
+        for (x, y), (u, v) in zip(ring, ring[1:]+ring[:1], strict=True):
+            flat.append(([(x, y, 0), (u, v, 0), (u, v, 1), (x, y, 1)], (mpq(x+u, 2), mpq(y+v, 2), mpq(1, 2))))
+        for turn in (1, -1):
+            rows = [[mpq(8*turn, 7), mpq(1, 3), mpq(1, 5)], [mpq(1, 11), mpq(9, 7), mpq(1, 13)], [mpq(1, 17), mpq(1, 19), mpq(10, 9)]]
+            shift = mpq(1, 23), mpq(2, 29), mpq(3, 31)
+            move = lambda p: tuple(H.F.dot(row, p)+s for row, s in zip(rows, shift, strict=True))
+            faces, star = [], []
+            for corners, centre in flat:
+                points, centre = list(map(move, corners)), move(centre)
+                edges = [H.F.sub(p, points[0]) for p in points[1:]]
+                area = tuple(turn*sum(x)/2 for x in zip(*(H.F.cross(*e) for e in pairwise(edges)), strict=True))
+                star.append(H.F.dot(area, H.F.sub(centre, move((mpq(1, 2),)*3))))
+                raw = centre, area, tuple(points), 1, ('test', 'wall'), None
+                faces.append(H._face(raw, len(faces), ((0, 1),), I, None))
+            cell = [sum(star)/3, None, list(range(8)), [1]*8, None, None, star]
+            with self.subTest(turn=turn):
+                with patch.object(H, '_recover', side_effect=AssertionError):
+                    got = H._cell(cell, faces, I, None)
+                self.assertFalse(any(hasattr(f, 'C') for f in faces))
+                with patch.object(H, '_interval_cell', side_effect=H._Ambiguous):
+                    ref = H._cell(cell, faces, I, None)
+                self.assertEqual(sum(link[3] < 0 for link in got[3]), 2)
+                self.assertTrue(got[-1])
+                for k in (0, 1, 2, 4):
+                    self.assertEqual(got[k].tobytes(), ref[k].tobytes())
+                for a, b in zip(got[3], ref[3], strict=True):
+                    self.assertEqual((a[0], a[1], H._target_bytes((*a[2], *a[3:]))), (b[0], b[1], H._target_bytes((*b[2], *b[3:]))))
 
     def test_lone_cell_cartesian_wall(self):
         # The owner is the only donor, so the fallback finds no stencil.

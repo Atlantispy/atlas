@@ -582,6 +582,8 @@ def build(group, graph, index, home, faces, names, coldest, walls=None, *, cuts=
         taken |= claims
         motions[name] = motion(row, graph, home, faces, rock['duration_s'])
     rounds = {} if supports is None else _rounded(group['layers'], motions, graph, home, volume, supports, budget, lease)
+    if collect_shares:
+        profiling.checkpoint('s8-build-rounded')
     for name, row in sorted(group['layers'].items()):
         old = row['layer']
         axis, unit, found, near, on, turns = motions[name]
@@ -599,9 +601,13 @@ def build(group, graph, index, home, faces, names, coldest, walls=None, *, cuts=
         with _end_faces(trial, budget) as partitions:
             cross = _crossing(old, found, unit, faces, heat, partitions)
             if trial is not None:
+                if collect_shares:
+                    profiling.checkpoint('s8-build-trial-start')
                 walls = trial.solve(old, top, on, found, graph, index, home, faces, cuts or {},
                                     group=group, opening=name, births=births, names=names,
                                     stock_outlet_k=stock_outlet_k, budget=budget)
+                if collect_shares:
+                    profiling.checkpoint('s8-build-trial-solved')
                 strayed = trial.outside.total_moves
                 opening = trial.outside, float(max(abs(_q(row['turned'])), abs(turned)))
                 stretch = math.sqrt(3)*sum(map(strain, trial.outside.stages))       # more than its volume changes
@@ -711,6 +717,8 @@ def build(group, graph, index, home, faces, names, coldest, walls=None, *, cuts=
         for name, ends in plan.ends.items():
             shares[name][group['layers'][name]['plates'].index(plate_id)] = _joules(ends)
             final.append(ends)
+    if collect_shares:
+        profiling.checkpoint('s8-build-plates')
     for name, row in layers.items():
         row['shares'] = shares[name]
 
@@ -997,7 +1005,7 @@ def produce(layers, graph, *, mesh, cell_map, transfer_index, triggers_by_pair, 
     fresh = None
     for key, row in groups.items():
         _cancel(cancel)
-        held, share_inputs = None if lease is None else lease.count, None
+        held, share_inputs, wall_session = None if lease is None else lease.count, None, None
         try:
             wall = (walls or {}).get(key)
             scored = bool(wall and 'donor_contrast_k' in wall)
@@ -1011,6 +1019,10 @@ def produce(layers, graph, *, mesh, cell_map, transfer_index, triggers_by_pair, 
                 wall['field'] = from_stage(opened[0], source_flow_stage, wall['donor_contrast_k'],
                                            trial_budget, cancel, graph=graph, exchanges=exchanges or (),
                                            supports=partition.supports)
+                if trial_budget is not None:
+                    from .contact_wall_bound import _WallSession
+                    wall_session = _WallSession(trial_budget, cancel)
+                    wall['field'].wall_session = wall_session
                 profiling.checkpoint('s8-from-stage')
             if wall and 'field' in wall:
                 wall['field'].single_opening = openings == 1
@@ -1067,6 +1079,8 @@ def produce(layers, graph, *, mesh, cell_map, transfer_index, triggers_by_pair, 
             refused[key] = [str(error)]
         finally:
             share_inputs = None
+            if wall_session is not None:
+                wall_session.close()
             if lease is not None:
                 lease.resize(held)
     # Separate groups can cool one another through the open mesh.

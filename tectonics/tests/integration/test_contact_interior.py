@@ -59,6 +59,15 @@ class Issued(unittest.TestCase):
         with self.assertRaises(Refused):
             field.sample(5890999, 0, 0)
 
+    def test_a_side_for_each_point_broadcasts_with_the_places(self):
+        field = Interior(source())
+        lower = np.array([[True], [False]]), False, np.array([True, False, True])
+        found = field.sample(6041000, np.array([0., 5e4, -5e4]), 0, lower=lower)
+        for i, j in np.ndindex(2, 3):
+            alone = field.sample(6041000, [0., 5e4, -5e4][j], 0, lower=(lower[0][i, 0], False, lower[2][j]))
+            for some, one in zip(found, alone, strict=True):
+                np.testing.assert_allclose(some[i, j], one, atol=1e-14, rtol=0)
+
     def test_other_axes_or_an_off_centre_box_are_outside_the_trial(self):
         stage = source()
         origin, basis, spacing = stage._owner._exact

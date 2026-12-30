@@ -3,6 +3,15 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev808 - 2026-12-30
+
+### Changed
+
+- Contact heat calculations now process wall clocks in order, retaining only their endpoints between clocks. Independent depth rows are evaluated together and wall interpolation uses each element’s own nodes.
+- Scored contact builds can evaluate independent walls in worker processes when CPU and memory permit. The parent collects results in wall order and handles remaining walls locally.
+- Contact sampling now evaluates points with different side selections together. Bent heat cells use certified interval arithmetic where possible and retain the exact calculation for ambiguous results.
+- Stage timing now marks the end of contact rounding, the collar trial solve and plate processing within a scored contact build. Heat stage starts are also recorded when profiling is enabled.
+
 ## 0.1.0.dev807 - 2026-12-30
 
 ### Changed

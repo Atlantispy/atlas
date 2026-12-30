@@ -1,6 +1,8 @@
 # Atlas: current development state
 
-**Source baseline** — `remake` on 30 December 2026, tectonics `0.1.0.dev807` and `atlas-shared` `0.1.59`.
+**Source baseline** — `remake` on 30 December 2026, tectonics `0.1.0.dev808` and `atlas-shared` `0.1.59`.
+
+A second-interval contact check used the dev808 interior temperature calculation with saved wall results and the cell mesh and capacity terms from an earlier run. All 674 rows passed the 0.1% limit. Of 144 interval heat components, 70 changed value. All retained their sign or stayed zero. The check stopped before the heat solve. It does not establish cumulative heat totals or the running time of a complete dev808 interval.
 
 The standard small world completed three intervals from a fresh start on dev787. A separate Earth-scale regional fixture completed two 3,000-year intervals. Repeating its second interval with a 3 GiB memory limit reproduced all 239 saved arrays from the 8 GiB run. See [test conditions and limits](SYSTEMS_REFERENCE.md#three-small-world-intervals-and-two-at-earth-scale) and the [regional pressure comparison](SYSTEMS_REFERENCE.md#the-regional-calculation) for the distinction between repeatability, solver convergence and physical accuracy.
 

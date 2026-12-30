@@ -8,7 +8,7 @@ the negative axis (Weideman, SIAM J. Numer. Anal. 44, 2006) turns it back to abo
 That holds until the speed changes. From then on `changed` steps on in time, interval by interval, for the twelve speeds
 that the layer has too.
 """
-from functools import lru_cache
+from functools import lru_cache, partial
 import math
 from typing import NamedTuple
 
@@ -192,11 +192,15 @@ _ANGLES_T = math.pi/4*(_POINTS_T+1)                 # t = sin^2: every sum below
 _T, _DT = np.sin(_ANGLES_T)**2, math.pi/4*_WEIGHTS_T*np.sin(2*_ANGLES_T)
 
 
+def _rigid_velocity(spins, right, x, y, z):
+    return (-spins[right]*y, spins[right]*x, 0*x)
+
+
 def rigid(record, top_m, turn):
     """The plates' velocity, m an interval, for `Beyond`: by side (0 left, 1 right) and place."""
     ring = float(_q(record['ring'][1]))
     spins = float(turn)+float(top_m)/ring, float(turn)
-    return lambda right, x, y, z: (-spins[right]*y, spins[right]*x, 0*x)
+    return partial(_rigid_velocity, spins)
 
 
 def _gets(speed):

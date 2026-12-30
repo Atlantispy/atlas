@@ -283,7 +283,7 @@ def _frame(S):
     return (U/np.sqrt(vals)).T,bool(vals[-1]/vals[0]>=1e7)
 
 
-def _interval_cell(volume,rows,I,cancel):
+def _interval_cell(volume,rows,I,cancel,star):
     add,mul,sub,div = I.add,I.mul,I.sub,I.div
     v = I.point(volume)
     if v[0]<=0:
@@ -304,22 +304,32 @@ def _interval_cell(volume,rows,I,cancel):
     centre = [div(x,four) for x in sums]
     hi,lo = map(np.array,zip(*(I.split(q) for q in centre),strict=True))
     T,links = [(I.zero,I.zero)]*6,[]
+    bent = False
     for f,s in rows:
         _check(cancel)
         off = tuple(map(sub,f.pi,centre))
         cone = I.dot(f.ai,off)
         if s==-1:
             cone = sub((I.zero,I.zero),cone)
-        if cone[0]<=0:
+        if cone[0]<=0<=cone[1]:
             raise _Ambiguous('cone')
+        bent |= cone[1]<0
         for n,(i,j) in enumerate(pairs):
             T[n] = add(T[n],mul(add(f.M[i,j],mul(off[i],off[j])),cone))
         links.append((f,s,off,cone))
     S = _symmetric(I.pinch(div(x,five)) for x in T).astype(float)
     frame,hp = _frame(S)
+    hp = hp or bent
     def cast(q):
         return I.pinch(q,hp)
-    return hi,lo,S,[(f,s,tuple(map(cast,o)),h:=cast(w),h) for f,s,o,w in links],frame,hp
+    cones = heights = [cast(w) for *_,w in links]
+    if bent:
+        heights = list(map(F.mq,star))
+        if min(heights)<=0:
+            raise _Ambiguous('star height')     # the exact route refuses this cell by name
+        heights = [g.mpfr(h,BITS,I.rn160) for h in heights]
+    links = [(f,s,tuple(map(cast,o)),w,h) for (f,s,o,_),w,h in zip(links,cones,heights,strict=True)]
+    return hi,lo,S,links,frame,hp
 
 
 def _cell(cell,faces,I,cancel):
@@ -330,7 +340,7 @@ def _cell(cell,faces,I,cancel):
     links = [(faces[j],sign) for j,sign in zip(ids,signs,strict=True)]
     if not (len(links)==6 and all(f.small for f,_ in links) and _small(volume)):
         try:
-            return _interval_cell(volume,links,I,cancel)
+            return _interval_cell(volume,links,I,cancel,cell[6])
         except (_Ambiguous,ArithmeticError) as exc:
             _recover(exc,cancel)
     # The stored metric point can differ from the volume centroid.

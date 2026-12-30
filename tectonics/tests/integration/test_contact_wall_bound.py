@@ -474,6 +474,26 @@ class TwoIntervals(unittest.TestCase):
 
 class Walls(unittest.TestCase):
 
+    def test_element_maps(self):
+        line = walls._Line([0., 1., 3.], 3)
+        data = np.arange(84.).reshape(7, 3, 4)/84
+        for a in data, data[::-1, :, ::2], np.moveaxis(data, 1, 2):
+            for m in line.maps:
+                expected = np.tensordot(m.dense, a, 1)
+                with mock.patch.object(walls._BlockMap, 'apply', wraps=m.apply) as product:
+                    actual = walls._apply(a, m)
+                    product.assert_called_once()
+                np.testing.assert_allclose(actual, expected, atol=1e-14, rtol=0)
+        rows = data.transpose(1, 2, 0)
+        expected = rows@line.dense[0].T
+        np.testing.assert_allclose(walls._apply(rows, np.eye(3), np.eye(4), line.maps[0]), expected, atol=1e-14, rtol=0)
+        np.testing.assert_allclose(walls._apply_rows(rows, np.eye(4), line.maps[0]), expected, atol=1e-14, rtol=0)
+        single = data[:1, :1]
+        self.assertFalse(np.shares_memory(single, walls._apply(single, walls._Flat.mass, walls._Flat.tested)))
+        flat = rows[:, :1]
+        for m in (*walls._Flat.maps, walls._Flat.stiff, walls._Flat.modes.T):
+            np.testing.assert_array_equal(walls._apply_rows(flat, m, np.eye(7)), flat*m[0, 0])
+
     def test_every_part_is_known_well_enough(self):
         """0.1% of what flows through it, the strips beside the base too."""
         for wall in 'x+', 'z+':
@@ -823,6 +843,426 @@ class Walls(unittest.TestCase):
         for y in FACES:
             self.assertIsNone(terms['one', 'wall', y]['field'].interval_j)
             self.assertIsNone(scales[y])
+
+
+def _sleep_worker(conn, delay_s):
+    import time
+    time.sleep(delay_s)
+    conn.send(('ok', ([], (np.zeros(3), 0.0, 0.0, 0.0))))
+    conn.close()
+
+
+class ParallelWallsTests(unittest.TestCase):
+    """Focused checks for optional collect-time parallel wall workers (#138)."""
+
+    def _strided_interior(self, *, vx=0., vy=34., vz=0., power=POWER):
+        from atlas_tectonics._private.integration.heat.contact_interior import Interior, _node_views
+        from atlas_tectonics._private.integration.heat.contact_layer import DURATION
+
+        base = rock(even(vx, vy, vz), np.full((2, 2, 2), power))
+        s = float(DURATION)
+        local = np.zeros((5, 5, 5, 3), dtype=float)
+        local[..., 2] = vx / s
+        local[..., 0] = vy / s
+        local[..., 1] = vz / s
+        world = local.transpose(2, 0, 1, 3)[..., [2, 0, 1]]
+        obj = object.__new__(Interior)
+        obj.middle = base.middle
+        obj.step = base.step.copy()
+        obj._world = world
+        obj.nodes = _node_views(world)
+        obj.power = np.ascontiguousarray(base.power.transpose(1, 2, 0)).transpose(2, 0, 1)
+        return obj
+
+    def _fake_machine(self, *, cores=4, available_gib=16):
+        return {
+            'physical_cores': cores,
+            'logical_cpus': cores,
+            'load_percent': 0.0,
+            'busy_cores': 0.0,
+            'available_bytes': available_gib << 30,
+            'total_bytes': (available_gib + 4) << 30,
+        }
+
+    def _assert_raw_side_equal(self, got, want):
+        import struct
+
+        g_ends, g_counts = got
+        w_ends, w_counts = want
+        self.assertEqual(len(g_ends), len(w_ends))
+        for gh, wh in zip(g_ends, w_ends, strict=True):
+            self.assertEqual(len(gh), len(wh))
+            for ga, wa in zip(gh, wh, strict=True):
+                self.assertEqual(np.asarray(ga, dtype=np.float64).tobytes(), np.asarray(wa, dtype=np.float64).tobytes())
+        self.assertEqual(np.asarray(g_counts.others, dtype=np.float64).tobytes(),
+                         np.asarray(w_counts.others, dtype=np.float64).tobytes())
+        self.assertEqual(struct.pack('ddd', g_counts.own, g_counts.most, g_counts.bent),
+                         struct.pack('ddd', float(w_counts.own), float(w_counts.most), float(w_counts.bent)))
+
+    def _known_bytes(self, known):
+        import struct
+
+        head = (
+            struct.pack('ddd', float(known.contrast_j), float(known.contrast_error_j), float(known.heating_j)),
+            None if known.heating_error_j is None else struct.pack('d', float(known.heating_error_j)),
+        )
+        return head, None if known.since_birth is None else self._known_bytes(known.since_birth)
+
+    def test_rigid_picklable_and_interior_strides_preserved(self):
+        import pickle
+
+        record = trench()
+        fn = contact_outer.rigid(record, 68., -3e-6)
+        restored = pickle.loads(pickle.dumps(fn))
+        x, y, z = np.array([6e6, 6.1e6]), np.array([-1e3, 2e3]), np.array([0., 1e4])
+        for right in (0, 1):
+            for a, b in zip(fn(right, x, y, z), restored(right, x, y, z), strict=True):
+                np.testing.assert_array_equal(a, b)
+        interior = self._strided_interior()
+        unpacked = walls._unpack_interior(walls._pack_interior(interior))
+        self.assertEqual(unpacked._world.strides, interior._world.strides)
+        self.assertEqual(unpacked.power.strides, interior.power.strides)
+        np.testing.assert_array_equal(unpacked._world, interior._world)
+        np.testing.assert_array_equal(unpacked.power, interior.power)
+
+    def test_real_policy_spawn_birth_and_later_byte_parity(self):
+        import os
+        import pickle
+        from threadpoolctl import threadpool_limits
+        from atlas_shared.execution.budgets import WorkBudget
+        from atlas_shared.machine import resources_monitor
+
+        record = trench()
+        i0 = self._strided_interior(vx=0., vy=34., vz=0.)
+        i1 = self._strided_interior(vx=5., vy=28., vz=2.)
+        p0 = contact_outer.rigid(record, 68., -3e-6)
+        p1 = contact_outer.rigid(record, 52., -2.5e-6)
+        one_wall = [dict(target=('x+', y), wall='x+', span_m=(0., FAR), y_m=y) for y in FACES]
+        with threadpool_limits(limits=1):
+            # 1) Birth (count == 1) with REAL unmocked resources_gate.setting(machine) in adaptive mode
+            beyond_birth = contact_outer.Beyond(record, i0, plates=p0, entry_k=0.)
+            captured_birth = []
+            orig_side = walls._side
+
+            def capture_side(*args, **kwargs):
+                out = orig_side(*args, **kwargs)
+                captured_birth.append(out)
+                return out
+
+            with mock.patch.object(walls, '_side', side_effect=capture_side):
+                serial_birth = walls.known_walls(record, beyond_birth, one_wall)
+            serial_side = captured_birth[0]
+            budget = WorkBudget(8 << 30, rss_cap_bytes=16 << 30)
+            session = walls._WallSession(budget)
+            env = {'ATLAS_RESOURCES': '', 'RUNQ_TICKET_CORES': '4'}
+            order = []
+            with (mock.patch.dict(os.environ, env, clear=False),
+                  mock.patch.object(resources_monitor, 'launch_load', side_effect=lambda *a, **k: order.append('load') or 0.0),
+                  mock.patch.object(resources_monitor, 'reading', side_effect=lambda load=0.0, **k: order.append(('reading', load)) or self._fake_machine(cores=4, available_gib=16)),
+                  mock.patch.object(resources_monitor, 'process_rss', side_effect=lambda: order.append('rss') or (200 << 20, 200 << 20)),
+                  mock.patch.object(walls, 'WALL_WORKER_BYTES', 64 << 20),
+                  mock.patch.object(walls, 'WALL_PARENT_DELTA_BYTES', 64 << 20)):
+                try:
+                    par_birth = walls.known_walls(record, beyond_birth, one_wall, session=session)
+                finally:
+                    session.close()
+            self.assertEqual(session.spawned_walls, ['x+'])
+            self.assertEqual(order[:3], ['load', ('reading', 0.0), 'rss'])
+            self.assertEqual(order.count('load'), 1)
+            self.assertEqual(budget.reserved_bytes, 0)
+            self._assert_raw_side_equal(session._results['x+'], serial_side)
+            for key in serial_birth:
+                self.assertEqual(self._known_bytes(par_birth[key]), self._known_bytes(serial_birth[key]))
+
+            # 2) Verify real unmocked resources_gate.setting(machine) in manual mode as well
+            session_m = walls._WallSession(budget)
+            with (mock.patch.dict(os.environ, {'ATLAS_RESOURCES': 'manual,cores=4,memory_gib=12'}, clear=False),
+                  mock.patch.object(resources_monitor, 'launch_load', return_value=0.0),
+                  mock.patch.object(resources_monitor, 'process_rss', return_value=(200 << 20, 200 << 20)),
+                  mock.patch.object(resources_monitor, 'reading', return_value=self._fake_machine(cores=4, available_gib=16)),
+                  mock.patch.object(walls, 'WALL_WORKER_BYTES', 64 << 20)):
+                room_for_m, core_room_m, _ = session_m._observe()
+                room_m = room_for_m(64 << 20)
+            self.assertIsNotNone(room_m)
+            self.assertEqual(core_room_m, 3)
+            self.assertTrue(room_m['admit_open'](2))
+
+            # 3) Later (count == 2, both windows) via _side_worker + pickle under fast parts((1., 2))
+            record_later = dict(record, age=1)
+            beyond_later = contact_later_far_walls.LaterBeyond(
+                record_later, i1, (i0,), turns=(0., -3e-6, -5.5e-6), plates=(p0, p1), entry_k=0.,
+            )
+            with (parts((1., 2)),
+                  mock.patch.object(walls, '_FIRST', walls._Birth(walls._CHANGE, -1.5)),
+                  mock.patch.object(walls, '_corner', return_value=(np.zeros(3), np.zeros(2), None))):
+                captured_later = []
+                orig_side2 = walls._side
+                with mock.patch.object(walls, '_side', side_effect=lambda *a, **k: (captured_later.append(r := orig_side2(*a, **k)), r)[1]):
+                    serial_later = walls.known_walls(record_later, beyond_later, one_wall)
+                serial_later_side = captured_later[0]
+                packed_later = [(walls._pack_interior(i), p) for i, p in ((i0, p0), (i1, p1))]
+                roundtrip = pickle.loads(pickle.dumps(packed_later))
+                sent = []
+                conn = SimpleNamespace(send=sent.append, close=lambda: None)
+                walls._side_worker(conn, roundtrip, 0, True)
+                tag, payload = pickle.loads(pickle.dumps(sent[0]))
+                self.assertEqual(tag, 'ok')
+                ends, (others, own, most, bent) = payload
+                rebuilt = (ends, SimpleNamespace(others=others, own=own, most=most, bent=bent))
+                self._assert_raw_side_equal(rebuilt, serial_later_side)
+                session2 = walls._WallSession(budget)
+                session2._results['x+'] = rebuilt
+                try:
+                    par_later = walls.known_walls(record_later, beyond_later, one_wall, session=session2)
+                finally:
+                    session2.close()
+            for key in serial_later:
+                self.assertEqual(self._known_bytes(par_later[key]), self._known_bytes(serial_later[key]))
+
+    def test_near_only_standin_interior_fallbacks_and_parent_gate(self):
+        import os
+        from atlas_shared.execution.budgets import WorkBudget
+        from atlas_shared.machine import resources_gate, resources_monitor
+
+        record = trench()
+        interior = self._strided_interior()
+        beyond = contact_outer.Beyond(record, interior, plates=contact_outer.rigid(record, 68., -3e-6), entry_k=0.)
+        patches = [dict(target=y, wall='x+', span_m=(0., FAR), y_m=y) for y in FACES]
+        nothing = ([(np.zeros(3), 0., 0.)]*2, walls._Counts([[flow()]*len(walls._CHEB)]))
+
+        # 1) Stand-in interior lacking to_saved stays serial cleanly (regression for resource_restart stand-in).
+        standin_moves = [(SimpleNamespace(), contact_outer.rigid(record, 68., -3e-6))]
+        session_si = walls._WallSession(WorkBudget(8 << 30))
+        with (mock.patch.object(walls, '_side', return_value=nothing) as mock_side,
+              mock.patch.object(session_si, '_spawn_one', side_effect=AssertionError('must stay serial'))):
+            try:
+                out_si = session_si.collect(standin_moves, ['x+'])
+            finally:
+                session_si.close()
+        self.assertEqual(list(out_si.keys()), ['x+'])
+        self.assertEqual(mock_side.call_count, 1)
+
+        # 2) Bad ATLAS_RESOURCES raises ResourcesRefused rather than being silently swallowed.
+        session_bad = walls._WallSession(WorkBudget(8 << 30))
+        with (mock.patch.dict(os.environ, {'ATLAS_RESOURCES': 'bogus'}, clear=False),
+              mock.patch.object(resources_monitor, 'launch_load', return_value=0.0),
+              mock.patch.object(resources_monitor, 'reading', return_value=self._fake_machine(cores=4, available_gib=16))):
+            with self.assertRaises(resources_gate.ResourcesRefused):
+                session_bad._observe()
+
+        # 3) Missing budget, missing process_rss, 1-core booking, low RAM -> 0 spawns.
+        for budget, rss, machine in (
+            (None, (100 << 20, 100 << 20), self._fake_machine(cores=4, available_gib=16)),
+            (WorkBudget(8 << 30), None, self._fake_machine(cores=4, available_gib=16)),
+            (WorkBudget(8 << 30), (100 << 20, 100 << 20), self._fake_machine(cores=1, available_gib=16)),
+            (WorkBudget(8 << 30, rss_cap_bytes=512 << 20), (400 << 20, 400 << 20), self._fake_machine(cores=4, available_gib=1)),
+        ):
+            session = walls._WallSession(budget)
+            env = {'ATLAS_RESOURCES': f'manual,cores={machine["physical_cores"]},memory_gib=1'}
+            with (mock.patch.dict(os.environ, env, clear=False),
+                  mock.patch.object(resources_monitor, 'launch_load', return_value=0.0),
+                  mock.patch.object(resources_monitor, 'process_rss', return_value=rss),
+                  mock.patch.object(resources_monitor, 'reading', return_value=machine),
+                  mock.patch.object(walls, '_side', return_value=nothing),
+                  mock.patch.object(session, '_spawn_one', side_effect=AssertionError('must stay serial'))):
+                try:
+                    walls.known_walls(record, beyond, patches, session=session)
+                finally:
+                    session.close()
+
+        # 4) fits_now == False while a child is active -> parent waits & reaps;
+        # once active empties, parent immediately runs funded serial path without waiting.
+        budget = WorkBudget(8 << 30)
+        session = walls._WallSession(budget)
+        waits = []
+        fake_child = SimpleNamespace(wall='x+', conn=object(), done=False, error=None, result=('ok', None))
+
+        def child_poll():
+            if len(waits) >= 1:
+                fake_child.done = True
+                return True
+            return False
+
+        fake_child.poll = child_poll
+        session._active['x+'] = fake_child
+        room_no_fit = {'admit_open': lambda _: False, 'fits_now': lambda _: False}
+        parent_ran = []
+        with (mock.patch.object(session, '_observe', return_value=(lambda _: room_no_fit, 0, 100 << 20)),
+              mock.patch.object(walls, '_wait_conns', side_effect=lambda conns, timeout: waits.append(timeout)),
+              mock.patch.object(walls, '_side', side_effect=lambda *a, **k: parent_ran.append(a[1]) or ('p', None))):
+            try:
+                out = session.collect([(interior, contact_outer.rigid(record, 68., -3e-6))], ['x+', 'z+'])
+            finally:
+                session.close()
+        self.assertEqual(len(waits), 1)
+        self.assertEqual(waits[0], walls._WALL_POLL_TIMEOUT_S)
+        self.assertEqual(parent_ran, [2])
+        self.assertEqual(list(out.keys()), ['x+', 'z+'])
+
+    def test_shutdown_custody_timeout_all_stopped_drain_and_cancel(self):
+        import gc
+        import multiprocessing
+        import threading
+        import time
+        from atlas_shared.execution.budgets import WorkBudget, _admit_budgets, _release
+        from atlas_tectonics.integration.parallel import dispatch
+        from atlas_tectonics.integration.resources import CancelledError
+
+        # 1) Stop running spawned worker via _stop_all_children(active) with NO failure arg; 0 live & 0 reserved.
+        budget = WorkBudget(4 << 30)
+        session = walls._WallSession(budget)
+        charged = _admit_budgets(64 << 20, budget, category='s8-wall-worker', _optional=True)
+        self.assertIsNotNone(charged)
+        ctx = multiprocessing.get_context('spawn')
+        p_conn, c_conn = ctx.Pipe(duplex=False)
+        proc = ctx.Process(target=_sleep_worker, args=(c_conn, 30.0))
+        proc.start()
+        c_conn.close()
+        session._active['x+'] = walls._WallChild('x+', proc, p_conn, charged, 64 << 20)
+        calls = []
+        orig_stop = dispatch._stop_all_children
+
+        def spy_stop(*args, **kwargs):
+            calls.append((len(args), kwargs))
+            return orig_stop(*args, **kwargs)
+
+        t0 = time.monotonic()
+        with mock.patch.object(dispatch, '_stop_all_children', side_effect=spy_stop):
+            session.close()
+        self.assertLess(time.monotonic() - t0, 5.0)
+        self.assertEqual(calls, [(1, {})])
+        self.assertFalse(proc.is_alive())
+        self.assertEqual(budget.reserved_bytes, 0)
+
+        # 2) Cancel while waiting in collect raises CancelledError quickly and close() cleans up.
+        cancel = threading.Event()
+        session_c = walls._WallSession(budget, cancel=cancel)
+        charged2 = _admit_budgets(64 << 20, budget, category='s8-wall-worker', _optional=True)
+        p_conn2, c_conn2 = ctx.Pipe(duplex=False)
+        proc2 = ctx.Process(target=_sleep_worker, args=(c_conn2, 30.0))
+        proc2.start()
+        c_conn2.close()
+        session_c._active['x+'] = walls._WallChild('x+', proc2, p_conn2, charged2, 64 << 20)
+        timer = threading.Timer(0.15, cancel.set)
+        timer.start()
+        try:
+            with self.assertRaises(CancelledError):
+                session_c.collect([(self._strided_interior(), contact_outer.rigid(trench(), 68., -3e-6))], ['x+'])
+        finally:
+            timer.cancel()
+            session_c.close()
+        self.assertFalse(proc2.is_alive())
+        self.assertEqual(budget.reserved_bytes, 0)
+
+        # 3) Join-timeout custody: still-live sender raises in poll(), stays in _active, keeps charge across gc.collect().
+        budget_t = WorkBudget(4 << 30)
+        charged_t = _admit_budgets(64 << 20, budget_t, category='s8-wall-worker', _optional=True)
+        alive_flag = [True]
+        slow_proc = SimpleNamespace(
+            pid=None,
+            is_alive=lambda: alive_flag[0],
+            terminate=lambda: alive_flag.__setitem__(0, False),
+            kill=lambda: alive_flag.__setitem__(0, False),
+            join=lambda timeout=None: None,
+        )
+        ready_conn = SimpleNamespace(
+            poll=lambda _: True,
+            recv=lambda: ('ok', ([], (np.zeros(3), 0., 0., 0.))),
+            close=lambda: None,
+        )
+        session_t = walls._WallSession(budget_t)
+        session_t._active['x+'] = walls._WallChild('x+', slow_proc, ready_conn, charged_t, 64 << 20)
+        with self.assertRaises(RuntimeError):
+            session_t.poll()
+        self.assertIn('x+', session_t._active)
+        gc.collect()
+        self.assertEqual(budget_t.reserved_bytes, 64 << 20)
+        session_t.close()
+        self.assertFalse(alive_flag[0])
+        self.assertEqual(budget_t.reserved_bytes, 0)
+
+        # 4) All-stopped-before-release: child 1 stops, child 2 refuses -> close() raises, BOTH charges stay held after gc.
+        budget_u = WorkBudget(4 << 30)
+        c1_chg = _admit_budgets(64 << 20, budget_u, category='s8-wall-worker', _optional=True)
+        c2_chg = _admit_budgets(64 << 20, budget_u, category='s8-wall-worker', _optional=True)
+        ok_alive = [True]
+        ok_proc = SimpleNamespace(
+            pid=None, is_alive=lambda: ok_alive[0], terminate=lambda: ok_alive.__setitem__(0, False),
+            kill=lambda: ok_alive.__setitem__(0, False), join=lambda timeout=None: None,
+        )
+        stuck_proc = SimpleNamespace(
+            pid=None, is_alive=lambda: True, terminate=lambda: None, kill=lambda: None, join=lambda timeout=None: None,
+        )
+        no_conn = SimpleNamespace(poll=lambda _: False, close=lambda: None)
+        session_u = walls._WallSession(budget_u)
+        session_u._active['z-'] = walls._WallChild('z-', ok_proc, no_conn, c1_chg, 64 << 20)
+        session_u._active['z+'] = walls._WallChild('z+', stuck_proc, no_conn, c2_chg, 64 << 20)
+        with self.assertRaises(RuntimeError):
+            session_u.close()
+        self.assertEqual(len(session_u._active), 2)
+        del session_u
+        gc.collect()
+        self.assertEqual(budget_u.reserved_bytes, 128 << 20)
+        _release(c1_chg, 64 << 20)
+        _release(c2_chg, 64 << 20)
+
+        # 5) Post-exit drain race: child already exited with valid queued payload -> poll() drains and succeeds.
+        budget_d = WorkBudget(4 << 30)
+        chg_d = _admit_budgets(64 << 20, budget_d, category='s8-wall-worker', _optional=True)
+        exited_proc = SimpleNamespace(pid=None, is_alive=lambda: False, join=lambda timeout=None: None, exitcode=0)
+        poll_seq = iter([False, True])
+        racy_conn = SimpleNamespace(
+            poll=lambda _: next(poll_seq),
+            recv=lambda: ('ok', (['ans'], (np.ones(3), 1., 2., 3.))),
+            close=lambda: None,
+        )
+        child_d = walls._WallChild('x+', exited_proc, racy_conn, chg_d, 64 << 20)
+        self.assertTrue(child_d.poll())
+        self.assertIsNone(child_d.error)
+        self.assertEqual(child_d.result[0], ['ans'])
+        self.assertEqual(budget_d.reserved_bytes, 0)
+
+        # 6) Pre-launch Pipe failure releases durable charge; post-launch failure retains custody until close().
+        budget_p = WorkBudget(4 << 30)
+        session_p = walls._WallSession(budget_p)
+        session_p._packed_moves = []
+        fake_ctx_pipe = SimpleNamespace(Pipe=mock.Mock(side_effect=OSError('no handles')))
+        with (mock.patch.object(walls, 'WALL_WORKER_BYTES', 64 << 20),
+              mock.patch.object(walls.multiprocessing, 'get_context', return_value=fake_ctx_pipe)):
+            with self.assertRaises(OSError):
+                session_p._spawn_one('x+')
+        self.assertEqual(session_p._active, {})
+        self.assertEqual(budget_p.reserved_bytes, 0)
+
+        class _FailAppend:
+            def append(self, _):
+                raise RuntimeError('post-launch bookkeeping failure')
+
+        session_pl = walls._WallSession(budget_p)
+        session_pl._packed_moves = []
+        session_pl.spawned_walls = _FailAppend()
+        pl_alive = [False]
+        pl_proc = SimpleNamespace(
+            pid=None,
+            start=lambda: (setattr(pl_proc, 'pid', 424242), pl_alive.__setitem__(0, True)),
+            is_alive=lambda: pl_alive[0],
+            terminate=lambda: pl_alive.__setitem__(0, False),
+            kill=lambda: pl_alive.__setitem__(0, False),
+            join=lambda timeout=None: None,
+        )
+        fake_ctx_pl = SimpleNamespace(
+            Pipe=lambda duplex=False: (SimpleNamespace(poll=lambda _: False, close=lambda: None), SimpleNamespace(close=lambda: None)),
+            Process=lambda target, args: pl_proc,
+        )
+        with (mock.patch.object(walls, 'WALL_WORKER_BYTES', 64 << 20),
+              mock.patch.object(walls.multiprocessing, 'get_context', return_value=fake_ctx_pl)):
+            with self.assertRaises(RuntimeError):
+                session_pl._spawn_one('x+')
+        self.assertIn('x+', session_pl._active)
+        self.assertEqual(budget_p.reserved_bytes, 64 << 20)
+        session_pl.close()
+        self.assertFalse(pl_alive[0])
+        self.assertEqual(budget_p.reserved_bytes, 0)
 
 
 if __name__ == '__main__':
