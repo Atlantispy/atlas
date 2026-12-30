@@ -83,6 +83,52 @@ class Views(unittest.TestCase):
         self.assertEqual(out.read_text(encoding='utf-8').splitlines()[2].split('\t')[:4], ['H-1', '0.05', '0.05', 'solve'])
 
 
+class StepSummary(unittest.TestCase):
+    def check_totals(self, summary):
+        for field in ('wall_seconds', 'parent_cpu_seconds'):
+            self.assertAlmostEqual(sum(step[field] for step in summary['steps']), summary['total_'+field])
+
+    def test_step_summary_normal_run_aligns_tree_rss_and_sums_to_total(self):
+        record = {}
+        with tempfile.TemporaryDirectory() as folder:
+            samples = Path(folder)/'run.check3-samples.jsonl'
+            with profiling.collect(SimpleNamespace(budget=None), folder, enabled=True, record=record,
+                                   samples_path=samples, measured_scope='i2-reference') as recorder:
+                start = recorder.start_mono
+                recorder.monotonic_ns = iter([start+10, start+20, start+30]).__next__
+                profiling.checkpoint('first')
+                profiling.checkpoint('second')
+                with samples.open('w', encoding='utf8') as stream:
+                    print(json.dumps(dict(kind='header')), file=stream)
+                    for before, after, rss in ((-2, -1, 90), (9, 11, 40), (15, 16, 60)):
+                        print(json.dumps(dict(kind='job-sample', before_ns=start+before, after_ns=start+after,
+                                              process_tree_rss_bytes=rss)), file=stream)
+                    stream.write('{"kind":')
+        timing = record['dev_stage_timing']
+        self.assertEqual(timing['measured_scope'], 'i2-reference')
+        self.assertNotIn('summary_error', timing)
+        summary = timing['step_summary']
+        self.check_totals(summary)
+        self.assertEqual([(s['name'], s['tree_peak_rss_bytes'], s['sample_count']) for s in summary['steps']],
+                         [('first', 40, 1), ('second', 60, 2), ('timing-finalisation', None, 0)])
+
+    def test_step_summary_failed_run_records_incomplete_tail(self):
+        record = {}
+        with tempfile.TemporaryDirectory() as folder, self.assertRaisesRegex(RuntimeError, 'workload failed'):
+            with profiling.collect(SimpleNamespace(budget=None), folder, enabled=True, record=record,
+                                   samples_path=Path(folder)/'missing'):
+                profiling.checkpoint('first')
+                raise RuntimeError('workload failed')
+        timing = record['dev_stage_timing']
+        self.assertEqual(timing['status'], 'CLOSED')
+        self.assertIn('FileNotFoundError', timing['summary_error'])
+        summary = timing['step_summary']
+        self.check_totals(summary)
+        self.assertIsNone(summary['tree_rss_scope'])
+        self.assertEqual([(s['name'], s['status']) for s in summary['steps']],
+                         [('first', 'complete'), ('incomplete-subsection', 'incomplete')])
+
+
 class DebugRun(unittest.TestCase):
     """The runner's own receipt path with the interval body stubbed: the run profile changes only run_mode and the
     timing file, never what the body records."""
@@ -126,6 +172,7 @@ class DebugRun(unittest.TestCase):
                 runs[run_profile] = self.run_once(folder, run_profile)
         (debug, timed), (release, untimed) = runs[frozenset({'stages'})], runs[frozenset()]
         self.assertEqual((debug['run_mode'], timed, 'dev_stage_timing' in debug), ('debug', True, True))
+        self.assertEqual(debug['dev_stage_timing']['measured_scope'], 'run_fresh_interval')
         self.assertEqual((release['run_mode'], untimed, 'dev_stage_timing' in release), ('release', False, False))
         volatile = {'run_mode', 'dev_stage_timing', 'pid', 'parent_cpu_seconds'}
         self.assertEqual({k: v for k, v in debug.items() if k not in volatile},

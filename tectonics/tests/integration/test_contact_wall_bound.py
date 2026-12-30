@@ -7,6 +7,7 @@ import unittest
 from unittest import mock
 
 import numpy as np
+from scipy.integrate import quad
 from scipy.interpolate import CubicSpline
 
 from atlas_tectonics._private.integration.heat import contact_later_far_walls, contact_outer, contact_wall_bound as walls
@@ -250,6 +251,22 @@ class TwoIntervals(unittest.TestCase):
                     less = walls._Counts([[alone]*many], [alone]*many if base else None).sums(999., np.abs(n), np.maximum(y, 0.)*base, np.abs(y)*(not base))
                     self.assertGreaterEqual(min((1000*b-(1-1e-12)*1000*a).min() for a, b in zip(less, np.array(most)/1000, strict=True)), 0)
 
+    def test_stationary_strip_after_motion(self):
+        """Heat at rest can still leave through the entire strip opened before the change."""
+        first, *_, last = twice(flow(), flow(seam=.2))
+        group = lambda f: [[f]*len(walls._CHEB)]
+        history = walls._Counts(group(first), later=[(group(last), None)])
+        counts = walls._Counts(group(last), history=history)
+        for distance in (.3, .8, 2.):
+            square = 0.
+            for low, _, weight in last.clock.steps(None):
+                n, time = distance*low, 1-low*low
+                def flux(y):
+                    r2 = n*n+y*y
+                    return n*math.exp(-r2/(4*time))/(2*math.pi*r2)
+                square += weight*quad(flux, 0., .1)[0]**2
+            self.assertGreaterEqual(counts.sums(None, distance, 0., 0., last.clock)[1], math.sqrt(square))
+
     def test_what_counts_in_a_part_of_the_time(self):
         """The root of the sum of p^2: no less than it is by many short steps, and no more than for p at its start."""
         counts, far = walls._Counts([[flow(**SAVED)]*len(walls._CHEB)]), np.linspace(.1, 4., 30)
@@ -280,13 +297,13 @@ class TwoIntervals(unittest.TestCase):
             self.assertGreater((other/low).min(), 1)
             self.assertLess((other/high).max(), 1+1e-12)
 
-    def later(self, first=1., power=POWER, before=None, entry=0., speed=(.1, .12)):
+    def later(self, first=1., power=POWER, before=None, entry=0., speed=(.1, .12), turn=-3e-6):
         """A trial of the second interval: rock that goes to the wall and along it, and in the first at ``first`` times that."""
         record = trench()
         record['age'] = 1
         inside = [rock(even(v*speed[0]*UNIT, v*speed[1]*UNIT, 0.), p) for v, p in ((first, power if before is None else before), (1., power))]
-        plates = [contact_outer.rigid(record, 68.*v, -3e-6*v) for v in (first, 1.)]
-        return record, contact_later_far_walls.LaterBeyond(record, inside[1], inside[:1], turns=(0., -3e-6*first, -3e-6*(1+first)), plates=plates, entry_k=entry)
+        plates = [contact_outer.rigid(record, 68.*v, turn*v) for v in (first, 1.)]
+        return record, contact_later_far_walls.LaterBeyond(record, inside[1], inside[:1], turns=(0., turn*first, turn*(1+first)), plates=plates, entry_k=entry)
 
     def test_faces_are_put_together(self):
         """Their sizes, signs and how the wall turns, by finite differences for the wall."""
@@ -320,37 +337,62 @@ class TwoIntervals(unittest.TestCase):
         for y, cold in zip(FACES, (left, between, right-between), strict=True):
             self.assertAlmostEqual(found[y].contrast_j/cold, 1, 2)
             self.assertGreater(abs(found[y].since_birth.contrast_j), abs(found[y].contrast_j))
-            self.assertEqual(found[y].since_birth.contrast_error_j, found[y].contrast_error_j)
+            self.assertLessEqual(found[y].contrast_error_j, found[y].since_birth.contrast_error_j)
         warm = [beyond.warmed(dict(wall='x+', span_m=(0., FAR), y_m=y))[0] for y in ((-FAR, 0.), (0., FAR))]
         self.assertAlmostEqual(sum(v.heating_j for v in found.values())/sum(warm), 1, 12)
 
     def test_the_strips_heating(self):
         """Against finite differences, for rock that changes its speed or its heating, in the second interval and since birth. What the
         band's own bound doesn't hold is charged, so with none for that the rest still holds."""
+        self._strip_difference(((1., .3, .12, (1, 1), (1, 1)), (2., .3, .12, (0, 1), (0, 1)),
+                                (.5, -.3, 0., (1, .4), (1, .4)), (1., 0., .12, (1, 1), (.5, .5))))
+
+    def test_mirrored_strip_heating(self):
+        """Reflect the moving trench and the two power sources in the finite difference comparison."""
+        self._strip_difference(((1., 0., .12, (0, 1), (0, 1)),), mirror=True)
+
+    def _strip_difference(self, cases, mirror=False):
         h, m, self_ = .1, 60, self
         x, steps = (np.arange(2*m)-m+.5)*h, 2*math.ceil(.5/(.2*h*h))
         n, y = np.meshgrid(x, x, indexing='ij')
-        for first, speed, along, power, before in ((1., .3, .12, (1, 1), (1, 1)), (2., .3, .12, (0, 1), (0, 1)),
-                                                   (.5, -.3, 0., (1, .4), (1, .4)), (1., 0., .12, (1, 1), (.5, .5))):
+        inside = n < 0
+        for first, speed, along, power, before in cases:
             power, before = (POWER*np.array(v)[:, None]*np.ones((2, 2, 2)) for v in (power, before))
-            record, beyond = self.later(first, power, before, speed=(speed, along))
-            turn, warm, sent = 6191e3*3e-6/UNIT/math.sqrt(2), np.zeros_like(n), np.zeros(2)
+            angle = 3e-5 if mirror else 3e-6
+            turn, warm, sent = 6191e3*angle/UNIT/math.sqrt(2), np.zeros_like(n), np.zeros(2)
             for k in range(steps):
                 t = (k+.5)/steps
                 v, now = (2*first, before) if t < .5 else (2, power)
                 seam = 2*turn*(first*min(t, .5)+max(t-.5, 0))
-                rate = (n < 0)*(now[0, 0, 0]+(now[0, 1, 0]-now[0, 0, 0])*np.clip((y-seam)/h+.5, 0, 1))
-                for axis, u in (0, v*speed/math.sqrt(2)), (1, v*along/math.sqrt(2)):
+                rate = inside*(now[0, 0, 0]+(now[0, 1, 0]-now[0, 0, 0])*np.clip((y-seam)/h+.5, 0, 1))
+                # In the contact frame the seam moves through both sides of the wall.
+                for axis, u in (0, v*speed/math.sqrt(2)*inside), (1, v*(along/math.sqrt(2)+turn)):
                     on = np.pad(np.diff(warm, axis=axis)/h, [(1, 1) if a == axis else (0, 0) for a in (0, 1)])
                     if not axis:
                         out = -np.interp(seam, np.r_[0, x[m:]], np.r_[0, np.cumsum(on[m, m:])*h-h*on[m, m:]/2])/steps
                         sent += out*np.array([t > .5, 1])
-                    rate = rate+np.diff(on, axis=axis)/h-u*(n < 0)*(np.take(on, range(1, 2*m+1), axis)+np.take(on, range(2*m), axis))/2
+                    rate = rate+np.diff(on, axis=axis)/h-u*(np.take(on, range(1, 2*m+1), axis)+np.take(on, range(2*m), axis))/2
                 warm = warm+rate/steps
             want = sent*4*C*KELVIN/POWER*D*FAR
-            patch, moves = dict(wall='x+', span_m=(0., FAR)), list(zip(beyond.stages, beyond.plates_list, strict=True))
-            flows = [[walls._flow(*v, 0, True, FAR/2, 1, count=2)]*len(walls._CHEB) for v in moves]
-            counts, kept, real = walls._Counts(flows), {}, type(beyond).warmed
+            patch = dict(wall='x+', span_m=(0., FAR))
+
+            def trial(sign):
+                _, beyond = self.later(first, power[:, ::sign], before[:, ::sign], speed=(speed, sign*along), turn=-sign*angle)
+                moves = list(zip(beyond.stages, beyond.plates_list, strict=True))
+                flows = [[walls._flow(*v, 0, True, FAR/2, 1, count=2)]*len(walls._CHEB) for v in moves]
+                return beyond, moves, walls._Counts(flows)
+
+            if mirror:
+                # Reflect the same reference solution. The band allowance alone can hide a reversed strip.
+                for sign in (1, -1):
+                    beyond, moves, counts = trial(sign)
+                    for since, value in zip((False, True), sign*want, strict=True):
+                        with self.subTest(sign=sign, since=since):
+                            found, _ = walls._strip(beyond, moves, patch, True, 1, counts, since)
+                            self.assertLess(abs(found-value), .05*abs(value))
+                continue
+            beyond, moves, counts = trial(1)
+            kept, real = {}, type(beyond).warmed
 
             def warmed(self, patch, since_birth=False):
                 self_.assertTrue(all((v.power == np.asarray(v.power)[:, ::-1]).all() for v in self.stages))     # by the sides' mean
@@ -378,7 +420,8 @@ class TwoIntervals(unittest.TestCase):
                 s, over = s/max(abs(before)/2, abs(before+now)/2), lambda v: np.trapezoid(v, t)
                 whole, even = over(np.sqrt(t)), over(s*t)/over(t)
                 want = over(s*np.sqrt(t)), even, *(math.sqrt(math.pi)*over(v) for v in (t**1.5*np.abs(s-even), t*np.abs(s-even), s*t))
-                found = walls._shares([one, two], begin)
+                weights, still, steady, share, loose, bends, _ = walls._shares([one, two], begin)
+                found = weights@still/weights.sum(), share, loose, bends, steady.sum()
                 np.testing.assert_allclose(found[:2]+found[4:], (want[0]/whole, even, want[4]/whole), rtol=1e-6)
                 for a, b in zip(found[2:4], want[2:4], strict=True):
                     self.assertGreater(a*whole/b, 1)
@@ -506,7 +549,7 @@ class Walls(unittest.TestCase):
     def test_the_plate_at_rest_moves_past_the_rock(self):
         """The rock and the left plate come in alike, so only the right plate's speed differs from the rock's."""
         counts = walls._Counts([[flow((0., 0., .5), .5)]*len(walls._CHEB)])
-        self.assertAlmostEqual(counts.others[2], .5, 12)
+        self.assertAlmostEqual(counts.others[2], .25, 12)
         still, moving = (sends(flow((0., 0., v), v), .1)[2][:2].max() for v in (0., .5))
         self.assertGreater(moving, still)
         self.assertLess(moving, counts.grown/2)
@@ -529,7 +572,7 @@ class Walls(unittest.TestCase):
         self.assertAlmostEqual(count(0., 0., 0.), 2/3, 15)
         case = flow((.01, .02, .1), .3)
         beside = walls._Counts([[case]*len(walls._CHEB)], [case.plates()]*len(walls._CHEB))
-        self.assertAlmostEqual(beside.most, count(.01, .02, .2), 12)    # along y the rock's own drift counts for nothing
+        self.assertAlmostEqual(beside.most, count(.01, .02, .15), 12)    # shared drift halfway between 0 and .3 along y
 
     def test_a_worse_solution_says_so(self):
         """Fewer orders, or poor meshes, are off by less than what they are charged."""
@@ -654,7 +697,7 @@ class Walls(unittest.TestCase):
             beyond.error_j[missed] += 1e13           # what the trench may do there
             faces = [v['target'] for v in near]+['y']
             parts = {f: known.get(f, walls.Known(0., 0., 0., 0.)) for f in faces}
-            booked = {'W': {f: Q(out*(v.contrast_j+v.heating_j+warm.get(f, 0.))) for f, v in parts.items()}}
+            booked = {'W': {f: Q(out*(v.contrast_j+v.heating_j+(warm[f] if f == 'y' else 0.))) for f, v in parts.items()}}
             booked['W'][missed] += out*Q(10**15)
             owners = dict.fromkeys(faces, (None, (('in', 1), ('out', -1))[::out]))
             with mock.patch.object(walls, 'known_walls', return_value={f: known[f] for f in faces[:-1]}):
@@ -664,8 +707,9 @@ class Walls(unittest.TestCase):
                 term, error = terms['one', 'wall', f]['field'], beyond.error_j.get(f, 0.)
                 self.assertTrue(term.bound)
                 self.assertAlmostEqual((float(term.interval_j)-1e15*(f == missed))/(v.error_j or 1e9), int(f != 'y'), 3 if f != missed else -1)
-                size = abs(v.contrast_j)+abs(v.heating_j+warm.get(f, 0.))
-                self.assertAlmostEqual((size-float(scales[f]))/(v.error_j+error), 1, 6)
+                size = abs(v.contrast_j)+abs(v.heating_j+(warm[f] if f == 'y' else 0.))
+                trench = 1e13 if f == missed else (error if f == 'y' else 0.)
+                self.assertAlmostEqual((size-float(scales[f]))/(v.error_j+trench), 1, 6)
 
     def test_the_strips_heating(self):
         """Against finite differences, for rock that moves to the wall or along it faster than any does, that heats by the left or

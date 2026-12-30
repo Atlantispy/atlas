@@ -540,6 +540,14 @@ class MovingRepresentedSplitAndHistory(unittest.TestCase):
         after_p = finish_p([3060.] + [3000.]*7)
         self.assertEqual(_q(after_p['active']['grp-0']['layers']['c0']['d_L']), Q(12))
 
+        # An older save has no offsets for its first interval. The second must not start a history without them.
+        state_prior['active']['grp-0']['age'] = 2
+        _, _, finish_p = contact_history.prepare(
+            state_prior, self.cell_ids, self._values([3030.] + [3000.]*7), ROCK['duration_s'],
+            ROCK['conductivity'], ROCK['heat_capacity'], boundary={},
+        )
+        self.assertNotIn('offset_history', finish_p([3060.] + [3000.]*7)['active']['grp-0']['layers']['c0'])
+
     def test_moving_naming_blames_implicated_moving_group_on_unplaced_and_outside(self):
         c0 = self.cell_ids[0]
         state = _moving_state(

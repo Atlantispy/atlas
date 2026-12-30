@@ -18,6 +18,7 @@ from atlas_tectonics._private.integration.heat import (
 from atlas_tectonics._private.integration.heat.contact_entrant import TrenchEntry
 from atlas_tectonics.integration.coupling.regional_inventory import _width
 from .test_contact_basal_entry import trial as make_basal_trial
+from .test_contact_interior import source
 from .test_contact_field import BASE, SPEED, TOP, TURN, trench
 from .test_contact_wall_restart import _make_interior, _sample_limits, _sample_stock
 
@@ -112,6 +113,15 @@ class ForDispositionRestartTests(unittest.TestCase):
             f = np.array([0.5, 0.5])
             clk = np.array([1.0, 0.0])
             np.testing.assert_array_equal(be(wall, pts, f, clk), incoming(wall, pts, f, clk))
+
+            later = contact_tiles.from_stage(dict(opening, plates=['L', 'R']), source(), 100, None, None,
+                                             graph={}, exchanges=(), supports={})
+            self.assertIsInstance(later, contact_tiles.LaterTrial)
+            self.assertEqual((later.plates, later.turns, later.prior_travel, later.prior_limits, later.prior_stock, later.before),
+                             (['L', 'R'], wh.turns, wh.prior_travel, limits, stock_history, 4.25))
+            self.assertEqual((later.birth_entry.tiles, later.end_faces), (incoming.tiles, {}))
+            self.assertIs(later.prior_profile, opening['profile'])
+            np.testing.assert_array_equal(later.prior_interiors[0].nodes, trial.interior.nodes)
 
     def test_birth_without_birth_entry_stores_none_and_charges_restart(self):
         trial = _make_birth_trial(incoming=None, limits=None, stock_history=None)

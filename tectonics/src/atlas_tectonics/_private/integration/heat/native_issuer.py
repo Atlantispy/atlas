@@ -49,7 +49,7 @@ from atlas_tectonics._private.integration.geometry import spatial_indexed_patch 
 from atlas_tectonics._private.integration.heat import issuer_resources as RESOURCES
 from atlas_tectonics._private.integration.heat import forward_kernel as F
 from atlas_tectonics.integration.heat.mimetic_heat import MimeticGeometry, _enc, _hash, _json, _q
-from atlas_tectonics.integration.coupling.regional_inventory import _project
+from atlas_tectonics.integration.coupling.regional_inventory import _project, _width
 from atlas_tectonics.integration.coupling.spatial_transport import _json_encoding_capacity
 from atlas_shared.execution.budgets import _workspace
 from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
@@ -166,6 +166,7 @@ class OwnerHeatCall:
     _execution: object = field(repr=False)
     _origin_objects: tuple = field(repr=False)
     _logical: tuple = field(repr=False)
+    _reservoir_j: dict = field(repr=False)
     _plan: bytes = field(repr=False)
     _fixture: bool
     _record_scope: object = field(repr=False)
@@ -181,12 +182,20 @@ class OwnerHeatCall:
         return self._snapshot.descriptor()
 
 
-def _make_call(metadata, arrays, geometry, execution, plan, origins, *, fixture=False, record_scope=None, logical=()):
+def _make_call(metadata, arrays, geometry, execution, plan, origins, *, fixture=False, record_scope=None, logical=(),
+               transport=None):
     """Internal construction; fixture origins are NEVER owner-admitted."""
     budget = geometry._budget
+    reservoir_j = {}
     if not fixture and getattr(origins[1], 'layer_plan', None) is not None:
         plan['s8-layer-v1'] = origins[1].parent.state_id
         plan['s8-disposition'] = origins[1].layer_plan.disposition_id
+        # The same settled stocks as SpatialReservoir._finished_record, before the view closes.
+        wanted = {node for pending in origins[1].layer_plan.pending_scores.values()
+                  for node in pending.get('reservoirs', ())}
+        if wanted:
+            heat = transport['exact_stocks']['enthalpy_j']
+            reservoir_j = {node: _q(heat[i]) for i, node in enumerate(transport['cell_ids']) if node in wanted}
     plan_bytes, plan_codec = _json_encoding_capacity(plan, budget)
     target_work = RESOURCES.target_bytes(plan['absolute_residual_target_decimal'], budget=budget)
     identity_work = 65536
@@ -195,11 +204,12 @@ def _make_call(metadata, arrays, geometry, execution, plan, origins, *, fixture=
         out = object.__new__(OwnerHeatCall)
         object.__setattr__(out, "_record_scope", scope)
         for key, value in dict(_geometry=geometry, _budget=budget, _execution=execution,
-                               _origin_objects=tuple(origins), _logical=logical, _fixture=fixture).items():
+                               _origin_objects=tuple(origins), _logical=logical, _fixture=fixture, _reservoir_j=reservoir_j).items():
             object.__setattr__(out, key, value)
         encoded = _json(plan)
         object.__setattr__(out, '_plan', encoded)
-        owned = budget.reserve(2048+len(encoded)+256*len(logical), category='private-heat-call-definition-owned')
+        owned = budget.reserve(2048+len(encoded)+256*len(logical)+(_width(reservoir_j) if reservoir_j else 0),
+                               category='private-heat-call-definition-owned')
         owned.__enter__()
         try:
             weakref.finalize(out, owned.__exit__, None, None, None)
@@ -304,7 +314,7 @@ def bind_owner_call(owner, step, mesh, *, boundary, absolute_residual_target,
         arrays = dict(enthalpy_j=np.asarray(old), capacity_j_k=np.asarray(capacity),
                       source_w=np.zeros(len(old)))
         out = _make_call(meta, arrays, geometry, execution, plan,
-                         (owner, step, mesh, step.result._snapshot), logical=tuple(logical or ()))
+                         (owner, step, mesh, step.result._snapshot), logical=tuple(logical or ()), transport=t)
         return out
 
 
@@ -359,7 +369,7 @@ def _bind_indexed_owner_call(owner, step, mesh, *, g, t, origin, target,
         source_policy='already-booked-transport; zero added heat source',
         native_origin_signature=origin)
     out = _make_call(meta, arrays, prepared.geometry, execution, plan,
-                     (owner, step, mesh, step.result._snapshot), logical=prepared._logical)
+                     (owner, step, mesh, step.result._snapshot), logical=prepared._logical, transport=t)
     del meta, plan, arrays, cell_ids, boundary_map, descriptor, prepared
     del assembly
     return out
@@ -401,7 +411,7 @@ class ComposedHeatResult:
         return self._snapshot.array(name)
 
 
-def advance(call, *, cancel=None):
+def advance(call, *, cancel=None, _failure_dir=None):
     """Fixed forward producer only; derived owned stages, no manual allowance."""
     with _verified_call(call, cancel) as metadata_owner:
         meta = metadata_owner.value
@@ -410,7 +420,21 @@ def advance(call, *, cancel=None):
             n = call._geometry.cell_count
             with RESOURCES.workspace(call._budget, 65536+1024*(8*n+32), cancel=cancel,
                                      category='private-heat-call-array-copies'):
-                return _advance_verified(call, meta, plan, cancel)
+                try:
+                    return _advance_verified(call, meta, plan, cancel, _failure_dir)
+                except BaseException as error:
+                    details = getattr(error, 'failure_details', None)
+                    if isinstance(details, dict):
+                        details['replay_inputs'] = dict(call_id=call.call_id, **{
+                            k: meta[k] for k in ('plan_id', 'state_id', 'source_stage_id', 'graph_id',
+                                                'thermal_mesh_id', 'duration_s') if k in meta})
+                        for attempt in details.get('attempts', ()):
+                            witness = attempt.get('witness')
+                            if witness and 'index' in witness:
+                                witness['cell_id'] = meta['cell_ids'][witness['index']]
+                        for row in details.get('outside_details', ()):
+                            row['cell_id'] = meta['cell_ids'][row['index']]
+                    raise
 
 
 def _result_arrays(projected, inputs):
@@ -422,7 +446,7 @@ def _result_arrays(projected, inputs):
             'input_source_w': inputs['source_w']}
 
 
-def _advance_verified(call, meta, plan, cancel):
+def _advance_verified(call, meta, plan, cancel, failure_dir=None):
     inputs = {name: call._snapshot.array(name) for name in call._snapshot.array_names}
     values = {name: array.tolist() for name, array in inputs.items()}
     conductivity = plan['conductivity_w_m_k']
@@ -438,7 +462,7 @@ def _advance_verified(call, meta, plan, cancel):
             old, layers, finish = contact_history.prepare(
                 state, call._logical, values, meta['duration_s'], conductivity[0],
                 material.density_kg_m3 * material.heat_capacity_j_kg_k,
-                boundary=plan['boundary'])
+                boundary=plan['boundary'], pending_scores=step.layer_plan.pending_scores, reservoir_j=call._reservoir_j)
             layer_options['_layers'] = layers
             naming = contact_history.naming(state['active'], call._logical, groups=state.get('groups'))
     issued_inputs = F._IssuedInputs((call._geometry, old, values['capacity_j_k'],
@@ -446,13 +470,17 @@ def _advance_verified(call, meta, plan, cancel):
         plan['absolute_residual_target_decimal'], call._budget))
     # The fixed issuer supplies the exact bytes created by the owned sealer.
     sealed_output = []
+    saves = PREDICTOR_SAVES.open_saves(call.call_id)
+    if failure_dir is None and saves is not None and not call._fixture:
+        failure_dir = f'{saves.folder}-heat-failures'
     with naming, F.advance(call._geometry, old, values['capacity_j_k'],
             meta['duration_s'], values['source_w'], plan['boundary'],
             conductivity=conductivity[0],
             absolute_residual_target=plan['absolute_residual_target_decimal'],
             budget=call._budget, cancelled=cancel, _issued_inputs=issued_inputs,
             coarse_policy=plan.get('direct_coarse_policy'), **layer_options,
-            _sealed_output=sealed_output, _predictor_saves=PREDICTOR_SAVES.open_saves(call.call_id)) as numerical_owner:
+            _sealed_output=sealed_output, _predictor_saves=saves, _failure_dir=failure_dir,
+            _failure_tag=call.call_id, _failure_cell_ids=meta['cell_ids']) as numerical_owner:
         del issued_inputs
         try:
             produced, diagnostics = numerical_owner.value
@@ -495,7 +523,6 @@ def _advance_verified(call, meta, plan, cancel):
             object.__setattr__(result, '_plan_definition', call._plan)
             retained = 1024 + len(call._plan)
             if finish is not None:
-                from atlas_tectonics.integration.coupling.regional_inventory import _width
                 state = finish(projected['arrays']['enthalpy_j'])
                 retained += _width(state)
             object.__setattr__(result, '_contact_history', state)

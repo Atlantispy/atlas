@@ -396,7 +396,7 @@ def reopen_root(m, *, store, expected_root, budget, artifacts, phase, measuremen
 
 def advance_first_interval(m, *, store, expected_root, budget, artifacts, phase, guard, record, save,
                            query_checkpoints, finish, measurements=None, end_geometry_provider_factory=None,
-                           require_heat_pool=False, output_proofs=nullcontext, transport_method=None):
+                           require_heat_pool=False, output_proofs=nullcontext, transport_method=None, s8_walls=None):
     """Run B: the same admission, then open the sealed root and advance interval 1 once.
 
     ``expected_root`` is run A's published root record (providing ``workflow_id``).
@@ -486,6 +486,7 @@ def advance_first_interval(m, *, store, expected_root, budget, artifacts, phase,
                 parent, root_bytes = dict(workflow._head), workflow._root
                 with output_proofs(store):
                     report, restored = m.joined._advance_current_interval(test, a.case, workflow,
+                        s8_walls=s8_walls,
                         current=a.current, parent=a.partition, owner=a.owner, driver=driver, pressure=pressure,
                         datum=datum, network=a.case['source'][0].network, force_control=a.case.get('force_control', m.ACTUATED_CONTROL),
                         heat_execution=a.heat_execution, absolute_heat_residual_target=m.D.TARGET,
@@ -527,7 +528,7 @@ def advance_first_interval(m, *, store, expected_root, budget, artifacts, phase,
 
 def advance_successor_interval(m, *, store, expected_root, lineage, budget, artifacts, phase, guard, record, save,
                                query_checkpoints, finish, measurements=None, worker_selection=None,
-                               output_proofs=nullcontext):
+                               output_proofs=nullcontext, s8_walls=None):
     """Run B of interval N >= 2: open the adopted interval N-1 head and advance once.
 
     Roots carrying a recognised ``atlas.spatial-exterior-owner.v1`` definition take the
@@ -603,6 +604,7 @@ def advance_successor_interval(m, *, store, expected_root, lineage, budget, arti
             parent, root_bytes = dict(head), workflow._root
             with output_proofs(store), query_checkpoints(a.heat_execution) as checkpoints:
                 m.prepared_interval_driver.advance_prepared_interval(case=a.case, workflow=workflow, base=None,
+                    s8_walls=s8_walls,
                     execution=a.heat_execution, guard=guard, record=record, save=save, artifacts=artifacts,
                     query_checkpoints=checkpoints, lineage=lineage, joined_module=m.joined,
                     ale_policy=SUCCESSOR_COMPARISON_ALE if worker_selection is None else None,

@@ -5,7 +5,7 @@ Native ArrayStore transactions own publication, compression and deduplication.
 SPDX-License-Identifier: AGPL-3.0-only
 """
 from dataclasses import dataclass
-from contextlib import contextmanager, ExitStack
+from contextlib import contextmanager, ExitStack, nullcontext
 from fractions import Fraction
 import hashlib
 import json
@@ -690,6 +690,8 @@ class CollarWorkflow:
         _s8_enabled = self._exterior_owner._definition.get('s8-layer-v1') not in (None, 'unresolved')
         _s8_budget = getattr(self._exterior_owner, '_budget', None) if _s8_enabled else None
         _s8_triggers = {} if _s8_enabled else None
+        if _s8_enabled:
+            self._s8_fold_backs = []
         _s8_trigger_lease = None
         _s8_unresolved = ()
         try:
@@ -748,7 +750,8 @@ class CollarWorkflow:
                                                     source_flow_stage=source_flow_stage, material=self._collar._native._material,
                                                     cell_map=_s8_cell_map, state=_state_record,
                                                     transfer_index=_s8_index, triggers_by_pair=_s8_triggers or None,
-                                                    lease=_s8_lease, cancel=cancel, walls=s8_walls)
+                                                    lease=_s8_lease, cancel=cancel, walls=s8_walls,
+                                                    partition=differential_partition, exchanges=finite_exchanges)
                                                 # Geometry scratch is gone. Proofs and their disposition copy still coexist.
                                                 if _s8_lease is not None:
                                                     _s8_lease.resize(2 * _s8_width(_s8_proved) + _s8_width(_refused)
@@ -774,7 +777,8 @@ class CollarWorkflow:
                                                 layer_plan.post_transport_state, layer_plan.cell_anomaly_j,
                                                 layer_plan.transfer_anomaly_j, layer_plan.active_pairs,
                                                 layer_plan.closed_faces,
-                                            )), _s8_budget, 'spatial-owner-retained')
+                                            )) + (_s8_width(layer_plan.pending_scores) if layer_plan.pending_scores else 0),
+                                                _s8_budget, 'spatial-owner-retained')
                                         del _s8_proved, _s8_cell_map, _s8_index, _s8_reasons, _s8_origins
                                     del _graph_record
                                 transport_kwargs['layer_plan'] = layer_plan
@@ -813,6 +817,10 @@ class CollarWorkflow:
                                     if pid in _s8_active and items}
                     if not newly_folded:
                         raise
+                    from atlas_shared.execution.run_logging import emit
+                    summary = dict(newly_folded=newly_folded, failure_details=exc.failure_details)
+                    self._s8_fold_backs.append(summary)
+                    emit('WARNING', 'contact-fold-back ' + json.dumps(summary, separators=(',', ':')))
                     step = transport = heat = _r3_mark = _s8_active = None
                     layer_plan = None
                     transport_kwargs.clear()

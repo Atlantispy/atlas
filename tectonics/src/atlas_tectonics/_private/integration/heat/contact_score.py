@@ -1,4 +1,4 @@
-"""How wrong a moving contact's heat can be, for any speeds (#138). Runs beside a finished run, never in it.
+"""How wrong a moving contact's heat can be, for any speeds (#138).
 
 While the plates keep one speed, ``contact_layer`` compares its heat with the exact solution. After a change there is
 none. Here the same layer is solved again as v, polynomials in the distance x, the time t and the share s of the
@@ -453,15 +453,12 @@ def _sure(row):
     return max(Q(0), row['heat_j']-sum((term.interval_j for term in known), Q(0)))
 
 
-def outputs(name, built, *, trial=None, rocks=None, terms=None, scales=None):
-    """Every heat that one contact booked in an interval, with what is known of its error, for `judge`.
+def booked_rows(name, built, *, trial, rocks):
+    """Every heat that one contact booked in an interval, with what is known of its error, for `finish_outputs`.
 
     ``built`` is what `contact_build.build` returned. ``trial`` is the collar's solve, for its ``booked`` W, dX, dS, I
-    and dI, its ``streams``, ``carried`` and ``outside``. ``rocks`` are the graph's volumes by (face, giver, taker). ``terms``
-    adds errors by (contact, kind, place) and cause: `score` and `drift` give some. ``scales`` has the J that certainly went
-    through a wall, by face: what the contrast sends without the heating and the heating without the contrast, each less its
-    error. They may cancel, so that the net heat says little. An 'outlet' is only a piece of rock into the sink that was
-    made to pay; the others have no row here.
+    and dI, its ``streams``, ``carried`` and ``outside``. ``rocks`` are the graph's volumes by (face, giver, taker).
+    An 'outlet' is only a piece of rock into the sink that was made to pay; the others have no row here.
     """
     fields, record = built['group_fields'], built['post_record']
     found, layer = fields['contacts'][name], record['layers'][name]['layer']
@@ -481,7 +478,8 @@ def outputs(name, built, *, trial=None, rocks=None, terms=None, scales=None):
     missed = lambda key: Term(*[has(key)]*2, bound=False)           # an estimate, of all since birth
     pair = opening and found.get('crossing_left_out_j')             # now, and since birth
     around = Term(*map(_q, pair), bound=False) if pair else missed('crossing_left_out_j')
-    shared = dict(past_range=_q(fields['past_j']))
+    # Settle cancels intermediate excursions. Keep the cause for older score prefixes.
+    shared = dict(past_range=Term(Q(0), Q(0)))
     if opening and trial is None:
         crossed = sunk = None
     else:
@@ -499,7 +497,7 @@ def outputs(name, built, *, trial=None, rocks=None, terms=None, scales=None):
         for right, side in enumerate(('left', 'right')):
             add('supply', side, _q(found['supply_j'][right]) if 'supply_j' in found else None, volume=has('supply_gap_j'))
     if not opening or trial is None:
-        return _with(rows, terms)
+        return rows
     for face, heat in booked['I'].items():
         add('tile', face, heat+booked['dI'][face])
     for face, heat in booked['W'].items():
@@ -509,7 +507,19 @@ def outputs(name, built, *, trial=None, rocks=None, terms=None, scales=None):
         add('stream', key, trial.streams.m[key], HEAT_CAPACITY*port.volume_m3*contrast,
             contents=Term(trial.streams.charge_j[key], bound=trial.carried.bound.get(key, True)))
     add('walls', None, sum(map(abs, booked['W'].values()), Q(0)))
+    return rows
+
+
+def finish_outputs(name, rows, terms, scales):
+    """The rows of `booked_rows`, changed in place, with all that is known of their errors, for `judge`.
+
+    ``terms`` adds errors by (contact, kind, place) and cause: `score` and `drift` give some. ``scales`` has the J that
+    certainly went through a wall, by face: what the contrast sends without the heating and the heating without the
+    contrast, each less its error. They may cancel, so that the net heat says little.
+    """
     _with(rows, terms)
+    if (name, 'walls', None) not in rows:
+        return rows
     for face, heat in (scales or {}).items():
         rows[name, 'wall', face]['scale_j'] = heat
     faces = [row for (_, kind, _), row in rows.items() if kind == 'wall']
@@ -527,6 +537,23 @@ def _mixing(fields):
     return _q(fields['short_j'])+_q(fields['rounding_j'])
 
 
+def capacity_gap(exact_j_k, stored_j_k, hottest_k):
+    """Uniform exact-Q kelvin bound for exact vs stored mesh heat capacities (#138).
+
+    For positive capacities, hottest_k bounds absolute heat divided by capacity
+    from the enthalpy zero, including divided shares and offsets. A contrast
+    alone is insufficient. This covers conversion of the same heat only.
+    The caller must account for mesh conduction separately.
+    ``|C_ex - C_st| / min(C_ex, C_st) == max(|C_ex/C_st - 1|, |C_st/C_ex - 1|)`` covers both
+    ``C_st < C_ex`` and ``C_st > C_ex`` whether ``hottest_k`` is measured via stored or exact
+    capacity.
+    """
+    rel = max((abs(c_ex - c_st) / min(c_ex, c_st)
+               for cell, c_ex in exact_j_k.items()
+               for c_st in (Q(stored_j_k[cell]),)), default=Q(0))
+    return rel * Q(hottest_k)
+
+
 def cells(built, contrast_k, *, trial=None, origin_rounding_k=None, terms=None):
     """The temperature of each scored cell, including unshared wall and sink cells, for `judge`, as heat.
 
@@ -534,14 +561,12 @@ def cells(built, contrast_k, *, trial=None, origin_rounding_k=None, terms=None):
     """
     fields, record = built['group_fields'], built['post_record']
     collar = _collar(fields, any(row['layer']['opening'] for row in record['layers'].values()), trial)
-    shared = {'past range': Term(_q(fields['past_j'])), 'mixing': Term(_mixing(fields)), **collar}
+    shared = {'past range': Term(Q(0), Q(0)), 'mixing': Term(_mixing(fields)), **collar}
     rows = {}
     for cell, held in fields['capacity_j_k'].items():
         size = _q(held)
         known = {cause: Term(abs(_q(fields[key][cell])) if cell in fields[key] else Q(0))
                  for cause, key in (('scaling', 'changed'), ('sink payment', 'k'))}
-        if cell in fields.get('capacity_gap_k', {}):
-            known['capacity'] = Term(size*abs(_q(fields['capacity_gap_k'][cell])))
         left = fields.get('left_out_cells_j')       # an estimate, of all since birth. Nought isn't listed
         left = None if left is None else _q(left[cell]) if cell in left else Q(0)
         known['left out'] = Term(left, left, bound=False)
@@ -552,7 +577,7 @@ def cells(built, contrast_k, *, trial=None, origin_rounding_k=None, terms=None):
     return _with(rows, terms)
 
 
-def _worst(before):
+def _worst(before, prior_unscored_mesh_k):
     """Cells change their names and mix. No cell starts further out than the worst one ended, whatever it is made of."""
     rows = [row for key, row in before.items() if key[1] == 'cell']
     if not rows:
@@ -563,11 +588,23 @@ def _worst(before):
         known = all(term.since_birth_j is not None for term, _ in each)
         most = max(term.since_birth_j/size for term, size in each) if known else None
         worst[cause] = most, all(term.bound for term, _ in each)
+    if 'mesh' in worst:
+        most, bound = worst['mesh']
+        if prior_unscored_mesh_k is None:
+            worst['mesh'] = most, False
+        elif most is not None:
+            worst['mesh'] = max(most, prior_unscored_mesh_k), bound
     return worst
 
 
-def judge(rows, before=None):
-    """Hold each result of `outputs` and `cells` to its limit, for the interval and since birth.
+def _worst_outlets(name, before):
+    """Return (has_prior, ratio, bound) from the trench's sink. A save without it stays unresolved."""
+    worst = before.get((name, 'sink', None), {}).get('outlet_worst')
+    return (False, None, False) if worst is None else (True, *worst)
+
+
+def judge(rows, before=None, *, prior_unscored_mesh_k=None):
+    """Hold each result of `finish_outputs` and `cells` to its limit, for the interval and since birth.
 
     All causes are added up without signs. Heat is held to 0.1% of what certainly flowed: the row's own scale or the booked heat less its error,
     added up over the intervals whichever way it went, as long as each one's error had a bound. A cell is held to 0.1% of the contrast, or 1 K. A result has
@@ -575,16 +612,32 @@ def judge(rows, before=None):
     bound that is too large proves nothing wrong.
 
     ``before`` is what this returned for the interval before, with faces and rock by the names they have now. Cells need
-    no such names. What has no row there stays unresolved since birth.
+    no such names. What has no row there stays unresolved since birth. Outlets (like cells) need no names across
+    intervals: ``outlet_worst`` stores the dimensionless cumulative worst E/V ratio on ``(name, 'sink', None)``, and an
+    outlet's ``since_birth_j`` and ``error_j[1]`` are current-scale equivalents (``worst_ratio * scale``), not
+    accumulated Joules.
     """
     before, done = before or {}, {}
-    worst = _worst(before)
+    worst = _worst(before, prior_unscored_mesh_k)
+    names = {key[0] for key in rows if key[1] in ('sink', 'outlet')}
+    outlet_info = {name: _worst_outlets(name, before) for name in names}
+    outlet_state = {}
     for key, row in rows.items():
         kind, first, prior = key[1], row['age'] == 1, before.get(key)
+        name = key[0]
         if kind == 'cell' and worst is not None:
             size = row['capacity_j_k']
             prior = dict(terms={
                 cause: Term(None, None if most is None else most*size, bound) for cause, (most, bound) in worst.items()})
+        elif kind == 'outlet' and not first:
+            has_prior, prev_ratio, prev_bound = outlet_info[name]
+            if has_prior:
+                scale_now = row['scale_j']
+                last_total = (None if prev_ratio is None or scale_now is None else
+                              prev_ratio if scale_now == 0 else prev_ratio*scale_now)
+                prior = dict(terms={'sink payment': Term(None, last_total, prev_bound)})
+            else:
+                prior = None
         old, terms, why = prior['terms'] if prior else {}, {}, []
         for cause in CAUSES[kind]:
             now, last = row['terms'].get(cause, Term(None)), old.get(cause, Term(None))
@@ -593,7 +646,9 @@ def judge(rows, before=None):
                 if first:
                     total = now.interval_j
                 elif last.since_birth_j is not None:
-                    total, sure = last.since_birth_j+now.interval_j, now.bound and last.bound
+                    total, sure = ((max(last.since_birth_j, now.interval_j) if kind == 'outlet'
+                                    else last.since_birth_j+now.interval_j),
+                                   now.bound and last.bound)
             for most, bound, when in ((now.interval_j, now.bound, ''), (total, sure, ' since birth')):
                 if most is None or not bound:
                     if not when or prior:
@@ -607,7 +662,7 @@ def judge(rows, before=None):
         both = scale
         if row['scale_j'] is None and any(term.interval_j is None or not term.bound for term in terms.values()):
             both = None
-        if not first and kind != 'cell':
+        if not first and kind not in ('cell', 'outlet'):
             both = prior['scale_j'][1]+both if prior and None not in (both, prior['scale_j'][1]) else None
         if not first and (not prior or both is None):
             why.append('nobody knows what certainly flowed since birth' if prior else 'the intervals before are missing')
@@ -618,4 +673,35 @@ def judge(rows, before=None):
                 why.append(f'{float(100*off/size):.3g}% off {when}, over the limit' if size else
                            f'nothing certain flows {when}')
         done[key] = dict(row, terms=terms, error_j=error, scale_j=(scale, both), why=why, passed=not why)
+        if kind == 'outlet':
+            outlet_state.setdefault(name, []).append(done[key])
+    for name in names:
+        sink_key = name, 'sink', None
+        if sink_key not in done:
+            continue
+        live = outlet_state.get(name, ())
+        first = done[sink_key]['age'] == 1
+        has_prior, prev_ratio, prev_bound = outlet_info[name]
+        if not live:
+            summary = (Q(0), True) if first else (prev_ratio, prev_bound) if has_prior else (None, False)
+        else:
+            ratios = [] if first else ([prev_ratio] if has_prior and prev_ratio is not None else None)
+            bound = True if first else (has_prior and prev_bound)
+            for out in live:
+                now = out['terms']['sink payment']
+                scale = out['scale_j'][0]
+                bound = bound and now.bound
+                if now.interval_j is None or scale is None or (scale == 0 and now.interval_j > 0):
+                    ratios = None
+                elif ratios is not None:
+                    ratios.append(Q(0) if now.interval_j == 0 else now.interval_j/scale)
+            summary = (None if ratios is None else max(ratios)), bound
+        done[sink_key]['outlet_worst'] = summary
+        ratio, sure = summary
+        if not live and (ratio is None or not sure or ratio > LIMIT):
+            why = ('nobody bounded sink payment since birth' if ratio is None else
+                   'sink payment is only an estimate since birth' if not sure else
+                   f'{float(100*ratio):.3g}% off since birth, over the limit')
+            done[sink_key]['why'].append(why)
+            done[sink_key]['passed'] = False
     return done

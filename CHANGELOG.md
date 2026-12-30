@@ -3,6 +3,19 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev807 - 2026-12-30
+
+### Changed
+
+- Moving contacts carry heat and error estimates across changes in face ownership. The wall calculation distinguishes heat leaving during the current interval from the total since the contact formed. (#138)
+- After a change in motion or heating, the wall calculation takes smaller initial steps and accounts for heating on each side of the moving contact.
+- The heat solver revisits cells that still exceed their temperature limits after the first search.
+
+### Added
+
+- With `--run-profile stages`, `atlas-shared` 0.1.59 records elapsed time, parent CPU time and memory by step in `run.json`. Tree memory peaks use overlapping guard samples. Steps without samples have no recorded tree peak.
+- Regression cases cover remapped faces, changing wall speeds, heating in both directions of motion and estimates carried across a restart.
+
 ## 0.1.0.dev806 - 2026-12-30
 
 ### Documentation

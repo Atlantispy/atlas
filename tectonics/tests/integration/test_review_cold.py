@@ -22,7 +22,7 @@ class Groups(unittest.TestCase):
     setUp, produce = cb.Produce.setUp, cb.Produce.produce
 
     def test_a_group_is_refused_when_another_groups_payment_cools_it_too_far(self):
-        rooms = [dict(headroom=(Q(300), Q(0))), dict(headroom=(Q(500), Q(400)))]
+        rooms = [dict(headroom=(Q(300), Q(0)), post_record={}), dict(headroom=(Q(500), Q(400)), post_record={})]
         with mock.patch.object(contact_build, 'build', side_effect=rooms):
             proved, refused = self.produce({'a': cb.group('ridge'), 'b': cb.group('ridge')})
         self.assertEqual((set(proved), set(refused)), ({'a'}, {'b'}))

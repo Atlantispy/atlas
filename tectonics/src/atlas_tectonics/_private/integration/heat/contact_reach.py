@@ -116,9 +116,60 @@ def _speeds(interior):
     return speed
 
 
-def _once(layer, interior, top, turn, count):
+def base_inflow_profile(
+    speeds_list, dy, *,
+    y_cuts=(0.0, 1/32, 1/16, 1/8, 1/4, 3/8, 1/2, 5/8, 3/4, 7/8, 1.0),
+    n_z=8,
+):
+    """Exact Q2 Bernstein sub-patch upper bound on base inflow vx(x_base, y, z) > 0 (m/interval)."""
+    from .contact_later_far_walls import q2_subdivide_1d
+    n_int = len(speeds_list)
+    z_edges = np.linspace(0.0, 1.0, n_z + 1)
+    strips = []
+    max_stage = [0.0] * n_int
+    for a, b in zip(y_cuts[:-1], y_cuts[1:], strict=True):
+        per_stage = []
+        for k, sp in enumerate(speeds_list):
+            v_band = 0.0
+            for yh in (0, 1):
+                u0, u1 = (1.0 - b, 1.0 - a) if yh == 0 else (a, b)
+                for zh in (0, 1):
+                    base_face = sp[0, yh, zh, 0, 0]
+                    sub_y = q2_subdivide_1d(base_face, u0, u1, axis=0)
+                    for z0, z1 in zip(z_edges[:-1], z_edges[1:], strict=True):
+                        sub_yz = q2_subdivide_1d(sub_y, float(z0), float(z1), axis=1)
+                        v_band = max(v_band, float(sub_yz.max()))
+            per_stage.append(v_band)
+            max_stage[k] = max(max_stage[k], v_band)
+        strips.append((a * dy, b * dy, per_stage))
+    return max_stage, strips
+
+
+def near_inflow_bound(strips, y_cut_m, vy_max_total, spread_total):
+    """Outward layer-cake sum taking per-strip stage-max BEFORE layer-cake attenuation.
+    Returns scalar effective inflow (m/interval). Callers scale by N in normalised time.
+    """
+    wide = math.sqrt(4.0 * spread_total)
+    v_bar_prev = 0.0
+    total = 0.0
+    for d_lo, _d_hi, per_stage in strips:
+        v_strip = max(per_stage)
+        v_bar = max(v_bar_prev, v_strip)
+        inc = v_bar - v_bar_prev
+        if inc > 0.0:
+            if d_lo <= y_cut_m + vy_max_total:
+                p_j = 1.0
+            else:
+                p_j = min(1.0, 2.0 * float(erfc((d_lo - y_cut_m - vy_max_total) / wide)))
+            total += inc * p_j
+        v_bar_prev = v_bar
+    return total
+
+
+
+def _once(layer, interior, top, turn, count, speed, wide):
     """The most of everything in one interval, in m and K for ``count`` intervals like it."""
-    speed, top, turn = _speeds(interior)*count, abs(top)*count, turn*count
+    speed, top, turn = speed*count, abs(top)*count, turn*count
     dx, dy, dz = interior.step
     x = interior.middle[0]+dx*np.array([[-1, -.5, 0], [0, .5, 1]])
     ring = float(_q(layer['ring'][1]))
@@ -127,7 +178,7 @@ def _once(layer, interior, top, turn, count):
     seam = np.stack((speed[:, 0, ..., 2, :], speed[:, 1, ..., 0, :]))               # side, X, Z, axis, x, z
     slope = np.array([[2/size*np.abs(np.diff(speed[..., k, :, :, :], axis=axis)).max()
                        for axis, size in zip((-3, -2, -1), interior.step, strict=True)] for k in range(3)])
-    apart, wide = 0., _WIDTHS*math.sqrt(4*_D*count)+np.abs(speed).max()+spin*ring+top      # as far as a path gets, along each axis
+    apart = 0.
     for half, own in enumerate((left, turn)):
         past = np.abs(speed[:, half, :, 1]-own*x[:, None, :, None, None]).max()
         apart = max(apart, past, np.abs(seam[..., 1, :, :]-own*x[:, None, :, None]).max()+slope[1, 1]*wide)
@@ -148,9 +199,28 @@ def _once(layer, interior, top, turn, count):
                    max(np.abs(seam[:, :, side, 2, :, 2*side]).max() for side in (0, 1))+slope[2].sum()*wide),
         power=float(np.abs(interior.power).max())*float(DURATION/HEAT_CAPACITY)*count,
         entering=np.maximum(speed[0, :, :, 0, 0], 0).mean((-2, -1)).sum()*dy*dz,    # m3 up through the base
-        brought=max(speed[0, :, :, 0, 0].max(), 0.),
+        collar=math.hypot(*most)/count,                                           # m in one interval
         most=np.abs(v).max()+abs(mean)*ring, gap=gap, tilt=math.hypot(slope[1, 0], slope[1, 2])+2*abs(mean),
         shear=slope[1, 1], stretch=slope[0, 0]+slope[1, 1]+slope[2, 2])
+
+
+def _endpoint(layer, flows, speeds, ring):
+    count = len(flows)
+    spin = max(max(abs(turn), abs(turn+abs(top)/ring)) for _, top, turn in flows)
+    wide = _WIDTHS*math.sqrt(4*_D*count)+count*(max(np.abs(sp).max() for sp in speeds)
+                                               + spin*ring + max(abs(top) for _, top, _ in flows))
+    each = [_once(layer, *flow, count, speed, wide) for flow, speed in zip(flows, speeds, strict=True)]
+    some = SimpleNamespace(**{key: np.max([one[key] for one in each], 0) for key in each[0]})
+    interior = flows[-1][0]
+    some.apart = sum(one['apart'] for one in each)/count
+    some.spread, some.start = _D*count, 1-1/count
+    some.contrast = float(abs(_q(layer['T_R'])-_q(layer['T_L'])))
+    some.reach, some.lag = some.spin*ring, some.turn*ring
+    some.drift = (some.turn+some.top/ring)*(interior.step[1]+some.reach)
+    some.middle, some.quick = abs(some.high-some.low)/2, (some.high+some.low)/2             # the paths' middle speed, and past it
+    some.apart_last = each[-1]['apart']/count
+    some.entering = sum(one['entering'] for one in each)/count
+    return some
 
 
 def first(layer, flows, *, stock_k=None):
@@ -162,25 +232,30 @@ def first(layer, flows, *, stock_k=None):
     count = len(flows)
     if count != layer['age']+1:
         raise Refused('this bound needs the rock of every interval since birth')
-    each = [_once(layer, *flow, count) for flow in flows]
-    some = SimpleNamespace(**{key: np.max([one[key] for one in each], 0) for key in each[0]})
-    interior, ring = flows[-1][0], float(_q(layer['ring'][1]))
-    some.spread, some.start = _D*count, 1-1/count
-    some.contrast = float(abs(_q(layer['T_R'])-_q(layer['T_L'])))
+    ring = float(_q(layer['ring'][1]))
+    speeds = tuple(_speeds(st) for st, _, _ in flows)
+    some = _endpoint(layer, flows, speeds, ring)
+    some.relative_y = float(some.fast[1] + some.top + some.lag)
+    if _FAR*math.sqrt(4*some.spread)+some.relative_y > flows[-1][0].step[1]:
+        raise Refused('the rock moves or spreads too far for this bound')
+    some.prev = _endpoint(layer, flows[:-1], speeds[:-1], ring) if count > 1 else None
+    interior = flows[-1][0]
+    some.dy, some.count, some.speeds = interior.step[1], count, speeds
+    # The time integral of the accumulated displacement divided by elapsed time
+    # on the final interval differs from its final value when velocities change.
+    some.apart_int = some.apart if count == 1 else count*(
+        some.apart_last+(some.apart-count*some.apart_last)*math.log1p(1/(count-1)))
+    some.max_inflow_per_stage, some.inflow_strips = base_inflow_profile(speeds, some.dy)
+    some.brought = count*max(some.max_inflow_per_stage)
     base = interior.middle[0]-interior.step[0]
     some.steep = steepest(some.contrast, some.top, some.spread)
     some.lean = some.turn*some.steep+(aside(some.contrast, some.top, some.spread)+2*some.steep*some.top)/base
-    some.reach, some.lag = some.spin*ring, some.turn*ring
-    some.drift = (some.turn+some.top/ring)*(interior.step[1]+some.reach)
     sideways = some.sideways+some.spin*(interior.step[1]+some.reach)
     some.rest = some.lean*(sideways+(_BASE*math.sqrt(some.spread)+sideways)/2)+some.power   # what doesn't die away along y
     # K near the base, from rock that enters there with a temperature of its own.
     some.stock = (some.contrast if stock_k is None else float(stock_k))+some.power
     some.entered = some.stock*some.brought/some.spread*(_BASE*math.sqrt(some.spread)+sideways)
-    if _FAR*math.sqrt(4*some.spread)+some.most+some.top > interior.step[1]:      # the turn is in ``most``, but for half of ``top``
-        raise Refused('the rock moves or spreads too far for this bound')
     some.warm = some.apart*some.contrast                                                    # K m: the first part of e over y
-    some.middle, some.quick = abs(some.high-some.low)/2, (some.high+some.low)/2             # the paths' middle speed, and past it
     return some
 
 
@@ -196,32 +271,72 @@ def _dense(some, y):
 
 def _crossed(some, dx, dz):
     """K m3 over D: what crosses the trench outside in the last interval, see above, and what e holds on it times 1 m."""
-    d, wide = some.spread, math.sqrt(4*some.spread)
-    cut, strip, part = _FAR*wide/2, some.drift+wide/math.sqrt(math.pi), 1-some.start
-    moves = math.hypot(max(some.high, some.low, some.top), some.across+some.drift)
-    rare = math.erfc((cut/math.sqrt(2)-some.drift)/wide)                    # the share of e outside as far off as this
-    y = np.concatenate(([0.], np.geomspace(1., 2*cut, 2000)))
+    d, wide = some.spread, math.sqrt(4.0 * some.spread)
+    dy = some.dy
+    cut = 3.2 * wide
+    if 2.0 * cut >= min(dx, dz, dy) or cut <= math.sqrt(2.0) * some.drift:
+        raise Refused('crossing test-function cut violates collar interior or drift guard')
+    strip, part = some.drift + wide / math.sqrt(math.pi), 1.0 - some.start
+    moves = math.hypot(max(some.high, some.low, some.top), some.across + some.drift)
+    rare = math.erfc((cut / math.sqrt(2.0) - some.drift) / wide)
+    y = np.concatenate(([0.0], np.geomspace(1.0, 2.0 * cut, 2000)))
     low, high = y[:-1], y[1:]
-    flat, root = high-low, lambda v: v*np.arcsinh(2*cut/np.maximum(v, 1e-300))+2*cut*np.arcsinh(v/2/cut)
-    angle = (2*cut*np.arctan(high/2/cut)+high/2*np.log1p((2*cut/high)**2))/(2*math.pi)
-    # How large each part of e is, how much of that it had when the interval began, and along how much of the edge. The rock
-    # that leaves through the base takes some along: ``sideways`` more of the edge at both of its ends.
-    edge, ends, even = 4*dx+2*dz+2*some.sideways, 2*(2*some.sideways+strip), np.ones_like(low)
-    crossed = 0.
-    beyond = some.warm*np.diff(_dense(some, [2*cut, 1e12])[1])[0]
-    for size, begun, edge, beyond in ((some.warm*_dense(some, low)[0], some.start, edge, beyond), (2*some.rest*even, math.sqrt(some.start), edge, 0.),
-                                      (some.entered*even, 1., ends, 0.)):
-        around = edge+4*math.pi*cut                 # with the corners, as far as anything counts
-        size = 2*size                               # K, on both sides of the contact
-        all_, inside = size@flat+2*beyond, size@(flat*angle)+2*beyond*angle[-1]
-        far = size@(flat*high)/cut+rare*all_        # e times g, at most, further than ``cut`` from the edge
-        held = (inside*edge+strip/2*all_*around)*(1+begun+part*some.stretch)
-        slid = moves/math.pi*(size@(root(high)-root(low)))*around
-        bent = d*((math.pi/2+1)*all_+17*far)
-        ended = (2*cut+strip)*around*(d*.48/cut**2*all_+(7.5*d/cut**2+1.5*moves/cut)*far)
-        crossed += held+part*(inside*edge+slid+bent+ended+some.top/2*size[0]/2*strip*around)
-    crossed += part*d*2*some.lean*(2*cut)*(4*cut)
-    return crossed, (some.warm*_dense(some, 0.)[0]+2*some.rest)*part
+    flat = high - low
+    root = lambda v: v * np.arcsinh(2.0 * cut / np.maximum(v, 1e-300)) + 2.0 * cut * np.arcsinh(v / 2.0 / cut)
+    angle = (2.0 * cut * np.arctan(high / 2.0 / cut) + high / 2.0 * np.log1p((2.0 * cut / high) ** 2)) / (2.0 * math.pi)
+    edge, ends, even = 4 * dx + 2 * dz + 2 * some.sideways, 2 * (2 * some.sideways + strip), np.ones_like(low)
+
+    # Charge the two endpoints separately, even when the last stage is still.
+    around = edge + 4.0 * math.pi * cut
+    v_low = _dense(some, low)[0]
+    v_bey = np.diff(_dense(some, [2.0 * cut, 1e12])[1])[0]
+    s_unit = 2.0 * some.contrast * v_low
+    all_u = s_unit @ flat + 2.0 * some.contrast * v_bey
+    ins_u = s_unit @ (flat * angle) + 2.0 * some.contrast * v_bey * angle[-1]
+    far_u = s_unit @ (flat * high) / cut + rare * all_u
+    w_mid = some.apart_int
+
+    held_N = (ins_u * edge + strip / 2.0 * all_u * around) * some.apart
+    if some.prev is not None:
+        sp = some.prev
+        strip1 = sp.drift + math.sqrt(4.0 * sp.spread / math.pi)
+        edge1 = 4 * dx + 2 * dz + 2 * sp.sideways
+        around1 = edge1 + 4.0 * math.pi * cut
+        v1_low = _dense(sp, low)[0]
+        v1_bey = np.diff(_dense(sp, [2.0 * cut, 1e12])[1])[0]
+        s1_unit = 2.0 * sp.contrast * v1_low
+        all_1 = s1_unit @ flat + 2.0 * sp.contrast * v1_bey
+        ins_1 = s1_unit @ (flat * angle) + 2.0 * sp.contrast * v1_bey * angle[-1]
+        held_prev = (ins_1 * edge1 + strip1 / 2.0 * all_1 * around1) * sp.apart
+    else:
+        held_prev = 0.0
+    held_str = (ins_u * edge + strip / 2.0 * all_u * around) * (part * some.stretch * w_mid)
+    slopes = root(high) - root(low)
+    slid1 = moves / math.pi * (s_unit @ slopes) * around * w_mid
+    bent1 = d * ((math.pi / 2.0 + 1.0) * all_u + 17.0 * far_u) * w_mid
+    ended1 = (2.0 * cut + strip) * around * (d * 0.48 / cut**2 * all_u + (7.5 * d / cut**2 + 1.5 * moves / cut) * far_u) * w_mid
+    src1 = ins_u * edge * some.apart_last
+    sink1 = some.top / 2.0 * (s_unit[0] / 2.0) * strip * around * w_mid
+    crossed = held_N + held_prev + held_str + src1 + part * (slid1 + bent1 + ended1 + sink1)
+
+    # Layer-cake near-contact base inflow for |y| <= 2*cut using whole-block Q2 y-speed + N*max across stages
+    eff_near = some.count * near_inflow_bound(some.inflow_strips, 2.0 * cut, some.relative_y, some.spread)
+    sideways = some.sideways + some.spin * (dy + some.reach)
+    entered_near = some.stock * eff_near / some.spread * (_BASE * math.sqrt(some.spread) + sideways)
+
+    for size, begun, ed in ((2.0 * some.rest * even, math.sqrt(some.start), edge), (entered_near * even, 1.0, ends)):
+        ar = ed + 4.0 * math.pi * cut
+        sz = 2.0 * size
+        al, ins = sz @ flat, sz @ (flat * angle)
+        fr = sz @ (flat * high) / cut + rare * al
+        h = (ins * ed + strip / 2.0 * al * ar) * (1.0 + begun + part * some.stretch)
+        sl = moves / math.pi * (sz @ slopes) * ar
+        be = d * ((math.pi / 2.0 + 1.0) * al + 17.0 * fr)
+        en = (2.0 * cut + strip) * ar * (d * 0.48 / cut**2 * al + (7.5 * d / cut**2 + 1.5 * moves / cut) * fr)
+        crossed += h + part * (ins * ed + sl + be + en + some.top / 2.0 * sz[0] / 2.0 * strip * ar)
+    crossed += part * d * 2.0 * some.lean * (2.0 * cut) * (4.0 * cut)
+    kelvin = (some.contrast * w_mid * _dense(some, 0.0)[0] + 2.0 * some.rest) * part
+    return crossed, kelvin
 
 
 def most(layer, flows, some=None):
@@ -236,7 +351,7 @@ def most(layer, flows, some=None):
 
 
 def field_terms(name, layer, flows, booked, *, some=None):
-    """`contact_score.outputs` takes this as ``terms``, for the last of ``flows``. A flow is (interior, top, turn): ``top`` as
+    """`contact_score.finish_outputs` takes this as ``terms``, for the last of ``flows``. A flow is (interior, top, turn): ``top`` as
     `contact_layer.move` takes it, and how far the right plate turned in that interval, rad."""
     found = most(layer, flows, some)
     return {(name, kind, None): dict(field=Term(Q(limit)+sum(map(abs, booked[key].values()), Q(0))))
@@ -301,11 +416,11 @@ def _share(box, low, high, near, spread):
     return held[0]+_COMES[:-1]@np.diff(held)+_COMES[-1]*np.prod(box[1]-box[0])
 
 
-def plate_terms(layer, flows, fields, faces, collar_index, *, some=None):
+def plate_terms(layer, flows, fields, faces, collar_index, *, some=None, boxes=None):
     """`contact_score.cells` takes this as ``terms``: how wrong the collar can leave the heat of each plate cell now, J.
 
     Not what crosses the cell's faces counts but what stays in it: e, and all that the walls' heat left there since birth.
-    Cells have flat sides, so the box round their corners holds them.
+    Include the curved shell beyond the flat corners and charge displaced volume at the peak temperature error.
     """
     some = some or first(layer, flows)
     interior = flows[-1][0]
@@ -316,15 +431,22 @@ def plate_terms(layer, flows, fields, faces, collar_index, *, some=None):
             if cell not in collar_index and cell in fields['capacity_j_k']:
                 corners.setdefault(cell, []).extend(ring)
     found = {}
+    ceiling = some.warm*_dense(some, 0.)[0]+2*some.rest+some.entered
     for cell, ring in corners.items():
-        box = np.array([np.min(ring, 0), np.max(ring, 0)])
+        box = np.array([np.min(ring, 0), np.max(ring, 0)], float)
+        moved = 0.
+        if boxes and cell in boxes:
+            lo, hi, moved = boxes[cell]
+            box[0] = np.minimum(box[0], lo)
+            box[1] = np.maximum(box[1], hi)
+            boxes[cell] = box[0], box[1], moved  # reuse the union for reservoir reach
         # The contact is within ``lag`` of y = 0. The density falls away from it, so this is the most there can be along y.
         start, long = max(box[0, 1], -box[1, 1], 0.)-some.lag, box[1, 1]-box[0, 1]
         along = np.diff(_dense(some, [start, start+long])[1])[0] if start > 0 else 2*_dense(some, long/2)[1]
         kelvin = (some.warm*along*_share(box[:, ::2], low[::2], high[::2], some.drift, some.spread)             # K m3
                   + 2*some.rest*_share(box, low, high, some.reach, some.spread)
                   + some.entered*_share(box, low, [low[0]+some.sideways, *high[1:]], some.reach, some.spread)
-                  + 6*math.erfc(_WIDTHS)*(some.warm*_dense(some, 0.)[0]+2*some.rest+some.entered)*np.prod(box[1]-box[0]))
+                  + 6*math.erfc(_WIDTHS)*ceiling*np.prod(box[1]-box[0])+ceiling*moved)
         off = abs(_held(fields, cell))+Q(float(HEAT_CAPACITY)*_ROUND*kelvin)
         found[None, 'cell', cell] = dict(_PAID, field=Term(off, off))
     return found

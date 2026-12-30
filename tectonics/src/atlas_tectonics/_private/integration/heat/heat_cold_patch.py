@@ -40,7 +40,7 @@ def rational_transient(lengths):
 _ARRAYS = frozenset(('cell_ids', 'face_ids', 'exact_corrected_enthalpy_j',
     'exact_paired_face_energy_j', 'exact_retained_solver_residual_j',
     'exact_stock_projection_residual_j', 'exact_cell_storage_residual_j',
-    'layer_loaded_enthalpy_j', 'layer_split_delta_j'))
+    'layer_loaded_enthalpy_j', 'layer_split_delta_j', 'layer_rock_bounds_k', 'layer_wall_in_j'))
 
 
 class _LedgerValue:

@@ -24,11 +24,11 @@ from .contact_later_tile_bound import (
     _p_u,
     _panel_index,
     _solve_volterra,
-    _speeds,
     _time_grid,
     _volterra_panels,
 )
-from .contact_outer import _CORNER, _count, _off, depths
+from .contact_reach import _speeds
+from .contact_outer import _CORNER, _corner_factor, _count, _off, depths
 
 _DEEP_BASE = 2500.0
 _CUT_REL = 1e-10
@@ -66,7 +66,7 @@ def _gl_trig_dyadic(m, n=16, *, left_k=0, right_k=0):
     """Dyadically graded theta panels on [0, pi/2] avoiding th=0 and/or th=pi/2 branch points.
 
     Omits the tiny endpoint tail [0, eps] (and [pi/2 - eps, pi/2] when right_k > 0) with
-    eps = (pi/4) * 2^-K; the omitted tails are bounded directly on the real axis.
+    eps = (pi/4) * 2^-K. Bound the omitted tails directly on the real axis.
     Every kept panel keeps Re(sin^2(th)) > 0 (and Re(cos^2(th)) > 0 when right_k > 0) on E_2.0.
     """
     if left_k == 0 and right_k == 0:
@@ -268,7 +268,7 @@ def _flux_drift_exact(d, powers, u_stages, t0, n_int, *, return_abs=False):
 
 
 def _kern_uv(d, rf, s_arr, a_arr, u_stages, *, ad=None, bd=None):
-    """4*sqrt(s*a)*K(r; s, a) with the 1/s factor cancelled algebraically via mu + bd = s*(ad + bd)/(a + s)."""
+    """4*sqrt(s*a)*K(r; s, a) with the 1/s factor cancelled via mu + bd = s*(ad + bd)/(a + s)."""
     if ad is None:
         ad = _disp(rf, rf-a_arr, u_stages)
     if bd is None:
@@ -541,6 +541,18 @@ def _volterra_linear_split(edges, m0, ls_apart, lc_changes, hs_hom):
     return q1, sol_ch[0]+sol_hq1[0]
 
 
+_V_WIN_MAX = 0.5
+
+
+def _mean_max(d, speed, t):
+    """Expected maximum displacement of Brownian motion with signed drift."""
+    root = np.sqrt(t)
+    if speed == 0.0:
+        return 2.0*math.sqrt(d/math.pi)*root
+    z = speed*root/(2.0*math.sqrt(d))
+    return math.sqrt(d/math.pi)*root*np.exp(-z*z)+0.5*speed*t*erfc(-z)+d*erf(z)/speed
+
+
 def _gets_t(d, speed, t_arr):
     spread = 2.0*math.sqrt(d/math.pi)*np.sqrt(t_arr)
     moved = speed*t_arr
@@ -564,33 +576,74 @@ def _strays_n(moves, sides, n_int):
     )
 
 
-def _beside_multi(paces, jumps, off, along, turn, powers, t0, n_int, *, inward_only=None, pace_abs_max=None, lin_wts=None):
-    """Multi-interval mirror-at-base block-edge bound (per D * length) over [t0, n_int].
+def _spread_J_int(ac, sc, ta, tb):
+    """Exact closed-form integral over t in [ta, tb] of J(t - ac, sc - t)."""
+    if tb <= ta or sc <= ac:
+        return 0.0
+    C = float(sc - ac)
+    sqC = math.sqrt(C)
+    C15 = C * sqC
 
-    All velocity arguments are in units of sqrt(D) per interval. ``paces`` gives the
-    stagewise edge normal pace (positive outward) that ``_CORNER[1]`` is booked at.
-    Optional ``inward_only`` and ``pace_abs_max`` carry the full segment hull sign and
-    magnitude when ``paces`` holds exact segment means.
-    """
+    def F(t):
+        A = max(float(t - ac), 0.0)
+        s = max(float(sc - t), 0.0)
+        return (0.4 * (A ** 2.5) - C15 * t - 1.5 * sqC * (s * s) + 0.8 * (s ** 2.5)) / (3.0 * math.sqrt(math.pi))
+
+    return F(tb) - F(ta)
+
+
+def _spread_weight(t0, n_int, k, m):
+    """Exact closed-form 1st-order spread weight W_spread(t0, n_int; k, m) (in units of sqrt(D))."""
+    if m < k or m >= n_int:
+        return 0.0
+    ta, tb = float(m), float(m + 1)
+
+    def piece(sc):
+        if sc <= ta:
+            return 0.0
+        hi = min(tb, float(sc))
+        val = _spread_J_int(float(k), float(sc), ta, hi)
+        if m > k:
+            val -= _spread_J_int(float(k + 1), float(sc), ta, hi)
+        return val
+
+    return piece(n_int) - piece(t0)
+
+
+
+def _beside_multi(paces, jumps_k, off_k, along_k, turn, powers, t0, n_int, *,
+                    inward_only=None, pace_abs_max=None, lin_wts=None):
+    """Exact stagewise-drift mirror-at-base block-edge bound (per D * length) over [t0, n_int]."""
     paces_arr = np.asarray(paces, float)
-    inward_flag = bool(paces_arr.max() <= 0.0) if inward_only is None else bool(inward_only)
+    jumps_arr = np.asarray(jumps_k, float)
+    off_arr = np.asarray(off_k, float)
+    along_arr = np.asarray(along_k, float)
+    pw_arr = np.asarray(powers, float)
     lin_wts_arr = (np.array([_corner_lin_weight(t0, n_int, k) for k in range(n_int)], float)
                    if lin_wts is None else np.asarray(lin_wts, float))
-    pw_arr = np.asarray(powers, float)
     pw_lin = pw_arr*lin_wts_arr
-    lin_denom = float(pw_lin.sum())
-    p_mid = float((pw_lin@paces_arr)/lin_denom) if lin_denom != 0.0 else float(paces_arr.mean())
-    p_abs_max = float(np.abs(paces_arr).max()) if pace_abs_max is None else float(pace_abs_max)
-    pace_arg = p_abs_max*(-1.0 if inward_flag else 1.0)
-    off_eff = off+float(np.abs(paces_arr-p_mid).max())
-    enters = max(pace_arg, 0.0)+off_eff
-    pace_a = abs(pace_arg)
-    fast = pace_a+off_eff
-    both = math.hypot(off_eff, along)
-    way = max(enters, jumps/2.0)
+    inw_arr = [bool(p <= 0.0) for p in paces_arr] if inward_only is None else list(inward_only)
+    pabs_arr = np.abs(paces_arr) if pace_abs_max is None else np.asarray(pace_abs_max, float)
 
     total = 0.0
     for m in range(n_int):
+        inward_m = all(inw_arr[m:])
+        p_abs_m = float(pabs_arr[m:].max())
+        pace_arg_m = p_abs_m * (-1.0 if inward_m else 1.0)
+        off_t = float(off_arr[m])
+        off_adj = float(off_arr[m:].max())
+        along_t = float(along_arr[m])
+        along_adj = float(along_arr[m:].max())
+        jumps_t = float(jumps_arr[m])
+        jumps_adj = float(jumps_arr[m:].max())
+
+        enters_adj = max(pace_arg_m, 0.0) + off_adj
+        pace_a_m = abs(pace_arg_m)
+        fast_adj = pace_a_m + off_adj
+        both_adj = math.hypot(off_adj, along_adj)
+        way_adj = max(enters_adj, jumps_adj / 2.0)
+        p_mirror_m = float(pabs_arr[:m + 1].max())
+
         ts, dts = _gl_trig_unit(m, 32)
         for ti, dti in zip(ts, dts, strict=True):
             t = float(ti)
@@ -610,46 +663,66 @@ def _beside_multi(paces, jumps, off, along, turn, powers, t0, n_int, *, inward_o
                 p_hit0 = (2.0/math.pi)*math.acos(math.sqrt(s0/s1))
                 dl2 = (s1*math.atan(math.sqrt(dur/s0))-math.sqrt(s0*dur))/math.pi
             dl4_4th = 0.9307*math.sqrt(dur)*p_hit0**0.25
-            fs = fast*ss1
-            as_ = along*ss1
-            ws = way*ss1
-            bs = both*ss1
-            p_s1 = pace_a*ss1
+            fs = fast_adj * ss1
+            as_ = along_adj * ss1
+            ws = way_adj * ss1
+            bs = both_adj * ss1
+            # Exact time-averaged squared speed p_rms^2(t) = (1/s1) int_t^N p(r)^2 dr (DDS / Ito isometry)
+            p_rms2 = sum(
+                (float(pabs_arr[j])**2) * max(min(float(n_int), float(j + 1)) - max(t, float(j)), 0.0)
+                for j in range(m, n_int)
+            ) / s1 if inward_m else pace_a_m**2
             reach_s = 2.0/math.sqrt(math.pi)+as_
-            stay_s = 1.0+fast*(dl4_4th+fast*s1/2.0)
-            time_s = math.sqrt(dl2)+fast*s1/2.0
+            stay_s = 1.0 + fast_adj * (dl4_4th + fast_adj * s1 / 2.0)
+            time_s = math.sqrt(dl2) + fast_adj * s1 / 2.0
             grow_s = (
                 float(erfcx(-4.0*ws))**0.25
                 *math.exp(ws*fs+as_**2)
                 *math.sqrt(2.0*float(erfcx(-2.0*as_))-1.0)
             )
             more_turn = t_wt*ss1*reach_s*(
-                float(erfcx(-fs-as_))*off_eff/2.0
-                +float(erfcx(-bs))*(2.0*turn+1.5*as_*off_eff)
+                float(erfcx(-fs - as_)) * off_t / 2.0
+                + float(erfcx(-bs)) * (2.0 * turn + 1.5 * along_t * ss1 * off_t)
             )*p_hit0
             more_girs = q_wt*(
-                1.3039*both*s1*math.sqrt(p_hit0)*math.exp(bs**2/4.0)
-                +ss1*reach_s*(along*(2.0*math.sqrt(dur)+along*dur)+(2.0*off_eff+jumps)*time_s)
+                1.3039 * math.hypot(off_t, along_t) * s1 * math.sqrt(p_hit0) * math.exp(bs**2 / 4.0)
+                + ss1 * reach_s * (along_t * (2.0 * math.sqrt(dur) + along_adj * dur) + (2.0 * off_t + jumps_t) * time_s)
             )
-            p_w_direct = q_wt*ss1*reach_s*off_eff*time_s
-            if inward_flag:
-                mean_s1 = math.exp(p_s1**2)
+            p_w_direct = q_wt * ss1 * reach_s * off_t * time_s
+            if inward_m:
+                # Exact: p(r) <= 0 and dL_r >= 0 => int p dL <= 0 a.s. => E[Z^2] <= exp(p_rms^2 * s1)
+                mean_s1 = math.exp(p_rms2 * s1)
             else:
+                p_s1 = pace_a_m * ss1
                 mean_s1 = 2.0*p_s1/math.sqrt(math.pi)+(1.0+2.0*p_s1**2)*float(erfcx(-p_s1))
             climb_0 = 2.0*ss1/math.sqrt(math.pi)
+            # Brownian & drift-squared terms use exact p_rms2; reflection local-time term keeps pace_a_m^2
             u2_p = q_wt*climb_0*(
-                (0.9683+0.25)*s1*math.sqrt(p_hit0)
-                +1.3916*ss1*dl4_4th
-                +0.177*pace_a*(s1**1.5)*math.sqrt(p_hit0)
+                p_rms2 * (0.9683 + 0.25) * s1 * math.sqrt(p_hit0)
+                + (pace_a_m**2) * 1.3916 * ss1 * dl4_4th
+                + p_rms2 * pace_a_m * 0.177 * (s1**1.5) * math.sqrt(p_hit0)
             )
-            u2_q = (q_u2_wt/(18.0*math.pi))*ss1*math.sqrt(p_hit0)*(1.0+pace_a*ss1/math.sqrt(2.0))
+            u2_q = pace_a_m * p_mirror_m * (q_u2_wt / (18.0 * math.pi)) * ss1 * math.sqrt(p_hit0) * (1.0 + pace_a_m * ss1 / math.sqrt(2.0))
             u2_part = (u2_p+u2_q)*math.sqrt(mean_s1)
             total += float(dti)*(
                 grow_s*(stay_s*(more_turn+more_girs)+p_w_direct)
-                +pace_a**2*u2_part
+                + u2_part
             )
-    corner_err = 0.01*float(_CORNER[1])*pace_a*float(np.abs(pw_lin).sum())
-    return total+corner_err
+
+    # Couple reflected lattice walks by identical steps, suppressing steps into
+    # the missing quadrant. Coordinate order survives even at the corner.
+    # Thus the upper-right target probability increases in y in the limit.
+    # Bound both cumulative responses before taking the window difference.
+    cross_err = 0.0
+    for k in range(n_int - 1):
+        dp_max = float(np.abs(paces_arr[k + 1:] - paces_arr[k]).max())
+        wt_k = lin_wts_arr[k] + 2.0 * (_w_lin(t0-k) - _w_lin(t0-k-1))
+        cross_err += abs(float(pw_arr[k])) * float(_CORNER[1]) * 1.01 * wt_k * dp_max
+    # Per-stage _CORNER[1] 1% uncertainty
+    corner_err = 0.01 * float(_CORNER[1]) * sum(
+        abs(float(pw_lin[k])) * float(pabs_arr[k]) for k in range(n_int)
+    )
+    return total + cross_err + corner_err
 
 
 def _oct_range(lo, hi, mid, step, half_idx):
@@ -684,7 +757,6 @@ def _leaves_multi(stages, speeds_list, plates_list, axis, up, spans, entry_k, t0
     sides = [float(np.ptp(spans[a])) for a in along]
     area = sides[0]*sides[1]
     deep_m = _DEEP_BASE*math.sqrt(float(n_int))
-    halo_m = 2.0*deep_m
     shape = [o for o in np.ndindex(2, 2, 2) if o[axis] == half[axis]]
     own_pos = shape.index(own_oct)
 
@@ -704,47 +776,42 @@ def _leaves_multi(stages, speeds_list, plates_list, axis, up, spans, entry_k, t0
         return rock_v, eval_plate(pl_fn, half[1], at)
 
     p3, q3 = (spans[a][0]+sides[n]*_GL3_P for n, a in enumerate(along))
-    pp3, qq3 = np.meshgrid(p3, q3, indexing='ij')
+    pp3, qq3 = np.meshgrid(p3, q3, indexing="ij")
     avg3 = lambda v: float(_GL3_W@v@_GL3_W)
 
     slopes = np.zeros((3, 3))
     steep = 0.0
-    u3_stages, j3_stages = [], []
-    centre_stages = []
-    power_stages = []
-    kelvin_stages = []
-    warm = 0.0
-    fast = jumps_sub = spread = lean = lean_n = bend = 0.0
+    u3_stages, j3_stages, centre_stages, power_stages, kelvin_stages = [], [], [], [], []
+    warm_stages = []
+    fast = jumps_sub = lean = lean_n = bend = 0.0
     fast_g = jumps_g = 0.0
-    slip_own = [0.0, 0.0]
-    slip_g = [0.0, 0.0]
+    slip_own, slip_g = [0.0, 0.0], [0.0, 0.0]
     inner_list, outer_list = [], []
-    # Slab normal range in the octant's [0, 1] local coordinate.
     n_lo, n_hi = (max(0.0, 1.0-deep_m/step[axis]), 1.0) if up else (0.0, min(1.0, deep_m/step[axis]))
+    normal_scale = 2.0/((n_hi-n_lo)*step[axis])
     apart_k = 0.0
+    apart_stages, fast_stages, jumps_stages, v_n_stages, slip_own_stages, steep_stages = [], [], [], [], [], []
     halo_spans = [(spans[a][0]-deep_m, spans[a][1]+deep_m) for a in along]
 
     for st, sp, pl_fn in zip(stages, speeds_list, plates_list, strict=True):
         kelvin = np.asarray(st.power, float)*float(DURATION/HEAT_CAPACITY)
         kelvin_stages.append(kelvin)
         power_stages.append(float(kelvin[own_oct]))
-        warm = max(warm, float(np.abs([kelvin[o] for o in shape]).max()))
+        warm_stages.append(float(np.abs([kelvin[o] for o in shape]).max()))
         speed_k = np.stack([sp[o] for o in shape])
-        sk = np.array([
-            2.0/size*np.abs(np.diff(speed_k, axis=a-3)).max((0, 2, 3, 4))
-            for a, size in enumerate(step)
-        ]).T
+        sk = np.array([2.0 / size * np.abs(np.diff(speed_k, axis=a - 3)).max((0, 2, 3, 4)) for a, size in enumerate(step)]).T
         slopes = np.maximum(slopes, sk)
         inner_k = np.take(speed_k, 2*half[axis], axis=axis-3)
         outer_k = np.array([
             eval_plate(pl_fn, o[1], spot(*np.meshgrid(
-                *(middle[a]+step[a]*(o[a]-1+np.array([0.0, 0.5, 1.0])) for a in along),
-                indexing='ij',
+                *(middle[a] + step[a] * (o[a] - 1 + np.array([0.0, 0.5, 1.0])) for a in along), indexing="ij"
             ))) for o in shape
         ])
         inner_list.append(inner_k)
         outer_list.append(outer_k)
-        steep = max(steep, max(2.0/step[a]*np.abs(np.diff(outer_k, axis=2+n)).max() for n, a in enumerate(along)))
+        steep_k = max(2.0 / step[a] * np.abs(np.diff(outer_k, axis=2 + n)).max() for n, a in enumerate(along))
+        steep = max(steep, steep_k)
+        steep_stages.append(steep_k)
         mean_g = out*(inner_k[:, axis]+outer_k[:, axis])/2.0
         jump_g = inner_k[:, axis]-outer_k[:, axis]
         fast_g = max(fast_g, float(np.abs(mean_g).max()))
@@ -754,7 +821,6 @@ def _leaves_multi(stages, speeds_list, plates_list, axis, up, spans, entry_k, t0
 
         in_own, out_own = inner_k[own_pos], outer_k[own_pos]
         mean_o = out*(in_own[axis]+out_own[axis])/2.0
-        spread = max(spread, float(sk[axis, axis]))
         lean_dirs = [2.0/step[a]*np.abs(np.diff(mean_o, axis=n)).max() for n, a in enumerate(along)]
         lean = max(lean, math.hypot(*lean_dirs))
         lean_n = max(lean_n, sum(lean_dirs))
@@ -768,7 +834,8 @@ def _leaves_multi(stages, speeds_list, plates_list, axis, up, spans, entry_k, t0
         ck = avg3(u3)
         centre_stages.append(ck)
 
-        # Unified cross-seam deep_m halo loop: single eval_plate per sub-patch for all 3 components.
+        apart_this = fast_this = jumps_this = v_n_this = 0.0
+        slip_this = [0.0, 0.0]
         for o in shape:
             o_b = [None, None, None]
             o_b[axis] = (n_lo, n_hi)
@@ -788,58 +855,97 @@ def _leaves_multi(stages, speeds_list, plates_list, axis, up, spans, entry_k, t0
             for ix in range(nx_sub):
                 u0_i = u_lo_o+(u_hi_o-u_lo_o)*ix/nx_sub
                 u1_i = u_lo_o+(u_hi_o-u_lo_o)*(ix+1)/nx_sub
-                p_sub = np.linspace(
-                    middle[along[0]]+(o[along[0]]-1+u0_i)*step[along[0]],
-                    middle[along[0]]+(o[along[0]]-1+u1_i)*step[along[0]],
-                    3,
-                )
+                p_sub = np.linspace(middle[along[0]] + (o[along[0]] - 1 + u0_i) * step[along[0]],
+                                    middle[along[0]] + (o[along[0]] - 1 + u1_i) * step[along[0]], 3)
                 for iy in range(ny_sub):
                     v0_j = v_lo_o+(v_hi_o-v_lo_o)*iy/ny_sub
                     v1_j = v_lo_o+(v_hi_o-v_lo_o)*(iy+1)/ny_sub
-                    q_sub = np.linspace(
-                        middle[along[1]]+(o[along[1]]-1+v0_j)*step[along[1]],
-                        middle[along[1]]+(o[along[1]]-1+v1_j)*step[along[1]],
-                        3,
-                    )
+                    q_sub = np.linspace(middle[along[1]] + (o[along[1]] - 1 + v0_j) * step[along[1]],
+                                        middle[along[1]] + (o[along[1]] - 1 + v1_j) * step[along[1]], 3)
                     sub_b = [None, None, None]
                     sub_b[axis] = (n_lo, n_hi)
                     sub_b[along[0]], sub_b[along[1]] = (u0_i, u1_i), (v0_j, v1_j)
                     in_all_s = q2_box_hull(sp[o], tuple(sub_b))
                     in_s = in_all_s[axis]
-                    out_raw_all = eval_plate(pl_fn, o[1], spot(*np.meshgrid(p_sub, q_sub, indexing='ij')))
+                    out_raw_all = eval_plate(pl_fn, o[1], spot(*np.meshgrid(p_sub, q_sub, indexing="ij")))
                     out_all_s = _quad_to_bernstein(_quad_to_bernstein(out_raw_all, axis=1), axis=2)
                     out_s = out_all_s[axis]
+                    v_n_this = max(v_n_this, float(np.abs(in_s).max()), float(np.abs(out_s).max()) + steep_k * deep_m)
                     in_wall = np.take(in_s, 2 if up else 0, axis=axis-3)
-                    jumps_sub = max(jumps_sub, float(np.abs(in_wall-out_s).max()))
-                    fast = max(fast, float(np.abs(0.5*(in_wall+out_s)).max()))
-                    apart_k = max(
-                        apart_k,
-                        float(np.abs(out*in_s-ck).max()),
-                        float(np.abs(out*out_s-ck).max())+float(steep*deep_m),
-                    )
+                    jumps_this = max(jumps_this, float(np.abs(in_wall - out_s).max()))
+                    fast_this = max(fast_this, float(np.abs(0.5 * (in_wall + out_s)).max()))
+                    ap_s = max(float(np.abs(out * in_s - ck).max()), float(np.abs(out * out_s - ck).max()) + float(steep_k * deep_m))
+                    apart_this = max(apart_this, ap_s)
                     for n, a in enumerate(along):
-                        slip_own[n] = max(
-                            slip_own[n],
-                            float(np.abs(in_all_s[a]).max()),
-                            float(np.abs(out_all_s[a]).max()),
-                        )
+                        slip_this[n] = max(slip_this[n], float(np.abs(in_all_s[a]).max()), float(np.abs(out_all_s[a]).max()))
+        apart_stages.append(apart_this)
+        apart_k = max(apart_k, apart_this)
+        fast_stages.append(fast_this)
+        fast = max(fast, fast_this)
+        jumps_stages.append(jumps_this + float(steep_k * deep_m))
+        jumps_sub = max(jumps_sub, jumps_this)
+        v_n_stages.append(v_n_this)
+        slip_own_stages.append([v + float(steep_k * deep_m) for v in slip_this])
+        for n in (0, 1):
+            slip_own[n] = max(slip_own[n], slip_this[n])
+
+    # Exact halo-padded sub-patch area-averaged spread per stage
+    spread_eff_stages = []
+    for sp in speeds_list:
+        u_lo_p, u_hi_p = _oct_range(spans[along[0]][0], spans[along[0]][1], middle[along[0]], step[along[0]], half[along[0]])
+        v_lo_p, v_hi_p = _oct_range(spans[along[1]][0], spans[along[1]][1], middle[along[1]], step[along[1]], half[along[1]])
+        du_h, dv_h = deep_m / step[along[0]], deep_m / step[along[1]]
+        tot_sp = 0.0
+        for ix in range(_WALL_SUB):
+            ua, ub = u_lo_p + (u_hi_p - u_lo_p) * ix / _WALL_SUB, u_lo_p + (u_hi_p - u_lo_p) * (ix + 1) / _WALL_SUB
+            p_lo_h = middle[along[0]] + (half[along[0]] - 1 + ua - du_h) * step[along[0]]
+            p_hi_h = middle[along[0]] + (half[along[0]] - 1 + ub + du_h) * step[along[0]]
+            for iy in range(_WALL_SUB):
+                va, vb = v_lo_p + (v_hi_p - v_lo_p) * iy / _WALL_SUB, v_lo_p + (v_hi_p - v_lo_p) * (iy + 1) / _WALL_SUB
+                q_lo_h = middle[along[1]] + (half[along[1]] - 1 + va - dv_h) * step[along[1]]
+                q_hi_h = middle[along[1]] + (half[along[1]] - 1 + vb + dv_h) * step[along[1]]
+                sp_cell = 0.0
+                for o in shape:
+                    rp = _oct_range(p_lo_h, p_hi_h, middle[along[0]], step[along[0]], o[along[0]])
+                    rq = _oct_range(q_lo_h, q_hi_h, middle[along[1]], step[along[1]], o[along[1]])
+                    if rp[1] <= rp[0] or rq[1] <= rq[0]:
+                        continue
+                    sb = [None, None, None]
+                    sb[axis] = (n_lo, n_hi)
+                    sb[along[0]], sb[along[1]] = rp, rq
+                    in_s = q2_box_hull(sp[o], tuple(sb))[axis]
+                    sp_cell = max(sp_cell, normal_scale * float(np.abs(np.diff(in_s, axis=axis - 3)).max()))
+                tot_sp += sp_cell
+        spread_eff_stages.append(tot_sp / (_WALL_SUB * _WALL_SUB))
 
     deep = (slopes+steep)*deep_m
-    halo = (slopes+steep)*halo_m
-    slip = [slip_own[n]+float(steep*deep_m+slopes[a, axis]*deep_m) for n, a in enumerate(along)]
+    slip = [v+float(steep*deep_m) for v in slip_own]
     slip_g = [slip_g[n]+float(deep[a, axis]) for n, a in enumerate(along)]
     apart = apart_k
-    # In-slab normal velocity already enclosed by Q2 hull; add only outer steep*deep_m.
     jumps_h = jumps_sub+float(steep*deep_m)
     moves_g = [fast_g+jumps_g/2.0+float(deep[axis, axis]), *slip_g]
-    moves = [fast+jumps_h/2.0+float(halo[axis, axis]), *slip]
     centre_max = max(abs(c) for c in centre_stages)
 
-    # 1. Exact stagewise 1D drift + drift-aware jump booking on 3x3 Gauss.
+    # Stage-suffix adjoint bounds for t in [m, m+1]
+    moves_adj, slip_adj, fast_adj, apart_adj, lively_adj, most_adj = [], [], [], [], [], []
+    for m in range(n_int):
+        vn_m = max(v_n_stages[m:])
+        sl_m = [max(slip_own_stages[j][n] for j in range(m, n_int)) for n in (0, 1)]
+        fa_m = max(fast_stages[m:])
+        ap_m = max(apart_stages[m:])
+        cm_m = max(abs(centre_stages[j]) for j in range(m, n_int))
+        rem_m = float(n_int - m)
+        sc_m = math.sqrt(rem_m / d)
+        moves_adj.append([vn_m, *sl_m])
+        slip_adj.append(sl_m)
+        fast_adj.append(fa_m)
+        apart_adj.append(ap_m)
+        lively_adj.append(float(erfcx(-max(fa_m, cm_m) * sc_m)))
+        most_adj.append(_count(*(v * sc_m for v in ((vn_m, *sl_m) if axis else (vn_m, 0.0, sum(sl_m)))), bool(axis)))
+
+    # 1. Exact booked 1D drift + jump
     w3 = np.outer(_GL3_W, _GL3_W)
-    leaves_1d = 0.0
-    leaves_abs = 0.0
-    proved_quad_err = 0.0
+    leaves_1d = leaves_abs = proved_quad_err = 0.0
     for ip in range(3):
         for iq in range(3):
             u_seq = [float(u[ip, iq]) for u in u3_stages]
@@ -855,10 +961,11 @@ def _leaves_multi(stages, speeds_list, plates_list, axis, up, spans, entry_k, t0
             )
     leaves_1d *= area
 
-    # 2. Linear Volterra split + Taylor closure for <r_jump, p - p_{U(p,q)}>.
+    # 2. Volterra + stagewise power integrals
     l_win = float(n_int-t0)
     edges = _volterra_panels(l_win, n_int)
     ts_grid, dts_grid = _time_grid(n_int)
+    stage_idx = np.minimum(ts_grid.astype(int), n_int - 1)
     s1 = float(n_int)-ts_grid
     s0 = np.maximum(float(t0)-ts_grid, 0.0)
     t_left = np.maximum(s1, 0.0)
@@ -876,46 +983,99 @@ def _leaves_multi(stages, speeds_list, plates_list, axis, up, spans, entry_k, t0
     qr_t = (1.0-rim)*np.minimum(qr_in[pan], qr_rim[pan])+rim*qr_rim[pan]
     q_tot = q1_t+qr_t
 
+    def p_int1_vec(p_seq):
+        out_v = np.zeros_like(ts_grid)
+        for k_s, pk in enumerate(p_seq):
+            out_v += abs(float(pk)) * np.maximum(np.minimum(ts_grid, float(k_s + 1)) - float(k_s), 0.0)
+        return out_v
+
+    def p_int15_vec(p_seq):
+        out_v = np.zeros_like(ts_grid)
+        for k_s, pk in enumerate(p_seq):
+            out_v += abs(float(pk)) * (np.maximum(ts_grid - float(k_s), 0.0)**1.5 - np.maximum(ts_grid - float(k_s + 1), 0.0)**1.5)
+        return out_v
+
+    def p_int2_vec(p_seq):
+        out_v = np.zeros_like(ts_grid)
+        for k_s, pk in enumerate(p_seq):
+            out_v += abs(float(pk)) * (np.maximum(ts_grid - float(k_s), 0.0)**2 - np.maximum(ts_grid - float(k_s + 1), 0.0)**2)
+        return out_v
+
+
+    lively_t = np.array([lively_adj[m] for m in stage_idx])
+    most_t = np.array([most_adj[m] for m in stage_idx])
+    moves_t_vec = [np.array([moves_adj[m][c] for m in stage_idx]) for c in range(3)]
+    ways_t = [_gets_t(d, moves_t_vec[c], t_left) for c in range(3)]
+
+    # Numerical envelope for conduction during this interval. Earlier hits can
+    # still conduct, so neither first arrivals nor a difference of upper
+    # moments proves this estimate. Keep the full moments outside its range.
+    first, second = ways_t[0]
+    for m, (speed, *_) in enumerate(moves_adj):
+        if speed <= _V_WIN_MAX*math.sqrt(d):
+            on = stage_idx == m
+            first[on] = _mean_max(d, speed, s1[on])-_mean_max(d, -speed, s0[on])
+            second[on] -= _gets_t(d, speed, s0[on])[1]
+
+    own_p1 = p_int1_vec(power_stages)
+    own_p15 = p_int15_vec(power_stages)
+    own_p2 = p_int2_vec(power_stages)
+    own_heat = max(map(abs, power_stages))
+    spread_t = np.array([spread_eff_stages[m] for m in stage_idx])
+
     n_f = float(n_int)
-    win_25 = n_f**2.5-float(t0)**2.5
-    win_30 = n_f**3-float(t0)**3
     u2_dev = 2.0*fast*apart+apart**2
-    lively = float(erfcx(-max(fast, centre_max)*math.sqrt(n_f/d)))
+    lively = lively_adj[0]
     scale_n = math.sqrt(n_f/d)
-    most = _count(*(v*scale_n for v in ((moves[0], *slip) if axis else (moves[0], 0.0, sum(slip)))), bool(axis))
+    most = most_adj[0]
     j2_avg = max(avg3(jq**2) for jq in j3_stages)
     j_l2_slab = math.sqrt(j2_avg)+float(steep*deep_m)
     d2p_bound = (s1-s0)*(_C_H3/d)
     q0_unit = (np.sqrt(s1)-np.sqrt(s0))/root
-    oj2_1d = (j_l2_slab**2/(24.0*root))*0.4*(n_f**2.5)*lively
-    quad_bound = 2.0*(unit/2.0*(u2_dev/(4.0*d))**2*0.0572*(n_f**3.5)+jumps_h*u2_dev/(192.0*d)*(n_f**3))
-    du_local = spread*(2.0*np.sqrt(d*s1)+moves[0]*s1)+lean_n*(2.0*np.sqrt(d*s1)+max(slip)*s1)
+    du_local = spread_t * (2.0 * np.sqrt(d * s1) + moves_t_vec[0] * s1) + lean_n * (2.0 * np.sqrt(d * s1) + np.maximum(moves_t_vec[1], moves_t_vec[2]) * s1)
 
-    within_norm = (
-        0.5*apart**2*float(dts_grid@(d2p_bound*ts_grid))*j_l2_slab/2.0
-        +lively*float(dts_grid@(du_local*q0_unit*ts_grid))*j_l2_slab/2.0
-        +oj2_1d
-        +float(dts_grid@(qr_t*jumps_h/2.0*ts_grid))
-        +quad_bound
-        +spread*unit/30.0*(n_f**2.5)
-        +spread*0.0417*centre_max*lively*(n_f**3)
-        +float(dts_grid@(q_tot*spread*unit*(2.0/3.0)*ts_grid**1.5))
+    spread_1st = math.sqrt(d) * sum(
+        abs(float(power_stages[k])) * spread_eff_stages[m] * _spread_weight(t0, n_int, k, m)
+        for k in range(n_int) for m in range(k, n_int)
     )
-    within_tang = (
-        lively*(sum(slip)*lean+d*bend)/12.0*(n_f**3)
-        +lively*d*lean**2*0.0572/root*(n_f**3.5)
-        +float(dts_grid@(q_tot*(sum(slip)*lean+d*bend)*ts_grid**2/2.0))
-    )
-    rim_full = unit*(jumps_h/8.0*win_25+fast**2/(4.0*d)*unit*win_30)
-    rim_booked = unit*(jumps_h/8.0*win_25+u2_dev/(4.0*d)*unit*win_30)
-    wrong = warm*area*(within_norm+within_tang)
+    oj2_1d_w = (j_l2_slab**2 / (24.0 * root)) * float(dts_grid @ (own_p15 * lively_t))
+    quad_bound_w = 2.0 * (own_heat * unit / 2.0 * (u2_dev / (4.0 * d))**2 * 0.0572 * (n_f**3.5) + float(dts_grid @ own_p2) * 3.0 * jumps_h * u2_dev / (192.0 * d))
 
-    # 3. Seams, cuts (15 um rule), and exact mirror-at-base block edge (M = 32 segments).
-    cw_stages = tuple(_corner_weight(t0, n_int, k) for k in range(n_int))
+    within_norm_w = (
+        0.5 * apart**2 * float(dts_grid @ (d2p_bound * own_p1)) * j_l2_slab / 2.0
+        + float(dts_grid @ (lively_t * du_local * q0_unit * own_p1)) * j_l2_slab / 2.0
+        + oj2_1d_w
+        + float(dts_grid @ (qr_t * jumps_h / 2.0 * own_p1))
+        + quad_bound_w
+        + spread_1st
+        + float(dts_grid @ (spread_t * own_p2 * lively_t)) * 0.1251 * centre_max
+        + float(dts_grid @ (q_tot * spread_t * unit * (2.0 / 3.0) * own_p15))
+    )
+    within_tang_w = (
+        float(dts_grid @ (lively_t * own_p2)) * (sum(slip) * lean + d * bend) / 4.0
+        + own_heat * lively * d * lean**2 * 0.0572 / root * (n_f**3.5)
+        + float(dts_grid @ (q_tot * (sum(slip) * lean + d * bend) * own_p2 / 2.0))
+    )
+
     clw_stages = tuple(_corner_lin_weight(t0, n_int, k) for k in range(n_int))
+
+    def rim_w(p_seq, full=False):
+        tot = 0.0
+        for k in range(n_int):
+            w25_k = clw_stages[k]
+            w30_k = (max(n_f - k, 0.0)**3 - max(n_f - k - 1, 0.0)**3) - (max(float(t0) - k, 0.0)**3 - max(float(t0) - k - 1, 0.0)**3)
+            jh_k = max(jumps_stages[k:])
+            fa_k, ap_k = fast_adj[k], apart_adj[k]
+            u2_k = fa_k**2 if full else (2.0 * fa_k * ap_k + ap_k**2)
+            tot += abs(float(p_seq[k])) * unit * (jh_k / 8.0 * w25_k + u2_k / (4.0 * d) * unit * w30_k)
+        return tot
+
+    wrong = area * within_norm_w + area * within_tang_w
+
+    cw_stages = tuple(_corner_weight(t0, n_int, k) for k in range(n_int))
     leaves_edges = 0.0
     gaps = {}
-    ways_t = [_gets_t(d, v, t_left) for v in moves]
+
     for n, a in enumerate(along):
         other = along[1-n]
         length = sides[1-n]
@@ -926,19 +1086,18 @@ def _leaves_multi(stages, speeds_list, plates_list, axis, up, spans, entry_k, t0
             gap = gaps[n, end] = abs(spans[a][end]-edge)
             cut = gap > _CUT_REL*step[a]
             if base:
-                chg_max = 2.0*warm
+                chg_stages = [2.0 * warm_stages[k] for k in range(n_int)]
+                chg_max = max(chg_stages)
             else:
                 other_oct = tuple(1-h if b == a else h for b, h in enumerate(half))
-                change_stages = [
-                    (float(kelvin_stages[k][other_oct]) if seam else 0.0)-power_stages[k]
-                    for k in range(n_int)
-                ]
-                chg_max = max(abs(c) for c in change_stages)
-            wrong += most*chg_max*_comes_n(d, gap if cut else sides[n], slip[n], n_int)*float(
-                dts_grid@(ways_t[0][0]*ways_t[1+n][0]*(length+2.0*ways_t[2-n][0]))
-            )
+                change_stages = [(float(kelvin_stages[k][other_oct]) if seam else 0.0) - power_stages[k] for k in range(n_int)]
+                chg_stages = [abs(c) for c in change_stages]
+                chg_max = max(chg_stages)
+            chg_t = np.array([chg_stages[m] for m in stage_idx])
+            comes_t = np.array([_comes_n(d, gap if cut else sides[n], slip_adj[m][n], n_int - m) for m in stage_idx])
+            wrong += float(dts_grid @ (most_t * comes_t * chg_t * ways_t[0][0] * ways_t[1 + n][0] * (length + 2.0 * ways_t[2 - n][0])))
             if cut:
-                wrong += warm*length*rim_full
+                wrong += length * rim_w(warm_stages, full=True)
                 continue
             if base:
                 seg_lo = spans[other][0]
@@ -948,40 +1107,27 @@ def _leaves_multi(stages, speeds_list, plates_list, axis, up, spans, entry_k, t0
                 w_rest_abs = sum(abs(power_stages[k]*cw_stages[k]) for k in range(n_int))
                 leaves_edges += length*d*float(_CORNER[0])*w_rest
                 leaves_abs += length*d*float(_CORNER[0])*w_rest_abs
-                # Divide the edge tube into M = 32 exact Q2 Bernstein segments; book each segment's
-                # exact Q2 mean (int_0^1 B_{i,2} = 1/3) so booking and _beside_multi share p_mid.
                 seg_w = length/_EDGE_SEGS
                 for s_i in range(_EDGE_SEGS):
                     z_a = seg_lo+seg_w*s_i
                     z_b = seg_lo+seg_w*(s_i+1)
-                    z_lo_h = z_a-deep_m
-                    z_hi_h = z_b+deep_m
-                    paces_seg = []
-                    seg_inward = True
-                    seg_abs_max = 0.0
-                    jump_seg = 0.0
-                    off_seg = 0.0
-                    along_seg = 0.0
+                    z_lo_h, z_hi_h = z_a - deep_m, z_b + deep_m
+                    paces_seg, seg_inw_k, seg_abs_k, jump_k, off_k, along_k = [], [], [], [], [], []
+                    pts_3 = np.linspace(z_a, z_b, 3)
+                    at_e = spot(*((edge, pts_3) if n == 0 else (pts_3, edge)))
                     for k, (st, sp, pl_fn) in enumerate(zip(stages, speeds_list, plates_list, strict=True)):
-                        pts_3 = np.linspace(z_a, z_b, 3)
-                        at_e = spot(*((edge, pts_3) if n == 0 else (pts_3, edge)))
                         r_e = np.moveaxis(st.sample(*at_e, lower=tuple(not h for h in half))[0], -1, 0)*float(DURATION)
                         b_e = eval_plate(pl_fn, half[1], at_e)
                         hull_e = _quad_to_bernstein(np.array([r_e, b_e]), axis=-1)
                         paces_e = out*(hull_e[0, axis]+hull_e[1, axis])/2.0
                         p_k = float(paces_e.mean())
                         paces_seg.append(p_k)
-                        seg_inward = seg_inward and bool(paces_e.max() <= 0.0)
-                        seg_abs_max = max(seg_abs_max, float(np.abs(paces_e).max()))
-                        j_e = float(np.abs(hull_e[0, axis]-hull_e[1, axis]).max())
-                        jump_seg = max(jump_seg, j_e)
-                        # Exact wall-plate deviation + steep*deep_m past n=0; in_h already covers the rock slab.
-                        off_seg = max(
-                            off_seg,
-                            float(np.abs(out*hull_e[1, axis]-p_k).max())+float(steep*deep_m),
-                        )
-                        # Exact Q2 hull over [base, base+deep_m] x y_slab x [z_lo_h, z_hi_h].
-                        for o_idx, o in enumerate(shape):
+                        seg_inw_k.append(bool(paces_e.max() <= 0.0))
+                        seg_abs_k.append(float(np.abs(paces_e).max()))
+                        j_k_val = float(np.abs(hull_e[0, axis] - hull_e[1, axis]).max())
+                        off_k_val = float(np.abs(out * hull_e[1, axis] - p_k).max()) + float(steep_stages[k] * deep_m)
+                        along_k_val = 0.0
+                        for o in shape:
                             if o[0] != 0:
                                 continue
                             o_z0, o_z1 = _oct_range(z_lo_h, z_hi_h, middle[other], step[other], o[other])
@@ -992,87 +1138,109 @@ def _leaves_multi(stages, speeds_list, plates_list, axis, up, spans, entry_k, t0
                             sb[axis] = n_b
                             sb[other] = (o_z0, o_z1)
                             in_h = q2_box_hull(sp[o], tuple(sb))
-                            along_seg = max(along_seg, float(np.abs(in_h[0]).max())+2.0*float(steep*deep_m))
-                            out_p = np.linspace(
-                                middle[other]+(o[other]-1+o_z0)*step[other],
-                                middle[other]+(o[other]-1+o_z1)*step[other],
-                                3,
-                            )
-                            out_h = _quad_to_bernstein(
-                                eval_plate(pl_fn, o[1], spot(*((edge, out_p) if n == 0 else (out_p, edge)))),
-                                axis=-1,
-                            )
-                            along_seg = max(along_seg, float(np.abs(out_h[0]).max())+2.0*float(steep*deep_m))
+                            along_k_val = max(along_k_val, float(np.abs(in_h[0]).max()))
+                            out_p = np.linspace(middle[other] + (o[other] - 1 + o_z0) * step[other],
+                                                middle[other] + (o[other] - 1 + o_z1) * step[other], 3)
+                            out_h = _quad_to_bernstein(eval_plate(pl_fn, o[1], spot(*((edge, out_p) if n == 0 else (out_p, edge)))), axis=-1)
+                            along_k_val = max(along_k_val, float(np.abs(out_h[0]).max()) + 2.0 * float(steep_stages[k] * deep_m))
                             if axis == 1:
                                 in_base_line = in_h[axis, 0, 2 if up else 0, :]
                                 dx_var = float(np.abs(in_h[axis]-in_base_line[None, None, :]).max())
                             else:
                                 in_base_line = in_h[axis, 0, :, 2 if up else 0]
                                 dx_var = float(np.abs(in_h[axis]-in_base_line[None, :, None]).max())
-                            jump_seg = max(
-                                jump_seg,
-                                float(np.abs(in_base_line-out_h[axis]).max())+dx_var+float(steep*deep_m),
-                            )
-                            off_seg = max(
-                                off_seg,
-                                float(np.abs(out*in_h[axis]-p_k).max()),
-                                float(np.abs(out*out_h[axis]-p_k).max())+2.0*float(steep*deep_m),
-                            )
+                            j_k_val = max(j_k_val, float(np.abs(in_base_line - out_h[axis]).max()) + dx_var + float(steep_stages[k] * deep_m))
+                            off_k_val = max(off_k_val, float(np.abs(out * in_h[axis] - p_k).max()),
+                                            float(np.abs(out * out_h[axis] - p_k).max()) + 2.0 * float(steep_stages[k] * deep_m))
+                        jump_k.append(j_k_val)
+                        off_k.append(off_k_val)
+                        along_k.append(along_k_val)
                     w_lin_seg = sum(power_stages[k]*clw_stages[k]*paces_seg[k] for k in range(n_int))
                     w_lin_seg_abs = sum(abs(power_stages[k]*clw_stages[k]*paces_seg[k]) for k in range(n_int))
                     leaves_edges += seg_w*math.sqrt(d)*float(_CORNER[1])*w_lin_seg
                     leaves_abs += seg_w*math.sqrt(d)*float(_CORNER[1])*w_lin_seg_abs
                     turn_seg = float(steep*_DEEP_BASE)
-                    wrong += seg_w*d*_beside_multi(
+                    b_val = seg_w * d * _beside_multi(
                         tuple(v/math.sqrt(d) for v in paces_seg),
-                        jump_seg/math.sqrt(d),
-                        off_seg/math.sqrt(d),
-                        along_seg/math.sqrt(d),
+                        tuple(v / math.sqrt(d) for v in jump_k),
+                        tuple(v / math.sqrt(d) for v in off_k),
+                        tuple(v / math.sqrt(d) for v in along_k),
                         turn_seg/math.sqrt(d),
-                        power_stages,
-                        t0,
-                        n_int,
-                        inward_only=seg_inward,
-                        pace_abs_max=seg_abs_max/math.sqrt(d),
+                        power_stages, t0, n_int,
+                        inward_only=seg_inw_k,
+                        pace_abs_max=tuple(v / math.sqrt(d) for v in seg_abs_k),
                         lin_wts=clw_stages,
                     )
+                    wrong += b_val
                 continue
-            if not chg_max:
-                wrong += length*(
-                    warm*rim_full
+            if not chg_max or not (seam and a == 1):
+                w_sl = length * (
+                    rim_w(warm_stages, full=True)
                     if (seam and a == 1)
-                    else warm*float(slopes[axis, a]+steep)*(1.0+2.0*fast/math.sqrt(d))*d*(n_f**3)/6.0
+                    else float(slopes[axis, a] + steep) * (1.0 + 2.0 * fast * scale_n) * d * float(dts_grid @ own_p2) / 2.0
                 )
+                wrong += w_sl
+            if not chg_max:
                 continue
             sign = 1.0 if end else -1.0
             line_pts = spans[other][0]+length*_GL3_P
-            by = [(idx, octant[a] == half[a]) for idx, octant in enumerate(shape) if octant[other] == half[other]]
-            off_e = 0.0
+            off_e_k = []
             pace_k_list = []
-            for k, (st, pl_fn) in enumerate(zip(stages, plates_list, strict=True)):
+            boxes = []
+            for o in shape:
+                if not seam and o[a] != half[a]:
+                    continue
+                eb = [None, None, None]
+                eb[axis] = (n_lo, n_hi)
+                e_pts = []
+                for aa in along:
+                    lo_e, hi_e = (edge, edge) if aa == a else spans[aa]
+                    u_e, v_e = _oct_range(lo_e-deep_m, hi_e+deep_m, middle[aa], step[aa], o[aa])
+                    if v_e <= u_e:
+                        break
+                    eb[aa] = (u_e, v_e)
+                    e_pts.append(np.linspace(middle[aa]+(o[aa]-1+u_e)*step[aa], middle[aa]+(o[aa]-1+v_e)*step[aa], 3))
+                else:
+                    boxes.append((o, tuple(eb), spot(*np.meshgrid(*e_pts, indexing="ij"))))
+            for k, (st, sp, pl_fn) in enumerate(zip(stages, speeds_list, plates_list, strict=True)):
+                out_pad_k = (1.0 if seam else 2.0) * float(steep_stages[k] * deep_m)
                 r_l, b_l = sample_both(st, pl_fn, *((edge, line_pts) if n == 0 else (line_pts, edge)))
                 pace_k = sign*float(_GL3_W@(r_l[a]+b_l[a])/2.0)
                 pace_k_list.append(pace_k)
-                beside_v = [
-                    np.array([np.take(v[idx], 2*(end if own else 1-end), axis=1+n) for idx, own in by if own or seam])
-                    for v in (inner_list[k], outer_list[k])
-                ]
-                off_e = max(
-                    off_e,
-                    max(np.abs(sign*v[:, a]-pace_k).max() for v in beside_v)+float(deep[a, axis])+float(deep[a, a]),
-                )
+                oe_this = 0.0
+                for o, box, points in boxes:
+                    in_e = q2_box_hull(sp[o][a], box)
+                    raw = eval_plate(pl_fn, o[1], points)[a]
+                    out_e = _quad_to_bernstein(_quad_to_bernstein(raw, axis=0), axis=1)
+                    oe_this = max(oe_this, float(np.abs(sign * in_e - pace_k).max()),
+                                  float(np.abs(sign * out_e - pace_k).max()) + out_pad_k)
+                off_e_k.append(oe_this)
             edge_val, edge_abs = _edge_drift_exact(d, change_stages, centre_stages, pace_k_list, t0, n_int, return_abs=True)
             leaves_edges += length*edge_val
             leaves_abs += length*edge_abs
             proved_quad_err += length*_quad_err_edge_drift(d, change_stages, centre_stages, pace_k_list, t0, n_int)
-            more = lively*(erfcx(-(apart+off_e+slip[1-n])*math.sqrt(n_f/d))-1.0)
-            wrong += (warm*rim_full if (seam and a == 1) else chg_max*rim_booked)*length
-            wrong += chg_max*length*(
-                (apart+off_e)*lively*unit*4.0/15.0*win_25
-                +float(dts_grid@(more*unit*(2.0*off_e*ts_grid*np.sqrt(t_left)+apart*2.0/3.0*ts_grid**1.5)))
+            off_suffix = np.maximum.accumulate(off_e_k[::-1])[::-1]
+            more_t = np.array([
+                lively_adj[m] * (float(erfcx(-(apart_adj[m] + off_suffix[m] + slip_adj[m][1 - n]) * math.sqrt(t_left[idx] / d))) - 1.0)
+                for idx, m in enumerate(stage_idx)
+            ])
+            w_rim = (rim_w([max(warm_stages[k], chg_stages[k]) for k in range(n_int)], full=True)
+                     if (seam and a == 1) else rim_w(chg_stages, full=False)) * length
+            chg_p1 = p_int1_vec(chg_stages)
+            chg_p15 = p_int15_vec(chg_stages)
+            w_chg_dev_25 = sum(
+                lively_adj[k] * max(apart_stages[m] + off_e_k[m] for m in range(k, n_int)) * chg_stages[k] * clw_stages[k]
+                for k in range(n_int)
             )
+            off_e_t = np.array([off_e_k[m] for m in stage_idx])
+            apart_t = np.array([apart_stages[m] for m in stage_idx])
+            w_dr = length * (
+                unit * 4.0 / 15.0 * w_chg_dev_25
+                + float(dts_grid @ (more_t * unit * (2.0 * off_e_t * chg_p1 * np.sqrt(t_left) + apart_t * 2.0 / 3.0 * chg_p15)))
+            )
+            wrong += w_rim + w_dr
 
-    # 4. 3D corners (_meet), entering rock, and _strays_n with repeat-crossing `most`.
+    # 4. 3D corners
     for ends in np.ndindex(2, 2):
         stage_powers_c = np.zeros((n_int, 2, 2))
         for past in np.ndindex(2, 2):
@@ -1082,21 +1250,22 @@ def _leaves_multi(stages, speeds_list, plates_list, axis, up, spans, entry_k, t0
             if set(place) <= {0, 1}:
                 for k in range(n_int):
                     stage_powers_c[k, past[0], past[1]] = float(kelvin_stages[k][tuple(place)])
-        if all((pk[0] == pk[1]).all() or (pk[:, 0] == pk[:, 1]).all() for pk in stage_powers_c):
+        factors_k = [_corner_factor(pk) for pk in stage_powers_c]
+        if not any(factors_k):
             continue
-        powers_c = np.abs(stage_powers_c).max(axis=0)
-        meet_val = 3.0*float(dts_grid@np.prod([w[0] for w in ways_t], axis=0))*float(np.abs(powers_c).sum())
-        wrong += most*meet_val*math.prod(
-            _comes_n(d, gaps[n, end], v, n_int)
-            for n, (end, v) in enumerate(zip(ends, slip, strict=True))
-        )
+        factor_t = np.array([factors_k[m] for m in stage_idx])
+        comes_c = np.array([
+            math.prod(_comes_n(d, gaps[n, end], slip_adj[m][n], n_int - m) for n, end in enumerate(ends))
+            for m in stage_idx
+        ])
+        w_c = float(dts_grid @ (most_t * comes_c * factor_t * ways_t[0][0] * ways_t[1][0] * ways_t[2][0]))
+        wrong += w_c
 
     lost = most*_strays_n(moves_g, sides, n_int)
     if axis != 0 and half[0] == 0:
         other, length, own, past = along[1], sides[1], half[along[1]], 1-half[along[1]]
         rows = {o[other]: idx for idx, o in enumerate(shape) if o[0] == 0}
-        climb = 0.0
-        rises_own = rises_past = emerges_own = emerges_all = round_it = fastest = 0.0
+        climb = rises_own = rises_past = emerges_own = emerges_all = round_it = fastest = 0.0
         for inner_k, outer_k, sp in zip(inner_list, outer_list, speeds_list, strict=True):
             rises = inner_k[:, 0, 0]
             emerges = out*outer_k[:, axis, 0]
@@ -1110,27 +1279,34 @@ def _leaves_multi(stages, speeds_list, plates_list, axis, up, spans, entry_k, t0
             round_k = float((2*own-1)*outer_k[rows[own], other, 0, -own])
             round_it = max(round_it, round_k)
             fastest = max(fastest, round_k)
-        heat = lambda v, one, more, two, also: max(v, 0.0)*one[0]*two[0]+more*one[1]*two[0]+also*one[0]*two[1]
+        heat_fn = lambda v, one, more, two, also: max(v, 0.0) * one[0] * two[0] + more * one[1] * two[0] + also * one[0] * two[1]
         full = (np.full_like(ts_grid, length), np.zeros_like(ts_grid))
-        arrives = heat(rises_own, ways_t[0], float(slopes[0, axis]), full, 0.0)
-        arrives = arrives+heat(emerges_own, ways_t[1], climb, full, 0.0)
+        arrives = heat_fn(rises_own, ways_t[0], float(slopes[0, axis]), full, 0.0)
+        arrives = arrives + heat_fn(emerges_own, ways_t[1], climb, full, 0.0)
         for end in (0, 1):
             if end != own or gaps[1, end] > _CUT_REL*step[other]:
-                arrives = arrives+heat(max(rises_own, rises_past), ways_t[0], float(slopes[0, axis]), ways_t[2], float(slopes[0, other]))
-                arrives = arrives+heat(emerges_all, ways_t[1], climb, ways_t[2], steep)
+                arrives = arrives + heat_fn(max(rises_own, rises_past), ways_t[0], float(slopes[0, axis]), ways_t[2], float(slopes[0, other]))
+                arrives = arrives + heat_fn(emerges_all, ways_t[1], climb, ways_t[2], steep)
             if end == own:
-                arrives = arrives+_comes_n(d, gaps[1, end], slip[1], n_int)*heat(round_it, ways_t[0], steep, ways_t[1], climb)
-        wrong += most*_comes_n(d, gaps[0, 0], slip[0], n_int)*float(dts_grid@(arrives*(entry_k+warm*t_left)))
-        wrong += entry_k*3.0*fastest/(8.0*deep_m)*lost
+                comes_e1 = np.array([_comes_n(d, gaps[1, end], slip_adj[m][1], n_int - m) for m in stage_idx])
+                arrives = arrives + comes_e1 * heat_fn(round_it, ways_t[0], steep, ways_t[1], climb)
+        warm_left = np.zeros_like(ts_grid)
+        for k_s, wk in enumerate(warm_stages):
+            warm_left += wk * np.maximum(float(k_s + 1) - np.maximum(ts_grid, float(k_s)), 0.0)
+        comes_e0 = np.array([_comes_n(d, gaps[0, 0], slip_adj[m][0], n_int - m) for m in stage_idx])
+        w_ent = float(dts_grid @ (most_t * comes_e0 * arrives * (entry_k + warm_left)))
+        w_ent += entry_k * 3.0 * fastest / (8.0 * deep_m) * lost
+        wrong += w_ent
 
     leaves = leaves_1d+leaves_edges
-    return leaves, wrong+warm*lost+max(1e-6*leaves_abs, proved_quad_err)
+    err = wrong + max(warm_stages) * lost + max(1e-6 * leaves_abs, proved_quad_err)
+    return leaves, err
 
 
 class LaterBeyond:
     """Heating and strict error bounds for far-wall patches in intervals after birth.
 
-    Matches the ``Beyond`` contract for ``contact_score.outputs(..., scales=...)`` while
+    Matches the ``Beyond`` contract for ``contact_score.finish_outputs(..., scales=...)`` while
     supporting piecewise-constant stage flows and per-stage plate velocity callables.
     """
 
@@ -1152,6 +1328,7 @@ class LaterBeyond:
         self.turn_span = (min(self.turns), max(self.turns))
         self.entry_k = entry_k
         self.error_j = {}
+        self.booked = {}                            # `warmed` as each patch was booked, with the patch, so that its id stays its own
         self.heat_j = {}
         self.guessed = set()
         self.moves = 1.25**3*float(np.abs(interior.nodes).max())*float(DURATION)
@@ -1229,6 +1406,7 @@ class LaterBeyond:
             self.guessed.add(target)
             return 0.0
         heat, error = self.warmed(patch)
+        self.booked[id(patch), self.entry_k] = patch, (heat, error)
         sides = [high-low for a, (low, high) in enumerate(spans) if a != axis]
         age_end = float(self.since+1)
         trench_err = float(HEAT_CAPACITY)*sides[0]*sides[1]*float(DIFFUSED)*float(_off(self.record, away/2.0, age_end))

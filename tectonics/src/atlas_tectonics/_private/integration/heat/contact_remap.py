@@ -9,19 +9,12 @@ class Match(NamedTuple):
     missing: set            # continuing results without a unique predecessor
 
 
-def supports(rows, faces, ports, rocks):
+def supports(rows, faces, ports):
     """Keep only the identities needed after the mesh and graph views close.
 
-    Use contact_score.outputs for the whole group, contact_mesh.read's faces,
-    trial.streams.ports and transfer_index[4]. Several sink segments can leave
-    the same donor. Only some pay K, so count them on the full rock graph.
+    Use contact_score.booked_rows for the whole group, contact_mesh.read's faces
+    and trial.streams.ports.
     """
-    outlets = {place[1:]: 0 for _, kind, place in rows if kind == 'outlet'}
-    if outlets:
-        for (_, giver, taker), volume in rocks.items():
-            if volume and (giver, taker) in outlets:
-                outlets[giver, taker] += 1
-
     # birth_walls admits only fixed X/Z spans cut in Y by the turning
     # trench, or a fixed Y end. The collar owner identifies the Y half.
     # A wall and both directed streams share the same physical support.
@@ -55,9 +48,6 @@ def supports(rows, faces, ports, rocks):
                 span = wall(patches[0][0]) if port.port is not None else frozenset(face for face, _ in patches)
                 token = port.native['face_id'], port.sign, port.port, span
             result[key] = place[1:], token, 1
-        elif kind == 'outlet':
-            pair = place[1:]
-            result[key] = pair, place[0] if outlets[pair] == 1 else None, 1
     return result
 
 
@@ -66,13 +56,17 @@ def _unique(rows, support, cell_map, step):
     found = {}
     for key, row in rows.items():
         name, kind, place = key
-        if kind == 'cell' or (not step and row['age'] == 1):
+        if kind in ('cell', 'outlet') or (not step and row['age'] == 1):
             continue
-        if kind in ('wall', 'tile', 'stream', 'outlet'):
+        if kind in ('wall', 'tile', 'stream'):
             info = support.get(key)
             if info is None or info[1] is None:
                 continue
             cells, token, sign = info
+            if kind == 'stream' and len(token) == 1:
+                # A single exterior cut per cell and reservoir. Its mesh id
+                # turns with the plate. Keep the saved patch format intact.
+                token = 'basal', token[0][1]
             if cell_map is not None:
                 cells = tuple(cell_map.get(cell) for cell in cells)
                 if None in cells:
@@ -91,6 +85,8 @@ def remap(rows, before, old, current, cell_map):
     birth), this interval's supports and s8_layer.start_cell_map. A missing
     map means unchanged names, as in contact_build. Keep lost and missing
     results unresolved in the group verdict, even if all live rows pass.
+    A newly active wall direction, including a full reversal, has no
+    preceding score. It remains unresolved even if the opposite flow ends.
     Never bridge a gap, divide a prefix between children or sum two parents.
     """
     previous = _unique(before, old, cell_map, 1)
@@ -108,6 +104,22 @@ def remap(rows, before, old, current, cell_map):
             lost.remove(parent)
             missing.remove(child)
 
+    # All directed collar transfers have rows. A wall flow can stop while
+    # its counterflow continues on the same support. Never carry its prefix
+    # into the other direction or bridge an interval if it starts again.
+    if any(key[1] == 'stream' for key in lost):
+        live_routes = {(name, place[1:]) for name, kind, place in rows if kind == 'stream'}
+        reverse = set()
+        for (name, age, kind, cells, token), target in now.items():
+            if kind == 'stream' and target and target[0] in mapped and len(token) == 4 and token[2] is not None:
+                face, direction, _, span = token
+                reverse.add((name, age, cells[::-1], face, -direction, span))
+        for (name, age, kind, cells, token), source in previous.items():
+            if (kind == 'stream' and source and source[0] in lost and len(token) == 4 and token[2] is not None
+                    and (name, cells) not in live_routes
+                    and (name, age, cells, token[0], token[1], token[3]) in reverse):
+                lost.remove(source[0])
+
     # judge takes the worst preceding temperature error over the entire group.
     cells = {key for key in before if key[1] == 'cell'}
     live = {key for key in missing if key[1] == 'cell'}
@@ -115,4 +127,7 @@ def remap(rows, before, old, current, cell_map):
         mapped.update((key, before[key]) for key in cells)
         lost -= cells
         missing -= live
+    # judge tracks the worst preceding outlet ratio per trench sink.
+    for unmatched in (lost, missing):
+        unmatched -= {key for key in unmatched if key[1] == 'outlet' and (key[0], 'sink', None) in mapped}
     return Match(mapped, signs, lost, missing)

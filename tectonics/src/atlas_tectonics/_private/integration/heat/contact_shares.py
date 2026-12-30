@@ -1,15 +1,20 @@
 """How wrong the heat in a cell beside a moving contact can be, for `contact_score.judge` (#138).
 
-Beside the plates' contacts the true layer is v of `contact_score`, less than ``area`` K m off along every line into a
-plate. v is a polynomial, so its heat in a cell with flat faces can be added up exactly if depth is measured straight
+Beside a contact the true layer differs from v of `contact_score` by at most ``area`` K m along each circular fibre
+at fixed radius and axial height. v is polynomial, so heat in a flat cell can be added up exactly if depth is measured straight
 across and speed along the contact's plane. Both are really measured round the axis. Straight on x, the arc is longer by
 hypot(x, y) atan2(x, y)-x, which counts times how steep v is. The distance from the axis differs by hypot(x, y)-y. Both
 grow with x and fall with y. That is of no use close to the axis, except in a cell that is a thin wedge there. Otherwise
 all that v can hold there is charged instead. A separate bound covers the difference between the one-dimensional
 layer and diffusion in a spherical shell. Near the axis, random paths can also visit a second contact.
+
+A plate's cell ends at the globe's two spheres. `contact_cells.rounded` has that shape. Its flat sides get chords for arcs,
+and `_Rims.caps` adds what flows through its curved top and floor by sums along their rims. All that is charged by a cell's
+size, reach or volume takes the flat solid of `enclosed`, which holds the cell.
 """
 from fractions import Fraction as Q
 import math
+from typing import NamedTuple
 
 import numpy as np
 from numpy.polynomial import legendre
@@ -17,12 +22,31 @@ from scipy.special import erfc
 
 from atlas_tectonics.integration.heat.mimetic_heat import _q
 from . import contact_cells, contact_score as score
+from .contact_cells import _CORNER, ends, meets
 from .contact_layer import DIFFUSED, DURATION, HEAT_CAPACITY
 
 _D = float(DIFFUSED)
-_CORNER = 16*np.finfo(float).eps    # how far off a corner's coordinates and projections can be, for its distance from 0
+_EPS = np.finfo(float).eps
 _FAR = 1.6e-12                      # more than erfc(5)
 _T, _S = legendre.leggauss(score.SPACE//2+score.SHARE//2+3), legendre.leggauss(score.SHARE//2+1)
+_RIM = legendre.leggauss(20)
+_AT, _BY = (_RIM[0]+1)/2, _RIM[1]/2
+_POWERS = np.zeros((score.SHARE+1, score.SHARE+1))      # P_s(2b-1) in powers of b
+for _s in range(score.SHARE+1):
+    _POWERS[_s, :_s+1] = np.polynomial.Polynomial(legendre.leg2poly([0]*_s+[1]))(np.polynomial.Polynomial([-1, 2])).coef
+
+
+def _angles(first, second, square):
+    """The most of `_turned`, for each power, if the angle, z and y^2+z^2 are no more than these."""
+    found = [first, second]
+    for m in range(2, score.SHARE+1):
+        found.append((second**m+(m-1)*square*found[m-2])/m)
+    return np.abs(_POWERS)@found
+
+
+_REAL = _angles(math.pi/2, 1., 1.)
+_ROUND = math.cosh(.2125)                               # a cosine at most, on an ellipse with half axes up to 2.125 h = .2125
+_COMPLEX = _angles(math.pi+math.log(10.125/5.875)/2, _ROUND, 2*_ROUND**2)
 
 
 def _depths(layer, right):
@@ -112,13 +136,305 @@ class _Charge:
         return near*held[0]+(np.diff(circles)*held[:-1]).sum()
 
 
-def true_shares(layer, right, away, into, faces, outer, spread, turned, contrast, ridge, *, prepared):
+def _outwards(v):
+    """The most from each element on."""
+    return np.append(np.maximum.accumulate(v[::-1])[::-1], 0.)
+
+
+class _Rims:
+    """The layer's heat beyond a depth, D, on the globe's round faces. D and its slopes are bounded by their coefficients."""
+
+    def __init__(self, beyond, w, edges, outer):
+        half = np.diff(edges)/2
+        self.beyond, self.edges, self.outer = beyond, edges, outer
+        self.near = 2*_CORNER*outer                                                     # m, how far off a corner can be
+        self.size = _outwards(np.abs(beyond).sum((0, 2)))                               # K m
+        slope = np.abs(w).sum((0, 2))
+        self.by_x = _outwards(slope)                                                    # K
+        self.by_y = _outwards(2*np.abs(np.einsum('nm,mek->nek', score._slope(score.SHARE), beyond)).sum((0, 2)))/outer
+        # Before anything cancels, by speed: from each element on for rounding, and on an ellipse where P_k <= (2+sqrt(5))^k.
+        self.modes = np.append(_REAL@np.cumsum((2*half*np.abs(w).sum(2))[:, ::-1], 1)[:, ::-1], 0.)
+        self.oval = np.append(_COMPLEX@(np.abs(beyond)@(2+math.sqrt(5))**np.arange(beyond.shape[2])), 0.)
+        # An arc passes a depth three times at most. Within rounding of an edge it may take the element beside it.
+        grow = legendre.legval(1+self.near/half, [0.]*score.SPACE+[1.])*slope
+        self.split = 3*math.pi/2*self.near**2*float((np.append(0, grow)+np.append(grow, 0))@(edges+self.near))
+
+    def element(self, x):
+        """The element at a depth. Beyond the last there is nothing. Before the first the heat stays as it is."""
+        return np.maximum(np.searchsorted(self.edges, x, 'right')-1, 0)
+
+    def pace(self, x, sphere, radius, element):
+        """The most that the sum along a rim changes with the angle."""
+        rho = np.sqrt(sphere**2-x**2)
+        size = self.size[element]
+        return (math.pi/2*((radius**2+x*radius)*size+x*radius*(self.by_x[element]*radius+self.by_y[element]*x*radius/rho))
+                + x*radius**2*size/rho)
+
+    def chords(self, chords, into, away):
+        """What chords for arcs and corners off their circles can change, K m3."""
+        ends_, turn, radius = (chords[:, :3], chords[:, 3:6]), chords[:, 6], chords[:, 10]
+        length = np.linalg.norm(ends_[1]-ends_[0], axis=1)
+        bulge = contact_cells._bulge(turn)
+        out = 2*radius*np.sin(turn/4)**2+np.divide(radius**2*bulge, length, out=np.zeros(len(turn)), where=length > 0)
+        x, y = (np.sort([p@way for p in ends_], 0) for way in (into, away))
+        element = self.element(x[0]-out)
+        rest = radius**2*(turn**9/362880+4*_EPS*turn**3)
+        first, second = chords[:, 11:].T
+        rest += (radius*(first+second)+first*second)*np.sin(turn)/2
+        slopes = self.by_x[element]*(x[1]-x[0]+out)+self.by_y[element]*(y[1]-y[0]+out)
+        higher = legendre.legval(1+2*radius*turn**2/23/self.outer, [0.]*score.SHARE+[1.])   # a peak may leave the globe
+        return float((np.abs(chords[:, 7:10]@into)*higher*(length**3/(160*radius)*slopes+rest*self.size[element])).sum())
+
+    def caps(self, cells, into, away):
+        """Cell -> what flows through its top and floor, K m3, and the most that sum can be off.
+
+        On a sphere the flow is -x D dphi dx, with x along ``into`` and the angle phi about it. Integrate over phi exactly: K_m,
+        for y^m, is atan2(z, y), z, and then (z y^(m-1)+(m-1)(y^2+z^2) K_(m-2))/m. What is left is a sum along the rim.
+        """
+        if not cells:
+            return {}
+        along, off, rows = np.cross(into, away), {cell: [] for cell in cells}, []
+        names, invalid = list(cells), set()
+        for i, found in enumerate(cells.values()):
+            for disc in found:
+                x, y, z = (disc.wave(way) for way in (into, away, along))
+                for run, arc in disc.path:
+                    if not arc:
+                        continue
+                    low = ends(x, *arc[:2])[0]
+                    if low-self.near >= self.edges[-1]:
+                        continue
+                    if low <= -disc.sphere+1.:
+                        invalid.add(names[i])  # the cap primitive is singular at the pole
+                        continue
+                    start, turn, *_ = arc
+                    off[names[i]].append(self.split)
+                    if len(run):
+                        for end in (start, start+turn):
+                            at = x[0]+x[1]*math.cos(end-x[2])
+                            if at-self.near >= self.edges[-1]:
+                                continue
+                            element, miss = self.element(at-self.near), 2*self.near*disc.sphere/disc.radius
+                            off[names[i]].append(miss*abs(at)*math.pi/2*self.size[element]+(miss/disc.radius)**2/2
+                                                 * self.pace(abs(at), disc.sphere, disc.radius, element))
+                    cuts = np.array(meets(x, self.edges, start, turn))
+                    middle, half = (cuts[1:]+cuts[:-1])/2, np.diff(cuts)/2
+                    rows += [(i, disc.sign, disc.sphere, disc.radius, *x, *y, *z, a, h) for a, h in zip(middle, half, strict=True)
+                             if x[0]+x[1]*math.cos(a-x[2]) < self.edges[-1]]
+        rows, done = np.array(rows).reshape(-1, 15), []
+        while len(rows):
+            sphere, middle, size, phase, a, h = rows[:, [2, 4, 5, 6, 13, 14]].T
+            x, slant, flat = middle+size*np.cos(a-phase), np.abs(np.sin(a-phase)), np.abs(np.cos(a-phase))
+            element = self.element(x)
+            width = np.diff(self.edges)[element]
+            local = np.abs(2*(x-self.edges[element])/width-1)+2*size*(slant*np.sinh(2.125*h)+flat*(np.cosh(2.125*h)-1))/width
+            # The poles, where the rim's distance from the x axis is 0, are at least 8 h away.
+            fine = (h <= .1) & (np.abs(x)+size*np.expm1(8*np.minimum(h, 1.)) < sphere) & ((x < 0) | (local <= 2))
+            done.append(rows[fine])
+            left, right = rows[~fine], rows[~fine]
+            left[:, 14] /= 2
+            right[:, 14] /= 2
+            left[:, 13] -= left[:, 14]
+            right[:, 13] += right[:, 14]
+            rows = np.concatenate([left, right])
+        flow = {cell: [] for cell in cells}
+        rows = np.concatenate([rows, *done])
+        for start in range(0, len(rows), 512):
+            part = rows[start:start+512]
+            sign, sphere, radius, a, h = part[:, [1, 2, 3, 13, 14]].T
+            angle = a[:, None]+h[:, None]*_RIM[0]
+            x, y, z = (part[:, [k]]+part[:, [k+1]]*np.cos(angle-part[:, [k+2]]) for k in (4, 7, 10))
+            slope = -part[:, [5]]*np.sin(angle-part[:, [6]])
+            middle = part[:, 4]+part[:, 5]*np.cos(a-part[:, 6])
+            element = self.element(middle)
+            left, width = self.edges[element], np.diff(self.edges)[element]
+            depth = np.where(middle[:, None] < 0, -1, 2*(x-left[:, None])/width[:, None]-1)
+            speeds = np.einsum('nqk,snk->nqs', legendre.legvander(depth, self.beyond.shape[2]-1), self.beyond[:, element])
+            y, z, square = y/self.outer, z/self.outer, (y*y+z*z)/self.outer**2
+            turned = [np.arctan2(z, y), z]
+            for m in range(2, score.SHARE+1):
+                turned.append((z*y**(m-1)+(m-1)*square*turned[m-2])/m)
+            value = sign*h*((x*slope*np.einsum('nqs,sm,mnq->nq', speeds, _POWERS, np.array(turned), optimize=True))@_RIM[1])
+            far = np.minimum(np.abs(middle)+part[:, 5]*h, sphere)
+            fast = part[:, 5]*np.minimum(np.abs(np.sin(a-part[:, 6]))+h, 1)
+            rest = (128*_EPS*(1+score.SPACE+score.SHARE)*far*fast*2*h*self.modes[element]
+                    + 16*math.pi*_EPS*h*self.pace(far, sphere, radius, element)
+                    + h*64/15*16/15*4.**-40*(sphere*_ROUND)**2*self.oval[element])
+            for i, one, two in zip(part[:, 0].astype(int), value.tolist(), rest.tolist(), strict=True):
+                flow[names[i]].append(one)
+                off[names[i]].append(two)
+        return {cell: (None, None) if cell in invalid else (math.fsum(flow[cell]), math.fsum(off[cell])) for cell in cells}
+
+
+def _triangles(corners):
+    """Duffy points, unit-area weights, oriented areas and their rounding scales."""
+    a, b, c = (corners[:, i, None] for i in range(3))
+    far, side = (v.ravel()[:, None] for v in np.meshgrid(_AT, _AT, indexing='ij'))
+    by = 2*np.outer(_BY*_AT, _BY).ravel()
+    return a+far*(b-a+side*(c-b)), by, *contact_cells._areas(corners, with_scale=True)
+
+
+def _segments(disc, start, turn):
+    """The same between chords and their arcs."""
+    half = turn/2
+    angle = half[:, None]*np.repeat(_RIM[0], len(_AT))
+    chord = disc.radius*np.cos(half)[:, None]/np.cos(angle)
+    out = chord+np.tile(_AT, len(_AT))*(disc.radius-chord)
+    return (disc.centre+out[..., None]*(disc.at((start+half)[:, None]+angle)-disc.centre)/disc.radius,
+            half[:, None]*np.repeat(_RIM[1], len(_BY))*np.tile(_BY, len(_BY))*out*(disc.radius-chord))
+
+
+def _volume(found, middle, outer):
+    """The volume of a round cell, and the most by which that is off besides how far its planes and corners are.
+
+    The field rho theta, along theta about an axis square to the cell's ``middle``, has divergence 1 and runs along both
+    spheres. So only the flat faces count, each of them chords and what lies between those and the arcs.
+    """
+    axis = np.cross(middle, np.eye(3)[np.abs(middle).argmin()])
+    axis /= np.linalg.norm(axis)
+    side, parts, sizes, areas, off = np.cross(axis, middle), [], [], [], []
+
+    def add(disc, points, by, vectors=None, scale=None):
+        u, v = points@middle, points@side
+        angle = np.arctan2(v, u)
+        if vectors is None:
+            normal = disc.normal
+            areas.append(float(by.sum()))
+        else:
+            normal = vectors[:, None, :]
+            sizes.append(float(scale@np.max(np.abs(angle)*np.hypot(u, v), axis=1)))
+            areas.append(float(np.linalg.norm(vectors, axis=1).sum()))
+        value = angle*(u*(normal@side)-v*(normal@middle))*by
+        parts.append(disc.sign*float(value.sum()))
+        sizes.append(float(np.abs(value).sum()))
+
+    def apart(points, half):
+        return np.linalg.norm(np.cross(points, axis), axis=-1)-half >= 8*half
+    for disc in found:
+        ring = []
+        for (run, arc), (after, _) in zip(disc.path, disc.path[1:]+disc.path[:1], strict=True):
+            ring.append(run)
+            if not arc:
+                continue
+            start, turn = arc[:2]
+            count = math.ceil(turn/.03)
+            while True:
+                nodes = start+turn*np.arange(count+1)/count
+                step = turn/count
+                points = disc.at(nodes)
+                half_chord = disc.radius*math.sin(step/2)
+                if apart((points[1:]+points[:-1])/2, half_chord).all():
+                    break
+                count *= 2
+            ring.append(points[1 if len(run) else 0:-1])
+            for part in np.array_split(nodes[:-1], math.ceil(count/256)):
+                add(disc, *_segments(disc, part, np.full(len(part), step)))
+            if len(run):
+                # Shared corners may also lie off the plane of the circle.
+                d0, d1 = np.linalg.norm(run[-1]-points[0]), np.linalg.norm(after[0]-points[-1])
+                tau = 2*_CORNER*outer
+                off.append((d0+d1)*half_chord+(d0*d1/2 if count == 1 else 0.)+(d0+d1+tau)*tau)
+        corners = contact_cells._triangles([np.concatenate(ring)])
+        while len(corners):
+            half = np.linalg.norm(corners-np.roll(corners, 1, 1), axis=2).max(1)/2
+            middle_ = corners.mean(1)
+            reach = np.linalg.norm(corners-middle_[:, None], axis=2).max(1)
+            fine = np.linalg.norm(np.cross(middle_, axis), axis=1)-reach >= 8*half
+            for part in np.array_split(corners[fine], math.ceil(fine.sum()/256) or 1):
+                add(disc, *_triangles(part))
+            a, b, c = corners[~fine].transpose(1, 0, 2)
+            ab, bc, ca = (a+b)/2, (b+c)/2, (c+a)/2
+            corners = np.concatenate([np.stack(four, 1) for four in ((a, ab, ca), (ab, b, bc), (ca, bc, c), (ab, bc, ca))])
+    # 64 roundings hold numpy's own sums too.
+    return math.fsum(parts), 1e-20*outer*math.fsum(areas)+64*_EPS*math.fsum(sizes)+math.pi/2*outer*math.fsum(off)
+
+
+class Body(NamedTuple):
+    """A plate's cell between the spheres, for `shares`."""
+    round: contact_cells.Round
+    inner: float                # radius of the inner sphere, m
+    faces: list                 # corners of a flat solid that holds it
+    vectors: np.ndarray         # oriented triangle areas of that solid, m2
+    floor: float                # no less than the area of its floor on the inner sphere, m2
+    volume: float               # m3
+    off: float                  # the most by which that is off
+    moved: float                # m3, what the error of its planes can add or take
+
+
+def _shadow(rings, way):
+    """The area of flat faces along ``way``, m2."""
+    corners = contact_cells._triangles(rings)
+    return float((contact_cells._areas(corners)@way).sum()) if len(corners) else 0.
+
+
+def enclosed(cell, inner, outer, moved, bounds):
+    """What `shares` needs of a round cell, or None if its volume isn't surely between ``bounds``.
+
+    ``moved`` is how far all its planes can be off together, m. Within the globe a plane has no more area than a great circle.
+    """
+    solid, found, *_ = cell
+    corners = contact_cells.corners(found, inner)
+    if not len(corners):
+        return None
+    middle = corners.mean(0)
+    middle /= np.linalg.norm(middle)
+    rims = {sphere: [disc.at(np.linspace(arc[0], arc[0]+arc[1], 5)) for disc in found if disc.sphere == sphere
+                     for _, arc in disc.path if arc] for sphere in (inner, outer)}
+    whole, floor = solid, 0.
+    if rims[outer]:
+        up = np.concatenate(rims[outer]).mean(0)
+        whole = contact_cells.cut(solid, up/np.linalg.norm(up), outer)
+    faces = [whole.points[ring] for ring in whole.rings]
+    if min((ring@middle).min() for ring in faces) <= 0:
+        return None
+    if rims[inner]:
+        # The floor and the flat sides below it close, so its shadow is known. It lies nowhere steeper than at its rim.
+        up = np.concatenate(rims[inner]).mean(0)
+        up /= np.linalg.norm(up)
+        discs = [disc for disc in found if disc.sphere == inner]
+        steep = min(ends(disc.wave(up), *arc[:2])[0] for disc in discs for _, arc in disc.path if arc)/inner
+        shadow = -sum(_shadow([solid.points[ring]], up) for ring in solid.rings if ((solid.points[ring]**2).sum(1) <= inner**2).all())
+        for disc in discs:
+            shadow -= _shadow([np.concatenate([run for run, _ in disc.path])], up)
+            shadow -= disc.normal@up*disc.radius**2*sum(float(contact_cells._bulge(arc[1])) for _, arc in disc.path if arc)/2
+        floor = max(shadow, 0.)/steep if steep > 0 else 4*math.pi*inner**2
+    moved *= math.pi*outer**2
+    volume, off = _volume(found, middle, outer)
+    vectors = contact_cells.areas(faces)
+    surface = np.linalg.norm(vectors, axis=1).sum()
+    off += 2*float(surface+floor)*_CORNER*outer+moved
+    if volume <= off or not bounds[0]-Q(off) <= Q(volume) <= bounds[1]+Q(off):
+        return None
+    return Body(cell, inner, faces, vectors, floor, volume, off, moved)
+
+
+def _swept(body, into, away):
+    """Bound the cross-section in (radius, axial height), m2. Each entering arc must also leave."""
+    points = np.concatenate(body.faces)
+    x, y = points@into, points@away
+    a, b = body.vectors@into, body.vectors@away
+    size = np.hypot(a, b)
+    if (x.min() <= 0 and y.min() <= 0) or (np.hypot(x, y) <= 1e-3).any():
+        return float(size.sum())/2
+    # Behind x = 0 the faces' straight projections cover the clipping face at angle zero.
+    angles = np.arctan2(np.maximum(x, 0.), y)
+    low, high = float(angles.min()), float(angles.max())
+    turn = np.arctan2(-b, a) % math.pi
+    ends_ = np.maximum(np.abs(a*math.cos(low)-b*math.sin(low)), np.abs(a*math.cos(high)-b*math.sin(high)))
+    return float(np.where((low <= turn) & (turn <= high), size, ends_).sum())/2
+
+
+def true_shares(layer, right, away, into, faces, outer, spread, turned, contrast, ridge, *, prepared, bodies=None):
     """Cell -> heat of the layer, K m3, and the most it can be off.
 
     For this contact alone, spread is sqrt(4Dt) since birth, turned is age times peak angular speed, and contrast
     spans both plates and any new rock. The coefficients bound the effect of rigid rotation, reflection at the
     two spheres and (at a ridge) heat from new rock. Beyond the mesh only paths reaching the plane contribute.
+
+    ``bodies`` has the round cells. For each of them ``faces`` holds the solid around it.
+    A missing error means no slice was resolved. The caller must use the mesh for the entire cell.
     """
+    bodies = bodies or {}
     w, edges = _depths(layer, right)
     charge = _Charge(w, edges, outer)
     half, count = charge.half, w.shape[2]
@@ -154,11 +470,12 @@ def true_shares(layer, right, away, into, faces, outer, spread, turned, contrast
                 row[0].extend(x)
                 row[1].extend(y)
                 row[2].extend(z)
-    found, sliced, extra = {}, {}, {}
+    found, sliced, extra, rims = {}, {}, {}, _Rims(beyond, w, edges, outer)
+    rounds = {}
     for cell, (depth, out, up) in shape.items():
         rows, _, reach, surface, volume = prepared[cell]
         extra[cell] = contrast*(anywhere if out else far_chance)*abs(volume)
-        least = most = 0.
+        most = 0.
         if out:
             low, high, near, far, height = min(depth), max(depth), min(out), max(out), max(up)-min(up)
             wide = np.clip(np.minimum(charge.fine[1:], high)-np.maximum(charge.fine[:-1], low), 0, None)
@@ -182,17 +499,44 @@ def true_shares(layer, right, away, into, faces, outer, spread, turned, contrast
                 all_ = charge.most@np.clip(-np.diff(deep, prepend=volume), 0, None)
                 rest = np.array([charge.rest(place, max(low, 0.)) for place in places])*height
                 rest = np.minimum(rest, np.minimum(all_, tallest*(places-near)*np.maximum(most_x-low, 0)*height))
-                best = int(np.argmin(arcs+rest))
-                least, most = places[best], arcs[best]+rest[best]
-                sliced[cell] = least
-        # A line meeting the cell crosses the surface twice. Corners can be off in both heat and volume.
-        found[cell] = most+layer.area*surface/2+rounding*surface+2*tallest*surface*_CORNER*reach
-    parts = [(ring, whole) for ring, cells in faces if (whole := [row for row in cells if row[0] not in sliced])]
+                if cell in bodies:
+                    # Cut the solid itself, so that arcs and their chords end at the slice. Take the best place that is clear.
+                    solid = bodies[cell].round.solid
+                    for best in np.argsort(arcs+rest):
+                        part = contact_cells.rounded(contact_cells.cut(solid, -away, -places[best]),
+                                                     [(into, away)], bodies[cell].inner, outer, edges[-1])
+                        if part is not None:
+                            rounds[cell] = part
+                            break
+                    else:
+                        found[cell] = None
+                        continue
+                else:
+                    best = int(np.argmin(arcs+rest))
+                    sliced[cell] = places[best]
+                most = arcs[best]+rest[best]
+            if cell in bodies:
+                rounds.setdefault(cell, bodies[cell].round)
+        # The layer error is per circular fibre, integrated over (r, z). Corners affect both heat and volume.
+        projected = _swept(bodies[cell], into, away) if cell in bodies else surface/2
+        found[cell] = most+layer.area*projected+rounding*surface+2*tallest*surface*_CORNER*reach
+    curved = rims.caps({cell: part.discs for cell, part in rounds.items()}, into, away)
+    for cell, (_, off) in curved.items():
+        if off is None:
+            found[cell] = None
+            del rounds[cell]
+        else:
+            found[cell] += off+rims.chords(rounds[cell].chords, into, away)
+    flat = shape.keys()-sliced.keys()-bodies.keys()
+    parts = [(ring, whole) for ring, cells in faces if (whole := [row for row in cells if row[0] in flat])]
+    parts += [(ring, [(cell, sign)]) for cell, part in rounds.items() for ring, sign in part.faces]
     for cell in sliced:
         parts += [(part, [(cell, sign)]) for ring, sign in prepared[cell][0]
                   if len(part := _above(ring, ring@away, sliced[cell])) > 2]
     heat = contact_cells.integrate(deeper, edges, outer, away, into, parts, _T, _S, straight=True)
-    return {cell: (layer.unit*heat.get(cell, 0.), abs(layer.unit)*most+extra[cell]) for cell, most in found.items()}
+    return {cell: (None, None) if most is None else
+            (layer.unit*(heat.get(cell, 0.)+curved.get(cell, (0.,))[0]), abs(layer.unit)*most+extra[cell])
+            for cell, most in found.items()}
 
 
 def beyond(away, across, turned, wide, outer, prepared):
@@ -224,8 +568,8 @@ def beyond(away, across, turned, wide, outer, prepared):
     return found
 
 
-def shares(record, contacts, faces, cells):
-    """Plate-cell terms for contact_score.outputs and cells, including any scaling already in the booked shares.
+def shares(record, contacts, faces, cells, bodies=None, volumes=None):
+    """Plate-cell terms for contact_prefix.prepare, including any scaling already in the booked shares.
 
     On the Earth shell, intervals 1 and 2, all contacts around the axis belong to one group of the same age.
     The sum of peak angular speeds times age must be below pi/2. Each plate ends within 270 degrees of its
@@ -235,7 +579,11 @@ def shares(record, contacts, faces, cells):
     Use the group's post_record and, per contact, the contact_score.reference layer, away vector and normal
     from left to right. Supply all oriented faces of both plates separately as in contact_cells.heat. Include
     scored plate cells only in faces and cells. The collar has its own terms, including its effect on plates.
+
+    ``bodies`` has each cell's `enclosed`, whose flat solid is then its part of ``faces``, and ``volumes`` the volume, m3,
+    that its temperature is booked with. The result is a bound for these cells only.
     """
+    bodies = bodies or {}
     whole, own = [], {}
     for name, sides in faces.items():
         for side in sides:
@@ -249,6 +597,10 @@ def shares(record, contacts, faces, cells):
                 if first:
                     whole.append((ring, first))
     prepared = _prepare_cells(whole)
+    for cell, body in bodies.items():
+        if cell in prepared:
+            rows, middle, reach, surface, volume = prepared[cell]
+            prepared[cell] = rows, middle, reach, surface+body.floor, volume
     layers = {name: row['layer'] for name, row in record['layers'].items()}
     common = next(iter(layers.values()))
     outer, age = _q(common['ring'][1]), common['age']
@@ -256,7 +608,12 @@ def shares(record, contacts, faces, cells):
     turned = {name: abs(float(_q(layer['fastest_m'])*age/outer)) for name, layer in layers.items()}
     outer = float(outer)
     limits = {name: (_q(layer['T_low']), _q(layer['T_high'])) for name, layer in layers.items()}
-    booked, true, most = {}, {}, {}
+    touched = {}
+    if len(contacts) > 1:
+        angle = math.fsum(turned.values())
+        touched = {name: beyond(away, across, angle, wide, outer, prepared)
+                   for name, (_, away, across) in contacts.items()}
+    booked, true, most, invalid = {}, {}, {}, set()
     for name, (layer, away, across) in contacts.items():
         lo, hi = limits[name]
         ridge = layers[name]['kind'] == 'ridge'
@@ -266,25 +623,43 @@ def shares(record, contacts, faces, cells):
             if not side:
                 continue
             result = true_shares(layer, bool(right), away, across if right else -across, side,
-                                 outer, wide, turned[name], float(hi-lo), ridge, prepared=prepared)
+                                 outer, wide, turned[name], float(hi-lo), ridge, prepared=prepared, bodies=bodies)
             for cell, (heat, off) in result.items():
-                true[cell] = true.get(cell, Q(0))+HEAT_CAPACITY*Q(heat)
-                most[cell] = most.get(cell, Q(0))+HEAT_CAPACITY*Q(off)
-    if len(contacts) > 1:
-        contrast = max(hi for _, hi in limits.values())-min(lo for lo, _ in limits.values())
-        angle = math.fsum(turned.values())
-        touched = {name: beyond(away, across, angle, wide, outer, prepared)
-                   for name, (_, away, across) in contacts.items()}
-        # Pay twice for each other contact, four times for all but the largest of the cell's own.
+                if off is None:
+                    invalid.add(cell)
+                    continue
+                heat, off = Q(heat), Q(off)
+                true[cell] = true.get(cell, Q(0))+HEAT_CAPACITY*heat
+                # A plate cell is on one side of this contact. Only paths reaching
+                # it can change the birth temperature, by at most its own range.
+                # Charge the computed layer too, even where the true heat is tiny.
+                if touched:
+                    off = min(off, abs(heat)+(hi-lo)*Q(touched[name][cell]))
+                most[cell] = most.get(cell, Q(0))+HEAT_CAPACITY*off
+    contrast = max(hi for _, hi in limits.values())-min(lo for lo, _ in limits.values())
+    if touched:
+        # Keep the largest contact. Until another is reached, the difference has the same
+        # drift and a homogeneous ridge flux jump (-speed times the difference) on every
+        # visit. This can only damp it. Pay one contrast on reaching another contact,
+        # plus one for each other single-contact contribution included in the sum.
         # Exclude the largest before summing so it cannot round away a small tail.
         for cell, names in own.items():
+            if cell in invalid:
+                continue
             both = sorted(touched[name][cell] for name in names)
             other = math.fsum(row[cell] for name, row in touched.items() if name not in names)
-            most[cell] += HEAT_CAPACITY*contrast*Q(2*other+4*math.fsum(both[:-1]))
+            most[cell] += HEAT_CAPACITY*contrast*Q(other+2*math.fsum(both[:-1]))
+    for cell, body in bodies.items():
+        if cell in most and cell not in invalid:
+            # All of it is per booked volume, while the shell's own cell has another.
+            most[cell] += HEAT_CAPACITY*contrast*Q(body.moved)
+            volume, off = Q(body.volume), Q(body.off)
+            most[cell] += (abs(true[cell])+most[cell])*(abs(volume-volumes[cell])+off)/(volume-off)
     found = {}
     for cell in cells:
         off = abs(booked.get(cell, Q(0))-true.get(cell, Q(0)))+most.get(cell, Q(0))
-        found[None, 'cell', cell] = {'shares': score.Term(off, off), 'scaling': score.Term(Q(0))}
+        term = score.Term(None, bound=False) if cell in invalid else score.Term(off, off, cell in bodies)
+        found[None, 'cell', cell] = {'shares': term, 'scaling': score.Term(Q(0))}
     return found
 
 

@@ -20,6 +20,10 @@ def contact(kind, left=1473, right=1573, new=1523, **fields):
                           **RING | fields)
 
 
+def outputs(name, built, *, trial=None, rocks=None, terms=None, scales=None):
+    return S.finish_outputs(name, S.booked_rows(name, built, trial=trial, rocks=rocks), terms, scales)
+
+
 def names(kind):
     return ('transfer', 'sink')[:1 if kind == 'ridge' else 2]
 
@@ -276,7 +280,7 @@ class Joined(unittest.TestCase):
         carried=SimpleNamespace(bound={}), outside=SimpleNamespace(error_j=dict(w=12.), guessed={'w'}))
 
     def test_takes_each_booked_heat_and_charge_to_what_it_can_change(self):
-        found = S.outputs('one', self.built(stream_gap_j=11), trial=self.TRIAL, rocks=dict(out=Q(3)),
+        found = outputs('one', self.built(stream_gap_j=11), trial=self.TRIAL, rocks=dict(out=Q(3)),
                           terms={('one', 'sink', None): dict(solution=S.Term(Q(1, 2)))})
         heats = {key[1:]: row['heat_j'] for key, row in found.items()}
         self.assertEqual(heats, {('crossing', None): 5150, ('sink', None): 720, ('tile', 't'): 7,
@@ -284,28 +288,28 @@ class Joined(unittest.TestCase):
                                  ('stream', 'route'): 0, ('outlet', 'out'): None})
         known = {key[1:]: {cause: term.interval_j for cause, term in row['terms'].items()} for key, row in found.items()}
         near = {'outside': 12, 'streams': 11}
-        self.assertEqual(known['crossing', None], {'solution': 1, 'left out': 6, 'past range': 5} | near)
+        self.assertEqual(known['crossing', None], {'solution': 1, 'left out': 6, 'past range': 0} | near)
         self.assertEqual([found['one', key, None]['terms']['left out'] for key in ('crossing', 'sink')],
                          [(6, 8, False), (4, 4, False)])         # estimates; a sink's is all since birth
-        self.assertEqual(known['sink', None], {'solution': Q(1, 2), 'left out': 4, 'past range': 5, 'volume': 3,
+        self.assertEqual(known['sink', None], {'solution': Q(1, 2), 'left out': 4, 'past range': 0, 'volume': 3,
                                                'unpaid': 14, 'mixing': 7} | near)               # the better solution, once
         self.assertEqual([found['one', 'wall', face]['terms']['outside'].bound for face in 'wv'], [False, True])
         self.assertEqual([known['wall', 'w'], known['wall', 'v'], known['walls', None], known['tile', 't']],
                          [{'outside': 12}, {'outside': 0}, {'outside': 12}, {}])
         self.assertFalse(found['one', 'walls', None]['terms']['outside'].bound)
         sure = SimpleNamespace(**vars(self.TRIAL) | dict(outside=SimpleNamespace(error_j=dict(w=12.), guessed=set())))
-        rows = S.outputs('one', self.built(stream_gap_j=11), trial=sure, rocks=dict(out=Q(3)))
+        rows = outputs('one', self.built(stream_gap_j=11), trial=sure, rocks=dict(out=Q(3)))
         for key in ('wall', 'w'), ('walls', None), ('crossing', None):
             self.assertTrue(rows['one', *key]['terms']['outside'].bound)
         sure = SimpleNamespace(**vars(self.TRIAL) | dict(outside=SimpleNamespace(error_j=dict(w=12., v=None), guessed=set())))
-        rows = S.judge(S.outputs('one', self.built(stream_gap_j=11), trial=sure, rocks=dict(out=Q(3))))
+        rows = S.judge(outputs('one', self.built(stream_gap_j=11), trial=sure, rocks=dict(out=Q(3))))
         for key in ('wall', 'v'), ('walls', None), ('crossing', None):
             self.assertIn('nobody bounded outside', rows['one', *key]['why'])
         self.assertNotIn('nobody bounded outside', rows['one', 'wall', 'w']['why'])
         self.assertEqual((known['stream', 'route'], known['outlet', 'out']), ({'contents': 11}, {'sink payment': 9}))
         for certain in True, False:
             trial = SimpleNamespace(**vars(self.TRIAL) | dict(carried=SimpleNamespace(bound=dict(route=certain))))
-            rows = S.outputs('one', self.built(stream_gap_j=11), trial=trial, rocks=dict(out=Q(3)))
+            rows = outputs('one', self.built(stream_gap_j=11), trial=trial, rocks=dict(out=Q(3)))
             self.assertEqual([rows['one', *key]['terms'][cause].bound for key, cause in (
                 (('stream', 'route'), 'contents'), (('crossing', None), 'streams'))], [certain]*2)
         self.assertEqual([found['one', *key]['scale_j'] for key in (('stream', 'route'), ('outlet', 'out'))],
@@ -320,7 +324,7 @@ class Joined(unittest.TestCase):
         self.assertLessEqual({'nobody bounded path', 'nobody bounded field'}, set(done['one', 'stream', 'route']['why']))
         for key, cause in (('snik', 'solution'), ('sink', 'solutoin')):
             with self.assertRaises(L.Refused):
-                S.outputs('one', self.built(), terms={('one', key, None): {cause: S.Term(Q(0))}})
+                outputs('one', self.built(), terms={('one', key, None): {cause: S.Term(Q(0))}})
 
     def test_a_wall_may_say_what_certainly_flowed_through_it(self):
         """The contrast's and the heating's heat may cancel. Then the net heat says nothing about how much flowed."""
@@ -331,7 +335,7 @@ class Joined(unittest.TestCase):
             built = self.built()
             for part in (built['post_record'], built['post_record']['layers']['one']['layer']):
                 part['age'] = 1 if before is None else 2
-            rows = S.judge(S.outputs('one', built, trial=trial, terms=terms | more, scales=scales), before)
+            rows = S.judge(outputs('one', built, trial=trial, terms=terms | more, scales=scales), before)
             return {key[1:]: row for key, row in rows.items() if key[1] in ('wall', 'walls')}
         net, sure = judged(None), judged(dict(w=Q(2000)))
         self.assertEqual([net[key]['scale_j'][0] for key in (('wall', 'w'), ('wall', 'v'), ('walls', None))], [29, 40-Q(1, 50), 69-Q(1, 50)])
@@ -346,21 +350,21 @@ class Joined(unittest.TestCase):
 
     def test_a_wall_without_a_known_error_gives_the_sum_no_size(self):
         """One wall that nobody bounded: what all of them certainly let through isn't known either."""
-        rows = S.outputs('one', self.built(), trial=self.TRIAL, scales=dict(w=Q(2000), v=Q(3000)))
+        rows = outputs('one', self.built(), trial=self.TRIAL, scales=dict(w=Q(2000), v=Q(3000)))
         self.assertEqual(rows['one', 'walls', None]['scale_j'], 5000)
         guess = {('one', 'wall', 'v'): {cause: S.Term(Q(0), bound=cause != 'field') for cause in S.CAUSES['wall']}}
         for terms in None, guess:
-            rest = S.outputs('one', self.built(), trial=self.TRIAL, terms=terms, scales=dict(w=Q(2000)))
+            rest = outputs('one', self.built(), trial=self.TRIAL, terms=terms, scales=dict(w=Q(2000)))
             self.assertIsNone(rest['one', 'walls', None]['scale_j'])
         self.assertFalse(S.judge(rows)['one', 'walls', None]['passed'])
 
     def test_the_collar_must_have_been_solved(self):
-        rows = S.judge(S.outputs('one', self.built()))
+        rows = S.judge(outputs('one', self.built()))
         self.assertIn('its heat is missing', rows['one', 'crossing', None]['why'])
         self.assertIn('nobody bounded streams', rows['one', 'sink', None]['why'])
 
     def test_a_contact_without_a_collar_needs_nothing_of_it(self):
-        found = S.outputs('one', self.built(False, supply_gap_j=3), trial=self.TRIAL)          # the group's trench has it
+        found = outputs('one', self.built(False, supply_gap_j=3), trial=self.TRIAL)          # the group's trench has it
         self.assertEqual(found['one', 'crossing', None]['heat_j'], 5000)
         rows = S.judge(found)
         self.assertEqual({key[1:] for key in rows}, {('crossing', None), ('supply', 'left'), ('supply', 'right')})
@@ -376,7 +380,7 @@ class Joined(unittest.TestCase):
             built['group_fields']['contacts']['one']['crossing_left_out_j'] = None      # nobody knows it
             built['group_fields']['left_out_cells_j'] = pairs(dict(cell=cell))
             built['post_record']['age'] = built['post_record']['layers']['one']['layer']['age'] = age
-            found = S.outputs('one', built, trial=self.TRIAL, rocks=dict(out=Q(3))) | S.cells(built, Q(100))
+            found = outputs('one', built, trial=self.TRIAL, rocks=dict(out=Q(3))) | S.cells(built, Q(100))
             rows = S.judge(found, rows)
         self.assertEqual(rows['one', 'sink', None]['terms']['left out'], (7, 7, False))
         self.assertEqual(rows[None, 'cell', 'cell']['terms']['left out'], (3, 3, False))
@@ -386,29 +390,53 @@ class Joined(unittest.TestCase):
         for age, pair in ((1, (6, 6)), (2, (7, 11))):           # now, and since birth
             built['group_fields']['contacts']['one']['crossing_left_out_j'] = [_enc(Q(v)) for v in pair]
             built['post_record']['age'] = built['post_record']['layers']['one']['layer']['age'] = age
-            rows = S.judge(S.outputs('one', built, trial=self.TRIAL, rocks=dict(out=Q(3))), rows)
+            rows = S.judge(outputs('one', built, trial=self.TRIAL, rocks=dict(out=Q(3))), rows)
         self.assertEqual(rows['one', 'crossing', None]['terms']['left out'], (7, 11, False))
         self.assertFalse(rows['one', 'crossing', None]['passed'])
         for key in ('crossing_left_out_j', 'left_out_j'):
             del built['group_fields']['contacts']['one'][key]
-        found = S.outputs('one', built, trial=self.TRIAL, rocks=dict(out=Q(3)))
+        found = outputs('one', built, trial=self.TRIAL, rocks=dict(out=Q(3)))
         self.assertEqual([found['one', kind, None]['terms']['left out'] for kind in ('crossing', 'sink')], [(None, None, False)]*2)
+
+    def test_an_opened_ridge_has_no_crossing_bound_from_the_sink_diagnostic(self):
+        built = self.built(False, left_out_j=17)
+        built['post_record']['layers']['one']['layer']['opening'] = [_enc(v) for v in (5853500, 6191000, 300000)]
+        built['group_fields']['contacts']['one']['crossing_left_out_j'] = None
+        row = outputs('one', built, trial=self.TRIAL)['one', 'crossing', None]
+        self.assertEqual(row['terms']['left out'], S.Term(None, None, bound=False))
 
     def test_a_cell_is_held_to_its_temperature_now(self):
         built = self.built()
-        built['group_fields']['capacity_gap_k'] = pairs(dict(cell=Q(-3, 10)))
         found = S.cells(built, Q(100), origin_rounding_k=Q(1, 5))[None, 'cell', 'cell']
         self.assertEqual({cause: term.interval_j for cause, term in found['terms'].items()},
-                         {'scaling': 8, 'sink payment': 9, 'past range': 5, 'mixing': 7, 'left out': 2, 'origins': 2,
-                          'capacity': 3})
+                         {'scaling': 8, 'sink payment': 9, 'past range': 0, 'mixing': 7, 'left out': 2, 'origins': 2})
         self.assertEqual((found['terms']['origins'].since_birth_j, found['terms']['left out'].bound), (2, False))
         self.assertEqual(S.cells(built, Q(100))[None, 'cell', 'cell']['terms']['left out'], (2, 2, False))  # known since birth
         rest = S.cells(built, Q(100))[None, 'cell', 'rest']['terms']            # nothing was taken from this one
         self.assertEqual((rest['scaling'].interval_j, rest['sink payment'].interval_j, rest['left out'].interval_j,
-                          'origins' in rest, 'capacity' in rest), (0, 0, 0, False, False))
+                          'origins' in rest), (0, 0, 0, False))
         del built['group_fields']['left_out_cells_j']                           # then nobody knows
         self.assertEqual(S.cells(built, Q(100))[None, 'cell', 'cell']['terms']['left out'], (None, None, False))
         self.assertEqual([S.cells(built, Q(k))[None, 'cell', 'cell']['scale_j'] for k in (100, 5000)], [1000, 10000])
+
+    def test_capacity_gap_uniform_charge_asymmetry_and_binary64_rounding(self):
+        # Two-cell uniform charge: cell 'a' has C_st < C_ex; both 'a' and 'b' receive gap = 5/4 K.
+        gap = S.capacity_gap({'a': Q(10), 'b': Q(10)}, {'a': 8.0, 'b': 10.0}, Q(5))
+        self.assertEqual(gap, Q(5, 4))
+
+        # C_st > C_ex asymmetry: |C_ex/C_st - 1| * 4 = 0.8 K undercharges exact |40/8 - 40/10| = 1 K.
+        asym = S.capacity_gap({'a': Q(8)}, {'a': 10.0}, Q(4))
+        self.assertEqual(asym, Q(1))
+
+        # Non-dyadic binary64 rounding stays strictly positive; judge accumulates.
+        nd_gap = S.capacity_gap({'a': Q(1, 10)}, {'a': 0.1}, Q(100))
+        self.assertEqual(nd_gap, abs(Q(1, 10) - Q(0.1)) / min(Q(1, 10), Q(0.1)) * Q(100))
+        self.assertGreater(nd_gap, Q(0))
+        done = lambda age, g: dict(age=age, heat_j=None, scale_j=Q(1000), capacity_j_k=Q(10),
+                                   terms=dict.fromkeys(S.CAUSES['cell'], S.Term(Q(0))) | {'capacity': S.Term(10*g)})
+        j1 = S.judge({(None, 'cell', 'a'): done(1, nd_gap)})
+        j2 = S.judge({(None, 'cell', 'a'): done(2, nd_gap)}, j1)
+        self.assertEqual(j2[None, 'cell', 'a']['terms']['capacity'], S.Term(10*nd_gap, 20*nd_gap, True))
 
     def test_a_cell_starts_as_far_out_as_the_worst_one_ended(self):
         done = lambda size, age, **terms: dict(age=age, heat_j=None, scale_j=Q(100*size), capacity_j_k=Q(size),
@@ -417,12 +445,123 @@ class Joined(unittest.TestCase):
                          (None, 'cell', 'small'): done(2, 1, shares=S.Term(Q(1, 10)))})
         self.assertTrue(all(row['passed'] for row in first.values()))
         new = done(4, 2, shares=S.Term(Q(1, 10)), origins=S.Term(Q(1, 50), Q(1, 50)))
-        row = S.judge({(None, 'cell', 'new'): new}, first)[None, 'cell', 'new']
-        self.assertEqual(row['error_j'], (Q(3, 25), Q(1, 5)+Q(1, 10)+Q(1, 50)))
+        row = S.judge({(None, 'cell', 'new'): new}, first, prior_unscored_mesh_k=Q(1, 100))[None, 'cell', 'new']
+        self.assertEqual(row['error_j'], (Q(3, 25), Q(1, 5)+Q(1, 10)+Q(1, 50)+Q(4, 100)))
         self.assertEqual((row['scale_j'], row['passed']), ((400, 400), True))
         first[None, 'cell', 'small']['terms']['mesh'] = S.Term(None)
-        row = S.judge({(None, 'cell', 'new'): done(4, 2)}, first)[None, 'cell', 'new']
+        row = S.judge({(None, 'cell', 'new'): done(4, 2)}, first, prior_unscored_mesh_k=Q(0))[None, 'cell', 'new']
         self.assertEqual(row['why'], ['nobody bounded mesh since birth'])
+
+
+class Interval2FirstOutlets(unittest.TestCase):
+    """Outlets track the worst E/V ratio per trench sink across intervals without zero-payment rows."""
+
+    @staticmethod
+    def _sink(age):
+        return dict(age=age, heat_j=Q(1000), scale_j=Q(1000),
+                    terms=dict.fromkeys(S.CAUSES['sink'], S.Term(Q(0))))
+
+    @staticmethod
+    def _out(age, pay, scale=Q(1000), bound=True):
+        return dict(age=age, heat_j=None, scale_j=scale,
+                    terms={'sink payment': S.Term(None if pay is None else Q(pay), bound=bound)})
+
+    def test_zero_payers_in_i1_then_new_face_and_parentless_cell_in_i2_passes(self):
+        from atlas_tectonics._private.integration.heat import contact_remap
+
+        sink = 't', 'sink', None
+        pay = 't', 'outlet', ('new_face', 'orphan', 'finite-stock:slab')
+        j1 = S.judge({sink: self._sink(1)})
+        self.assertEqual(j1[sink]['outlet_worst'], (Q(0), True))
+        r2 = {sink: self._sink(2), pay: self._out(2, Q(1, 2), Q(1000))}
+        m2 = contact_remap.remap(r2, j1, {}, contact_remap.supports(r2, {}, {}), None)
+        self.assertEqual((m2.lost, m2.missing), (set(), set()))
+        j2 = S.judge(r2, m2.before)
+        self.assertTrue(j2[pay]['passed'])
+        self.assertEqual(j2[pay]['terms']['sink payment'], S.Term(Q(1, 2), Q(1, 2), True))
+        self.assertEqual(j2[pay]['scale_j'], (Q(1000), Q(1000)))
+        self.assertEqual(j2[sink]['outlet_worst'], (Q(1, 2000), True))
+
+    def test_worst_ratio_persists_across_zero_payer_interval_and_bounds_splits(self):
+        from atlas_tectonics._private.integration.heat import contact_remap
+
+        sink = 't', 'sink', None
+        a = 't', 'outlet', ('f1', 'c1', 'finite-stock:slab')
+        b = 't', 'outlet', ('f2', 'c2', 'finite-stock:slab')
+        # Multiple/split outlets take max(E/V): 2/1000 = 0.002 > 0.001 fails.
+        j1 = S.judge({sink: self._sink(1), a: self._out(1, Q(1, 2), Q(1000)), b: self._out(1, Q(2), Q(1000))})
+        self.assertEqual(j1[sink]['outlet_worst'], (Q(1, 500), True))
+        self.assertFalse(j1[b]['passed'])
+        # Interval 2 has zero payers; worst ratio persists AND fails the sink row.
+        r2 = {sink: self._sink(2)}
+        m2 = contact_remap.remap(r2, j1, {}, {}, None)
+        j2 = S.judge(r2, m2.before)
+        self.assertEqual(j2[sink]['outlet_worst'], (Q(1, 500), True))
+        self.assertFalse(j2[sink]['passed'])
+        self.assertIn('0.2% off since birth, over the limit', j2[sink]['why'])
+        # Interval 3 has a tiny payer; it still fails since birth from I1's 0.002 ratio.
+        r3 = {sink: self._sink(3), b: self._out(3, Q(0), Q(1000))}
+        m3 = contact_remap.remap(r3, j2, {}, {}, None)
+        j3 = S.judge(r3, m3.before)
+        self.assertEqual(j3[sink]['outlet_worst'], (Q(1, 500), True))
+        self.assertFalse(j3[b]['passed'])
+        self.assertIn('0.2% off since birth, over the limit', j3[b]['why'])
+
+    def test_unknown_scale_in_i1_keeps_i2_unresolved_and_roundtrips_json(self):
+        import json
+        from atlas_tectonics._private.integration.coupling.s8_layer import _plain_json
+        from atlas_tectonics._private.integration.heat import contact_prefix, contact_remap
+        from atlas_tectonics.integration.resources import canonical_json
+
+        sink = 't', 'sink', None
+        a = 't', 'outlet', ('f1', 'c1', 'finite-stock:slab')
+        j1 = S.judge({sink: self._sink(1), a: self._out(1, Q(1), None)})
+        self.assertEqual(j1[sink]['outlet_worst'], (None, True))
+        before1, old1 = contact_prefix.decode(json.loads(canonical_json(_plain_json(
+            contact_prefix.encode(j1, {})))))
+        self.assertEqual(before1[sink]['outlet_worst'], (None, True))
+        r2 = {sink: self._sink(2), a: self._out(2, Q(0), Q(1000))}
+        m2 = contact_remap.remap(r2, before1, old1, {}, None)
+        j2 = S.judge(r2, m2.before)
+        self.assertFalse(j2[a]['passed'])
+        self.assertIn('nobody bounded sink payment since birth', j2[a]['why'])
+        self.assertEqual(j2[sink]['outlet_worst'], (None, True))
+        # Zero-payer I2 after unknown-scale I1 also fails the sink row.
+        r2z = {sink: self._sink(2)}
+        m2z = contact_remap.remap(r2z, before1, old1, {}, None)
+        j2z = S.judge(r2z, m2z.before)
+        self.assertFalse(j2z[sink]['passed'])
+        self.assertIn('nobody bounded sink payment since birth', j2z[sink]['why'])
+
+    def test_zero_payer_sink_reports_unbounded_and_zero_scale_and_legacy_saves(self):
+        sink = 't', 'sink', None
+        a = 't', 'outlet', ('f1', 'c1', 'finite-stock:slab')
+        # Unbounded zero in I1 fails a zero-payer I2 sink.
+        j_est = S.judge({sink: self._sink(1), a: self._out(1, Q(0), Q(1000), bound=False)})
+        self.assertEqual(j_est[sink]['outlet_worst'], (Q(0), False))
+        j_est2 = S.judge({sink: self._sink(2)}, j_est)
+        self.assertFalse(j_est2[sink]['passed'])
+        self.assertIn('sink payment is only an estimate since birth', j_est2[sink]['why'])
+        # Positive payment against zero scale fails cleanly on both outlet and zero-payer I2 sink.
+        j_zero = S.judge({sink: self._sink(1), a: self._out(1, Q(1), Q(0))})
+        self.assertFalse(j_zero[a]['passed'])
+        self.assertIn('nothing certain flows in the interval', j_zero[a]['why'])
+        self.assertEqual(j_zero[sink]['outlet_worst'], (None, True))
+        j_zero2 = S.judge({sink: self._sink(2)}, j_zero)
+        self.assertFalse(j_zero2[sink]['passed'])
+        self.assertIn('nobody bounded sink payment since birth', j_zero2[sink]['why'])
+        # Older save without outlet_worst stays unresolved (no fallback to standalone outlet rows).
+        j_miss = S.judge({sink: self._sink(2), a: self._out(2, Q(0), Q(1000))})
+        self.assertEqual(j_miss[a]['why'], ['the intervals before are missing'])
+        old_sink = {sink: {k: v for k, v in S.judge({sink: self._sink(1)})[sink].items() if k != 'outlet_worst'}}
+        j_legacy = S.judge({sink: self._sink(2), a: self._out(2, Q(0), Q(1000))},
+                           old_sink | {a: self._out(1, Q(1, 2), Q(1000))})
+        self.assertFalse(j_legacy[a]['passed'])
+        self.assertEqual(j_legacy[a]['why'], ['the intervals before are missing'])
+        self.assertEqual(j_legacy[sink]['outlet_worst'], (None, False))
+        j_legacy_z = S.judge({sink: self._sink(2)}, old_sink)
+        self.assertFalse(j_legacy_z[sink]['passed'])
+        self.assertIn('nobody bounded sink payment since birth', j_legacy_z[sink]['why'])
 
 
 if __name__ == '__main__':

@@ -24,7 +24,7 @@ through a face, where p is what a unit of heat put there sends out.
 
 What p can be (`_Counts`). Take the path of the heat backwards: a random walk with drift.
 - A half: at rest p is at most half the chance to get to the wall, for what crosses at y < 0 and comes back at y > 0 has one sign.
-  One drift along y, U, moves both alike, also if the contact moves: the rock's, on the right. V holds what every rock and plate
+  One constant drift along y, U, moves both alike across the whole wall and both intervals. V holds what every rock and plate
   does otherwise. The right plate is at rest, so for it that is U itself. All that, up to V, adds the chain p <= p0 + sum V |grad K| * p,
   so at most erfcx(-V) times it. To get to a wall at the distance d takes a chance of erfc((d - V)/2) or less. Separate
   directions are separate walks, so chances multiply.
@@ -38,7 +38,10 @@ What p can be (`_Counts`). Take the path of the heat backwards: a random walk wi
   `contact_outer._count`. That chance takes the noise through the wall as far as the wall, that along it as far as its end and that
   along y as far as the part, each less the most that speeds can do for it. The three noises are independent, whatever the
   speeds do within their limits, and those three excursions are what the chance here means, not that the part is really met. Heat in front of the wall
-  that never gets to the hole's edge counts as if there were none.
+  that never gets to the hole's edge counts as if there were none. For the strip, what bends round the hole's edge adds
+  at most a third of the free kernel, so 4/3 of it bounds all three quadrants. Integrating along y gives mass M1.
+  The first gradient convolution uses that mass or the uniform limit, whichever is less. The rest of the Volterra series
+  costs erfcx as above, with the two transverse speeds weighted by 1.12. Take the tighter limit at each time.
 Nothing comes back from more than 2 km away (`_DEEP`): 4 km are 14 sqrt D, or 10 in the unit of two intervals, erfc 5 = 1.5e-12.
 
 How r is summed. In each element the sum of p r is at most the root of the sum of r^2 times that of p^2. The first is exact:
@@ -62,7 +65,7 @@ from typing import NamedTuple
 import numpy as np
 from numpy.polynomial import chebyshev, legendre
 from scipy.linalg import eigh
-from scipy.special import erfc, erfcx
+from scipy.special import erf, erfc, erfcx
 
 from .contact_layer import DIFFUSED, DURATION, HEAT_CAPACITY, _q
 from .contact_outer import _DEEP, _count, _strays
@@ -132,7 +135,7 @@ class _Birth:
         """``total`` and the sum of p r, for ``entries`` of r: the order, a power of the time that comes to it, what it's called, a factor
         and sizes to be added up. ``weigh`` has p by the first two."""
         for m, extra, name, factor, sizes in entries:
-            total = total+(factor*sum(sizes)*weigh(m+extra, name)).sum((1, 2, 3))
+            total = total+(factor*sum(sizes)*weigh(m+extra, name)).sum((-3, -2, -1))
         return total
 
 
@@ -445,15 +448,20 @@ class _Series:
             if end and beside:                      # there is only the plate
                 self.sums[end, m] = np.broadcast_to(beside.sums[end, m], (size, len(w.places), len(y.places)))
                 continue
-            load, sums = self._deep_load(end, m, size), np.zeros((size, len(w.places), len(y.places)))
-            for k in reversed(range(size)):
-                if k+2 < size:
-                    load[k] += (k+2)*(k+1)*_apply(sums[k+2], w.maps[0], y.maps[0])
-                if beside:
-                    sums[k, 0], sums[k, -1] = beside.sums[0, m][k, 0], beside.sums[-1, m][k, 0]
-                if load[k].any() or sums[k].any():
-                    sums[k] = _solve((w, y), m-k/2, load[k], sums[k])
-            self.sums[end, m] = sums
+            self._depth_coefficients(end, m, self._deep_load(end, m, size), beside)
+
+    def _depth_coefficients(self, end, m, load, beside):
+        _, w, y = self.lines
+        size = len(load)
+        sums = np.zeros((size, len(w.places), len(y.places)))
+        for k in reversed(range(size)):
+            if k+2 < size:
+                load[k] += (k+2)*(k+1)*_apply(sums[k+2], w.maps[0], y.maps[0])
+            if beside:
+                sums[k, 0], sums[k, -1] = beside.sums[0, m][k, 0], beside.sums[-1, m][k, 0]
+            if load[k].any() or sums[k].any():
+                sums[k] = _solve((w, y), m-k/2, load[k], sums[k])
+        self.sums[end, m] = sums
 
     def _deep_load(self, end, m, size):
         """What the speeds do there, by powers of n below ``size``."""
@@ -475,6 +483,18 @@ class _Series:
                             load[k+i-1, where] -= part[c, i]*k*_apply(before[k], w.maps[0], y.maps[0])[where]
         return load
 
+    def _advance_depth(self, found, loads):
+        """Update the depth polynomial from its highest power down."""
+        _, w, y = self.lines
+        moved = 0.
+        for i in reversed(range(len(loads[0]))):
+            load = loads[:, i]
+            if i+2 < len(loads[0]):
+                load = load+(i+2)*(i+1)*np.array([_apply(v, w.mass, y.mass) for v in found[1:, i+2]])
+            if load.any() or found[:, i].any():
+                moved = max(moved, _nearer((w, y), self.clock, found[:, i], load, i/2))
+        return moved
+
     def _go_on(self, before, beside):
         """The same after the speeds have changed. Every round has them act once more on what was found."""
         (n, w, y), clock, (first, begin) = self.lines, self.clock, before
@@ -489,13 +509,8 @@ class _Series:
                     found[1:, :, at] = [beside.sums[at, k][:, 0] for k in nodes[1:]]
             for _ in range(_ROUNDS):
                 self.sums.update({(end, k): v for k, v in zip(nodes, found, strict=True)})
-                loads, moved = np.array([[_apply(v, w.tested, y.tested) for v in self._deep_load(end, k, size)] for k in nodes[1:]]), 0.
-                for i in reversed(range(size)):
-                    load = loads[:, i]
-                    if i+2 < size:
-                        load = load+(i+2)*(i+1)*np.array([_apply(v, w.mass, y.mass) for v in found[1:, i+2]])
-                    if load.any() or found[:, i].any():
-                        moved = max(moved, _nearer((w, y), clock, found[:, i], load, i/2))
+                loads = np.array([[_apply(v, w.tested, y.tested) for v in self._deep_load(end, k, size)] for k in nodes[1:]])
+                moved = self._advance_depth(found, loads)
                 if moved <= _CLOSE:
                     break
             self.sums.update({(end, k): v for k, v in clock.fill(dict(zip(nodes, found, strict=True))).items()})
@@ -611,7 +626,7 @@ def _vander(n, count):
 
 def _waves(stack):
     """The most that polynomials along a wall can be, from what they are at the places of `_CHEB`."""
-    return np.abs(np.tensordot(_CHEB, np.array(stack), 1)).sum(0)
+    return np.abs(np.tensordot(_CHEB, np.asarray(stack), 1)).sum(0)
 
 
 def _extent(line, skip, parts):
@@ -624,30 +639,186 @@ def _extent(line, skip, parts):
     return low, high, high-low
 
 
+def _f_windowed(d, r0, r1, own):
+    d_safe = np.maximum(d, 1e-300)
+    t1 = np.exp(own * d_safe / 2.0 - d_safe * d_safe / (4.0 * r1))
+    t0 = np.exp(own * d_safe / 2.0 - d_safe * d_safe / (4.0 * r0))
+    return (t1 - t0) / d_safe
+
+
+def _f_windowed_peak(r0, r1, own):
+    """Peak for own**2*r1 <= 6.25 and r0 > 0. With x=d^2(1/r0-1/r1)/4 the log derivative
+    is own/2 - Phi, Phi=d/(2r1)+(1-2x/expm1(x))/d. Phi increases up to x=4
+    (4-2(1-exp(-x))/x > 2(cosh(x)-1)/x^2 on [0,2],[2,3],[3,4] by endpoints).
+    Beyond that 2 sqrt(r1) Phi >= sqrt(8(1-8/expm1(4))) > 2.5.
+    """
+    def deriv_sign(d):
+        e1 = math.exp(-d * d / (4.0 * r1))
+        e0 = math.exp(-d * d / (4.0 * r0))
+        return (own / 2.0 - 1.0 / d - d / (2.0 * r1)) * e1 - (own / 2.0 - 1.0 / d - d / (2.0 * r0)) * e0
+
+    lo = 1e-6 * math.sqrt(r0)
+    hi = max(2.0 * math.sqrt(r1), own * r1 + 4.0 * math.sqrt(r1))
+    while deriv_sign(hi) > 0.0:
+        hi *= 2.0
+    for _ in range(60):
+        mid = 0.5 * (lo + hi)
+        if deriv_sign(mid) > 0.0:
+            lo = mid
+        else:
+            hi = mid
+    d_star = 0.5 * (lo + hi)
+    f_star = max(float(_f_windowed(lo, r0, r1, own)), float(_f_windowed(d_star, r0, r1, own)), float(_f_windowed(hi, r0, r1, own))) * (1.0 + 1e-9)
+    return d_star, f_star
+
+
+def _prim_min_kernel(u, c_val, factor=0.5):
+    """Exact primitive int_0^u min(factor/sqrt(pi*s), c_val/s) ds (factor=0.5 free, 2/3 base)."""
+    if u <= 0.0 or c_val <= 0.0:
+        return 0.0
+    u_c = math.pi * (c_val / factor) ** 2
+    if u <= u_c:
+        return 2.0 * factor * math.sqrt(u / math.pi)
+    return 2.0 * c_val + c_val * math.log(u / u_c)
+
+
+def _windowed_again(counts_all, others1, r0_min, r0_max, r1, n_panels=64):
+    """Upper bound on clock-0 Interval-2 strip exit perturbation share.
+    - n=1 leg ending in [1/2, 1]: exact primitive of min(cap/sqrt(pi*u), c/u) with stage-1 speed.
+    - n>=2 legs ending at U in [r0_min, r1]: exact infinite sum v^2 * erfcx(-v*sqrt(U)) with
+      strictly increasing integrand in x = sqrt(U) -> right-endpoint Riemann upper sum.
+      Free: every Gaussian leg has variance parameter between U and 2U after convolution.
+      Rearranging against 1/r gives at most sqrt(pi/U)/2 (both parameters U).
+      Hence C = S/(4*sqrt(pi))*exp(own^2/4), v = sqrt(2/e)*V_all (Hardy-Littlewood for anisotropic S_n, S_y >= U).
+      Base: widen every y leg to 2s. The y derivative costs sqrt(2/e)/sqrt(s),
+      the transverse gradient sqrt(2/pi)/sqrt(s) including y widening. Hence C = M1/sqrt(8*pi), v = sqrt(2/e)*vy_all + sqrt(2/pi)*nw_all (pays sqrt(2) in y on transverse legs).
+    - n>=1 legs ending in [0, r0_max]: exact sum V/sqrt(pi*U) + V^2*erfcx(-V*sqrt(U)) times
+      subset-inclusion upper envelope of most(U) on each [x_j, x_{j+1}].
+    """
+    S = counts_all.gap
+    if not counts_all.base:
+        v1 = float(others1.sum())
+        c_val = math.sqrt(math.pi / (2.0 * math.e)) * S / (2.0 * math.pi) * math.exp(counts_all.own**2 / 4.0)
+        one = (_prim_min_kernel(r1, c_val, 0.5) - _prim_min_kernel(r0_min, c_val, 0.5)) * v1
+        V = float(counts_all.others.sum())
+        v_eff = math.sqrt(2.0 / math.e) * V
+        C = S / (4.0 * math.sqrt(math.pi)) * math.exp(counts_all.own**2 / 4.0)
+        cap, scale_near = 0.5, 1.0
+    else:
+        cc = S / (2.0 * math.pi) * math.exp(counts_all.own**2 / 2.0)
+        zz = 2.0 * cc
+        mass = 4.0 / 3.0 * (S + zz + cc * math.log1p(8.0 / (zz * zz)))
+        nw_all, vy_all = 1.12 * (counts_all.others[0] + counts_all.others[1]), counts_all.others[2]
+        nw1, vy1 = 1.12 * (others1[0] + others1[1]), others1[2]
+        c_nw, c_vy = mass / (2.0 * math.pi), mass / (2.0 * math.sqrt(2.0 * math.pi * math.e))
+        one = nw1 * (_prim_min_kernel(r1, c_nw, 2.0 / 3.0) - _prim_min_kernel(r0_min, c_nw, 2.0 / 3.0)) + vy1 * (
+            _prim_min_kernel(r1, c_vy, 2.0 / 3.0) - _prim_min_kernel(r0_min, c_vy, 2.0 / 3.0)
+        )
+        V = nw_all + vy_all
+        v_eff = math.sqrt(2.0 / math.e) * vy_all + math.sqrt(2.0 / math.pi) * nw_all
+        C = mass / math.sqrt(8.0 * math.pi)
+        cap, scale_near = 2.0 / 3.0, 4.0 / 3.0
+
+    xa, xb = math.sqrt(r0_min), math.sqrt(r1)
+    xs = np.linspace(xa, xb, n_panels + 1)
+    xr = xs[1:]
+    dx = np.diff(xs)
+    vp = math.sqrt(math.pi) * v_eff
+    h1 = np.minimum(2.0 * cap * V * V * xr * erfcx(-V * xr), 2.0 * C * vp * vp * erfcx(-vp * xr))
+    int1 = float(dx @ h1)
+
+    int2 = 0.0
+    if r0_max > 0.0:
+        cuts = sorted({0.0, math.sqrt(r0_max), *([math.sqrt(r0_min)] if 0.0 < r0_min < r0_max else [])})
+        for ca, cb in zip(cuts[:-1], cuts[1:], strict=True):
+            n_sub = max(16, int(math.ceil(n_panels * (cb - ca) / math.sqrt(r0_max))))
+            xs2 = np.linspace(ca, cb, n_sub + 1)
+            for x0, x1 in zip(xs2[:-1], xs2[1:], strict=True):
+                a_sup = r0_min - x1 * x1
+                b_sup = r1 - x0 * x0
+                if a_sup > 0.0:
+                    _, fst = _f_windowed_peak(a_sup, b_sup, counts_all.own)
+                    m_sup = min(cap, scale_near * S / (2.0 * math.pi) * fst)
+                else:
+                    m_sup = cap
+                g1_sup = 2.0 * V / math.sqrt(math.pi) + 2.0 * V * V * float(x1 * erfcx(-V * x1))
+                int2 += (x1 - x0) * m_sup * g1_sup
+    return min(counts_all.again, one + int1 + int2)
+
+
 class _Counts:
     """The most that heat counts: what a unit of it, put at a distance, sends through a half and through the gap between the
     contact and y = 0."""
 
-    def __init__(self, walls, below=None, later=()):
+    def __init__(self, walls, below=None, later=(), *, paired=False, history=None):
         """``walls`` have the flows at the places of `_CHEB`, for every part of the wall that is near. ``below``: also those of the
         plates below the base, for heat that can get round it. The first place of all is at the base. ``later`` has both for the
         intervals after that."""
         far, found = (_DEEP/_UNIT)**np.indices((3, 3, 3)).sum(0), []
-        for flows, right in [pair for near, base in ((walls, below), *later) for pair in
-                             [*((v, v) for v in near), *([] if base is None else [(base, near[0][:1]*len(base))])]]:
-            own = np.zeros((len(flows), 3, 3, 3, 3))
-            own[:, 2, 0, 0, 0] = [f.rock[1][2, 0, 0, 0] for f in right]
+        groups = [flows for near, base in ((walls, below), *later) for flows in (near if base is None else (*near, base))]
+        # Include the resting right plate. Subtract the same signed drift before bounding each polynomial.
+        low = high = 0.
+        for flows in groups:
+            for f in flows:
+                for part in (*f.rock, f.left):
+                    speed = part[2, 0, 0, 0]
+                    low, high = min(low, speed), max(high, speed)
+        drift = (float(low)+float(high))/2
+        self.own = abs(drift)
+        for flows in groups:
+            gap = _waves([f.gap for f in flows])
             for part in [f.rock[0] for f in flows], [f.rock[1] for f in flows], [f.left for f in flows]:
-                v = _waves(np.array(part)-own)
-                found.append([*(v*far).sum((1, 2, 3)), _waves(own)[2, 0, 0, 0], _waves([f.gap for f in flows]), v[0].sum()-v[0, 0, 0, 0]])
-        *others, self.own, self.gap, self.bent = np.max(found, 0)       # all but ``bent``, the slopes of the speed n, over 2 km
+                speeds = np.array(part)
+                speeds[:, 2, 0, 0, 0] -= drift
+                v = _waves(speeds)
+                found.append([*(v*far).sum((1, 2, 3)), gap, v[0].sum()-v[0, 0, 0, 0]])
+        *others, self.gap, self.bent = np.max(found, 0)
         self.others = others = np.array(others)
         others[2] = max(others[2], self.own)
-        self.base, self.grown, self.again, self.found = below is not None, float(erfcx(-others.sum())), 0., {}
+        self.base, self.found, self.history = below is not None, {}, history
+        self.target = self.gap
+        self.speeds = others
+        self.windows = {}
+        self.paired = paired
+        if paired and self.gap:
+            # The second interval's speeds relative to the SAME drift, including the resting plate.
+            stage = np.max(found[3*(len(walls)+int(self.base)):], 0)[:3]
+            stage[2] = max(stage[2], self.own)
+            self.stage = stage
+        if history is not None:
+            # Keep gap in source coordinates for _loose. The target is affine in physical time.
+            begin = walls[0][0].clock.begin
+            self.target = max(_waves([f.away(u)*u for f in group]) for group in walls for u in (begin, 1.))
+            self.others = others*math.sqrt(1-begin**2)
         self.most = _count(*others)
-        if self.gap:
-            q = min(self.gap*math.exp(self.own**2/4)/math.sqrt(2*math.e), 1.)
-            self.again = q/math.sqrt(math.pi)*(1-math.log(q))*float(others.sum())*self.grown
+        self.grown = None if self.base else float(erfcx(-others.sum()))
+        self.again = self._again(self.gap, self.own, others, self.grown)
+
+    def _again(self, gap, own, others, grown):
+        if not gap:
+            return 0.
+        if self.base:
+            c = gap/(2*math.pi)*math.exp(own**2/2)
+            z = 2*c
+            mass = 4/3*(gap+z+c*math.log1p(8/(z*z)))
+            nw, vy = 1.12*(others[0]+others[1]), others[2]
+            q = min(1., 3*mass/(4*math.sqrt(math.pi)))
+            r = min(1., 3*mass/(4*math.sqrt(2*math.e)))
+            return 4/(3*math.sqrt(math.pi))*(nw*q*(1-math.log(q))+vy*r*(1-math.log(r)))*float(erfcx(-nw-vy))
+        else:
+            q = min(gap*math.exp(own**2/4)/math.sqrt(2*math.e), 1.)
+            return q/math.sqrt(math.pi)*(1-math.log(q))*float(others.sum())*grown
+
+    def _window(self, low, high):
+        """First-interval residuals reaching the strip in the second interval."""
+        if low not in self.windows:
+            a, b = max(0., .5-high*high), 1.-low*low
+            if self.own**2*b > 6.25:
+                self.windows[low] = None, self.again
+            else:
+                peak = (a, b, *_f_windowed_peak(a, b, self.own)) if a else None
+                self.windows[low] = peak, _windowed_again(self, self.stage, a, .5-low*low, b)
+        return self.windows[low]
 
     def __call__(self, m, lines, skip=None, clock=_BIRTH):
         """For r = t^(m-1), summed over the time: the root of the sum of squares over each element."""
@@ -657,27 +828,48 @@ class _Counts:
             area = np.einsum('ab,cd,ef->abcdef', n[2], w[2], y[2])
             sums = self.sums(m, np.minimum(*map(np.abs, n[:2]))[:, :, None, None, None, None],
                              np.maximum(w[0], 0.)[:, :, None, None], np.minimum(*map(np.abs, y[:2])), clock)
-            self.found[key] = np.sqrt((sums**2*area).sum((2, 4, 6)))
+            self.found[key] = np.sqrt((sums**2*area).sum((-5, -3, -1)))
         return self.found[key]
 
     def sums(self, m, n, w, y, clock=_BIRTH):
-        """Summed over the time at these distances. All of it falls with the distance and as the time goes on. For `_Later` that is
-        the root of the sum of squares, for r = 1/t."""
+        """Charge both time windows in one pass at birth. After the change every exit
+        is in both windows. Scale each propagation by the time still available.
+        """
         out = 0.
+        later = self.history is not None
         for low, high, share in clock.steps(m):
-            reach = np.minimum(erfc((n*low-self.others[0])/2), 1.)*np.minimum(erfc((w*low-self.others[1])/2), 1.)
-            past = np.maximum(y*low-self.gap, 0.)
-            across = np.minimum(erfc((past-self.own-self.others[2])/2), 1.)
-            if self.base:
-                found = self.most*reach, self.most*reach*across
-            else:
-                d = np.sqrt((n*n+w*w)*low*low+past**2)
-                # Along with a drift above sqrt 8 this has a dip and then a peak, so all before the peak counts as that.
-                peak = (self.own+math.sqrt(self.own**2-8))/2 if self.own**2 > 8 else 0.
-                top = math.exp(self.own*peak/2-peak**2/4)/peak if peak else 0.
-                near = np.minimum(.5, self.gap/(2*math.pi)*np.maximum(np.exp(self.own*d/2-d*d/4)/np.maximum(d, 1e-300), top*(d < peak)))
-                found = self.grown/2*reach, np.minimum(near+self.again, (.5+self.again)*reach*across)
-            found = np.array(np.broadcast_arrays(*found))
+            t = math.sqrt(1-low*low) if later else 1.
+            v, own, gap = self.speeds*t, self.own*t, self.target/t
+            reach = np.minimum(erfc((n*low/t-v[0])/2), 1.)*np.minimum(erfc((w*low/t-v[1])/2), 1.)
+            past = np.maximum(y*low-self.target, 0.)
+            across = np.minimum(erfc((past/t-own-v[2])/2), 1.)
+            grown = float(erfcx(-v.sum())) if later and not self.base else self.grown
+            near, again = 0., self._again(gap, own, v, grown) if later else self.again
+            if gap:
+                d = np.sqrt((n*n+w*w)*low*low+past**2)/t
+                peak = (own+math.sqrt(own**2-8))/2 if own**2 > 8 else 0.
+                top = math.exp(own*peak/2-peak**2/4)/peak if peak else 0.
+                near = np.minimum(.5, gap/(2*math.pi)*np.maximum(np.exp(own*d/2-d*d/4)/np.maximum(d, 1e-300), top*(d < peak)))
+
+            def charges(strip, extra):
+                if self.base:
+                    most = _count(*v) if later else self.most
+                    pair = most*reach, np.minimum(4/3*strip+extra, most*reach*across)
+                else:
+                    pair = grown/2*reach, np.minimum(strip+extra, (.5+extra)*reach*across)
+                return np.array(np.broadcast_arrays(*pair))
+
+            found = charges(near, again)
+            if self.paired:
+                current = found
+                if gap:
+                    window, extra = self._window(low, high)
+                    strip = near
+                    if window:
+                        a, b, at, bound = window
+                        strip = np.minimum(.5, gap/(2*math.pi)*np.where(d < at, bound, _f_windowed(d, a, b, own)))
+                    current = charges(strip, extra)
+                found = np.stack((current, found))
             out = out+share*(found**2 if clock.begin else found)
         return np.sqrt(out) if clock.begin else out
 
@@ -809,20 +1001,143 @@ def _entries(runs, small, counts, more):
 class _Wall:
     """R along a wall without its edges: a polynomial through the solutions at five places, of the fourth degree."""
 
-    def __init__(self, flow_at, length, before=None):
+    def __init__(self, flow_at, length, before=None, coupled=False):
         """``before`` is this wall until the speeds changed. ``ended`` is for the next."""
         self.flow_at, self.length, self.lines = flow_at, length, (_line('across'), _Flat, _line('across'))
         self.places = length*(1+chebyshev.chebpts1(len(_CHEB)))/2
         self.flows = [flow_at(v) for v in self.places]
         at = legendre.leggauss(5)[0]
         self.fit = np.linalg.inv(legendre.legvander(at, 4))
-        self.clock, solved, self.ended = self.flows[0].clock, [], []
-        for k, v in enumerate(at):
-            one = _Series(self.lines, flow_at(length*(1+v)/2)).solve(None, before and before.ended[k])
-            self.orders = list(self.clock.nodes if self.clock.begin else one.e)
-            solved.append([{m: one.e[m] for m in self.orders}, {(end, m): one.sums[end, m] for end in (0, -1) for m in self.orders}])
-            self.ended.append(one.ended())
-        self.e, self.sums = ({m: np.array([v[i][m] for v in solved]) for m in solved[0][i]} for i in (0, 1))
+        self.clock = self.flows[0].clock
+        series_list = [_Series(self.lines, flow_at(length*(1+v)/2)) for v in at]
+        if coupled:
+            self._along(series_list, length*(1+at)/2, before)
+        else:
+            for k, one in enumerate(series_list):
+                one.solve(None, before and before.ended[k])
+            self.orders = list(self.clock.nodes if self.clock.begin else series_list[0].e)
+        self.ended = [one.ended() for one in series_list]
+        self.e = {m: np.array([one.e[m] for one in series_list]) for m in self.orders}
+        self.sums = {(end, m): np.array([one.sums[end, m] for one in series_list]) for m in self.orders for end in (0, -1)}
+
+    def _along(self, series_list, w_pts, before):
+        """Couple the five block samples by the first and second along-wall derivatives
+        of their interpolant. The exterior plates and the one-interval solve stay local.
+        """
+        D1 = np.array([self.row(w_p, 1) for w_p in w_pts])
+        D2 = np.array([self.row(w_p, 2) for w_p in w_pts])
+        n, w_line, y = self.lines
+
+        if before is None:
+            orders = list(np.arange(0.5, _TOP + self.clock.more + 0.1, 0.5))
+            self.orders = orders
+            d1_sums = {}
+            for m in orders:
+                size = int(2 * m) + 2
+                if m > .5:
+                    for end in (0, -1):
+                        arr = np.array([s.sums[end, m-.5] for s in series_list])
+                        d1_sums[end, m-.5] = np.tensordot(D1, arr, 1)
+                d2_sums = {}
+                if m - 1.0 in series_list[0].e:
+                    for end in (0, -1):
+                        arr = np.array([s.sums[end, m - 1.0] for s in series_list])
+                        d2_sums[end] = np.tensordot(D2, arr, 1)
+                for k, s in enumerate(series_list):
+                    for end in (0, -1):
+                        load = s._deep_load(end, m, size)
+                        for source, (plate, rock) in self.clock.sources(m, s.speeds):
+                            ms = source - 0.5
+                            if (end, ms) not in d1_sums:
+                                continue
+                            d1 = d1_sums[end, ms][k]
+                            for pk in range(len(d1)):
+                                if not d1[pk].any():
+                                    continue
+                                d1_y = _apply(d1[pk], w_line.maps[0], y.maps[0])
+                                for part, where in ((plate, slice(None)), (rock, slice(0, 0) if end else s.low)):
+                                    for i in np.argwhere(part[1].any(-1)).ravel():
+                                        if pk + i < size:
+                                            load[pk + i, where] -= part[1, i] * d1_y[where]
+                        if end in d2_sums:
+                            d2 = d2_sums[end][k]
+                            for pk in range(min(len(d2), size)):
+                                load[pk] += _apply(d2[pk], w_line.maps[0], y.maps[0])
+                        s._depth_coefficients(end, m, load, None)
+                if m - 0.5 in series_list[0].e:
+                    d1_e = np.tensordot(D1, np.array([s.e[m - 0.5] for s in series_list]), 1)
+                d2_e = np.tensordot(D2, np.array([s.e[m - 1.0] for s in series_list]), 1) if (m - 1.0 in series_list[0].e) else None
+                for k, s in enumerate(series_list):
+                    given = np.zeros([len(v.places) for v in self.lines])
+                    ends = []
+                    for end in (0, -1):
+                        given[end], slope = (np.tensordot(v, s.sums[end, m], 1) for v in _vander(n.edges[end], len(s.sums[end, m])))
+                        ends.append(_apply(slope, w_line.maps[0], y.maps[0]))
+                    rhs = -s.pull(m)
+                    if d2_e is not None:
+                        rhs = rhs + _apply(d2_e[k], *(v.maps[0] for v in self.lines))
+                    s.put(m, _solve(self.lines, m, rhs, given), ends)
+                    if m - 0.5 in series_list[0].e:
+                        s.slopes[m][1] = _apply(d1_e[k], *(v.maps[0] for v in self.lines))
+        else:
+            nodes = list(self.clock.nodes)
+            self.orders = nodes
+            size = int(2 * (_TOP + _MORE)) + 2
+            sums_found = {end: np.array([[before.ended[p][1][end]] * len(nodes) for p in range(5)]) for end in (0, -1)}
+            for end in (0, -1):
+                for _ in range(_ROUNDS):
+                    for p, s in enumerate(series_list):
+                        s.sums.update({(end, k): v for k, v in zip(nodes, sums_found[end][p], strict=True)})
+                    d1_all = np.tensordot(D1, sums_found[end], (1, 0))
+                    d2_all = np.tensordot(D2, sums_found[end], (1, 0))
+                    moved = 0.0
+                    for p, s in enumerate(series_list):
+                        loads = []
+                        for ni, k in enumerate(nodes[1:], 1):
+                            ld = s._deep_load(end, k, size)
+                            u_k = self.clock.u[k]
+                            _, (plate, rock) = self.clock.sources(k, s.speeds)[1]
+                            for pk in range(size):
+                                if d1_all[p, ni, pk].any():
+                                    d1_y = _apply(d1_all[p, ni, pk], w_line.maps[0], y.maps[0])
+                                    for part, where in ((plate, slice(None)), (rock, slice(0, 0) if end else s.low)):
+                                        for i in np.argwhere(part[1].any(-1)).ravel():
+                                            if pk + i < size:
+                                                ld[pk + i, where] -= u_k * part[1, i] * d1_y[where]
+                                if d2_all[p, ni, pk].any():
+                                    ld[pk] += (u_k * u_k) * _apply(d2_all[p, ni, pk], w_line.maps[0], y.maps[0])
+                            loads.append([_apply(v, w_line.tested, y.tested) for v in ld])
+                        moved = max(moved, s._advance_depth(sums_found[end][p], np.array(loads)))
+                    if moved <= _CLOSE:
+                        break
+                for p, s in enumerate(series_list):
+                    s.sums.update({(end, k): v for k, v in self.clock.fill(dict(zip(nodes, sums_found[end][p], strict=True))).items()})
+
+            e_found = np.array([[before.ended[p][0]] * len(nodes) for p in range(5)])
+            for p, s in enumerate(series_list):
+                for at_i, k in enumerate(nodes[1:], 1):
+                    for end in (0, -1):
+                        e_found[p, at_i, end] = np.tensordot(_vander(n.edges[end], size)[0], s.sums[end, k], 1)
+            for _ in range(_ROUNDS):
+                d1_e = np.tensordot(D1, e_found, (1, 0))
+                d2_e = np.tensordot(D2, e_found, (1, 0))
+                moved = 0.0
+                for p, s in enumerate(series_list):
+                    loads = []
+                    for at_i, k in enumerate(nodes[1:], 1):
+                        u_k = self.clock.u[k]
+                        s.put(k, e_found[p, at_i])
+                        s.slopes[k][1] = u_k * _apply(d1_e[p, at_i], *(v.maps[0] for v in self.lines))
+                        rhs = -s.pull(k) + (u_k * u_k) * _apply(d2_e[p, at_i], *(v.maps[0] for v in self.lines))
+                        loads.append(_apply(rhs, *(v.tested for v in self.lines)))
+                        del s.slopes[k], s.e[k]
+                    moved = max(moved, _nearer(self.lines, self.clock, e_found[p], loads))
+                if moved <= _CLOSE:
+                    break
+            for p, s in enumerate(series_list):
+                for k, e in self.clock.fill(dict(zip(nodes, e_found[p], strict=True))).items():
+                    s.put(k, e, s._ends(k))
+                s.settle()
 
     def row(self, place, slope=0):
         return np.array([legendre.legval(2*place/self.length-1, legendre.legder(c, slope)) for c in np.eye(5)])@self.fit*(2/self.length)**slope
@@ -879,7 +1194,7 @@ class _Wall:
             for series, _, jumps in runs:
                 if not x:
                     jumps.update(_tilted(series, 0, turn))
-            self.off += _charge([runs], small, counts)
+            self.off = self.off+_charge([runs], small, counts)
         return self
 
     def out(self, lean):
@@ -903,28 +1218,35 @@ def _stays(run, counts, more=0.):
         *((key[0], more, key[1:], 1., [_sizes(lines, v, key[1])]) for key, v in jumps.items())), lambda m, name: counts(m, lines, name[0], series.clock))
 
 
-def _past(wall, place, other, begins, counts, ends=True):
+def _past(wall, place, other, begins, counts, ends=True, direction=1):
     """The most that comes from past an end of a wall, times the end's length, if R is ``other``'s there and what they differ by
     at the end goes on as it is. Each has its own slope along the wall. It comes a whole power of the time later."""
     off = (_SPREAD+counts.others[1])*other.off
     for run, at in (wall, place), (other, begins):
         for lines in run.regions(True):
             off = off+_stays(run.series(at, lines, True, False), counts)
-            if ends:
+            if ends and run.clock is _BIRTH:
                 off = run.clock.add(off, ((m, 1, None, 1., [_sizes(lines, _apply(e, *(v.maps[0] for v in lines)))])
                                           for m, e in run.known(at, lines, True, 1).items() if run.clock.charges(m)),
                                     lambda m, _, lines=lines: counts(m, lines, None, run.clock))
+    if ends and wall.clock is not _BIRTH:
+        # In a common orientation only the jump of the along-wall derivative remains.
+        for lines in wall.regions(True):
+            here, there = wall.known(place, lines, True, 1), other.known(begins, lines, True, 1)
+            off = wall.clock.add(off, ((m, 1, None, 1., [_sizes(lines, _apply(direction*there[m]-v, *(u.maps[0] for u in lines)))])
+                                       for m, v in here.items() if wall.clock.charges(m)),
+                                 lambda m, _, lines=lines: counts(m, lines, None, wall.clock))
     return off
 
 
-def _corner(wall, place, plates, flow, counts, turn, x, lean=0., before=None):
+def _corner(wall, place, plates, flow, counts, turn, x, lean=0., before=None, direction=1):
     """What the edge between two walls of the block adds, times sqrt(D): what leaves, and the most that it can be off.
 
     E is what R would be with the edge, F what it would be without, both on a rough mesh, and K is the wall's R. R is K + E - F
     before the edge and past it, where K and F go on as they are at the edge. What is there without the block is P, by
     ``plates``. It changes along the wall too. The last that this gives is for ``before``, once the speeds have changed."""
     rough, w = _line('rough'), _line('along')
-    small, off = _small([flow], turn, x, True), _past(wall, place, plates, 0., counts)
+    small, off = _small([flow], turn, x, True), _past(wall, place, plates, 0., counts, direction=direction)
     clock, last = flow.clock, before or (None, None)
     plain = _Series((rough, _Flat, rough), flow).solve(None, last[0])
     edge = _Series((rough, w, rough), flow).solve(plain, last[1])
@@ -938,10 +1260,10 @@ def _corner(wall, place, plates, flow, counts, turn, x, lean=0., before=None):
         known = plain if n is rough else _Series(lines, flow).follow({m: plain.sums[end, m] for m in plain.e})
         left, steps = known.left_over()
         off += _stays((known, left, steps), counts)
-        fine = (_line('across') if n is rough else n), _Flat, _line('across')
-        run = wall.series(place, fine, True, False)
         if end:                                     # there is only the plate
             continue
+        fine = (_line('across') if n is rough else n), _Flat, _line('across')
+        run = wall.series(place, fine, True, False)
         def moves():                                # K - F moves past the edge as the plates do, not as the rock
             for power, c, _, rock in run[0].pulls:
                 for m, slopes in run[0].slopes.items():
@@ -1094,7 +1416,7 @@ class _Round:
         f, f_high, df = (v[:, :, None, None] for v in (f, f_high, df))
         away = np.minimum(np.abs(np.cos(f)), np.abs(np.cos(f_high))), np.maximum(np.minimum(-np.sin(f), -np.sin(f_high)), 0.)
         sums = counts.sums(m, *(q**3*v for v in away), np.minimum(np.abs(y), np.abs(y_high)), self.clock)
-        return np.sqrt(((sums*(1. if skip == 0 else 3*q_high**q_power))**2*dq*df*dy).sum((2, 4, 6)))
+        return np.sqrt(((sums*(1. if skip == 0 else 3*q_high**q_power))**2*dq*df*dy).sum((-5, -3, -1)))
 
     def charge(self, counts, small, turn, step):
         """The most that what C + J leaves out sends. ``step`` has the slope along y of all of R at the base without C, by order:
@@ -1180,7 +1502,21 @@ def _base(wall, place, plates, flow, counts, turn, before=None):
     across, y = wall.lines[2], edge.lines[2]
     step = {m: _apply(e, across.at(-edge.lines[0].x**3), _Flat.maps[0], across.maps[1]) for m, e in behind.items()}
     step[0.] = _Series(wall.lines, flow).bell[0, 0]*np.ones((len(edge.lines[0].x), 1, len(y.x)))
-    return edge.out(), edge.charge(counts, _small([flow], turn, 1, True), turn, step)+off+_past(wall, place, plates, 0., counts, False)+_enters(flow, counts), edge.ended()
+    return edge.out(), edge.charge(counts, _small([flow], turn, 1, True), turn, step)+off+_past(wall, place, plates, 0., counts, False)+_enters(flow, counts.history or counts), edge.ended()
+
+
+def _turning(interior, axis, up, place, unit, by, out=1):
+    """The turn (-by*y, by*x, 0) in wall coordinates. World x runs along n on X walls and w on Z walls."""
+    if axis:
+        x, direction, sign = place, 1, out
+    else:
+        sign = 1 if up else -1
+        x, direction = interior.middle[0]+sign*interior.step[0], 0
+    found = np.zeros((3, 3, 3, 3))
+    found[2, 0, 0, 0] = by*x/unit
+    found[direction, 0, 0, 1] = -sign*by
+    found[2, 1-direction, direction, 0] = sign*by
+    return found
 
 
 def _flow(interior, plates, axis, up, place, half, out=1, count=1):
@@ -1196,12 +1532,7 @@ def _flow(interior, plates, axis, up, place, half, out=1, count=1):
     frame[range(3), order] = signs
     spin = [count*float(np.ravel(plates(side, 1., 0., 0.)[1])[0]) for side in (0, 1)]
 
-    def turning(by):
-        """A turn about the ring's axis."""
-        roll, found = np.array([[0, -by, 0], [by, 0, 0], [0, 0, 0]]), np.zeros((3, 3, 3, 3))
-        found[:, 0, 0, 0] = frame@roll@at/unit
-        found[:, [1, 0, 0], [0, 1, 0], [0, 0, 1]] = frame@roll@frame.T
-        return found
+    right_turn = _turning(interior, axis, up, place, unit, spin[1], out)
 
     def rock(right):
         """The octant's own polynomial, about this place."""
@@ -1210,8 +1541,9 @@ def _flow(interior, plates, axis, up, place, half, out=1, count=1):
         turns = [np.linalg.inv(np.vander(sign*(middle[a]+step[a]*(cell[a]-1+np.array([0., .5, 1.]))-at[a])/unit, increasing=True))
                  for a, sign in zip(order, signs, strict=True)]
         nodes = interior.nodes[tuple(cell)].transpose(0, *(a+1 for a in order))
-        return np.einsum('cp,pijk,li,mj,nk->clmn', frame, nodes, *turns)*float(DURATION)*count/unit-turning(spin[1])
-    return _Flow(np.array([rock(0), rock(1)]), turning(spin[0]-spin[1]), -at[0]*spin[1]/unit)
+        return np.einsum('cp,pijk,li,mj,nk->clmn', frame, nodes, *turns)*float(DURATION)*count/unit-right_turn
+    left = _turning(interior, axis, up, place, unit, spin[0]-spin[1], out)
+    return _Flow(np.array([rock(0), rock(1)]), left, -right_turn[2, 0, 0, 0])
 
 
 def _during(moves, clock, *place):
@@ -1229,8 +1561,8 @@ def _side(moves, axis, up):
     contact, right of it, and between it and y = 0, in the last interval, then the most that one of the first two and the third can
     be off, then the same as the first since birth. Then the `_Counts`. ``moves`` has the interior and the plates by interval.
 
-    With two the unit of time is both. `_Birth` has the first and `_Later` the second, in parts that begin as the last ended. All
-    that any leaves out is charged by what gets out until the end of both. That is no less than what gets out in the second."""
+    With two the unit of time is both. `_Birth` has the first and `_Later` the second, in parts that begin as the last ended. The first clock
+    charges both exit windows together. Later clocks contribute equally to both."""
     count, interior = len(moves), moves[0][0]
     unit, spins = _UNIT*math.sqrt(count), [count*float(np.ravel(plates(1, 1., 0., 0.)[1])[0]) for _, plates in moves]
     middle, step, x = interior.middle[2-axis], interior.step[2-axis], int(axis == 2)
@@ -1244,25 +1576,34 @@ def _side(moves, axis, up):
         return found.plates() if plates else found
     walls, befores = [], [None]*2
     for clock in clocks:
-        befores = [_Wall(lambda v, half=half, clock=clock: flow(clock, middle+(half-1)*step+v*unit, half), length, befores[half]) for half in (0, 1)]
+        befores = [_Wall(lambda v, half=half, clock=clock: flow(clock, middle+(half-1)*step+v*unit, half), length, befores[half], coupled=count == 2) for half in (0, 1)]
         walls.append(befores)
-    counts, found = _Counts([v.flows for v in walls[0]], None, [([v.flows for v in pair], None) for pair in walls[1:]]), []
-    for v in sum(walls, []):
-        v.charge(counts, sign*spins[-1 if v.clock.begin else 0], x)
+    near = [[v.flows for v in pair] for pair in walls]
+
+    def weights(below):
+        later = list(zip(near[1:], below[1:], strict=True))
+        full = _Counts(near[0], below[0], later, paired=bool(later))
+        return [full, *(_Counts(pair, lower, history=full) for pair, lower in later)]
+
+    main, found = weights([None]*len(clocks)), []
+    for pair, counts in zip(walls, main, strict=True):
+        for v in pair:
+            v.charge(counts, sign*spins[-1 if v.clock.begin else 0], x)
     for half in (0, 1):
         out, edge = 2*half-1, middle+(2*half-1)*step
         base, end = x and not half, length*half
-        below = [[flow(clock, edge+out*v*unit, half, out, True) for v in _EDGES[-1]*(1+chebyshev.chebpts1(len(_CHEB)))/2] for clock in clocks]
-        near = [[v.flows for v in pair] for pair in walls]
-        beside = _Counts(near[0], below[0], list(zip(near[1:], below[1:], strict=True))) if base else counts
-        past, last, parts, off = None, None, [], 0.
-        for clock, pair in zip(clocks, walls, strict=True):
+        sides = main
+        if base:
+            places = _EDGES[-1]*(1+chebyshev.chebpts1(len(_CHEB)))/2
+            sides = weights([[flow(clock, edge+out*v*unit, half, out, True) for v in places] for clock in clocks])
+        past, last, parts, off = None, None, [], np.zeros((2, 2))
+        for clock, pair, counts, beside in zip(clocks, walls, main, sides, strict=True):
             wall, begun = pair[half], (spins[0]-spins[-1])/2
             # By how much the wall has turned, over the time.
             lean = (lambda u: spins[-1]+begun/u**2) if clock.begin else spins[0]
             past = _Wall(lambda v, clock=clock: flow(clock, edge+out*v*unit, half, out, True), _EDGES[-1], past).charge(beside, 0., x)
             args = wall, end, past, flow(clock, edge, half, out), beside, sign*spins[-1 if clock.begin else 0]
-            more, off_, last = _base(*args, last) if base else _corner(*args, x, lean if count > 1 else abs(lean), last)
+            more, off_, last = _base(*args, last) if base else _corner(*args, x, lean if count > 1 else abs(lean), last, out)
             # The last part is for rounding.
             off += unit*count*(off_+length*wall.off+_past(wall, length-end, pair[1-half], end, counts)+1e-9*length)
             # The wall turns less than the contact, so what goes along it crosses it, too.
@@ -1271,8 +1612,8 @@ def _side(moves, axis, up):
                                      for k, share in clock.share.items()) if clock.begin else spins[0]*clock.end**4*np.array(
                                          [.25, .25, .4*clock.end*begin.seam/math.sqrt(4*math.pi)])
             parts.append(unit*count*(length*(wall.out(0. if x else lean)+step_)+more))
-        found.append((sum(parts[count-1:]), *off, sum(parts)))
-    return found, counts
+        found.append((sum(parts[count-1:]), *off[0], sum(parts), *off[1]))
+    return found, main[0]
 
 
 def _reaches(flows):
@@ -1282,20 +1623,139 @@ def _reaches(flows):
 
 
 def _shares(flows, begin):
-    """What leaves through the strip between y = 0 and the contact, over what leaves through all of its band, from the root ``begin``
-    of the time on: for heat that grows with sqrt t, and with t. Then, over what the band gives at rest: the sums of
-    t^1.5 and of t times how far the strip's share is from the second, and that of t times the share."""
-    if len(flows) == 1:
-        return .6, 2/3, .12*math.sqrt(math.pi), 0., math.sqrt(math.pi)/2
-    if not (reach := _reaches(flows)):              # the contact stays at y = 0
-        return (0.,)*5
-    parts = np.r_[np.linspace(begin, _CHANGE, 9), np.linspace(_CHANGE, 1., 9)[1:]]
-    low, wide = parts[:-1, None], np.diff(parts)[:, None]
-    u, dt = (low+wide*_AT).ravel(), (2*(low+wide*_AT)*wide*_SHARE).ravel()
-    share = np.abs(np.where(u < _CHANGE, flows[0].away(u), flows[1].away(u))*u)/reach
-    whole, even = dt@u, dt@(share*u*u)/(dt@(u*u))
-    loose = 1.01*math.sqrt(math.pi)*np.abs(share-even)*dt/whole     # it has a corner: 12 points in each part leave less than 1%
-    return dt@(share*u)/whole, even, loose@u**3, loose@u**2, math.sqrt(math.pi)*(dt@(share*u*u))/whole
+    """Fraction of the band reached by each stage's heating. Split at the change
+    and at the corner in the absolute deviation from the time-weighted mean.
+    """
+    count = len(flows)
+    reach = _reaches(flows)
+    gp, gw = legendre.leggauss(16)
+    gp, gw = (gp + 1.0) / 2.0, gw / 2.0
+    b2 = .5 if begin else 0.
+    # The width is affine within each interval. Integrate share*s exactly.
+    stages = range(int(bool(begin)), count)
+    def moment(k):
+        a, b = k/count, (k+1)/count
+        f = flows[k]
+        return abs(f.start*(b*b-a*a)/2+f.seam*(b**3-a**3)/3)/reach
+    even = sum(moment(k) for k in stages)/((1-b2*b2)/2)
+    cuts = {b2, 1.}
+    for k in stages:
+        f = flows[k]
+        a, b = k/count, (k+1)/count
+        cuts.add(b)
+        if f.seam:
+            crossing = (math.copysign(even*reach, f.start+f.seam*b)-f.start)/f.seam
+            if max(a, b2) < crossing < b:
+                cuts.add(crossing)
+    cuts = sorted(cuts)
+    all_s, all_ds = [], []
+    for sa, sb in zip(cuts[:-1], cuts[1:], strict=True):
+        vmax = math.sqrt(sb - sa)
+        vv = vmax * gp
+        dv = vmax * gw
+        all_s.append(sa + vv * vv)
+        all_ds.append(2.0 * vv * dv)
+    s_arr = np.concatenate(all_s)
+    ds_arr = np.concatenate(all_ds)
+    u_arr = np.sqrt(s_arr)
+    share = np.abs(np.where(u_arr < _CHANGE, flows[0].away(u_arr), flows[1].away(u_arr)) * u_arr) / reach
+    whole_u = float(ds_arr @ u_arr)
+    loose_w = 1.01 * math.sqrt(math.pi) * np.abs(share - even) * ds_arr / whole_u
+    loose = float(loose_w @ (u_arr**3))
+    bends = float(loose_w @ s_arr)
+    w0, still_k, steady_k, hk_list = np.zeros(count), np.zeros(count), np.zeros(count), []
+    for k in range(count):
+        ta, tb = k / count, (k + 1) / count
+        w0[k] = ((1.0 - ta) ** 1.5 - max(0.0, 1.0 - tb) ** 1.5) - (max(0.0, b2 - ta) ** 1.5 - max(0.0, b2 - tb) ** 1.5)
+        gk = np.sqrt(np.maximum(0.0, s_arr - ta)) - np.sqrt(np.maximum(0.0, s_arr - tb))
+        denom_k = float(ds_arr @ gk)
+        still_k[k] = float(ds_arr @ (share * gk)) / denom_k if denom_k > 0 else 0.0
+        hk = np.minimum(s_arr, tb) - np.minimum(s_arr, ta)
+        hk_list.append(hk)
+        steady_k[k] = math.sqrt(math.pi) * float(ds_arr @ (share * hk)) / whole_u
+    return w0, still_k, steady_k, even, loose, bends, (loose_w, s_arr, hk_list)
+
+
+def _drift_heat(flows, begin, length, both, drifts, sign, unit):
+    """Heat from half the power difference. Integrate in w=sqrt(s-sa), v=sqrt(s-tau).
+    The world seam moves with sign in the contact frame, so the contact lies
+    at -sign*W in the world. Measuring from the seam towards the contact
+    reverses the signed erf contribution and puts the drift at -sign*mu.
+    On each panel charge h^2 sup|f'|/4 for the midpoint. F is the strip integral
+    in metres, so its W, mu and sigma derivatives are bounded by 1, 2 and
+    1/sqrt(pi), respectively. At fixed v, mu changes by the difference of
+    the two drifts. For g=2w I(sa+w^2), g'=2I+4w^2 I'. Each moving v endpoint
+    has |dv/dw| <= 1. The small rounding allowance on absolute terms is separate.
+    """
+    size = 800
+    edges = np.linspace(0., 1., size+1)
+    indices = np.arange(size)
+    mid = (edges[:-1]+edges[1:])/2
+    root = math.sqrt(math.pi)
+    coefficient = float(HEAT_CAPACITY)*length*unit/(2*root)
+    heat = error = 0.
+    for k, (left, right) in enumerate(both):
+        weight = coefficient*(right-left)/2
+        if not weight:
+            continue
+        ta, tb = k/2, (k+1)/2
+        for stage in range(max(k, int(bool(begin))), 2):
+            sa, flow = stage/2, flows[stage]
+            wa, wb = _CHANGE*edges[:-1], _CHANGE*edges[1:]
+            wm, hw = _CHANGE*mid, _CHANGE/size
+            width = lambda w: unit*np.abs(flow.start+flow.seam*(sa+w*w))
+            span = lambda w: np.sqrt(sa-ta+w*w)-np.sqrt(np.maximum(0., sa-tb+w*w))
+            widest = np.maximum(width(wa), width(wb))
+            longest = np.maximum(span(wa), span(wb))
+            slope = unit*abs(flow.seam)+2*abs(drifts[stage]-drifts[k])
+            outer = 4*widest*(longest+wb*(1+(sa >= tb)))+8*wb**2*longest*slope
+            error += abs(weight)*hw**2/4*outer.sum()
+            # Batch rows to avoid retaining a full square for every intermediate.
+            for w in wm.reshape(-1, 32):
+                w = w[:, None]
+                distance = width(w)
+                v0 = np.sqrt(np.maximum(0., sa-tb+w*w))
+                dv = span(w)/size
+                va = v0+dv*indices
+                v = va+dv/2
+                mu = -sign*(drifts[k]*v**2+(drifts[stage]-drifts[k])*w**2)
+                sigma = 2*unit*v
+                z, end = -mu/sigma, (distance-mu)/sigma
+                integral = sigma*(end*erf(end)-z*erf(z)+(np.exp(-end**2)-np.exp(-z**2))/root)
+                heat -= weight*4*hw*np.sum(w*dv*integral.sum(axis=1, keepdims=True))
+                ratio = distance/np.maximum(2*unit*va, 1e-30)
+                by_mu = np.minimum(2., 2*ratio/root)
+                by_sigma = np.minimum(1/root, ratio*math.sqrt(2/(math.pi*math.e)))
+                inner = dv**2*(by_mu*abs(drifts[k])*(va+dv)+by_sigma*unit)
+                error += abs(weight)*2*hw*np.sum(w*(inner+2**-45*2*dv*np.abs(integral)))
+    return heat, error
+
+
+def _strip_speeds(stage_moves, spins, cheb_flows, drifts_dim, axis, up, places, unit, widest_exact):
+    """Undo the frame rotation and subtract the reference drift of each stage."""
+    i_idx, j_idx, k_idx = np.indices((3, 3, 3))
+    far = (_DEEP / _UNIT) ** (i_idx + j_idx) * ((_DEEP + widest_exact) / _UNIT) ** k_idx
+    rates = []
+    for idx, ((interior, _), spin, samples) in enumerate(zip(stage_moves, spins, zip(*cheb_flows, strict=True), strict=True)):
+        dr = drifts_dim[idx]
+        turn = np.array([_turning(interior, axis, up, v, unit, spin) for v in places])
+        fw = sw = ry = py = 0.0
+        for velocity, rock_side in (
+            (np.array([f.rock[0] for f in samples]) + turn, True),
+            (np.array([f.rock[1] for f in samples]) + turn, True),
+            (np.array([f.left for f in samples]) + turn, False),
+            (turn, False),
+        ):
+            velocity[:, 2, 0, 0, 0] -= dr
+            normal, along, across = (_waves(velocity) * far).sum((1, 2, 3))
+            fw = max(fw, float(normal))
+            sw = max(sw, float(along))
+            if rock_side:
+                ry = max(ry, float(across))
+            else:
+                py = max(py, float(across))
+        rates.append((fw, sw, ry, py, fw+sw+max(ry, py)))
+    return zip(*rates, strict=True)
 
 
 def _strip(beyond, moves, patch, up, half, counts, since=False):
@@ -1320,9 +1780,9 @@ def _strip(beyond, moves, patch, up, half, counts, since=False):
     # differ from that where the walk gets to the edge, 2 sqrt(s/pi) of the wall in all. With p <= 2/3, and .56 P t for the slopes that heat
     # stopped by the block makes (sqrt(t/pi) P of it, by 1.12/sqrt(pi s)), that is less than (V + W) E^2, W the speed along the wall.
     # The mean of both bands is off by half of what they differ.
-    # The difference isn't booked. At rest a strip's p has one sign, so what it sends is less than if all rock heated by it: .6.
-    # Speeds up to V add the chain, by the same orders: sqrt(pi)/2 V erfcx(-V) at most. Beside an edge it's no more than
-    # what gets there, 3 lengths of heat's own.
+    # Birth bounds the difference. The continuation integrates it by stage. In world coordinates the wall n = 0 and cell seam y = 0 stay fixed.
+    # Inside the halo a fixed-drift Volterra bound covers the moving strip, including both ends and
+    # the extra width from tan(turn). Outside that range keep the unilateral bound.
     # With two intervals the unit of time is both, and p is until the end of both. The rock moves on past y = 0 as before. What
     # goes by t for one speed V can be off from that by what the other adds, t times how far they are apart. There the band's own bound
     # is the one: by the metre it wouldn't do, for `LaterBeyond` has the mean of the jump's square and never the largest.
@@ -1340,13 +1800,32 @@ def _strip(beyond, moves, patch, up, half, counts, since=False):
     heats, _ = bands(wide) if seam else ((0., 0.),)*2
     more = sum(heats)/2
     kelvins = [np.asarray(stage.power, float)*float(DURATION/HEAT_CAPACITY)*count for stage in beyond.stages]
-    both = [kelvins[-1][tuple(side if a == 1 else int(up) if a == axis else half for a in range(3))] for side in (0, 1)]
+    both_each = [
+        [k_arr[tuple(side if a == 1 else int(up) if a == axis else half for a in range(3))] for side in (0, 1)]
+        for k_arr in kelvins
+    ]
     each = [np.take(v, int(up), axis).reshape(2, 2) if axis else np.take(v, int(up), 0).T for v in kelvins]
-    cells = each[-1]
-    flat = float(HEAT_CAPACITY)*length*wide*math.sqrt(_D*count/math.pi)*2/3*(1-begin**3)
-    more -= flat*sum(both)/2
-    still, even, loose, bends, steady = _shares(flows, begin)
-    strip = math.copysign(1., seam)*(still*flat*sum(both)/2+even*more)
+    drifts_dim = [float(f.rock[1][2, 0, 0, 0]-f.seam) for f in flows]
+    if count == 1:
+        both, cells = both_each[0], each[0]
+        flat = float(HEAT_CAPACITY)*length*wide*math.sqrt(_D*count/math.pi)*2/3*(1-begin**3)
+        more -= flat*sum(both)/2
+        still, even, loose, steady = .6, 2/3, .12*math.sqrt(math.pi), math.sqrt(math.pi)/2
+        strip = math.copysign(1., seam)*(still*flat*sum(both)/2+even*more)
+    else:
+        if not wide:
+            return 0., 0.
+        w0, still_k, steady_k, even, loose, bends, bends_aux = _shares(flows, begin)
+        seam_sign = math.copysign(1., flows[0].seam or seam)
+        flat_base = float(HEAT_CAPACITY) * length * wide * math.sqrt(_D * count / math.pi) * (2.0 / 3.0)
+        flat = flat_base * (1.0 - begin**3)
+        flat_k = flat_base * w0
+        mean_k = np.array([0.5 * (b[0] + b[1]) for b in both_each])
+        strip_still = float((still_k * flat_k) @ mean_k)
+        more -= float(flat_k @ mean_k)
+
+        anti, quadrature = _drift_heat(flows, begin, length, both_each, [d*unit for d in drifts_dim], seam_sign, unit)
+        strip = seam_sign*(strip_still+even*more)+anti
     if beyond.entry_k is None and axis and not half:
         return strip, None
     widest, warmest = max(_reaches(flow_at(v)) for v in span)*unit, max(np.abs(v).max() for v in each)
@@ -1360,13 +1839,139 @@ def _strip(beyond, moves, patch, up, half, counts, since=False):
     alike.entry_k = beyond.entry_k
     enters = max(v-u for u, v in zip(whole, list(bands(widest))[1], strict=True)) if seam and axis and not half else 0.
     off = off+enters+abs(heats[1]-heats[0])/2
-    off += loose*flat*np.abs(cells).max()*(fast*(fast*float(erfcx(-fast))+wide/unit)+counts.bent+2*unit/length*pace)
-    off += flat/2*(abs(both[1]-both[0])*(still+steady*pace*float(erfcx(-pace))) + 3*unit/length*np.abs(np.diff(cells, axis=1)).max())
-    if count > 1:
-        change = _Counts([[b._replace(rock=b.rock-a.rock, left=b.left-a.left) for a, b in map(flow_at, span[0]+length*(1+chebyshev.chebpts1(len(_CHEB)))/2)]])
-        off += flat*(bends*warmest*float(change.others[0])
-                     + max(np.abs(v-cells).max() for v in each)*(1+math.sqrt(math.pi)*pace*float(erfcx(-pace))))
-    return strip, off
+    off += loose*flat*warmest*(fast*(fast*float(erfcx(-fast))+wide/unit)+counts.bent+2*unit/length*pace)
+    stage_moves = (moves[0],) if count == 1 else (moves[0], moves[-1])
+    spins = [count*float(np.ravel(plates(1, 1., 0., 0.)[1])[0]) for _, plates in stage_moves]
+    angle = max(map(abs, spins))
+    rho = angle**2/(3*math.cos(angle)**4) if angle < .5 else math.inf
+    widest_exact = widest*(1+rho) if angle < .5 else math.inf
+    in_range = widest > 0 and widest_exact < _DEEP
+    if in_range or count > 1:
+        places = span[0]+length*(1+chebyshev.chebpts1(len(_CHEB)))/2
+        cheb_flows = [flow_at(v) for v in places]
+    if in_range:
+        fw_s, sw_s, ry_s, py_s, pw_s = _strip_speeds(stage_moves, spins, cheb_flows, drifts_dim, axis, up, places, unit, widest_exact)
+    # The fallback keeps the unilateral allowance and three diffusion lengths for the ends.
+    if count == 1:
+        anti_fac = still+steady*pace*float(erfcx(-pace)) if widest > 0 else 0.
+        end_fac = 3.
+        if in_range:
+            drift = drifts_dim[0]
+            fast_w, slip_w, rock_y, plate_y, pace_w = fw_s[0], sw_s[0], ry_s[0], py_s[0], pw_s[0]
+            growth = float(erfcx(-pace_w))
+            a = widest/(2*math.sqrt(math.pi*_D*count))
+            log = math.log(max(1., 1/(a*a)))
+            still_anti = min(still, a/4*(7/3+log))
+            conducted = steady*(.5*fast_w+.5*rock_y+.25*plate_y+_SPREAD*slip_w*unit/length)*growth
+            anti_fac = min(anti_fac, still_anti+steady/(2*math.pi)*abs(drift)
+                           +(1+rho)*(conducted+steady*fast_w)+rho*still)
+
+            # Each open end contributes a differentiated kernel crossing and direct normal advection.
+            end_open = (1+rho)*steady*(1/math.sqrt(2)+4/3*fast_w)*growth
+            if axis and not half:
+                # Reflect the finite source across the base, including its jump at L. The two tails
+                # cover distances [0,L] and [L,2L] under one even kernel, so together cost one open end.
+                # Only the constant-drift reference has zero w derivative there. Charge both residual
+                # face loads for the variable flow. Each step of the _count chain keeps the same size
+                # summed along y, so the strip gets its width times the count. Advection is separate.
+                block = _count(fast_w, slip_w, max(rock_y, plate_y), True)
+                base_cond = (1+rho)/(1-begin**3)*block*(
+                    (_SPREAD+slip_w)*(3*math.pi/16)+(2*_SPREAD+slip_w+fast_w)*(2*math.sqrt(math.pi)/5)*pace_w*growth)
+                base_adv = 2*(1+rho)*steady*fast_w*(_SPREAD+slip_w)
+                end_fac = max(end_fac, base_cond+base_adv+end_open)
+            else:
+                end_fac = max(end_fac, 2*end_open)
+        flat_max = float(HEAT_CAPACITY)*length*widest*math.sqrt(_D*count/math.pi)*2/3*(1-begin**3)
+        off += flat_max/2*(abs(both[1]-both[0])*anti_fac+end_fac*unit/length*np.abs(np.diff(cells, axis=1)).max())
+        return strip, off
+
+    flat_max_base = float(HEAT_CAPACITY) * length * widest * math.sqrt(_D * count / math.pi) * (2.0 / 3.0)
+    flat_max_k = flat_max_base * w0
+    anti_diff_k = np.array([abs(b[1] - b[0]) for b in both_each])
+    anti_fac_k = np.array([still_k[k] + steady_k[k] * pace * float(erfcx(-pace)) for k in range(count)]) if widest > 0 else np.zeros(count)
+    end_fac_k = np.full(count, 3.0)
+
+    if in_range:
+        fw_all, sw_all, ry_all, py_all = max(fw_s), max(sw_s), max(ry_s), max(py_s)
+        pw_all = fw_all + sw_all + max(ry_all, py_all)
+        gr_all = float(erfcx(-pw_all))
+        a = widest / (2.0 * math.sqrt(math.pi * _D * count))
+        log = math.log(max(1.0, 1.0 / (a * a)))
+        width_var = (widest - wide) / widest if widest > 0 else 0.0
+
+        gp24, gw24 = legendre.leggauss(24)
+        gp24, gw24 = (gp24 + 1.0) / 2.0, gw24 / 2.0
+        num_p1 = num_r1 = den_0 = 0.0
+        b2 = begin * begin
+        if b2 < 0.5:
+            vmax = math.sqrt(0.5 - b2)
+            vv = vmax * gp24
+            ds = 2.0 * vv * (vmax * gw24)
+            si = b2 + vv * vv
+            u_i = np.sqrt(si)
+            sh_i = np.abs(flows[0].away(u_i) * u_i) / (wide/unit)
+            den_0 += float(ds @ (sh_i * si))
+        wmax = math.sqrt(0.5)
+        wv = wmax * gp24
+        dsw = 2.0 * wv * (wmax * gw24)
+        for wi, dsi in zip(wv, dsw, strict=True):
+            si = 0.5 + wi * wi
+            u_i = math.sqrt(si)
+            sh_i = abs(flows[1].away(u_i) * u_i) / (wide/unit)
+            v0, v1 = wi, math.sqrt(si)
+            vv = v0 + (v1 - v0) * gp24
+            dtau = 2.0 * vv * ((v1 - v0) * gw24)
+            alpha = wi / vv
+            den_0 += dsi * sh_i * 0.5
+            num_p1 += dsi * sh_i * float(dtau @ (2.0 * alpha - alpha * alpha))
+            num_r1 += dsi * sh_i * float(dtau @ ((2.0 * alpha + alpha * alpha) / 3.0))
+        fp1 = num_p1 / den_0 if den_0 > 0 else 0.0
+        fr1 = num_r1 / den_0 if den_0 > 0 else 0.0
+        fp0, fr0 = 1.0 - fp1, 1.0 - fr1
+
+        for k in range(count):
+            st_ratio = steady_k[k] * (1.0 - begin**3) / w0[k] if w0[k] > 0 else 0.0
+            still_anti = min(still_k[k], 0.75 * (1.0 - begin**2) / (1.0 - begin**3) * a * (2.0 + log))
+            rem_still = width_var * still_anti
+            if k == 0:
+                fw_c, sw_c, ry_c, py_c, pw_c, gr_c = fw_all, sw_all, ry_all, py_all, pw_all, gr_all
+                first_y = (1.0 / (4.0 * math.pi)) * (fp0 * py_s[0] + fp1 * py_s[1]) + (3.0 / (4.0 * math.pi)) * (fr0 * ry_s[0] + fr1 * ry_s[1])
+                higher_y = (0.25 * py_all + 0.50 * ry_all) * (gr_all - 1.0)
+                conducted = st_ratio * ((0.5 * fw_all + _SPREAD * sw_all * unit / length) * gr_all + first_y + higher_y)
+            else:
+                fw_c, sw_c, ry_c, py_c, pw_c = fw_s[k], sw_s[k], ry_s[k], py_s[k], pw_s[k]
+                gr_c = float(erfcx(-pw_c * _CHANGE))
+                first_y = (1.0 / (4.0 * math.pi)) * py_c + (3.0 / (4.0 * math.pi)) * ry_c
+                higher_y = (0.25 * py_c + 0.50 * ry_c) * (gr_c - 1.0)
+                conducted = st_ratio * ((0.5 * fw_c + _SPREAD * sw_c * unit / length) * gr_c + first_y + higher_y)
+            anti_fac_k[k] = min(anti_fac_k[k], rem_still + (1.0 + rho) * (conducted + st_ratio * fw_c) + rho * still_k[k])
+
+            # Stage-weighted ends: stage 0 uses full-history maxima, stage 1 uses stage-1 speeds
+            end_open_k = (1.0 + rho) * st_ratio * (1.0 / math.sqrt(2.0) + 4.0 / 3.0 * fw_c) * gr_c
+            if axis and not half:
+                block_k = _count(fw_c, sw_c, max(ry_c, py_c), True)
+                rem_t = 1.0 / count
+                base_cond_k = (
+                    (1.0 + rho)
+                    * (rem_t / w0[k] if w0[k] > 0 else 0.0)
+                    * block_k
+                    * ((_SPREAD + sw_c) * (3.0 * math.pi / 16.0) + (2.0 * _SPREAD + sw_c + fw_c) * (2.0 * math.sqrt(math.pi) / 5.0) * pw_c * gr_c)
+                )
+                base_adv_k = 2.0 * (1.0 + rho) * st_ratio * fw_c * (_SPREAD + sw_c)
+                end_fac_k[k] = max(3.0, base_cond_k + base_adv_k + end_open_k)
+            else:
+                end_fac_k[k] = max(3.0, 2.0 * end_open_k)
+
+    off_anti = 0.5 * float((flat_max_k * anti_diff_k) @ anti_fac_k) + quadrature
+    ends_diff_k = np.array([float(np.abs(np.diff(v, axis=1)).max()) for v in each])
+    off_ends = 0.5 * unit / length * float((flat_max_k * end_fac_k) @ ends_diff_k)
+    change = _Counts([[b._replace(rock=b.rock - a.rock, left=b.left - a.left) for a, b in cheb_flows]])
+    loose_w, s_arr, hk_list = bends_aux
+    p_t = sum(mean_k[k] * hk_list[k] for k in range(count))
+    dp_bends = min(float(loose_w @ np.abs(p_t - alpha * s_arr)) for alpha in (*mean_k, float(np.mean(mean_k))))
+    off_change = flat * (bends * warmest * float(change.others[0]) + dp_bends * (fast + 2.0 * unit / length))
+
+    return strip, off + off_anti + off_ends + off_change
 
 
 def known_walls(layer, beyond, patches):
@@ -1389,7 +1994,7 @@ def known_walls(layer, beyond, patches):
             sides[wall] = _side(moves, axis, up)
         ends, counts = sides[wall]
         for since in (False, True)[:len(moves)]:
-            parts, off = ends[half][3 if since else 0], ends[half][1:3]
+            parts, off = ends[half][3 if since else 0], ends[half][4:6] if since else ends[half][1:3]
             again = {'since_birth': True} if since else {}
             warm = [beyond.warmed({'wall': wall, 'span_m': span, 'y_m': y}, **again) for y in ((-step[1], 0.), (0., step[1]))]
             strip = _strip(beyond, moves, {'wall': wall, 'span_m': span}, up, half, counts, since)
@@ -1411,7 +2016,7 @@ def known_walls(layer, beyond, patches):
 
 
 def wall_terms(name, layer, beyond, near, outside, booked, faces, collar, booked_total=None):
-    """For `contact_score.outputs`: ``terms``, how far the solve's walls beside the trench can be off, in all, and ``scales``, what
+    """For `contact_score.finish_outputs`: ``terms``, how far the solve's walls beside the trench can be off, in all, and ``scales``, what
     surely went through each face, by the contrast and by the heating alone.
 
     ``near`` and ``outside`` are what `contact_tiles.birth_walls` gives, and ``booked`` is the trial's, with the heat of each face
@@ -1421,20 +2026,45 @@ def wall_terms(name, layer, beyond, near, outside, booked, faces, collar, booked
     def held(booked, since=False):
         far = {}
         for patch in outside:
-            heat, error = beyond.warmed(patch, **({'since_birth': True} if since else {}))
+            # Known already covers the whole half-wall. Only the current error needs splitting.
+            if since and patch['target'] in known:
+                continue
+            kept = None if since else beyond.booked.get((id(patch), beyond.entry_k))
+            heat, error = kept[1] if kept else beyond.warmed(patch, **({'since_birth': True} if since else {}))
             before = far.get(patch['target'], (0., 0.))
             far[patch['target']] = before[0]+heat, None if None in (error, before[1]) else before[1]+error
         for face in known.keys() | far.keys():
-            near_, (heat, error) = known.get(face, Known(0., 0., 0., 0.)), far.get(face, (0., 0.))
-            near_ = near_.since_birth or near_ if since else near_
+            in_known, has_far = face in known, face in far
+            heat, error = far.get(face, (0., 0.))
             out = float(booked['W'][face])*(1 if faces[face][1][0][0] in collar else -1)
-            off = near_.error_j
-            yield face, near_, heat, error, None if off is None else Q(abs(out-heat-near_.contrast_j-near_.heating_j)+off)
+            if in_known:
+                near_ = known[face]
+                if since:
+                    near_ = near_.since_birth or near_
+                heat = 0.
+                off = near_.error_j
+                if off is not None:
+                    off = Q(abs(out-near_.contrast_j-near_.heating_j)+off)
+            else:
+                near_ = Known(0., 0., 0., 0.)
+                off = Q(abs(out-heat))
+            yield face, in_known, has_far, near_, heat, error, off
     total = {} if booked_total is None else {face: off for face, *_, off in held(booked_total, beyond.since > 0)}
-    for face, near_, heat, error, off in held(booked):
+    for face, in_known, has_far, near_, heat, error, off in held(booked):
+        face_terms = {'field': Term(off, total.get(face))}
         sure = None
-        if None not in (error, near_.heating_error_j):
-            trench = max(0., beyond.error_j.get(face, 0.)-error)            # what of the contrast may be further off
-            sure = Q(max(0., abs(near_.contrast_j)-near_.contrast_error_j-trench)+max(0., abs(near_.heating_j+heat)-near_.heating_error_j-error))
-        terms[name, 'wall', face], scales[face] = {'field': Term(off, total.get(face))}, sure
+        if in_known:
+            trench = 0.
+            if has_far:
+                bound = face not in beyond.guessed
+                beyond_err = beyond.error_j.get(face)
+                trench = None if not bound or None in (beyond_err, error) else max(0., beyond_err-error)
+                face_terms['outside'] = Term(None if trench is None else Q(trench), bound=bound)
+            if None not in (trench, near_.heating_error_j):
+                sure = Q(max(0., abs(near_.contrast_j)-near_.contrast_error_j-trench)
+                         + max(0., abs(near_.heating_j)-near_.heating_error_j))
+        elif error is not None:
+            trench = max(0., beyond.error_j.get(face, 0.)-error)
+            sure = Q(max(0., abs(heat)-error-trench))
+        terms[name, 'wall', face], scales[face] = face_terms, sure
     return terms, scales

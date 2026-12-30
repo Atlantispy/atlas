@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from atlas_tectonics._private.integration.heat import contact_cells, contact_layer
+from atlas_tectonics._private.integration.heat import contact_cells, contact_field, contact_layer, contact_tiles
 from atlas_tectonics._private.integration.heat.contact_layer import COUNT, NODES, REACH, WIDTHS, _EDGES
 from atlas_tectonics.integration.heat.mimetic_heat import _enc, _q
 
@@ -31,6 +31,64 @@ def block(cell, depth, out, along, tilt=0.):
         normal = np.cross(ring[1]-ring[0], ring[2]-ring[0])
         faces.append((ring, [(cell, 1 if normal@(ring.mean(0)-np.mean(points, 0)) > 0 else -1)]))
     return faces
+
+
+INNER = 5711000.
+
+
+def solid(*limits, size=2e7):
+    """A cube round the planet cut by half spaces, given as (outward normal, offset in m)."""
+    points = np.array([[x, y, z] for x, y, z in CORNERS])*2*size-size
+    rings = [[*c] if sign < 0 else [*c][::-1] for c, sign in (((0, 1, 2, 3), -1), ((4, 5, 6, 7), 1), ((0, 1, 5, 4), 1),
+                                                              ((3, 2, 6, 7), -1), ((0, 3, 7, 4), -1), ((1, 2, 6, 5), 1))]
+    planes = []
+    for i, ring in enumerate(rings):
+        normal = np.cross(points[ring[1]]-points[ring[0]], points[ring[2]]-points[ring[0]])
+        normal /= np.linalg.norm(normal)
+        if normal@points[ring[0]] < 0:
+            rings[i], normal = ring[::-1], -normal
+        planes.append((normal, size))
+    whole = contact_cells.Solid(points, rings, planes)
+    for normal, limit in limits:
+        normal = np.asarray(normal, float)
+        whole = contact_cells.cut(whole, normal/np.linalg.norm(normal), limit/np.linalg.norm(normal))
+    return whole
+
+
+def slab(depth, out, along, *more):
+    """Limits of a block in m into the plate, away from the axis and along it."""
+    return [(INTO, depth[1]), (-INTO, -depth[0]), (AWAY, out[1]), (-AWAY, -out[0]), (AXIS, along[1]), (-AXIS, -along[0]), *more]
+
+
+def inside(limits, value, first, second, spread, count, inner=INNER, outer=OUTER):
+    """The integral of ``value(x)`` over the shell's part within the limits, and how far that is off at most, straight from
+    the limits: along rays from the planet's centre, whose directions are even in the plane that touches the unit sphere
+    where ``first`` x ``second`` leaves it. ``spread`` holds the two ranges in that plane."""
+    top, (nodes, by) = np.cross(first, second), np.polynomial.legendre.leggauss(12)
+    totals = []
+    for n in (count, count//2):
+        a, b = (lo+(np.arange(n)+.5)/n*(hi-lo) for lo, hi in spread)
+        total, cell = 0., (spread[0][1]-spread[0][0])*(spread[1][1]-spread[1][0])/n**2
+        for part in np.array_split(a, max(n//25, 1)):
+            u, v = (w.ravel() for w in np.meshgrid(part, b, indexing='ij'))
+            ray = top+u[:, None]*first+v[:, None]*second
+            size = np.linalg.norm(ray, axis=1)
+            ray /= size[:, None]
+            low, high = np.full(len(u), inner), np.full(len(u), outer)
+            for normal, limit in limits:
+                slope = ray@np.asarray(normal, float)
+                with np.errstate(divide='ignore', invalid='ignore'):
+                    at = limit/slope
+                high = np.where(slope > 0, np.minimum(high, at), high)
+                low = np.where(slope < 0, np.maximum(low, at), low)
+                high = np.where((slope == 0) & (limit < 0), low, high)
+            kept = high > low
+            low, long = low[kept], (high-low)[kept]
+            r = low[:, None]+long[:, None]*(nodes+1)/2
+            held = value(ray[kept][:, None]*r[..., None])*r**2
+            total += float((held@by*long/2/size[kept]**3).sum())*cell
+        totals.append(total)
+    return totals[0], abs(totals[0]-totals[1])
 
 
 def left_out(kind, age, travel, turn, ring, drift=0.):
@@ -203,6 +261,122 @@ class Cells(unittest.TestCase):
         self.assertAlmostEqual(sum(two.values())/one, 1, 12)
 
 
+class Rims(unittest.TestCase):
+    """Cells whose top and bottom are the planet's spheres."""
+
+    def rounded(self, *limits, reach=REACH, contacts=((INTO, AWAY),)):
+        return contact_cells.rounded(solid(*limits), contacts, INNER, OUTER, reach)
+
+    def area(self, found):
+        """Twice the area vectors of the faces, by face."""
+        return [sign*np.cross(ring[1:-1]-ring[0], ring[2:]-ring[0]).sum(0) for ring, sign in found.faces]
+
+    def test_a_cut_solid_stays_closed(self):
+        found = solid((AWAY, 3e6), (AWAY+INTO, 2e6), (AWAY-.3*AXIS, 1e6))
+        used = {}
+        for ring in found.rings:
+            for a, b in zip(ring, ring[1:]+ring[:1], strict=True):
+                used[a, b] = used.get((a, b), 0)+1
+        self.assertEqual(set(used.values()), {1})
+        self.assertEqual({(b, a) for a, b in used}, set(used))
+        for ring, (normal, limit) in zip(found.rings, found.planes, strict=True):
+            self.assertLess(np.abs(found.points[ring]@normal-limit).max(), 1e-7)
+            self.assertLess((found.points[np.concatenate(found.rings)]@normal).max(), limit+1e-7)
+
+    def test_every_arc_starts_where_another_ends(self):
+        # So each sphere's rim closes: with a corner cut, a face past the rim and one that never meets the inner sphere.
+        found = self.rounded(*slab((0, 9e4), (5.6e6, 7e6), (0, 1e5), (INTO+AXIS, 1.2e5), (AWAY+20*INTO, 7.5e6)))
+        for sphere in (INNER, OUTER):
+            starts, ends = [], []
+            for disc in found.discs:
+                if disc.sphere == sphere:
+                    for (corners, arc), (after, _) in zip(disc.path, disc.path[1:]+disc.path[:1], strict=True):
+                        if arc:
+                            starts.append(tuple(corners[-1]))
+                            ends.append(tuple(after[0]))
+            self.assertGreater(len(starts), 3)
+            self.assertEqual(sorted(starts), sorted(ends))
+
+    def test_chords_keep_the_area_of_a_whole_disc(self):
+        # A face with a hole where the inner sphere reaches it, and no edge near either. A face beyond the globe has none.
+        found = self.rounded((-INTO, -3000), (INTO, 7e6))
+        self.assertEqual([disc.sphere for disc in found.discs], [OUTER, INNER])
+        exact = math.pi*(OUTER**2-3000**2), math.pi*(INNER**2-3000**2)
+        for area, sign, disc in zip(self.area(found), (1, -1), exact, strict=True):
+            self.assertAlmostEqual(-sign*float(area@INTO)/2/disc, 1, 13)
+
+    def test_a_hidden_dip_below_the_inner_sphere_comes_off(self):
+        # All corners of the floor lie above the inner sphere, and its middle below.
+        found = self.rounded((-AWAY, -(INNER-10)), (AWAY, 7e6), (INTO, 2e4), (-INTO, 2e4), (AXIS, 2e4), (-AXIS, 2e4))
+        floor = [disc for disc in found.discs if disc.normal@AWAY < -.99]
+        self.assertEqual([disc.sphere for disc in floor], [OUTER, INNER])
+        self.assertEqual(floor[1].path[0][1][1], 2*math.pi)
+        self.assertAlmostEqual(floor[1].radius, math.sqrt(INNER**2-(INNER-10)**2), 6)
+
+    def test_a_nearly_whole_disc_keeps_its_long_arc(self):
+        # An edge takes 5e-7 rad off a rim, and one that only touches it nothing.
+        whole = (-INTO, -3000), (INTO, 7e6)
+        radius = math.sqrt(OUTER**2-3000**2)
+        found = self.rounded(*whole, (AWAY, radius*math.cos(2.5e-7)))
+        (_, arc), = found.discs[0].path
+        self.assertAlmostEqual((2*math.pi-arc[1])/5e-7, 1, 1)
+        self.assertIsNone(self.rounded(*whole, (AWAY, radius)))                             # nobody can tell
+        self.assertEqual(self.rounded(*whole, (AWAY, radius+1e-3)).discs[0].path[0][1][1], 2*math.pi)
+
+    def test_a_circle_past_a_face_s_corner_is_empty(self):
+        # The face x = 0 comes no nearer than 5.8e6 m to the axis: nothing of it lies in the inner sphere.
+        found = self.rounded(*slab((0, 9e4), (5.8e6, 7e6), (0, 1e5)))
+        self.assertEqual({disc.sphere for disc in found.discs}, {OUTER})
+
+    def test_the_inner_plane_lies_below_the_whole_rim(self):
+        # The rim runs through the lowest point between its corners.
+        found = self.rounded(*slab((0, 9e4), (5e6, 7e6), (-2e6, 2e6)))
+        down, limit = found.solid.planes[-1]
+        lowest = min((-disc.at(np.linspace(start, start+turn, 20001))@down).min() for disc in found.discs
+                     for _, arc in disc.path if arc for start, turn, *_ in [arc])
+        self.assertAlmostEqual(lowest+limit, .001, 5)
+        self.assertTrue(((found.solid.points[found.solid.rings[-1]]**2).sum(1) < INNER**2).all())
+
+    def test_one_that_misses_the_inner_sphere_needs_no_plane(self):
+        found = self.rounded(*slab((0, 9e4), (6e6, 7e6), (0, 1e5)))
+        self.assertEqual(len(found.solid.rings), 6)
+
+    def test_chords_are_short_only_in_reach(self):
+        limits = slab((0, 9e5), (5.6e6, 7e6), (0, 1e6))
+        near, far = self.rounded(*limits).chords, self.rounded(*limits, contacts=((-INTO, -AWAY),)).chords
+        depth, length = (np.abs((near[:, 3:6]-near[:, :3])@w) if w is INTO else np.linalg.norm(near[:, 3:6]-near[:, :3], axis=1)
+                         for w in (INTO, None))
+        within = np.maximum(near[:, :3]@INTO, near[:, 3:6]@INTO) < REACH+1
+        self.assertLess(depth[within].max(), 2000.001)
+        self.assertLess(length[within].max(), 10000.001)
+        self.assertGreater(length[~within].max(), 1e5)
+        self.assertLess(length.max(), 200000.001)
+        self.assertLessEqual(near[:, 6].max(), .1)
+        self.assertEqual(len(far), 0)
+
+    def test_a_cell_holds_its_part_of_the_layer(self):
+        # Against the shell itself: rays from its centre, cut by the limits. A sloping side and one that is gone at the top.
+        record = layer(lambda s: 100*s**2)
+        limits = slab((0, 40000), (5.6e6, 7e6), (-1e5, 2e5), (INTO+.3*AXIS, 7e4), (AWAY+30*INTO, 7.2e6))
+        found = self.rounded(*limits)
+        flat = [(ring, [('a', sign)]) for ring, sign in found.faces]
+        for right, share in ((True, 1.), (False, 1.)):
+            held = contact_cells.heat(record, right, AWAY, INTO, flat)['a']
+            def value(x):
+                radius = np.hypot(x@INTO, x@AWAY)
+                return share*100*(radius/OUTER)**2
+            exact, off = inside(limits, value, INTO, -AXIS, ((0, .0072), (-.036, .018)), 1200)
+            self.assertLess(off, 1e-5*exact)
+            self.assertLess(abs(held-exact), 2*off)
+
+    def test_triangles_in_batches_give_the_same_sums(self):
+        found = self.rounded(*slab((0, 9e5), (5.6e6, 7e6), (0, 1e6)))
+        faces = [(ring, [('a', sign)]) for ring, sign in found.faces]
+        self.assertGreater(sum(len(ring)-2 for ring, _ in faces), 200)
+        whole = contact_cells.heat(layer(lambda s: 40.), True, AWAY, INTO, faces)
+        with patch.object(contact_cells, '_BATCH', 7):
+            self.assertEqual(contact_cells.heat(layer(lambda s: 40.), True, AWAY, INTO, faces), whole)
+
 
 class Through(unittest.TestCase):
     RING = 5711000, 6371000
@@ -241,15 +415,36 @@ class Through(unittest.TestCase):
             speed = float(sum(w*node for w, node in zip(found[face], NODES, strict=True)))*OUTER
             self.assertAlmostEqual(speed/abs(sum((x+np.roll(x, -1))*turns)/6), 1, 9)
 
-    def test_the_sides_of_the_opening_stay_straight(self):
+    def around(self):
+        """The outlines, x and z, of the four faces around an opening, and that opening."""
         near, far, half = 5853500, 6191000, 150000
         rim = [math.sqrt(radius**2-half**2) for radius in self.RING]
         above = [(0, 5711000), (0, 6371000), (rim[1], half), (far, half), (near, half), (rim[0], half)]
         flat = dict(above=above, below=[(x, -z) for x, z in above],
                     inner=[(rim[0], half), (near, half), (near, -half), (rim[0], -half)],
                     outer=[(far, half), (rim[1], half), (rim[1], -half), (far, -half)])
-        self.adds_up({name: np.array([x*AWAY+z*AXIS for x, z in rows]) for name, rows in flat.items()},
-                     (near, far, 2*half))
+        return {name: np.array(rows, float).T[..., None] for name, rows in flat.items()}, (near, far, 2*half)
+
+    def test_the_sides_of_the_opening_stay_straight(self):
+        faces, opening = self.around()
+        self.adds_up({name: x*AWAY+z*AXIS for name, (x, z) in faces.items()}, opening)
+
+    def test_the_sections_cover_the_contact_beside_the_opening_once(self):
+        """The heat of a slope over all that the solve's field reaches at the contact, less the opening."""
+        faces, opening = self.around()
+        record = dict(ring=[_enc(v) for v in self.RING], opening=[_enc(v) for v in opening])
+        away, partitions = np.array([1., 0, 0]), {}
+        contact_cells.through(record, away, AXIS, {k: x*away+z*AXIS for k, (x, z) in faces.items()}, partitions=partitions)
+        patches = list(contact_tiles._contact_patches(record['opening'], partitions, None, None))
+        self.assertEqual({p['target'] for p in patches}, {'above', 'below', 'outer'})
+        x, _, z = contact_field._axes(opening[0]+37500., float(opening[1]), opening[2]/2, 3)
+        slope = lambda x, z: 1+(x-6.2e6)/4e5+z/7e5
+        at = slope(*np.meshgrid(x.x, z.x, indexing='ij'))
+        found = sum(contact_field._section_moment(p['section'](0.), x, z, 0*at, None, slope=at, tan=0.) for p in patches)
+        near, far, length = opening
+        reach = contact_field._AWAY[-1]                 # the shell ends further out
+        true = ((far+reach-near)*(length+2*reach)*slope((near+far+reach)/2, 0.)-(far-near)*length*slope((near+far)/2, 0.))
+        self.assertLess(abs(found/true-1), 1e-9)
 
 
 if __name__ == '__main__':

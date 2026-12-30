@@ -14,7 +14,7 @@ _HALF_MIN_J = Q(1, 2**1075)             # binary64 round-to-nearest-even ties to
 class WallRestartHistory(NamedTuple):
     """Saved multi-interval collar history for LaterTrial.
 
-    The caller supplies ``prior_profile`` and ``birth_entry`` separately.
+    ``prior_profile`` and ``birth_entry`` are supplied separately by ``from_stage``.
     Each saved stage is ~7 kB in JSON (fine for two intervals; cumulative if
     carried across hundreds of intervals).
     """
@@ -153,6 +153,7 @@ class MovingContact(NamedTuple):
     ring: tuple
     opening: tuple | None = None
     new_k: Q | None = None                  # K, at a ridge only
+    birth_ray: tuple | None = None          # from the planet's centre through the boundary, off the poles
 
 
 def moving_contacts(case):
@@ -170,9 +171,12 @@ def moving_contacts(case):
     around = {sphere.network.face_plate(face) for face in footprint.face_ids}
     new_k = {row['lineage']['source_context']['boundary_id']: _q(row['lineage']['physical_temperature_k'])
              for row in case['finite_rows'] if row['kind'] == 'source'}
+    at = dict(zip(sphere.network.vertex_ids, sphere.network.vertex_direction, strict=True))
     return tuple(MovingContact(
         one, (bottom, top), (near, far, north-south) if {one.left_plate_id, one.right_plate_id} == around else None,
-        new_k.get(one.boundary_id)) for one in sphere.network.boundaries)
+        new_k.get(one.boundary_id),
+        # Its ends are poles, and all between lie on one meridian.
+        tuple(Q(float(v)) for v in at[one.vertex_ids[len(one.vertex_ids)//2]])) for one in sphere.network.boundaries)
 
 
 def _side(table, allocated, cells):
@@ -189,7 +193,11 @@ def _side(table, allocated, cells):
 
 
 def _moving_birth(table, contacts, allocated, time_s, mesh_cells):
-    """One record per set of contacts whose plates connect them, as `contact_build.build` takes it."""
+    """One record per set of contacts whose plates connect them, as `contact_build.build` takes it.
+
+    ``equal_joins`` are the plates on either side of each boundary without a layer, as both are equally warm. Every other
+    boundary is in ``active`` or ``retired``.
+    """
     from .contact_build import born
     from .contact_layer import Refused
 
@@ -201,16 +209,17 @@ def _moving_birth(table, contacts, allocated, time_s, mesh_cells):
         for face, _ in row['faces']:
             beside.setdefault(face, []).append(plate)
     kelvin = {plate: _side(table, allocated, own) for plate, own in cells.items()}
-    rows, groups, retired = {}, {}, {}
+    rows, groups, retired, equal_joins = {}, {}, {}, []
     for one in contacts:
         boundary, reason = one.boundary, 'uncertified birth'
         name, pair = boundary.boundary_id, [boundary.left_plate_id, boundary.right_plate_id]
         left, right = (kelvin.get(plate) for plate in pair)
         if left is not None and right is not None:
             if left == right and one.new_k in (None, left):
+                equal_joins.append(pair)
                 continue
             try:
-                rows[name] = born(boundary, kelvin, one.ring, new_k=one.new_k, opening=one.opening)
+                rows[name] = born(boundary, kelvin, one.ring, new_k=one.new_k, opening=one.opening, birth_ray=one.birth_ray)
                 continue
             except Refused as error:
                 reason = str(error)
@@ -232,6 +241,7 @@ def _moving_birth(table, contacts, allocated, time_s, mesh_cells):
         active[key] = dict(
             group_id=key, members=members, age=0, birth_time_s=_enc(Q(time_s)), h_by_cell={},
             provenance=dict(boundary_ids=members), layers={name: rows[name] for name in members},
+            equal_joins=sorted(equal_joins),
             # In the mesh's own order of a face's cells, as `contact_mesh.contact` has them.
             contacts=[[face, 1 if first == rows[name]['plates'][0] else -1] for name in members
                       for face, first in sorted(between.get(frozenset(rows[name]['plates']), ()))])
@@ -336,7 +346,8 @@ def _observe(pair, side, index, background, capacity, loaded=None):
 
 class Unresolved(ValueError):
     """All implicated pairs in a discarded heat trial, keyed by stable pair ID."""
-    def __init__(self, reasons):
+    def __init__(self, reasons, *, details=None):
+        self.failure_details = details
         self.reasons = {pid: tuple(items) for pid, items in reasons.items()}
         super().__init__('UNRESOLVED ' + '; '.join(f"{pid}: {', '.join(items)}"
                                                  for pid, items in self.reasons.items()))
@@ -376,7 +387,7 @@ def naming(active, cell_ids, groups=None):
             for face in owned_faces:
                 if face in error.faces:
                     failures.setdefault(pid, []).append(f'face {face} is not between two cells')
-        raise Unresolved(failures) from error
+        raise Unresolved(failures, details=getattr(error, 'failure_details', None)) from error
     except LayersOutside as error:
         failures = {}
         left = _blame(failures, active, {cell_ids[i] for i in error.cells}, 'heat out of range', groups=groups)
@@ -384,7 +395,7 @@ def naming(active, cell_ids, groups=None):
         for cell in sorted(left):
             for pid in tuple(failures) or active:
                 failures.setdefault(pid, []).append(f'heat out of range beyond the layers at {cell}')
-        raise Unresolved(failures) from error
+        raise Unresolved(failures, details=getattr(error, 'failure_details', None)) from error
 
 
 def _unround(loaded, active, index, combined, capacity):
@@ -436,7 +447,7 @@ def charge(pair, heat, unit_transfer):
 
 
 def prepare(state, cell_ids, values, duration_s, conductivity, volumetric_capacity, *,
-            boundary=None):
+            boundary=None, pending_scores=None, reservoir_j=None):
     """Run a detached trial only. The original enthalpy still belongs to the combined projection."""
     from . import contact_layer as layer
     from .forward_kernel import Layers
@@ -454,7 +465,20 @@ def prepare(state, cell_ids, values, duration_s, conductivity, volumetric_capaci
     initial = _anomaly(static_active)
     moving_hfinal, moving_dp, moving_rpre = {}, {}, {}
     closed, moves = set(), {}
+    rock_bounds = wall_in = None
     for pid, rec in moving_active.items():
+        pending = (pending_scores or {}).get(pid)
+        if pending and pending.get('wall_in_j'):
+            lo, hi = pending['rock_bounds_k']
+            if not 0 < lo <= hi:
+                raise Unresolved({pid: ['invalid collar rock range']})
+            if wall_in is None:
+                wall_in = [Q(0)] * len(cell_ids)
+                rock_bounds = lo, hi
+            else:
+                rock_bounds = min(rock_bounds[0], lo), max(rock_bounds[1], hi)
+            for cell, heat in pending['wall_in_j'].items():
+                wall_in[index[cell]] += heat
         g_fields = groups.get(pid) or {}
         hm = _nonzero_q(g_fields.get('Hmid', {}))
         hf = _nonzero_q(g_fields.get('Hfinal', {}))
@@ -539,7 +563,8 @@ def prepare(state, cell_ids, values, duration_s, conductivity, volumetric_capaci
                 cap_i = Q(capacity[i])
                 if not cap_i:
                     continue
-                floor_j = low * cap_i + delta[i] + min(Q(0), total_hfinal.get(cell, Q(0)) - total_dp.get(cell, Q(0)))
+                lower = min(low, rock_bounds[0]) if wall_in is not None and wall_in[i] < 0 else low
+                floor_j = lower * cap_i + delta[i] + min(Q(0), total_hfinal.get(cell, Q(0)) - total_dp.get(cell, Q(0)))
                 if floor_j <= _HALF_MIN_J:
                     bad_floor.add(cell)
             if bad_floor:
@@ -685,6 +710,9 @@ def prepare(state, cell_ids, values, duration_s, conductivity, volumetric_capaci
                             adj = rpost.get(cell, Q(0)) if is_trench else Q(0)
                             prev = max(prev, abs((remaining_m[i] - adj) / cap_i - birth_k))
                         new_crow['d_' + side] = _enc(prev)
+                    offsets = [*new_crow.pop('offset_history', ()), [new_crow['d_L'], new_crow['d_R']]]
+                    if len(offsets) == rec['age'] <= 2:         # `contact_background` covers no more
+                        new_crow['offset_history'] = offsets
                     updated_layers[cname] = new_crow
                 # Hfinal replaces thermal cells only. Transport already settled signed reservoir holdings.
                 holdings = _coded(moving_hfinal[pid])
@@ -699,8 +727,32 @@ def prepare(state, cell_ids, values, duration_s, conductivity, volumetric_capaci
 
         if failures:
             raise Unresolved(failures)
+        if pending_scores:
+            from . import contact_conducted, contact_prefix
+            for pid, pending in pending_scores.items():
+                rec = after_active[pid]
+                if 'donor_births' in pending:
+                    # Only this group's cells are represented in its own score prefix.
+                    rec['unscored_mesh_k'] = _enc(contact_conducted.unscored_mesh_bound(
+                        pending, state, (after_active[key] for key in moving_active), groups[pid]['capacity_j_k'],
+                        index, remaining_m, capacity, total_hfinal, reservoir_j))
+                mesh_terms, gap = contact_conducted.heat_inputs(
+                    rec, groups[pid], pending['faces'], moves, index, combined, enthalpy, capacity,
+                    exact_caps, background, loaded, remaining_m, moving_rpre[pid], pending['plate_births'])
+                lost, missing = pending['lost'], pending['missing']
+                if lost or missing:
+                    failures[pid] = [f'unmatched score supports ({lost} lost, {missing} missing)']
+                prefix, reason = contact_prefix.assess(pending, mesh_terms, gap,
+                                                       contact_prefix.background(pending, rec))
+                if reason:
+                    failures.setdefault(pid, []).append(reason)
+                else:
+                    rec['score_prefix'] = prefix
+            if failures:
+                raise Unresolved(failures)
         return dict(state, active=after_active)
 
     layer_bg = loaded if moving_active else None
     layer_delta = delta if moving_active else None
-    return loaded, Layers(frozenset(closed), combined, moves, background=layer_bg, delta=layer_delta), finish
+    return loaded, Layers(frozenset(closed), combined, moves, background=layer_bg, delta=layer_delta,
+                          rock_bounds_k=rock_bounds, wall_in_j=wall_in), finish

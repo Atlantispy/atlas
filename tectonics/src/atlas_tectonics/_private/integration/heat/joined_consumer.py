@@ -15,6 +15,7 @@ JSON views follow resources r4. A decoded heat record, and what was borrowed
 from it, is dropped before its view is released.
 """
 from contextlib import ExitStack
+from pathlib import Path
 from dataclasses import dataclass
 import json
 from typing import TYPE_CHECKING, Any, cast
@@ -116,7 +117,9 @@ def forward(owner, step, mesh, *, boundary, absolute_residual_target, execution,
     TIMING.checkpoint('heat-owner-call-bound')
     LIVE_SPATIAL.release_graph(step.graph)
     GEOMETRY._ROTATION_TABLE.clear()        # geometry is finished; a later interval refills what it needs
-    result = I.advance(call, cancel=cancel)
+    catalog = getattr(store, 'catalog_path', None)
+    result = I.advance(call, cancel=cancel,
+                       _failure_dir=None if catalog is None else f'{Path(catalog).parent}-heat-failures')
     receipt = CAS.save(store, result, call, cancel=cancel)
     with HEAT_COLD.ledger_access(result._snapshot, budget=call._budget, cancel=cancel, resources=R) as decoded:
         meta = decoded.value

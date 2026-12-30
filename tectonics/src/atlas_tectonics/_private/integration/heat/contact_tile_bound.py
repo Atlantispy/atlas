@@ -105,7 +105,7 @@ def _corner(moves, shift):
 
 
 def tile_terms(name, layer, interior, top, turn, booked, faces, collar_index, *, some=None):
-    """`contact_score.outputs` takes this as ``terms``. ``top`` and ``turn`` are as in `contact_reach.field_terms`,
+    """`contact_score.finish_outputs` takes this as ``terms``. ``top`` and ``turn`` are as in `contact_reach.field_terms`,
     and ``some`` is `contact_reach.first`'s."""
     if layer['age']:
         raise Refused('the tiles were only bounded for the first interval')

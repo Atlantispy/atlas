@@ -28,7 +28,7 @@ class ContactRemap(unittest.TestCase):
             rows = claims(age, wall, crossing, inward, outward)
             ports = {key[2]: Port(Q(2), (), dict(face_id='native'), sign, port, (('w', sign*owners[0][1]),))
                      for key, sign, port in [(outward, 1, 'out'), (inward, -1, 'in')]}
-            return rows, supports(rows, {'w': (side(-age), owners)}, ports, {}), outward, inward
+            return rows, supports(rows, {'w': (side(-age), owners)}, ports), outward, inward
 
         first, old, out, back = interval(1, 'a', [('a', -1), ('collar', 1)])
         first[out]['scale_j'] = Q(7)
@@ -52,24 +52,35 @@ class ContactRemap(unittest.TestCase):
         owners = [('c', 1), ('p', -1)]
         face = side(-1), owners
         faces = dict(w=face, gone=face, v=face, new=(side(-1, 7), owners))
-        old = supports(first, faces, {}, {})
-        current = supports(rows, faces, {}, {})
+        old = supports(first, faces, {})
+        current = supports(rows, faces, {})
         match = remap(rows, score.judge(first), old, current, {'c': 'c', 'p': None})
         self.assertEqual((match.lost, match.missing), (set(first), set(rows)))
         self.assertFalse(any(row['passed'] for row in score.judge(rows, match.before).values()))
         match = remap(rows, score.judge(first), old, current, None)
         self.assertEqual((match.lost, match.missing), ({gone}, {new}))
 
-    def test_an_unpaid_second_segment_also_prevents_a_sink_match(self):
-        route = 'seg', 'p', 'finite-stock:sink'
-        key = 't', 'outlet', route
-        first, rows = claims(1, key), claims(2, key)
-        rocks = {route: Q(1), ('empty', *route[1:]): Q(0)}
-        old = supports(first, {}, {}, rocks)
-        self.assertFalse(remap(rows, score.judge(first), old, supports(rows, {}, {}, rocks), None).missing)
-        current = supports(rows, {}, {}, rocks | {('other', *route[1:]): Q(2)})
-        match = remap(rows, score.judge(first), old, current, None)
-        self.assertEqual((match.lost, match.missing), ({key}, {key}))
+    def test_outlets_follow_their_trench_sink_across_renames_and_splits_but_not_gaps(self):
+        sink = 't', 'sink', None
+        old_out = 't', 'outlet', ('seg1', 'p', 'finite-stock:sink')
+        new_out = 't', 'outlet', ('seg2', 'orphan', 'finite-stock:sink')
+        split_out = 't', 'outlet', ('seg3', 'orphan', 'finite-stock:sink')
+        # 0 payers in interval 1 -> new face ID, parentless cell, and split outlet in interval 2
+        b1 = score.judge(claims(1, sink))
+        r2 = claims(2, sink, new_out, split_out)
+        m2 = remap(r2, b1, {}, supports(r2, {}, {}), {'p': None})
+        self.assertEqual((m2.lost, m2.missing), (set(), set()))
+        # Payers in interval 1 -> 0 payers in interval 2 (ignored past outlets are not copied into mapped).
+        b1p = score.judge(claims(1, sink, old_out))
+        r2z = claims(2, sink)
+        m2z = remap(r2z, b1p, supports(claims(1, sink, old_out), {}, {}), {}, {'p': None})
+        self.assertEqual((m2z.lost, m2z.missing), (set(), set()))
+        self.assertNotIn(old_out, m2z.before)
+        # Without a mapped sink row, outlet rows are not matched; age gaps stay unresolved.
+        m_no_sink = remap(claims(2, new_out, split_out), score.judge(claims(1, old_out)), {}, {}, {'p': None})
+        self.assertEqual((m_no_sink.lost, m_no_sink.missing), ({old_out}, {new_out, split_out}))
+        m_gap = remap(claims(3, sink, new_out), b1p, {}, {}, None)
+        self.assertEqual((m_gap.lost, m_gap.missing), ({sink, old_out}, {sink, new_out}))
 
     def test_a_duplicate_native_destination_cannot_copy_a_prefix(self):
         a, b = [('t', 'stream', (face, 'c', 'd')) for face in ('a', 'b')]
@@ -77,8 +88,8 @@ class ContactRemap(unittest.TestCase):
         ports = {a[2]: port, b[2]: port}
         for past, live in [([a], [a, b]), ([a, b], [a])]:
             first, rows = claims(1, *past), claims(2, *live)
-            match = remap(rows, score.judge(first), supports(first, {}, ports, {}),
-                          supports(rows, {}, ports, {}), None)
+            match = remap(rows, score.judge(first), supports(first, {}, ports),
+                          supports(rows, {}, ports), None)
             self.assertEqual((match.lost, match.missing), (set(past), set(live)))
 
     def test_a_changed_native_direction_or_support_cannot_inherit_by_name(self):
@@ -87,10 +98,10 @@ class ContactRemap(unittest.TestCase):
         first, rows = claims(1, key), claims(2, key)
         port = Port(Q(1), (), dict(face_id='native'), 1, 'out', (('w', 1),))
         faces = {'w': (side(-1), ()), 'new': (side(-1, 7), ())}
-        old = supports(first, faces, {route: port}, {})
+        old = supports(first, faces, {route: port})
         for changed in (port._replace(sign=-1), port._replace(patches=(('new', 1),)), port._replace(patches=()),
                         port._replace(patches=(('w', 1), ('new', 1)))):
-            current = supports(rows, faces, {route: changed}, {})
+            current = supports(rows, faces, {route: changed})
             match = remap(rows, score.judge(first), old, current, None)
             self.assertEqual((match.lost, match.missing), ({key}, {key}))
 
@@ -103,7 +114,7 @@ class ContactRemap(unittest.TestCase):
             faces = {name: ([(x, y, 150) for x in (5, 6) for y in (-age*x, -150)], [('c', 1), ('p', -1)])
                      for name in names}
             port = Port(Q(1), (), dict(face_id='native'), 1, 'out', tuple((name, 1) for name in names))
-            return rows, supports(rows, faces, {stream[2]: port}, {})
+            return rows, supports(rows, faces, {stream[2]: port})
 
         first, old = interval(1, ['old'])
         rows, current = interval(2, ['new'])
@@ -121,7 +132,7 @@ class ContactRemap(unittest.TestCase):
         port = Port(Q(1), (), dict(face_id='native'), 1, 'out', (('w', 1),))
 
         def support(claim, corners):
-            return supports(claim, {'w': (corners, [('c', 1), ('p', -1)])}, {stream[2]: port}, {})
+            return supports(claim, {'w': (corners, [('c', 1), ('p', -1)])}, {stream[2]: port})
 
         def end(y):
             return [(x, y, z) for x in (5, 6) for z in (0, 150)]
@@ -131,12 +142,36 @@ class ContactRemap(unittest.TestCase):
                 match = remap(rows, before, support(first, old), support(rows, new), None)
                 self.assertEqual((match.lost, match.missing), (set(first), set(rows)))
 
+    def test_a_renamed_basal_cut_and_an_ended_wall_route(self):
+        basal = 't', 'stream', ('b', 'finite-stock:base', 'p')
+        out = 't', 'stream', ('o', 'c', 'p')
+        back = 't', 'stream', ('i', 'p', 'c')
+
+        def step(age, keys, cut='u', native='n'):
+            rows = claims(age, *keys)
+            ports = {basal[2]: Port(Q(1), (), None, None, None, ((cut, -1),)),
+                     out[2]: Port(Q(1), (), dict(face_id=native), 1, 'w', (('w', 1),)),
+                     back[2]: Port(Q(1), (), dict(face_id='n'), -1, 'w', (('w', -1),))}
+            return rows, supports(rows, {'w': (side(-1), [('c', 1), ('p', -1)])}, ports)
+
+        first, old = step(1, (basal, out, back))
+        before = score.judge(first)
+        for keys, how, lost, missing in (
+                ((basal, back), dict(cut='v'), set(), set()),
+                ((basal,), {}, {out, back}, set()),
+                ((basal, out, back), dict(native='m'), {out}, {out})):
+            with self.subTest(keys=keys, **how):
+                rows, now = step(2, keys, **how)
+                match = remap(rows, before, old, now, None)
+                self.assertEqual((match.lost, match.missing), (lost, missing))
+                self.assertIs(match.before[basal], before[basal])
+
     def test_multiple_basal_cuts_cannot_carry_a_prefix(self):
         route = 'cut', 'finite-stock:base', 'p'
         key = 't', 'stream', route
         first, rows = claims(1, key), claims(2, key)
         port = Port(Q(1), (), None, None, None, (('u', -1), ('v', -1)))
-        support = supports(first, {}, {route: port}, {})
+        support = supports(first, {}, {route: port})
         self.assertEqual(remap(rows, score.judge(first), support, support, None).missing, {key})
 
     def test_cells_keep_the_worst_error_and_no_result_bridges_an_age_gap(self):

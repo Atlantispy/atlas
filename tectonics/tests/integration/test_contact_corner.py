@@ -2,6 +2,7 @@
 from fractions import Fraction as Q
 import math
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 import numpy as np
@@ -82,7 +83,7 @@ class Corner(unittest.TestCase):
             flow.incoming = lambda wall, point, part, clock: np.full(len(wall), 1550.)
             found = rock(flow, {KEY: port(3e-6*SIDE**2/2*ALONG, ('collar', 1), *OUT, 1)}, turned=lambda f: TURN*f)
             face, _ = found.through[found.streams.ports[KEY].native['face_id']]
-            return K.carried(found, face, (0, 1))[1]/(C*100)
+            return K.carried(found, face, 0)[1]/(C*100)
         # The speed at the wall itself is kept. A path is this far from it, over the time that it is in the collar.
         slope = 45/150000
         more = slope/2*math.sqrt(4*D/math.pi)*math.pi/2/math.sqrt(4*math.pi*D)*.8
@@ -140,16 +141,14 @@ class Corner(unittest.TestCase):
             got = np.array(K._bends(start, turn, left, (0.,)*len(left), inner))/(wide*wide*bend, root)
             self.assertTrue(np.all((got >= 1-1e-12) & (got < 1.001)), got)
 
-    def test_points_are_charged_by_how_much_the_share_bends(self):
-        """By Jackson's constant for the polynomials that both sums have exactly, for all that crosses either way."""
-        y, z = LINE[:, None, None], LINE[None, :, None]
-        for change, part, want in ((0., 1., 1.), (1.05, .475, 1+2*.05*3/.475)):
-            flows, errors = [field(15., -4e-6*SIDE*y*(1+change*z))], []
-            for bends in ((0., 0.), (1., 0.), (0., 1000.)):
-                with mock.patch.object(K, '_bends', lambda *a, bends=bends: bends):
-                    errors.append(self.carried(flows, (TURN,), before=None, m3=part*4e-6*SIDE**2/2*ALONG)[1])
-            for error, most in ((errors[1], 1/(30*29)), (errors[2], 1000/(505*504))):
-                self.assertAlmostEqual((error-errors[0])/(math.pi**2/8*most)/want, 1, 6)
+    def test_places_are_charged_by_how_much_the_share_bends(self):
+        """An eighth of the second slope, by the part between two of them squared."""
+        flows, errors = [field(15., -4e-6*SIDE*LINE[:, None, None])], []
+        for bends in ((0., 0.), (1., 0.), (0., 1000.)):
+            with mock.patch.object(K, '_bends', lambda *a, bends=bends: bends):
+                errors.append(self.carried(flows, (TURN,), before=None)[1])
+        for error, most in ((errors[1], 1/K.PARTS**2), (errors[2], 1000/K.ROOTS**2)):
+            self.assertAlmostEqual((error-errors[0])/(most/8), 1, 6)
 
     def test_the_numbers_in_the_bound(self):
         """Two walks at p and q of the time since are on the same side of the wall more often than not, by rho."""
@@ -241,7 +240,7 @@ class Corner(unittest.TestCase):
         """The heat of each m3 and the most it is out by, of the contrast, on the outer wall left of y = 0."""
         found = trench(flows, {KEY: port(m3 or 4e-6*SIDE**2/2*ALONG, ('collar', 1), *OUT, 1)}, {}, turns, tops)
         face, _ = found.through[found.streams.ports[KEY].native['face_id']]
-        return [v/(C*100) for v in K.carried(found, face, (0, 1), before)]
+        return [v/(C*100) for v in K.carried(found, face, 0, before)]
 
     def test_the_second_interval_by_the_means_over_the_face(self):
         """Rock goes out evenly faster away from y = 0. The heat is what `share` has at each place, weighted by that."""
@@ -269,7 +268,10 @@ class Corner(unittest.TestCase):
             b, c, w = (abs(v).max() for v in (b, c, way))
             a = b+c
             steep = sum((b*math.sqrt(t))**n*math.sqrt(math.pi)/gamma((n+1)/2) for n in range(60))
-            want = (b0*b0*(.03827*y_+.014602*abs(w0)*t)+(2*abs(b0)*db+db*db)*(.282095*y_+.691796*w*t)+b0*b0*.691796*dw*t)*math.sqrt(t)
+            if db <= abs(b0):                           # b never turns round
+                want = b*b*(.03827*y_+.014602*abs(w0)*t+.691796*dw*t)*math.sqrt(t)
+            else:
+                want = (b0*b0*(.03827*y_+.014602*abs(w0)*t)+(2*abs(b0)*db+db*db)*(.282095*y_+.691796*w*t)+b*b*.691796*dw*t)*math.sqrt(t)
             want += .1250001*(a*a-b*b)*t+(a*a-b*b)*b*.691796*t**1.5+b**3*(.750001*y_*t+2*.895497*w*t*t)
             want += .895497*(a*b*steep*t)**2+(a*steep)**4*t*t/4
             shift = (12., 12.)[:len(l)]                 # all may go along with the right plate
@@ -283,7 +285,7 @@ class Corner(unittest.TestCase):
             if n == 2:                                  # over one to two intervals, in heat up to 1.5 times as steep
                 self.assertTrue(1 < (metre-none)*math.sqrt(4*math.pi*D)/2 < 1.5*math.sqrt(2))
             slope = 45/150000
-            self.assertGreater(self.carried([flow(45.)]*n, (TURN,)*n)[1]-none, 1.2*n*slope/4)
+            self.assertGreater(self.carried([flow(45.)]*n, (TURN,)*n)[1]-none, 2*n*slope/(3*math.pi))     # twice what it does
 
     def test_nothing_is_known_once_the_contact_is_back(self):
         """Then the strip is on both sides of y = 0, though rock goes out all over it."""
@@ -293,13 +295,100 @@ class Corner(unittest.TestCase):
             self.carried([even]*2, (TURN, -1.5*TURN), m3=area)
 
     def test_a_contact_that_comes_part_of_the_way_back(self):
-        """The face is widest at the start. Rock that comes in there, past where the contact ends up, is charged too."""
+        """The face is widest at the start. What goes one way is weighted where it goes, between y = 0 and where the contact is."""
         wide, slow = -FAR*math.tan(TURN), 1e-4
         ways = SIDE/wide                                # and out again far away, so that the face as a whole gives rock
-        flow = lambda part: field(15., slow*(part+ways*LINE+2/ways*(ways*LINE)**2)[:, None, None])
-        some, all_ = (self.carried([flow(part)]*2, (TURN, -.75*TURN), m3=slow*SIDE*ALONG*(part+ways/6))[1] for part in (.9, 1.))
-        # In the part that is left, 1-3f/4 of the widest at the time f, .1 comes in at most and .9 less its middle goes out.
-        self.assertGreater(some-all_, .99*.1*.625/(.9*.625-.21875))
+        flows = [field(15., slow*(.9+ways*LINE+2/ways*(ways*LINE)**2)[:, None, None])]*2
+        found = trench(flows, {KEY: port(slow*SIDE*ALONG*(.9+ways/6), ('collar', 1), *OUT, 1)}, {}, (TURN, -.75*TURN))
+        face, _ = found.through[found.streams.ports[KEY].native['face_id']]
+        right, scale = [-wide, .75*wide], FAR/6191000.
+        speeds = [v+TOP*scale for v in right], right, [15., 15.]
+        for way in (0, 1):
+            warm, _ = K.carried(found, face, way, 0., way=way)
+            total = net = 0.
+            for f in (np.arange(60)+.5)/60:
+                here = wide*(1-.75*f)
+                y = -here*(np.arange(400)+.5)/400
+                flow = np.maximum((1-2*way)*face.speed(np.full(400, FAR), y, np.full(400, -SIDE/2)), 0.)*here
+                total += (flow*K.share(y+here, f, *speeds)).sum()
+                net += flow.sum()
+            self.assertAlmostEqual(warm/(C*100)+way, total/net, 4)
+
+    def test_speeds_that_change_beside_the_wall(self):
+        """A slope of the inside speed adds 1/3pi of itself at the wall if it is across it, and next to nothing along it. Both
+        are held, and the second isn't charged as if it were the first."""
+        flow = lambda across=0., along=0.: field(15.+across*(LINE-1)+along*LINE[:, None, None], -4e-6*SIDE*LINE[:, None, None])
+        for n in (1, 2):
+            none, across, along = (self.carried([flow(*v)]*n, (TURN,)*n)[1] for v in ((), (1500.,), (0., -1500.)))
+            real = n*1500/SIDE/(3*math.pi)
+            self.assertTrue(real < across-none < 2.5*real, (across-none)/real)
+            self.assertTrue(.08*real < along-none < 1.7*real, (along-none)/real)
+
+    def test_the_rock_that_comes_in_beside_the_contact(self):
+        """The strip gets rock from the right plate, and the other half of the block too as far as it comes in."""
+        y = LINE[:, None, None]
+        flows = [field(15., -4e-6*SIDE*y), field(15., 4e-6*(SIDE*y*(1+2*y)-60.))]
+        for cell, net in ((1, SIDE/6-60.), (5, SIDE*7/6-60.)):         # more goes out further away
+            signed = 4e-6*net*SIDE*ALONG
+            found = trench(flows, {'in': port(1e6, ('plate', 'right'), 'z1', cell, None, -1, signed)}, {}, (TURN, TURN))
+            face, _ = found.through[found.streams.ports['in'].native['face_id']]
+            self.assertIsNotNone(K.carried(found, face, 1, 0., way=1, beside=cell == 5))
+            book = found.book(0.)
+            self.assertTrue(book.bound['in'])
+            self.assertTrue(-.56 < float(book.m['in'])/(C*100*1e6) < -.48)
+            self.assertLess(book.error_j['in'], HEAT_CAPACITY*100*10**6/100)
+
+    def test_rock_beside_the_contact_is_taken_off_the_rest(self):
+        """The left plate's rock comes in through the same face as the strip's: both together have the heat of the face."""
+        for n in (1, 2):
+            net, strip = 4e-6*SIDE**2/2*ALONG, 4e-6*ALONG*(FAR*math.tan(TURN))**2*(1/6 if n == 1 else 7/6)
+            ports = {'main': port(net-strip, ('plate', 'left'), 'z1', 1, None, -1, -net),
+                     'strip': port(strip, ('plate', 'right'), 'z1', 1, None, -1, -net)}
+            found = trench([field(15., 4e-6*SIDE*LINE[:, None, None])]*n, ports, {}, (TURN,)*n)
+            face, _ = found.through[found.streams.ports['main'].native['face_id']]
+            book = found.book(0. if n > 1 else None)
+            self.assertTrue(book.bound['strip'])
+            above = HEAT_CAPACITY*100*ports['strip'].volume_m3      # the right plate's rock, from the left one's temperature
+            self.assertAlmostEqual(float(book.m['main']+book.m['strip']+above)/float(HEAT_CAPACITY*Q(face.heat[1])), 1, 12)
+            self.assertLess(book.error_j['strip'], above/20)
+
+    def test_a_fast_way_through_the_wall_costs_more(self):
+        """A grid solution of this flow is .00412 off. Rock that comes 520 m an interval has been where the slope is worse."""
+        turns = (-3.12e-6, -1.02e-6)
+        flows = [field(FAR*math.tan(turn)-1180.*(LINE-1), -4e-6*SIDE*LINE[:, None, None]+520.) for turn in turns]
+        self.assertGreater(self.carried(flows, turns, tops=(0., 0.), m3=(4e-6*SIDE/2+520.)*SIDE*ALONG)[1], .00412)
+
+    def test_slopes_count_where_the_rock_goes(self):
+        """More rock goes at the lower end along z. A slope costs more there than at the other end, also if it is only along y
+        and turns round at y = 0. And with few places the means are charged for more than they miss."""
+        y, z, x = LINE[:, None, None], LINE[None, :, None], LINE[None, None, :]
+        out = -4e-6*SIDE*y*(.1-.9*z)
+        error = lambda along: self.carried([field(along, out)]*2, (TURN,)*2, m3=4e-6*SIDE**2/2*.55*ALONG)
+        even = error(15.)
+        for slope in (900.*(x-1), 900.*y*y):
+            low, high = (error(15.+slope*part)[1]-even[1] for part in (z*z, (1-abs(z))**2))
+            self.assertGreater(low, 1.8*high)
+        over = K._collar(field(900.*(x-1)*z), 1)[4]                  # paths reach the part next to theirs
+        self.assertAlmostEqual(over[-2]/over[-1], 1, 12)
+        self.assertGreater(over[-2], 1.01*over[-3])
+        with mock.patch.object(K, 'PLACES', 32):
+            few = error(15.)
+        self.assertLess(abs(few[0]-even[0]), few[1]-even[1])
+
+    def test_a_flow_that_only_its_hull_lets_out(self):
+        """A coarse part's hull may be over nil where the rock never goes that way. Then no rock ends anywhere."""
+        tile = SIDE
+        half = .5/(4*int(tile/math.sqrt(D)))
+        face = SimpleNamespace(span=((FAR,)*2, (0., tile), (-ALONG, 0.)), speed=lambda x, y, z: -(y/tile-half)**2-half**2/2)
+        self.assertEqual(K._end(face, 0, FAR, tile), 0.)
+
+    def test_slopes_count_while_the_contact_is_past(self):
+        """Rock goes out near one end along z, and further from y = 0 at the other. The contact gets there late, so what goes
+        there counts less, and the slope at the first end more. By all of the flow it was .019."""
+        s, wide = np.array([0., .5, 1., 1., 1.])[None, :, None], abs(FAR*math.tan(TURN))
+        out = 1e-3*(s-.12)*(s-1)/.12*(1+1.25*SIDE/wide*LINE[:, None, None])
+        net = 1e-3*(1/3-.56+.12)/.12*(1-.625*SIDE/wide)*SIDE*ALONG
+        self.assertGreater(self.carried([field(FAR*math.tan(TURN)+15e3*(LINE-1)*(1-s/.6)**2, out)], (TURN,), (0.,), None, net)[1], .025)
 
     def test_what_the_second_interval_costs(self):
         """More than the first, and more again for each thing that its past or its flow can have done worse."""
@@ -313,21 +402,20 @@ class Corner(unittest.TestCase):
                                    ([field(15., -4e-6*SIDE*y+3.), flow()], (TURN, TURN), {})):
             self.assertGreater(self.carried(flows, turns, **more)[1], 1.05*even)
 
-    def test_rock_that_comes_back_in_is_charged(self):
-        """A little of it, at the end of the face. The mean is over what goes out."""
+    def test_rock_that_comes_back_in_is_apart(self):
+        """What goes one way isn't charged for what goes the other way, but more goes at one end then."""
         y, z = LINE[:, None, None], LINE[None, :, None]
         error = {}
-        for change, part in ((0., 1.), (.99, .505), (1.05, .475)):
+        for change in (0., .99, 1.05):
             flow = BirthSheet(field(15., -4e-6*SIDE*y*(1+change*z)), LAYER, None)
             flow.incoming = lambda wall, point, part, clock: np.full(len(wall), 1550.)
-            found = rock(flow, {KEY: port(part*4e-6*SIDE**2/2*ALONG, ('collar', 1), *OUT, 1)}, turned=lambda f: TURN*f)
+            found = rock(flow, {KEY: port(4e-6*SIDE**2/2*ALONG*(1-change/2), ('collar', 1), *OUT, 1)}, turned=lambda f: TURN*f)
             face, _ = found.through[found.streams.ports[KEY].native['face_id']]
-            error[change] = K.carried(found, face, (0, 1))[1]/(C*100)
-        self.assertLess(error[.99]-error[0.], .001)
-        self.assertGreater(error[1.05]-error[0.], .05/3*.05/2/.476)     # what comes back, for each m3 that goes out
+            error[change] = K.carried(found, face, 0)[1]/(C*100)
+        self.assertTrue(error[0.] < error[.99] < error[1.05] < error[0.]+2e-4)
 
     def test_no_split_where_it_is_not_certain(self):
-        """Rock that comes back in, a trench too fast for the bound, a contact that turns back past y = 0, and a second
+        """A trench too fast for the bound, a contact that turns back past y = 0, and a second
         interval if nobody says what the projection did in the first. From the third on nothing is known."""
         def book(along, rate, part=1., turns=(TURN,), before=None):   # ``part`` of the even flow is left in all
             front, net = FAR*math.tan(TURN), part*4e-6*SIDE**2/2*ALONG
@@ -336,11 +424,10 @@ class Corner(unittest.TestCase):
             ports = {'main': port(net-small, ('collar', 1), 'z1', 1, None, 1, net),
                      'small': port(small, ('collar', 1), 'z1', 1, None, 1, net)._replace(patches=(('cut', 1),))}
             return trench([field(along, rate)]*len(turns), ports, {'cut': (ring, ())}, turns).book(before), HEAT_CAPACITY*100*Q(small)
-        y, z = LINE[:, None, None], LINE[None, :, None]
-        out = -4e-6*SIDE*y
+        out = -4e-6*SIDE*LINE[:, None, None]
         for case in ((15., out), (15., out, 1., (TURN, TURN), 0.)):
             self.assertNotEqual(book(*case)[0].m['small'], 0)
-        for case in ((15., out*(1+1.5*z), .25), (900., out), (15., out, 1., (TURN, TURN)), (15., out, 1., (TURN,)*3, 0.),
+        for case in ((900., out), (15., out, 1., (TURN, TURN)), (15., out, 1., (TURN,)*3, 0.),
                      (15., out, 1., (TURN, -2*TURN), 0.)):
             found, full = book(*case)
             self.assertEqual((found.m['small'], found.error_j['small']), (0, full))

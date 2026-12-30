@@ -5,6 +5,2012 @@
   "coverage_evidence": [],
   "checks": [
     {
+      "id": "atlas.profiling.step-summary",
+      "module": "tectonics/tests/integration/test_profile_tree_r1.py",
+      "entry_point": "StepSummary",
+      "purpose": "Check completed and failed stage totals, sampled tree peaks and missing or interrupted sample streams.",
+      "process": "Stage timing",
+      "owner": "Shared execution",
+      "consumers": ["run_fresh_interval", "run_prepared_restart"],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Synthetic guard samples and an injected workload failure in temporary directories.",
+      "classification_refs": ["docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"],
+      "execution": {"stages": ["unit tests"], "trigger": "Changes to timing boundaries or guard sample alignment.", "release_state": "NOT_APPLICABLE", "debug_state": "NOT_APPLICABLE", "control": "unittest"},
+      "on_failure": "Correct attribution or failure isolation before using the step table.",
+      "affected_by": ["profiling.Recorder", "profiling.collect", "check3_recording.GuardSamples"],
+      "evidence": ["tectonics/tests/integration/test_profile_tree_r1.py#StepSummary"],
+      "cost_note": "Two short recorder sessions with no scientific work."
+    },
+    {
+      "id": "atlas.s8.a_group_is_refused_when_another_groups_payment_cools_it_too_far",
+      "module": "tectonics/tests/integration/test_review_cold.py",
+      "entry_point": "Groups.test_a_group_is_refused_when_another_groups_payment_cools_it_too_far",
+      "purpose": "Check refusal when another group consumes the available heat.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact group disposition"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline integration regression with a test double.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_review_cold"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Contact proof post-record consumption"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_review_cold.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.joined_consumer_evicts_graph_in_forward_and_reloads_in_finish",
+      "module": "tectonics/tests/integration/test_mpq_hot_paths.py",
+      "entry_point": "MpqHelperAndTrapTests.test_joined_consumer_evicts_graph_in_forward_and_reloads_in_finish",
+      "purpose": "Check graph eviction in forward and restoration in finish.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Joined heat consumer"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline integration regression with a test double.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_mpq_hot_paths"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Joined heat advance call signature"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_mpq_hot_paths.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.c2_narrow_seam_change_by_stage",
+      "module": "tectonics/tests/integration/test_contact_later_far_walls.py",
+      "entry_point": "LaterFarWalls.test_narrow_seam_change_by_stage",
+      "purpose": "Check stage contributions to a narrow seam and opposite-sign jumps.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression for stagewise far-wall heat limits.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_later_far_walls"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Far-wall stage bounds"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_later_far_walls.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.c3_rescaling_intervals_with_the_same_history_information",
+      "module": "tectonics/tests/integration/test_contact_stream_error.py",
+      "entry_point": "Field.test_rescaling_intervals_with_the_same_history_information",
+      "purpose": "Check interval rescaling with matched path and contents estimators and a global field ceiling.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression for stream limits.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_stream_error"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Stream speed and path bounds"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_stream_error.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.c3_each_error_grows_by_its_own_power",
+      "module": "tectonics/tests/integration/test_contact_stream_error.py",
+      "entry_point": "Field.test_each_error_grows_by_its_own_power",
+      "purpose": "Check physical growth powers across adjacent intervals with matched history.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression for stream limits.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_stream_error"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Stream speed and path bounds"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_stream_error.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.c3_turning_runs_cover_isolated_sheet_points",
+      "module": "tectonics/tests/integration/test_contact_stream_error.py",
+      "entry_point": "Contents.test_turning_runs_cover_isolated_sheet_points",
+      "purpose": "Check the turning allowance against isolated sheet quadrature on split panels.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression for stream limits.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_stream_error"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Stream speed and path bounds"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_stream_error.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.c3_rock_that_turns_round_at_the_base_counts_by_the_time_it_had",
+      "module": "tectonics/tests/integration/test_contact_motion.py",
+      "entry_point": "Path.test_rock_that_turns_round_at_the_base_counts_by_the_time_it_had",
+      "purpose": "Distinguish shear from acceleration on a returning path.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression for stream limits.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_motion"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Stream speed and path bounds"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_motion.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.c3_each_part_on_the_contact",
+      "module": "tectonics/tests/integration/test_contact_stream_error.py",
+      "entry_point": "Field.test_each_part_on_the_contact",
+      "purpose": "Compare unit-speed area and edge charges against noise moments.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression for stream limits.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_stream_error"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Stream speed and path bounds"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_stream_error.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.c3_the_figures_of_a_past_that_differs",
+      "module": "tectonics/tests/integration/test_contact_stream_error.py",
+      "entry_point": "Field.test_the_figures_of_a_past_that_differs",
+      "purpose": "Include earlier curvature in the widened face box.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression for stream limits.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_stream_error"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Stream speed and path bounds"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_stream_error.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.c3_what_can_come_back_in_one_flow",
+      "module": "tectonics/tests/integration/test_contact_stream_error.py",
+      "entry_point": "Contents.test_what_can_come_back_in_one_flow",
+      "purpose": "Check the return volume using a local acceleration and global travel.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression for stream limits.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_stream_error"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Stream speed and path bounds"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_stream_error.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.c2_wedge_drift_bound_and_sign_changing_edge",
+      "module": "tectonics/tests/integration/test_contact_later_far_walls.py",
+      "entry_point": "LaterFarWalls.test_wedge_drift_bound_and_sign_changing_edge",
+      "purpose": "Check reflected-edge heat bounds and stagewise signs with opposing velocities.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression for stagewise far-wall heat limits.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_later_far_walls"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Far-wall stage bounds"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_later_far_walls.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.c2_strays_and_most_factor",
+      "module": "tectonics/tests/integration/test_contact_later_far_walls.py",
+      "entry_point": "LaterFarWalls.test_strays_and_most_factor",
+      "purpose": "Charge stray heat using the full horizon while counting each remaining horizon.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression for stagewise far-wall heat limits.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_later_far_walls"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Far-wall stage bounds"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_later_far_walls.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.c2_linear_speed_1d_and_n_rescaling_invariance",
+      "module": "tectonics/tests/integration/test_contact_later_far_walls.py",
+      "entry_point": "LaterFarWalls.test_linear_speed_1d_and_n_rescaling_invariance",
+      "purpose": "Check linear drift and invariance under equal-stage time rescaling.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression for stagewise far-wall heat limits.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_later_far_walls"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Far-wall stage bounds"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_later_far_walls.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.g1_a_contact_that_leaves_the_block_is_refused",
+      "module": "tectonics/tests/integration/test_contact_reach.py",
+      "entry_point": "Terms.test_a_contact_that_leaves_the_block_is_refused",
+      "purpose": "Include the turn in relative travel when deciding collar coverage.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression for contact history and tile estimates.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_reach"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Relative travel or reach refusal"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_reach.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.c4_speeds_that_change_near_the_wall_cost_more",
+      "module": "tectonics/tests/integration/test_contact_corner.py",
+      "entry_point": "Corner.test_speeds_that_change_near_the_wall_cost_more",
+      "purpose": "Check the effect of nonuniform wall velocities.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression for contact corner bookings.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_corner"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Outer wall flow and contact heat"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_corner.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.c4_places_are_charged_by_how_much_the_share_bends",
+      "module": "tectonics/tests/integration/test_contact_corner.py",
+      "entry_point": "Corner.test_places_are_charged_by_how_much_the_share_bends",
+      "purpose": "Check interpolation against share curvature.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression for contact corner bookings.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_corner"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Outer wall flow and contact heat"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_corner.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.c4_the_rock_between_the_contact_and_the_middle_goes_to_the_other_plate",
+      "module": "tectonics/tests/integration/test_contact_corner.py",
+      "entry_point": "Corner.test_the_rock_between_the_contact_and_the_middle_goes_to_the_other_plate",
+      "purpose": "Check transfers between the moving contact and the middle.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression for contact corner bookings.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_corner"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Outer wall flow and contact heat"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_corner.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.c4_the_whole_bound_for_even_speeds",
+      "module": "tectonics/tests/integration/test_contact_corner.py",
+      "entry_point": "Corner.test_the_whole_bound_for_even_speeds",
+      "purpose": "Check the error envelope for uniform velocities.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression for contact corner bookings.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_corner"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Outer wall flow and contact heat"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_corner.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.c4_what_isnt_known_of_the_speeds_counts_for_the_time_since_birth",
+      "module": "tectonics/tests/integration/test_contact_corner.py",
+      "entry_point": "Corner.test_what_isnt_known_of_the_speeds_counts_for_the_time_since_birth",
+      "purpose": "Account for past speed uncertainty.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression for contact corner bookings.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_corner"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Outer wall flow and contact heat"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_corner.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.c4_a_contact_that_comes_part_of_the_way_back",
+      "module": "tectonics/tests/integration/test_contact_corner.py",
+      "entry_point": "Corner.test_a_contact_that_comes_part_of_the_way_back",
+      "purpose": "Compare a returning contact with direct integration.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression for contact corner bookings.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_corner"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Outer wall flow and contact heat"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_corner.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.c4_speeds_that_change_beside_the_wall",
+      "module": "tectonics/tests/integration/test_contact_corner.py",
+      "entry_point": "Corner.test_speeds_that_change_beside_the_wall",
+      "purpose": "Compare slope costs with first order.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression for contact corner bookings.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_corner"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Outer wall flow and contact heat"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_corner.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.c4_the_rock_that_comes_in_beside_the_contact",
+      "module": "tectonics/tests/integration/test_contact_corner.py",
+      "entry_point": "Corner.test_the_rock_that_comes_in_beside_the_contact",
+      "purpose": "Bound both incoming outer-wall routes.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression for contact corner bookings.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_corner"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Outer wall flow and contact heat"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_corner.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.c4_rock_beside_the_contact_is_taken_off_the_rest",
+      "module": "tectonics/tests/integration/test_contact_corner.py",
+      "entry_point": "Corner.test_rock_beside_the_contact_is_taken_off_the_rest",
+      "purpose": "Conserve heat across donor temperature references.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression for contact corner bookings.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_corner"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Outer wall flow and contact heat"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_corner.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.c4_a_fast_way_through_the_wall_costs_more",
+      "module": "tectonics/tests/integration/test_contact_corner.py",
+      "entry_point": "Corner.test_a_fast_way_through_the_wall_costs_more",
+      "purpose": "Include fast normal penetration.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression for contact corner bookings.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_corner"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Outer wall flow and contact heat"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_corner.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.c4_slopes_count_where_the_rock_goes",
+      "module": "tectonics/tests/integration/test_contact_corner.py",
+      "entry_point": "Corner.test_slopes_count_where_the_rock_goes",
+      "purpose": "Weight slopes by actual flux.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression for contact corner bookings.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_corner"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Outer wall flow and contact heat"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_corner.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.c4_a_flow_that_only_its_hull_lets_out",
+      "module": "tectonics/tests/integration/test_contact_corner.py",
+      "entry_point": "Corner.test_a_flow_that_only_its_hull_lets_out",
+      "purpose": "Return zero on empty refined support.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression for contact corner bookings.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_corner"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Outer wall flow and contact heat"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_corner.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.c4_slopes_count_while_the_contact_is_past",
+      "module": "tectonics/tests/integration/test_contact_corner.py",
+      "entry_point": "Corner.test_slopes_count_while_the_contact_is_past",
+      "purpose": "Weight slopes by contact timing.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression for contact corner bookings.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_corner"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Outer wall flow and contact heat"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_corner.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.c4_what_the_second_interval_costs",
+      "module": "tectonics/tests/integration/test_contact_corner.py",
+      "entry_point": "Corner.test_what_the_second_interval_costs",
+      "purpose": "Evaluate second interval charges.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression for contact corner bookings.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_corner"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Outer wall flow and contact heat"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_corner.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.c4_rock_that_comes_back_in_is_apart",
+      "module": "tectonics/tests/integration/test_contact_corner.py",
+      "entry_point": "Corner.test_rock_that_comes_back_in_is_apart",
+      "purpose": "Separate returning inflow from outflow.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression for contact corner bookings.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_corner"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Outer wall flow and contact heat"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_corner.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.c4_no_split_where_it_is_not_certain",
+      "module": "tectonics/tests/integration/test_contact_corner.py",
+      "entry_point": "Corner.test_no_split_where_it_is_not_certain",
+      "purpose": "Keep uncertain splits at full charge.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression for contact corner bookings.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_corner"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Outer wall flow and contact heat"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_corner.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.g1_heated_j_dimensional_factor_matches_contact_tile_bound",
+      "module": "tectonics/tests/integration/test_contact_later_tile_bound.py",
+      "entry_point": "LaterTileBoundTests.test_heated_j_dimensional_factor_matches_contact_tile_bound",
+      "purpose": "Compare uniform heating on the edge strips with the birth bound.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression for contact history and tile estimates.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_later_tile_bound"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Tile heating or streamline transport"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_later_tile_bound.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.g1_rock_that_spreads_includes_q_u_term",
+      "module": "tectonics/tests/integration/test_contact_later_tile_bound.py",
+      "entry_point": "LaterTileBoundTests.test_rock_that_spreads_includes_q_u_term",
+      "purpose": "Compare the stretched Gaussian flux and distinguish quadratic residuals.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression for contact history and tile estimates.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_later_tile_bound"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Tile heating or streamline transport"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_later_tile_bound.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.g1_opposite_sign_heating_across_y0_is_strictly_bounded",
+      "module": "tectonics/tests/integration/test_contact_later_tile_bound.py",
+      "entry_point": "LaterTileBoundTests.test_opposite_sign_heating_across_y0_is_strictly_bounded",
+      "purpose": "Cover the exact opposite-sign heat flux at zero drift.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression for contact history and tile estimates.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_later_tile_bound"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Tile heating or streamline transport"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_later_tile_bound.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.g1_intervals_count_as_one_that_is_as_long",
+      "module": "tectonics/tests/integration/test_contact_reach.py",
+      "entry_point": "Bounds.test_intervals_count_as_one_that_is_as_long",
+      "purpose": "intervals count as one that is as long.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression for contact history and tile estimates.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_reach"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Reach, crossing weights or stage history"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_reach.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.g1_the_most_of_any_interval_counts_for_all",
+      "module": "tectonics/tests/integration/test_contact_reach.py",
+      "entry_point": "Bounds.test_the_most_of_any_interval_counts_for_all",
+      "purpose": "the most of any interval counts for all.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression for contact history and tile estimates.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_reach"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Reach, crossing weights or stage history"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_reach.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.g1_the_parts_of_the_weight_add_up_to_no_more",
+      "module": "tectonics/tests/integration/test_contact_reach.py",
+      "entry_point": "Terms.test_the_parts_of_the_weight_add_up_to_no_more",
+      "purpose": "the parts of the weight add up to no more.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression for contact history and tile estimates.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_reach"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Reach, crossing weights or stage history"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_reach.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.g1_heat_past_the_weight_counts_with_its_last_value",
+      "module": "tectonics/tests/integration/test_contact_reach.py",
+      "entry_point": "Terms.test_heat_past_the_weight_counts_with_its_last_value",
+      "purpose": "heat past the weight counts with its last value.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression for contact history and tile estimates.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_reach"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Reach, crossing weights or stage history"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_reach.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.g1_a_stock_may_be_off_by_more_than_the_plates",
+      "module": "tectonics/tests/integration/test_contact_reach.py",
+      "entry_point": "Terms.test_a_stock_may_be_off_by_more_than_the_plates",
+      "purpose": "a stock may be off by more than the plates.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression for contact history and tile estimates.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_reach"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Reach, crossing weights or stage history"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_reach.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.g1_quadratic_y_shear_uses_bernstein_basis_against_2d_fd",
+      "module": "tectonics/tests/integration/test_contact_later_tile_bound.py",
+      "entry_point": "LaterTileBoundTests.test_quadratic_y_shear_uses_bernstein_basis_against_2d_fd",
+      "purpose": "quadratic y shear uses bernstein basis against 2d fd.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression for contact history and tile estimates.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_later_tile_bound"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Tile quadrature or window bounds"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_later_tile_bound.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.g1_corner_bound_uses_whole_history_some_and_multi_interval_brought",
+      "module": "tectonics/tests/integration/test_contact_later_tile_bound.py",
+      "entry_point": "LaterTileBoundTests.test_corner_bound_uses_whole_history_some_and_multi_interval_brought",
+      "purpose": "corner bound uses whole history some and multi interval brought.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression for contact history and tile estimates.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_later_tile_bound"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Tile quadrature or window bounds"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_later_tile_bound.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.g1_two_interval_2d_fd_speed_change_shear_and_uneven_heating",
+      "module": "tectonics/tests/integration/test_contact_later_tile_bound.py",
+      "entry_point": "LaterTileBoundTests.test_two_interval_2d_fd_speed_change_shear_and_uneven_heating",
+      "purpose": "two interval 2d fd speed change shear and uneven heating.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression for contact history and tile estimates.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_later_tile_bound"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Tile quadrature or window bounds"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_later_tile_bound.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.g1_variable_v_known_matches_constant_v_and_ownership_sign",
+      "module": "tectonics/tests/integration/test_contact_later_tile_bound.py",
+      "entry_point": "LaterTileBoundTests.test_variable_v_known_matches_constant_v_and_ownership_sign",
+      "purpose": "variable v known matches constant v and ownership sign.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression for contact history and tile estimates.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_later_tile_bound"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Tile quadrature or window bounds"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_later_tile_bound.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.two_contact_shares",
+      "module": "tectonics/tests/integration/test_contact_shares.py",
+      "entry_point": "Shares.test_two_contacts_in_one_cell_add_up",
+      "purpose": "Account for two equal contact contributions and twice the smaller tail at the group contrast.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression case for the moving heat path.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_shares"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Contact overlap charge or group contrast changes"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_shares.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.prior_mesh_restart",
+      "module": "tectonics/tests/integration/test_contact_prefix.py",
+      "entry_point": "LeftOut.test_one_pass_keeps_the_field_and_the_bound_across_restart",
+      "purpose": "Refuse inherited mesh without prior history and carry the known bound through restart.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression case for the moving heat path.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_prefix"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Contact prefix or moving prefix changes"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_prefix.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.donors_outside_group",
+      "module": "tectonics/tests/integration/test_contact_conducted.py",
+      "entry_point": "Conducted.test_donors_outside_the_scored_group",
+      "purpose": "Include other groups and settled stocks when charging unscored donors.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression case for the moving heat path.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_conducted"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Contact conducted or moving prefix changes"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_conducted.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.taker_history",
+      "module": "tectonics/tests/integration/test_contact_background.py",
+      "entry_point": "Gate.test_return_boxes_cover_both_intervals",
+      "purpose": "Retain both intervals of taker geometry and use the whole charge for legacy saves.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression case for the moving heat path.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_background"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Contact background or moving prefix changes"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_background.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.settled_booking",
+      "module": "tectonics/tests/integration/test_contact_score.py",
+      "entry_point": "Joined.test_takes_each_booked_heat_and_charge_to_what_it_can_change",
+      "purpose": "Charge only residual heat after settlement across crossing and sink.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression case for the moving heat path.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_score"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Contact score or moving prefix changes"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_score.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.settled_cell",
+      "module": "tectonics/tests/integration/test_contact_score.py",
+      "entry_point": "Joined.test_a_cell_is_held_to_its_temperature_now",
+      "purpose": "Use cell heat after settlement without charging intermediate excursions.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression case for the moving heat path.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_score"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Contact score or moving prefix changes"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_score.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.unscored_mesh",
+      "module": "tectonics/tests/integration/test_contact_score.py",
+      "entry_point": "Joined.test_a_cell_starts_as_far_out_as_the_worst_one_ended",
+      "purpose": "Include the worst prior donor temperature offset in inherited mesh error.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression case for the moving heat path.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_score"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Contact score or moving prefix changes"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_score.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.other_contact",
+      "module": "tectonics/tests/integration/test_contact_shares.py",
+      "entry_point": "Tail.test_the_charge_is_the_chance_to_have_touched_the_other_contact",
+      "purpose": "Charge one contrast for reaching a different contact.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression case for the moving heat path.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_shares"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Contact shares or moving prefix changes"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_shares.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.smaller_tail",
+      "module": "tectonics/tests/integration/test_contact_shares.py",
+      "entry_point": "Tail.test_a_small_chance_beside_a_large_one_counts",
+      "purpose": "Preserve the smaller of two tails at twice the contrast.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression case for the moving heat path.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_shares"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Contact shares or moving prefix changes"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_shares.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.far_layer_reach",
+      "module": "tectonics/tests/integration/test_contact_shares.py",
+      "entry_point": "Tail.test_far_layer_pays_its_own_reach_and_computed_heat",
+      "purpose": "Bound the far layer with its own temperature range and signed integral.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression case for the moving heat path.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_shares"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Contact shares or moving prefix changes"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_shares.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.reservoir_returns",
+      "module": "tectonics/tests/integration/test_contact_background.py",
+      "entry_point": "Gate.test_every_return_adds_its_whole_volume",
+      "purpose": "Aggregate reservoir return volumes through restart.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression case for the moving heat path.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_background"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Contact background or moving prefix changes"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_background.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.opening_windows",
+      "module": "tectonics/tests/integration/test_contact_build.py",
+      "entry_point": "Build.test_birth_field_books_signed_windows_and_what_the_rock_carries",
+      "purpose": "Retain signed opening charges and legacy background without taker geometry.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression case for the moving heat path.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_build"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Contact build or moving prefix changes"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_build.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.directed_stream_continuity",
+      "module": "tectonics/tests/integration/test_contact_remap.py",
+      "entry_point": "ContactRemap.test_a_renamed_basal_cut_and_an_ended_wall_route",
+      "purpose": "Carry a renamed unique basal cut and distinguish a stopped wall direction from a lost or changed support.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression case for the moving heat path.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_remap"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Directed stream support identity or continuity rules"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_remap.py",
+        "tectonics/src/atlas_tectonics/_private/integration/heat/contact_remap.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.stationary_strip_after_motion",
+      "module": "tectonics/tests/integration/test_contact_wall_bound.py",
+      "entry_point": "TwoIntervals.test_stationary_strip_after_motion",
+      "purpose": "Bound the share reaching a stationary strip opened during the first interval.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression case for the moving heat path.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_wall_bound"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Wall exit distances and remaining diffusion time"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_wall_bound.py",
+        "tectonics/src/atlas_tectonics/_private/integration/heat/contact_wall_bound.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.mirrored_strip_heating",
+      "module": "tectonics/tests/integration/test_contact_wall_bound.py",
+      "entry_point": "TwoIntervals.test_mirrored_strip_heating",
+      "purpose": "Compare signed heating at a reflected moving contact against finite differences.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression case for the moving heat path.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_wall_bound"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Strip width, drift direction and stage heating"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_wall_bound.py",
+        "tectonics/src/atlas_tectonics/_private/integration/heat/contact_wall_bound.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.wall_heat_after_speed_and_heating_drop",
+      "module": "tectonics/tests/integration/test_contact_field.py",
+      "entry_point": "Changing.test_wall_heat_after_speed_and_heating_drop",
+      "purpose": "Resolve the early and total heat crossing the wall after a 40% speed drop and a 50% heating drop.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression case for the moving heat path.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_field"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Wall field time steps and saved state at an interval boundary"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_field.py",
+        "tectonics/src/atlas_tectonics/_private/integration/heat/contact_field.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.saved_wall_profile_mesh",
+      "module": "tectonics/tests/integration/test_contact_field.py",
+      "entry_point": "Refusals.test_what_it_does_not_cover",
+      "purpose": "Refuse an older transverse wall grid before using it on a different mesh.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression case for the moving heat path.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_field"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Wall profile grid or restart compatibility"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_field.py",
+        "tectonics/src/atlas_tectonics/_private/integration/heat/contact_field.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.opening_uses_donor_range_and_scores_use_cell_contrast",
+      "module": "tectonics/tests/integration/test_contact_build.py",
+      "entry_point": "Produce.test_opening_uses_donor_range_and_scores_use_cell_contrast",
+      "purpose": "Keep donor and cell contrasts distinct at the moving opening.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression case for the moving heat path.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_build"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Opening factory or prefix preparation"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_build.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.second_group_refusal_discards_first_prefix",
+      "module": "tectonics/tests/integration/test_contact_conducted.py",
+      "entry_point": "Conducted.test_second_group_refusal_discards_first_prefix",
+      "purpose": "Discard an earlier tentative prefix when another moving group refuses.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression case for the moving heat path.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_conducted"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Heat split, capacity or prefix commit"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_conducted.py"
+      ]
+    },
+    {
+      "id": "atlas.s8.gap_counts_heat_before_cancellation_from_enthalpy_zero",
+      "module": "tectonics/tests/integration/test_contact_conducted.py",
+      "entry_point": "Conducted.test_gap_counts_heat_before_cancellation_from_enthalpy_zero",
+      "purpose": "Scale capacity error by the uncancelled absolute heat.",
+      "process": "S8 moving stage qualification",
+      "owner": "Atlas tectonics",
+      "consumers": [
+        "Moving contact prefix"
+      ],
+      "classification": "QUALIFICATION_ONLY",
+      "classification_reason": "Offline regression case for the moving heat path.",
+      "classification_refs": [
+        "docs/CODING_SAFETY.md#3-choose-focused-tests-by-the-changed-boundary"
+      ],
+      "execution": {
+        "stages": [
+          "unit tests"
+        ],
+        "trigger": "Explicit unittest or test discovery",
+        "release_state": "NOT_APPLICABLE",
+        "debug_state": "NOT_APPLICABLE",
+        "control": "tests.integration.test_contact_conducted"
+      },
+      "on_failure": "Fail the focused suite.",
+      "affected_by": [
+        "Heat split, capacity or prefix commit"
+      ],
+      "evidence": [
+        "tectonics/tests/integration/test_contact_conducted.py"
+      ]
+    },
+    {
       "id": "atlas.coupling.regional-driving-independent-reference",
       "module": "tectonics/tests/integration/test_regional_driving_reference.py",
       "entry_point": "RegionalDrivingIndependentReferenceTests",

@@ -123,7 +123,9 @@ class Path(unittest.TestCase):
             known.back[0, 0, -1] = 0.
             found = float(with_it-M.path(now, known)[KEY].interval_j)/(C*100)
             # In the slowest of 64 parts along z, all over y. No point lies there.
-            self.assertAlmostEqual(found/(speed*SIDE*ALONG/64), 1, delta=1e-6)
+            # After birth the directional derivative detects zero acceleration:
+            # the shear varies only in z, which stays fixed along each path.
+            self.assertAlmostEqual(found/(speed*SIDE*ALONG/64), 1 if n == 1 else 0, delta=1e-6)
 
     def test_a_trickle_back_is_charged_by_its_own_speed(self):
         # The lower half has -10 m at its far end and 30 m at the middle.

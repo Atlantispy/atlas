@@ -110,7 +110,7 @@ class Field(unittest.TestCase):
             flow = SimpleNamespace(count=n, d=d, g=g, rate=rate, top=top, curve=curve, plates=np.array([[left, right]]),
                                    normal={(a, up): normal for a in (0, 2) for up in (0, 1)})
             way = SimpleNamespace(size=[150000., 0., 125000.], y=y, here=here, kink=.004, up=[int(not base), 0, 1], edges={0: 0, 2: 0},
-                                  face=SimpleNamespace(span=[x, (0., 0.), z]))
+                                  face=SimpleNamespace(span=[x, (0., 0.), z]), wide=flow, mean=1., speed=1.)
             noise, slope, change = math.sqrt(2*d), own+spin, g+spin
             def cube(k):                            # the third mean of the size of k even normal numbers, to the power 1/3
                 return (2**1.5*gamma((k+3)/2)/gamma(k/2))**(1/3)
@@ -247,28 +247,31 @@ class Field(unittest.TestCase):
         """How the slope of u_y changes, how thick the layer can be, and all that the plates may have done."""
         bent, still = field(20+30*LINE[None, None, :]**2), sheet(0., 0., 0.).interior
         now = M._issued(later([bent, still, still], TILE, 1., tops=(50., 20., 70.), turns=(1e-5, 0., 0.)), 0.)
-        self.assertAlmostEqual(now.curve/(3*60/150000**2), 1, 6)
+        self.assertAlmostEqual(now.ways[0].wide.curve/(3*60/150000**2), 1, 6)
         self.assertGreater(now.half, 12*math.sqrt(3*D)+50+140+6191000*1e-5)
         want = {(place+top/6191000, place) for place in (1e-5, 0.) for top in (0., 70.)} | {(70/6191000, 0.)}
         self.assertEqual({(round(a*1e12), round(b*1e12)) for a, b in now.plates/3}, {(round(a*1e12), round(b*1e12)) for a, b in want})
 
-    def test_two_intervals_are_as_good_as_one_that_is_twice_as_long(self):
-        """Without the split between them, each bound is that of an interval in which all goes twice as far and spreads as much."""
+    def test_rescaling_intervals_with_the_same_history_information(self):
+        """Compare local estimates with local ones. Only two intervals have known left plate history."""
         def flow(k):
             return field(k*(35+20*LINE[:, None]+3*LINE[None, None, :]**2), k*3., k*2.*LINE[None, :, None])
         for where, giver, size, speed in ((TILE, 0, 150000*ALONG, 35), (UP, 0, SIDE*ALONG, 3), (OUT, 1, SIDE*ALONG, 3)):
-            two = later([flow(1)]*2, where, 30*size, giver=giver, signed=speed*size, turns=(1e-6, 1e-6))
+            def bound(n, k, cause):
+                t = later([flow(k)]*n, where, 30*size, giver=giver, signed=k*speed*size,
+                          turns=(k*1e-6,)*n, tops=(k*70.,)*n)
+                return most(cause(t, before=0. if n > 1 else None))
+
             with mock.patch.object(M, '_late', lambda count, power: count):
-                found = {cause: most(cause(two, before=.0)) for cause in (M.path, M.field)}
-                inside = most(M.contents(two, before=0.))
-            with mock.patch.object(M, '_D', 2*D):
-                one = later([flow(2)], where, 30*size, giver=giver, signed=2*speed*size, tops=(140.,), turns=(2e-6,))
-                for cause, value in found.items():
-                    self.assertAlmostEqual(value/most(cause(one)), 1, 2)
-                self.assertAlmostEqual(inside/most(M.contents(one)), 1, delta=.1)            # the points see the root of the time
+                four = {cause: bound(4, 1, cause) for cause in (M.path, M.contents)}
+                two = bound(2, 1, M.field)
+                with mock.patch.object(M, '_D', 2*D):
+                    for cause, value in four.items():
+                        self.assertAlmostEqual(value/bound(2, 2, cause), 1, 2)
+                    self.assertLessEqual(two/bound(1, 2, M.field), 1+1e-12)
 
     def test_each_error_grows_by_its_own_power(self):
-        """From the first interval to the second alone, for flows in which one part is nearly all."""
+        """Compare adjacent intervals with matching estimators where one part dominates."""
         area = 150000*ALONG
         tilt, squeeze = field(60+40*LINE[None, :, None]), field(30*LINE[:, None, None], dx=30.)
         for cause, flow, where, m3, signed, power in (
@@ -276,8 +279,11 @@ class Field(unittest.TestCase):
                 (M.path, field(0., dx=30.), UP, 30*SIDE*ALONG, 36*SIDE*ALONG, 1), (M.path, tilt, TILE, 40*area, None, 1.5),
                 (M.path, squeeze, UP, 30*SIDE*ALONG, None, 1.5), (M.field, squeeze, UP, 30*SIDE*ALONG, None, 1.5),
                 (M.contents, tilt, TILE, 40*area, None, 1.5), (M.contents, squeeze, UP, 30*SIDE*ALONG, None, 1.5)):
-            one, two = (most(cause(later([flow]*n, where, m3, signed=signed), before=6. if signed else 0.)) for n in (1, 2))
-            self.assertAlmostEqual(two/one/(2**(power+1)-1), 1, delta=.06)
+            start = 1 if cause is M.field else 2
+            a, b = (most(cause(later([flow]*n, where, m3, signed=signed), before=6. if signed else 0.))
+                    for n in (start, start+1))
+            p = power+1
+            self.assertAlmostEqual(b/a*(start**p-(start-1)**p)/((start+1)**p-start**p), 1, delta=.06)
 
     def test_a_faster_past_counts(self):
         """Of the rock and of the plates. What was before isn't known from this interval's flow."""
@@ -316,7 +322,7 @@ class Field(unittest.TestCase):
         found = rock(flow, ports)
         now = SimpleNamespace(rock=found, streams=found.streams, carried=found.book())
         apart, contents = M.field(now), M.contents(now)
-        # The small one's whole charge stays where `outputs` finds it, in the streams. No term may take its place.
+        # The small one's whole charge stays where `finish_outputs` finds it, in the streams. No term may take its place.
         self.assertEqual(float(now.carried.error_j['small'])/(C*100*10*area), 1)
         self.assertNotIn('small', contents)
         self.assertEqual([terms['small'].interval_j for terms in (apart, M.path(now))], [0, 0])
@@ -520,6 +526,17 @@ class Stocks(unittest.TestCase):
 
 
 class Contents(unittest.TestCase):
+    def test_turning_runs_cover_isolated_sheet_points(self):
+        nodes, weights = contact_rock._nodes(np.array([0., .42, 1.]), 8)
+        parts = (nodes*M._PARTS).astype(int)
+        for indices in ([12], [12, 13], [12, 37], [0, 12, 37], range(M._PARTS)):
+            both = np.isin(np.arange(M._PARTS), indices)
+            share = M._turn_share(both)
+            self.assertGreaterEqual(2*share+1e-14, both.mean()+weights[both[parts]].sum())
+            self.assertLessEqual(share, 1.)
+        both = np.arange(M._PARTS) == 12
+        self.assertLess(M._turn_share(both), .25)
+
     def test_no_bound_where_the_contact_goes_both_ways(self):
         now = trial(sheet(0., lambda z: 20+40*z, 0.), TILE, 10*150000*ALONG, signed=1)
         self.assertIsNone(M.contents(now)[KEY].interval_j)
@@ -719,7 +736,8 @@ class Contents(unittest.TestCase):
         size, face = [150000., 1e5, 125000.], SimpleNamespace(axis=0, owners=(0, None))
         for count, g, came, want in ((1, .9, 9., 0.), (1, 1.1, 9., .5), (2, 1.9, 9., 0.), (2, 2.1, 9., .5), (1, 1.1, .2, .2*math.exp(2.2*.01))):
             flow = SimpleNamespace(count=count, g=.01*g, top=100., gap=0., half=2e5, back={(0, 0, 1): came})
-            way = SimpleNamespace(face=face, size=size, up=[0, 1, 1], edges={2: 0}, outs=np.full((1, 3, 3), .5).repeat(count, 0))
+            way = SimpleNamespace(face=face, size=size, up=[0, 1, 1], edges={2: 0}, outs=np.full((1, 3, 3), .5).repeat(count, 0),
+                                  local=SimpleNamespace(g=flow.g, normal=g))
             if count > 1:
                 way.outs[0] = 9.                    # it went out then, so it doesn't count
             extra = (1+200/1e5)*(1+200/125000) if came < .5 else 1

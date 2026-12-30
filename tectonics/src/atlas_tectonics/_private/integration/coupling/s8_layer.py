@@ -8,7 +8,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 from __future__ import annotations
 
 import copy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from fractions import Fraction as Q
 import hashlib
 from typing import Any
@@ -544,6 +544,8 @@ class LayerTransportPlan:
     cell_anomaly_j: dict[str, Q]
     transfer_anomaly_j: dict[tuple[str, str, str], Q]
     post_transport_state: dict[str, Any]
+    # Live scoring operands only. The heat successor owns the encoded prefix.
+    pending_scores: dict = field(default_factory=dict, repr=False, compare=False)
 
     @property
     def group_fields(self) -> dict[str, Any]:
@@ -849,4 +851,6 @@ def prepare_transport_disposition(
         disposition_id=did, parent_state_id=parent_state_id, method=method, field_name=field_name,
         active_pairs=active_t, retired_pairs=retired_t, closed_faces=closed_t,
         cell_anomaly_j=cell_h, transfer_anomaly_j=transfer_m, post_transport_state=post_state,
+        pending_scores={pid: proved_map[pid]['pending_score'] for pid in group_fields_map
+                        if 'pending_score' in proved_map[pid]},
     )

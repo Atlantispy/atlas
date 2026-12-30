@@ -1674,7 +1674,7 @@ class TestMovingGroupAndReservoirDisposition(unittest.TestCase):
         seen_calls, seen_plans = [], []
 
         def producer(layer_state, geometry, *, mesh, source_flow_stage, cell_map,
-                     transfer_index, triggers_by_pair, lease, cancel, material, state, walls=None):
+                     transfer_index, triggers_by_pair, lease, cancel, material, state, walls=None, partition=None, exchanges=()):
             self.assertIs(state, raw_state)
             seen_calls.append((mesh, source_flow_stage, cell_map, triggers_by_pair))
             return {'grp-0': dict(
@@ -1779,7 +1779,7 @@ class TestMovingGroupAndReservoirDisposition(unittest.TestCase):
         seen_maps, seen_plans = [], []
 
         def producer(layer_state, geometry, *, mesh, source_flow_stage, cell_map,
-                     transfer_index, triggers_by_pair, lease, cancel, material, state, walls=None):
+                     transfer_index, triggers_by_pair, lease, cancel, material, state, walls=None, partition=None, exchanges=()):
             seen_maps.append(cell_map)
             return {'grp-b': dict(
                 post_record=_post(grp_b, {'B_NEW': Q(70), 'B_DST': Q(30)}, layers={}),

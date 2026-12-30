@@ -6,6 +6,8 @@ import json
 from types import SimpleNamespace
 import unittest
 
+import numpy as np
+
 from atlas_shared.execution.budgets import WorkBudget
 from atlas_shared.execution.world_spec import RULES, validate_world_spec
 from atlas_tectonics._private.codecs import mesh_tables
@@ -67,6 +69,7 @@ class EarthWorld(unittest.TestCase):
         self.assertEqual((group['group_id'], group['members'], group['age'], group['h_by_cell']),
                          (group_id, ['boundary-m00', 'boundary-m03'], 0, {}))
         self.assertNotIn(group_id, group['members'])
+        self.assertEqual(group['equal_joins'], [['plate-000002', 'plate-000001']])
         self.assertEqual(_q(group['birth_time_s']), 0)
         ridge, trench = (group['layers'][name] for name in group['members'])
         kelvin = lambda row: [None if row['layer'][k] is None else _q(row['layer'][k])
@@ -87,6 +90,15 @@ class EarthWorld(unittest.TestCase):
         home, faces, _ = contact_mesh.read(view, {p for row in (ridge, trench) for p in row['plates']})
         self.assertEqual(group['contacts'], [pair for row in (ridge, trench) for pair in contact_mesh.contact(
             home, faces, *row['plates'], (0, 0, 1)).faces])
+        # Each ray is a corner of the boundary off the poles, on the side of the axis where the contact lies.
+        network = self.case['source'][0].network
+        corners = {tuple(Q(float(v)) for v in at) for at in network.vertex_direction}
+        for row in (ridge, trench):
+            ray = tuple(map(_q, row['birth_ray']))
+            self.assertIn(ray, corners)
+            away = contact_mesh.contact(home, faces, *row['plates'], (0, 0, 1)).away
+            flat = np.array(ray[:2], float)
+            np.testing.assert_allclose(flat/np.linalg.norm(flat), away[:2], rtol=0, atol=1e-9)
         self.assertEqual({(p, j): _q(k) for p, j, k in history['sources']}, contact_history.source_table(self.case))
 
     def test_without_the_request_there_is_no_layer(self):

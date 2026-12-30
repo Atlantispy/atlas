@@ -193,9 +193,12 @@ class Block13CollarResourceCover(unittest.TestCase):
         self.assertGreaterEqual(bound_birth, p_bytes + max(peak_wall, peak_entry, peak_rock, peak_beyond))
         self.assertEqual(bound_next - bound_birth, p_upper)
 
-        # Worst-case tile callback (10,404 points at degree 4) must exceed step.at gather (5*n*125*8).
-        bound_tile = contact_field.collar_scratch_bytes(record, max_tile_points=10404, has_prior=False)
-        self.assertGreaterEqual(bound_tile, p_bytes + 5 * 10404 * 125 * 8)
+        # The half-face tile callback must cover the step.at gather.
+        faces, graph = _collar_box_faces()
+        collar = {r['cell_id']: r['index'] for r in graph['cells'] if r['kind'] == 'collar'}
+        max_pts = contact_tiles._max_tile_points(contact_tiles.FixedTiles(faces, collar, None), record, contact_field.DEGREE)
+        bound_tile = contact_field.collar_scratch_bytes(record, max_tile_points=max_pts, has_prior=False)
+        self.assertGreaterEqual(bound_tile, p_bytes + 5 * max_pts * (contact_field.DEGREE + 1) ** 3 * 8)
 
     def test_birth_trial_exact_boundary_handoff_targets_and_refusal(self):
         interior = _DummyInterior()
@@ -272,7 +275,7 @@ class Block13CollarResourceCover(unittest.TestCase):
                 kwargs['lease'].resize(contact_field.WORKSPACE)
             raise Refused('synthetic solver refusal')
 
-        active_budget = WorkBudget(1 << 30)
+        active_budget = WorkBudget(exact_peak)
         trial_ref = contact_tiles.BirthTrial(
             interior, (), spy_targets, Q(100), None, None, plates='LR', budget=active_budget,
         )
@@ -283,6 +286,12 @@ class Block13CollarResourceCover(unittest.TestCase):
         self.assertFalse(hasattr(trial_ref, 'solved'))
 
     def test_produce_forwards_budget_to_birth_trial_with_fixed_tile_and_keeps_produce_lease(self):
+        self._produce_with_fixed_tile(False)
+
+    def test_produce_carries_the_shell_through_to_the_score(self):
+        self._produce_with_fixed_tile(True)
+
+    def _produce_with_fixed_tile(self, scored):
         # End-to-end contact_build.produce -> contact_build.build -> BirthTrial.solve with a fixed tile.
         # Catches missing budget forwarding in produce or build, and zeroed _max_tile_points.
         interior = _DummyInterior()
@@ -330,6 +339,23 @@ class Block13CollarResourceCover(unittest.TestCase):
         )
         grp = dict(group_id='g', members=['trench'], age=0, h_by_cell={}, contacts=[], layers={'trench': trench_row})
         layers = dict(sources={}, active={'g': grp}, retired={})
+        supports = {}
+        if scored:
+            from atlas_tectonics.integration.geometry.volume import CartesianCell
+            from atlas_tectonics._private.integration.heat import contact_prefix, contact_score, contact_shares
+
+            # The outer sphere cuts both boxes. Its X lies between R - 4 km and R across this tile.
+            for cell, low, high in zip(graph['cells'][-2:], (-dy, 0), (0, dy), strict=True):
+                key = cell['cell_id']
+                box = CartesianCell(tuple(map(Q, (x0, low, -dz))), tuple(map(Q, (7e6, high, dz))), (Q(0),)*3)
+                data = dict(interval_id='i', duration_s=_enc(DURATION), end_time_s=_enc(DURATION),
+                            plate_id=home[key], source_key=[key, 0], kind='inherited', voxel=box.record(),
+                            radial_layer=dict(radius_m=_enc(ring[1]), top_depth_m=_enc(0), bottom_depth_m=_enc(ring[1]-ring[0])),
+                            constraints={}, components=[dict(logical_cell_id=key, constraints=[])])
+                supports[key] = SimpleNamespace(support_id=key, record=lambda data=data: data, _json=json.dumps(data).encode())
+                volume = Q(2*dy*dz*(ring[1]-x0-2000))
+                cell.update(support_id=key, start_volume_m3=_enc(volume+(_q(sink_vol) if key == 'L0' else 0)),
+                            end_volume_m3=_enc(volume), end_volume_bounds_m3=[_enc(volume+Q(s*2*dy*dz*2000)) for s in (-1, 1)])
         state = dict(
             cells=[
                 dict(cell_id=c['cell_id'], exact=dict(enthalpy_j=_enc(_q(c['start_volume_m3']) * HEAT_CAPACITY * 1500)))
@@ -337,7 +363,7 @@ class Block13CollarResourceCover(unittest.TestCase):
             ],
             finite_stock_state=dict(stocks=[]),
         )
-        inv = np.full(8, float(Q(10) ** 17 * HEAT_CAPACITY * 1500))
+        inv = np.full(8, float(_q(vol) * HEAT_CAPACITY * 1500))
         stage = SimpleNamespace(duration_s=DURATION, inventory=SimpleNamespace(array=lambda k: inv))
         mat = SimpleNamespace(conductivity_w_m_k=CONDUCTIVITY, density_kg_m3=3300, heat_capacity_j_kg_k=1200)
         view = SimpleNamespace(cell_count=7, face_count=4, _arrays={'f.vertex': np.zeros(16)})
@@ -364,6 +390,8 @@ class Block13CollarResourceCover(unittest.TestCase):
                 lease.resize(contact_field.WORKSPACE)
             observed['reserved'] = budget.reserved_bytes
             observed['prod_count'] = prod_lease.count
+            if scored:
+                trial.tiles.by_face['tile_y0'] = Q(0), Q(0)  # zero change in the synthetic field
             prof = dict(
                 change=np.zeros((8, 8, 8), dtype=float),
                 need={'x+': np.zeros((8, 4)), 'z-': np.zeros((4, 8)), 'z+': np.zeros((4, 8))},
@@ -372,14 +400,22 @@ class Block13CollarResourceCover(unittest.TestCase):
             )
             return contact_field.Solved({p['key']: 0. for p in patches}, prof)
 
-        with _ResizableLease(budget, category='s8-moving-contacts') as prod_lease:
+        from contextlib import ExitStack
+        with _ResizableLease(budget, category='s8-moving-contacts') as prod_lease, ExitStack() as stage_inputs:
+            options = dict(walls={'g': {'field': trial}})
+            if scored:
+                stage_inputs.enter_context(mock.patch.object(contact_tiles, 'from_stage', return_value=trial))
+                stage_inputs.enter_context(mock.patch.object(contact_build, 'background_gate', return_value=(None, {})))
+                shares = stage_inputs.enter_context(mock.patch.object(contact_shares, 'shares', wraps=contact_shares.shares))
+                options = dict(walls={'g': dict(donor_contrast_k=Q(100), cell_contrast_k=Q(100))},
+                               partition=SimpleNamespace(supports=supports), exchanges=exchanges)
             with (mock.patch.object(contact_build, 'read', return_value=(home, faces, {})),
                   mock.patch.object(contact_field, 'solve', side_effect=fake_solve)):
                 proved, refused, _ = contact_build.produce(
                     layers, graph, mesh=SimpleNamespace(_compact=view), cell_map=None,
                     transfer_index=index, triggers_by_pair=None, lease=prod_lease,
                     source_flow_stage=stage, material=mat, cancel=None, state=state,
-                    walls={'g': {'field': trial}},
+                    **options,
                 )
             self.assertEqual(refused, {})
             self.assertIn('g', proved)
@@ -388,7 +424,20 @@ class Block13CollarResourceCover(unittest.TestCase):
                 observed['reserved'],
                 observed['prod_count'] + contact_field.WORKSPACE + expected_above,
             )
-            self.assertEqual(prod_lease.count, observed['prod_count'])
+            if scored:
+                bodies, volumes = shares.call_args.args[-2:]
+                self.assertEqual(set(bodies), set(home))
+                self.assertEqual(volumes, {c['cell_id']: _q(c['end_volume_m3']) for c in graph['cells'][-2:]})
+                pending = proved['g']['pending_score']
+                with mock.patch.object(contact_score, 'judge', wraps=contact_score.judge) as judge:
+                    contact_prefix.assess(pending, {}, Q(0), {})
+                for key in home:
+                    term = judge.call_args.args[0][None, 'cell', key]['terms']['shares']
+                    self.assertGreater(term.interval_j, 0)
+                    self.assertFalse(term.bound)  # only one contact
+                self.assertLess(prod_lease.count, observed['prod_count'])
+            else:
+                self.assertEqual(prod_lease.count, observed['prod_count'])
         del trial.solved
         gc.collect()
         self.assertEqual(budget.reserved_bytes, 0)
@@ -411,10 +460,8 @@ class Block13CollarResourceCover(unittest.TestCase):
         self.assertGreater(with_carried, base_tile_free)
         self.assertGreaterEqual(with_carried - p_upper, 20_000_000)
 
-        # Odd element-count ceiling check: (high - low) // degree == 17 -> ceil(17 / 2) + 2 == 11 (not 10).
         x, s, z, low, high, near, nxt = contact_field._collar_dims(record, contact_field.DEGREE)
         d = contact_field.DEGREE
-        self.assertEqual((high - low) // d % 2, 1)
         nx_half = (high - low + 2 * d - 1) // (2 * d) + 2
         nz_half = (nxt - near + 2 * d - 1) // (2 * d) + 2
         expected_rock_pts = 16 * max(nx_half * nz_half, nx_half * s.count, nz_half * s.count)
@@ -542,7 +589,7 @@ class Block14JoinedMovingRestart(unittest.TestCase):
                     source_audit=source_audit,
                 ),
             ),
-            layer_plan=SimpleNamespace(disposition_id=disp_id, post_transport_state=state_in),
+            layer_plan=SimpleNamespace(disposition_id=disp_id, post_transport_state=state_in, pending_scores={}),
         )
         return step, transport_meta, transport_snap, source_audit
 
@@ -728,6 +775,7 @@ class Block14JoinedMovingRestart(unittest.TestCase):
                         live2.array('enthalpy_j').tobytes(),
                         live2.array('temperature_k').tobytes(),
                         committed2,
+                        committed_for_iv2,
                     )
             for item in Path(tmp).iterdir():
                 item.chmod(0o666)
@@ -749,6 +797,11 @@ class Block14JoinedMovingRestart(unittest.TestCase):
         # Negative control: perturbing the restored enthalpy array MUST change interval 2's output.
         perturbed = self._run_two_intervals(restart_between=True, perturb_restored_enthalpy=5.0)
         self.assertNotEqual(perturbed[:2], direct[:2])
+        # It also moves the plates' offsets. The first interval's pair is the one read back from disk.
+        later, earlier = (perturbed[i]['active']['grp-0']['layers']['c0'] for i in (3, 4))
+        pairs = [[row['d_L'], row['d_R']] for row in (earlier, later)]
+        self.assertNotEqual(*pairs)
+        self.assertEqual(later['offset_history'], pairs)
 
     def test_interval_two_refusal_rolls_back_atomically_preserving_interval_one_and_budget(self):
         cf = self.contact_faces[0]

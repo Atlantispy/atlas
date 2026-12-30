@@ -21,6 +21,7 @@ from hashlib import sha256
 import sys
 
 from atlas_tectonics._private.integration.heat import native_issuer as I
+from atlas_tectonics._private.integration.heat import finish_issue_owned
 from atlas_tectonics._private.integration.heat import public_float as PUBLIC
 from atlas_tectonics._private.integration.heat import issuer_resources as R
 from atlas_tectonics._private.integration.heat import projection_numerics as PN
@@ -55,11 +56,9 @@ def _projected(meta):
     return rule
 
 
-def _in_bounds(ar, projected, e, c, t, low, high, delta=None):
-    """One cell: exact stock within c*[low, high] (+ delta if split); stored temperature by the snapshot's rule."""
-    bottom, top = ar.op('multiply', c, low), ar.op('multiply', c, high)
-    if delta is not None:
-        bottom, top = ar.op('add', bottom, delta), ar.op('add', top, delta)
+def _in_bounds(ar, projected, e, c, t, low, high, delta=None, rock_bounds=None, wall_in=None):
+    """Check the exact cell stock and the stored temperature by the snapshot's rule."""
+    bottom, top = finish_issue_owned._cell_bounds(ar, c, (low, high), delta, rock_bounds, wall_in)
     if ar.less(e, bottom) or ar.less(top, e):
         return False
     if projected:
@@ -85,9 +84,26 @@ def _equations(ar, meta, geometry, arrays, plan, dt):
         ar.put(source_array, at, ar.op('multiply', timestep, s))
         ar.put(loaded, at, ar.op('add', e, source_array[1][at]))
     source = source_array[1]
-    has_layer_split = 'layer_loaded_enthalpy_j' in meta
+    # Field lookup keeps compact ledgers on their indexed path without exporting all keys.
+    absent = object()
+    bg_rows = meta.get('layer_loaded_enthalpy_j', absent)
+    rock_rows = meta.get('layer_rock_bounds_k', absent)
+    wall_rows = meta.get('layer_wall_in_j', absent)
+    has_layer_split = bg_rows is not absent
+    if (rock_rows is absent) != (wall_rows is absent):
+        raise ValueError('Stored rock bounds and collar-wall heat must occur together')
+    rock_bounds = wall_in = None
+    if rock_rows is not absent:
+        if not has_layer_split or meta.get('layer_split_delta_j', absent) is absent:
+            raise ValueError('Stored collar-wall heat requires a layer split')
+        if len(rock_rows) != 2 or len(wall_rows) != n:
+            raise ValueError('Incorrect stored rock bounds or collar-wall heat length')
+        rock_bounds = ar.decoded_array(rock_rows, 2)
+        if not ar.less(0, rock_bounds[0]) or ar.less(rock_bounds[1], rock_bounds[0]):
+            raise ValueError('Invalid stored rock temperature bounds')
+        wall_in = ar.decoded_array(wall_rows, n)
     if has_layer_split:
-        bg_loaded = ar.decoded_array(meta['layer_loaded_enthalpy_j'], n)
+        bg_loaded = ar.decoded_array(bg_rows, n)
         deltas = ar.decoded_array(meta['layer_split_delta_j'], n)
         hull_loaded = ar.array(n)
         for at, (e, s) in enumerate(zip(bg_loaded, source, strict=True)):
@@ -138,7 +154,8 @@ def _equations(ar, meta, geometry, arrays, plan, dt):
         high = value if ar.less(high, value) else high
     projected = _projected(meta)
     for at, (e, c, t) in enumerate(zip(new, cap, temperature, strict=True)):
-        if not _in_bounds(ar, projected, e, c, t, low, high, None if deltas is None else deltas[at]):
+        if not _in_bounds(ar, projected, e, c, t, low, high, None if deltas is None else deltas[at],
+                          rock_bounds, None if wall_in is None else wall_in[at]):
             raise ValueError('Stored exact/public heat leaves original loaded bounds')
     for at in range(n):
         retained = ar.op('subtract', ar.op('add', ar.op('subtract', new[at], old[at]), outward_cells[1][at]), source[at])

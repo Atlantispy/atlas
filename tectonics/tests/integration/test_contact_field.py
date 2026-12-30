@@ -21,7 +21,7 @@ def trench(left=0, right=100, opening=(5891000, 6191000, 300000)):
 
 def carried(since, rise=RISE):
     """A contact by itself that the rock inside carries along."""
-    def inner(x, y, z, f):
+    def inner(x, y, z, f, only=None):
         t = since+f
         y = np.broadcast_arrays(x, y, z)[1]
         up = (y-rise*t)/math.sqrt(4*D*t)
@@ -33,7 +33,7 @@ def carried(since, rise=RISE):
 
 def flat(kelvin, slope=(0, 0, 0)):
     """The same temperature everywhere inside, but for a slope in K/m from the collar's middle."""
-    def inner(x, y, z, f):
+    def inner(x, y, z, f, only=None):
         x, y, z = np.broadcast_arrays(x, y, z)
         return kelvin(f)+slope[0]*(x-6041e3)+slope[1]*y+slope[2]*z, np.broadcast_to(np.array(slope, float), (*x.shape, 3))
     return inner
@@ -156,7 +156,7 @@ KNOWN = [{'x+': -1.0820631e11, 'contact': 3.0318163e11, 'sink': -9.8137018e7,
 LEAN, FAST = .03, (90., 400., -150.)
 
 
-def leaning(x, y, z, f):
+def leaning(x, y, z, f, only=None):
     """Both contacts lie askew from the start. This one is carried by fast rock that also crosses the walls and the base,
     and lies in rock that is warmer along the axis."""
     x, y, z = np.broadcast_arrays(x, y, z)
@@ -178,7 +178,9 @@ class Leaning(unittest.TestCase):
         cls.y = TOP*math.tan(TILT(.8))+np.array([-600., 0.])
         cls.found = solve(0, None, leaning, moving(*FAST), tilt=LEAN, watch=cls.steps.append, patches=[
             patch('wall', wall='x+', y_m=cls.y.tolist(), span_m=(-1, 1), window=(.6, .9)),
-            patch('contact', x_m=(TOP, TOP+500), z_m=(-1, 1), window=(.6, .9))])
+            patch('contact', x_m=(TOP, TOP+500), z_m=(-1, 1), window=(.6, .9)),
+            patch('contact', key='section', x_m=(TOP, TOP+500), z_m=(-1, 1), window=(.6, .9), section=lambda f: (
+                ((TOP, -1.), (TOP+500, -1.), (TOP+500, 1.), (TOP, 1.)), 0., 1e20, 1.))])
         cls.step = cls.steps[-1]
 
     def total(self, x, y, z, f):
@@ -218,6 +220,9 @@ class Leaning(unittest.TestCase):
         self.assertLess(abs(self.found.patches['wall']/(wall*D*C)-1), 1e-4)
         self.assertLess(abs(self.found.patches['contact']/(contact*D*C)-1), 1e-2)
 
+    def test_a_section_passes_the_same_heat_as_its_rectangle(self):
+        self.assertLess(abs(self.found.patches['section']/self.found.patches['contact']-1), 1e-12)
+
     def test_the_change_obeys_the_heat_equation_on_both_sides(self):
         """The rock keeps its heat but for what is conducted. By differences of the change itself."""
         f, d, e = .8, 20., 1e-4
@@ -248,13 +253,28 @@ class Leaning(unittest.TestCase):
 class Changing(unittest.TestCase):
     """A trench whose speed changed after one interval."""
 
+    def test_wall_heat_after_speed_and_heating_drop(self):
+        """On a flat heated wall tangential motion leaves the normal heat flux unchanged."""
+        record = trench(50, 50)
+        prior = solve(0, None, flat(lambda f: 50+100*f), moving(0, RISE, 0), record=record, turn=0).profile
+        faces = [patch('wall', wall='z+', y_m=(-1e4, 1e4), span_m=(6.02e6, 6.06e6),
+                       window=(0., end), key=end) for end in (1/64, 1.)]
+        found = solve(1, prior, flat(lambda f: 150+50*f), moving(0, .6*RISE, 0),
+                      record=record, top=3*SPEED/5, turn=0, patches=faces)
+        # Continue the birth ramp, then subtract the missing half from the restart onwards.
+        scale = C*math.sqrt(D/math.pi)*2/3*2e4*4e4
+        for face in faces:
+            end = face['key']
+            expected = scale*(100*((1+end)**1.5-1)-50*end**1.5)
+            self.assertLess(abs(found.patches[end]/expected-1), 1e-3, end)
+
     def test_the_same_trench_on_both_sides_leaves_nothing_to_put_right(self):
         record, tops, course, prior = trench(), (SPEED, Q(120)), None, None
         faces = [patch('wall', wall='x+', y_m=(-6e4, 6e4), span_m=(-1e4, 1e4), key='x+'), patch('wall', wall='z+', y_m=(-6e4, 6e4), span_m=(6.03e6, 6.05e6), key='z+')]
         for since, top in enumerate(tops):
             course = contact_outer.changed(tops[0], since, top)
 
-            def inner(x, y, z, f, since=since, top=top, course=course):
+            def inner(x, y, z, f, only=None, since=since, top=top, course=course):
                 kelvin = lambda x, y: contact_outer.temperature(record, x, y, float(top), since+f, TURN*(since+f), course)
                 x, y, z = np.broadcast_arrays(x, y, z)
                 slope = [(kelvin(x+100, y)-kelvin(x-100, y))/200, (kelvin(x, y+100)-kelvin(x, y-100))/200, 0*x]
@@ -304,6 +324,7 @@ class Refusals(unittest.TestCase):
     def test_what_it_does_not_cover(self):
         whole = patch('wall', wall='z+', y_m=(-1e3, 1e3), span_m=(BASE, TOP))
         cases = [dict(since=1), dict(prior=dict(outer=SPEED))]
+        cases.append(dict(since=1, prior=dict(outer=SPEED, change=np.empty((129, 65, 133)))))
         cases += [dict(patches=[p]) for p in (
             dict(whole, y_m=(-7.1e4, 0)), dict(whole, span_m=(BASE-1, TOP)), dict(whole, wall='x+', span_m=(-SIDE-1, 0)),
             patch('sink', x_m=(TOP-1, TOP+1), z_m=(0, 1)), patch('contact', x_m=(TOP, TOP+6.1e4), z_m=(0, 1)))]

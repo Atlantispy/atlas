@@ -1280,6 +1280,28 @@ for a fixed box was used only by tests and has been
 
 ### Moving geometry, transport and heat limitations
 
+For a moving contact, the second interval inherits the rock already carried
+through the first. Tile estimates use inflow profiles near the base. Stream
+estimates distinguish a strip average from a local edge peak and allow for
+the weight of quadrature points where flow reverses. At corners the heat is
+relative to the giving plate, so a change to the signed booking requires a
+fresh first interval before comparing totals since birth.
+
+Far-wall estimates weight each stage's heating separately. At low normal
+speeds the calculation uses a numerical envelope for the interval. Earlier
+arrivals can still conduct heat, so first arrival alone cannot establish a
+rigorous bound. Above the envelope's speed range the calculation retains
+the full time history. These estimates do not settle near-wall accuracy.
+
+Beside the trench, a change in speed or heating can produce a new transient
+even when the saved temperature is smooth. The second interval starts with
+a step of 1/256 of its duration and doubles the elapsed time at each step.
+The wall calculation follows the moving strip from its position at the end
+of the first interval. The error estimate distinguishes heat leaving in the
+second interval from all heat leaving since birth. Both estimates use the
+same wall and edge solutions. The calculation bounds each stage’s heating
+error before adding contributions that can have opposite signs.
+
 The later published optimisation source contains a moving-control-volume route
 alongside the fixed-box and W07 methods described above. The following statements
 refer to that named source snapshot. They do not silently change the method of
@@ -1711,6 +1733,11 @@ preparation overlap does not establish full-interval performance or physical acc
 
 ### Solve the composed heat step
 
+The opening's `wall_restart` carries the preceding field, limits and stock
+into the next solve. The group keeps its score prefix and `unscored_mesh_k`
+for cells outside that prefix. The next interval consumes both before
+recording its own scores.
+
 For a worked example of why equal heat transfers produce unequal changes in
 temperature, see [Following the heat](../../../docs/ATLAS_GUIDE.md#following-the-heat).
 For the equations and the discrete rounding choices after the solve, see
@@ -1891,6 +1918,11 @@ the reader checks the original inputs and balance equations. Physical accuracy
 still needs independent temperature and flux references.
 
 ### Compile heat certificates and observe the conservative finish
+
+The collar background calculation carries the largest return contrast and
+its spatial extent forward. A nonzero contrast needs the enclosing
+`collar_bg_taker_box` to localise the receiving cells. With zero contrast
+there may be no receiving points and hence no saved box.
 
 A snapshot carries both heat content and the temperature exposed to consumers. For capacity `c` and temperature bounds `low` and `high`, the reader first checks exact heat content against the inclusive interval `[c*low, c*high]`. An r2 snapshot stores a temperature obtained by rounding heat and capacity to binary64 before division. The contract is the projected endpoint formula in `public_float.enclosed`: `_rounded(public, c*low)/public(c) <= t <= _rounded(public, c*high)/public(c)`. The projection helper specifies monotonicity of round-to-nearest and division by a positive double, not a universal one-ulp bound; in supported fixed-wall cases this allows an exactly admissible stock to round to a temperature just outside an unprojected wall bound (such as up to `1 ulp(T_w)` beyond `T_w`). Since `0.1.0.dev630`, the inward correction (`hho_k2_finish.py`) removes the direct unprojected `floor`/`ceiling` rejection from `admissible` and `_row` (including on the `raw=True` `select` pass-through), while `self.floor` and `self.ceiling` still clamp `self.lo` and `self.hi`; `admissible` compares `self.projected`, while the snapshot reader calls `public_float.enclosed`. An r1 snapshot retains the strict temperature comparison under which it was issued. An unknown schema is refused. See the [projection](../../src/atlas_tectonics/_private/integration/heat/public_float.py#L27) and [per-cell reader](../../src/atlas_tectonics/_private/integration/heat/checkpoint_consumer.py#L58).
 

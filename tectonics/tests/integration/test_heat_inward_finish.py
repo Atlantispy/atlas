@@ -308,8 +308,8 @@ class InwardFinish(unittest.TestCase):
             self.assertTrue(info['active_ok'])
         self.assertEqual(budget.reserved_bytes, 0)
 
-    def test_closed_decay_retry_with_nonzero_residual(self):
-        # Balanced ~1e-41 J residuals make margin=0 fail rounded decay, while ulp(bound)/16 passes on the same matrix.
+    def test_closed_decay_with_nonzero_residual(self):
+        # Preserve each signed LOW residual through the corrected closed step.
         residual = [Q(0), Q(-7, 10**41), Q(-9, 10**41), Q(16, 10**41)]
         args = dict(
             old=[0.001708984375, 0.00042724609375, 128.0, 0.203125],
@@ -323,21 +323,8 @@ class InwardFinish(unittest.TestCase):
             high_F=[0.000152587890625, 0.00390625, 0.000335693359375, -0.1015625],
             face_ids=['f0', 'f1', 'f2', 'f3'],
             target=TARGET)
-        orig_target = inward._Finish.target
         orig_laplacian = inward._Laplacian
-
-        def no_margin(self, i, side):
-            if self._retry:
-                return self.box[i][int(side > 0)]
-            return orig_target(self, i, side)
-
         budget = WorkBudget(1 << 30)
-        with patch.object(inward._Finish, 'target', no_margin):
-            with self.assertRaisesRegex(inward.Refused, 'no admissible inward issue') as caught:
-                inward.finish(**args, budget=budget)
-            _drop_preserved_workspaces(caught.exception)
-        self.assertEqual(budget.reserved_bytes, 0)
-
         builds = 0
 
         def count_laplacian(*a, **kw):
@@ -367,7 +354,7 @@ class InwardFinish(unittest.TestCase):
                 finish_issue_owned._clear_sealed_output(seals)
         self.assertEqual(budget.reserved_bytes, 0)
 
-    def test_closed_zero_conductance_case_solves_via_retry(self):
+    def test_closed_zero_conductance_open_face(self):
         # Previously refused in test_invalid_states because ulp(1.0) failed rounded decay.
         case = _case() | dict(high_F=[200., 0., 0.], low_conductances=[1., 0., 0.])
         budget = WorkBudget(1 << 30)
@@ -391,96 +378,40 @@ class InwardFinish(unittest.TestCase):
                 finish_issue_owned._clear_sealed_output(seals)
         self.assertEqual(budget.reserved_bytes, 0)
 
-    def test_closed_decay_single_pass_flip_and_toggle(self):
+    def test_closed_decay_direct_proposals(self):
         cases = (
-            (
-                dict(
-                    old=[0.03125, 0.0006103515625, 352.0],
-                    capacity=[0.03125, 0.00048828125, 256.0],
-                    dt=1.0, source=[0.0]*3, normalized_boundary={},
-                    low_energy=[0.04279200398707464, 0.0006698785627694857, 351.9883984690127],
-                    low_T=[1.3693441275863885, 1.3719112965519067, 1.3749546815195808],
-                    low_residual=[0]*3,
-                    low_faces=[(0, 1, 0), (0, 2, 0), (1, 2, 0)],
-                    low_conductances=[0.125, 2.0, 0.125],
-                    high_F=[-3.0517578125e-05, 0.04296875, 0.0008544921875],
-                    face_ids=['f0', 'f1', 'f2'], target=TARGET),
-                [], 2, 3, False,
-            ),
-            (
-                dict(
-                    old=[256.0, 0.017578125, 0.01953125, 0.00067138671875, 12.0],
-                    capacity=[128.0, 0.015625, 0.015625, 0.00048828125, 8.0],
-                    dt=1.0, source=[0.0]*5, normalized_boundary={},
-                    low_energy=[254.7702869341551, 0.03043080130979789, 0.030425556531022788, 0.0009531892603385871, 13.20568428046247],
-                    low_T=[1.9903928666730868, 1.947571283827065, 1.9472356179854584, 1.9521316051734263, 1.6507105350578088],
-                    low_residual=[0]*5,
-                    low_faces=[(0, 1, 0), (0, 3, 0), (1, 2, 0), (1, 3, 0), (2, 3, 0), (3, 4, 0)],
-                    low_conductances=[0.125, 32.0, 32.0, 4.0, 0.03125, 4.0],
-                    high_F=[-0.01171875, 0.0008544921875, -0.0625, 0.000244140625, -0.0010986328125, -0.0009765625],
-                    face_ids=['f0', 'f1', 'f2', 'f3', 'f4', 'f5'], target=TARGET),
-                [0, 2, 3], 4, 6, True,
-            ),
+            dict(
+                old=[0.03125, 0.0006103515625, 352.0],
+                capacity=[0.03125, 0.00048828125, 256.0],
+                dt=1.0, source=[0.0]*3, normalized_boundary={},
+                low_energy=[0.04279200398707464, 0.0006698785627694857, 351.9883984690127],
+                low_T=[1.3693441275863885, 1.3719112965519067, 1.3749546815195808],
+                low_residual=[0]*3,
+                low_faces=[(0, 1, 0), (0, 2, 0), (1, 2, 0)],
+                low_conductances=[0.125, 2.0, 0.125],
+                high_F=[-3.0517578125e-05, 0.04296875, 0.0008544921875],
+                face_ids=['f0', 'f1', 'f2'], target=TARGET),
+            dict(
+                old=[256.0, 0.017578125, 0.01953125, 0.00067138671875, 12.0],
+                capacity=[128.0, 0.015625, 0.015625, 0.00048828125, 8.0],
+                dt=1.0, source=[0.0]*5, normalized_boundary={},
+                low_energy=[254.7702869341551, 0.03043080130979789, 0.030425556531022788, 0.0009531892603385871, 13.20568428046247],
+                low_T=[1.9903928666730868, 1.947571283827065, 1.9472356179854584, 1.9521316051734263, 1.6507105350578088],
+                low_residual=[0]*5,
+                low_faces=[(0, 1, 0), (0, 3, 0), (1, 2, 0), (1, 3, 0), (2, 3, 0), (3, 4, 0)],
+                low_conductances=[0.125, 32.0, 32.0, 4.0, 0.03125, 4.0],
+                high_F=[-0.01171875, 0.0008544921875, -0.0625, 0.000244140625, -0.0010986328125, -0.0009765625],
+                face_ids=['f0', 'f1', 'f2', 'f3', 'f4', 'f5'], target=TARGET),
         )
-        orig_adjacent = inward._Finish.adjacent
-        orig_laplacian = inward._Laplacian
         budget = WorkBudget(1 << 30)
-        for args, want_adj, want_flips, want_edited, test_stale in cases:
-            def no_post_flip(self, state):
-                flips = orig_adjacent(self, state)
-                state[4].clear()
-                return flips
-
-            with patch.object(inward._Finish, 'adjacent', no_post_flip):
-                with self.assertRaisesRegex(inward.Refused, 'no admissible inward issue') as caught:
-                    inward.finish(**args, budget=budget)
-                _drop_preserved_workspaces(caught.exception)
-            self.assertEqual(budget.reserved_bytes, 0)
-
-            if test_stale:
-                def stale_choices(self, state):
-                    saved = dict(state[4])
-                    flips = orig_adjacent(self, state)
-                    state[4].update(saved)
-                    return flips
-
-                with patch.object(inward._Finish, 'adjacent', stale_choices):
-                    with self.assertRaisesRegex(ValueError, 'exact per-cell ledger residual') as caught:
-                        inward.finish(**args, budget=budget)
-                    _drop_preserved_workspaces(caught.exception)
-                self.assertEqual(budget.reserved_bytes, 0)
-
-            builds = 0
-            toggled = []
-
-            def count_laplacian(*a, **kw):
-                nonlocal builds
-                builds += 1
-                return orig_laplacian(*a, **kw)
-
-            def check_toggle(finish_self, state):
-                before_flux = state[0].copy()
-                before_choices = dict(state[4])
-                flips = orig_adjacent(finish_self, state)
-                if finish_self._retry:
-                    toggled.append(sorted(flips))
-                    for f in flips:
-                        _, delta, change = before_choices[f]
-                        self.assertEqual(state[4][f], (before_flux[f], -delta, -change))
-                return flips
-
+        for args in cases:
             seals = []
-            with patch.object(inward, '_Laplacian', count_laplacian), \
-                 patch.object(inward._Finish, 'adjacent', check_toggle):
-                owner, info = inward.finish(**args, budget=budget, _sealed_output=seals)
+            owner, info = inward.finish(**args, budget=budget, _sealed_output=seals)
             with owner:
                 try:
-                    self.assertEqual(builds, 1)
-                    self.assertEqual(toggled, [want_adj])
+                    self.assertEqual(info['oracle_source'], 'descend_direct')
                     self.assertEqual(info['arm'], 'exact_Q_flux')
                     self.assertEqual(info['decay'], [True, True, True])
-                    self.assertEqual(info['flips'], want_flips)
-                    self.assertEqual(info['edited_faces'], want_edited)
                     self.assertTrue(info['issued_1A'] and info['active_ok'])
                     bundle = seals[0]
                     net = [Q(0)]*len(args['old'])

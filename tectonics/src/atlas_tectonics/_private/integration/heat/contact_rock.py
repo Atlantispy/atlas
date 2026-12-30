@@ -168,8 +168,8 @@ class CarriedRock:
 
     def book(self, before=None):
         """The heat of every route. A face knows the heat of all that goes one way. The largest route from the right plate
-        gets it, but for the rock beside a new contact that leaves to the other plate by the outer wall. Whatever little
-        else there is keeps its full charge. Nothing is certain about another plate's rock.
+        gets it, but for the rock beside a new contact that crosses the outer wall to or from the other plate, or that comes
+        back in only there. Whatever little else there is keeps its full charge. Nothing else is certain about another plate's rock.
 
         ``before`` is the greatest `contact_motion.gap` of the intervals before this one. Without it the rock beside the contact
         keeps its full charge after the first interval."""
@@ -186,20 +186,34 @@ class CarriedRock:
                     largest[name, way] = max(largest.get((name, way), key), key, key=lambda k: ports[k].volume_m3)
             else:
                 error[key], bound[key] = self._apart(port, side, error[key])
+        for key, port in ports.items():             # what the other plate gives there
+            name = port.native and port.native['face_id']
+            if key in m and name in self.through and port.sign < 0 and self._side(port) not in (None, self.through[name][0].sides[1]):
+                bound[key] = self._beside(self.through[name][0], 1, port, key, before, m, error)
         for (name, way), key in largest.items():
             face = self.through[name][0]
             others = [k for k, p in ports.items() if k in m and k != key and p.native
                       and (p.native['face_id'], (1-p.sign)//2) == (name, way)]
             for k in others:
-                if way != 0 or face.axis != 0 or face.owners[1] is not None or not ports[k].patches:
-                    continue
-                ends = face.sides[0], self._taker(ports[k])
-                heat = contact_corner.carried(self, face, ends, before) if ends[0] != ends[1] else None
-                if heat:
-                    m[k], error[k] = (ports[k].volume_m3*Q(v) for v in heat)
-            m[key], bound[key] = HEAT_CAPACITY*Q(face.heat[way])-sum(m[k] for k in others), False
+                if way == 0 and ports[k].patches and self._taker(ports[k]) != face.sides[0]:
+                    self._beside(face, way, ports[k], k, before, m, error)
+            # A face counts all heat from its own plate's temperature, and a route from its giver's.
+            rest = sum(m[k]+HEAT_CAPACITY*Q(self.sheet.jump)*ports[k].volume_m3*(self._side(ports[k])-face.sides[way]) for k in others if bound[k])
+            m[key], bound[key] = HEAT_CAPACITY*Q(face.heat[way])-rest, False
             error[key] = HEAT_CAPACITY*Q(face.error[way])+sum(error[k] for k in others)
+            if way == 1 and not others:
+                bound[key] = self._beside(face, way, ports[key], key, before, m, error, True)
         return Booked(m, error, bound)
+
+    def _beside(self, face, way, port, key, before, m, error, same=False):
+        """Books a route by its own flow beside the contact at the outer wall, if that is certain. ``same`` if its plate is
+        that of the block's half there."""
+        if face.axis != 0 or face.owners[1] is not None:
+            return False
+        heat = contact_corner.carried(self, face, self._side(port), before, way=way, beside=same)
+        if heat:
+            m[key], error[key] = (port.volume_m3*Q(v) for v in heat)
+        return bool(heat)
 
     def _taker(self, port):
         """The plate that has the cell behind the cut: 0 for the left and 1 for the right one."""

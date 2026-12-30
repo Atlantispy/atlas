@@ -60,6 +60,8 @@ class _IssuedSealBundle:
     outward: object
     layer_loaded_enthalpy_j: object = None
     layer_split_delta_j: object = None
+    layer_rock_bounds_k: object = None
+    layer_wall_in_j: object = None
     _workspace: object = field(default=None, repr=False, compare=False)
     _finalizer: object = field(default=None, repr=False, compare=False)
 
@@ -89,6 +91,10 @@ def _clear_sealed_output(sealed_output):
 
 
 METHOD = 'private:standalone-conservative-physical-face-finish-r7'
+
+
+class LoadedRangeError(ValueError):
+    """A complete corrected state failed the loaded range check."""
 
 
 class _IssueArithmetic(E.Arithmetic):
@@ -186,8 +192,58 @@ def _codec_plan(record, ar):
     return C.codec_inventory(chars, component, max(text, 64, len('result_id')))
 
 
+def _loaded_bounds(ar, old, cap, source, faces, fixed, powers, layer_background,
+                   *, load=None, non_fixed_exterior=None):
+    """Background hull in kelvin, before any cell-local wall transfer or split offset."""
+    if layer_background is not None or load is None:
+        base = old if layer_background is None else layer_background
+        values = ar.array(len(old))
+        for i, (e, s) in enumerate(zip(base, source, strict=True)):
+            ar.put(values, i, ar.op('add', e, s))
+    else:
+        values = load
+    if non_fixed_exterior is None:
+        non_fixed_exterior = [f for f, (_, j, _) in enumerate(faces) if j is None and f not in fixed]
+    for f in non_fixed_exterior:
+        amount = powers.get(f, 0)
+        if amount:
+            if values is load:
+                values = ar.copy(load[1])
+            i = faces[f][0]
+            ar.put(values, i, ar.op('subtract', values[1][i], amount))
+    low = high = ar.op('divide', values[1][0], cap[0])
+    for i in range(1, len(old)):
+        t = ar.op('divide', values[1][i], cap[i])
+        low = ar.minimum(low, t)
+        if ar.less(high, t):
+            high = t
+    for t in fixed.values():
+        low = ar.minimum(low, t)
+        if ar.less(high, t):
+            high = t
+    return low, high
+
+
+def _cell_bounds(ar, c, bounds, delta, rock_bounds, wall_in):
+    """Exact joules. Only the receiving or giving side can move, by at most the booked heat."""
+    low, high = bounds
+    bottom, top = ar.op('multiply', c, low), ar.op('multiply', c, high)
+    if wall_in:
+        if ar.less(0, wall_in):
+            if ar.less(high, rock_bounds[1]):
+                top = ar.minimum(ar.op('multiply', c, rock_bounds[1]), ar.op('add', top, wall_in))
+        elif ar.less(rock_bounds[0], low):
+            floor = ar.op('multiply', c, rock_bounds[0])
+            bottom = ar.op('add', bottom, wall_in)
+            if ar.less(bottom, floor):
+                bottom = floor
+    if delta:
+        bottom, top = ar.op('add', bottom, delta), ar.op('add', top, delta)
+    return bottom, top
+
+
 def _issue(ar, old, cap, new, faces, face_ids, source, retained, target, fixed, powers, sealed_output,
-           layer_background=None, layer_delta=None):
+           layer_background=None, layer_delta=None, layer_rock_bounds_k=None, layer_wall_in_j=None):
     check = ar.check
     cap_public = [ar.public(c) for c in cap]
     stocks = [ar.public(e) for e in new]
@@ -200,49 +256,25 @@ def _issue(ar, old, cap, new, faces, face_ids, source, retained, target, fixed, 
     load = ar.array(len(old))
     for i, (e, s) in enumerate(zip(old, source, strict=True)):
         ar.put(load, i, ar.op('add', e, s))
-    if non_fixed_exterior:
-        loaded = ar.copy(load[1])
-        for f in non_fixed_exterior:
-            i = faces[f][0]
-            ar.put(loaded, i, ar.op('subtract', loaded[1][i], faces[f][2]))
-        loaded_vals = loaded[1]
-    else:
-        loaded_vals = load[1]
-    if layer_background is not None:
-        hull_load = ar.array(len(old))
-        for i, (e, s) in enumerate(zip(layer_background, source, strict=True)):
-            ar.put(hull_load, i, ar.op('add', e, s))
-        if non_fixed_exterior:
-            hull_loaded = ar.copy(hull_load[1])
-            for f in non_fixed_exterior:
-                i = faces[f][0]
-                ar.put(hull_loaded, i, ar.op('subtract', hull_loaded[1][i], faces[f][2]))
-            hull_vals = hull_loaded[1]
-        else:
-            hull_vals = hull_load[1]
-    else:
-        hull_vals = loaded_vals
-    hull = ar.array(len(old)+len(fixed))
-    for i, (e, c) in enumerate(zip(hull_vals, cap, strict=True)):
-        ar.put(hull, i, ar.op('divide', e, c))
-    for i, value in enumerate(fixed.values(), start=len(old)):
-        ar.put(hull, i, value)
-    bottom = hull[1][0]
-    for value in hull[1][1:]:
-        bottom = ar.minimum(bottom, value)
-    bounds = bottom, ar.maximum(hull[1])
-    if layer_delta is not None:
-        exact_bounds = all(
-            not ar.less(ar.op('subtract', e, d), ar.op('multiply', c, bounds[0]))
-            and not ar.less(ar.op('multiply', c, bounds[1]), ar.op('subtract', e, d))
-            for c, e, d in zip(cap, new, layer_delta, strict=True))
-    else:
-        exact_bounds = all(not ar.less(e, ar.op('multiply', c, bounds[0]))
-                           and not ar.less(ar.op('multiply', c, bounds[1]), e)
-                           for c, e in zip(cap, new, strict=True))
+    if (layer_rock_bounds_k is None) != (layer_wall_in_j is None):
+        raise ValueError('Rock bounds and collar-wall heat must be supplied together')
+    if layer_rock_bounds_k is not None and (
+            layer_background is None or layer_delta is None or len(layer_rock_bounds_k) != 2
+            or len(layer_wall_in_j) != len(old) or not ar.less(0, layer_rock_bounds_k[0])
+            or ar.less(layer_rock_bounds_k[1], layer_rock_bounds_k[0])):
+        raise ValueError('Invalid collar-wall heat or rock bounds for the layer split')
+    bounds = _loaded_bounds(ar, old, cap, source, faces, fixed, powers, layer_background,
+                            load=load, non_fixed_exterior=non_fixed_exterior)
+    exact_bounds = True
+    for i, (c, e) in enumerate(zip(cap, new, strict=True)):
+        bottom, top = _cell_bounds(ar, c, bounds, None if layer_delta is None else layer_delta[i],
+                                   layer_rock_bounds_k, None if layer_wall_in_j is None else layer_wall_in_j[i])
+        if ar.less(e, bottom) or ar.less(top, e):
+            exact_bounds = False
+            break
     public_bounds = exact_bounds and all(map(math.isfinite, temperatures))    # implied enclosure: PUBLIC.enclosed
     if not exact_bounds or not public_bounds:
-        raise ValueError('Corrected state leaves its declared loaded/prescribed/Dirichlet convex hull')
+        raise LoadedRangeError('Corrected state leaves its declared loaded/prescribed/Dirichlet convex hull')
     exact_residual = ar.loaded_residual(new, faces, load[1])
     if any(not ar.equal(a, b) for a, b in zip(exact_residual, retained, strict=True)):
         raise ValueError('Corrected result changed the declared exact per-cell ledger residual')
@@ -307,6 +339,9 @@ def _issue(ar, old, cap, new, faces, face_ids, source, retained, target, fixed, 
         record['layer_loaded_enthalpy_j'] = layer_background
     if layer_delta is not None:
         record['layer_split_delta_j'] = layer_delta
+    if layer_rock_bounds_k is not None:
+        record['layer_rock_bounds_k'] = layer_rock_bounds_k
+        record['layer_wall_in_j'] = layer_wall_in_j
     ar.retained_record = record
     ar.codec = _codec_plan(record, ar)
     ar.containers += ar.codec.total_bytes
@@ -327,6 +362,8 @@ def _bundle_retained_bytes(record, sealed):
         scalars += (record['layer_loaded_enthalpy_j'],)
     if 'layer_split_delta_j' in record:
         scalars += (record['layer_split_delta_j'],)
+    if 'layer_rock_bounds_k' in record:
+        scalars += (record['layer_rock_bounds_k'], record['layer_wall_in_j'])
     phys_faces = record['physical_faces']
     boundary_t = record['boundary_temperature']
     boundary_q = record['prescribed_boundary_energy']
@@ -384,6 +421,9 @@ def _attach_issued_bundle(sealed_output, record, sealed, budget):
                                      if 'layer_loaded_enthalpy_j' in record else None),
             layer_split_delta_j=(tuple(record['layer_split_delta_j'])
                                  if 'layer_split_delta_j' in record else None),
+            layer_rock_bounds_k=(tuple(record['layer_rock_bounds_k'])
+                                 if 'layer_rock_bounds_k' in record else None),
+            layer_wall_in_j=(tuple(record['layer_wall_in_j']) if 'layer_wall_in_j' in record else None),
             _workspace=bundle_stack,
         )
         object.__setattr__(bundle, '_finalizer',
@@ -505,7 +545,8 @@ def _seal_record(record, check):
 
 
 def issue(old, cap, new, faces, face_ids, source, retained, target, fixed, powers,
-          check, *, budget, _sealed_output=None, layer_background=None, layer_delta=None):
+          check, *, budget, _sealed_output=None, layer_background=None, layer_delta=None,
+          layer_rock_bounds_k=None, layer_wall_in_j=None):
     """Own sealed native-free numerical result; borrowed values expire on close."""
     def checkpoint():
         if check is not None and check():
@@ -539,13 +580,18 @@ def issue(old, cap, new, faces, face_ids, source, retained, target, fixed, power
             layer_background = ar.copy(layer_background)[1]
         if layer_delta is not None:
             layer_delta = ar.copy(layer_delta)[1]
+        if layer_rock_bounds_k is not None:
+            layer_rock_bounds_k = ar.copy(layer_rock_bounds_k)[1]
+        if layer_wall_in_j is not None:
+            layer_wall_in_j = ar.copy(layer_wall_in_j)[1]
         faces = ar.copy(faces)[1]
         fixed, powers = dict(fixed), dict(powers)
         ar.copy(fixed.values())
         ar.copy(powers.values())
         result = _issue(ar, old, cap, new, faces, face_ids, source, retained,
                         target, fixed, powers, _sealed_output,
-                        layer_background=layer_background, layer_delta=layer_delta)
+                        layer_background=layer_background, layer_delta=layer_delta,
+                        layer_rock_bounds_k=layer_rock_bounds_k, layer_wall_in_j=layer_wall_in_j)
         # The numerical/encoder producer frame is gone. The complete exact
         # record and sealed immutable bytes stay owned, but bytearray/chunk
         # buffers no longer exist. Exceptions never take this return credit.

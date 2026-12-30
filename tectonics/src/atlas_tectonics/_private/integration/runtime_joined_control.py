@@ -219,7 +219,7 @@ def _advance_current_interval(_fresh_mode, /, test, case, workflow, *, current, 
                               heat_execution=None, absolute_heat_residual_target=None, cancel=None,
                               before_advance=None, completed_observer=None, max_partition_components=None,
                               endpoint_checkpoints=None, end_geometry_provider_factory=None,
-                              end_mesh_scope=nullcontext, partition_context=None):
+                              end_mesh_scope=nullcontext, partition_context=None, s8_walls=None):
     """One proposal/publication from the actual head; no initial-state fallback.
 
     The helper's local proposal, iteration and mesh leave scope before a second
@@ -501,6 +501,8 @@ def _advance_current_interval(_fresh_mode, /, test, case, workflow, *, current, 
             exchanges = list(exchanges)
         arguments = dict(differential_interval=interval, differential_partition=partition,
             differential_solution=solution, heat_boundary=boundary, finite_exchanges=exchanges)
+        if s8_walls is not None:
+            arguments['s8_walls'] = s8_walls
         if heat_execution is not None or absolute_heat_residual_target is not None:
             arguments.update(heat_execution=heat_execution,
                              absolute_heat_residual_target=absolute_heat_residual_target)

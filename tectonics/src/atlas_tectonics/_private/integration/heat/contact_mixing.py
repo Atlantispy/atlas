@@ -120,7 +120,7 @@ def stray(streams, index, held_j, incoming_j, limits, *, held_error_j, incoming_
 
 
 class Supplied(NamedTuple):
-    terms: dict                 # of each route out of a stock, for contact_score.outputs
+    terms: dict                 # of each route out of a stock, for contact_score.finish_outputs
     swing_k: dict               # by stock the least and most K off its own plate's birth temperature, while it has held rock
     returned: tuple | None      # of stocks' rock in the collar since birth: the most K and K m3 that it is wrong by
 

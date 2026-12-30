@@ -29,11 +29,12 @@ from .contact_layer import DIFFUSED, DURATION, HEAT_CAPACITY, Refused
 from .elements import Axis, FIT, RATE, STAGES
 
 _D = float(DIFFUSED)
-_AWAY = np.array([120., 400., 1000., 2500., 6000., 14000., 30000., 60000.])        # from a wall or the contact outside
+_AWAY = np.array([2.5, 10., 40., 120., 400., 1000., 2500., 6000., 14000., 30000., 60000.])  # from a wall or the contact outside
+_JOIN = np.array([-10000., -1500., -250., 0., 250., 1500., 10000.])  # around the x midpoint
 _BLOCK = 37500.                                     # m of missing rock under the collar
 _FIRST = 2.**-8                                     # of an interval: the first step
 _SETTLED, _PASSES = 1e-6, 40                        # of the contrast, and the most
-WORKSPACE = 320 << 20                               # bytes, at the degree below only. A higher one is for comparison
+WORKSPACE = 1 << 30                                 # bytes, at the degree below only. A higher one is for comparison
 DEGREE = 4
 STRIP = 70000.                                     # half-width in s, m
 
@@ -61,8 +62,6 @@ def profile_bytes(profile):
 def _collar_dims(record, degree=DEGREE):
     base, far, length = (float(_q(v)) for v in record['opening'])
     side = length / 2
-    if min(far - base, length) <= 2 * _AWAY[-1]:
-        raise Refused('the collar is too small for this mesh')
     x, s, z = _axes(base, far, side, degree)
     low, high = x.at(base), x.at(far)
     near, nxt = z.at(-side), z.at(side)
@@ -115,9 +114,14 @@ def collar_scratch_bytes(record, *, max_tile_points=0, degree=DEGREE, has_prior=
 
 @lru_cache(1)
 def _axes(base, far, side, degree):
+    if far - base <= 2 * (_AWAY[-1] + _JOIN[-1]) or side <= _AWAY[-1]:
+        raise Refused('the collar is too small for this mesh')
+    mid = (base + far) / 2
     out = [side+v for v in (*-_AWAY[::-1], 0., *_AWAY)]
-    return (Axis([base-_BLOCK, *(base-_AWAY[-3::-1]), base, *(base+_AWAY), *(far-_AWAY[::-1]), far, *(far+_AWAY)], degree),
-            Axis([-STRIP, *-_AWAY[-2::-1], 0., *_AWAY[:-1], STRIP], degree), Axis([*(-v for v in out[::-1]), *out], degree))
+    return (Axis([base-_BLOCK, *(base-_AWAY[-3::-1]), base, *(base+_AWAY), *(mid+_JOIN),
+                  *(far-_AWAY[::-1]), far, *(far+_AWAY)], degree),
+            Axis([-STRIP, *-_AWAY[-2::-1], 0., *_AWAY[:-1], STRIP], degree),
+            Axis([*(-v for v in out[::-1]), *out], degree))
 
 
 class _Case:
@@ -125,16 +129,13 @@ class _Case:
 
     def __init__(self, record, since, top_m, course, turned, inner, rock, degree):
         self.record, self.since, self.top, self.course, self.turned, self.inner, self.rock = record, since, float(top_m), course, turned, inner, rock
-        self.base, self.far, length = (float(_q(v)) for v in record['opening'])
-        self.side = length/2
-        if min(self.far-self.base, length) <= 2*_AWAY[-1]:
-            raise Refused('the collar is too small for this mesh')
-        self.x, self.s, self.z = self.axes = _axes(self.base, self.far, self.side, degree)
-        self.low, self.high = self.x.at(self.base), self.x.at(self.far)
-        self.near, self.next = self.z.at(-self.side), self.z.at(self.side)
+        self.x, self.s, self.z, self.low, self.high, self.near, self.next = _collar_dims(record, degree)
+        self.axes = self.x, self.s, self.z
         self.shape = tuple(len(a.x) for a in self.axes)
         self.depth, self.along = self.x.x[self.low:self.high+1], self.z.x[self.near:self.next+1]
         self.inside = slice(self.low//degree, self.high//degree), slice(self.near//degree, self.next//degree)   # elements
+        self.base, self.far = float(self.x.edges[self.inside[0].start]), float(self.x.edges[self.inside[0].stop])
+        self.side = float(self.z.edges[self.inside[1].stop])
         self.right = turned(1.)-turned(0.)
         self.left = self.right+self.top/float(_q(record['ring'][1]))
         self.lag = self.x.spectrum[0][:, None, None]+self.s.spectrum[0][:, None]+self.z.spectrum[0]
@@ -161,14 +162,14 @@ class _Case:
         tan, s, x, z = math.tan(self.turned(f)), self.s.x, self.depth, self.along
         need, load = {}, {}
         y = s+self.far*tan
-        kelvin, slope = self.inner(self.far, y[:, None], z, f)
+        kelvin, slope = self.inner(self.far, y[:, None], z, f, 0)
         need['x+'] = self.outside(self.far, y, f)[:, None]-kelvin
         load['x+'] = -_D*slope[..., 0]-self.through(y, f)[:, None]
         cold = self.outside(x[:, None], s+x[:, None]*tan, f)
         for wall, sign in (('z-', -1), ('z+', 1)):
-            kelvin, slope = self.inner(x[:, None], s+x[:, None]*tan, sign*self.side, f)
+            kelvin, slope = self.inner(x[:, None], s+x[:, None]*tan, sign*self.side, f, 2)
             need[wall], load[wall] = cold-kelvin, -_D*sign*slope[..., 2]
-        load['base'] = _D*self.inner(self.base, (s+self.base*tan)[:, None], z, f)[1][..., 0]
+        load['base'] = _D*self.inner(self.base, (s+self.base*tan)[:, None], z, f, 0)[1][..., 0]
         speed = np.moveaxis(self.rock(x[:, None, None], (s+x[:, None]*tan)[..., None], z, f)*float(DURATION), -1, 0).copy()
         speed[1] -= speed[0]*tan+x[:, None, None]*(1+tan**2)*self.right
         return dict(need=need, load=load, speed=speed, tan=tan)
@@ -312,8 +313,8 @@ def _wall_span(ends, shift):
     return (0. if a is None else float(a)-shift, 0. if b is None else float(b)-shift)
 
 
-def _sink_moment(section, x, z, trace, cancel):
-    """Integral of X times the s=0 trace inside a convex cut and its shell."""
+def _section_moment(section, x, z, trace, cancel, *, slope=None, tan=0.):
+    """Integrate X u for a sink or (1+tan**2) u_s - tan u_X for contact on s=0, in projected X,Z."""
     from .contact_rock import _nodes
     from .contact_tiles import shell_span
 
@@ -375,11 +376,18 @@ def _sink_moment(section, x, z, trace, cancel):
         last = x.edges.searchsorted(right.max())
         spans = np.clip(x.edges[first:last+1], left[:, None], right[:, None])
         deep, by_x = _nodes(spans, len(x.climb))
-        values = z.dense(places)@trace.T
+        by_node = z.dense(places)
+        values = by_node@(trace if slope is None else slope).T
         element, (basis, _) = x.rows(deep.ravel())
         nodes = x.index[element].reshape(*deep.shape, len(x.climb))
         samples = values[np.arange(len(places))[:, None, None], nodes]
-        total += np.einsum('z,zx,zx,zxi,zxi->', weights, by_x, deep, basis.reshape(nodes.shape), samples)
+        if slope is None:
+            total += np.einsum('z,zx,zx,zxi,zxi->', weights, by_x, deep, basis.reshape(nodes.shape), samples)
+        else:
+            total += (1+tan**2)*np.einsum('z,zx,zxi,zxi->', weights, by_x, basis.reshape(nodes.shape), samples)
+            if tan:
+                # The trace is continuous across X elements, so only the two ends remain.
+                total -= tan*np.einsum('z,zi,zi->', weights, x.dense(right)-x.dense(left), by_node@trace.T)
     return total
 
 
@@ -392,9 +400,12 @@ def _pass(window, patches, step, found, cancel=None):
     # In the root of the time, which is how the first step starts.
     q, w = legendre.leggauss(6)
     low, high = math.sqrt(start), math.sqrt(end)
+    zero = s.at(0.)
+    stencil = None
     for root, weight in zip((low+high)/2+(high-low)/2*q, w*(high-low)/2, strict=True):
         f, w3 = root*root, step.common(root*root)
         tan, weight = math.tan(case.turned(f)), 2*root*weight
+        section_slope = None
         for patch in patches:
             if patch['kind'] == 'wall':
                 ends = patch['y_m']
@@ -415,9 +426,21 @@ def _pass(window, patches, step, found, cancel=None):
                     at, on = s.points(*_wall_span(ends, place*tan))
                     found[patch['key']] -= weight*share*_D*sign*(x.dense(place)[0]@dz@(on@s.dense(at)))
                 continue
-            if patch['kind'] == 'sink' and 'section' in patch:
-                moment = _sink_moment(patch['section'](f), x, z, w3[:, s.at(0.), :], cancel)
-                found[patch['key']] += weight*(case.left-case.right)*(1+tan**2)*moment
+            if 'section' in patch:
+                section = patch['section'](f)
+                trace = w3[:, zero, :]
+                if patch['kind'] == 'sink':
+                    moment = _section_moment(section, x, z, trace, cancel)
+                    found[patch['key']] += weight*(case.left-case.right)*(1+tan**2)*moment
+                else:
+                    if section_slope is None:
+                        if stencil is None:
+                            k, (_, ds) = s.rows(np.array([0.]))
+                            stencil = s.index[k[0]], ds[0]
+                        nodes, derivative = stencil
+                        section_slope = np.einsum('xsz,s->xz', w3[:, nodes, :], derivative)
+                    moment = _section_moment(section, x, z, trace, cancel, slope=section_slope, tan=tan)
+                    found[patch['key']] -= weight*_D*moment
                 continue
             (deep, by_x), (at, by_z) = x.points(*patch['x_m']), z.points(*patch['z_m'])
             u = w3@(by_z@z.dense(at))
@@ -456,8 +479,9 @@ def solve(record, *, prior, since, top_m, turned, inner, rock, patches, watch, l
     ``record`` is the trench's layer, whose opening is the collar. ``prior`` is the profile this returned for the interval
     before, None at birth. ``top_m`` is how far the left plate moves towards the right one at the outer radius now, and
     ``turned(f)`` how far the right plate has turned since birth, rad from x towards y, at part f of the interval.
-    ``inner(x, y, z, f)`` gives the temperature inside by itself, K, and its gradient, K/m. It is asked on the collar's
-    four walls only. ``rock(x, y, z, f)`` gives the rock's velocity anywhere inside, m/s. The ``lease`` is for this alone;
+    ``inner(x, y, z, f, only)`` gives the isolated temperature in K and its gradient in K/m. Only the component
+    indexed by ``only`` is needed (0 for the X walls, 2 for the Z walls). Other entries may be NaN.
+    ``rock(x, y, z, f)`` gives the rock's velocity anywhere inside, m/s. The ``lease`` is for this alone;
     their own arrays and both profiles come on top. ``watch(step)`` is called with each `Step` as it is solved, or None.
     Steps aren't kept.
 
@@ -466,7 +490,7 @@ def solve(record, *, prior, since, top_m, turned, inner, rock, patches, watch, l
     the third direction. Either y_m endpoint may be None to follow the trench. Supply increasing limits throughout
     the window, splitting at passage or reversal. 'contact' and 'sink' are how much more heat crosses the trench from left to right by
     conduction, and how much more it swallows, over ``x_m`` and ``z_m`` beside the collar.
-    A sink section(f) gives a convex (X,Z) ring in metres or (), squared inner and outer radii,
+    A contact or sink section(f) gives a convex (X,Z) ring in metres or (), squared inner and outer radii,
     and the positive cosine of the turn. The section is on the positive X branch.
     Its x_m and z_m then bound the whole window for coverage only. Split at changes of support.
     """
@@ -479,6 +503,8 @@ def solve(record, *, prior, since, top_m, turned, inner, rock, patches, watch, l
     if not all(_covered(case, patch) for patch in patches):
         raise Refused('a patch beyond the reach of the field')
     if prior:
+        if prior['change'].shape != case.shape:
+            raise Refused('the saved wall profile is for a different mesh')
         now = prior['change'], dict(need=prior['need'])
     else:
         x, s, z = len(case.depth), case.shape[1], len(case.along)
@@ -486,8 +512,11 @@ def solve(record, *, prior, since, top_m, turned, inner, rock, patches, watch, l
     start, found, together = 0., {patch['key']: 0. for patch in patches}, {}
     for patch in patches:
         together.setdefault(tuple(patch['window']), []).append(patch)
-    while start < 1:                                # after the first none is longer than half the age
-        end = min(1., start+max(_FIRST, (since+start)/2))
+    # Speed and heating can jump at a restart even when the saved field is smooth.
+    # Keep the birth grid. Resolve the new transient from the interval boundary.
+    while start < 1:
+        size = max(_FIRST, start/2 if since == 0 else start)
+        end = min(1., start+size)
         step = Step(case, start, end, now)
         step.solve(cancel)
         for window, some in together.items():

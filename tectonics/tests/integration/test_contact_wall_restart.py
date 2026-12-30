@@ -66,6 +66,48 @@ def _sample_stock(*, with_returned=True):
 
 
 class WallRestartHistoryTests(unittest.TestCase):
+    def test_opposite_turns_in_prepare_after_reopening_the_first_prefix(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        from . import test_contact_prefix as fixture
+        from atlas_tectonics._private.integration.heat import contact_left_out, contact_prefix, contact_score
+
+        case = fixture.LeftOut()
+        # Right plate turns -a, then a-w. Only the exact trajectory can retain -w.
+        a, w = case.A, case.TINY / 10
+        case.TINY = w-a
+        first, second = _make_interior(), _make_interior(.87)
+        with (patch.object(fixture, 'collar', side_effect=[first, first, second]),
+              patch.object(contact_prefix, 'prepare', wraps=contact_prefix.prepare) as calls):
+            birth = case.prepare()
+            trial = calls.call_args.args[1]
+            wall = contact_history.encode_wall_restart(prior_interiors=(first,), turns=trial.outside.turns,
+                                                       prior_travel=trial.rock.top)
+            prefix, why = contact_prefix.assess(birth, {(None, 'cell', 'a'): dict(mesh=contact_score.Term(Q(0)))}, Q(0), {})
+            self.assertIsNone(why)
+            saved = dict(wall_restart=wall, prefix=prefix, segment=calls.call_args.kwargs['graph']['trajectory']['segments'][0])
+            live = case.prepare(2, prefix)
+        self.assertTrue(live['before'])
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / 'birth.json'
+            path.write_bytes(fixture.canonical_json(fixture._plain_json(saved)))
+            opened = json.loads(path.read_bytes())
+        history = contact_history.restore_wall_restart(opened)
+        args, kwargs = calls.call_args
+        trial = args[1]
+        trial.rock.sheet.stages[0] = history.prior_interiors[0]
+        trial.prior_travel = history.prior_travel
+        trial.outside.turns = (*history.turns, history.turns[-1]+float(a-w))
+        self.assertEqual(trial.outside.turns[-1], 0.)
+        kwargs['graph']['trajectory']['segments'][0] = opened['segment']
+        kwargs['previous'] = opened['prefix']
+        with patch.object(contact_left_out, '_stage', wraps=contact_left_out._stage) as stage:
+            reopened = contact_prefix.prepare(*args, **kwargs)
+        self.assertEqual([call.args[2][1] for call in stage.call_args_list], [-a, a-w])
+        self.assertEqual(reopened['before'], live['before'])
+        self.assertEqual(reopened['rows'], live['rows'])
+
     def test_interior_bit_exact_roundtrip_and_midplanes(self):
         orig = _make_interior(scale=1.13)
         orig.power[0, 0, 0] = -0.0

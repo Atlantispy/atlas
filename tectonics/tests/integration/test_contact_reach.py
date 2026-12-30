@@ -100,15 +100,18 @@ class Bounds(unittest.TestCase):
         with patch.object(contact_reach, '_D', 2*D):
             one = contact_reach.first(layer(), [(twice, 2*TOP, 2*TURN)])
         for key, value in vars(one).items():
-            if key != 'start':
+            if key not in ('start', 'collar', 'count', 'prev', 'speeds', 'inflow_strips', 'max_inflow_per_stage', 'apart_last'):
                 np.testing.assert_allclose(vars(two)[key], value, rtol=1e-12, err_msg=key)
-        self.assertEqual((two.start, one.start), (.5, 0))
+        self.assertEqual((two.start, one.start, 2*two.collar), (.5, 0, one.collar))
+        self.assertAlmostEqual(two.collar, math.hypot(80, 40, 3), 9)              # in one interval, not in all
 
     def test_the_most_of_any_interval_counts_for_all(self):
         slow, fast = (collar((0, 10, 0)), 20., -1e-6), (collar((-90, 50, 0), 3e-7), 120., 4e-6)
         some = [contact_reach.first(layer(age=1), flows) for flows in ([slow, fast], [fast, slow], [fast, fast], [slow, slow])]
-        self.assertEqual(repr(some[0]), repr(some[1]))
-        self.assertGreaterEqual(some[0].warm, some[2].warm)
+        for key in ('fast', 'quick', 'top', 'power', 'warm', 'stock'):
+            np.testing.assert_allclose(vars(some[0])[key], vars(some[1])[key])
+        self.assertAlmostEqual(some[0].warm, (some[2].warm+some[3].warm)/2)
+        self.assertGreater(some[0].apart_last, some[1].apart_last)
         self.assertGreater(some[0].quick, 2*some[3].quick)
 
     def test_even_heating_of_still_rock_is_within_it(self):
@@ -194,8 +197,9 @@ class Terms(unittest.TestCase):
     def test_the_parts_of_the_weight_add_up_to_no_more(self):
         """Its angle and slope across the edge, against sums. The bounds of its cut hold for the cubic 1-3s^2+2s^3."""
         some = SimpleNamespace(spread=D, drift=0., start=0., high=1., low=0., top=0., across=0., stretch=0., lean=0., sideways=0., entered=0.,
-                               warm=1., rest=0., middle=0., quick=0.)
-        cut, edge = contact_reach._FAR*math.sqrt(D), 6*150e3
+                               rest=0., middle=0., quick=0., dy=150e3, count=1, relative_y=0., stock=0.,
+                               inflow_strips=(), spin=0., reach=0., contrast=1., apart=1., apart_last=1., apart_int=1., prev=None)
+        cut, edge = 3.2*math.sqrt(4*D), 6*150e3
         dense = lambda y: 2*contact_reach._dense(some, y)[0]
         angle = quad(lambda y: dense(y)*quad(lambda n: math.atan2(y, n)/2/math.pi, 0, 2*cut)[0], 0, 2*cut, epsrel=1e-6)[0]
         slope = quad(lambda y: dense(y)*math.asinh(2*cut/max(y, 1e-9))/math.pi, 0, 2*cut, epsrel=1e-6)[0]
@@ -203,10 +207,12 @@ class Terms(unittest.TestCase):
         least = (2*angle+math.sqrt(4*D/math.pi)/2+slope)*edge
         found = contact_reach._crossed(some, 150e3, 150e3)[0]
         self.assertGreater(found, least)
-        self.assertLess(found, 1.3*least)
+        self.assertLess(found, 1.4*least)  # The shorter cut charges more at its far edge.
         some.high = 1e3
         self.assertGreater(contact_reach._crossed(some, 150e3, 150e3)[0]-found, 999*slope*edge)
         some.high, some.start = 1., .5                                              # half of the time, and what was there at both ends
+        some.prev = SimpleNamespace(**(vars(some) | dict(apart=.5)))
+        some.apart_last = .5
         half = contact_reach._crossed(some, 150e3, 150e3)[0]
         self.assertGreater(half, (1.5*(angle+math.sqrt(4*D/math.pi)/2)+.5*angle+.5*slope)*edge)
         s = np.linspace(0, 1, 1001)
@@ -218,7 +224,7 @@ class Terms(unittest.TestCase):
         for all of the interval, along the whole edge."""
         flows = [(collar((0, 800., 0)), 0., 0.)]*100
         some = contact_reach.first(layer(age=99), flows)
-        cut = contact_reach._FAR*math.sqrt(4*some.spread)/2
+        cut = 3.2*math.sqrt(4*some.spread)
         beyond = 2*some.warm*np.diff(contact_reach._dense(some, [2*cut, 1e12])[1])[0]
         self.assertGreater(beyond, .1*2*some.warm*contact_reach._dense(some, 1e12)[1])
         near = contact_reach._dense
@@ -279,7 +285,8 @@ class Terms(unittest.TestCase):
                 self.assertAlmostEqual(contact_reach.first(record, into, stock_k=0).entered/plain.entered, warm/(contrast+warm), 9)
                 # K at the base from still rock, with ``count`` m that came in all the time
                 self.assertGreater(more.entered, 150*2*math.sqrt(count/math.pi/D))
-                self.assertEqual({k for k in vars(more) if np.any(vars(more)[k] != vars(plain)[k])}, {'entered', 'stock'})
+                self.assertEqual({k for k in vars(more) if k not in ('prev', 'speeds')
+                                  and np.any(vars(more)[k] != vars(plain)[k])}, {'entered', 'stock'})
                 for terms in (lambda some: contact_reach.field_terms('t', record, into, Terms.booked, some=some),
                               lambda some: contact_reach.plate_terms(record, into, nothing(dict(a=None)), {'f': plate}, Cells.INDEX, some=some)):
                     low, high = (np.array([float(row['field'].interval_j) for row in terms(some).values()]) for some in (plain, more))
@@ -295,7 +302,8 @@ class Terms(unittest.TestCase):
 
     def test_a_contact_that_leaves_the_block_is_refused(self):
         """By the turn, by its own way, or because conduction got too far."""
-        for flow, count in (((collar(0.), 0., .03), 1), ((collar((0, 6000., 0)), 0., 0.), 25), ((collar(0.), 0., 0.), 1200)):
+        # Each side alone fits at .012 radians, but their relative displacement does not.
+        for flow, count in (((collar(0.), 0., .012), 1), ((collar((0, 6000., 0)), 0., 0.), 25), ((collar(0.), 0., 0.), 1200)):
             with self.assertRaisesRegex(contact_reach.Refused, 'too far'):
                 contact_reach.first(layer(age=count-1), [flow]*count)
         contact_reach.most(layer(age=331), [(collar(0.), 0., 0.)]*332)

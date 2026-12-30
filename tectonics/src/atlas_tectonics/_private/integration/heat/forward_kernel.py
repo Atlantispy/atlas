@@ -265,6 +265,8 @@ class Layers(NamedTuple):
     moves: dict             # exact energy the layers send through an inner face, outward from its first cell, J
     background: object = None  # loaded background B (after _unround), J
     delta: object = None       # exact signed split rounding Q(Etr) - Q(B) - Hmid per cell, J
+    rock_bounds_k: object = None  # joint birth temperature limits of the contributing groups
+    wall_in_j: object = None      # net booked collar-wall conduction into each cell
 
 
 def _direct_boundary(boundary):
@@ -272,7 +274,8 @@ def _direct_boundary(boundary):
 
 
 def _direct(geometry, old, capacity, dt, source, boundary, k, target, budget, check,
-            stage, work, sealed_output, counts, coarse_policy, *, release_cells=False, layers=None):
+            stage, work, sealed_output, counts, coarse_policy, *, release_cells=False, layers=None,
+            _failure_dir=None, _failure_tag=None, _failure_cell_ids=None):
     from . import hho_k2_solver as high, hho_k2_finish as inward
 
     keep = work.stack.enter_context
@@ -331,24 +334,40 @@ def _direct(geometry, old, capacity, dt, source, boundary, k, target, budget, ch
         layer_facts['layers'] = dict(closed=len(closed), zeroed_transfers=sum(1 for f in uniform if transfers[f]))
         transfers[uniform] = 0.
     stage('finish-conservative-ledger')
-    issue, info = inward.finish(old, capacity, dt, source, walls,
-                                low['energy'], low['faces'], weights,
-                                temperature, transfers, face_ids,
-                                low_residual=low['residual_exact'], target=target, budget=budget,
-                                cancel=check, _sealed_output=sealed_output, layers=layers)
+    try:
+        issue, info = inward.finish(old, capacity, dt, source, walls,
+                                    low['energy'], low['faces'], weights,
+                                    temperature, transfers, face_ids,
+                                    low_residual=low['residual_exact'], target=target, budget=budget,
+                                    cancel=check, _sealed_output=sealed_output, layers=layers)
+    except (inward.Refused, inward.LayersOutside, ValueError) as exc:
+        if not isinstance(getattr(exc, 'failure_details', None), dict):
+            exc.failure_details = dict(stage='forward_kernel._direct', error_type=type(exc).__name__)
+        if _failure_dir is not None:
+            try:
+                from .finish_failure import capture
+                bundle = capture(_failure_dir, _failure_tag, _failure_cell_ids, FINISH.METHOD,
+                                 exc.failure_details.get('stage'), old, capacity, dt, source, walls,
+                                 low, weights, temperature, transfers, face_ids, target, layers, budget, check)
+            except Exception as error:
+                bundle = dict(status='capture_failed', error=f'{type(error).__name__}: {error}')
+            exc.failure_details['replay_bundle'] = bundle
+        raise
     result = keep(issue).value
     info.update(layer_facts)
     info.update(facts := dict(route='direct_hho_k2', workers=1, k_used=iterations, direct_coarse_solver=solver,
                               actual_lu_nnz=fill, krylov_basis=krylov_basis, heat_stores=heat_stores,
                               low_beside=beside.record,
-                              inward={k: info[k] for k in ('arm', 'active', 'solves', 'fallbacks', 'factor', 'slow_bytes')}))
+                              inward={k: info[k] for k in ('arm', 'oracle_source', 'active', 'solves', 'fallbacks',
+                                                           'factor', 'slow_bytes')}))
     if counts is not None:
         counts.update(facts)
     return SPARSE.P.OwnedSolve((result, info), work)
 
 
 def _run(geometry, old, capacity, dt, source, boundary, k, target, budget, check, stage, observe, issued=False,
-         owned_guard=False, counts=None, sealed_output=None, saves=None, coarse_policy=None, layers=None):
+         owned_guard=False, counts=None, sealed_output=None, saves=None, coarse_policy=None, layers=None,
+         *, _failure_dir=None, _failure_tag=None, _failure_cell_ids=None):
     """Own all producer frames until success; return before final union transfer.
 
 The outer ``advance`` frame never borrows producer temporaries. On an escaping
@@ -423,7 +442,8 @@ frame disappears before the returned result graph replaces its entire stack.
                 with threadpool_limits(1):
                     return _direct(geometry, old, capacity, dt, source, boundary, k, target,
                                    budget, check, stage, work, sealed_output, counts, coarse_policy,
-                                   release_cells=issued, layers=layers)
+                                   release_cells=issued, layers=layers, _failure_dir=_failure_dir,
+                                   _failure_tag=_failure_tag, _failure_cell_ids=_failure_cell_ids)
             direct_only()
             if taken is not None:
                 retain(budget.reserve(SAVES.held(taken), category='heat-saved-predictors'))
@@ -690,7 +710,8 @@ A class whose module is not loaded cannot have made the hook, so nothing is impo
 
 def advance(geometry, old, capacity, dt, source, boundary, *, conductivity,
             absolute_residual_target, budget, cancelled=None, observe=None, _issued_inputs=None,
-            _sealed_output=None, _predictor_saves=None, coarse_policy=None, _layers=None):
+            _sealed_output=None, _predictor_saves=None, coarse_policy=None, _layers=None,
+            _failure_dir=None, _failure_tag=None, _failure_cell_ids=None):
     """Return a compact owner of (sealed result, diagnostics), with fixed physics.
 
 Caller inputs/native metric stay caller-owned and immutable. Both routes
@@ -740,7 +761,8 @@ work; no old-generation credit precedes independent output admission.
     try:
         raw = _run(geometry, old, capacity, dt, source, boundary, Q(value),
                    absolute_residual_target, budget, check, stage, observe, issued, owned_guard, counts,
-                   _sealed_output, saves, coarse_policy, _layers)
+                   _sealed_output, saves, coarse_policy, _layers, _failure_dir=_failure_dir,
+                   _failure_tag=_failure_tag, _failure_cell_ids=_failure_cell_ids)
         try:
             # _run has gone: no omitted LOW/HIGH/prepared/proof temporaries survive
             # in a producer frame when its entire old stack closes atomically.

@@ -7,7 +7,7 @@ import numpy as np
 
 from atlas_tectonics.regional.surface_stokes import _q2
 from atlas_tectonics.integration.heat.mimetic_heat import _enc, _q
-from .contact_layer import CONDUCTIVITY, DURATION, MOST_AGE, Refused
+from .contact_layer import CONDUCTIVITY, DIFFUSED, DURATION, HEAT_CAPACITY, MOST_AGE, Refused
 
 
 _ROCK_BATCH = 8192  # 81 gathered doubles per point, just over 5 MiB per full batch
@@ -115,12 +115,41 @@ def _node_views(world):
     return np.lib.stride_tricks.sliding_window_view(world, (3, 3, 3), axis=(0, 1, 2))[::2, ::2, ::2]
 
 
+_EASE_G, _EASE_W = np.polynomial.legendre.leggauss(24)
+_EASE_G, _EASE_W = (_EASE_G+1.)/2., _EASE_W/2.
+_EASE_REACH = 5000.  # m in one interval, about 8.9 diffusion lengths
+
+
+def _eased_window(v_shifted, speed, s0, s1):
+    """Diffused minus sharp step integrated over elapsed diffusion time [s0, s1]."""
+    from scipy.special import erfc
+
+    ds = s1-s0
+    v, u = np.broadcast_arrays(np.asarray(v_shifted, dtype=float), np.asarray(speed, dtype=float))
+    if ds <= 0.:
+        return np.zeros(v.shape, dtype=float)
+    lo, hi = math.sqrt(s0), math.sqrt(s1)
+    xi = lo+(hi-lo)*_EASE_G
+    s = xi*xi
+    weights = 2.*(hi-lo)*xi*_EASE_W
+    disp = u[..., None]*(s-s0)
+    soft = (.5*erfc(-(v[..., None]-disp)/np.sqrt(4.*float(DIFFUSED)*s))) @ weights
+    # Preserve even sub-ULP departures. A crossing beyond this window clips to its end.
+    moving = u != 0.
+    with np.errstate(over='ignore'):
+        past = np.clip(v/np.where(moving, u, 1.), 0., ds)
+    sharp = np.where(~moving, np.where(v > 0., ds, 0.),
+                     np.where(u > 0., np.where(v > 0., past, 0.), np.where(v > 0., ds, ds-past)))
+    return soft-sharp
+
+
 class BirthSheet:
     """Isolated first-interval leading term, for the wall solver and fixed tiles.
 
-    Exact in an unbounded affine flow with uniform power up to path integration
-    error. In a Q2 field this is a trial. It omits the normal residual and the
-    smoothing of jumps in the cell source. Never use it as a committed profile.
+    This trial smooths cell heating jumps across Y = 0 and the middle X plane
+    with separate 1D advection-diffusion corrections to temperature and slope.
+    It omits the mixed corner correction, smoothing across Z = 0 and the normal
+    residual. Never use it as a committed profile.
 
     Rock that came in through a wall counts as here since birth, on a path that
     goes on beyond the wall in the same polynomials. So the slope at a wall is
@@ -143,30 +172,96 @@ class BirthSheet:
         left = _q(layer['T_L'])
         self.left, self.jump = float(left), float(_q(layer['T_R'])-left)
 
-    def __call__(self, x, y, z, f):
-        """K and physical XYZ derivatives in K/m at fractional interval age."""
-        from scipy.special import erfc
-        from .contact_paths import backtrace_stages
+    def __call__(self, x, y, z, f, only=None):
+        """K and physical XYZ derivatives in K/m at fractional interval age.
 
+        With ``only``, the number of one derivative, the others are NaN."""
         if self.since == 0 and f <= 0:
             raise Refused('the birth step has no pointwise slope')
         xyz = np.broadcast_arrays(x, y, z)
+        seam = xyz[0] == self.interior.middle[0]
+        if not seam.any():
+            return self._evaluate(xyz, f, only)
+        # Average the two traces only on the middle X plane.
+        eps = min(1., 1e-4*float(self.interior.step[0]))
+        whole = seam.all()
+        sx, sy, sz = xyz if whole else (v[seam] for v in xyz)
+        t0, g0 = self._evaluate((sx-eps, sy, sz), f, only)
+        t1, g1 = self._evaluate((sx+eps, sy, sz), f, only)
+        if whole:
+            return .5*(t0+t1), .5*(g0+g1)
+        temp = np.empty(seam.shape)
+        grad = np.empty(seam.shape+(3,))
+        temp[seam], grad[seam] = .5*(t0+t1), .5*(g0+g1)
+        temp[~seam], grad[~seam] = self._evaluate(tuple(v[~seam] for v in xyz), f, only)
+        return temp, grad
+
+    def _smooth_heating(self, xyz, f, cells):
+        """Follow each seam backwards with its local normal speed frozen per stage."""
+        x, y, z = xyz
+        total_t = self.since+float(f)
+        if total_t <= 0.:
+            return np.zeros(x.shape, dtype=float)
+        middle = self.interior.middle
+        reach = _EASE_REACH*math.sqrt(max(1., total_t))
+        rate_scale, vel_scale = float(DURATION/HEAT_CAPACITY), float(DURATION)
+        delta = np.zeros(x.shape, dtype=float)
+        for axis, v in ((1, y), (0, x)):
+            dist = v-middle[axis]
+            close = np.abs(dist) < reach
+            if not close.any():
+                continue
+            i, j, k = (cell[close] for cell in cells)
+            at = [x[close], y[close], z[close]]
+            at[axis] = np.full_like(at[axis], middle[axis], dtype=float)
+            offset = dist[close]
+            shift = np.zeros_like(offset)
+            acc = np.zeros_like(offset)
+            s0 = 0.
+            for m in range(self.since, -1, -1):
+                ds = float(f) if m == self.since else 1.
+                if ds <= 0.:
+                    continue
+                s1 = s0+ds
+                stage = self.endless[m]
+                rates = np.asarray(stage.power, dtype=float)*rate_scale
+                step = rates[i, 1, k]-rates[i, 0, k] if axis == 1 else rates[1, j, k]-rates[0, j, k]
+                speed = stage.rock(*at, 0.)[..., axis]*vel_scale
+                if np.any(step != 0.):
+                    acc += step*_eased_window(offset-shift, speed, s0, s1)
+                shift = shift+speed*ds
+                s0 = s1
+            delta[close] += acc
+        return delta
+
+    def _evaluate(self, xyz, f, only=None):
+        from scipy.special import erfc
+        from .contact_paths import backtrace_stages
+
         path = backtrace_stages(self.endless, *xyz, f, cancel=self.cancel)
+        # Keep one chart throughout the finite difference. At a seam follow the birth side.
+        sides = [np.where(v == mid, path.point[..., a], v)
+                 for a, (v, mid) in enumerate(zip(xyz, self.interior.middle, strict=True))]
+        cells = [(v >= mid).astype(np.intp) for v, mid in zip(sides, self.interior.middle, strict=True)]
+        smooth = self._smooth_heating(xyz, f, cells)
         label, width = path.point[..., 1], 2*np.sqrt(path.clock)
         normal = label/width
-        temperature = path.heating+(self.left+.5*self.jump*erfc(-normal))
+        temperature = path.heating+smooth+(self.left+.5*self.jump*erfc(-normal))
         slope = self.jump*np.exp(-normal**2)/(math.sqrt(math.pi)*width)
         grad = slope[..., None]*path.gradient
         dclock = -.5*slope*label/path.clock
         for axis, (coord, mid, step) in enumerate(zip(xyz, self.interior.middle, self.interior.step, strict=True)):
+            if only not in (None, axis):                # no trace for a slope that nobody asked for
+                grad[..., axis] = np.nan
+                continue
             shifted = list(xyz)
-            # Stay in the same chart. On its seam follow the birth side.
-            side = np.where(coord == mid, path.point[..., axis], coord)
-            sign = np.where(side < mid, -1., 1.)
+            sign = np.where(sides[axis] < mid, -1., 1.)
             shifted[axis] = coord+np.where(abs(coord-mid) > .5*step, -sign, sign)*(step*2**-24)
             delta = shifted[axis]-coord
             other = backtrace_stages(self.endless, *shifted, f, cancel=self.cancel)
-            grad[..., axis] += ((other.heating-path.heating)+dclock*(other.clock-path.clock))/delta
+            other_smooth = self._smooth_heating(shifted, f, cells)
+            grad[..., axis] += ((other.heating+other_smooth-path.heating-smooth)
+                                +dclock*(other.clock-path.clock))/delta
             del other
         return temperature, grad
 
@@ -203,7 +298,8 @@ class CarriedSheet(BirthSheet):
     past walls with ``past = 0.1`` (no entry skin slopes). ``incoming`` is kept for
     ``CarriedRock`` (K-only).
 
-    shortcut: O(since) backtrace cost and omits cross-stream X/Z diffusion; entering
+    Backtrace cost grows linearly with age. Beyond the 1D heating corrections,
+    the sheet omits cross-stream X/Z diffusion. Entering
     rock is refused once it travels > 0.1 cell (15 km) past a wall (~220 intervals at
     68 m/iv, ~110 at 136 m/iv). Upgrade to a 3D Axis PDE inner sheet before then.
     """

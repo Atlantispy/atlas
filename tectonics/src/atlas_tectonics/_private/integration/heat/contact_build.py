@@ -1,15 +1,20 @@
 """What the contacts of one group do to the mesh in one interval, worked out before its rock moves (#138)."""
+from contextlib import ExitStack, contextmanager, nullcontext
 from fractions import Fraction as Q
 from itertools import combinations
 import math
 
 import numpy as np
 
+from atlas_shared.execution import profiling
+
 from atlas_tectonics._private.integration.coupling.s8_layer import _STOCK_PREFIX
+from atlas_tectonics.integration.geometry.cone_intervals import _cone_dot_bounds
 from atlas_tectonics.integration.heat.mimetic_heat import _enc, _q
-from . import contact_cells, contact_origins, contact_walls
+from atlas_tectonics.integration.resources import select_budget
+from . import contact_background, contact_cells, contact_origins, contact_walls
 from .contact_carry import settle
-from .contact_layer import DIFFUSED, HEAT_CAPACITY, Refused, birth_moving, move
+from .contact_layer import DIFFUSED, DURATION, HEAT_CAPACITY, Refused, birth_moving, move
 from .contact_mesh import contact, read
 from .contact_plan import Side, _joint, plate
 from .contact_shares import strain
@@ -26,19 +31,45 @@ def _joules(heats):
     return _coded({key: heat*HEAT_CAPACITY for key, heat in heats.items()})
 
 
-def _crossing(layer, found, axis, faces, heat):
+class _EndFaces(dict):
+    """Attempt-local partitions and their temporary geometry lease."""
+
+
+@contextmanager
+def _end_faces(trial, budget):
+    if trial is None or trial.end_faces is None:
+        yield None
+        return
+    from atlas_shared.execution.budgets import _ResizableLease
+
+    # The workflow shallow-copies trials. Never mutate the shared retry seed.
+    active = trial.budget if trial.budget is not None else budget
+    trial.end_faces = parts = _EndFaces()
+    owner = nullcontext() if active is None else _ResizableLease(active, category='s8-contact-sections')
+    with owner as lease:
+        parts.lease = lease
+        try:
+            yield parts
+        finally:
+            parts.clear()
+            trial.end_faces = {}
+
+
+def _crossing(layer, found, axis, faces, heat, partitions=None):
     """Contact face -> heat through it from left to right. The largest takes the rounding, so they add up exactly."""
-    part = contact_cells.through(layer, found.away, axis, {face: faces[face][0] for face, _ in found.faces})
+    part = contact_cells.through(layer, found.away, axis, {face: faces[face][0] for face, _ in found.faces},
+                                 partitions=partitions)
     cross = {face: sum(a*b for a, b in zip(row, heat['crossing'], strict=True)) for face, row in part.items()}
     cross[max(sorted(cross), key=lambda face: abs(cross[face]))] += heat['transfer_j']/HEAT_CAPACITY-sum(cross.values())
     return cross
 
 
-def born(boundary, kelvin, ring, *, new_k, opening=None):
+def born(boundary, kelvin, ring, *, new_k, opening=None, birth_ray=None):
     """A new contact's row in ``group['layers']``, from its boundary in the plate network and the plates' temperatures.
 
     ``kelvin`` maps plates to K, and new rock at a ridge comes at ``new_k``. ``ring`` and ``opening`` are as
-    `contact_layer.birth_moving` takes them. The axis and the speed are for the first interval to say.
+    `contact_layer.birth_moving` takes them. The axis and the speed are for the first interval to say. ``birth_ray``
+    is a point of the boundary, for `shares_certification`.
     """
     if boundary.kind not in ('ridge', 'trench'):
         raise Refused(f'plates that slide along a {boundary.kind} have no moving layer')
@@ -49,7 +80,8 @@ def born(boundary, kelvin, ring, *, new_k, opening=None):
     rock = [left, right]+[new_k]*(boundary.kind == 'ridge')
     layer = birth_moving(boundary.kind, left, right, low=min(rock), high=max(rock), inner_m=ring[0], outer_m=ring[1],
                          opening=opening, new_k=new_k)
-    return dict(plates=plates, axis=None, turned=_enc(Q(0)), layer=layer, shares=[{}, {}])
+    row = dict(plates=plates, axis=None, turned=_enc(Q(0)), layer=layer, shares=[{}, {}])
+    return row if birth_ray is None else dict(row, birth_ray=[_enc(v) for v in birth_ray])
 
 
 def motion(row, graph, home, faces, duration_s):
@@ -413,8 +445,79 @@ def _inside(start, names, faces, walls):
     return middle, crossing | settle(need, opened)
 
 
+def _unit(normal, limit):
+    """An exact plane with a unit normal, in floats, and the length of the normal it had."""
+    most = max(map(abs, normal))
+    unit = np.array([float(v/most) for v in normal])
+    size = np.linalg.norm(unit)
+    return unit/size, float(limit/most)/size, float(most)*size
+
+
+def _solid(rings, planes):
+    """Exact faces with their planes, given as (normal outwards, offset), in floats. Each corner is rounded once."""
+    units, numbers, faces = [unit for _, _, unit in planes], {}, []
+    for ring in rings:
+        near = np.array([[float(v) for v in p] for p in ring])
+        faces.append(next(units[i] for i in np.argsort([np.abs(near@unit-limit).max() for unit, limit in units])
+                          if all(sum(a*b for a, b in zip(planes[i][0], p, strict=True)) == planes[i][1] for p in ring)))
+    index = [[numbers.setdefault(p, len(numbers)) for p in ring] for ring in rings]
+    return contact_cells.Solid(np.array([[float(v) for v in p] for p in numbers]), index, faces)
+
+
+def _rounded(layers, motions, graph, home, volume, supports, budget, lease):
+    """The plates' cells between the globe's spheres: cell -> `contact_cells.rounded`, how far its planes can be off
+    together, m, and its booked, least and greatest volume, m3. One whose shape rounding hides is left out."""
+    from atlas_tectonics._private.integration.geometry.partition_routing_patch import _interface_operand
+    from atlas_tectonics.integration.geometry import differential_geometry as D, differential_mesh
+    from .contact_tiles import support_lookup
+
+    contacts, by_support, lookup = {}, {}, support_lookup(supports)
+    for name, row in layers.items():
+        found = motions[name][2]
+        for plate_id, into in zip(row['plates'], (-found.across, found.across), strict=True):
+            contacts.setdefault(plate_id, []).append((into, found.away))
+    for row in graph['cells']:
+        if home.get(row['cell_id']) in contacts:
+            by_support.setdefault(row['support_id'], []).append(row)
+    booked = {row['cell_id']: volume[row['cell_id']] for rows in by_support.values() for row in rows}
+    inner, outer = (float(_q(v)) for v in next(iter(layers.values()))['layer']['ring'])
+    result, turns, kernel, budget = {}, {}, D.B._resident(), select_budget(budget)
+    with D.B._Arena(budget) as arena, budget.reserve(1 << 24, category='s8-shell-scratch'):
+        for identity, rows in by_support.items():
+            with ExitStack() as held:
+                support = _interface_operand(lookup(identity), held)
+                record, components = D._support_kept(support)
+                voxel = D.V.CartesianCell.from_record(record['voxel'], budget=budget)
+                posed = D._mesh_posed_support_data(support, record, endpoint='end', booked=booked, budget=budget,
+                                                   pose_memo=turns, arena=arena, _raw=True)['constraints']
+                planes = {name: (normal, offset) for name, (normal, _, offset) in posed.items()}
+                units = {name: _unit(*plane) for name, plane in planes.items()}
+                box = [(tuple(map(Q, plane[:3])), Q(plane[3])) for plane in D.O._box_planes(voxel)]
+                box = [(n, d, _unit(n, d)[:2]) for n, d in box]
+                for row in rows:
+                    cell, sides, moved = row['cell_id'], box.copy(), 0.
+                    for name, sign in components[row['cell_id']]['constraints']:
+                        normal, offset = planes[name]
+                        unit, limit, length = units[name]
+                        sides.append((tuple(-sign*v for v in normal), -sign*offset, (-sign*unit, -sign*limit)))
+                        # The true plane is off by no more than its error times |x|+|y|+|z|.
+                        moved += float(posed[name][1])/length*outer*math.sqrt(3)
+                    with nullcontext(arena) if kernel is D.B else D.B._ChildArena(arena) as owner:
+                        poly = differential_mesh._angular(voxel, components[cell], planes, kernel, owner)
+                        rings = [[tuple(map(kernel._exact, p)) for p in ring] for ring in poly]
+                        del poly                        # native values go before their owner
+                    part = contact_cells.rounded(_solid(rings, sides), contacts[home[cell]], inner, outer)
+                    if part is None:
+                        continue
+                    if lease is not None:
+                        lease.resize(lease.count + 64*(sum(len(ring) for ring, _ in part.faces)+2*len(part.chords))
+                                     + 1024*(len(part.faces)+len(part.discs)+len(part.solid.rings)))
+                    result[cell] = part, moved, (booked[cell], *map(_q, row['end_volume_bounds_m3']))
+    return result
+
+
 def build(group, graph, index, home, faces, names, coldest, walls=None, *, cuts=None, births=None,
-          stock_outlet_k=None, budget=None, **rock):
+          stock_outlet_k=None, budget=None, collect_shares=False, supports=None, lease=None, **rock):
     """One group's proved transfers, its record after transport and what the heat step needs, for the layer plan.
 
     ``group['layers']`` maps each contact to its two ``plates``, left first, the ``axis`` they turn about (None before
@@ -436,8 +539,13 @@ def build(group, graph, index, home, faces, names, coldest, walls=None, *, cuts=
     The producer supplies ``births`` once for all groups by end cell. The collar supplies only its
     ``share_bounds_k`` (low, high) for this check. Missing operands stay absent for the heat step to refuse.
     ``group['Rwall']`` holds by cell what earlier intervals left there.
+    ``collect_shares`` also hands over what `contact_shares.shares` reads: by contact, its away vector, its normal and the
+    oriented faces of the left and the right plate. Under None it has the cells that ``supports`` gives a round top and
+    floor. Their shares count between the globe's spheres, and all others' between their flat faces. ``lease`` grows by
+    what these cells keep.
 
-    Cells without rock at both ends of the interval aren't in the mesh; the faces to them carry nothing.
+    Cells without rock at the end of the interval aren't in the end mesh; only those with a start share or a
+    trench export enter a plate's plan.
     """
     _, kinds, _, beside, rocks, _ = index
     home, volume = dict(home), {row['cell_id']: _q(row['end_volume_m3']) for row in graph['cells']}
@@ -452,15 +560,19 @@ def build(group, graph, index, home, faces, names, coldest, walls=None, *, cuts=
             found[name] = _q(heat)
         return found
 
-    stocks = {_STOCK_PREFIX+row['stock_id'].removeprefix(_STOCK_PREFIX): _q(row['end_volume_m3'])
-              for row in graph.get('selected_finite_inventory_volumes') or ()}
+    stocks, sink_rows = {}, []
+    for row in graph.get('selected_finite_inventory_volumes') or ():
+        node = _STOCK_PREFIX + row['stock_id'].removeprefix(_STOCK_PREFIX)
+        stocks[node] = _q(row['end_volume_m3'])
+        if row.get('stock_kind') == 'sink':
+            sink_rows.append((node, row))
     walls, strayed, stretch, opening = walls or {}, 0., 0., None
     carried, booked = {}, {None: set()}       # the second one's routes by contact, for `_left_out`
     sides, layers, contacts, moved, flows, charged, where, trenches = {}, {}, [], {}, {}, {}, {}, {}
     if (walls.get('m') or 'field' in walls or 'basal' in walls) and sum(
             bool(row['layer']['opening']) for row in group['layers'].values()) != 1:
         raise Refused('layer heat carried through the collar needs exactly one contact with an opening')
-    taken = set()
+    taken, share_inputs, motions = set(), {}, {}
     for name, row in sorted(group['layers'].items()):
         old = row['layer']
         # New rock and the sink aren't split between contacts, and `contact` takes every face between two plates.
@@ -468,7 +580,11 @@ def build(group, graph, index, home, faces, names, coldest, walls=None, *, cuts=
         if claims & taken:
             raise Refused(f'{name} shares its {old["kind"]} or both its plates with another contact')
         taken |= claims
-        axis, unit, found, near, on, turns = motion(row, graph, home, faces, rock['duration_s'])
+        motions[name] = motion(row, graph, home, faces, rock['duration_s'])
+    rounds = {} if supports is None else _rounded(group['layers'], motions, graph, home, volume, supports, budget, lease)
+    for name, row in sorted(group['layers'].items()):
+        old = row['layer']
+        axis, unit, found, near, on, turns = motions[name]
         turned = _q(row['turned'])+on
         if old['opening'] and 'field' in walls:
             # The end mesh has turned with the right plate. The normal alone
@@ -479,45 +595,71 @@ def build(group, graph, index, home, faces, names, coldest, walls=None, *, cuts=
                 raise Refused('the collar field needs a trench at +X turning from +Y about Z')
         top = abs(near)*_q(old['ring'][1])
         layer, heat = move(old, top, **rock)
-        if old['opening']:
-            if 'field' in walls:
-                trial = walls['field']
+        trial = walls.get('field') if old['opening'] else None
+        with _end_faces(trial, budget) as partitions:
+            cross = _crossing(old, found, unit, faces, heat, partitions)
+            if trial is not None:
                 walls = trial.solve(old, top, on, found, graph, index, home, faces, cuts or {},
                                     group=group, opening=name, births=births, names=names,
                                     stock_outlet_k=stock_outlet_k, budget=budget)
                 strayed = trial.outside.total_moves
                 opening = trial.outside, float(max(abs(_q(row['turned'])), abs(turned)))
-                stretch = math.sqrt(3)*sum(map(strain, trial.outside.stages))
-            else:
-                strayed = None
-                if 'basal' in walls:
-                    walls = dict(walls, m=walls['m'] | walls['basal'].outlet_j)
+                stretch = math.sqrt(3)*sum(map(strain, trial.outside.stages))       # more than its volume changes
+            elif old['opening']:
+                strayed = None                  # walls from elsewhere don't say
+        if old['opening']:
+            if trial is None and 'basal' in walls:
+                walls = dict(walls, m=walls['m'] | walls['basal'].outlet_j)
             carried = {key: value/HEAT_CAPACITY for key, value in walls.get('m', {}).items()}
             moved.update(carried)
             booked[name] = set(carried)
-        cross = _crossing(old, found, unit, faces, heat)
         contacts += found.faces
         where[name] = found, turns
         flows.update((face, sign*cross[face]) for face, sign in found.faces)
         layers[name] = dict(row, layer=layer, axis=[_enc(v) for v in axis], turned=_enc(turned))
+        for key in contact_background.KEPT:                     # it was for an earlier interval
+            layers[name].pop(key, None)
+        tops = [*layers[name].pop('top_history', ()), _enc(top)]
+        if len(tops) == layer['age'] <= 2:      # `contact_shares` covers no more
+            layers[name]['top_history'] = tops
         charged[name] = {key: _enc(value) for key, value in heat.items()
                          if key in ('transfer_j', 'sink_j') or key.endswith(('_error_j', '_estimate_j'))}
-        charged[name]['top_m'] = _enc(top)
+        charged[name]['top_m'] = tops[-1]
         if old['kind'] == 'ridge':
             charged[name]['supply_j'] = [_enc(v) for v in heat['supply_j']]
         if old['opening'] and 'stream_gap_j' in walls:
             charged[name]['stream_gap_j'] = _enc(walls['stream_gap_j'])
-        gap = Q(0)
+        gap, oriented = Q(0), []
         for right, plate_id in enumerate(row['plates']):
             birth = _q(old['T_R' if right else 'T_L'])
             start = {cell: held/HEAT_CAPACITY for cell, held in renamed(row['shares'][right]).items()}
             for cell in start:
                 home.setdefault(cell, plate_id)                 # a cell that keeps no rock isn't in the end mesh
+            if old['kind'] == 'trench' and not right:
+                for stock, item in sink_rows:
+                    donors = [key[1] for key in beside.get(stock, ())
+                              if key[2] == stock and rocks.get(key) and key[1] not in home and volume.get(key[1]) == 0]
+                    if donors:
+                        line = item['stock_lineage']
+                        if line['kind'] == 'declared-finite-trench-export' and line['source_context']['plate_id'] == plate_id:
+                            for cell in donors:
+                                home[cell] = plate_id
             own = [(corners, mine) for corners, cells in faces.values()
                    if (mine := [(cell, sign) for cell, sign in cells if home.get(cell) == plate_id])]
-            wish, end = ({cell: Q(h) for cell, h in contact_cells.heat(
-                record, bool(right), found.away, found.across*(1 if right else -1), own).items() if h}
-                for record in (old, layer))
+            if collect_shares:
+                oriented.append(own)
+            if rounds:
+                own = [(corners, flat) for corners, cells in own if (flat := [row_ for row_ in cells if row_[0] not in rounds])]
+                own += [(corners, [(cell, sign)]) for cell, (part, *_) in rounds.items() if home[cell] == plate_id
+                        for corners, sign in part.faces]
+            scratch = nullcontext()
+            if rounds:
+                batch = min(contact_cells._BATCH, sum(len(ring)-2 for ring, _ in own))
+                scratch = select_budget(budget).reserve(512*batch*(len(contact_cells._DEPTHS)+1), category='s8-shell-scratch')
+            with scratch:
+                wish, end = ({cell: Q(h) for cell, h in contact_cells.heat(
+                    record, bool(right), found.away, found.across*(1 if right else -1), own).items() if h}
+                    for record in (old, layer))
             supplied, sink = {}, Q(0)
             if old['kind'] == 'ridge':
                 contrast = _contrast(old, right)
@@ -540,6 +682,9 @@ def build(group, graph, index, home, faces, names, coldest, walls=None, *, cuts=
                 {face: (next(c for c, _ in faces[face][1] if home[c] == plate_id), heat_ if right else -heat_)
                  for face, heat_ in cross.items()}, (_q(old['T_low'])-birth, _q(old['T_high'])-birth))
         charged[name]['supply_gap_j'] = _enc(gap*HEAT_CAPACITY)
+        if collect_shares:
+            share_inputs[name] = found.away, found.across, oriented
+            share_inputs[None] = rounds
 
     after, changed, past, covered, final, shares = {}, {}, Q(0), [], [], {name: [None, None] for name in layers}
     for plate_id, own in sorted(sides.items()):
@@ -621,11 +766,13 @@ def build(group, graph, index, home, faces, names, coldest, walls=None, *, cuts=
     limits = walls.get('share_bounds_k', {})
     post = dict(group, age=group['age']+1, h_by_cell=_coded(before) if owed else coded,
                 contacts=contacts, layers=layers)
+    post.pop('shares_certified', None)                          # it was for an earlier interval
     if 'basal' in walls:
         basal = walls['basal']
         post.update(h_by_cell=post['h_by_cell'] | _coded(basal.retained_j),
                     carved_reservoirs=list(basal.retained_j), basal_by_lineage=basal.basal_by_lineage)
-    return dict(transfer_anomaly_j=transfers, headroom=headroom, post_record=post,
+    return dict({'share_inputs': share_inputs} if collect_shares else {},
+                transfer_anomaly_j=transfers, headroom=headroom, post_record=post,
                 group_fields=dict(left_out, Hmid=coded, Hfinal=held, DP=_coded(out),
                                   capacity_j_k={cell: _enc(size) for cell, size in scored.items()},
                                   # Zero collar anomaly still leaves the mixed birth temperature to score.
@@ -641,8 +788,146 @@ def build(group, graph, index, home, faces, names, coldest, walls=None, *, cuts=
                                   short_j=_enc(short), rounding_j=_enc(rounding), contacts=charged))
 
 
+def shares_certification(layers, group, contacts, rates):
+    """Whether `contact_shares.shares` can say something about a group, and whether that is a bound.
+
+    ``group`` is the group's record before the interval and ``contacts`` its layers after it. ``rates`` are the plates'.
+
+    The bound needs every place round the axis where the motion or the temperature changes, and no more than 270 degrees
+    from one to the next. `contact_history` puts every boundary of the start world into a group, or into ``retired`` or
+    ``equal_joins``. So with one group, nothing retired and plates that move alike at every equal join, the group's
+    contacts are all there are. With two of them, both angles between them are within 270 degrees if the dot product of
+    their directions across the axis isn't positive.
+
+    All plates turn about one axis, and both contacts bound one plate, which sinks at the trench of the start world. The
+    plates on their other sides move alike. Seen from those, the trench stands still and the ridge turns half as far as
+    the plates part: half of ``fastest_m`` an interval at the outer shell. All of it is allowed for, which also holds its
+    rounding. What all plates turn together changes no angle, and isn't in ``fastest_m``. The directions are the start
+    world's own corners. 1e-12 holds the rounding by which the corners of one boundary may be off its meridian.
+    """
+    rows = list(contacts.values())
+    age, axes = rows[0]['layer']['age'], [row['axis'] and list(map(_q, row['axis'])) for row in rows]
+    if (age not in (1, 2) or not all(axes)
+            or any(row['layer']['age'] != age or len(row.get('top_history', ())) != age
+                   or tuple(map(_q, row['layer']['ring'])) != (5711000, 6371000) for row in rows)
+            or any(a*d != b*c for other in axes[1:] for (a, b), (c, d) in combinations(zip(axes[0], other, strict=True), 2))):
+        return False, False
+    if (len(rows) != 2 or layers['retired'] or len(layers['active']) != 1 or 'equal_joins' not in group
+            or any('birth_ray' not in row for row in rows)
+            or any(rates[left] != rates[right] for left, right in group['equal_joins'])
+            or (age == 2 and not group.get('shares_certified'))):
+        return True, False
+    axis, boxes = axes[0], []
+    square = sum(v*v for v in axis)
+    for row in rows:
+        ray = list(map(_q, row['birth_ray']))
+        along = sum(a*b for a, b in zip(ray, axis, strict=True))
+        across = [square*a-along*b for a, b in zip(ray, axis, strict=True)]
+        if not any(across):
+            return True, False
+        turn = _q(row['layer']['fastest_m'])*age/_q(row['layer']['ring'][1])
+        spare = 4*square*Q(1, 10**12)+sum(map(abs, across))*turn
+        boxes.append([(v-spare, v+spare) for v in across])
+    return True, _cone_dot_bounds(*boxes)[1] <= 0
+
+
+def background_gate(layers, triggers, graph, index, home, faces, trial, opened):
+    """The logarithm of the most K that the rest of the world changes the rock within `contact_background.MARGIN_M` of
+    the collar since birth, and the opening's fields for the next interval. (None, {}) where this argument says nothing.
+
+    ``opened`` is the opening's row before the interval, ``trial`` its solved field. Rock there feels only what conducts
+    to it: another contact's contrast, or rock that came out of a reservoir below the blocks. Heat has to get there from
+    outside a box ``clear`` larger, or for such rock from below the blocks to the collar's base. The chance of a random
+    path with the rock's motion bounds how much does. Everything moves by ``speed`` an interval at most.
+    - No path meets either shell before it leaves the larger box, by one of six faces, twice for each coordinate.
+    - Another contact is a half plane through the axis. Even moved, and with a metre for the rounding of its direction,
+      it stays outside the larger box.
+    - A stock's rock comes in below its cell's highest corner. Its temperature and what it replaces are both within
+      the range of all rock and outlets. The rock that a ridge or the collar's base takes in is booked elsewhere.
+    """
+    layer = opened['layer']
+    n = layer['age']+1
+    if n > 2 or n == 2 and 'collar_bg_certified' not in opened or triggers or layers['retired']:
+        return None, {}
+    rates = [list(map(_q, rate)) for rate in graph['trajectory']['segments'][-1]['plate_angular_velocity_rad_s'].values()]
+    if any(x or y for x, y, _ in rates):
+        return None, {}
+    up = lambda v: math.nextafter(math.nextafter(v, math.inf), math.inf)
+    (inner, outer), (under, far, _) = map(_q, layer['ring']), map(_q, layer['opening'])
+    base, (_, dy, dz) = Q(trial.interior.middle[0])-Q(trial.interior.step[0]), map(Q, trial.interior.step)
+    speed = max(max(abs(z) for _, _, z in rates)*DURATION*outer,
+                Q(up(math.hypot(*contact_background.collar_speed(trial.interior)[1]))))
+    warm, top, returned = Q(0), Q(0), contact_background.KEPT[4]
+    total = _q(opened[returned]) if n == 2 and returned in opened else Q(0)
+    if n == 2:
+        speed, warm, top = max(speed, _q(opened['collar_bg_speed_m'])), *(_q(opened[key]) for key in contact_background.KEPT[2:4])
+
+    clear, near = Q(100000), Q(contact_background.MARGIN_M)
+    grown, jumps = clear+speed*n+1, []
+    for group in layers['active'].values():
+        if not group.get('layers'):
+            return None, {}
+        for name, row in group['layers'].items():
+            jump = _q(row['layer']['T_high'])-_q(row['layer']['T_low'])
+            if name == trial.opening or not jump:
+                continue
+            if 'birth_ray' not in row:
+                return None, {}
+            x, y, _ = map(_q, row['birth_ray'])
+            if x > 0 and abs(y)*(under-grown) <= x*(dy+grown):
+                return None, {}
+            jumps.append(jump)
+
+    takers, (rock, outlets) = {}, (trial.limits.rock, trial.limits.outlets)
+    for row in graph['selected_face_representatives']:
+        giver, taker = row['donor'], row['receiver']
+        if (row.get('partition_total') or taker in trial.collar or index[1].get(giver.removeprefix(_STOCK_PREFIX)) != 'reservoir'
+                or not _q(row['volume_bounds_m3'][1])):
+            continue
+        low, high = outlets.get(giver, rock)
+        contrast = max(high, rock[1])-min(low, rock[0])
+        takers[taker] = max(takers.get(taker, Q(0)), contrast)
+        total += _q(row['volume_bounds_m3'][1])*contrast
+    # Union in the common frame. Apply the worst motion across both intervals at consumption.
+    prior_box = opened.get('collar_bg_taker_box') if n == 2 else None
+    complete = prior_box is not None or not warm
+    points = list(prior_box or ())
+    heights = {}
+    for corners, owners in faces.values() if takers else ():
+        for cell, _ in owners:
+            if cell in takers:
+                if takers[cell]:
+                    points.extend(corners)
+                heights[cell] = max(heights.get(cell, 0.), *(up(math.hypot(*point)) for point in corners))
+    for taker, contrast in takers.items():
+        if taker not in home or taker not in heights:
+            return None, {}
+        if contrast:
+            warm, top = max(warm, contrast), max(top, Q(heights[taker]))
+
+    kept = dict(zip(contact_background.KEPT[:5], (True, _enc(speed), _enc(warm), _enc(top), _enc(total)), strict=True))
+    if complete and points:
+        kept['collar_bg_taker_box'] = [[math.floor(x)-1 for x in np.min(points, 0)],
+                                       [math.ceil(x)+1 for x in np.max(points, 0)]]
+    if n == 2 and returned not in opened:                       # only the plates' cells need the whole sum
+        del kept[returned]
+    if not jumps and not warm:
+        return -math.inf, kept
+    room = clear-near-2*speed*n
+    if room <= 0 or under-clear <= inner or (far+clear)**2+(dy+clear)**2+(dz+clear)**2 >= outer**2:
+        return None, {}
+    past = room**2/(16*DIFFUSED*n)
+    ln_k = [Q(contact_background._log(12*jump))-past for jump in jumps]
+    if warm:
+        room = base-max(top+speed*n, under)-near-2*speed*n
+        if room <= 0:
+            return None, {}
+        ln_k += Q(contact_background._log(warm))-room**2/(4*DIFFUSED*n), Q(contact_background._log(12*warm))-past
+    return up(float(Q(contact_background._log(len(ln_k)))+max(ln_k))), kept
+
+
 def produce(layers, graph, *, mesh, cell_map, transfer_index, triggers_by_pair, lease,
-            source_flow_stage, material, cancel, state, walls=None):
+            source_flow_stage, material, cancel, state, walls=None, partition=None, exchanges=()):
     """`build` for every group of moving contacts that nothing has folded back yet.
 
     ``walls`` maps groups to what `build` takes. The caller holds the lease through disposition.
@@ -695,7 +980,7 @@ def produce(layers, graph, *, mesh, cell_map, transfer_index, triggers_by_pair, 
         return {}, refused, None
     finite = state.get('finite_stock_state')
     nodes, sides = {}, {}
-    moving_birth = at_birth and any(w and 'field' in w for w in (walls or {}).values())
+    moving_birth = at_birth and any(w and ('field' in w or 'donor_contrast_k' in w) for w in (walls or {}).values())
     if basal or moving_birth:
         for s in (finite or {}).get('stocks', ()):
             if s['kind'] == 'reservoir' and s['lineage'].get('kind') == 'finite-basal-reservoir':
@@ -712,8 +997,21 @@ def produce(layers, graph, *, mesh, cell_map, transfer_index, triggers_by_pair, 
     fresh = None
     for key, row in groups.items():
         _cancel(cancel)
+        held, share_inputs = None if lease is None else lease.count, None
         try:
             wall = (walls or {}).get(key)
+            scored = bool(wall and 'donor_contrast_k' in wall)
+            if scored:
+                from .contact_tiles import from_stage
+                profiling.checkpoint('s8-contact-setup-start')
+                opened = [one for one in row['layers'].values() if one['layer']['opening']]
+                if len(opened) != 1:
+                    raise Refused('the collar field needs exactly one opening in its group')
+                profiling.checkpoint('s8-from-stage-start')
+                wall['field'] = from_stage(opened[0], source_flow_stage, wall['donor_contrast_k'],
+                                           trial_budget, cancel, graph=graph, exchanges=exchanges or (),
+                                           supports=partition.supports)
+                profiling.checkpoint('s8-from-stage')
             if wall and 'field' in wall:
                 wall['field'].single_opening = openings == 1
             if at_birth and wall and 'field' in wall:
@@ -725,11 +1023,52 @@ def produce(layers, graph, *, mesh, cell_map, transfer_index, triggers_by_pair, 
                                   for one in group.get('layers', {}).values() if one['layer']['kind'] == 'ridge')
                     fresh = seeds, plate_range, (min(values), max(values)), sides
                 wall['field'].fresh = fresh
-            proved[key] = build(row, graph, transfer_index, home, faces, cell_map, coldest, wall,
-                                cuts=cuts, births=origins.birth_temperature_k, stock_outlet_k=origins.stock_outlet_k,
-                                budget=trial_budget, **rock)
+            if scored and lease is not None:
+                lease.resize(lease.count + 256*2*len(row['layers'])*len(faces))    # each plate's list of faces and owners
+            if scored:
+                profiling.checkpoint('s8-build-start')
+            proof = build(row, graph, transfer_index, home, faces, cell_map, coldest, wall,
+                          cuts=cuts, births=origins.birth_temperature_k, stock_outlet_k=origins.stock_outlet_k,
+                          budget=trial_budget, collect_shares=scored, lease=lease,
+                          supports=None if partition is None else partition.supports, **rock)
+            if scored:
+                profiling.checkpoint('s8-build')
+            previous = proof['post_record'].pop('score_prefix', ())
+            prior_mesh = proof['post_record'].pop('unscored_mesh_k', None)
+            if scored:
+                from . import contact_prefix
+                share_inputs = proof.pop('share_inputs')
+                trial = wall['field']
+                if not trial.single_opening or trial.limits is None:
+                    raise Refused('the moving prefix needs one opening and its physical inlet limits')
+                post = proof['post_record']
+                certification = shares_certification(layers, row, post['layers'],
+                                                     graph['trajectory']['segments'][-1]['plate_angular_velocity_rad_s'])
+                if certification[1]:
+                    post['shares_certified'] = True
+                background_ln_k, kept = background_gate(layers, triggers_by_pair, graph, transfer_index, home, faces, trial, opened[0])
+                post['layers'][trial.opening].update(kept)
+                births = {cell: plate_births[home[cell]] for cell in proof['group_fields']['capacity_j_k']
+                          if home.get(cell) in plate_births}
+                profiling.checkpoint('s8-contact-setup')
+                proof['pending_score'] = contact_prefix.prepare(
+                    proof, trial, transfer_index[4], cell_map, terms={}, previous=previous,
+                    cell_contrast_k=wall['cell_contrast_k'], origin_rounding_k=inherited,
+                    share_inputs=share_inputs, certification=certification, plate_births=births,
+                    budget=trial_budget, graph=graph, background_ln_k=background_ln_k)
+                profiling.checkpoint('s8-contact-prepare-rest')
+                # One opening owns the score. Keep exact inputs only through the heat step.
+                proof['pending_score'].update(
+                    prior_unscored_mesh_k=None if prior_mesh is None else _q(prior_mesh),
+                    donor_births=origins.birth_temperature_k, end_volume_m3=origins.end_volume_m3,
+                    reservoirs=tuple(c for c in origins.retained_origins if c not in origins.birth_temperature_k))
+            proved[key] = proof
         except Refused as error:
             refused[key] = [str(error)]
+        finally:
+            share_inputs = None
+            if lease is not None:
+                lease.resize(held)
     # Separate groups can cool one another through the open mesh.
     limits = {key: proof.pop('headroom') for key, proof in proved.items()}
     if len(limits) > 1:
@@ -749,8 +1088,8 @@ def for_disposition(layers, graph, *, walls, lease, cancel, **inputs):
 
         # Each retry borrows the inputs but owns its solve outputs. Dropping
         # copies releases even refused profiles via BirthTrial's finalizer.
-        attempts = {key: dict(row, field=copy(row['field'])) for key, row in walls.items()
-                    if row and 'field' in row}
+        attempts = {key: (dict(row) if 'donor_contrast_k' in row else dict(row, field=copy(row['field'])))
+                    for key, row in walls.items() if row and ('field' in row or 'donor_contrast_k' in row)}
         if attempts:
             walls = {**walls, **attempts}
     result = produce(layers, graph, walls=walls, lease=lease, cancel=cancel, **inputs)
@@ -773,7 +1112,6 @@ def for_disposition(layers, graph, *, walls, lease, cancel, **inputs):
             _cancel(cancel)
             trial = attempts[key]['field']
             restart = entry = None
-            extra = 4 * contact_field.profile_bytes(trial.solved.profile)
             if opening['layer']['age'] == 1:
                 rock = trial.rock
                 restart = contact_history.encode_wall_restart(
@@ -785,13 +1123,15 @@ def for_disposition(layers, graph, *, walls, lease, cancel, **inputs):
                     before=contact_motion.gap(trial),
                 )
                 entry = contact_basal_entry.encode_birth_entry(rock.sheet.incoming)
-                extra += _width(restart) + (_width(entry) if entry is not None else 0)
             else:
                 opening.pop('wall_restart', None)
                 opening.pop('birth_entry', None)
             if lease is not None:
                 # One contiguous f64 copy plus Base64 bytes, ASCII text, and birth restart state.
                 # The workflow reprices all surviving proofs immediately after return.
+                extra = 4 * contact_field.profile_bytes(trial.solved.profile)
+                if restart is not None:
+                    extra += _width(restart) + (_width(entry) if entry is not None else 0)
                 lease.resize(lease.count + extra)
             opening['profile'] = contact_profile.encode(trial.solved.profile)
             if restart is not None:

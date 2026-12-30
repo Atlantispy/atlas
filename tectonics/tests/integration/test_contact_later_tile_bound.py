@@ -44,7 +44,7 @@ def some_for(stages, tops, turns, rec=None):
     return first(dict(base, age=len(stages)-1), flows_for(stages, tops, turns))
 
 
-def fd_2d_two_interval(s0, s1, *, hx=100., hy=50., lx=6000., ly=2500., steps_per_iv=20):
+def fd_2d_two_interval(s0, s1, *, hx=100., hy=50., lx=18000., ly=2500., steps_per_iv=20):
     """2-interval 2D Crank-Nicolson FD in (x, y) on collar width lx with flat base at x=0."""
     x = np.arange(hx/2, lx+2000., hx)
     y = np.arange(-ly+hy/2, ly, hy)
@@ -139,16 +139,14 @@ class LaterTileBoundTests(unittest.TestCase):
         amp, dy_local = 200., 3000.
         st = collar(along(lambda x, y, z: np.where(y >= 0., amp*y*y, -amp*y*y)))
         st.step, st.middle = np.array([3000., dy_local, 150e3]), (5894e3, 0., 0.)
-        _, _, yvals, _ = ltb._tile_y_profile(_speeds(st), 0, 0)
-        y_pts = np.array([-2500., -1500., -500., 0., 500., 1500., 2500.])
-        got = ltb._q2_y_eval(y_pts, dy_local, yvals)
-        want = np.where(y_pts >= 0., amp*(y_pts/dy_local)**2, -amp*(y_pts/dy_local)**2)
-        np.testing.assert_allclose(got, want, atol=1e-12)
+        hull = ltb._tile_hulls((_speeds(st),), 0, 0, *st.step)
+        self.assertAlmostEqual(hull['quad_coeff_max'], amp/dy_local**2, places=12)
+        self.assertAlmostEqual(hull['gam_max'], 0., places=12)
 
         # Verify against 2-interval 2D FD with genuine quadratic shear (dy > 9*sqrt(4*D*2) for first()).
         amp_fd, dy_fd = 400., 16000.
         s_fd = collar(along(lambda x, y, z: np.where(y >= 0., amp_fd*y*y, -amp_fd*y*y)))
-        s_fd.step, s_fd.middle = np.array([3000., dy_fd, 150e3]), (5894e3, 0., 0.)
+        s_fd.step, s_fd.middle = np.array([9000., dy_fd, 150e3]), (5900e3, 0., 0.)
         _, f2, _ = fd_2d_two_interval(s_fd, s_fd, ly=2500.)
         step = np.array(s_fd.step, float)
         x_grid = s_fd.middle[0]+step[0]*np.array([[-1., -.5, 0.], [0., .5, 1.]])
@@ -173,17 +171,15 @@ class LaterTileBoundTests(unittest.TestCase):
         some = some_for((rock, rock), tops, turns)
         ctx = ltb._make_context((_speeds(rock),)*2, step, x_grid, ring, 100.,
                                 tops, turns, spins, (rock.power,)*2, some)
-        expected_apart = 4*(some.apart*some.steep+some.rest)
-        # Check multi-interval heating in brought_total matches jump + n_int * k_heat.
-        max_inflow = float(_speeds(rock)[0, :, :, 0, 0].max())
-        self.assertAlmostEqual(ctx.brought_total, max_inflow*(100.+2*ctx.k_heat), places=6)
+        max_inflow = ltb.near_inflow_bound(some.inflow_strips, ctx.far, some.fast[1]+some.top+some.lag, some.spread)
+        expected_brought = max_inflow*(100.+2*ctx.k_heat)
 
         seen = []
         orig = ltb._corner_bound
 
-        def spy(here, past, apart_base, brought_total, fast_x, t_pts, dt_pts):
-            seen.append((apart_base, brought_total, float(t_pts.min()), float(t_pts.max())))
-            return orig(here, past, apart_base, brought_total, fast_x, t_pts, dt_pts)
+        def spy(here, past, apart_base, brought_total, fast_x, t_edges, slope_norm):
+            seen.append((apart_base, brought_total, float(t_edges.min()), float(t_edges.max())))
+            return orig(here, past, apart_base, brought_total, fast_x, t_edges, slope_norm)
 
         with patch.object(ltb, '_corner_bound', spy):
             ltb._window_bound(
@@ -192,10 +188,10 @@ class LaterTileBoundTests(unittest.TestCase):
             )
         self.assertEqual(len(seen), 1)
         apart_base, brought_total, t_min, t_max = seen[0]
-        self.assertGreaterEqual(apart_base, expected_apart)
-        self.assertAlmostEqual(brought_total, ctx.brought_total, places=6)
-        self.assertGreater(t_min, 1.)
-        self.assertLessEqual(t_max, 2.)
+        self.assertGreaterEqual(apart_base, 4*some.rest)
+        self.assertAlmostEqual(brought_total, expected_brought, places=6)
+        self.assertEqual(t_min, 1.)
+        self.assertEqual(t_max, 2.)
 
     def test_time_grid_splits_at_every_stage_boundary(self):
         ts, dts = ltb._time_grid(3)
@@ -460,7 +456,10 @@ class LaterTileBoundTests(unittest.TestCase):
         )
         out_ctb = ctb.tile_terms('t', layer(0), s_v, 0., 0., booked, faces, INDEX)
         ctb_j = float(out_ctb['t', 'tile', 't1']['field'].interval_j)
-        ratio = pv['heated_j']/ctb_j
+        # Uniform heat cancels in the interior. Only the four edge strips contribute.
+        self.assertEqual(pv['uneven_j'], 0.)
+        edge_share = 2*ltb._FAR*(dx+dz)/(dx*dz)
+        ratio = pv['heated_j']/(edge_share*ctb_j)
         self.assertGreaterEqual(ratio, 0.999)
         self.assertLess(ratio, 1.25)
 
@@ -550,22 +549,24 @@ class LaterTileBoundTests(unittest.TestCase):
             self.assertLess(abs(fd_j-p['wall1_j']), p['wall2_j'])
 
     def test_rock_that_spreads_includes_q_u_term(self):
-        s0 = collar(along(lambda x, y, z: 0.*y))
-        s1 = collar(along(lambda x, y, z: 300.*y))
-        step = np.array(s0.step, float)
-        x_grid = s0.middle[0]+step[0]*np.array([[-1., -.5, 0.], [0., .5, 1.]])
-        _, _, p0 = ltb._window_bound(
-            1, 2, 0, 0, (_speeds(s0),)*2, step, x_grid, 6371e3, 100.,
-            (0., 0.), (0., 0., 0.), (0., 0.), (s0.power,)*2,
-            some_for((s0, s0), (0., 0.), (0., 0., 0.)), *step,
-        )
-        _, _, p1 = ltb._window_bound(
-            1, 2, 0, 0, (_speeds(s1),)*2, step, x_grid, 6371e3, 100.,
-            (0., 0.), (0., 0., 0.), (0., 0.), (s1.power,)*2,
-            some_for((s1, s1), (0., 0.), (0., 0., 0.)), *step,
-        )
-        self.assertEqual(p0['moved_j'], 0.)
-        self.assertGreater(p1['moved_j'], 1e17)
+        def window(s):
+            x_grid = s.middle[0]+s.step[0]*np.array([[-1., -.5, 0.], [0., .5, 1.]])
+            some = some_for((s, s), (0., 0.), (0., 0., 0.))
+            return ltb._window_bound(
+                1, 2, 0, 0, some.speeds, s.step, x_grid, 6371e3, 100.,
+                (0., 0.), (0., 0., 0.), (0., 0.), (s.power,)*2, some, *s.step,
+            )
+
+        for speed in (0., 300.):
+            s = collar(along(lambda x, y, z: speed*y))
+            known, error, pieces = window(s)
+            g = speed/s.step[1]
+            width = lambda t: math.sqrt(math.expm1(2*g*t)/(2*g) if g else t)
+            want = C*100*s.step[0]*s.step[2]*math.sqrt(D/(4*math.pi))*quad(lambda t: 1/width(t), 1, 2)[0]
+            self.assertLess(abs(known-want), error)
+            self.assertEqual(pieces['moved_j'], 0.)
+        _, _, curved = window(collar(along(lambda x, y, z: 300.*y*y)))
+        self.assertGreater(curved['moved_j'], 0.)
 
     def test_opposite_sign_heating_across_y0_is_strictly_bounded(self):
         s = collar(0.)
@@ -583,7 +584,7 @@ class LaterTileBoundTests(unittest.TestCase):
         kelvin = 3e-7*S/C
         want_j = dx*dz*C*(2*kelvin)*(2/3)*math.sqrt(D/math.pi)*(2**1.5-1.)
         self.assertAlmostEqual(p['uneven_j']/want_j, 1., places=2)
-        self.assertGreaterEqual(p['uneven_j'], want_j*(1-1e-3))
+        self.assertGreaterEqual(ltb._ROUND*p['uneven_j'], want_j)
 
     def test_two_interval_2d_fd_speed_change_shear_and_uneven_heating(self):
         v0 = np.zeros((5, 5, 5, 3))
@@ -594,7 +595,7 @@ class LaterTileBoundTests(unittest.TestCase):
         v1[..., 0] = np.array([0., 5., 10., 5., 0.])[:, None, None]
         s0, s1 = collar(v0), collar(v1)
         for st in (s0, s1):
-            st.step, st.middle = np.array([3000., 150e3, 150e3]), (5894e3, 0., 0.)
+            st.step, st.middle = np.array([9000., 150e3, 150e3]), (5900e3, 0., 0.)
         kelvin = np.array([[0., 2.], [1., 0.]])
         s0.power = np.repeat(kelvin[:, :, None], 2, 2)*C/S
         s1.power = np.repeat((0.5*kelvin[::-1])[:, :, None], 2, 2)*C/S
@@ -635,11 +636,13 @@ class LaterTileBoundTests(unittest.TestCase):
 
     def test_variable_v_known_matches_constant_v_and_ownership_sign(self):
         for speed_v in (0., 12., 60.):
-            got = ltb._known_variable_v((speed_v, speed_v), 1, 2)
+            st = collar((0., speed_v, 0.))
+            hull = ltb._tile_hulls((_speeds(st),)*2, 0, 0, *st.step)
+            got, err = ltb._known_streamline(hull, st.step[0], st.step[2], 1, 2, 0.)
             want = (math.sqrt(2.)-1. if speed_v == 0.
                     else math.sqrt(math.pi)/(2*(speed_v/math.sqrt(4*D)))
                     * (erf(speed_v/math.sqrt(4*D)*math.sqrt(2.))-erf(speed_v/math.sqrt(4*D))))
-            self.assertAlmostEqual(got, want, places=12)
+            self.assertLessEqual(abs(got-want), err+1e-12)
 
         rock = saved_rock()
         rec = dict(layer(), age=1)

@@ -25,6 +25,7 @@ SECOND, OFF, WAY = .1250001, .03827, .014602
 # How large terms with three and four changes of speed can get, two of them across the wall. LAST is that of the slope of two
 # and three.
 WORDS, LAST = (.691796, .895497), (.282095, .750001)
+PLACES, PARTS, ROOTS = 512, 16, 512                     # where the flow and the share are taken
 
 
 def _boxes(low, high, parts):
@@ -96,7 +97,12 @@ def wrong(f, y, left, right, inner):
     t, y = (len(b)-1+np.asarray(f))/_D, np.abs(y)
     (even, change), (moves, other), a = _middle(b), _middle(way), abs(b).max()+abs(c).max()
     b, way, most = abs(b).max(), abs(way).max()*_D*t, _more(abs(b).max(), t*_D)
-    second = even**2*(OFF*y+WAY*abs(moves)*_D*t)+(2*abs(even)*change+change**2)*(LAST[0]*y+WORDS[0]*way)+even**2*WORDS[0]*other*_D*t
+    second = OFF*y+WAY*abs(moves)*_D*t                      # every moment counts one way, so with the greatest b it holds for all
+    if change <= abs(even):
+        second = b*b*second
+    else:                                                   # unless b turns round
+        second = even**2*second+(2*abs(even)*change+change**2)*(LAST[0]*y+WORDS[0]*way)
+    second = second+b*b*WORDS[0]*other*_D*t
     third = (a*a-b*b)*b*WORDS[0]*t**1.5+b**3*t*(LAST[1]*y+2*WORDS[1]*way)/_D
     return SECOND*(a*a-b*b)*t+second*np.sqrt(t)/_D+third+(WORDS[1]*(a*b*most)**2+(a*most)**4/4)*t*t
 
@@ -120,80 +126,145 @@ def _bends(start, turn, left, right, inner):
 
 
 def _collar(interior, count):
-    """The speed along y on the outer wall at y = 0, how far it is from even, and the slopes of the speeds along x and y
-    near there, each added up over the three directions, and the most speed along z there. All for one interval of the inside flow."""
+    """For one interval of the inside flow, beside y = 0 on the outer wall: the speed along y there and how far it is from
+    even, the slope of the speed along x, added up over the three directions, and the most speed along z. Then, by part of
+    the way along z, the most slope along x of the speed along y, and the least and the most one along y."""
     moves = np.moveaxis(interior.nodes, 3, -1)[1]*float(DURATION)                   # y half, z half, x, y, z, along
     edge = np.stack([moves[half, :, 2, 2-2*half, :, 1] for half in (0, 1)])@_HULL.T
     inner, off = (edge.max()+edge.min())/2, np.ptp(edge)/2
     near = np.minimum(1., 12*math.sqrt(_D*count)/interior.step)
-    places = [[_boxes(1-near[0], 1., 1)[0], _boxes(*part, 1)[0], _HULL] for part in ((1-near[1], 1.), (0., near[1]))]
-    aside = max(np.abs(np.einsum('ai,bj,ck,zijk->zabc', *boxes, moves[half][..., 2], optimize=True)).max() for half, boxes in enumerate(places))
-    slopes = np.zeros(2)
-    for axis in range(3):
-        most = np.zeros(2)
-        for half in (0, 1):
-            boxes = [box@(_SLOPE*2/interior.step[axis]) if a == axis else box for a, box in enumerate(places[half])]
-            found = np.einsum('ai,bj,ck,zijkp->zabcp', *boxes, moves[half][..., :2], optimize=True)
-            most = np.maximum(most, np.abs(found).max((0, 1, 2, 3)))
-        slopes += most
-    return inner, off, slopes, aside
+    parts = max(1, min(16, int(1/near[2])))                 # no path that counts gets past the next one
+    places = [[_boxes(1-near[0], 1., 1)[0], _boxes(*part, 1)[0], _boxes(0., 1., parts).reshape(-1, 3)] for part in ((1-near[1], 1.), (0., near[1]))]
+    def most(p, axis=None):
+        found = []
+        for half, boxes in enumerate(places):
+            boxes = [box@(_SLOPE*2/interior.step[a]) if a == axis else box for a, box in enumerate(boxes)]
+            found.append(np.einsum('ai,bj,ck,zijk->zcab', *boxes, moves[half][..., p], optimize=True).reshape(2*parts, -1))
+        found = np.concatenate(found, 1)
+        found = np.pad(np.stack([-found.min(1), found.max(1)]), ((0, 0), (1, 1)), mode='edge')
+        return np.maximum(np.maximum(found[:, :-2], found[:, 2:]), found[:, 1:-1])  # below nil and above it, and beside it
+    along = most(1, 1)
+    return inner, off, sum(most(0, a).max() for a in range(3)), most(2).max(), most(1, 0).max(0), -along[0], along[1]
 
 
-def carried(rock, face, ends, before=None):
-    """J above the giver's birth temperature for each m3, and the most that this is out by. ``ends`` are 0 for the left
-    plate and 1 for the right one: who gives the rock, and who gets it. None if that isn't less than all of the
-    contrast: too much rock comes back in, or the speeds differ too much.
+def _flow(face, way, x, low, high, z):
+    """What goes one way through each m along y, m2/s, in the middle of parts from low to high, and by those of ``z`` too.
+    Then the most that the first can change, by m."""
+    y = low+(high-low)*(np.arange(PLACES)+.5)/PLACES
+    speed = (1-2*way)*face.speed(np.full((PLACES, 1), x), y[:, None], z)
+    size = np.diff([float(v) for v in face.span[2]])[0]
+    at = np.meshgrid(np.array([low, (low+high)/2, high]), [float(v) for v in (face.span[2][0], np.mean(face.span[2]), face.span[2][1])], indexing='ij')
+    values = face.speed(np.full((3, 3), x), *at)
+    slopes = [np.abs(2*_SLOPE@values@_HULL.T).max()/abs(high-low), np.abs(_HULL@values@(2*_SLOPE).T).max()/size]
+    return np.maximum(speed, 0.)*size/len(z), slopes, np.abs(_HULL@values@_HULL.T).max()
+
+
+def _end(face, way, x, tile):
+    """How far from y = 0 any rock goes that way through this tile, if that ends within a width of the layer, and else None."""
+    low, high = (float(v) for v in face.span[2])
+    y, z = np.meshgrid(tile*np.array([0., .5, 1.]), [low, (low+high)/2, high], indexing='ij')
+    out = (1-2*way)*face.speed(np.full((3, 3), x), y, z)
+    parts = 4*int(abs(tile)/math.sqrt(_D))                  # by quarters of a width
+    if not parts:
+        return None
+    fine = _boxes(0., 1., parts)@out@_boxes(0., 1., 64)[:, None].swapaxes(-1, -2)
+    some = np.flatnonzero((fine > 0).any((0, 2, 3)))
+    if not len(some):
+        return 0.
+    first = (some[-1]+1)/parts
+    if first*abs(tile) > math.sqrt(_D):
+        return None
+    fine = _boxes(0., first, 256)@out@_boxes(0., 1., 64)[:, None].swapaxes(-1, -2)
+    some = np.flatnonzero((fine > 0).any((0, 2, 3)))
+    return tile*first*(some[-1]+1)/256 if len(some) else 0.
+
+
+def carried(rock, face, giver, before=None, way=0, beside=False):
+    """J above the giver's birth temperature for each m3, and the most that this is out by. ``giver`` is 0 for the left
+    plate and 1 for the right one. ``way`` is 0 for what goes out and 1 for what comes in,
+    between the contact and y = 0, or ``beside`` that on the other side of y = 0. None if the last isn't all near there, or
+    if this isn't less than all of the contrast.
 
     For the first two intervals. In the second, ``before`` is the most that the projection put on a face in the first.
     """
-    x, (low, high), contrast, count = face.span[0][0], face.span[2], float(HEAT_CAPACITY)*rock.sheet.jump, len(rock.sheet.stages)
-    if count > 2 or count == 2 and before is None:
+    x, (low, high), contrast, count = float(face.span[0][0]), face.span[2], float(HEAT_CAPACITY)*rock.sheet.jump, len(rock.sheet.stages)
+    if count > 2 or count == 2 and before is None or count == 1 and beside:
         return None
     ring, now = float(_q(rock.outside.record['ring'][1])), rock.turned(1.)-rock.turned(0.)
     turns, tops = np.array([*np.diff(rock.outside.turns)[:count-1], now]), np.array([rock.prior_travel, rock.top][-count:])
     right = x*np.tan(turns)
     left, front = right+tops*x/ring, right[:-1].sum()       # and where the contact was when the interval started
+    if front*(front+right[-1]) < 0:                         # the contact has gone back past y = 0
+        return None
     # The face at its widest: at the start if the contact comes back.
-    y, z = np.meshgrid(max(front, front+right[-1], key=abs)*np.array([0., .5, 1.]), low+(high-low)*np.array([0., .5, 1.]), indexing='ij')
-    out = _HULL@face.speed(np.full(y.shape, x), y, z)@_HULL.T
-    back = max(0., -out.min())                              # the most that comes back in
-    inner, off, slopes, aside = (np.array(v) for v in zip(*(_collar(stage, count) for stage in rock.sheet.stages), strict=True))
+    wide = _end(face, way, x, float(max(face.span[1], key=abs))) if beside else max(front, front+right[-1], key=abs)
+    if not wide:
+        return None
+    # Where rock goes, at the middle of many parts of the way along y, of that along z, and of the root of the time.
+    z = low+(high-low)*(np.arange(PLACES)+.5)/PLACES
+    flow, (steep_y, steep_z), fastest = _flow(face, way, x, 0., wide, z)
+    size, line = float(high-low), flow.sum(1)
+    part = root = (np.arange(PLACES)+.5)/PLACES
+    f = root*root
+    width = np.full(PLACES, wide) if beside else front+right[-1]*f
+    place = 2*root*abs(width)*np.interp(np.outer(part, width/wide), part, line)/PLACES**2
+    net = place.sum()
+    if net <= 0:
+        return None
+    # What the middles miss: an eighth of a part squared, by all that the first slope changes (README).
+    across, all_, move = steep_y*size, fastest*size, abs(right[-1])
+    miss = 2*abs(wide)*(16*across*abs(wide)+56*all_+2*steep_z*size*size)+across*move*(40*abs(wide)+16*move)+12*move*all_
+    miss *= 2/(8*PLACES**2*net)
+    inner, off, rise, aside, over, least, high_ = (np.array(v) for v in zip(*(_collar(stage, count) for stage in rock.sheet.stages), strict=True))
     b, c, _ = _halves(*_speeds(left, right, inner))
     gap = max(before or 0., *(abs(shift) for _, shift in rock.shifts.values()))
-    leaves = max(abs(_HULL@stage.rock(np.full(y.shape, x), y, z, 0.)[..., face.axis]@_HULL.T).max() for stage in rock.sheet.stages)
+    y, zs = np.meshgrid(wide*np.array([0., .5, 1.]), float(low)+size*np.array([0., .5, 1.]), indexing='ij')
+    leaves = max(abs(_HULL@stage.rock(np.full(y.shape, x), y, zs, 0.)[..., face.axis]@_HULL.T).max() for stage in rock.sheet.stages)
     off, leaves = off.max()+gap, leaves*float(DURATION)+gap
     # From here on in whole times, for which ways, turns and slopes are ``count`` times as long.
-    d, a, b = _D*count, (abs(b).max()+abs(c).max())*count, abs(b).max()*count
-    most, wide = max(abs(v).max() for v in (left, right, inner))*count+off*count, abs(right).sum()
+    d, a, b, off = _D*count, (abs(b).max()+abs(c).max())*count, abs(b).max()*count, off*count
+    most, reach, mean = max(abs(v).max() for v in (left, right, inner))*count+off, max(abs(wide), abs(right).sum()), (left+right+2*inner)/4
     turned = (abs(turns).max()+abs(tops).max()/ring)*count
-    # Half of the time inside, but for what a speed along x changes, and half outside, where the plates turn. No path
+    leaves, swing, goes = leaves*count, np.ptp(mean)*count/2, abs(mean).max()*count
+    # Half of the time inside, but for what a speed along x and its change add, and half outside, where the plates turn. No path
     # that counts gets 12 sqrt(d) away.
-    rise, along = slopes.max(0)*count
-    half = (1+rise*(2+most/100))/2
-    rise, along = ((slope+turned)*half for slope in (rise, along))
-    steep = _more(a+b+off*count+along*24*math.sqrt(d), 1/count)/math.sqrt(4*math.pi*d)
-    way = math.sqrt(4*d/math.pi)
-    # Speeds that aren't even, by the mean distance of a path from its end, and paths past the end along z.
-    uneven = steep*(2*off*count+along*(way*math.pi/2+most*4/3+2*wide)
-                    + a/2*(math.sqrt(d*math.pi)+8/3*aside.max()*count)/(high-low)
-                    + (rise*(way*2/3+most/2)+leaves*count/2)*a*math.sqrt(math.pi/d))
-    (roots, by), (points, weight) = (((v+1)/2, w/2) for v, w in map(np.polynomial.legendre.leggauss, (256, 16)))
-    root, part, z = np.meshgrid(roots, points, points, indexing='ij')               # part of the way from the contact
-    f = root*root
-    width = front+right[-1]*f
-    place = np.einsum('ijk,i,j,k->ijk', root*abs(width), by, weight, weight)
-    speed = face.speed(np.full(f.shape, x), width*(1-part), low+z*(high-low))
-    net = (place*speed).sum()
-    if net <= 0 or front*(front+right[-1]) < 0:             # the contact has gone back past y = 0
-        return None
-    away, f = (-width*part)[..., :1], f[:, :1, :1]          # the same all along z
-    warm = share(away, f, left, right, inner)
-    unsure = wrong(f, away, left, right, inner)+uneven*np.sqrt((count-1+f)/count)
-    # The mean is over what goes out. Points can't follow a speed that is cut off at nil, so what comes back is charged.
-    warm, unsure = (place*speed*warm).sum()/net, (place*((speed+back)*unsure+back)).sum()/net
-    # Both sums have polynomials exactly, up to the degree 2n-1 less the volume's, 7 in the root and 2 in the part.
-    # Jackson: one of them is within pi^2/16 of the second slope, over that degree and over the next. Both the sum and the truth.
-    above = np.array([2*len(points)-2, 2*len(roots)-7])
-    missed = math.pi**2/8*(np.array(_bends(front, right[-1], left, right, inner))/(above*(above-1))).sum()
-    unsure += missed*(1+2*back*place.sum()/net)+1e-7        # and the last for `contact_outer._back`, and for rounding
-    return (contrast*(warm-ends[0]), abs(contrast)*unsure) if unsure < 1 else None
+    rise, far = rise.max()*count, 12*math.sqrt(d)
+    half = (1+rise*(2+most/100))/2+leaves/math.sqrt(4*math.pi*d)
+    halves = (rise+turned)*half
+    by_z = slice(None, over.shape[1]//2) if face.span[2][1] <= rock.sheet.interior.middle[2] else slice(over.shape[1]//2, None)
+    over = (over.max(0)*count+turned)[by_z]
+    even, odd = (abs(high_+s*least).max(0)[by_z]*count/2 for s in (1, -1))
+    odd = odd+turned
+    more, steep, away = _more(a+b, 1/count), 1/math.sqrt(4*math.pi*d), math.sqrt(4*d/math.pi)
+    strays = off+(over.max()+(abs(even)+odd).max())*far                             # by the slopes, on top of the three speeds
+    # Speeds that aren't even: README, by part of the way along z.
+    unsure = over*half*(away*math.pi/2+(more-1)*away*2/3)+odd*half*more*(away*math.pi/2+most*4/3+2*reach)
+    unsure += over*leaves*(4/3+(more-1)/2)              # and that much further in
+    unsure = steep*(unsure+abs(even)*((reach/2+swing)/2+(more-1)*half*(away*2/3+most/2+reach)
+                    + (1/3+(goes/2+swing)*.607/math.sqrt(2*d))*(a+b+strays)))
+    unsure += abs(even)*(.2420*2/3+(goes+swing)*steep)*(leaves+rise*far)/math.sqrt(math.pi*d)
+    # By z, what goes while the contact is past it, and more of it late, as these terms grow with the root of the time.
+    lasts = (2*root*np.sqrt((count-1+f)/count)*(abs(width) >= part[:, None]*abs(wide))).mean(1)
+    goes_ = lasts@flow
+    by = np.array([v.sum() for v in np.array_split(goes_, len(unsure))])
+    uneven = by@unsure/by.sum()+miss*np.ptp(unsure)
+    # Then paths past the end along z, for the most that goes there.
+    peak = (goes_.max()+steep_z*size*size/len(z)**2*lasts.sum())*len(z)/goes_.sum()
+    uneven += steep*more*(2*off+peak*(a+strays)/2*(math.sqrt(d*math.pi)+8/3*aside.max()*count)/size
+                          + (halves*(away*2/3+most/2)+leaves/2)*a*math.sqrt(math.pi/d))
+    # The share is taken at fewer places. Between them it is off by an eighth of its second slope.
+    parts, roots = np.linspace(0, 1, PARTS+1), np.linspace(1e-6, 1, ROOTS+1)
+    times = roots**2
+    contact = front+right[-1]*times
+    y = np.outer(parts, np.full(ROOTS+1, wide) if beside else contact)-contact
+    at = share(y, times, left, right, inner)
+    unsure = wrong(times, y, left, right, inner)+uneven*np.sqrt((count-1+times)/count)
+    def between(v):
+        v = np.stack([np.interp(root, roots, row) for row in v])
+        i = np.minimum((part*PARTS).astype(int), PARTS-1)
+        r = (part*PARTS-i)[:, None]
+        return v[i]*(1-r)+v[i+1]*r
+    warm, unsure = ((place*between(v)).sum()/net for v in (at, unsure))
+    bends = _bends(abs(front)+abs(wide) if beside else front, right[-1], left, right, inner)
+    unsure = unsure*(1+miss)+miss*np.ptp(at)+(np.array(bends)/np.array([PARTS, ROOTS])**2).sum()/8+1e-6
+    return (contrast*(warm-giver), abs(contrast)*unsure) if unsure < 1 else None

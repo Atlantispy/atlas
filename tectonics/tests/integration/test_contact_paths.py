@@ -83,7 +83,8 @@ class BirthPaths(unittest.TestCase):
         np.testing.assert_allclose(paths.gradient, [-.5, 1., 0.], atol=1e-12)
         self.assertAlmostEqual(float(paths.clock)/float(DIFFUSED), 1+1/48, places=11)
 
-        # The sheet has the slopes of the clock and of the heating on both sides of the seam too.
+        # At X = mid + 1 m the diffused 4 K/interval step adds 1.997309 K
+        # and 0.008010 K/m to the sheet, alongside the shear and clock slopes.
         rock.power = np.zeros_like(rock.power)
         rock.power[1] = float(4*HEAT_CAPACITY/DURATION)
         layer = birth_moving('trench', 1500, 1600, low=1500, high=1600,
@@ -91,8 +92,9 @@ class BirthPaths(unittest.TestCase):
         kelvin, grad = BirthSheet(rock, layer, None)(6041001., 500., 62500., 1.)
         clock = float(DIFFUSED)*(1+1/48)
         across = 100*math.exp(-499.75**2/(4*clock))/math.sqrt(4*math.pi*clock)
-        self.assertAlmostEqual(float(kelvin), 1550+50*math.erf(499.75/math.sqrt(4*clock))+1, places=6)
-        np.testing.assert_allclose(grad, [-.5*across-.5*across*499.75/clock*float(DIFFUSED)/16+1, across, 0.], rtol=0, atol=1e-2)
+        self.assertAlmostEqual(float(kelvin), 1550+50*math.erf(499.75/math.sqrt(4*clock))+1.997309, delta=1e-5)
+        x_slope = -.5*across-.5*across*499.75/clock*float(DIFFUSED)/16+.008010
+        np.testing.assert_allclose(grad, [x_slope, across, 0.], rtol=0, atol=1e-2)
 
         # The full midpoint falls outside X-. The actual quarter leg
         # samples dY/dX at one metre from the wall, not on the wall.

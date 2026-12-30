@@ -1,23 +1,26 @@
 from collections import defaultdict
+from contextlib import nullcontext
 from fractions import Fraction as Q
 from functools import cache
 import copy
 import hashlib
 import json
 import math
+import sys
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import ANY, DEFAULT, patch
 
 import numpy as np
 
 from atlas_shared.execution.budgets import WorkBudget, _ResizableLease
 from atlas_tectonics._private.codecs import mesh_tables
 from atlas_tectonics._private.integration.coupling.s8_layer import _index_transfers
-from atlas_tectonics._private.integration.heat import contact_build, contact_cells, contact_layer, contact_shares
+from atlas_tectonics._private.integration.heat import contact_build, contact_cells, contact_layer, contact_prefix, contact_shares
 from atlas_tectonics._private.integration.heat.contact_build import born
 from atlas_tectonics._private.integration.heat.contact_layer import CONDUCTIVITY, DURATION, HEAT_CAPACITY, Refused
 from atlas_tectonics.integration.heat.mimetic_heat import _enc, _q
+from tests.integration.test_contact_cells import inside
 
 RING, SLICES, DEPTHS = (5711000, 6371000), 6, (0., 25000., 60000.)
 SWEPT = [Q(v)*10**13 for v in (3, 8, 12, 12, 8, 3)]         # m3 through each slice in one interval of 60 m at the rim
@@ -70,6 +73,49 @@ def world(kind):
     faces['contact1'][1].reverse()                              # as if the mesh listed the right cell first
     return dict(cells=rows, transfers=transfers, selected_finite_inventory_volumes=stocks,
                 trajectory=turning(-1 if kind == 'trench' else 1)), exchanges, home, faces
+
+
+class Support:
+    """What `build` reads of a support: two cells of one slab of `world`, cut by the slices' planes through the x axis.
+    The planes turn into their places, and their normals have any length."""
+
+    def __init__(self, cells, row, side):
+        from atlas_tectonics.integration.geometry.volume import CartesianCell
+
+        self.support_id, omega = cells[0]+'support', [Q(1, 10**13), Q(0), Q(0)]
+        ends = sorted(side*DEPTHS[row+a] for a in (0, 1))
+        planes = {}
+        for i in {j for cell in cells for j in (int(cell[1]), int(cell[1])+1)}:
+            angle = math.pi*(i/SLICES-.5)-float(omega[0]*DURATION)
+            planes[f'carried:{i}'] = dict(kind='rotated-normal', normal=[_enc(Q(v)) for v in (0, -3*math.sin(angle), 3*math.cos(angle))],
+                                          angular_velocity_rad_s=[_enc(v) for v in omega])
+        self.row = dict(
+            interval_id='i', plate_id=cells[0][0], source_key=[cells[0], 0], kind='inherited', constraints=planes,
+            start_time_s=_enc(Q(0)), end_time_s=_enc(DURATION), duration_s=_enc(DURATION),
+            radial_layer=dict(radius_m=_enc(Q(RING[1])), top_depth_m=_enc(Q(0)), bottom_depth_m=_enc(Q(RING[1]-RING[0]))),
+            voxel=CartesianCell((Q(ends[0]), Q(-7*10**6), Q(-7*10**6)), (Q(ends[1]), Q(7*10**6), Q(7*10**6)), (Q(0),)*3).record(),
+            components=[dict(logical_cell_id=cell, constraints=[[f'carried:{int(cell[1])}', 1], [f'carried:{int(cell[1])+1}', -1]])
+                        for cell in cells])
+        self._json = json.dumps(self.row, sort_keys=True).encode()
+
+    def record(self):
+        return self.row
+
+
+def supported(graph):
+    """The supports of `world`'s cells, which get their exact volumes: each slab is a slice of a disc less another."""
+    supports, rows = {}, {row['cell_id']: row for row in graph['cells']}
+    for side, plate in ((-1, 'L'), (1, 'R')):
+        for row in (0, 1):
+            volume = math.pi/2/SLICES*(RING[1]**2-RING[0]**2)*(DEPTHS[row+1]-DEPTHS[row])
+            for i in range(0, SLICES, 2):
+                support = Support([f'{plate}{j}{"nf"[row]}' for j in (i, i+1)], row, side)
+                supports[support.support_id] = support
+                for part in support.row['components']:
+                    rows[part['logical_cell_id']].update(
+                        support_id=support.support_id, end_volume_m3=_enc(Q(volume)),
+                        end_volume_bounds_m3=[_enc(Q(volume*(1+off))) for off in (-1e-9, 1e-9)])
+    return supports
 
 
 def turning(left, right=0., axis=(0, 0, 1)):
@@ -137,19 +183,28 @@ class Build(unittest.TestCase):
     def test_each_interval_uses_the_rates_of_its_own_trajectory(self):
         for kind, sign in (('ridge', 1), ('trench', -1)):
             graph, exchanges, home, faces = world(kind)
-            first = build(group(kind), graph, exchanges, home, faces, None, **ROCK)['post_record']
+            start = build(group(kind), graph, exchanges, home, faces, None, **ROCK)
+            first = start['post_record']
             slower = dict(graph, trajectory=turning(.875*sign, -.125*sign))             # same motion, both plates turning
             steady = build(first, slower, exchanges, home, faces, None, **ROCK)
             second = steady['post_record']['layers'][kind]
             changed = build(steady['post_record'], dict(graph, trajectory=turning(.625*sign, -.25*sign)), exchanges, home, faces,
                             None, **ROCK)
-            third = build(first, dict(graph, trajectory=turning(.875*sign)), exchanges, home, faces, None,
-                          **ROCK)['post_record']['layers'][kind]
+            other = build(json.loads(json.dumps(first)), dict(graph, trajectory=turning(.875*sign)), exchanges, home, faces, None,
+                          **ROCK)
+            third = other['post_record']['layers'][kind]
             with self.subTest(kind=kind):
                 moved = lambda row: [float(_q(row['layer'][key])) for key in ('slowest_m', 'fastest_m', 'travel_m')]
                 for row, want in ((first['layers'][kind], [60, 60, 60]), (second, [60, 60, 120]), (third, [52.5, 60, 112.5])):
                     np.testing.assert_allclose(moved(row), want, rtol=1e-15)
                 self.assertNotEqual(second['layer']['profiles'], third['layer']['profiles'])
+                tops = [entry['group_fields']['contacts'][kind]['top_m'] for entry in (start, other)]
+                self.assertNotEqual(*tops)
+                self.assertEqual(json.loads(json.dumps(third))['top_history'], tops)
+                self.assertNotIn('top_history', changed['post_record']['layers'][kind])         # its third interval
+                first['layers'][kind].pop('top_history')                                        # an older save
+                self.assertNotIn('top_history', build(first, slower, exchanges, home, faces, None, **ROCK)[
+                    'post_record']['layers'][kind])
                 self.assertEqual([bool(_q(v)) for v in second['axis']], [False, False, True])
                 # The right plate lies at positive x. A turn from x to y takes the contact, at positive y, to negative x.
                 self.assertEqual(_q(first['layers'][kind]['turned']), 0)
@@ -964,6 +1019,138 @@ class Build(unittest.TestCase):
                                               right-(left+new)/2, [faces[f'contact{i}'][0]])[0] for i in range(3, 6))
         self.assertAlmostEqual(float(_q(charged['trench']['left_out_j'])/HEAT_CAPACITY)/want, 1, 3)
 
+    def test_support_lookup_keeps_selected_compact_handles(self):
+        from atlas_tectonics._private.integration.geometry import partition_native_patch, partition_routing_patch
+        from atlas_tectonics._private.integration.heat.contact_tiles import support_lookup
+
+        item = SimpleNamespace(support_id='piece')
+        for supports in ({'piece': item}, iter([item])):
+            self.assertIs(support_lookup(supports)('piece'), item)
+        view = object()
+        with patch.object(partition_routing_patch, 'retain_compact_by_id', return_value=item) as retain:
+            lookup = support_lookup(partition_native_patch._Supports(view))
+            self.assertIs(lookup('piece'), item)
+            self.assertIs(lookup('piece'), item)
+            retain.assert_called_once_with(view, 'piece')
+
+    def test_cells_between_the_globes_spheres_are_booked_and_scored_as_they_are(self):
+        from atlas_tectonics.integration.geometry import differential_geometry
+
+        pose = differential_geometry._mesh_posed_support_data
+        def remember(support, record, **kwargs):
+            result = pose(support, record, **kwargs)
+            if support.support_id == 'L0nsupport':
+                errors.extend(float(result['constraints'][key][1]) for key in ('carried:0', 'carried:1'))
+            return result
+
+        # A trench's heat on both sides of x = 0, in slabs between two spheres, against a sum over rays from the centre.
+        for kind in ('ridge', 'trench'):
+            graph, exchanges, home, faces = world(kind)
+            supports, lease = supported(graph), SimpleNamespace(count=7)
+            lease.resize = lambda count, lease=lease: setattr(lease, 'count', count)
+            budget = WorkBudget(1 << 30)
+            how = dict(collect_shares=True, budget=budget, **ROCK)
+            flat = build(group(kind), graph, exchanges, home, faces, {}, **how)
+            errors = []
+            with patch.object(differential_geometry, '_mesh_posed_support_data', new=remember):
+                done = build(group(kind), graph, exchanges, home, faces, {}, supports=supports, lease=lease, **how)
+            self.assertEqual((budget.reserved_bytes, flat['share_inputs'][None]), (0, {}))
+            rounds, contact = done['share_inputs'][None], done['post_record']['layers'][kind]
+            # Both carried planes have normal length 3. Each coordinate may move by the stated error.
+            self.assertAlmostEqual(rounds['L0n'][1]/(sum(errors)*RING[1]/3), math.sqrt(3), 12)
+            self.assertEqual(set(rounds), set(home))
+            self.assertEqual(lease.count, 7+sum(64*(sum(len(ring) for ring, _ in part.faces)+2*len(part.chords))
+                                               + 1024*(len(part.faces)+len(part.discs)+len(part.solid.rings))
+                                               for part, *_ in rounds.values()))
+            for part, moved, (volume, least, most) in rounds.values():
+                self.assertLess(least, volume)
+                self.assertLess(volume, most)
+                self.assertGreater(moved, 0)
+                self.assertLess(moved, 1e-3)
+            for name, plate in zip(contact['plates'], contact['shares'], strict=True) if kind == 'trench' else ():
+                for cell in (f'{name}2n', f'{name}5n'):
+                    side, i, row = 1 if name == 'R' else -1, int(cell[1]), 'nf'.index(cell[2])
+                    normals = [np.array([0, math.sin(a), -math.cos(a)]) for a in (math.pi*(j/SLICES-.5) for j in (i, i+1))]
+                    middle = np.array([0, math.cos(math.pi*((i+.5)/SLICES-.5)), math.sin(math.pi*((i+.5)/SLICES-.5))])
+                    axis, half = np.array([side, 0., 0]), math.tan(math.pi/2/SLICES)
+                    value = lambda x, side=side, right=name == contact['plates'][1]: self.warm(contact['layer'], x, side, right)
+                    limits = [(normals[0], 0.), (-normals[1], 0.), (axis, DEPTHS[row+1]), (-axis, -DEPTHS[row])]
+                    exact, off = inside(limits, value, axis, np.cross(middle, axis), ((0, .0006), (-half, half)), 150)
+                    self.assertLess(off, 1e-3*abs(exact))
+                    self.assertLess(abs(float(_q(plate.get(cell, _enc(Q(0))))/HEAT_CAPACITY)-exact), 1e-3*abs(exact)+2*off)
+            scored = lambda proof, certified=True, cells=home, budget=budget: contact_prefix._shares(
+                dict(proof, group_fields=dict(capacity_j_k=cells)), proof['share_inputs'], (True, certified), (), budget, {})
+            terms = scored(done)
+            self.assertEqual({term['shares'].bound for term in terms.values()}, {True})
+            if kind == 'ridge':
+                few = ['L2n', 'R2n', 'R3n']
+                self.assertEqual({term['shares'].bound for term in scored(done, False, few).values()}, {False})
+                self.assertEqual({term['shares'].bound for term in scored(flat, True, few).values()}, {False})
+                # One of two coincident contacts fails to resolve the axial cell's slice, in either order.
+                away, across, sides = done['share_inputs'][kind]
+                inputs = dict(done['share_inputs'], other=(away.copy(), across, sides))
+                pair = dict(done, post_record=dict(layers={kind: contact, 'other': contact}), share_inputs=inputs)
+                real, resolved = contact_cells.rounded, set()
+                def recut(solid, directions, *args):
+                    if directions[0][1] is away:
+                        resolved.add(False)
+                        return None
+                    part = real(solid, directions, *args)
+                    if part is not None:
+                        resolved.add(True)
+                    return part
+                mesh = scored(dict(pair, share_inputs=inputs | {None: {}}), True, ['L0n'])
+                caps = contact_shares._Rims.caps
+                def near_pole(rims, cells, into, direction):
+                    if direction is not away or 'L0n' not in cells:
+                        return caps(rims, cells, into, direction)
+                    # A short arc starting half a metre above the negative pole in x.
+                    start = math.acos(1-.5/rims.outer)
+                    disc = contact_cells.Disc(1, rims.outer, np.cross(away, into), np.zeros(3),
+                                              np.array([-into, away]), rims.outer, [([], (start, 1e-8, 0., 0.))])
+                    result = caps(rims, dict(cells, L0n=[disc]), into, direction)
+                    self.assertEqual(result['L0n'], (None, None))
+                    return result
+
+                for order in ((kind, 'other'), ('other', kind)):
+                    pair['post_record']['layers'] = dict.fromkeys(order, contact)
+                    resolved.clear()
+                    for fault in (patch.object(contact_cells, 'rounded', side_effect=recut),
+                                  patch.object(contact_shares._Rims, 'caps', new=near_pole)):
+                        with fault:
+                            retry = scored(pair, True, ['L0n', 'L2n'])
+                        estimate = retry[None, 'cell', 'L0n']['shares']
+                        self.assertFalse(estimate.bound)
+                        self.assertIsNotNone(estimate.interval_j)
+                        self.assertEqual(estimate, mesh[None, 'cell', 'L0n']['shares'])
+                        self.assertTrue(retry[None, 'cell', 'L2n']['shares'].bound)
+                    self.assertEqual(resolved, {False, True})
+                # Only the hidden cell loses its bound. Booking redistributes a fixed total over the whole side.
+                hide = [True]
+                with patch.object(contact_cells, 'rounded', side_effect=lambda *a: None if hide and hide.pop() else real(*a)):
+                    part = build(group(kind), graph, exchanges, home, faces, {}, supports=supports, **how)
+                hidden, = home.keys()-part['share_inputs'][None].keys()
+                self.assertEqual(hidden, 'L0n')
+                totals = {sum(map(_q, proof['post_record']['layers'][kind]['shares'][0].values()))
+                          for proof in (part, flat, done)}
+                self.assertEqual(len(totals), 1)
+                mixed = scored(part, True, [hidden, 'L1n'])
+                self.assertEqual({key[2]: term['shares'].bound for key, term in mixed.items()}, {hidden: False, 'L1n': True})
+            for (_, _, cell), term in terms.items():
+                if '0' < cell[1] < '5':
+                    self.assertLess(term['shares'].interval_j, HEAT_CAPACITY*Q(1, 10)*rounds[cell][2][0])
+            self.assertEqual(budget.reserved_bytes, 0)
+
+    def warm(self, layer, x, side, right):
+        """The anomaly one interval after birth, at a distance along the arc from the contact, in rock with these temperatures."""
+        from atlas_tectonics._private.integration.heat.contact_outer import _warmed
+
+        hot, cold, first, last = (float(_q(layer[key])) for key in ('T_R', 'T_L', 'T_low', 'T_high'))
+        r = np.hypot(x[..., 0], x[..., 1])
+        d = r*np.arctan2(side*x[..., 0], x[..., 1])
+        speed = r/RING[1]*float(_q(layer['fastest_m']))
+        return (last-first)*_warmed((d if right else -d).ravel(), 1., speed.ravel()).reshape(d.shape)
+
     def test_birth_field_books_signed_windows_and_what_the_rock_carries(self):
         from atlas_tectonics._private.integration.heat import contact_field, contact_tiles
         if __package__:
@@ -1013,7 +1200,8 @@ class Build(unittest.TestCase):
             self.assertEqual(_q(layer['opening'][0]), 5891000)
             self.assertEqual(data['top_m'], TOP)
             self.assertEqual(data['turned'](.5), float(TOP/RING[1])/2)
-            self.assertEqual([p['key'] for p in data['patches']], [0, 1, 2, 3])
+            self.assertEqual([p['key'] for p in data['patches']], [*range(len(data['patches']))])
+            sections.extend(p['target'] for p in data['patches'][4:])
             self.assertEqual(trial.tiles.tiles['tile'][0], -1)
             step = SimpleNamespace(start=0., end=1., cuts=([5891000., 6191000.], [-1., 1.], [-125000., 125000.]),
                                    at=lambda x, *_: (np.full(x.shape, 3.), None))
@@ -1022,18 +1210,28 @@ class Build(unittest.TestCase):
             self.assertEqual(seen.pop(), (trial.tiles, step))
             self.assertEqual(trial.rock.sides, dict(L=0, R=1))
             trial.tiles.by_face['tile'] = Q(7), Q(-2)
-            return contact_field.Solved(dict(enumerate((10., -2., 11., 13.))), {})
+            return contact_field.Solved(dict(enumerate((10., -2., 11., 13., *[1.]*len(sections)))), {})
 
         def targets(sheet, tiles, streams):
             heat = tiles.by_face['tile'][0]-streams.m['tile', 'a', 'e']
             return {'a': heat, 'e': -heat}, dict.fromkeys('ae', (Q(0), Q(100)))
 
-        seen = []
+        seen, sections = [], []
         trial = contact_tiles.BirthTrial(interior, parts, targets, Q(100), None, None, plates='LR', incoming=incoming)
         with (patch.object(contact_field, 'solve', solved), patch.object(contact_tiles, 'birth_walls', return_value=(near, outside)),
               patch.object(contact_build, '_left_out', wraps=contact_build._left_out) as lost):
-            result = build(record, graph, exchanges, home, faces, None, dict(field=trial), **ROCK)
-        *_, stretch, opening = lost.call_args.args
+            result = build(record, graph, exchanges, home, faces, None, dict(field=trial), collect_shares=True, **ROCK)
+            self.assertEqual(sections, [])
+            plain, trial = trial, contact_tiles.BirthTrial(interior, parts, targets, Q(100), None, None, plates='LR', incoming=incoming)
+            trial.end_faces = {}
+            cut = build(record, graph, exchanges, home, faces, None, dict(field=trial), collect_shares=True, **ROCK)
+            trial = plain
+        # A contact face out to the shell's rim is cut into sections, and what they pass is booked from its first owner.
+        self.assertTrue(sections)
+        first = dict(result['post_record']['contacts'])
+        more = {face: _q(cut['group_fields']['P'][face])-_q(result['group_fields']['P'].get(face, _enc(Q(0)))) for face in sections}
+        self.assertEqual(more, {face: first[face]*sections.count(face) for face in sections})
+        *_, stretch, opening = lost.call_args_list[0].args
         self.assertGreater(stretch, 0)                          # the collar's rock stretches
         self.assertAlmostEqual(stretch/math.sqrt(3)/contact_shares.strain(interior), 1, 12)
         self.assertEqual(opening, (trial.outside, float(abs(_q(result['post_record']['layers']['trench']['turned'])))))
@@ -1057,6 +1255,7 @@ class Build(unittest.TestCase):
         self.assertAlmostEqual(float(result['transfer_anomaly_j']['tile', 'a', 'e']/HEAT_CAPACITY), 2*(50+3), 5)
         self.assertAlmostEqual(float(_q(fields['contacts']['trench']['stream_gap_j'])/HEAT_CAPACITY), 5*100, 9)
         self.assertEqual(trial.carried.bound, {('tile', 'a', 'e'): False})
+        self.scored(trial, result, _index_transfers(graph, exchanges)[4], graph)
 
         # Even a converging pair must refuse an end mesh at the wrong angle.
         graph['trajectory'] = turning(1, 0)
@@ -1068,6 +1267,213 @@ class Build(unittest.TestCase):
         graph['trajectory'] = turning(-2, -1)
         with self.assertRaisesRegex(Refused, 'trench at'):
             build(record, graph, exchanges, home, mirrored, None, dict(field=trial), **ROCK)
+
+    def scored(self, trial, result, rocks, graph):
+        """The same interval through the scores before the heat step, that step's bookkeeping and the scores after it."""
+        from atlas_tectonics._private.integration.heat import contact_history, contact_later_tile_bound, contact_prefix, contact_score, contact_wall_bound
+
+        trial.limits, trial.stream_terms, trial.near, budget = SimpleNamespace(stock_k=Q(0), rock=(Q(1), Q(100))), {}, (), WorkBudget(1 << 30)
+        inputs, fields, record = result.pop('share_inputs'), result['group_fields'], result['post_record']
+        for cell in fields['capacity_j_k']:
+            fields['birth_temperature_k'].setdefault(cell, _enc(Q(0 if cell[0] in 'Le' else 100)))
+        births = {cell: _q(fields['birth_temperature_k'][cell]) for cell in fields['capacity_j_k'] if cell not in trial.collar}
+        ready = lambda *certification, result=result, graph=graph, trial=trial, **more: contact_prefix.prepare(
+            result, trial, rocks, None, terms={}, cell_contrast_k=Q(100), origin_rounding_k=Q(0), plate_births=births,
+            share_inputs=inputs, certification=certification, budget=budget, graph=graph, **more)
+        with patch.object(contact_shares, 'shares', side_effect=Refused('full')), self.assertRaisesRegex(Refused, 'full'):
+            ready(True, False)
+        self.assertEqual(budget.reserved_bytes, 0)
+        with patch.object(contact_shares, 'shares', wraps=contact_shares.shares) as asked:
+            pending = ready(True, False)
+        self.assertEqual(budget.reserved_bytes, 0)
+        self.assertGreater(budget.statistics()['category_peaks']['s8-shares-scratch'], 5*4*16*20*15**2*16)
+        plate = set(fields['capacity_j_k'])-set(trial.collar)
+        self.assertTrue(plate)
+        certain, nothing = ready(True, True)['rows'], ready(False, False)['rows']
+        for cell in plate:
+            estimate, bound = (rows[None, 'cell', cell]['terms'] for rows in (pending['rows'], certain))
+            self.assertEqual(bound, estimate)
+            self.assertFalse(bound['shares'].bound)                        # these cells have no supports
+            self.assertNotIn('shares', nothing[None, 'cell', cell]['terms'])
+        # With each cell's greatest volume its estimate of what nobody booked becomes a bound, in the collar too.
+        # One cell is far below the opening, another in the grid box around it.
+        far, near, *_ = sorted(plate)
+        places = {far: dict(voxel_index=[0, 0, 0]), near: dict(voxel_index=[0, 1, 0])}
+        full = dict(graph, cells=[dict(one, end_volume_bounds_m3=[_enc(Q(0)), _enc(Q(10)**15)], **places.get(one['cell_id'], {}))
+                                  for one in graph['cells']], grid_origin_m=[_enc(Q(0))]*3,
+                    grid_lines=[[_enc(Q(v)) for v in line] for line in ((-7000000, 7000000), (0, 5000000, 7000000), (-7000000, 7000000))],
+                    grid_basis=[[_enc(Q(int(i == j))) for j in range(3)] for i in (1, 2, 0)])
+        # The same with an interval before it, as its save would hand it over.
+        stage, top, turn = trial.rock.sheet.stages[0], trial.rock.top, trial.rock.turned(1.)
+        later = copy.copy(trial)
+        later.rock, later.outside, later.prior_travel = copy.copy(trial.rock), copy.copy(trial.outside), top
+        later.rock.sheet = SimpleNamespace(**vars(trial.rock.sheet) | dict(stages=(stage, stage)))
+        later.outside.record, later.outside.turns = dict(trial.outside.record, age=1), (0., turn, 2*turn)
+        again = dict(result, post_record=dict(record, layers=dict(trench=dict(record['layers']['trench'], top_history=[_enc(Q(top))]*2))))
+        segments = graph['trajectory']['segments'][-1:]
+        for given in (dict(graph=full), dict(graph=dict(full, trajectory=dict(segments=segments*2)), trial=later, result=again)):
+            with (patch.object(contact_later_tile_bound, 'later_tile_terms', return_value={}),      # they need the later solve
+                  patch.object(contact_wall_bound, 'wall_terms', return_value=({}, {}))):
+                both, plain = (ready(True, sure, **given)['rows'] for sure in (True, False))
+                short = given['graph']['trajectory']['segments'][:-1] if 'trial' in given else []
+                lost = ready(True, True, **given | dict(graph=dict(full, trajectory=dict(segments=short))))['rows']
+            heat = {}
+            for cell in fields['capacity_j_k']:
+                old, new = (rows[None, 'cell', cell]['terms'] for rows in (plain, both))
+                self.assertEqual((old['left out'].bound, new['left out'].bound), (False, True))
+                heat[cell] = new['left out'].interval_j
+                self.assertEqual({**new, 'left out': 0, 'shares': 0}, {**old, 'left out': 0, 'shares': 0})
+                self.assertEqual(lost[None, 'cell', cell]['terms']['left out'], old['left out'])
+            self.assertEqual({cell for cell in plate if heat[cell] == heat[near]}, plate-{far})
+            self.assertGreater(heat[near], 2*heat[far])
+            self.assertGreater(heat[far], 0)
+        self.changed_speed(ready, result, pending)
+        self.assertEqual(asked.call_args.args[3], plate)
+        self.assertLessEqual({cell for side in asked.call_args.args[2]['trench'] for _, row in side for cell, _ in row}, plate)
+
+        cells = sorted(fields['capacity_j_k'])
+        capacity = [float(_q(fields['capacity_j_k'][cell])) for cell in cells]
+        heat = [1000*size for size in capacity]
+        state = dict(sources=[], active={'g': record}, retired={}, groups={'g': fields})
+        _, _, finish = contact_history.prepare(state, cells, dict(enthalpy_j=heat, capacity_j_k=capacity), DURATION, CONDUCTIVITY,
+                                               HEAT_CAPACITY, boundary={}, pending_scores={'g': pending})
+        untouched = copy.deepcopy(pending['rows'])
+        self.assertEqual(pending['plate_births'], births)
+        with patch.object(contact_score, 'judge', wraps=contact_score.judge) as judge:
+            with self.assertRaises(contact_history.Unresolved):
+                finish(heat)
+        self.assertEqual(pending['rows'], untouched)
+        rows = judge.call_args.args[0]
+        for cell in cells:
+            terms = rows[None, 'cell', cell]['terms']
+            self.assertIn('field', terms)
+            if cell in plate:
+                self.assertFalse(terms['shares'].bound)
+                self.assertEqual(terms['scaling'], contact_score.Term(Q(0)))
+            else:
+                self.assertEqual(terms['shares'], contact_score.Term(Q(0), Q(0)))
+        for face, off in trial.outside.error_j.items():             # beyond the walls nobody knows more than that
+            self.assertEqual(rows['trench', 'wall', face]['terms']['outside'].interval_j, None if off is None else Q(off))
+        tile = rows['trench', 'tile', 'tile']['terms']['background']
+        self.assertGreater(tile.interval_j, 0)
+        self.assertFalse(tile.bound)
+        self.assertNotIn('background', rows['trench', 'walls', None]['terms'])          # these two aren't flat along an axis
+
+        # Put them where the field ends, then one of them below it. There a nonzero offset has no estimate.
+        first, second = trial.booked['W']
+        name, layer, turns, tiles, _, flows = pending['background']
+        high = np.array([[6191000., y, z] for y, z in ((0, 0), (1e5, 0), (1e5, 1e5), (0, 1e5))])
+        warmed = lambda walls, offset: contact_prefix.background(
+            dict(background=(name, layer, turns, tiles, walls, flows), rows={}),
+            dict(layers={name: dict(offset_history=[[_enc(Q(offset))]*2])}))
+        for ring, offset, known in ((high, 1, True), (high-[300001, 0, 0], 1, False), (high-[300001, 0, 0], 0, True)):
+            terms = warmed({first: high, second: ring}, offset)
+            self.assertFalse(any(row['background'].bound for row in terms.values()))
+            self.assertEqual((name, 'wall', second) in terms, known)
+            with patch.object(contact_score, 'judge', return_value={}) as judge:
+                contact_prefix.assess(pending, {}, Q(0), terms)
+            total = judge.call_args.args[0][name, 'walls', None]['terms'].get('background')
+            self.assertEqual(total, contact_score.Term(sum(terms[name, 'wall', face]['background'].interval_j
+                                                           for face in (first, second)), bound=False) if known else None)
+        self.assertEqual(pending['rows'], untouched)
+        self.assertEqual(contact_prefix.background(pending, dict(layers={name: {}})), {})
+        self.certified(trial, record, ready, high, births)
+
+    def certified(self, trial, record, ready, high, births):
+        """What the gate lets `prepare` be certain of, before the heat step and after it."""
+        from atlas_tectonics._private.integration.heat import contact_background, contact_prefix, contact_score
+
+        name, least = trial.opening, contact_score.Term(Q(sys.float_info.min))
+        first, second = trial.booked['W']
+        tile, high_wall, other = (name, 'tile', 'tile'), (name, 'wall', first), (name, 'wall', second)
+        row, kept = record['layers'][name], dict.fromkeys(contact_background.KEPT[:5], _enc(Q(5)))
+        faces, before = trial.rock.faces, dict(trial.rock.faces)
+        term = lambda rows, key: rows[key]['terms'].get('background')
+        whole = (name, 'crossing', None), (name, 'sink', None)
+        axis = lambda layers, opening, ln_k, returned: {} if returned is None else {whole[0]: contact_score.Term(returned, returned)}
+
+        def scored(ln_k, sure=False):
+            row.update(kept)
+            with patch.object(contact_background, 'axis_terms', side_effect=axis) as asked:
+                pending = ready(False, sure, background_ln_k=ln_k)
+            self.returned = asked.call_args.args[3]
+            self.assertEqual(asked.call_args.args[:3], (record['layers'], name, ln_k if self.returned is not None else ANY))
+            self.assertEqual({key: term(pending['rows'], key) for key in whole}, dict.fromkeys(whole) | axis(*asked.call_args.args))
+            late = contact_prefix.background(pending, dict(layers={name: dict(offset_history=[[_enc(Q(1))]*2])}))
+            with patch.object(contact_score, 'judge', return_value={}) as judge:
+                contact_prefix.assess(pending, {}, Q(0), late)
+            return pending, late, judge.call_args.args[0]
+
+        try:
+            faces.update({first: (high, faces[first][1]), second: (high, faces[second][1])})
+            for ln_k, want in ((-1500., least), (-math.inf, contact_score.Term(Q(0)))):
+                pending, late, rows = scored(ln_k)
+                self.assertEqual((pending['background'], late), (None, {}))
+                self.assertEqual([term(rows, key) for key in (tile, high_wall, other)], [want]*3)
+                self.assertEqual(term(rows, (name, 'walls', None)), contact_score.Term(2*want.interval_j))
+                self.assertLessEqual(kept.keys(), row.keys())
+            self.cells_certified(trial, record, kept, scored, births)
+            # Without the gate, a little over the limit or with a refusal, the old estimate comes back.
+            for ln_k, refusal in ((None, None), (-700., None), (-1500., Refused('no'))):
+                with patch.object(contact_background, 'background_terms', side_effect=[refusal, DEFAULT],
+                                  wraps=contact_background.background_terms) if refusal else nullcontext():
+                    pending, late, rows = scored(ln_k)
+                self.assertIsNotNone(pending['background'])
+                self.assertEqual(set(late), {tile, high_wall, other})
+                self.assertFalse(any(term(rows, key).bound for key in (*late, (name, 'walls', None))))
+                self.assertFalse(kept.keys() & row.keys())
+                self.assertIsNone(self.returned)
+                self.assertFalse(any('background' in rows[key]['terms'] for key in rows if key[1] == 'cell'))
+            # A wall at the base that is too short for the estimate has none. The others stay certain, their sum has none.
+            short = np.array([[x, 150000., z] for x, z in ((5891000., 0.), (5893000., 0.), (5893000., 1e5), (5891000., 1e5))])
+            faces[second] = short, faces[second][1]
+            pending, late, rows = scored(-1500.)
+            self.assertIsNotNone(pending['background'])
+            self.assertEqual(late, {})
+            self.assertEqual([term(rows, key) for key in (tile, high_wall, other, (name, 'walls', None))], [least, least, None, None])
+            self.assertIsNotNone(term(rows, (None, 'cell', next(iter(trial.collar)))))      # the cells don't need that wall
+        finally:
+            faces.update(before)
+
+    def cells_certified(self, trial, record, kept, scored, births):
+        """Which cells the gate covers, and with how much heat."""
+        layers, least = record['layers'], Q(sys.float_info.min)
+        kinds = {key[2]: row for key, row in scored(None)[2].items() if key[1] == 'cell'}
+        collar, plate = kinds.keys() & trial.collar.keys(), kinds.keys()-trial.collar.keys()
+        self.assertTrue(collar)
+        self.assertGreater(len(plate), 1)
+
+        def expect(ln_k, sure, collar_j, plate_j):
+            rows = scored(ln_k, sure)[2]
+            self.assertEqual(self.returned, 5 if sure and 'collar_bg_ret_k_m3' in kept else None)
+            for cell, plain in kinds.items():
+                held = collar_j and collar_j(plain['capacity_j_k']) if cell in collar else plate_j if cell in plate else None
+                more = {} if held is None else dict(background=contact_score.Term(held, held))
+                self.assertEqual(rows[None, 'cell', cell]['terms'], plain['terms'] | more)
+
+        from atlas_tectonics._private.integration.heat import contact_score
+        rock = 2*HEAT_CAPACITY*5+least
+        expect(-1500., True, lambda size: size*least, rock)
+        expect(-801., True, lambda size: size*least, rock)
+        expect(-1500., False, lambda size: size*least, None)
+        expect(-math.inf, False, lambda size: Q(0), None)
+        for ln_k in (-763., -800.):                             # enough for the faces, not for the cells
+            self.assertIsNone(scored(ln_k, True)[0]['background'])
+            expect(ln_k, True, None, None)
+        returned = kept.pop('collar_bg_ret_k_m3')
+        layers[trial.opening].pop('collar_bg_ret_k_m3')
+        expect(-1500., True, lambda size: size*least, None)
+        kept['collar_bg_ret_k_m3'] = returned
+        # A cell needs no share, but it needs its plate's temperature. Without it nobody knows how far off it is booked.
+        cell = min(plate)
+        held = [(own, own.pop(cell)) for row in layers.values() for own in row['shares'] if cell in own]
+        self.assertTrue(held)
+        expect(-1500., True, lambda size: size*least, rock)
+        birth, plate = births.pop(cell), plate-{cell}
+        expect(-1500., True, lambda size: size*least, rock)
+        births[cell] = birth
+        for own, heat in held:
+            own[cell] = heat
 
     def test_carried_heat_counts_only_in_the_contact_with_the_opening(self):
         # L sinks under R in the lower slices and spreads from B in the upper ones.
@@ -1085,6 +1491,39 @@ class Build(unittest.TestCase):
         whole = lambda layers, name: [sum(map(_q, part.values())) for part in layers[name]['shares']]
         self.assertEqual(whole(carried, 'ridge'), whole(shut, 'ridge'))
         self.assertEqual(whole(shut, 'trench')[0]-whole(carried, 'trench')[0], 10**20)
+
+
+    def changed_speed(self, ready, result, first):
+        """The birth trial again, with the heat of a contact in its second interval, 6% slower than in its first."""
+        from atlas_tectonics._private.integration.heat import contact_score
+
+        fields, row = result['group_fields'], result['post_record']['layers']['trench']
+        tops, layer, heats = (TOP, TOP*Q(47, 50)), group('trench')['layers']['trench']['layer'], []
+        layer = dict(layer, opening=row['layer']['opening'])
+        for top in tops:
+            layer, heat = contact_layer.move(layer, top, **ROCK)
+            heats.append((heat['transfer_j'], heat['sink_j']))
+        self.assertNotIn('transfer_error_j', heat)
+        found = {key: value for key, value in fields['contacts']['trench'].items()
+                 if key not in ('transfer_error_j', 'sink_error_j')}
+        found.update(transfer_j=_enc(heats[1][0]), sink_j=_enc(heats[1][1]))
+        later = dict(result, group_fields=dict(fields, contacts=dict(trench=found)), post_record=dict(
+            result['post_record'], layers=dict(trench=dict(row, top_history=list(map(_enc, tops))))))
+        with patch.object(contact_score, 'reference', wraps=contact_score.reference) as solve:
+            second = ready(True, False, result=later)
+        solve.assert_called_once()
+        # Without the plates' travel in each interval there is nothing to compare with.
+        unknown = ready(False, False, result=later)['rows']
+        want = contact_score.score(layer, tops, heats)[-1]
+        for kind, name in (('crossing', 'transfer_error_j'), ('sink', 'sink_error_j')):
+            key = 'trench', kind, None
+            before, now = (entry['rows'][key] for entry in (first, second))
+            self.assertEqual(before['terms']['solution'], contact_score.Term(_q(fields['contacts']['trench'][name])))
+            self.assertEqual(now['terms'], before['terms'] | dict(solution=contact_score.Term(want[name])))
+            self.assertIn('field', now['terms'])
+            since = contact_score.judge({key: dict(now, age=2)}, contact_score.judge({key: before}))[key]['terms']['solution']
+            self.assertEqual((since.since_birth_j, since.bound), (before['terms']['solution'].interval_j+want[name], True))
+            self.assertNotIn('solution', unknown[key]['terms'])
 
 
 class Produce(unittest.TestCase):
@@ -1144,12 +1583,58 @@ class Produce(unittest.TestCase):
         self.graph = graph
 
     def produce(self, active, triggers=None, **history):
-        from contextlib import nullcontext
         with nullcontext() if self.budget is None else _ResizableLease(self.budget) as lease:
             proved, refused, self.origins = contact_build.produce(
                 dict(sources={}, active=active, retired={}, **history), self.graph, triggers_by_pair=triggers,
                 lease=lease, **self.inputs)
             return proved, refused
+
+    def test_opening_uses_donor_range_and_scores_use_cell_contrast(self):
+        from atlas_tectonics._private.integration.heat import contact_prefix, contact_tiles
+
+        self.inputs['state']['finite_stock_state']['stocks'][-1]['lineage']['reservoir'] = dict(face_index=[0, 0])
+        row = group('ridge')
+        row['layers']['ridge']['layer']['opening'] = [_enc(Q(v)) for v in (5900000, 6000000, 100000)]
+        row['layers']['ridge']['shares'] = [{self.name('L0n'): _enc(Q(1))}, {}]
+        self.inputs.update(walls={'g': dict(donor_contrast_k=Q(111), cell_contrast_k=Q(222))},
+                           partition=SimpleNamespace(supports={}))
+        proof = dict(post_record=dict(row), group_fields=dict(capacity_j_k=dict.fromkeys(map(self.name, ('L0n', 'R0n', 'collar')))),
+                     headroom=(Q(1), Q(0)), share_inputs='faces')
+        with (patch.object(contact_tiles, 'from_stage', return_value=SimpleNamespace(limits={}, opening='ridge')) as stage,
+              patch.object(contact_build, 'build', return_value=proof) as built,
+              patch.object(contact_prefix, 'prepare', return_value={}) as prepare,
+              patch.object(contact_build, 'background_gate', return_value=(-1500., dict(kept=1))),
+              patch.object(contact_build, 'shares_certification', side_effect=[(True, True), (True, False)]) as certify,
+              patch.object(_ResizableLease, 'resize', autospec=True, side_effect=_ResizableLease.resize) as resize):
+            proved = self.produce({'g': row})[0]
+            self.assertIs(proved['g']['post_record'].pop('shares_certified'), True)
+            self.assertEqual(prepare.call_args.kwargs['certification'], (True, True))
+            self.assertEqual((prepare.call_args.kwargs['background_ln_k'], proved['g']['post_record']['layers']['ridge']['kept']), (-1500., 1))
+            layers, *given = certify.call_args.args
+            self.assertEqual((set(layers['active']), layers['retired']), ({'g'}, {}))
+            rates = self.graph['trajectory']['segments'][-1]['plate_angular_velocity_rad_s']
+            self.assertEqual(given, [row, row['layers'], rates])
+            resize.reset_mock()
+            proof.update(headroom=(Q(1), Q(0)), share_inputs='faces')
+            self.assertNotIn('shares_certified', self.produce({'g': row})[0]['g']['post_record'])
+            self.assertEqual(prepare.call_args.kwargs['certification'], (True, False))
+        self.assertIs(prepare.call_args.kwargs['graph'], self.graph)
+        self.assertEqual((stage.call_args.args[2], prepare.call_args.kwargs['cell_contrast_k']), (111, 222))
+        self.assertTrue(built.call_args.kwargs['collect_shares'])
+        self.assertEqual(built.call_args.kwargs['supports'], {})
+        self.assertIsInstance(built.call_args.kwargs['lease'], _ResizableLease)
+        *_, before, during, after = (call.args[1] for call in resize.call_args_list)
+        self.assertEqual(before, after)
+        self.assertGreater(during, before)
+        self.assertEqual((prepare.call_args.kwargs['share_inputs'], prepare.call_args.kwargs['budget']), ('faces', self.budget))
+        self.assertEqual(prepare.call_args.kwargs['plate_births'], {self.name('L0n'): 0, self.name('R0n'): 100})
+
+    def test_scores_of_an_earlier_interval_do_not_outlive_one_without_any(self):
+        proved, refused = self.produce({'g': dict(group('ridge'), score_prefix=['old'], shares_certified=True)})
+        self.assertEqual(refused, {})
+        self.assertNotIn('score_prefix', proved['g']['post_record'])
+        self.assertNotIn('shares_certified', proved['g']['post_record'])
+        self.assertNotIn('share_inputs', proved['g'])
 
     def test_a_packed_mesh_gives_the_same_layers(self):
         used = self.budget.reserved_bytes

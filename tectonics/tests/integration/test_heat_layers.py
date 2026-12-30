@@ -234,7 +234,7 @@ class Layers(unittest.TestCase):
             for pid, pair in pairs.items()})
         rock = SimpleNamespace(density_kg_m3=3300., heat_capacity_j_kg_k=1200.)
         owner = SimpleNamespace(_collar=SimpleNamespace(_native=SimpleNamespace(_material=rock)))
-        step = SimpleNamespace(layer_plan=SimpleNamespace(post_transport_state=state))
+        step = SimpleNamespace(layer_plan=SimpleNamespace(post_transport_state=state, pending_scores={}))
         geometry = MimeticGeometry(self.grid, budget=self.budget)
         ids = [cell['cell_id'] for cell in self.grid['cells']]
         plan = {'schema': 'atlas.private.composed-heat-plan.r1', 'method_id': native_issuer.METHOD,

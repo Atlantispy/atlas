@@ -48,13 +48,15 @@ def _width(value):
             total += 64+len(k)*4 if type(k) is str else _width(k)
             total += 64+len(v)*4 if type(v) is str else _width(v)
         return total
-    if kind is list or kind is tuple:
+    if isinstance(value, (list, tuple)):          # also named tuples, such as contact_score.Term
         total = 64
         for v in value:
             total += 64+len(v)*4 if type(v) is str else _width(v)
         return total
     if kind is Q or (_MPQ is not None and kind is _MPQ):
         return 64+(abs(value.numerator).bit_length()+value.denominator.bit_length()+7)//8
+    if kind is np.ndarray:
+        return 128+value.nbytes
     return 64
 
 

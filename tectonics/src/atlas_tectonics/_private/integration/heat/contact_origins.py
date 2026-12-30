@@ -25,6 +25,7 @@ class OriginStep(NamedTuple):
     retained_origins: dict          # encoded 2^-60 K mean per surviving cell or finite-stock:<id> reservoir (V_end > 0)
     rounding_k: Q                   # this interval's largest retention shift, affects only later intervals
     stock_outlet_k: dict            # supplying reservoir node -> exact mixed birth baseline (K), all outlets
+    end_volume_m3: dict             # exact volumes already decoded for the origin solve, transient
 
     def history(self, inherited):
         # Mixing is convex. Round the increment up to a half grid unit so the bound stays compact too.
@@ -269,4 +270,4 @@ def step_origins(graph, index, home, names, *, plate_births, prior_origins=None,
                 max_round = err
             retained[node] = _enc(rounded)
     return OriginStep(birth_temperature_k=birth_k, retained_origins=retained, rounding_k=max_round,
-                      stock_outlet_k=stock_outlet_k)
+                      stock_outlet_k=stock_outlet_k, end_volume_m3=v_end)

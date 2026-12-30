@@ -1,8 +1,8 @@
 """Opt-in WP19 timing at existing stage/sub-stage checkpoints, with optional small rows between them.
 
-The measured scope is run_prepared_restart, excluding guardian startup and the
-outer finalisation. Wall/process-CPU clocks describe this workload process;
-worker CPU and whole-tree memory remain the guardian's sampled evidence.
+The measured scope is the selected workload, excluding guardian startup and
+outer finalisation. Wall and process CPU clocks describe the parent process.
+Step peaks use overlapping guardian samples when available, excluding the guardian.
 Events stream to a bounded exclusive file. Diagnostic errors disable recording
 without replacing a scientific result, cancellation or exception. No polling
 thread, query hook, guard.check wrapper or workload payload capture is used.
@@ -46,7 +46,7 @@ _CURRENT = ContextVar('atlas_dev_stage_timing', default=None)
 class Recorder:
     def __init__(self, directory, record, *, metadata=None, budget=lambda: None,
                  clock=time.perf_counter_ns, cpu=time.process_time_ns,
-                 memory=None, max_bytes=MAX_FILE_BYTES):
+                 memory=None, max_bytes=MAX_FILE_BYTES, samples_path=None, monotonic_ns=time.monotonic_ns):
         if type(max_bytes) is not int or not MAX_LINE_BYTES <= max_bytes <= MAX_FILE_BYTES:
             raise ValueError('bounded diagnostic file size required')
         self.record, self.budget = record, budget
@@ -54,6 +54,10 @@ class Recorder:
         self.memory = memory
         self.process = None
         self.start_wall, self.start_cpu = clock(), cpu()
+        self.monotonic_ns, self.samples_path = monotonic_ns, samples_path
+        self.start_mono = monotonic_ns()
+        self.steps, self.boundaries = [], [self.start_mono]
+        self.step_wall = self.step_cpu = 0
         self.previous_wall = self.previous_cpu = 0
         self.seq = self.bytes = 0
         self.names = set()
@@ -65,7 +69,7 @@ class Recorder:
         self.path = Path(directory)/FILENAME
         self.stream = self.path.open('xb', buffering=0)
         self.record['dev_stage_timing'] = dict(enabled=True, status='RECORDING',
-            path=str(self.path), schema=SCHEMA, measured_scope='run_prepared_restart',
+            path=str(self.path), schema=SCHEMA,
             mode=MODE, cpu_scope='parent_process', file_cap_bytes=max_bytes,
             memory_scope='checkpoint observations; guardian owns sampled whole-tree evidence')
         try:
@@ -75,6 +79,7 @@ class Recorder:
                         type(v) not in (str, int, bool, type(None)) or
                         (isinstance(v, str) and len(v) > 256) for k, v in metadata.items())):
                 raise ValueError('bounded scalar timing metadata required')
+            self.record['dev_stage_timing']['measured_scope'] = metadata.get('measured_scope', 'run_prepared_restart')
             self._emit('session_start', stamp=(0, 0), schema=SCHEMA, pid=os.getpid(),
                        phase='startup', metadata=metadata, rows_present=True)
         except Exception:
@@ -113,7 +118,8 @@ class Recorder:
         budget = self.budget()
         if budget is None:
             return  # Before the shared budget is created: bounded startup only.
-        lease = budget.try_reserve(WORKSPACE_BYTES, category='dev-stage-timing')
+        # One bounded summary entry and clock boundary per retained step.
+        lease = budget.try_reserve(WORKSPACE_BYTES + MAX_NAMES*1024, category='dev-stage-timing')
         if not lease.__enter__():
             lease.__exit__(None, None, None)
             raise MemoryError('optional timing workspace does not fit the shared budget')
@@ -243,7 +249,8 @@ class Recorder:
         try:
             self._charge()
             wall, cpu = self._stamp() if stamp is None else stamp
-            row = dict(event=event, seq=self.seq, wall_ns=wall, cpu_ns=cpu, **fields)
+            mono = self.start_mono if event == 'session_start' else self.monotonic_ns()
+            row = dict(event=event, seq=self.seq, wall_ns=wall, cpu_ns=cpu, monotonic_ns=mono, **fields)
             try:
                 memory = self._memory()
                 if memory is not None:
@@ -258,10 +265,57 @@ class Recorder:
                 raise ValueError('bounded timing event/file limit reached')
             self._write(raw)
             self.previous_wall, self.previous_cpu = wall, cpu
+            if event in ('checkpoint', 'session_end'):
+                self._step(row)
             return wall, cpu
         except Exception as error:
             self._disable(error)
             return None
+
+    def _step(self, row):
+        end = row['event'] == 'session_end'
+        timing = self.record['dev_stage_timing']
+        if not end and len(self.steps) >= MAX_NAMES-1:
+            timing['summary_truncated'] = True  # The raw log still gets every checkpoint.
+            return
+        name = row['phase'] if end else row['name']
+        if end and timing.get('summary_truncated'):
+            name = 'remaining-subsections'
+        wall, cpu = row['wall_ns'], row['cpu_ns']
+        self.steps.append(dict(name=name, wall_seconds=(wall-self.step_wall)/1e9,
+            parent_cpu_seconds=(cpu-self.step_cpu)/1e9, parent_rss_bytes=row.get('memory', {}).get('parent_rss_bytes'),
+            tree_peak_rss_bytes=None, sample_count=0,
+            status='incomplete' if end and row['workload_status'] != 'ok' else 'complete'))
+        self.boundaries.append(row['monotonic_ns'])
+        self.step_wall, self.step_cpu = wall, cpu
+
+    def _summary(self):
+        timing = self.record['dev_stage_timing']
+        summary = timing['step_summary'] = dict(total_wall_seconds=self.step_wall/1e9,
+            total_parent_cpu_seconds=self.step_cpu/1e9, cpu_scope='parent_process', tree_rss_scope=None,
+            steps=self.steps)
+        if self.samples_path is None or not self.steps:
+            return
+        # Ordered observations can straddle more than one step. The guardian is still appending.
+        first = 0
+        with Path(self.samples_path).open('rb') as stream:
+            for line in stream:
+                if not line.endswith(b'\n'):
+                    break
+                sample = json.loads(line)
+                if sample.get('kind') != 'job-sample':
+                    continue
+                while first < len(self.steps) and self.boundaries[first+1] < sample['before_ns']:
+                    first += 1
+                if first == len(self.steps):
+                    break
+                index = first
+                while index < len(self.steps) and self.boundaries[index] <= sample['after_ns']:
+                    step = self.steps[index]
+                    step['tree_peak_rss_bytes'] = max(step['tree_peak_rss_bytes'] or 0, sample['process_tree_rss_bytes'])
+                    step['sample_count'] += 1
+                    summary['tree_rss_scope'] = 'guardian_check3_samples'
+                    index += 1
 
     def _name(self, name):
         if (type(name) is not str or not name or len(name) > 128 or
@@ -297,7 +351,12 @@ class Recorder:
             self.stream.close()
         except Exception as error:
             self.record['dev_stage_timing'].update(status='INCOMPLETE', error=str(error)[:256])
-        self._release()
+        try:
+            self._summary()
+        except Exception as error:
+            self.record['dev_stage_timing']['summary_error'] = type(error).__name__+': '+str(error)[:256]
+        finally:
+            self._release()
 
 
 def inclusive_timing(name):
@@ -335,7 +394,8 @@ def checkpoint(name):
 
 
 @contextmanager
-def collect(guard, directory, *, enabled, record, metadata=None, source_sha256=None):
+def collect(guard, directory, *, enabled, record, metadata=None, source_sha256=None,
+            samples_path=None, measured_scope='run_prepared_restart'):
     """Establish optional timing without changing any guard or scientific call.
 
     The selected runner and driver emit explicit completion checkpoints.
@@ -347,9 +407,9 @@ def collect(guard, directory, *, enabled, record, metadata=None, source_sha256=N
     try:
         if source_sha256 is None:
             source_sha256 = sha256(Path(__file__).read_bytes()).hexdigest()
-        metadata = dict(metadata or {}, measured_scope='run_prepared_restart',
+        metadata = dict(metadata or {}, measured_scope=measured_scope,
                         mode=MODE, source_sha256=source_sha256)
-        recorder = Recorder(directory, record, metadata=metadata, budget=lambda: guard.budget)
+        recorder = Recorder(directory, record, metadata=metadata, budget=lambda: guard.budget, samples_path=samples_path)
     except Exception as error:
         record['dev_stage_timing'] = dict(enabled=True, status='INCOMPLETE',
             error=type(error).__name__+': '+str(error)[:256])

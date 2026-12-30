@@ -326,9 +326,9 @@ class LaterFarWalls(unittest.TestCase):
                 lin = sum(fw._corner_lin_weight(t0, 2, k) for k in range(2))*float(contact_outer._CORNER[1])*(un/math.sqrt(D))
                 err = fw._beside_multi(
                     (un/math.sqrt(D), un/math.sqrt(D)),
-                    0.0,
-                    0.0,
-                    abs(ux)/math.sqrt(D),
+                    (0.0,)*2,
+                    (0.0,)*2,
+                    (abs(ux)/math.sqrt(D),)*2,
                     0.0,
                     (1.0, 1.0),
                     t0,
@@ -354,8 +354,8 @@ class LaterFarWalls(unittest.TestCase):
             # exact Q2 segment mean is -+0.390625, inward_only is False, pace_abs_max is 1.09375.
             want_mean = -0.390625 if low < high else 0.390625
             self.assertAlmostEqual(asked[17][0][0]*math.sqrt(D), want_mean, places=6)
-            self.assertFalse(asked[17][4])
-            self.assertAlmostEqual(asked[17][5]*math.sqrt(D), 1.09375, places=6)
+            self.assertEqual(asked[17][4], [False, False])
+            self.assertAlmostEqual(asked[17][5][0]*math.sqrt(D), 1.09375, places=6)
 
     def test_seam_cut_10cm_and_entering_rock(self):
         power = np.zeros((2, 2, 2))
@@ -421,7 +421,7 @@ class LaterFarWalls(unittest.TestCase):
             with patch.object(fw, '_strays_n', lambda *_, s=stray: s), \
                  patch.object(fw, '_count', side_effect=spy_count):
                 errs.append(fw.LaterBeyond(_record(1), st, (st,), turns=(0.0, TURN, 2*TURN), plates=plates, entry_k=5.0).warmed(dict(wall='y+', x_m=LOW, z_m=FAR))[1])
-        self.assertEqual(len(called_count), 2)
+        self.assertEqual(len(called_count), 4)  # each stage suffix, twice
         self.assertTrue(called_count[0][0][3])
         want_most = called_count[0][1]
         self.assertGreaterEqual(errs[1]-errs[0], C*want_most*1e12*KELVIN)
@@ -440,8 +440,8 @@ class LaterFarWalls(unittest.TestCase):
         self.assertAlmostEqual(sc, max(0.0, abs(wh)-we), places=6)
         no_ek = fw.LaterBeyond(_record(1), st, (st,), turns=(0.0, TURN, 2*TURN), plates=plates)
         self.assertIsNone(no_ek.scale_j(dict(wall='y+', x_m=LOW, z_m=FAR, target='low')))
-        # contact_score.outputs(..., scales=...) compatibility check using Joined fixture.
-        from .test_contact_score import Joined
+        # The scores take its error and scale. Uses the Joined fixture.
+        from .test_contact_score import Joined, outputs
         built = Joined().built()
         heat_q, sc_q = Q(round(heat)), Q(round(sc))
         trial = type('Trial', (), dict(
@@ -450,7 +450,7 @@ class LaterFarWalls(unittest.TestCase):
             carried=type('Cr', (), dict(bound={}))(),
             outside=lb,
         ))()
-        rows = contact_score.outputs('one', built, trial=trial, scales=dict(w=sc_q))
+        rows = outputs('one', built, trial=trial, scales=dict(w=sc_q))
         self.assertEqual(rows['one', 'wall', 'w']['scale_j'], sc_q)
         self.assertTrue(rows['one', 'wall', 'w']['terms']['outside'].bound)
 
@@ -540,8 +540,8 @@ class LaterFarWalls(unittest.TestCase):
         for n_int in (2, 3):
             sq = math.sqrt(float(n_int))
             p, j, o, al, tu = -0.15, 0.02, 0.01, 0.03, 0.004
-            b_n = fw._beside_multi((p,)*n_int, j, o, al, tu, (1.0,)*n_int, 0, n_int)
-            b_1 = fw._beside_multi((p*sq,), j*sq, o*sq, al*sq, tu*sq, (1.0,), 0, 1)
+            b_n = fw._beside_multi((p,)*n_int, (j,)*n_int, (o,)*n_int, (al,)*n_int, tu, (1.0,)*n_int, 0, n_int)
+            b_1 = fw._beside_multi((p*sq,), (j*sq,), (o*sq,), (al*sq,), tu*sq, (1.0,), 0, 1)
             with self.subTest(n_int=n_int):
                 self.assertAlmostEqual(b_n/(n_int**2*b_1), 1.0, places=10)
 
@@ -896,7 +896,7 @@ class LaterFarWalls(unittest.TestCase):
             bnd_f = fw._quad_err_flux_drift(1.0, (1.0, 0.0), u_seq, 1, 2)
             self.assertLess(abs(got_f-want_f), bnd_f)
 
-    def test_narrow_seam_change_max_across_stages(self):
+    def test_narrow_seam_change_by_stage(self):
         w = 36.125
         still = lambda *_: (0.0, 0.0, 0.0)
         rec = _record(age=1)
@@ -928,11 +928,18 @@ class LaterFarWalls(unittest.TestCase):
         _, e_s1 = run_case(y_pair(POWER, POWER), y_pair(POWER, 0.5*POWER), 'z+', HIGH, (0.0, w))
         _, e_opp = run_case(y_pair(POWER, POWER), y_pair(POWER, -POWER), 'z+', HIGH, (0.0, w))
         self.assertLess(e_eq/abs(h_eq), 1e-4)
-        self.assertAlmostEqual((e_s0-e_eq)/(e_s1-e_eq), 1.0, delta=1e-3)
+        # The later source has less time to diffuse across the seam.
+        self.assertGreater(e_s0, e_eq)
+        self.assertGreater(e_s1, e_s0)
         # Subtracting two nonzero-diff cases cancels the constant outer (x=+, y=0) _meet corner term.
         self.assertAlmostEqual((e_opp-e_s1)/(e_s1-e_q), 6.0, delta=1e-3)
         # Opposite-sign jump (|Delta P| = 2*P > warm = P) exceeds the 1*warm seam scale.
-        self.assertGreater(e_opp/abs(h_eq), 35.0)
+        _, e_both = run_case(y_pair(POWER, -POWER), y_pair(POWER, -POWER), 'z+', HIGH, (0.0, w))
+        # Keep the earlier jump fixed within each difference and cancel the corner on both sides.
+        _, e_q0 = run_case(y_pair(POWER, 0.75*POWER), y_pair(POWER, POWER), 'z+', HIGH, (0.0, w))
+        _, b_s0 = run_case(y_pair(POWER, 0.5*POWER), y_pair(POWER, -POWER), 'z+', HIGH, (0.0, w))
+        self.assertAlmostEqual((e_both-b_s0)/(e_s0-e_q0), 6.0, delta=1e-3)
+        self.assertGreater(e_both/abs(h_eq), 20.0)
 
         # (c) Free outer end charges max_k |P_here[k]|; base end keeps 2.0*warm.
         _, e_free_lo = run_case(y_pair(0.2*POWER, 0.2*POWER), y_pair(0.2*POWER, 0.2*POWER), 'x+', FAR, (150e3-w, 150e3))

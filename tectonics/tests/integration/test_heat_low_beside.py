@@ -118,7 +118,7 @@ class LowBeside(unittest.TestCase):
     def test_a_call_that_cannot_use_a_child_computes_low_itself(self):
         expected, info, _ = self.step(1)
         self.assertEqual(info['inward'], dict(arm='issued_F', active=4, solves=1, fallbacks=0, factor=(4, 2, 96),
-                                              slow_bytes=0))
+                                              slow_bytes=0, oracle_source=None))
         used = psutil.Process().memory_info()
         # Room for the step's meter and no more, whatever this process already holds.
         tight = WorkBudget(min(self.budget.max_bytes, max(used.private, used.rss)+F.METER.MARGIN+(256 << 20)))

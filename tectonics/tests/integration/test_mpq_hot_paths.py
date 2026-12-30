@@ -276,6 +276,14 @@ def _run_parity_bundle():
 
 
 class MpqHelperAndTrapTests(unittest.TestCase):
+    def test_width_counts_named_tuples_and_arrays(self):
+        from atlas_tectonics._private.integration.heat.contact_score import Term
+
+        big = Q(1 << 400, 3)
+        self.assertEqual(RI._width(Term(big, big)), 64+2*RI._width(big)+64)
+        self.assertEqual(RI._width(np.zeros((10, 3))), 128+240)
+        self.assertEqual(RI._width(np.float64(1)), 64)
+
     @unittest.skipUnless(BACKEND == 'gmpy2', 'requires gmpy2 backend')
     def test_width_enc_and_reduced_fraction_no_mpz_leak(self):
         mpq = selected.library().mpq
@@ -553,7 +561,7 @@ class MpqHelperAndTrapTests(unittest.TestCase):
             fake_receipt = dict(metadata=dict(bindings=dict(runtime={}, fixture_status='test')))
             fake_meta = {k: 'v' for k in JC._HEADER}
 
-            def fake_advance(call, *, cancel=None, _g=evicted_graph, _res=fake_res):
+            def fake_advance(call, *, cancel=None, _failure_dir=None, _g=evicted_graph, _res=fake_res):
                 seen['json_at_advance'] = _g._json
                 seen['reserved_at_advance'] = budget.reserved_bytes
                 seen['id_at_advance'] = _g.geometry_id

@@ -290,7 +290,7 @@ def selected_pressure_policy(*, load=None, worker_selection=None):
 def advance_prepared_interval(*, case, workflow, base, execution, guard, record,
                              save, artifacts, query_checkpoints, lineage=None, joined_module=None,
                              ale_policy=None, worker_selection=None, heat_pool_set=False,
-                             reference_execution=None, launch_load=None):
+                             reference_execution=None, launch_load=None, s8_walls=None):
     from atlas_tectonics._private.integration.heat import heat_interval_spec as D
     from atlas_tectonics._private.integration.heat import geometry_observer as geometry_observer
     from atlas_tectonics._private.integration.heat import original_continuation as continuation
@@ -399,6 +399,8 @@ def advance_prepared_interval(*, case, workflow, base, execution, guard, record,
             budget=budget, record=record, phase=guard.phase, artifacts=artifacts,
             receiving_capture=P26ReceivingCapture)
         options = dict(D.ADVANCE_OPTIONS)
+        if s8_walls is not None:
+            options['s8_walls'] = s8_walls
         if 'predictor' in extra:
             options['predictor'] = extra['predictor']
         token = pressure_walls._PARALLEL.set(None)

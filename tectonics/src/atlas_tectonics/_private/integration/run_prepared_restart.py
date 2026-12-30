@@ -1079,6 +1079,8 @@ def _settle_meter(budget, errors=None):
 
 def _workload_error(error):
     payload = {'type': type(error).__name__, 'message': str(error)}
+    if getattr(error, 'failure_details', None) is not None:
+        payload['failure_details'] = error.failure_details
     if hasattr(error, 'cut_cell_ids'):
         payload.update(
             cut_cell_ids=list(error.cut_cell_ids),
@@ -1154,6 +1156,7 @@ def _workload(profile, *, stop_before_advance=False, start_gate=None, run_profil
         guard = G.ContinuationGuard(output, record, save, **SG.guardian_limits(child))
         record_stages = 'stages' in run_profile
         with mesh_save_capture(record), profiling.collect(guard, output.parent, enabled=record_stages, record=record,
+                            samples_path=output.with_suffix('.check3-samples.jsonl'),
                             metadata=dict(profile_sha256=profile.sha256)):
             budget = run_prepared_restart(profile, sources=sources, guard=guard, record=record, save=save,
                                           stop_before_advance=stop_before_advance, start_gate=start_gate,

@@ -79,7 +79,7 @@ def changed(past, since, top_m, cancel=None):
     starts, fits, mass = [0.], [], np.diag(line.mass)
     while starts[-1] < 1:                           # a new speed starts with a kink at the contact
         _cancel(cancel)
-        step = min(1-starts[-1], max(2.**-8, starts[-1]/2))
+        step = min(1-starts[-1], max(2.**-8, starts[-1]/4))
         grows, stages = np.kron(RATE/step, mass), np.repeat(past[:, None], 4, 1)
         with threadpool_limits(1):                  # more threads change the last bits
             for node, held in zip(_NODES, stages, strict=True):
@@ -274,13 +274,22 @@ def _strays(moves, sides):
     return 3*(wide*(math.exp(-z*z)/math.sqrt(math.pi)-z*math.erfc(z))+max(-left, 0.))*math.prod(v+8*_DEEP for v in sides)
 
 
+def _corner_factor(powers):
+    """Mixed difference plus each edge's heating jump (K/interval) at a 3D wall corner."""
+    if (powers[0] == powers[1]).all() or (powers[:, 0] == powers[:, 1]).all():
+        return 0.
+    p00, p01, p10, p11 = map(float, powers.flat)
+    return abs(p11-p10-p01+p00)+abs(p10-p00)+abs(p01-p00)
+
+
 def _meet(powers, moves):
     """The most, K m3, that two edges of a wall do together where they meet. ``powers`` are what the rock on both sides of
     both warms by, and ``moves`` how fast anything goes across the wall and across each edge. Nothing if the rock is the
     same past one of them."""
-    if (powers[0] == powers[1]).all() or (powers[:, 0] == powers[:, 1]).all():
+    factor = _corner_factor(powers)
+    if not factor:
         return 0.
-    return 3*float(_DT@np.prod([_gets(v)[0] for v in moves], axis=0))*float(np.abs(powers).sum())
+    return float(_DT@np.prod([_gets(v)[0] for v in moves], axis=0))*factor
 
 
 def _leaves(interior, speeds, plates, axis, up, spans, entry_k):
@@ -303,8 +312,8 @@ def _leaves(interior, speeds, plates, axis, up, spans, entry_k):
 
     Where two edges meet, R is right for all heat but what gets as far as both of them and the wall. To touch a plane at
     the distance d, a path has to spread by d less V t. Until then the three directions don't know of each other, also
-    at the block. So what does it adds up to the product of three (2 sqrt(D t/pi) + V t), over the time left. It counts
-    at most three times, once for T against the endless wall and once for each edge.
+    at the block. So what does it adds up to the product of three (2 sqrt(D t/pi) + V t), over the time left. Charge
+    the mixed difference of the four powers and each edge's drift discrepancy once on those paths.
 
     At the base all of that is said of rock that is its own mirror below it. What the truth does otherwise there is the
     block's edge, `_CORNER` and `_beside`. In three quadrants of rock with no heat through the block, a unit of heat at the
@@ -329,6 +338,8 @@ def _leaves(interior, speeds, plates, axis, up, spans, entry_k):
     Sums over the time are in the angle whose sine is sqrt(t), of powers of sines and cosines and erfcx(-k cos), k < 2. Within the
     ellipse of 4 these are below 1e14. By Gauss's remainder 24 points are out by less than 5 times that over 4^48, 1e-14.
     """
+    from .contact_later_far_walls import _oct_range, _quad_to_bernstein, q2_box_hull
+
     d = float(DIFFUSED)
     root, unit = math.sqrt(math.pi*d), math.sqrt(d/math.pi)
     step, middle, out = np.array(interior.step), np.array(interior.middle), 1. if up else -1.
@@ -360,26 +371,67 @@ def _leaves(interior, speeds, plates, axis, up, spans, entry_k):
     inner = np.take(speed, 2*half[axis], axis=axis-3)
     outer = np.array([plate(octant[1], spot(*np.meshgrid(
         *(middle[a]+step[a]*(octant[a]-1+np.array([0, .5, 1])) for a in along), indexing='ij'))) for octant in shape])
-    # What 2 km of depth can add to each speed (row) along each axis. The plates only turn.
+    # What 2 km of depth can add to the plate and normal speeds.
     steep = max(2/step[a]*np.abs(np.diff(outer, axis=2+n)).max() for n, a in enumerate(along))
-    deep = (slopes+steep)*_DEEP
+    turn = float(steep*_DEEP)
+    deep = float((slopes[axis, axis]+steep)*_DEEP)
     gauss, weights = (1+math.sqrt(.6)*np.array([-1, 0, 1]))/2, np.array([5, 8, 5])/18
 
     # Along the normal: U, j, what changes them, and how far any speed is from the one that p moves at.
-    mean, jump = out*(inner[:, axis]+outer[:, axis])/2, inner[:, axis]-outer[:, axis]
-    fast, jumps = float(np.abs(mean).max()), float(np.abs(jump).max())
-    spread = float(slopes[axis, axis])
+    mean = out*(inner[:, axis]+outer[:, axis])/2
     p, q = (spans[a][0]+np.ptp(spans[a])*gauss for a in along)
     rock, beyond = both(*np.meshgrid(p, q, indexing='ij'))
     average = lambda v: float(weights@v@weights)            # exact for the square of any speed
     u, j = out*(rock[axis]+beyond[axis])/2, out*(rock[axis]-beyond[axis])
     centre = average(u)
-    apart = float(max(np.abs(out*v[:, axis]-centre).max() for v in (inner, outer)))+deep[axis, axis]
     sides = [float(np.ptp(spans[a])) for a in along]
     lean = math.hypot(*(2/step[a]*np.abs(np.diff(mean, axis=1+n)).max() for n, a in enumerate(along)))
     bend = sum(2/step[a]**2*np.abs(np.diff(mean, 2, axis=1+n)).max() for n, a in enumerate(along))
-    slip = [float(max(np.abs(v[:, a]).max() for v in (inner, outer))+deep[a, axis]) for a in along]
-    moves = [fast+jumps/2+deep[axis, axis], *slip]
+    depth = min(1., _DEEP/step[axis])
+    normal = (1.-depth, 1.) if up else (0., depth)
+    dn_phys = (normal[1]-normal[0])*step[axis]
+
+    def halo(edge_axis=None, edge=None, *, base=False, seam=False):
+        """Bernstein hulls on the wall slab or an edge strip, including both sides of each seam."""
+        for o in shape:
+            if edge_axis is not None and not seam and o[edge_axis] != half[edge_axis]:
+                continue
+            bounds = [None]*3
+            bounds[axis] = normal
+            points = []
+            for a in along:
+                lo, hi = (edge, edge) if a == edge_axis else spans[a]
+                if base and a == 0:
+                    bounds[a] = (0., min(1., _DEEP/step[0]))
+                    continue
+                u, v = _oct_range(lo-_DEEP, hi+_DEEP, middle[a], step[a], o[a])
+                if v <= u:
+                    break
+                bounds[a] = (u, v)
+                points.append(np.linspace(middle[a]+(o[a]-1+u)*step[a], middle[a]+(o[a]-1+v)*step[a], 3))
+            else:
+                inside = q2_box_hull(speeds[o], tuple(bounds))
+                if base:
+                    outside = _quad_to_bernstein(plate(o[1], spot(edge, points[0])))
+                else:
+                    values = plate(o[1], spot(*np.meshgrid(*points, indexing='ij')))
+                    outside = _quad_to_bernstein(_quad_to_bernstein(values, axis=1), axis=2)
+                yield inside, outside
+
+    fast = jumps = apart = spread = 0.
+    slip = [0., 0.]
+    for inside, outside in halo():
+        spread = max(spread, 2/dn_phys*float(np.abs(np.diff(inside[axis], axis=axis-3)).max()))
+        wall = np.take(inside[axis], 2*half[axis], axis=axis-3)
+        jumps = max(jumps, float(np.abs(wall-outside[axis]).max()))
+        fast = max(fast, float(np.abs(.5*(wall+outside[axis])).max()))
+        apart = max(apart, float(np.abs(out*inside[axis]-centre).max()),
+                    float(np.abs(out*outside[axis]-centre).max())+turn)
+        for n, a in enumerate(along):
+            slip[n] = max(slip[n], float(np.abs(inside[a]).max()), float(np.abs(outside[a]).max()))
+    jumps += turn
+    slip = [v+turn for v in slip]
+    moves = [fast+jumps/2+deep, *slip]
     ways = [_gets(v) for v in moves]
     warm = float(np.abs([kelvin[octant] for octant in shape]).max())
 
@@ -400,7 +452,7 @@ def _leaves(interior, speeds, plates, axis, up, spans, entry_k):
     # the largest count.
     rim = min(2*sum(sides)*_DEEP/area, 1.)
     usual = math.sqrt(average(j**2)+rim*jumps**2)
-    usual *= math.sqrt(max(average((out*v[axis]-centre)**2) for v in (rock, beyond))+rim*apart**2)+deep[axis, axis]
+    usual *= math.sqrt(max(average((out*v[axis]-centre)**2) for v in (rock, beyond))+rim*apart**2)+deep
     q = lively*np.sqrt(left)/root
     within = float(_DT@(q*_T))*usual/2
     q = lively*grown(apart*np.sqrt(left)/root+changes*left/2, chain)-q*apart
@@ -409,7 +461,8 @@ def _leaves(interior, speeds, plates, axis, up, spans, entry_k):
     within += unit/2*(fast**2/(4*d))**2*.0572
     within += float(_DT@(q*jumps/2*_T+(q+lively*apart*np.sqrt(left)/root)*(
         spread*unit*2/3*_T**1.5+(sum(slip)*lean+d*bend)*_T**2/2)))
-    wrong = abs(made)*(area*within+2*sum(sides)*unit*(jumps/8+fast**2/(4*d)*unit))
+    rim_edge = unit*(jumps/8+fast**2/(4*d)*unit)
+    wrong = abs(made)*area*within
 
     # Its edges, where the rock beside the patch warms by something else.
     gaps = {}
@@ -427,27 +480,43 @@ def _leaves(interior, speeds, plates, axis, up, spans, entry_k):
             wrong += most*(2*abs(made) if base else abs(change))*_comes(gap if cut else sides[n], slip[n])*float(
                 _DT@(ways[0][0]*ways[1+n][0]*(length+2*ways[2-n][0])))
             if cut:
+                wrong += abs(made)*length*rim_edge
                 continue
+            if not base:
+                if not change or not (seam and a == 1):
+                    wrong += abs(made)*length*(rim_edge if seam and a == 1 else
+                                               float(slopes[axis, a]+steep)*(1+2*fast/math.sqrt(d))*d/6)
+                if not change:
+                    continue
             line = spans[other][0]+length*gauss
             here = both(*((edge, line) if n == 0 else (line, edge)))
-            by = [(k, octant[a] == half[a]) for k, octant in enumerate(shape) if octant[other] == half[other]]
-            # On both sides of a seam: the rock's slopes and, at y = 0, the plate change there.
-            beside = [np.array([np.take(v[k], 2*(end if own else 1-end), axis=1+n) for k, own in by if own or seam]) for v in (inner, outer)]
             if base:
                 pace = out*(here[0][axis]+here[1][axis])/2
                 leaves += made*length*(d*_CORNER[0]+math.sqrt(d)*_CORNER[1]*weights@pace)
                 places = np.linspace(*spans[other], 3)
-                hull = np.array(both(*((edge, places) if n == 0 else (places, edge))))
-                hull[..., 1] = 2*hull[..., 1]-(hull[..., 0]+hull[..., 2])/2       # no speed along the edge is outside these
-                paces, jump = out*(hull[0, axis]+hull[1, axis])/2, np.abs(hull[0, axis]-hull[1, axis]).max()
-                sizes = np.abs(paces).max()*(1 if paces.max() > 0 else -1), jump, jump/2+deep[axis].sum(), np.abs(hull[:, a]).max()+deep[a].sum(), steep*_DEEP
+                hull = _quad_to_bernstein(both(edge, places))
+                paces = out*(hull[0, axis]+hull[1, axis])/2
+                jump = float(np.abs(hull[0, axis]-hull[1, axis]).max())
+                along_b = float(np.abs(hull[:, a]).max())+turn
+                variation = 0.
+                for inside, outside in halo(a, edge, base=True):
+                    along_b = max(along_b, float(np.abs(inside[0]).max())+2*turn,
+                                  float(np.abs(outside[0]).max())+2*turn)
+                    base_line = np.take(inside[axis, 0], 2*half[axis], axis=axis-1)
+                    dx = float(np.abs(inside[axis]-np.expand_dims(base_line, axis=axis-1)).max())
+                    variation = max(variation, dx)
+                    jump = max(jump, float(np.abs(base_line-outside[axis]).max())+dx+turn)
+                sizes = (float(np.abs(paces).max())*(1 if paces.max() > 0 else -1),
+                         jump, jump/2+variation+2*turn+float(slopes[axis, other])*_DEEP, along_b, turn)
                 wrong += abs(made)*length*d*_beside(*(v/math.sqrt(d) for v in sizes))
                 continue
-            if not change:
-                continue
+            wrong += (max(abs(made), abs(change)) if seam and a == 1 else abs(change))*length*rim_edge
             sign = 1. if end else -1.
             pace = sign*weights@(here[0][a]+here[1][a])/2
-            off = max(np.abs(sign*v[:, a]-pace).max() for v in beside)+deep[a, axis]+deep[a, a]
+            off = 0.
+            for inside, outside in halo(a, edge, seam=seam):
+                off = max(off, float(np.abs(sign*inside[a]-pace).max()),
+                          float(np.abs(sign*outside[a]-pace).max())+turn)
             leaves += change*(d/(4*math.pi)*length-unit/15*pace*length)
             # A speed along the wall carries what the edge does to R past it: P t for each place, summed over the way past
             # the edge. A speed across the wall carries a sum over the way through it: P 4/3 unit t^1.5. p adds up to
@@ -524,6 +593,7 @@ class Beyond:
                 raise Refused('turns history length must equal record age + 2')
             self.turns, self.turn_span = turns, (min(turns), max(turns))
         self.record, self.interior, self.since, self.error_j = record, interior, since, {}
+        self.booked = {}                            # `warmed` as each patch was booked, with the patch, so that its id stays its own
         self.prior_stages = prior_stages
         self.plates, self.entry_k, self.guessed = None if since else plates, entry_k, set()
         self.speeds = None if self.plates is None else _speeds(interior)
@@ -566,6 +636,7 @@ class Beyond:
             self.guessed.add(patch['target'])
         if self.plates is not None:
             heat, error = self.warmed(patch)
+            self.booked[id(patch), self.entry_k] = patch, (heat, error)
             # The trench's own slope there, and what the collar makes of it, are far below 1/m of what is left of it.
             sides = [high-low for a, (low, high) in enumerate(spans) if a != axis]
             known = self.error_j.get(patch['target'], 0.)

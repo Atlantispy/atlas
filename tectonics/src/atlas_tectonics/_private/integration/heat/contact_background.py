@@ -11,11 +11,10 @@ has no interior forcing. Split its boundary traces by interval and bound the gra
 inside a ball clear of all six sides. For fixed tiles touching the base, match the
 inlet flux and reflect across the open base. Shrink the ball near either Z edge.
 
-Lower walls require uniform offsets per plate, continuous collar velocity, an
+Lower walls require a pointwise bound on the change, continuous collar velocity, an
 integrable conductive trace agreeing on the two sides up to orientation, and
 regularity for Green's identity on the moving strip. Each wall bounds its own
-signed net error. The weighted strip cannot bound absolute errors on sub-strips
-for nonuniform backgrounds or localised pulses. Numerical padding assumes
+signed net error. The weighted strip bounds no part of a wall by itself. Numerical padding assumes
 binary64 library accuracy for erf, exp, erfc, erfcx, log1p and elementary functions.
 """
 from fractions import Fraction as Q
@@ -28,13 +27,19 @@ from scipy.special import erfcx
 from atlas_tectonics.integration.heat.mimetic_heat import _q
 from atlas_tectonics.mechanics.pressure_midpoint_values import _sqrt
 from .contact_cells import _areas, _triangles
-from .contact_layer import HEAT_CAPACITY, Refused
+from .contact_layer import DIFFUSED, HEAT_CAPACITY, Refused
 from .contact_reach import _D, _speeds
 from .contact_score import Term
+from .contact_shares import _FAR
 from .contact_tile_bound import _BALL, _SOURCE
+from .finish_arithmetic import Arithmetic
 
 _PAD = 1. + 1e-12
 _G0, _G1, _DEPTH = 1500, 2500, 400
+MARGIN_M = 5000.                # `contact_build.background_gate` bounds the change this far round the collar
+# On an opening's row while its last interval's background had a bound, for the next interval's gate:
+KEPT = ('collar_bg_certified', 'collar_bg_speed_m', 'collar_bg_ret_max_k', 'collar_bg_ret_r_top',
+        'collar_bg_ret_k_m3', 'collar_bg_taker_box')
 
 
 def _up(x):
@@ -43,6 +48,12 @@ def _up(x):
 
 def _down(x):
     return math.nextafter(float(x), 0.)
+
+
+def _log(value):
+    """No less than the logarithm of an exact positive number."""
+    up = math.log(math.nextafter(float(value), math.inf))
+    return math.nextafter(math.nextafter(up, math.inf), math.inf)
 
 
 def _margin(base, step, inner, outer):
@@ -59,13 +70,18 @@ def _margin(base, step, inner, outer):
     return _down(cap)
 
 
+def collar_speed(interior):
+    """The Bernstein values of the collar's velocity, m an interval, and the most of each component."""
+    nodes = np.moveaxis(_speeds(interior), 3, 0).reshape(3, -1)
+    return nodes, tuple(float(v)*_PAD for v in np.abs(nodes).max(1))
+
+
 def _motion(flow, outer):
     interior, top, turn = flow
-    nodes = np.moveaxis(_speeds(interior), 3, 0).reshape(3, -1)
+    nodes, collar = collar_speed(interior)
     # The two angular rates times the clamp radius. The left already includes top.
     right = Q(turn)*outer
     plate = float(max(abs(right), abs(right + Q(top))))
-    collar = tuple(float(v)*_PAD for v in np.abs(nodes).max(1))
     # The derivative uses twice a Bernstein difference. Bound both operands
     # separately so nearby rounded coefficients cannot erase the difference.
     divergence = sum(4*Q(v)/Q(h) for v, h in zip(collar, interior.step, strict=True))
@@ -218,9 +234,10 @@ def _lower_wall_extra(base, turns, turn, velocity, divergence, amplitude):
     }
 
 
-def background_terms(name, layer, trial, flows, offsets):
+def background_terms(name, layer, trial, flows, offsets, *, margin_m=math.inf):
     """Score one opening. Supply aligned (interior, top_m, turn) and (left_K, right_K)
-    histories from birth. The physical hypotheses above apply over the full computed margin.
+    histories from birth. The physical hypotheses above apply over the full computed margin,
+    but no further than ``margin_m`` from the collar.
     """
     if trial is None or trial.opening != name:
         return {}
@@ -242,7 +259,7 @@ def background_terms(name, layer, trial, flows, offsets):
         return {(name, kind, face): {'background': Term(Q(0))} for kind, face, _ in faces}
 
     inner, outer = map(_q, layer['ring'])
-    margin = _margin(base, interior.step, inner, outer)
+    margin = min(_margin(base, interior.step, inner, outer), margin_m)
     if not margin:
         return {}
     history = []
@@ -305,3 +322,94 @@ def background_terms(name, layer, trial, flows, offsets):
                 total += modulus*tile(size, poles)
         terms[name, kind, face] = {'background': Term(HEAT_CAPACITY*total)}
     return terms
+
+
+def certified_terms(name, layer, trial, flows, ln_k):
+    """The terms of a change that `contact_build.background_gate` bounds by exp(``ln_k``) K, or none.
+
+    They are linear in the change, which is far too small for binary64. So each is less than the least normal number of J
+    as long as the greatest is.
+    """
+    if ln_k is None:
+        return {}
+    kelvin = Q(0) if ln_k == -math.inf else Q(1)
+    try:
+        unit = background_terms(name, layer, trial, flows, [(kelvin, kelvin)]*len(flows), margin_m=MARGIN_M)
+    except Refused:
+        return {}
+    if not unit or not kelvin:
+        return unit
+    least = sys.float_info.min
+    if Q(_log(max(row['background'].interval_j for row in unit.values())))+Q(ln_k) >= -Q(_log(1/Q(least))):
+        return {}
+    return {key: {'background': Term(Q(least))} for key in unit}
+
+
+def axis_terms(contacts, opening, ln_k, returned):
+    """How far the rest of the world puts a whole contact's crossing and sink off, J, where the plates' shares have a bound.
+
+    ``contacts`` are then a ridge and a trench, J' and J apart in K, a right angle or more from each other at birth and
+    at most ``turned`` less now. ``returned`` is the unsigned heat, K m3, that came out of the reservoir since birth.
+    ``opening`` is the contact with the collar and exp(``ln_k``) the most K that `contact_build.background_gate` leaves near it.
+
+    The booked reference is a flat layer on y > 0 that knows neither the other contact nor the shell. Weigh each piece of heat by p, the
+    chance of ending on the right less that of having come over from there: 1 apart across the contact, no conduction
+    through the shells, and 0 for rock that sinks. The crossing is then what p leaves of all that differs:
+    - p less a function of the angle alone has no jump, so |p| <= 1+``turned``/(2 pi). At ``way`` from the axis only paths
+      that cover ``slope`` way-``start`` count: erfc of that over ``wide``, as in `contact_shares.beyond`. ``area`` is its integral over
+      the other contact, ``wedge`` that over the rock behind it, which has the wrong temperature from the start on.
+    - Another ridge's new rock comes in all over ``area``. A trench takes heat away and brings none.
+    - Behind the axis the rock passes this contact's plane by ``turned`` times its distance, where the reference stands still.
+    - The layer ends at the shells and leans with them, and speeds there go with the distance from the axis. That gives four sources, together under
+      .9 of ``ends`` up to `contact_layer.MOST_SPEED` and two intervals, even with the opening's strip left out of p, which
+      makes it 3 at most. For a layer with the share b of the speed v, the change F of its slope with b obeys
+      F(t) <= the integral of (J v+v F(s))/sqrt(pi D (t-s)): under 3 times the first term. That holds for every ridge, since
+      the new rock's source v V_b(0) is at most v F/2. Past five widths the tails of all slopes and moments add under .001.
+    Rock can't sink with more than the heat that is there: ``area`` for the other contact, ``ends`` for the reference.
+    Rock out of the reservoir counts twice, as it came and as it left, and 4 holds what the cut round the collar adds.
+    The collar itself and what it does to the others is under the least normal number of J at this gate.
+    """
+    if returned is None or ln_k >= -800.:
+        return {}
+    layers = [row['layer'] for row in contacts.values()]
+    age, (inner, outer) = layers[0]['age'], map(_q, layers[0]['ring'])
+    bits = Arithmetic(53)
+    number, sqrt = bits.backend.mpfr, bits.backend.sqrt
+    with bits.down:
+        half_low = bits.backend.const_pi()/2
+    with bits.up:
+        half = bits.backend.const_pi()/2
+        wide = sqrt(number(4*DIFFUSED*age))
+        turned = number(sum(_q(layer['fastest_m']) for layer in layers)*age/outer)
+        bend = 7*wide/number(outer)
+        start = 5*bend*wide
+    with bits.down:
+        slope = (1-bend)*bits.backend.sin(half_low-turned)
+        root = sqrt(2*half_low)
+        steep = slope*slope
+    with bits.up:
+        split = (start+6*wide)/slope                    # within this the shell is nearly flat, and past it little is left
+        square = split*split
+    with bits.down:
+        floor = sqrt(number(inner**2)-square)
+    with bits.up:
+        height, highest = 2*(number(outer)-floor), 2*sqrt(number(outer**2-inner**2))
+        mean, tail, far = wide/root, bits.backend.erfc(number(6)), 2*number(_FAR)
+        area = height*(start+mean)/slope+highest*(number(outer)-split)*tail+half*number(outer**2-inner**2)*far
+        sector = half+turned
+        wedge = (sector*height*(start*start/2+start*mean+wide*wide/4)/steep
+                 + sector*number(Q(2, 3)*(outer**3-inner**3))*(tail+far))
+        ends = 16*half*number(DIFFUSED*age)*(mean+turned*number(outer))
+        own = area*turned*mean+ends
+    area, wedge, ends, own = (Q(float(value)) for value in (area, wedge, ends, own))
+    found, least = {}, Q(sys.float_info.min)
+    for name, other in zip(contacts, reversed(contacts), strict=True):
+        (here, fed, kind), (there, given, giver) = (
+            (_q(row['layer']['T_high'])-_q(row['layer']['T_low']), sum(map(_q, row['top_history'])), row['layer']['kind'])
+            for row in (contacts[name], contacts[other]))
+        rest = 4*HEAT_CAPACITY*returned+(2 if name == opening else 3)*least
+        crossing = there*(wedge+(given*area if giver == 'ridge' else 0))+here*own
+        found[name, 'crossing', None] = Term(*[HEAT_CAPACITY*crossing+rest]*2)
+        if kind != 'ridge':
+            found[name, 'sink', None] = Term(*[HEAT_CAPACITY*(there*fed*area+here*ends)+rest]*2)
+    return found
