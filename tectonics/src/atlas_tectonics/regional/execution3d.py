@@ -808,7 +808,7 @@ class PreparedRegionalStokes3D:
                 latest['pressure_product'] = pressure_product
             return latest['value']
 
-        def solve(vector, candidate=False, known_norm=None):
+        def solve(vector, candidate=False, quick=False, known_norm=None):
             """Solve K y = vector. A refinement correction (candidate=True) that
             GMRES does not converge is still returned, flagged, for the gates to
             judge; a first solve that does not converge is refused."""
@@ -828,12 +828,15 @@ class PreparedRegionalStokes3D:
             if multigrid:
                 # Aims for a stricter target but counts as converged only when the
                 # recomputed true residual meets the reference's own relative target
-                # (never looser), with the same 1200-iteration ceiling. The method is
-                # flexible, so no variation of the preconditioner could invalidate
-                # its Krylov relation.
+                # (never looser), with the same 1200-iteration ceiling. A quick
+                # correction has a looser target and lower ceiling: only the gates
+                # judge it. The method is flexible, so no variation of the
+                # preconditioner could invalidate its Krylov relation.
+                settings = multigrid3d.SETTINGS
+                target, ceiling = ((settings['refinement_rtol'], settings['refinement_iterations']) if quick else
+                                   (min(_LINEAR_RTOL, settings['krylov_rtol']), 1200))
                 try:
-                    y, converged, _ = self._mg.solve(vector/size, self._gauge,
-                        min(_LINEAR_RTOL, multigrid3d.SETTINGS['krylov_rtol']), 1200, callback,
+                    y, converged, _ = self._mg.solve(vector/size, self._gauge, target, ceiling, callback,
                         accept=_LINEAR_RTOL)
                 except (FloatingPointError, ValueError, np.linalg.LinAlgError) as exc:
                     raise TectonicsError('3D multigrid Krylov solve failed: '+str(exc)) from exc
@@ -919,20 +922,20 @@ class PreparedRegionalStokes3D:
         passes = lambda a: a['error'] <= 2e-9 and a['momentum'] <= 2e-9 and a['continuity'] <= 2e-9
         badness = lambda a: max(a['error'], a['momentum'], a['continuity'])
 
-        def refine(x, state):
-            """One refinement step, or None. A converged correction is kept; an
+        def refine(x, state, quick=False):
+            """One refinement step, or None. A converged correction is kept; a quick or
             unconverged GMRES correction is kept only if it lowers the worst gate
             ratio. Either way the published solution faces every gate."""
             try:
                 correction, converged = solve(-state['residual'] if multigrid else state['correction_residual'],
-                                              candidate=True)
+                                              candidate=True, quick=quick)
             except TectonicsError:
                 return None
             trial = gauged(x+correction)
             if not np.all(np.isfinite(trial)):
                 return None
             trial_state = assess(trial, finite_checked=True)
-            if not converged and not badness(trial_state) < badness(state):
+            if (quick or not converged) and not badness(trial_state) < badness(state):
                 return None
             return trial, trial_state
 
@@ -966,16 +969,19 @@ class PreparedRegionalStokes3D:
         # large datum cannot loosen any operand scale.
         if state is None:
             state = assess(x)
-        for _ in range(2):
+        for quick in (True, False, False) if multigrid else (False, False):
+            # Multigrid first tries a cheap correction, kept only if the worst gate improves.
             # Up to two working-precision refinement steps before refusing: they
             # restore componentwise backward stability to an otherwise accurate
             # solution of a badly scaled system (fixed-precision refinement). The
             # gates are unchanged.
             if not forced or passes(state):
                 break
-            step = refine(x, state)
+            step = refine(x, state, quick)
             _cancel(cancel)
             if step is None:
+                if quick:
+                    continue
                 break
             x, state = step
             refinements += 1

@@ -369,7 +369,10 @@ to the bounded grids measured below.
   claims do not halve the true residual, the solve therefore stops at that floor.
   At that stop, and at the ceiling, it counts as converged only if the true
   residual meets the reference's own `1e-11 ||b||_2`, never a looser target.
-  Refinement and all the gates are the shared code of the reference route.
+  When only a gate still fails, the first correction aims for 1e-4 of the remaining
+  residual in at most 180 iterations, and is kept only if the worst gate improves. Up to
+  two corrections at the full target and ceiling can follow, so this route can take three
+  refinement steps where the others take two. The gates are unchanged and shared with the reference route.
 - **Changed viscosity.** `with_viscosity(viscosity, material_source=...)`
   prepares a new plan that shares only viscosity-independent structure: mesh
   tables, B, masks, sparsity patterns and transfer operators. Operators, factors,

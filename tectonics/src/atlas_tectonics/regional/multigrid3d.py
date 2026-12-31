@@ -56,7 +56,9 @@ SETTINGS = dict(operator='matrix-free Q2 (shared reference gradients), assembled
                 # 1e-13 lies below a system's binary64 residual floor, the solve
                 # stops at the floor and counts as converged only if the true
                 # residual meets the plan's 1e-11, the reference's own target.
-                krylov_rtol=1e-13)
+                krylov_rtol=1e-13,
+                # First try at a correction that only has to bring a gate inside its limit.
+                refinement_rtol=1e-4, refinement_iterations=180)
 # Recorded instead of SETTINGS['schur'] when the pressure space has cell pressures.
 CELL_PRESSURE_SCHUR = ('sparse LU of the 1/eta-weighted Q1 pressure mass after exact elimination '
                        'of the cell pressures')

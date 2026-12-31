@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev818 - 2026-12-31
+
+### Changed
+
+- The multigrid flow solver tries a cheaper correction first when a solution just misses an acceptance check. In a test of six linked flows with a 100,000-fold viscosity contrast, solver steps fell from 3,718 to 1,148. The checks are unchanged. Over two such tests, the largest velocity component difference was about 1.1e-9 of the largest absolute reference component. Interval runs use the direct solver, so they don't change. Every multigrid plan ID changes. (#138)
+
 ## 0.1.0.dev817 - 2026-12-31
 
 ### Changed
