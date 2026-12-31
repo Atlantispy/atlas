@@ -19,6 +19,7 @@ from typing import NamedTuple
 import numpy as np
 from numpy.polynomial import legendre
 from scipy.special import erfc
+from threadpoolctl import threadpool_limits
 
 from atlas_tectonics.integration.heat.mimetic_heat import _q
 from . import contact_cells, contact_score as score
@@ -445,10 +446,6 @@ def true_shares(layer, right, away, into, faces, outer, spread, turned, contrast
         beyond[..., k+1] -= w[..., k]/(2*k+1)
     beyond *= half[:, None]
     beyond[..., 0] += (np.cumsum((2*half*w[..., 0])[:, ::-1], 1)[:, ::-1])-2*half*w[..., 0]
-
-    def deeper(z, element, speed):
-        return np.einsum('ps,pk,psk->p', legendre.legvander(2*speed-1, score.SHARE), legendre.legvander(2*z-1, count),
-                         np.moveaxis(beyond, 0, 1)[element])
     along, shape = np.cross(into, away), {}
     tallest = charge.tall.max()
     rounding = score.ROUND*charge.held.sum()
@@ -533,7 +530,9 @@ def true_shares(layer, right, away, into, faces, outer, spread, turned, contrast
     for cell in sliced:
         parts += [(part, [(cell, sign)]) for ring, sign in prepared[cell][0]
                   if len(part := _above(ring, ring@away, sliced[cell])) > 2]
-    heat = contact_cells.integrate(deeper, edges, outer, away, into, parts, _T, _S, straight=True)
+    with threadpool_limits(1):
+        heat = contact_cells.integrate(np.ascontiguousarray(np.transpose(beyond, (1, 2, 0))),
+                                       edges, outer, away, into, parts, _T, _S, straight=True)
     return {cell: (None, None) if most is None else
             (layer.unit*(heat.get(cell, 0.)+curved.get(cell, (0.,))[0]), abs(layer.unit)*most+extra[cell])
             for cell, most in found.items()}

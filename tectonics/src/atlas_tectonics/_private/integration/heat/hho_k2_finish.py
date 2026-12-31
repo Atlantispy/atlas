@@ -657,8 +657,19 @@ class _Finish:
         goal = {i: self.target(i, side[i]) for i in psi}
         energy, seen = self.energies(psi), set()
 
-        def height(psi, energy):
-            return sum(v*((energy[i]+self.stock[i])/2-goal[i]) for i, v in psi.items())
+        def height(psi, energy, real):
+            return sum(v*((real(energy[i])+real(self.stock[i]))/2-goal[i]) for i, v in psi.items())
+
+        def size(psi, energy):
+            return sum(abs(v)*(abs(g.mpfr(energy[i]))+abs(g.mpfr(self.stock[i]))+abs(goal[i])) for i, v in psi.items())
+
+        def lower(new, old):
+            # The cells' residuals share no denominator, so an exact sum can grow to millions of bits. 288 bits settle
+            # the sign unless the difference is within their rounding error, far below 2^-256 of the terms' size.
+            change = height(*new, g.mpfr)-height(*old, g.mpfr)
+            if abs(change) <= (size(*new)+size(*old))/2**256:
+                change = height(*new, Q)-height(*old, Q)
+            return change < 0
 
         while True:
             while psi:
@@ -684,15 +695,14 @@ class _Finish:
                 step = op.solve(side != 0, rest)
                 self.stats['solves'] += 1
                 reach = {i: psi[i]/-d for i, d in step.items() if side[i]*(psi[i]+d) > 0}
-                now = height(psi, energy) if reach else None
                 for share in (Q(1), min(reach.values())) if reach else (Q(1),):
                     trial = {i: Q(g.mpfr(v+share*step[i])) for i, v in psi.items() if reach.get(i, 2) > share}
-                    energy = self.energies(trial)
-                    if not reach or height(trial, energy) < now:
+                    after = self.energies(trial)
+                    if not reach or share < 1 or lower((trial, after), (psi, energy)):
                         break
                 for i in psi.keys()-trial.keys():
                     side[i] = 0
-                psi = trial
+                psi, energy = trial, after
                 if not reach:
                     break
             t = self.public(energy)

@@ -45,7 +45,9 @@ What is guaranteed, and by what:
   second refusal.
 - A worker process is charged an allowance from before it is started until its
   first reading, and from then on its own private bytes and a margin of its own,
-  with the same check on its rise and on a new highest commit of its own. At
+  with the same check on its rise and on a new highest commit of its own. The
+  caller can set a least charge for a worker whose next step is larger than that
+  margin; the checks then allow it up to that charge. At
   its first reading its highest commit and working set so far, not only its
   present size, must be inside the starting allowance. As for the caller, a
   transient of a worker below an earlier peak of that worker is not seen.
@@ -192,7 +194,7 @@ class Meter:
         self.last = None             # the parent's last reading
         self._burst_epoch = 0
         self.bursts = []             # [count, reading when declared, other reservations when declared]
-        self.children = {}           # pid -> dict(process, last, peak)
+        self.children = {}           # pid -> dict(process, last, peak, commit, allowance, share)
         self.expected = 0            # workers charged at CHILD_START, not yet read
         self.readings = self.admissions = self.side_admissions = 0
         self.largest_rise = self.largest_child_rise = self.largest_return = self.largest_transient = 0
@@ -383,6 +385,7 @@ class Meter:
                                      seconds_since_last_reading=now-self.last_time)
                 self.longest_gap = max(self.longest_gap, now-self.last_time)
             self.last_peak = info.peak_pagefile
+            gap = None if self.last_time is None else now-self.last_time
             workers = self.expected*CHILD_START
             held = 0
             for pid, child in tuple(self.children.items()):
@@ -407,21 +410,24 @@ class Meter:
                 else:
                     rise = size-child['last']
                     self.largest_child_rise = max(self.largest_child_rise, rise)
-                    if rise > CHILD_MARGIN and not self.failed:
+                    if size > child['share'] and not self.failed:
                         self._refuse(test='a worker process rose above its reservation between two readings',
-                                     rise_bytes=rise, allowed_bytes=CHILD_MARGIN, worker_bytes=size)
+                                     rise_bytes=rise, allowed_bytes=child['share']-child['last'], worker_bytes=size,
+                                     worker_pid=pid, seconds_since_last_reading=gap)
                     if own.peak_pagefile > child['commit']:
                         # A new highest commit of the worker since its last reading, as for the caller.
                         above = own.peak_pagefile-child['last']
                         self.largest_child_transient = max(self.largest_child_transient, above)
-                        if above > CHILD_MARGIN and not self.failed:
+                        if own.peak_pagefile > child['share'] and not self.failed:
                             self._refuse(test='a worker process peaked above its reservation between two readings',
-                                         transient_bytes=above, allowed_bytes=CHILD_MARGIN, worker_bytes=size,
-                                         worker_peak_bytes=own.peak_pagefile)
+                                         transient_bytes=above, allowed_bytes=child['share']-child['last'],
+                                         worker_bytes=size, worker_peak_bytes=own.peak_pagefile, worker_pid=pid,
+                                         seconds_since_last_reading=gap)
                 child['commit'] = own.peak_pagefile
                 child['last'] = size
                 child['peak'] = max(child['peak'], size)
-                workers += size+CHILD_MARGIN
+                child['share'] = max(size+CHILD_MARGIN, child['allowance'])
+                workers += child['share']
                 held += size
             target = reading+MARGIN+self._burst_remaining(reading, others)+self._live_step()+workers
             self.others = others
@@ -480,10 +486,13 @@ class Meter:
             self.expected -= count
             raise
 
-    def worker_started(self, pid):
-        self.children[pid] = dict(process=self.psutil.Process(pid), last=None, peak=0, commit=0)
-        self.read()              # still charged its allowance as well, until the next line
+    def worker_started(self, pid, allowance=0):
+        """Follow a worker. ``allowance`` is the least it stays charged, for one known to grow in steps longer than a gap
+        between readings. It includes CHILD_MARGIN."""
+        child = self.children[pid] = dict(process=self.psutil.Process(pid), last=None, peak=0, commit=0, allowance=0)
+        self.read()              # still charged its starting allowance as well, until the next line
         self.expected -= 1
+        child['allowance'] = allowance
         self.read()
 
     def worker_stopped(self, pid):

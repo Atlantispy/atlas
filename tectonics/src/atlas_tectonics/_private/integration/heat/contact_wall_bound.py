@@ -55,6 +55,8 @@ In `_Later` the time is summed likewise: per element r p is at most the root of 
 of p^2. There r^2 is a polynomial but for powers of the root of 1/2 + v^2, v the root of the time since. Eight more points
 change its charge by 5e-8 of itself. What the first interval leaves out counts until the end of both, for p goes on.
 """
+from collections import deque
+from contextlib import contextmanager
 from copy import copy
 from fractions import Fraction as Q
 from functools import lru_cache
@@ -95,7 +97,10 @@ _CHEB_POINTS = chebyshev.chebpts1(_WAVES)
 _CHEB = np.linalg.inv(chebyshev.chebvander(_CHEB_POINTS, _WAVES-1))
 
 WALL_PARENT_DELTA_BYTES = 2496 << 20  # measured peak of one wall process (2,594,136,064 B on z+), rounded up to 32 MiB
+WALL_POST_SOLVE_DELTA_BYTES = 256 << 20  # post-solve scratch (<=88 MB shell, ~174 MB shares at I2; ~43 MiB measured RSS growth) + live course
 WALL_WORKER_BYTES = 2496 << 20        # same measured peak, plus LAUNCHER_BYTES in resource_room
+FIELD_HELPER_BYTES = 192 << 20         # one collar helper: 127 MiB peak working set on interval 2, with room to spare
+FIELD_ANSWER_BYTES = 192 << 20         # answers asked for and not yet used fill half; the rest is for those on their way
 _WALL_POLL_TIMEOUT_S = 0.25
 
 
@@ -1366,48 +1371,63 @@ class _Round:
         slopes along w, which end there: C has the opposite ones, half a power of the time later, but for ``deep``. ``before`` is C when the speeds changed."""
         self.lines = q, f, y = (_Line(np.cbrt(_EDGES), 7, 33), _Line(math.pi/2*np.arange(4), 10, 12), _Both(_EDGES, 8, 7))
         across, r = _line('across'), q.x**3
-        self.flow, self.clock, self.q, self.below = flow, flow.clock, q.x[:, None, None], (f.x > math.pi)[:, None]
+        self.flow, self.clock, self.q, self.r, self.below = flow, flow.clock, q.x[:, None, None], r[:, None, None], (f.x > math.pi)[:, None]
         self.cos, self.sin = np.cos(f.x)[:, None], np.sin(f.x)[:, None]
-        self.n, self.w = -self.q**3*self.cos, -self.q**3*self.sin
+        self.n, self.w = -self.r*self.cos, -self.r*self.sin
         value, slope, _ = q.dense
-        self.ring = ring = q.w*np.exp(q.x**6/4)
+        ring = q.w*np.exp(q.x**6/4)
         self.weight = ring*3*q.x**5                 # r dr
         self.radial, self.mass = slope.T@((ring*q.x/3)[:, None]*slope), value.T@(self.weight[:, None]*value)
         turns = np.zeros_like(self.mass)            # over r^2. The mean over the angle doesn't have it, and all else is 0 at r = 0
         turns[1:, 1:] = value[:, 1:].T@((ring*3/q.x)[:, None]*value[:, 1:])
-        lag, self.angles = eigh(f.dense[1].T@(f.w[:, None]*f.dense[1]), f.dense[0].T@(f.w[:, None]*f.dense[0]))
+        self._f_mass = f.dense[0].T@(f.w[:, None]*f.dense[0])
+        lag, self.angles = eigh(f.dense[1].T@(f.w[:, None]*f.dense[1]), self._f_mass)
         self.modes = []
         for k, v in enumerate(lag):
             free = slice(1 if k else 0, -1)
             a, b = eigh((self.radial+(v*turns if k else 0.))[free, free], self.mass[free, free])
             self.modes.append((a, np.pad(b, ((free.start, 1), (0, 0)))))
+        pf, pq = len(f.x)//f.count, len(q.x)//q.count
+        self._rock_sl, self._below_sl = slice(0, pf), slice(2*pf, 3*pf)
+        self._q_test_blocks = np.array([q.maps[0].blocks[e].T*self.weight[e*pq:(e+1)*pq] for e in range(q.count)])
+        self._q_test = value.T*self.weight
+        self._q_j10_test = (slope*(self.weight/(3*q.x**2))[:, None]).T
+        self._q_breaks_test = value.T*(ring*3/q.x)
+        self._f_test = f.dense[0].T*f.w
+        self._f_below_test = (f.w*self.below[:, 0])@f.dense[0]
+        self._f_breaks_test = f.at(f.edges).T
+        self._y_j01_test = (y.dense[1]*(y.w*np.exp(y.x**2/4))[:, None]).T
+        self._q_views = [SimpleNamespace(x=q.x[e*pq:(e+1)*pq], w=q.w[e*pq:(e+1)*pq], count=1) for e in range(q.count)]
         self.speeds, self.c, self.kept, self.rates = _speeds(flow, y.x), {}, {}, None
+        across_at_r = tuple(across.at(r, a) for a in (0, 1, 2))
+        self._across_neg_r = across.at(-r)
         apart = {m: (wall[m]-bare[m])[:, 0] for m in wall}
-        self.j = {m: {(a, b): (across.at(r, a)@v@across.dense[b].T)[:, None] for a, b in ((0, 0), (1, 0), (0, 1), (2, 0), (0, 2), (1, 1))}
-                  for m, v in apart.items()}
+        self.j, self.bends = {}, {}
+        for m, v in apart.items():
+            av = [mat@v for mat in across_at_r]
+            self.j[m] = {(a, b): (av[a]@across.dense[b].T)[:, None] for a, b in ((0, 0), (1, 0), (0, 1), (2, 0), (0, 2), (1, 1))}
+            self.bends[m] = (av[0]@(across.sides[1]-across.sides[0]).T)[:, None]
         self.steps = {m: ((across.sides[1]-across.sides[0])[across.count//2:]@v@across.dense[0].T)[:, None] for m, v in apart.items()}
-        self.bends = {m: (across.at(r)@v@(across.sides[1]-across.sides[0]).T)[:, None] for m, v in apart.items()}
         self.breaks = {}
         for m, v in changes.items():                # times r, at the base and at its level past the wall
             u = np.zeros((len(r), f.count+1, len(y.x)))
-            u[:, 0] = (_vander(-r, len(deep[m]))[0]@deep[m][:, 0]-across.at(-r)@v[:, 0])@across.dense[0].T
-            u[:, 2] = across.at(r)@(past[m]-v)[:, 0]@across.dense[0].T
+            u[:, 0] = (_vander(-r, len(deep[m]))[0]@deep[m][:, 0]-self._across_neg_r@v[:, 0])@across.dense[0].T
+            u[:, 2] = across_at_r[0]@(past[m]-v)[:, 0]@across.dense[0].T
             to, by = self.clock.shift(m, .5)
-            self.breaks[to] = by*u*self.q**3
+            self.breaks[to] = by*u*self.r
         if self.clock.begin:
             return self._go_on(before)
         for m in self.j:
-            self.c[m] = self._solve(m, self._load(m, m*self.below*self.j[m][0, 0]))
+            self.c[m] = self._solve(m, self._const_load(m, m*self.j[m][0, 0])+self._neg_pull_tested(m))
 
-    def _load(self, m, more):
-        """All but C itself that the equation has, tested."""
-        (q, f, y), j, ring = self.lines, self.j[m], self.ring
-        both = f.w*self.below[:, 0]@f.dense[0]
-        load = _apply(-self.pull(m)-more, q.dense[0].T*self.weight, f.dense[0].T*f.w, y.tested)
-        load -= both[:, None]*(_apply(j[1, 0], (q.dense[1]*(self.weight/(3*q.x**2))[:, None]).T, np.ones((1, 1)), y.tested)
-                               + _apply(j[0, 1], q.dense[0].T*self.weight, np.ones((1, 1)), (y.dense[1]*(y.w*np.exp(y.x**2/4))[:, None]).T))
+    def _const_load(self, m, still_m):
+        """The c-independent tested load for order m, without full-grid expansion."""
+        j, y = self.j[m], self.lines[2]
+        jy = (self._q_test@still_m[:, 0, :]+self._q_j10_test@j[1, 0][:, 0, :])@y.tested.T
+        jy += (self._q_test@j[0, 1][:, 0, :])@self._y_j01_test.T
+        load = -self._f_below_test[None, :, None]*jy[:, None, :]
         if m in self.breaks:
-            load += _apply(self.breaks[m], q.dense[0].T*(ring*3/q.x), f.at(f.edges).T, y.tested)
+            load = load+_apply(self.breaks[m], self._q_breaks_test, self._f_breaks_test, y.tested)
         return load
 
     def ended(self):
@@ -1416,57 +1436,108 @@ class _Round:
 
     def _go_on(self, first):
         """The same after the speeds have changed, as `_Series` does it, from what this was as they did."""
-        clock, (_, f, y) = self.clock, self.lines
+        clock, (_, _, y) = self.clock, self.lines
         nodes = clock.nodes
         self.still = clock.fill({k: self.j[k][0, 0] for k in nodes}, True)
-        begun = np.multiply.outer(clock.rates[1:len(nodes), 0], _apply(first, self.mass, f.dense[0].T@(f.w[:, None]*f.dense[0]), y.mass))
+        begun = np.multiply.outer(clock.rates[1:len(nodes), 0], _apply(first, self.mass, self._f_mass, y.mass))
+        const_loads = np.array([self._const_load(k, self.still[k]) for k in nodes[1:]])-begun
         found = np.array([first]*len(nodes))
         for _ in range(_ROUNDS):
             last = found
             self.c = dict(zip(nodes, found, strict=True))
-            loads = np.array([self._load(k, self.below*self.still[k]) for k in nodes[1:]])-begun
+            loads = const_loads+np.array([self._neg_pull_tested(k) for k in nodes[1:]])
             found = np.concatenate([first[None], clock.march(self._solve, loads)])
             if np.abs(found-last).max() <= _CLOSE:
                 break
         self.c = dict(zip(nodes, found, strict=True))
         self.rates, self.c = clock.fill(self.c, True), clock.fill(self.c)
 
-    def slopes(self, m):
-        """C + J's along n, w and y. `_Later` has too many to keep."""
-        if m not in self.kept:
-            c, j, (q, f, y) = self.c[m], self.j[m], self.lines
-            found = [*self._across(c, 0, j[1, 0]), _apply(c, q.maps[0], f.maps[0], y.maps[1])+self.below*j[0, 1]]
-            if self.clock.begin:
-                return found
-            self.kept[m] = found
-        return self.kept[m]
+    def _pre_slopes(self, c):
+        _, f, y = self.lines
+        c_y0 = _apply(c, _Flat.maps[0], _Flat.maps[0], y.maps[0])
+        c_y1 = _apply(c, _Flat.maps[0], _Flat.maps[0], y.maps[1])
+        c_f0_y0 = _apply(c_y0, _Flat.maps[0], f.maps[0])
+        c_f1_y0 = _apply(c_y0, _Flat.maps[0], f.maps[1])
+        c_f0_y1 = _apply(c_y1, _Flat.maps[0], f.maps[0])
+        return c_y0, c_y1, c_f0_y0, c_f1_y0, c_f0_y1
 
-    def _across(self, c, k, j):
-        """C + J's slopes along n and w, or theirs along y."""
+    def _q_eval(self, blocks, arr, e):
         q, f, y = self.lines
-        out = _apply(c, q.maps[1], f.maps[0], y.maps[k])/(3*self.q**2)+self.below*j
-        turn = _apply(c, q.maps[0], f.maps[1], y.maps[k])/self.q**3
-        return -self.cos*out+self.sin*turn, -self.sin*out-self.cos*turn
+        pq, deg = len(q.x)//q.count, q.degree
+        return (blocks[e]@arr[e*deg:(e+1)*deg+1].reshape(deg+1, -1)).reshape(pq, len(f.x), len(y.x))
+
+    def _slopes_chunk(self, m, e, c_f0_y0, c_f1_y0, c_f0_y1):
+        q = self.lines[0]
+        pq = len(q.x)//q.count
+        q_sl = slice(e*pq, (e+1)*pq)
+        q_e, r_e_q = self.q[q_sl], self.r[q_sl]
+        q1 = self._q_eval(q.maps[1].blocks, c_f0_y0, e)
+        out = q1/(3*q_e**2)
+        out[:, self._below_sl, :] += self.j[m][1, 0][q_sl]
+        turn_ = self._q_eval(q.maps[0].blocks, c_f1_y0, e)/r_e_q
+        sn = -self.cos*out+self.sin*turn_
+        sw = -self.sin*out-self.cos*turn_
+        sy = self._q_eval(q.maps[0].blocks, c_f0_y1, e)
+        sy[:, self._below_sl, :] += self.j[m][0, 1][q_sl]
+        return (sn, sw, sy), q1
+
+    def slopes(self, m):
+        """C + J's along n, w and y for `_Birth` (cached in `self.kept`). `_Later` streams per q-element."""
+        if m not in self.kept:
+            c, j, (q, _, _) = self.c[m], self.j[m], self.lines
+            _, _, c_f0_y0, c_f1_y0, c_f0_y1 = self._pre_slopes(c)
+            out = _apply(c_f0_y0, q.maps[1])/(3*self.q**2)
+            out[:, self._below_sl, :] += j[1, 0]
+            turn_ = _apply(c_f1_y0, q.maps[0])/self.r
+            sy = _apply(c_f0_y1, q.maps[0])
+            sy[:, self._below_sl, :] += j[0, 1]
+            self.kept[m] = (-self.cos*out+self.sin*turn_, -self.sin*out-self.cos*turn_, sy)
+        return self.kept[m]
 
     def _solve(self, m, load):
         """(m - lap - x.grad/2) c = load, for c = 0 at both ends of y and at the last r."""
         y = self.lines[2]
-        load = _apply(load, np.eye(len(load)), self.angles.T, y.modes.T)
+        load = _apply(load, _Flat.maps[0], self.angles.T, y.modes.T)
         c = np.zeros(load.shape, load.dtype)
         for k, (lag, modes) in enumerate(self.modes):
             c[:, k] = modes@(modes.T@load[:, k]/(m+lag[:, None]+y.lag))
-        return _apply(c, np.eye(len(c)), self.angles, y.modes)
+        return _apply(c, _Flat.maps[0], self.angles, y.modes)
 
-    def pull(self, m):
-        """What the speeds do to the orders before, for this power."""
-        out, rock = np.zeros(np.broadcast_shapes(self.q.shape, self.cos.shape, (1, 1, len(self.lines[2].x)))), self.lines[1].x < math.pi/2
-        for source, (plate, block) in self.clock.sources(m, self.speeds):
-            if source in self.c:
-                slopes = self.slopes(source)
-                for part, where in ((plate, slice(None)), (block, rock)):
-                    for c, i in np.argwhere(part.any(-1)):
-                        out[:, where] += self.n[:, where]**i*part[c, i]*slopes[c][:, where]
-        return out
+    def _active_pull(self, m):
+        terms = []
+        for src, (plate, block) in self.clock.sources(m, self.speeds):
+            if src not in self.c:
+                continue
+            parts = [(where, [(int(c), int(i), part[c, i]) for c, i in np.argwhere(part.any(-1))])
+                     for part, where in ((plate, slice(None)), (block, self._rock_sl))]
+            parts = [(w, items) for w, items in parts if items]
+            if parts:
+                terms.append((src, parts))
+        return terms
+
+    def _neg_pull_tested(self, m):
+        q, f, y = self.lines
+        active = self._active_pull(m)
+        if not active:
+            return np.zeros((len(q.places), len(f.places), len(y.places)))
+        pq, deg = len(q.x)//q.count, q.degree
+        acc_q = np.zeros((len(q.places), len(f.x), len(y.x)))
+        if self.clock.begin:
+            pre = {src: self._pre_slopes(self.c[src])[2:] for src, _ in active}
+        else:
+            kept_src = {src: self.slopes(src) for src, _ in active}
+        for e in range(q.count):
+            q_sl = slice(e*pq, (e+1)*pq)
+            pull_e = np.zeros((pq, len(f.x), len(y.x)))
+            for src, parts in active:
+                slopes_e = self._slopes_chunk(src, e, *pre[src])[0] if self.clock.begin else tuple(s[q_sl] for s in kept_src[src])
+                for where, items in parts:
+                    n_w = self.n[q_sl, where]
+                    for comp, i, coef in items:
+                        pull_e[:, where] += n_w**i*coef*slopes_e[comp][:, where]
+            own = slice(e*deg, (e+1)*deg+1)
+            acc_q[own] -= (self._q_test_blocks[e]@pull_e.reshape(pq, -1)).reshape(deg+1, len(f.x), len(y.x))
+        return _apply(acc_q, _Flat.maps[0], self._f_test, y.tested)
 
     def weigh(self, counts, m, skip=None, q_power=0):
         """For what is 3 q^``q_power`` times its size, by dq, df and dy: the root of the sum of squares over each element."""
@@ -1477,48 +1548,141 @@ class _Round:
         sums = counts.sums(m, *(q**3*v for v in away), np.minimum(np.abs(y), np.abs(y_high)), self.clock)
         return np.sqrt(((sums*(1. if skip == 0 else 3*q_high**q_power))**2*dq*df*dy).sum((-5, -3, -1)))
 
+    def _charge_order(self, m, turn, rings, size, chunk_size):
+        q, f, y = self.lines
+        clock = self.clock
+        pq = len(q.x)//q.count
+        in_c = m in self.c
+        charges = in_c and clock.charges(m)
+        turn_here = bool(turn and charges)
+        active = self._active_pull(m)
+        r_size = np.empty((q.count, f.count, y.count))
+        slope_sizes = [np.empty((q.count, f.count, y.count)) for _ in range(3)] if charges else None
+        turn_size = np.empty((q.count, f.count, y.count)) if turn_here else None
+        there_m = None
+        if in_c:
+            c, j = self.c[m], self.j[m]
+            if clock.begin:
+                c_y0, c_y1, c_f0_y0, c_f1_y0, c_f0_y1 = self._pre_slopes(c)
+                rate_f0_y0 = _apply(_apply(self.rates[m], _Flat.maps[0], _Flat.maps[0], y.maps[0]), _Flat.maps[0], f.maps[0])
+                c_f2_y0 = _apply(c_y0, _Flat.maps[0], f.maps[2])
+                c_f0_y2 = _apply(_apply(c, _Flat.maps[0], _Flat.maps[0], y.maps[2]), _Flat.maps[0], f.maps[0])
+                if turn_here:
+                    c_f1_y1 = _apply(c_y1, _Flat.maps[0], f.maps[1])
+            else:
+                c_y0 = _apply(c, _Flat.maps[0], _Flat.maps[0], y.maps[0])
+                c_f0_y0 = _apply(c_y0, _Flat.maps[0], f.maps[0])
+                c_f2_y0 = _apply(c_y0, _Flat.maps[0], f.maps[2])
+                c_f0_y2 = _apply(_apply(c, _Flat.maps[0], _Flat.maps[0], y.maps[2]), _Flat.maps[0], f.maps[0])
+                if turn_here:
+                    c_y1 = _apply(c, _Flat.maps[0], _Flat.maps[0], y.maps[1])
+                    c_f0_y1 = _apply(c_y1, _Flat.maps[0], f.maps[0])
+                    c_f1_y1 = _apply(c_y1, _Flat.maps[0], f.maps[1])
+                kept_m = self.slopes(m)
+            if turn_here:
+                there_m = _apply(c_y1[:, :1, :], q.maps[0])
+        if clock.begin:
+            pre_other = {src: self._pre_slopes(self.c[src])[2:] for src, _ in active if src != m}
+        else:
+            kept_src = {src: self.slopes(src) for src, _ in active}
+        for e in range(q.count):
+            q_sl = slice(e*pq, (e+1)*pq)
+            q_e, r_e_q = self.q[q_sl], self.r[q_sl]
+            if in_c:
+                if clock.begin:
+                    slopes_e, q1 = self._slopes_chunk(m, e, c_f0_y0, c_f1_y0, c_f0_y1)
+                else:
+                    slopes_e = tuple(s[q_sl] for s in kept_m)
+                    q1 = self._q_eval(q.maps[1].blocks, c_f0_y0, e)
+            pull_e = np.zeros((pq, len(f.x), len(y.x)))
+            for src, parts in active:
+                if clock.begin:
+                    src_slopes = slopes_e if (in_c and src == m) else self._slopes_chunk(src, e, *pre_other[src])[0]
+                else:
+                    src_slopes = tuple(s[q_sl] for s in kept_src[src])
+                for where, items in parts:
+                    n_w = self.n[q_sl, where]
+                    for comp, i, coef in items:
+                        pull_e[:, where] += n_w**i*coef*src_slopes[comp][:, where]
+            r_e = pull_e*q_e**5
+            if in_c:
+                if clock.begin:
+                    rate_e = self._q_eval(q.maps[0].blocks, rate_f0_y0, e)
+                    rate_e[:, self._below_sl, :] += self.still[m][q_sl]
+                else:
+                    rate_e = self._q_eval(q.maps[0].blocks, c_f0_y0, e)
+                    rate_e[:, self._below_sl, :] += j[0, 0][q_sl]
+                    rate_e *= m
+                q0_f0_y2_e = self._q_eval(q.maps[0].blocks, c_f0_y2, e)
+                inner_e = slopes_e[2]*y.x/2+q0_f0_y2_e
+                inner_e[:, self._below_sl, :] += j[0, 2][q_sl]
+                r_e += q_e**5*(rate_e-inner_e)
+                sub1_e = q_e**6/6*q1
+                sub1_e[:, self._below_sl, :] += q_e**5*(r_e_q*j[1, 0][q_sl]/2+j[2, 0][q_sl])
+                sub1_e[:, self._below_sl, :] += q_e**2*j[1, 0][q_sl]
+                r_e -= sub1_e
+                q2_e = self._q_eval(q.maps[2].blocks, c_f0_y0, e)
+                q0_f2_e = self._q_eval(q.maps[0].blocks, c_f2_y0, e)
+                r_e -= (q_e*q2_e+q1)/9+q0_f2_e/q_e
+            r_size[e] = chunk_size(r_e, e)
+            if charges:
+                for comp in range(3):
+                    slope_sizes[comp][e] = chunk_size(slopes_e[comp]*r_e_q, e)
+                if turn_here:
+                    out1 = self._q_eval(q.maps[1].blocks, c_f0_y1, e)/(3*q_e**2)
+                    out1[:, self._below_sl, :] += j[1, 1][q_sl]
+                    turn1 = self._q_eval(q.maps[0].blocks, c_f1_y1, e)/r_e_q
+                    turn_size[e] = chunk_size(2*turn*(-self.sin*out1-self.cos*turn1)*r_e_q, e)
+        q_jump_size = y_jump_size = bends_size = None
+        if in_c:
+            q_jump_size = size(_apply(c_f0_y0, q.sides[1]-q.sides[0])*rings/3+self.below*self.steps[m]*rings**3, 0)
+            bends = _apply(_apply(c_y0, _Flat.maps[0], f.sides[1]-f.sides[0]), q.maps[0])
+            y_jump_size = size((_apply(_apply(_apply(c, _Flat.maps[0], _Flat.maps[0], y.sides[1]-y.sides[0]), _Flat.maps[0], f.maps[0]), q.maps[0])+self.below*self.bends[m])*self.r, 2)
+            bends_size = size((bends+self.breaks.get(m, 0.))/self.q, 1)
+        elif m in self.breaks:
+            bends_size = size(self.breaks[m]/self.q, 1)
+        return q_jump_size, y_jump_size, [r_size], bends_size, slope_sizes, turn_size, there_m
+
     def charge(self, counts, small, turn, step):
         """The most that what C + J leaves out sends. ``step`` has the slope along y of all of R at the base without C, by order:
         the base turns in our frame, over y t. That is as if the rock went along the wall and heat came through the base."""
         (q, f, y), clock = self.lines, self.clock
         size = lambda values, skip=None: [_sizes(self.lines, values, skip)]
+        chunk_size = lambda arr_e, e: _sizes((self._q_views[e], f, y), arr_e)[0]
         weigh = lambda m, name: self.weigh(counts, m, *name[:2])
 
         turn = max(abs(self.flow.turned(turn, u)) for u in (clock.begin, clock.end)) if self.flow.begun else turn
+        slopes, turn_sizes, there_by_m = {}, {}, {}
 
         def left():
+            rings = q.edges[:, None, None]
             for m in clock.points if clock.begin else np.arange(.5, max(self.c)+max([.5, *self.speeds])+.1, .5):
-                r = self.pull(m)*self.q**5
-                if m in self.c:
-                    c, j, q_ = self.c[m], self.j[m], self.q
-                    rate = (_apply(self.rates[m], q.maps[0], f.maps[0], y.maps[0])+self.below*self.still[m] if clock.begin else
-                            m*(_apply(c, q.maps[0], f.maps[0], y.maps[0])+self.below*j[0, 0]))
-                    r += q_**5*(rate-(self.slopes(m)[2]*y.x/2+_apply(c, q.maps[0], f.maps[0], y.maps[2])+self.below*j[0, 2]))
-                    r -= q_**6/6*_apply(c, q.maps[1], f.maps[0], y.maps[0])+q_**5*self.below*(q_**3*j[1, 0]/2+j[2, 0])+self.below*q_**2*j[1, 0]
-                    r -= (q_*_apply(c, q.maps[2], f.maps[0], y.maps[0])+_apply(c, q.maps[1], f.maps[0], y.maps[0]))/9+_apply(
-                        c, q.maps[0], f.maps[2], y.maps[0])/q_
-                    rings = q.edges[:, None, None]
-                    yield m, .5, (0, 0), 1., size(_apply(c, q.sides[1]-q.sides[0], f.maps[0], y.maps[0])*rings/3+self.below*self.steps[m]*rings**3, 0)
-                    bends = _apply(c, q.maps[0], f.sides[1]-f.sides[0], y.maps[0])
-                    yield m, .5, (2, 2), 1., size((_apply(c, q.maps[0], f.maps[0], y.sides[1]-y.sides[0])+self.below*self.bends[m])*q_**3, 2)
-                yield m, .5, (None, 0), 1., size(r)
-                if m in self.c or m in self.breaks:
-                    yield m, .5, (1, 0), 1., size(((bends if m in self.c else 0.)+self.breaks.get(m, 0.))/self.q, 1)
+                q_jump_size, y_jump_size, r_sizes, bends_size, slope_sizes, turn_size, there_m = self._charge_order(
+                    m, turn, rings, size, chunk_size)
+                if slope_sizes is not None:
+                    slopes[m] = [[arr] for arr in slope_sizes]
+                if turn_size is not None:
+                    turn_sizes[m] = turn_size
+                if there_m is not None:
+                    there_by_m[m] = there_m
+                if q_jump_size is not None:
+                    yield m, .5, (0, 0), 1., q_jump_size
+                    yield m, .5, (2, 2), 1., y_jump_size
+                yield m, .5, (None, 0), 1., r_sizes
+                if bends_size is not None:
+                    yield m, .5, (1, 0), 1., bends_size
             if turn:
-                first = np.zeros((1, len(f.places)))
-                first[0, 0] = 1
                 for m in (0., *self.c):
                     if m and not clock.charges(m):
                         continue
-                    there = step[m]+(_apply(self.c[m], q.maps[0], first, y.maps[1]) if m else 0.)
+                    there = step[m]+(there_by_m[m] if m else 0.)
                     there = np.concatenate([there, np.zeros((len(q.x), f.count, len(y.x)))], 1)
                     yield m, 2., (1, 1), 1., size(turn*there*self.q, 1)
                     if m:
-                        yield m, 2., (None, 2), 1., size(2*turn*self._across(self.c[m], 1, self.j[m][1, 1])[1]*self.q**3)
+                        yield m, 2., (None, 2), 1., [turn_sizes[m]]
         if turn:
             small = [*small, (None, 1., 1, (0, 0, 1), turn)]
         total = clock.add(np.zeros(2), left(), weigh)
-        slopes = {m: [size(v*self.q**3) for v in self.slopes(m)] for m in self.c if clock.charges(m)}
         far, angle = q.edges[1:, None, None]**3, (f.edges[:-1, None]+f.edges[1:, None])/2
         signs = -np.sign(np.cos(angle)), -np.sign(np.sin(angle))
         places = [*((far*v, far*v) for v in signs), [v[None, None] for v in (y.edges[:-1], y.edges[1:])]]
@@ -1559,7 +1723,7 @@ def _base(wall, place, plates, flow, counts, turn, before=None):
                               for m, v in deep.items() if clock.charges(m)), lambda m, _: counts(m, lines, None, clock))
     edge = _Round(flow, behind, bare, changes, deep, plates.known(0., wall.lines, False, 1), before)
     across, y = wall.lines[2], edge.lines[2]
-    step = {m: _apply(e, across.at(-edge.lines[0].x**3), _Flat.maps[0], across.maps[1]) for m, e in behind.items()}
+    step = {m: _apply(e, edge._across_neg_r, _Flat.maps[0], across.maps[1]) for m, e in behind.items() if clock.charges(m)}
     step[0.] = _Series(wall.lines, flow).bell[0, 0]*np.ones((len(edge.lines[0].x), 1, len(y.x)))
     return edge.out(), edge.charge(counts, _small([flow], turn, 1, True), turn, step)+off+_past(wall, place, plates, 0., counts, False)+_enters(flow, counts.history or counts), edge.ended()
 
@@ -1870,7 +2034,7 @@ def _strip(beyond, moves, patch, up, half, counts, since=False):
     alike.interior = alike.stages[-1]
     again = {'since_birth': True} if since else {}
     bands = lambda v: zip(*(alike.warmed({**patch, 'y_m': y}, **again) for y in ((-v, 0.), (0., v))), strict=True)
-    heats, _ = bands(wide) if seam else ((0., 0.),)*2
+    heats, wide_err = bands(wide) if seam else ((0., 0.),)*2
     more = sum(heats)/2
     kelvins = [np.asarray(stage.power, float)*float(DURATION/HEAT_CAPACITY)*count for stage in beyond.stages]
     both_each = [
@@ -1903,7 +2067,7 @@ def _strip(beyond, moves, patch, up, half, counts, since=False):
         return strip, None
     widest, warmest = max(_reaches(flow_at(v)) for v in span)*unit, max(np.abs(v).max() for v in each)
     slip, grown, near = float(counts.others[1]), float(erfcx(-1.12*pace))**2, 2*_DEEP
-    whole = list(bands(widest))[1] if seam else (0., 0.)
+    whole = (wide_err if widest == wide else list(bands(widest))[1]) if seam else (0., 0.)
     off = max(whole)
     if count == 1:
         off = min(off, widest/near*max(list(bands(near))[1])+float(HEAT_CAPACITY)*warmest*(
@@ -2093,6 +2257,23 @@ def _side_worker(conn, packed_moves, axis, up):
             pass
 
 
+def _start_helper(sheet, stages, stop):
+    """Give a collar helper its own copy of the inner sheet, which ``stop`` ends. What to ask of it comes later."""
+    from atlas_tectonics.integration.parallel.execution import _process_initialise
+    from .contact_interior import _endless
+
+    global _SHEET
+    _process_initialise(1)
+    sheet.stages = tuple(map(_unpack_interior, stages))
+    sheet.interior, sheet.endless = sheet.stages[-1], tuple(map(_endless, sheet.stages))
+    sheet.cancel = stop.is_set
+    _SHEET = sheet
+
+
+def _ask_helper(ask):
+    return _SHEET(*ask)
+
+
 class _WallChild:
     """One spawned wall worker holding a durable optional WorkBudget charge until confirmed exit."""
 
@@ -2214,7 +2395,7 @@ class _WallChild:
 
 
 class _WallSession:
-    """Bounded optional collect-time workers for `known_walls`, gated on physical room and WorkBudget."""
+    """Bounded optional wall workers for `known_walls` (optional post-solve `prefetch` before `collect`), gated on physical room and WorkBudget."""
 
     def __init__(self, budget, cancel=None):
         self.budget = budget
@@ -2225,6 +2406,7 @@ class _WallSession:
         self._results = {}
         self._error = None
         self._claim_parent_rss = None
+        self._field_cores = 0                           # that the collar's solve has beside its own first
         self._closing = False
         self._closed = False
         self.spawned_walls = []
@@ -2252,11 +2434,12 @@ class _WallSession:
         if chosen['mode'] == 'manual':
             usable_cores = cores
         else:
-            adjusted = dict(machine, busy_cores=max(0.0, machine['busy_cores'] - len(self._active)))
+            mine = len(self._active)+self._field_cores
+            adjusted = dict(machine, busy_cores=max(0.0, machine['busy_cores'] - mine))
             usable_cores = int(resources_gate.available_cores(adjusted, cores))
-        core_room = max(0, usable_cores - 1)
+        core_room = max(0, usable_cores - 1 - self._field_cores)
 
-        def room_for(parent_growth_bytes):
+        def room_for(parent_growth_bytes, worker_bytes=WALL_WORKER_BYTES):
             if self._claim_parent_rss is None:
                 growth = max(0, int(parent_growth_bytes))
             else:
@@ -2264,7 +2447,7 @@ class _WallSession:
                 growth = max(0, int(parent_growth_bytes) - gained)
             return resources_gate.resource_room(
                 available_bytes=machine['available_bytes'],
-                worker_bytes=WALL_WORKER_BYTES,
+                worker_bytes=worker_bytes,
                 tree_rss_bytes=tree_rss,
                 rss_cap_bytes=self.budget.rss_cap_bytes,
                 kept=kept,
@@ -2273,6 +2456,80 @@ class _WallSession:
             )
 
         return room_for, core_room, parent_rss
+
+    @contextmanager
+    def field_helpers(self, sheet, parent_growth_bytes):
+        """`contact_field.solve`'s ``ahead`` and ``run``: up to four processes for the inner sheet, as many as fit now,
+        and up to four threads for the loops. Neither where only one core is free. The helpers go, and their booking with
+        them, once the last answer is in. Call it before any wall starts: those get the cores that are left."""
+        from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, wait
+        from threadpoolctl import threadpool_limits
+        from atlas_shared.execution.budgets import _admit_budgets, _release
+        from atlas_shared.machine import resources_gate
+        from atlas_tectonics.regional.execution3d import _cancel
+
+        seen = self._observe()
+        if seen is None or seen[1] < 1:
+            yield {}
+            return
+        room_for, core_room, _ = seen
+        room = room_for(parent_growth_bytes+FIELD_ANSWER_BYTES, FIELD_HELPER_BYTES)
+        count = resources_gate.step_down(min(4, core_room), room['admit_open'], floor=1)
+        context = multiprocessing.get_context('spawn')
+        stop = context.Event() if count else None               # can fail, so before the booking
+        reserved = count*FIELD_HELPER_BYTES+FIELD_ANSWER_BYTES
+        charged = _admit_budgets(reserved, self.budget, category='s8-collar-helper', _optional=True) if count else None
+        helpers, count = None, count if charged else 0
+        width = min(4, 1+core_room-count)
+        waiting, held = deque(), 0
+
+        def let_go():
+            nonlocal charged, helpers
+            if helpers is not None:
+                stop.set()
+                helpers.shutdown(cancel_futures=True)           # waits for the calls that run
+                helpers = None
+            waiting.clear()
+            self._field_cores = width-1
+            if charged is not None:
+                _release(charged, reserved)
+                charged = None
+
+        def ahead(asks):
+            nonlocal held
+
+            def fill():
+                nonlocal held
+                while held < FIELD_ANSWER_BYTES//2 and (ask := next(asks, None)) is not None:
+                    _cancel(self.cancel)
+                    size = 32*np.broadcast(*ask[:3]).size               # a temperature and its slope at each place
+                    waiting.append((helpers.submit(_ask_helper, ask), size))
+                    held += size
+
+            fill()
+            while waiting:
+                _cancel(self.cancel)
+                if not wait([waiting[0][0]], timeout=.25).done:
+                    continue
+                answer, size = waiting.popleft()
+                answer, held = answer.result(), held-size
+                fill()
+                if not waiting:
+                    let_go()
+                yield answer
+
+        try:
+            self._field_cores = count+width-1
+            if count:
+                light = copy(sheet)                             # its call reads neither of the first two
+                light.incoming = light.cancel = light.interior = light.stages = light.endless = None
+                helpers = ProcessPoolExecutor(count, context, _start_helper,
+                                              (light, tuple(map(_pack_interior, sheet.stages)), stop))
+            with ThreadPoolExecutor(width) as threads, threadpool_limits(limits=1):
+                yield dict(ahead=ahead if count else None, run=threads.map)
+        finally:
+            let_go()
+            self._field_cores = 0
 
     def _spawn_one(self, wall):
         from atlas_shared.execution.budgets import _admit_budgets, _release
@@ -2363,6 +2620,17 @@ class _WallSession:
         if refill and self._pending and not self._closing and not self._closed:
             self._admit_more(WALL_PARENT_DELTA_BYTES, parent_idle_if_all_taken=parent_idle_if_all_taken)
 
+    def prefetch(self, moves, unique_walls):
+        from atlas_tectonics.regional.execution3d import _cancel
+
+        _cancel(self.cancel)
+        if not unique_walls or self.budget is None or any(not hasattr(interior, 'to_saved') for interior, _ in moves):
+            return
+        if self._packed_moves is None:
+            self._packed_moves = [(_pack_interior(interior), plates) for interior, plates in moves]
+        self._pending = [wall for wall in unique_walls if wall not in self._results and wall not in self._active]
+        self._admit_more(WALL_POST_SOLVE_DELTA_BYTES, parent_idle_if_all_taken=False)
+
     def collect(self, moves, unique_walls):
         if self._closing or self._closed:
             raise RuntimeError('wall session already closed')
@@ -2372,7 +2640,8 @@ class _WallSession:
             return {wall: _side(moves, 'xyz'.index(wall[0]), wall[1] == '+') for wall in unique_walls}
         from atlas_shared.machine import resources_monitor
 
-        self._packed_moves = [(_pack_interior(interior), plates) for interior, plates in moves]
+        if self._packed_moves is None:
+            self._packed_moves = [(_pack_interior(interior), plates) for interior, plates in moves]
         self._pending = [wall for wall in unique_walls if wall not in self._results and wall not in self._active]
         while self._pending or self._active:
             self.poll(refill=True, parent_idle_if_all_taken=True)
@@ -2414,13 +2683,17 @@ class _WallSession:
         self._closed = True
 
 
+def _wall_moves(beyond):
+    return list(zip(beyond.stages, beyond.plates_list, strict=True)) if beyond.since else [(beyond.interior, beyond.plates)]
+
+
 def known_walls(layer, beyond, patches, *, session=None):
     """What leaves through every face that reaches the trench, from the end of the wall to its middle, as `Known` by target.
 
     ``beyond`` is the trial's `contact_outer.Beyond` with the plates, in the second interval `contact_later_far_walls.LaterBeyond`, and
     ``patches`` the first that `contact_tiles.birth_walls` gives."""
     interior = beyond.interior
-    moves = list(zip(beyond.stages, beyond.plates_list, strict=True)) if beyond.since else [(interior, beyond.plates)]
+    moves = _wall_moves(beyond)
     middle, step = np.array(interior.middle), np.array(interior.step)
     contrast = float(_q(layer['T_R'])-_q(layer['T_L']))
     joules = float(HEAT_CAPACITY)*contrast*_D

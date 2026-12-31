@@ -1,7 +1,9 @@
 """Conducted heat on the fixed Y=0 faces during a moving contact solve."""
+from copy import copy
 from fractions import Fraction as Q
 from itertools import pairwise
 import math
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -47,6 +49,22 @@ class FixedTiles:
         self.tiles = {face: (sign, *_rectangle(faces[face][0]))
                       for face, (_, _, sign) in fixed_tiles(faces, collar_index).items()}
         self.windows, self.by_face = {}, {}
+
+    def asks(self, case, start, end):
+        """The calls of the inner side that this step will make. None depends on an answer, so go through it with zeros."""
+        found = []
+
+        def nothing(x, y, z, f, only=None):
+            return None, np.zeros((*np.broadcast_shapes(np.shape(x), np.shape(z)), 3))
+
+        def note(*ask):
+            found.append(ask)
+            return nothing(*ask)
+
+        dry, still = copy(self), copy(case)
+        dry.windows, dry.by_face, still.inner = {}, {}, note
+        dry(SimpleNamespace(case=still, start=start, end=end, cuts=tuple(axis.edges for axis in case.axes), at=nothing))
+        return found
 
     def __call__(self, step):
         case = step.case
@@ -525,7 +543,7 @@ class BirthTrial:
 
     fresh = prior_limits = limits = before = None
     single_opening = False
-    end_faces = None
+    end_faces = wall_session = None
     prior_stock = stock_history = None
 
     def __init__(self, interior, patches, targets, contrast_k, lease, cancel, *, plates, incoming=None, budget=None):
@@ -555,7 +573,7 @@ class BirthTrial:
              contact, graph, index, home, faces, cuts, collar, budget=None,
              prior_profile=None, prior_travel=0., birth_entry=None,
              group=None, opening=None, births=None, names=None, stock_outlet_k=None):
-        from contextlib import ExitStack
+        from contextlib import ExitStack, nullcontext
         import weakref
         from atlas_shared.execution.budgets import _ResizableLease
         from . import contact_field, contact_outer, contact_streams
@@ -599,6 +617,8 @@ class BirthTrial:
             keep_course = False
             try:
                 self.outside = outside
+                if hasattr(outside, '_jump_cache'):
+                    outside._jump_cache = self.jump_cache
                 self.near, self.outside_patches = near, outside_patches
                 wall, crossing, sink = {}, {}, {}
                 self.streams = contact_streams.extract(graph, index, home, faces, cuts, collar, self.contrast_k)
@@ -639,10 +659,16 @@ class BirthTrial:
                     self.end_faces.clear()
                     if self.end_faces.lease is not None:
                         self.end_faces.lease.resize(self.end_faces.cut_bytes)
-                solved = contact_field.solve(
-                    field_record, prior=prior_profile, since=since, top_m=top, turned=turned,
-                    inner=sheet, rock=self.interior.rock, patches=[dict(p, key=i) for i, p in enumerate(patches)],
-                    watch=watch, lease=field_lease, cancel=self.cancel, course=course, degree=degree)
+                if field_lease is not None:
+                    field_lease.resize(contact_field.WORKSPACE)             # before anything optional
+                with (nullcontext({}) if self.wall_session is None or not hasattr(self.interior, 'to_saved')
+                      else self.wall_session.field_helpers(sheet, contact_field.WORKSPACE)) as faster:
+                    if faster.get('ahead'):
+                        faster['asks'] = self.tiles.asks
+                    solved = contact_field.solve(
+                        field_record, prior=prior_profile, since=since, top_m=top, turned=turned,
+                        inner=sheet, rock=self.interior.rock, patches=[dict(p, key=i) for i, p in enumerate(patches)],
+                        watch=watch, lease=field_lease, cancel=self.cancel, course=course, degree=degree, **faster)
                 self.carried = rock.book(self.before)
                 self.opening, self.collar = opening, collar
                 basal = self._book_streams(index, group, opening)
@@ -653,16 +679,28 @@ class BirthTrial:
                 course = None
                 if rock is not None:
                     rock.course = None
-                if owned_field_lease and not keep_course:
-                    field_lease.resize(0)
+            skip_prefetch = False
             if profile_lease is not None:
                 retained = contact_field.profile_bytes(solved.profile)
                 if self.end_faces is not None:
                     from atlas_tectonics.integration.coupling.regional_inventory import _width
                     retained += _width(solved.patches)
+                if owned_field_lease and not keep_course and retained > profile_lease.count:
+                    field_lease.resize(0)
+                    skip_prefetch = True
                 profile_lease.resize(retained)
                 weakref.finalize(solved.profile['change'], profile_lease.__exit__, None, None, None)
                 handed_off = True
+            wall_session = getattr(self, 'wall_session', None)
+            if wall_session is not None and not skip_prefetch:
+                from .contact_wall_bound import _wall_moves
+
+                wall_session.prefetch(
+                    _wall_moves(outside),
+                    list(dict.fromkeys(p['wall'] for p in near)),
+                )
+            if owned_field_lease and not keep_course and not skip_prefetch:
+                field_lease.resize(0)
             self.solved = solved
             # Convert to first-owner out once, before adding windows. A positive
             # sink correction already means more heat removed from the donor.
@@ -757,6 +795,8 @@ class LaterTrial(BirthTrial):
     Inactive component; ``BirthTrial`` stays unchanged for age == 0.
     """
 
+    jump_cache = None
+
     def __init__(self, interior, patches, targets, contrast_k, lease, cancel, *,
                  plates, prior_interiors, prior_profile, turns, prior_travel,
                  incoming=None, budget=None, birth_entry=None, prior_limits=None, prior_stock=None, before=None):
@@ -784,7 +824,8 @@ class LaterTrial(BirthTrial):
         if since == 1 and len(self.turns) == 2:
             plates = (rigid(layer, self.prior_travel, self.turns[1]-self.turns[0]),
                       rigid(layer, top, on))
-        outside = LaterBeyond(layer, self.interior, self.prior_interiors, turns=turns_full, plates=plates)
+        outside = LaterBeyond(layer, self.interior, self.prior_interiors, turns=turns_full, plates=plates,
+                              jump_cache=self.jump_cache)
         turn_start, turn_end = turns_full[-2], turns_full[-1]
         collar = {r['cell_id']: r['index'] for r in graph['cells'] if r['kind'] == 'collar'}
         near, outside_patches = continuation_walls(faces, collar, self.interior, turn_start, turn_end)

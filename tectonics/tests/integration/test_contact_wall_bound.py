@@ -471,6 +471,61 @@ class TwoIntervals(unittest.TestCase):
                     self.assertAlmostEqual(want and float(term.since_birth_j)/want, want and 1, 9)
                 self.assertEqual(terms['one', 'wall', 'y']['field'].since_birth_j, want and 0)
 
+    def test_strip_widest_equals_wide_dedup_and_upper_z_negative_control(self):
+        """Equal-width x+ strip halves warmed() calls bit-for-bit; unequal-width upper-Z still makes 4 calls."""
+        import struct
+
+        fhex = lambda pair: tuple(struct.pack('<d', float(v)).hex() for v in pair)
+        # Pre-change binary64 (<d) reference outputs captured on dev808.
+        want_x = {
+            False: ('e04f4b38c0cfb542', '4d0a1b5f0b31c142'),
+            True: ('d3eb4dc98574ba42', '5ac7981cec26c442'),
+        }
+        want_z = ('f131bcd4f2f8b442', '65c69b3f729a2742')
+
+        record, beyond = self.later()
+        moves = list(zip(beyond.stages, beyond.plates_list, strict=True))
+        orig_warmed = type(beyond).warmed
+
+        # Positive case: x+ has widest == wide -> 2 warmed() calls (not 4), 0-ULP identical to dev808.
+        x_patch = dict(wall='x+', span_m=(0., FAR))
+        x_flows = [walls._during(moves, v, 0, True, FAR/2, 1) for v in (walls._FIRST, walls._LATER[-1])]
+        x_counts = walls._Counts([[v]*len(walls._CHEB) for v in x_flows])
+        for since in (False, True):
+            calls = []
+
+            def spy_warmed(self_b, p, **kw):
+                calls.append((p['wall'], p['y_m'], kw))
+                return orig_warmed(self_b, p, **kw)
+
+            with mock.patch.object(type(beyond), 'warmed', spy_warmed):
+                got = walls._strip(beyond, moves, x_patch, True, 1, x_counts, since)
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(calls[0][1][1], 0.)
+            self.assertEqual(calls[1][1][0], 0.)
+            self.assertEqual(calls[0][1][0], -calls[1][1][1])
+            self.assertEqual(fhex(got), want_x[since], msg=f'x+ strip mismatch for since={since}')
+
+        # Negative control: nonzero, unequal-width upper-Z (half == 1, no enters) must make all 4 warmed() calls.
+        z_span = HIGH
+        z_patch = dict(wall='z+', span_m=z_span)
+        z_mid = [walls._during(moves, v, 2, True, sum(z_span)/2, 1) for v in (walls._FIRST, walls._LATER[-1])]
+        z_hi = [walls._during(moves, v, 2, True, z_span[1], 1) for v in (walls._FIRST, walls._LATER[-1])]
+        self.assertNotEqual(z_mid[-1].away(1.), 0.)
+        self.assertGreater(walls._reaches(z_hi), walls._reaches(z_mid))
+        z_counts = walls._Counts([[v]*len(walls._CHEB) for v in z_mid])
+        z_calls = []
+
+        def spy_z(self_b, p, **kw):
+            z_calls.append(p['y_m'])
+            return orig_warmed(self_b, p, **kw)
+
+        with mock.patch.object(type(beyond), 'warmed', spy_z):
+            z_got = walls._strip(beyond, moves, z_patch, True, 1, z_counts, False)
+        self.assertEqual(len(z_calls), 4)
+        self.assertNotEqual(z_calls[1], z_calls[3])
+        self.assertEqual(fhex(z_got), want_z)
+
 
 class Walls(unittest.TestCase):
 
@@ -1019,6 +1074,55 @@ class ParallelWallsTests(unittest.TestCase):
             for key in serial_later:
                 self.assertEqual(self._known_bytes(par_later[key]), self._known_bytes(serial_later[key]))
 
+    def test_the_collars_helpers_change_no_bit_and_leave_nothing(self):
+        import multiprocessing
+        import os
+        from atlas_tectonics.integration.resources import CancelledError
+        from atlas_shared.execution.budgets import WorkBudget
+        from atlas_shared.machine import resources_monitor
+        from atlas_tectonics._private.integration.heat import contact_field
+        from atlas_tectonics._private.integration.heat.contact_interior import BirthSheet
+        from atlas_tectonics._private.integration.heat.contact_tiles import FixedTiles
+
+        record, turn = trench(), -3e-6
+        interior = self._strided_interior(vx=5., vy=28., vz=2.)
+        corners = np.array([[6.0e6, 0., 1e4], [6.1e6, 0., 1e4], [6.1e6, 0., 9e4], [6.0e6, 0., 9e4]])
+        patch = dict(kind='wall', wall='x+', y_m=(-1e4, None), span_m=(0., FAR), window=(0, 1), key='x')
+
+        def solve(cancel=None, **faster):
+            tiles = FixedTiles({'tile': (corners, [('left', 1), ('right', -1)])}, {'left': 0, 'right': 4}, None)
+            got = contact_field.solve(
+                sheet.field_record(record), prior=None, since=0, top_m=68., turned=lambda f: f*turn, inner=sheet,
+                rock=interior.rock, patches=[patch], watch=tiles, lease=mock.Mock(), cancel=cancel, degree=2, asks=tiles.asks, **faster)
+            return [np.asarray(v).tobytes() for v in (got.profile['change'], *got.profile['need'].values())], got.patches, tiles.windows
+
+        two_steps = mock.patch.object(contact_field, '_FIRST', .5)
+        two_steps.start()
+        self.addCleanup(two_steps.stop)
+        sheet = BirthSheet(interior, record, None, incoming=lambda *at: 0.)
+        alone, budget, seen = solve(), WorkBudget(8 << 30, rss_cap_bytes=16 << 30), []
+        with (mock.patch.dict(os.environ, {'ATLAS_RESOURCES': '', 'RUNQ_TICKET_CORES': '8'}, clear=False),
+              mock.patch.object(walls, 'FIELD_ANSWER_BYTES', 1 << 20),             # so that the queue fills and refills
+              mock.patch.object(resources_monitor, 'launch_load', return_value=0.),
+              mock.patch.object(resources_monitor, 'reading', return_value=self._fake_machine(cores=8)),
+              mock.patch.object(resources_monitor, 'process_rss', return_value=(200 << 20, 200 << 20))):
+            session = walls._WallSession(budget)
+            with session.field_helpers(sheet, 0) as faster:
+                self.assertEqual(session._observe()[1], 0)              # four helpers and four threads leave the walls none
+                self.assertEqual(solve(**faster), alone)
+                self.assertEqual((budget.reserved_bytes, session._observe()[1]), (0, 4))        # the helpers went by themselves
+            self.assertEqual(session._observe()[1], 7)
+
+            broken = BirthSheet(interior, record, None)
+            broken.left = None
+            for sheet_, cancel, error in (broken, None, TypeError), (sheet, lambda: bool(seen), CancelledError):
+                session = walls._WallSession(budget, cancel)
+                with self.assertRaises(error), session.field_helpers(sheet_, 0) as faster:
+                    seen.append(budget.reserved_bytes)
+                    solve(**faster)
+                self.assertGreater(seen.pop(), 0)
+                self.assertEqual((budget.reserved_bytes, session._field_cores, multiprocessing.active_children()), (0, 0, []))
+
     def test_near_only_standin_interior_fallbacks_and_parent_gate(self):
         import os
         from atlas_shared.execution.budgets import WorkBudget
@@ -1263,6 +1367,232 @@ class ParallelWallsTests(unittest.TestCase):
         session_pl.close()
         self.assertFalse(pl_alive[0])
         self.assertEqual(budget_p.reserved_bytes, 0)
+
+    def test_prefetch_birth_real_worker_byte_parity_and_none_admitted(self):
+        import os
+        from threadpoolctl import threadpool_limits
+        from atlas_shared.execution.budgets import WorkBudget
+        from atlas_shared.machine import resources_monitor
+
+        record = trench()
+        i0 = self._strided_interior(vx=0., vy=34., vz=0.)
+        p0 = contact_outer.rigid(record, 68., -3e-6)
+        one_wall = [dict(target=('x+', y), wall='x+', span_m=(0., FAR), y_m=y) for y in FACES]
+        beyond_birth = contact_outer.Beyond(record, i0, plates=p0, entry_k=0.)
+        moves = walls._wall_moves(beyond_birth)
+        with threadpool_limits(limits=1):
+            captured = []
+            orig_side = walls._side
+            with mock.patch.object(walls, '_side', side_effect=lambda *a, **k: (captured.append(r := orig_side(*a, **k)), r)[1]):
+                serial_birth = walls.known_walls(record, beyond_birth, one_wall)
+            serial_side = captured[0]
+
+            # 1) Birth real early-worker prefetch -> collect adopts without re-packing, byte parity, 0 leaked bytes.
+            budget = WorkBudget(8 << 30, rss_cap_bytes=16 << 30)
+            session = walls._WallSession(budget)
+            env = {'ATLAS_RESOURCES': '', 'RUNQ_TICKET_CORES': '4'}
+            with (mock.patch.dict(os.environ, env, clear=False),
+                  mock.patch.object(resources_monitor, 'launch_load', return_value=0.0),
+                  mock.patch.object(resources_monitor, 'reading', return_value=self._fake_machine(cores=4, available_gib=16)),
+                  mock.patch.object(resources_monitor, 'process_rss', return_value=(200 << 20, 200 << 20)),
+                  mock.patch.object(walls, 'WALL_WORKER_BYTES', 64 << 20),
+                  mock.patch.object(walls, 'WALL_POST_SOLVE_DELTA_BYTES', 64 << 20),
+                  mock.patch.object(walls, 'WALL_PARENT_DELTA_BYTES', 64 << 20)):
+                try:
+                    session.prefetch(moves, ['x+'])
+                    self.assertEqual(session.spawned_walls, ['x+'])
+                    self.assertIn('x+', session._active)
+                    with mock.patch.object(walls, '_pack_interior', side_effect=AssertionError('must reuse packed moves')):
+                        par_birth = walls.known_walls(record, beyond_birth, one_wall, session=session)
+                finally:
+                    session.close()
+            self.assertEqual(session.spawned_walls, ['x+'])
+            self.assertEqual(budget.reserved_bytes, 0)
+            self._assert_raw_side_equal(session._results['x+'], serial_side)
+            for key in serial_birth:
+                self.assertEqual(self._known_bytes(par_birth[key]), self._known_bytes(serial_birth[key]))
+
+            # 2) "None admitted" early under 1-core room -> collect() still runs normal parallel walls.
+            session2 = walls._WallSession(budget)
+            with (mock.patch.dict(os.environ, env, clear=False),
+                  mock.patch.object(resources_monitor, 'launch_load', return_value=0.0),
+                  mock.patch.object(resources_monitor, 'process_rss', return_value=(200 << 20, 200 << 20)),
+                  mock.patch.object(walls, 'WALL_WORKER_BYTES', 64 << 20),
+                  mock.patch.object(walls, 'WALL_POST_SOLVE_DELTA_BYTES', 64 << 20),
+                  mock.patch.object(walls, 'WALL_PARENT_DELTA_BYTES', 64 << 20)):
+                try:
+                    with mock.patch.object(resources_monitor, 'reading', return_value=self._fake_machine(cores=1, available_gib=16)):
+                        session2.prefetch(moves, ['x+'])
+                    self.assertEqual(session2.spawned_walls, [])
+                    self.assertEqual(session2._active, {})
+                    self.assertEqual(budget.reserved_bytes, 0)
+                    with (mock.patch.object(resources_monitor, 'reading', return_value=self._fake_machine(cores=4, available_gib=16)),
+                          mock.patch.object(walls, '_pack_interior', side_effect=AssertionError('must reuse packed moves'))):
+                        par_birth2 = walls.known_walls(record, beyond_birth, one_wall, session=session2)
+                finally:
+                    session2.close()
+            self.assertEqual(session2.spawned_walls, ['x+'])
+            self.assertEqual(budget.reserved_bytes, 0)
+            self._assert_raw_side_equal(session2._results['x+'], serial_side)
+            for key in serial_birth:
+                self.assertEqual(self._known_bytes(par_birth2[key]), self._known_bytes(serial_birth[key]))
+
+    def test_birth_trial_prefetch_ordering_and_no_course_tight_budget_guard(self):
+        import gc
+        from atlas_shared.execution.budgets import WorkBudget
+        from atlas_tectonics._private.integration.heat import contact_field, contact_tiles
+        from atlas_tectonics._private.integration.heat.contact_interior import BirthSheet
+        from atlas_tectonics._private.integration.heat.contact_layer import birth_moving
+        from .test_s8_resource_restart import _DummyInterior, _collar_box_faces
+
+        record0 = birth_moving(
+            'trench', Q(1500), Q(1600), low=Q(1500), high=Q(1600),
+            inner_m=5711000, outer_m=6371000, opening=(5891000, 6191000, 300000),
+        )
+        faces, graph = _collar_box_faces()
+        index = (set(), {}, {}, {}, {}, set())
+        home = {'ext_x': 'R', 'ext_y': 'R'}
+        contact = SimpleNamespace(faces=[])
+        collar = {r['cell_id']: r['index'] for r in graph['cells'] if r['kind'] == 'collar'}
+        s0 = _DummyInterior()
+        rec_f = BirthSheet(s0, record0, None).field_record(record0)
+        max_pts = contact_tiles._max_tile_points(
+            contact_tiles.FixedTiles(faces, collar, None), rec_f, contact_field.DEGREE,
+        )
+        one_prof = contact_field.profile_upper_bytes(rec_f, contact_field.DEGREE)
+        birth_above = contact_field.collar_scratch_bytes(rec_f, max_tile_points=max_pts, has_carried_rock=True)
+
+        def make_profile(top_m):
+            return dict(
+                change=np.zeros((16, 16, 16), dtype=float),
+                need={'x+': np.zeros((16, 8)), 'z-': np.zeros((8, 16)), 'z+': np.zeros((8, 16))},
+                outer=top_m,
+                degree=contact_field.DEGREE,
+            )
+
+        def fake_solve(rec, *, prior, since, top_m, turned, inner, rock, patches, watch, lease, cancel,
+                       degree=contact_field.DEGREE, course=contact_field._UNSET):
+            if lease is not None:
+                lease.resize(contact_field.WORKSPACE)
+            return contact_field.Solved({p['key']: 0. for p in patches}, make_profile(top_m))
+
+        # 1) Normal birth (retained <= profile_lease.count): profile_lease.resize(retained) runs BEFORE prefetch
+        # while WORKSPACE is still held, and _admit_more receives WALL_POST_SOLVE_DELTA_BYTES.
+        budget1 = WorkBudget(contact_field.WORKSPACE + birth_above)
+        birth1 = contact_tiles.BirthTrial(s0, (), lambda *_: ({}, {}), Q(100), None, None, plates='LR', budget=budget1)
+        session1 = walls._WallSession(budget1)
+        birth1.wall_session = session1
+        seen_in_prefetch = []
+        orig_prefetch = session1.prefetch
+
+        def spy_prefetch(moves, unique_walls):
+            seen_in_prefetch.append((budget1.reserved_bytes, list(unique_walls)))
+            return orig_prefetch(moves, unique_walls)
+
+        with (mock.patch.object(contact_field, 'solve', side_effect=fake_solve),
+              mock.patch.object(session1, 'prefetch', side_effect=spy_prefetch)):
+            birth1.solve(record0, Q(60), Q(-1, 1_000_000), contact, graph, index, home, faces, {}, stock_outlet_k={})
+        retained1 = contact_field.profile_bytes(birth1.solved.profile)
+        self.assertLessEqual(retained1, one_prof)
+        self.assertEqual(len(seen_in_prefetch), 1)
+        # During prefetch: WORKSPACE + (birth_above - one_prof) + retained1 are held.
+        self.assertEqual(seen_in_prefetch[0][0], contact_field.WORKSPACE + (birth_above - one_prof) + retained1)
+        self.assertEqual(seen_in_prefetch[0][1], ['x+'])
+        del birth1.solved
+        gc.collect()
+        self.assertEqual(budget1.reserved_bytes, 0)
+
+        # Verify WALL_POST_SOLVE_DELTA_BYTES reaches _admit_more.
+        session_d = walls._WallSession(budget1)
+        admit_deltas = []
+        with mock.patch.object(session_d, '_admit_more', side_effect=lambda delta, **k: admit_deltas.append((delta, k))):
+            session_d.prefetch([(self._strided_interior(), contact_outer.rigid(trench(), 68., -3e-6))], ['x+'])
+        self.assertEqual(admit_deltas, [(walls.WALL_POST_SOLVE_DELTA_BYTES, {'parent_idle_if_all_taken': False})])
+
+        # 2) No-course tight-budget guard (not keep_course and retained > profile_lease.count):
+        # releases field_lease FIRST so exact-peak budget does NOT refuse, and skips prefetch.
+        budget2 = WorkBudget(contact_field.WORKSPACE + birth_above)
+        birth2 = contact_tiles.BirthTrial(_DummyInterior(), (), lambda *_: ({}, {}), Q(100), None, None, plates='LR', budget=budget2)
+        session2 = walls._WallSession(budget2)
+        birth2.wall_session = session2
+        with (mock.patch.object(contact_field, 'solve', side_effect=fake_solve),
+              mock.patch.object(contact_field, 'profile_bytes', return_value=one_prof + 128),
+              mock.patch.object(session2, 'prefetch', side_effect=AssertionError('must skip prefetch when retained > profile_lease.count'))):
+            birth2.solve(record0, Q(60), Q(-1, 1_000_000), contact, graph, index, home, faces, {}, stock_outlet_k={})
+        del birth2.solved
+        gc.collect()
+        self.assertEqual(budget2.reserved_bytes, 0)
+
+    def test_produce_refusal_after_prefetch_closes_workers_and_releases_budget(self):
+        import os
+        from atlas_shared.execution.budgets import WorkBudget, _ResizableLease
+        from atlas_tectonics._private.integration.heat import contact_build, contact_origins, contact_tiles
+        from atlas_tectonics._private.integration.heat.contact_layer import Refused
+        from atlas_shared.machine import resources_monitor
+
+        record = trench()
+        i0 = self._strided_interior(vx=0., vy=34., vz=0.)
+        p0 = contact_outer.rigid(record, 68., -3e-6)
+        budget = WorkBudget(4 << 30, rss_cap_bytes=16 << 30)
+        captured_sessions = []
+        captured_procs = []
+
+        def fake_build(row, graph, transfer_index, home, faces, cell_map, coldest, wall, **kwargs):
+            session = wall['field'].wall_session
+            captured_sessions.append(session)
+            session.prefetch([(i0, p0)], ['x+'])
+            self.assertIn('x+', session._active)
+            captured_procs.append(session._active['x+'].process)
+            raise Refused('refused after prefetch')
+
+        fake_view = SimpleNamespace(cell_count=1, face_count=1, _arrays={'f.vertex': []})
+        fake_mesh = SimpleNamespace(_compact=fake_view)
+        fake_stage = SimpleNamespace(duration_s=1.0)
+        fake_material = SimpleNamespace(conductivity_w_m_k=3.0, density_kg_m3=3000.0, heat_capacity_j_kg_k=1000.0)
+        fake_origins = SimpleNamespace(
+            birth_temperature_k={}, stock_outlet_k={}, end_volume_m3={}, retained_origins=(),
+            history=lambda inherited: None,
+        )
+        layers = {
+            'active': {
+                'g0': {
+                    'age': 0,
+                    'layers': {
+                        'l0': {'plates': ('L', 'R'), 'layer': {'age': 0, 'opening': True, 'kind': 'trench'}},
+                    },
+                },
+            },
+        }
+        walls_arg = {'g0': {'donor_contrast_k': Q(100), 'cell_contrast_k': Q(100)}}
+        env = {'ATLAS_RESOURCES': '', 'RUNQ_TICKET_CORES': '4'}
+        with (mock.patch.dict(os.environ, env, clear=False),
+              mock.patch.object(resources_monitor, 'launch_load', return_value=0.0),
+              mock.patch.object(resources_monitor, 'reading', return_value=self._fake_machine(cores=4, available_gib=16)),
+              mock.patch.object(resources_monitor, 'process_rss', return_value=(200 << 20, 200 << 20)),
+              mock.patch.object(walls, 'WALL_WORKER_BYTES', 64 << 20),
+              mock.patch.object(walls, 'WALL_POST_SOLVE_DELTA_BYTES', 64 << 20),
+              mock.patch.object(contact_build, 'read', return_value=({}, {}, {})),
+              mock.patch.object(contact_build, '_coldest', return_value=Q(100)),
+              mock.patch.object(contact_origins, 'plate_birth_map', return_value={'L': Q(1500), 'R': Q(1500)}),
+              mock.patch.object(contact_origins, 'step_origins', return_value=fake_origins),
+              mock.patch.object(contact_tiles, 'from_stage', side_effect=lambda *a, **k: SimpleNamespace()),
+              mock.patch.object(contact_build, 'build', side_effect=fake_build)):
+            with _ResizableLease(budget, category='s8-produce-test') as lease:
+                proved, refused, history = contact_build.produce(
+                    layers, {}, mesh=fake_mesh, cell_map={},
+                    transfer_index=(set(), {}, {}, {}, {}, set()),
+                    triggers_by_pair=None, lease=lease, source_flow_stage=fake_stage,
+                    material=fake_material, cancel=None, state={},
+                    walls=walls_arg, partition=SimpleNamespace(supports=()),
+                )
+        self.assertEqual(proved, {})
+        self.assertEqual(refused, {'g0': ['refused after prefetch']})
+        self.assertIsNone(history)
+        self.assertEqual(len(captured_sessions), 1)
+        self.assertEqual(captured_sessions[0]._active, {})
+        self.assertTrue(captured_sessions[0]._closed)
+        self.assertFalse(captured_procs[0].is_alive())
+        self.assertEqual(budget.reserved_bytes, 0)
 
 
 if __name__ == '__main__':

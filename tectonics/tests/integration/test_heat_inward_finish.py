@@ -308,6 +308,21 @@ class InwardFinish(unittest.TestCase):
             self.assertTrue(info['active_ok'])
         self.assertEqual(budget.reserved_bytes, 0)
 
+    def test_a_step_that_lowers_the_function_by_less_than_rounding_is_taken_whole(self):
+        # The whole step lowers the function from -1/2 by 2^-299, which 288 bits cannot see.
+        r, u, tried = inward.g.mpq, inward.g.mpq(1, 2**150), []
+        finish = object.__new__(inward._Finish)
+        finish.cap, finish.sides, finish.stats = [r(1)]*3, np.array([-1]*3), {'solves': 0}
+        finish.psi, finish.stock = {0: r(1), 1: u, 2: u}, [r(1), 1+u, 1-2*u]
+        finish.op = SimpleNamespace(floating=np.zeros(3, bool), labels=np.arange(3), solve=lambda held, rest: dict(rest))
+        finish.target = lambda i, side: r(2 if i == 0 else 1)
+        finish.energies = lambda psi: tried.append(psi) or [e+psi.get(i, 0) for i, e in enumerate(finish.stock)]
+        finish.public, finish.membership = (lambda energy: np.zeros(3)), (lambda t: np.zeros(3, int))
+        with inward.g.context(precision=288):
+            finish.descend()
+        self.assertEqual(tried[1], {0: 1, 2: 2*u})
+        self.assertEqual(tried[2], tried[1])
+
     def test_closed_decay_with_nonzero_residual(self):
         # Preserve each signed LOW residual through the corrected closed step.
         residual = [Q(0), Q(-7, 10**41), Q(-9, 10**41), Q(16, 10**41)]

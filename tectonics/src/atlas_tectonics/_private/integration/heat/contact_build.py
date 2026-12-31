@@ -934,6 +934,66 @@ def background_gate(layers, triggers, graph, index, home, faces, trial, opened):
     return up(float(Q(contact_background._log(len(ln_k)))+max(ln_k))), kept
 
 
+def _open_jump_cache(trial_budget, trial, stack):
+    """Optionally fund and attach the far-wall jump cache, revocable on any mandatory shortfall."""
+    if trial_budget is None:
+        cache = {}
+        trial.jump_cache = cache
+
+        def _detach():
+            cache.clear()
+            trial.jump_cache = None
+            outside = getattr(trial, 'outside', None)
+            if outside is not None:
+                outside._jump_cache = None
+
+        stack.callback(_detach)
+        return
+    from atlas_shared.execution.budgets import WorkBudget
+    from atlas_shared.execution.owner import RevocableOwner
+    from .contact_later_far_walls import JUMP_CACHE_BYTES
+    if not isinstance(trial_budget, WorkBudget):
+        trial.jump_cache = None
+        return
+    cache, ctx = None, None
+
+    def _release():
+        nonlocal cache, ctx
+        if cache is not None:
+            cache.clear()
+            cache = None
+        trial.jump_cache = None
+        outside = getattr(trial, 'outside', None)
+        if outside is not None:
+            outside._jump_cache = None
+        if ctx is not None:
+            held_ctx, ctx = ctx, None
+            held_ctx.__exit__(None, None, None)
+
+    owner = RevocableOwner((trial_budget,), _release)
+    try:
+        owner.__enter__()
+    except RuntimeError:
+        trial.jump_cache = None
+        return
+    try:
+        ctx = trial_budget.try_reserve(JUMP_CACHE_BYTES, category='s8-far-wall-jump-cache')
+        admitted = ctx.__enter__()
+    except BaseException:
+        ctx = None
+        owner.__exit__(None, None, None)
+        raise
+    if not admitted:
+        held_ctx, ctx = ctx, None
+        held_ctx.__exit__(None, None, None)
+        owner.__exit__(None, None, None)
+        trial.jump_cache = None
+        return
+    cache = {}
+    trial.jump_cache = cache
+    stack.push(owner)
+
+
 def produce(layers, graph, *, mesh, cell_map, transfer_index, triggers_by_pair, lease,
             source_flow_stage, material, cancel, state, walls=None, partition=None, exchanges=()):
     """`build` for every group of moving contacts that nothing has folded back yet.
@@ -1006,6 +1066,7 @@ def produce(layers, graph, *, mesh, cell_map, transfer_index, triggers_by_pair, 
     for key, row in groups.items():
         _cancel(cancel)
         held, share_inputs, wall_session = None if lease is None else lease.count, None, None
+        jump_cache_stack = ExitStack()
         try:
             wall = (walls or {}).get(key)
             scored = bool(wall and 'donor_contrast_k' in wall)
@@ -1023,6 +1084,8 @@ def produce(layers, graph, *, mesh, cell_map, transfer_index, triggers_by_pair, 
                     from .contact_wall_bound import _WallSession
                     wall_session = _WallSession(trial_budget, cancel)
                     wall['field'].wall_session = wall_session
+                if opened[0]['layer']['age']:
+                    _open_jump_cache(trial_budget, wall['field'], jump_cache_stack)
                 profiling.checkpoint('s8-from-stage')
             if wall and 'field' in wall:
                 wall['field'].single_opening = openings == 1
@@ -1079,6 +1142,7 @@ def produce(layers, graph, *, mesh, cell_map, transfer_index, triggers_by_pair, 
             refused[key] = [str(error)]
         finally:
             share_inputs = None
+            jump_cache_stack.close()
             if wall_session is not None:
                 wall_session.close()
             if lease is not None:

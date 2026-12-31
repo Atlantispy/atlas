@@ -5,6 +5,7 @@ from contextlib import contextmanager
 import json
 import os
 import struct
+import subprocess
 from pathlib import Path
 import sys
 import tempfile
@@ -80,7 +81,15 @@ class LowBeside(unittest.TestCase):
     def test_beside_gives_the_inline_result_through_the_same_stages(self):
         inline_stages, beside_stages = [], []
         inline, inline_info, inline_solves = self.step(1, observe=inline_stages.append)
-        beside, info, solves = self.step(2, observe=beside_stages.append)
+        shares, started = [], F.METER.Meter.worker_started
+
+        def register(meter, pid, allowance=0):
+            started(meter, pid, allowance)
+            shares.append((allowance, meter.worker_share))
+        with mock.patch.object(F.METER.Meter, 'worker_started', register):
+            beside, info, solves = self.step(2, observe=beside_stages.append)
+        # Its start estimate, charged before it is told to load its inputs.
+        self.assertEqual(shares, [(FP.METER.CHILD_START+FP.METER.CHILD_MARGIN,)*2])
         self.assertEqual((inline_info['low_beside']['mode'], inline_info['low_beside']['reason']),
                          ('inline', 'one worker or one core'))
         self.assertEqual({name: info['low_beside'][name] for name in ('mode', 'admitted', 'consumed', 'reason')},
@@ -141,8 +150,8 @@ class LowBeside(unittest.TestCase):
         settings, admit, take = FP._settings, FP._Pool.admit, FP._LowBeside.take
 
         def after_admission(action):
-            def admitted(pool, worker, facts, sent=None):
-                problem = admit(pool, worker, facts, sent)
+            def admitted(pool, worker, facts, sent=None, **options):
+                problem = admit(pool, worker, facts, sent, **options)
                 if problem is None:
                     action(worker)
                 return problem
@@ -502,6 +511,48 @@ class LowAdmission(unittest.TestCase):
             self.assertEqual((record['free_memory_bytes'], record['needed_bytes']),
                              (None, FP.LOW_CALLER_BYTES + expected + FP.LEDGER_HEADROOM))
             self.assertEqual(free_mock.call_count, 1)
+
+
+class WorkerAllowance(unittest.TestCase):
+    def grow(self, allowance, code):
+        """Read a real worker, let it run ``code`` with no reading between, then read it again."""
+        budget = WorkBudget(4 << 30)
+        if not (F.METER.supported(budget) and F.METER.fits(budget)):
+            self.skipTest('requires a supported heat process meter that fits the budget')
+        script = f'import sys\nprint("ready", flush=True)\nsys.stdin.readline()\n{code}\nprint("grown", flush=True)\nsys.stdin.readline()'
+        with F.METER.scope(budget, F.METER_POLICY, frozenset(), 'worker-allowance') as meter:
+            meter.expect_workers(1)
+            child = subprocess.Popen([sys.executable, '-S', '-c', script], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+            try:
+                child.stdout.readline()
+                pid = max(psutil.Process(child.pid).children(), default=child, key=lambda p: p.pid).pid
+                meter.worker_started(pid, allowance)
+                before = meter.worker_share
+                child.stdin.write(b'\n')
+                child.stdin.flush()
+                self.assertEqual(child.stdout.readline().strip(), b'grown')
+                try:
+                    meter.read()
+                except MemoryLimitError:
+                    pass
+                return before, dict(meter.refusal or {}, pid=pid)
+            finally:
+                child.communicate(b'\n')
+                meter.worker_stopped(pid)
+                meter.failed = False
+
+    def test_a_declared_worker_may_grow_to_its_allowance_and_no_further(self):
+        kept, returned = 'data = bytearray(b"x")*(170 << 20)', 'data = bytearray(b"x")*(170 << 20); del data'
+        for code, test in ((kept, 'rose'), (returned, 'peaked')):
+            with self.subTest(test=test):
+                _, refusal = self.grow(0, code)
+                self.assertIn(test, refusal['test'])
+                self.assertEqual(refusal['worker_pid'], refusal['pid'])
+                self.assertGreater(refusal['seconds_since_last_reading'], 0)
+                share, refusal = self.grow(384 << 20, code)
+                self.assertEqual((share, refusal.get('test')), (384 << 20, None))
+                _, refusal = self.grow(384 << 20, code.replace('170', '400'))
+                self.assertIn(test, refusal['test'])
 
 
 class GeometryCellRelease(unittest.TestCase):

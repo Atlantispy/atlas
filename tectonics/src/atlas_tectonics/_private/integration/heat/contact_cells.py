@@ -65,9 +65,13 @@ def heat(record, right, away, into, faces):
 
 def integrate(deeper, depths, outer, away, into, faces, by_t, by_s, *, straight=False):
     """`heat` for any layer. ``deeper(z, element, speed)`` is its heat, K m, beyond the part z of an element between
-    ``depths``. ``straight`` reads the depth straight across and the speed from the distance along ``away``: then the sum is
+    ``depths``; when ``straight`` is true, ``deeper`` is instead the (n_elem, deg_k+1, deg_s+1) Legendre coefficient
+    array. ``straight`` reads the depth straight across and the speed from the distance along ``away``: then the sum is
     exact for polynomials that the two rules hold."""
     shares = {cell: 0. for _, cells in faces for cell, _ in cells}
+    widths = np.diff(depths)
+    t_nodes, t_weights = by_t[0]/2+.5, by_t[1]/2
+    s_nodes, s_weights = by_s[0]/2+.5, by_s[1]/2
 
     def triangles():
         for ring, cells in faces:
@@ -96,22 +100,47 @@ def integrate(deeper, depths, outer, away, into, faces, by_t, by_s, *, straight=
             cuts = np.sort(np.concatenate([np.zeros((len(run), 1)), np.clip(cuts, 0, 1), np.ones((len(run), 1))], 1), 1)
             which, k = np.nonzero(np.diff(cuts, axis=1) > 0)
             start, length = cuts[which, k], cuts[which, k+1]-cuts[which, k]
-            for p, share_p in zip(by_t[0]/2+.5, by_t[1]/2, strict=True):
-                t = start+length*p
-                for s, share_s in zip(by_s[0]/2+.5, by_s[1]/2, strict=True):
-                    side = middle[which]+s*(across[which]-middle[which])
-                    x, y = (tip[which]+t[:, None]*(side-tip[which])).T
-                    if straight:
-                        radius, depth = y, np.maximum(x, 0)
-                    else:
+            if straight:
+                tip_x, run_x = tip[which, 0], run[which]
+                tip_y, mid_y = tip[which, 1], middle[which, 1]
+                span_y = across[which, 1]-mid_y
+                deg_k, deg_s = deeper.shape[1]-1, deeper.shape[2]-1
+                for p, share_p in zip(t_nodes, t_weights, strict=True):
+                    t = start+length*p
+                    depth = np.maximum(tip_x+t*run_x, 0.)
+                    ok = np.flatnonzero(depth < depths[-1])
+                    if not ok.size:
+                        continue
+                    depth, row, t_ok = depth[ok], which[ok], t[ok]
+                    element = np.searchsorted(depths, depth, 'right')-1
+                    vz = np.polynomial.legendre.legvander(2.*(depth-depths[element])/widths[element]-1., deg_k)
+                    coeff_s = np.empty((ok.size, deg_s+1))
+                    for e in np.unique(element):
+                        m = element == e
+                        coeff_s[m] = vz[m]@deeper[e]
+                    y0 = tip_y[ok]+t_ok*(mid_y[ok]-tip_y[ok])
+                    dy = t_ok*span_y[ok]
+                    acc = np.zeros(ok.size)
+                    for s, share_s in zip(s_nodes, s_weights, strict=True):
+                        y = y0+s*dy
+                        vs = np.polynomial.legendre.legvander(2.*(y/outer)-1., deg_s)
+                        acc += np.where(y > 0, share_s*np.einsum('ps,ps->p', vs, coeff_s), 0.)
+                    total -= np.bincount(row, weights=share_p*size[row]*length[ok]*t_ok*normal[row, 0]*acc,
+                                         minlength=len(flat))
+            else:
+                for p, share_p in zip(t_nodes, t_weights, strict=True):
+                    t = start+length*p
+                    for s, share_s in zip(s_nodes, s_weights, strict=True):
+                        side = middle[which]+s*(across[which]-middle[which])
+                        x, y = (tip[which]+t[:, None]*(side-tip[which])).T
                         radius, angle = np.hypot(x, y), np.arctan2(x, y)
                         depth = np.maximum(radius*np.where(angle < -math.pi/2, angle+2*math.pi, angle), 0)
-                    inside = np.nonzero((depth < depths[-1]) & (radius > 0))[0]
-                    depth, radius, row = depth[inside], radius[inside], which[inside]
-                    element = np.searchsorted(depths, depth, 'right')-1
-                    value = deeper((depth-depths[element])/np.diff(depths)[element], element, radius/outer)
-                    along = normal[row, 0] if straight else (normal[row, 0]*y[inside]-normal[row, 1]*x[inside])/radius
-                    np.subtract.at(total, row, share_p*share_s*size[row]*length[inside]*t[inside]*along*value)
+                        inside = np.nonzero((depth < depths[-1]) & (radius > 0))[0]
+                        depth, radius, row = depth[inside], radius[inside], which[inside]
+                        element = np.searchsorted(depths, depth, 'right')-1
+                        value = deeper((depth-depths[element])/widths[element], element, radius/outer)
+                        along = (normal[row, 0]*y[inside]-normal[row, 1]*x[inside])/radius
+                        np.subtract.at(total, row, share_p*share_s*size[row]*length[inside]*t[inside]*along*value)
         for (_, cells), amount in zip(batch, total.tolist(), strict=True):
             for cell, sign in cells:
                 shares[cell] += sign*amount

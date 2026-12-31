@@ -925,9 +925,10 @@ class _Pool:
                 return 'a worker could not be started: %s' % error
         return None
 
-    def admit(self, worker, facts, settings=None):
+    def admit(self, worker, facts, settings=None, *, allowance=0):
         """A worker says it is ready. Returns why it cannot be used, or None once the meter reads it. ``settings``
-        are those sent to a worker that was given the caller's own Decimal context, not the shared one."""
+        are those sent to a worker that was given the caller's own Decimal context, not the shared one. ``allowance`` is
+        the least the meter keeps charging for it."""
         if worker.admitted:
             # H4: a kept worker, ready for another call. Its process, native handle, start allowance and meter
             # entry are those of its first admission; what it has loaded and how it is set are checked again.
@@ -965,7 +966,7 @@ class _Pool:
             return 'a worker native admission refused: '+str(error)[:400]
         self.started.append(facts['pid'])      # before the meter is told: it registers the process first
         try:
-            self.meter.worker_started(facts['pid'])
+            self.meter.worker_started(facts['pid'], allowance)
         except self.psutil.Error:
             return 'a worker ended before the meter read it'
         self.allowances -= 1
@@ -2680,6 +2681,7 @@ class _LowBeside:
             return 'no free memory'
 
         child = max(METER.CHILD_START, LOW_CHILD_BYTES+LOW_ITEM_BYTES*(len(cells)+len(face_ids)))+METER.CHILD_MARGIN
+        self.allowance = child                      # charged from 'ready' on: it loads its inputs in one step
         problem = room(LOW_CALLER_BYTES)            # the least the caller can need, before the mesh is read
         if problem is not None:
             return problem
@@ -2763,7 +2765,7 @@ class _LowBeside:
             except Exception:
                 return self._fail('it sent an unreadable message')
             if kind == 'ready':
-                problem = self.pool.admit(self.worker, head[1], self.settings)
+                problem = self.pool.admit(self.worker, head[1], self.settings, allowance=self.allowance)
                 if problem is not None:
                     return self._fail(problem)
                 self.record.update(admitted=True, child_ready_seconds=self.worker.row['ready_seconds'])

@@ -1,8 +1,8 @@
 # Atlas: current development state
 
-**Source baseline** — `remake` on 30 December 2026, tectonics `0.1.0.dev808` and `atlas-shared` `0.1.59`.
+**Source baseline** — `remake` on 31 December 2026, tectonics `0.1.0.dev809` and `atlas-shared` `0.1.60`.
 
-A second-interval contact check used the dev808 interior temperature calculation with saved wall results and the cell mesh and capacity terms from an earlier run. All 674 rows passed the 0.1% limit. Of 144 interval heat components, 70 changed value. All retained their sign or stayed zero. The check stopped before the heat solve. It does not establish cumulative heat totals or the running time of a complete dev808 interval.
+A fresh two-interval regional calculation with one ridge and one trench completed on dev809. All 454 scored rows in interval 1 and 674 in interval 2 stayed within the 0.1% limit, for each interval and since birth. The largest was 0.0993%. Repeating interval 2 from the saved interval 1 in a new process gave the same temperatures, stored heat and score records. Cancelling it before publication left the saved interval 1 unchanged. This does not cover contacts that split, retire or reopen, or more than two intervals.
 
 The standard small world completed three intervals from a fresh start on dev787. A separate Earth-scale regional fixture completed two 3,000-year intervals. Repeating its second interval with a 3 GiB memory limit reproduced all 239 saved arrays from the 8 GiB run. See [test conditions and limits](SYSTEMS_REFERENCE.md#three-small-world-intervals-and-two-at-earth-scale) and the [regional pressure comparison](SYSTEMS_REFERENCE.md#the-regional-calculation) for the distinction between repeatability, solver convergence and physical accuracy.
 
@@ -24,7 +24,7 @@ High-precision heat cells also form their larger 160-bit matrix products in comp
 
 After a moving interval, the test for empty carried charts skips boxes that the parent partition already proved empty. In a replay of saved IV1 end measures it took 62.0% less time than in dev616 on one core. The [comparison](../CHANGELOG.md#010dev617---2026-12-23) gives no interval time.
 
-Moving interfaces now check for complementary cuts before integration. Individual contact saves use v3. Completed v1 enclosures remain reusable. Performance of a complete IV2 interval remains unmeasured.
+Moving interfaces now check for complementary cuts before integration. Individual contact saves use v3. Completed v1 enclosures remain reusable. The two-interval check fell back to serial geometry processing, so performance with the normal geometry workers remains unmeasured.
 
 `heat_payload_indexed_patch.materialise` converts trusted indexed metric pairs directly to `mpq` on published and reopened meshes. The recorded IV2 `direct_hho_k2` run bypasses this path.
 
@@ -60,8 +60,7 @@ and its [transport/heat limitations](../tectonics/docs/how-it-works/06-physical-
 
 The optional [moving-contact heat calculation](../tectonics/docs/how-it-works/06-physical-integration.md#moving-geometry-transport-and-heat-limitations)
 tracks heat across changing faces and distinguishes the current interval from
-the full contact history. The two-interval comparison, independent restart and
-cancellation checks are still under way.
+the full contact history. The two-interval, restart and cancellation checks completed for one ridge and one trench.
 
 Fresh composed heat steps with insulated or prescribed-temperature faces now use
 [direct degree-two heat reconstruction](../tectonics/docs/how-it-works/06-physical-integration.md#solve-the-composed-heat-step).

@@ -3,6 +3,17 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev809 - 2026-12-31
+
+### Changed
+
+- The contact solver can compute inner temperatures ahead of demand and start independent walls after the field helpers finish, subject to available memory and cores.
+- Moving walls reuse repeated strip calculations and process polar contributions in smaller groups.
+- Straight contact cells now evaluate heat shares in batches. The order of floating-point operations changes, so stored share amounts and error estimates can differ slightly.
+- The heat limiter now compares trial steps at high precision and falls back to exact sums when rounding could affect the choice.
+- The process that prepares the first heat estimate now keeps its full calculated memory allowance until it ends. Before, the memory monitor could stop a run when that process loaded its inputs between two readings, even with memory to spare. (#138)
+- A fresh two-interval regional calculation stayed within the 0.1% heat limit in every scored row. Restarting from the saved first interval reproduced the second, and cancelling before publication left the first unchanged. (#138)
+
 ## 0.1.0.dev808 - 2026-12-30
 
 ### Changed

@@ -973,6 +973,252 @@ class LaterFarWalls(unittest.TestCase):
         _, e_j = eval_xp(st_jump)
         self.assertGreater(e_j, 500.0*e_g)
 
+    def test_jump_cache_bit_exact_n2_n3_cap_miss_and_budget(self):
+        """0-ULP parity vs pre-change binary64 outputs (n_int=2,3), LaterTrial forwarding, and RevocableOwner lifecycle."""
+        from copy import copy
+        import struct
+        from types import SimpleNamespace
+        from atlas_shared.execution.budgets import WorkBudget
+        from atlas_shared.execution.owner import RevocableOwner
+        from atlas_tectonics._private.integration.heat import contact_build, contact_interior, contact_tiles
+
+        fhex = lambda pair: tuple(struct.pack('<d', x).hex() for x in pair)
+        d = float(fw.DIFFUSED)
+        # Pre-change binary64 (<d) reference outputs captured on dev808.
+        pre_change = {
+            'n2_t1': (d, (1.2e-6, -0.7e-6), (12.5, -8.3), (3.4, -2.1), 1, 2,
+                      ('8d249316865963be', '57c61dbef0449e3e')),
+            'n2_t0': (d, (1.2e-6, -0.7e-6), (12.5, -8.3), (3.4, -2.1), 0, 2,
+                      ('1a0ce90de8618d3e', '6c58f2c38ab0a73e')),
+            'n3_t1': (d, (1.2e-6, -0.7e-6, 0.95e-6), (12.5, -8.3, 5.7), (3.4, -2.1, 1.8), 1, 3,
+                      ('357103f478626e3e', 'dd867c0ec328b13e')),
+            'n3_t0': (d, (1.2e-6, -0.7e-6, 0.95e-6), (12.5, -8.3, 5.7), (3.4, -2.1, 1.8), 0, 3,
+                      ('cf5847e873e8943e', '7941ee40cc6fb53e')),
+        }
+
+        # 1) Pre-change 0-ULP parity across cached, uncached (jump_cache=None), and cap-saturated (max=2) modes.
+        shared_n2, shared_n3 = {}, {}
+        for name, (dd, pw, us, js, t0, n_int, want_hex) in pre_change.items():
+            cache = shared_n2 if n_int == 2 else shared_n3
+            got_cached = fw._flux_jump_1st_order_drift(dd, pw, us, js, t0, n_int, return_abs=True, jump_cache=cache)
+            got_uncached = fw._flux_jump_1st_order_drift(dd, pw, us, js, t0, n_int, return_abs=True, jump_cache=None)
+            self.assertEqual(fhex(got_cached), want_hex, msg=f'cached mismatch on {name}')
+            self.assertEqual(fhex(got_uncached), want_hex, msg=f'uncached mismatch on {name}')
+            with patch.object(fw, '_JUMP_CACHE_MAX_ENTRIES', 2):
+                tiny = {}
+                got_capped = fw._flux_jump_1st_order_drift(dd, pw, us, js, t0, n_int, return_abs=True, jump_cache=tiny)
+                self.assertEqual(len(tiny), 2)
+                self.assertEqual(fhex(got_capped), want_hex, msg=f'capped mismatch on {name}')
+        self.assertTrue(all(not v.flags.writeable for v in shared_n2.values()))
+        self.assertTrue(all(not v.flags.writeable for v in shared_n3.values()))
+
+        # 2) Cache-miss negative control: perturbed u_stages misses and matches uncached 0-ULP.
+        before_len = len(shared_n2)
+        u_pert = (12.5 + 1e-3, -8.3)
+        miss_cached = fw._flux_jump_1st_order_drift(
+            d, (1.2e-6, -0.7e-6), u_pert, (3.4, -2.1), 1, 2, return_abs=True, jump_cache=shared_n2)
+        miss_uncached = fw._flux_jump_1st_order_drift(
+            d, (1.2e-6, -0.7e-6), u_pert, (3.4, -2.1), 1, 2, return_abs=True, jump_cache=None)
+        self.assertGreater(len(shared_n2), before_len)
+        self.assertEqual(fhex(miss_cached), fhex(miss_uncached))
+
+        # 3) LaterBeyond default uncached (None), explicit {} hit count (since_birth=False -> True), and alike sharing.
+        st = rock(lambda x, y, z: (1.8+0.0*x, 0.0*x, 0.0*x), np.full((2, 2, 2), POWER))
+        still = lambda *_: (0.0, 0.0, 0.0)
+        rec = _record(age=1)
+        patch_xp = {'wall': 'x+', 'span_m': FAR, 'y_m': (0.0, 36.125)}
+        lb = fw.LaterBeyond(rec, st, (st,), turns=(0.0, 0.0, 0.0), plates=[still, still], entry_k=0.0, jump_cache={})
+        lb_uncached = fw.LaterBeyond(rec, st, (st,), turns=(0.0, 0.0, 0.0), plates=[still, still], entry_k=0.0)
+        self.assertIsNone(lb_uncached._jump_cache)
+
+        orig_duffy = fw._rect_duffy_uv
+        duffy_calls = []
+
+        def spy_duffy(*args, **kwargs):
+            duffy_calls.append(1)
+            return orig_duffy(*args, **kwargs)
+
+        with patch.object(fw, '_rect_duffy_uv', spy_duffy):
+            r_cur = lb.warmed(patch_xp, since_birth=False)
+            n_cur = len(duffy_calls)
+            duffy_calls.clear()
+            r_birth = lb.warmed(patch_xp, since_birth=True)
+            n_birth = len(duffy_calls)
+            duffy_calls.clear()
+            alike = copy(lb)
+            alike.stages = tuple(copy(s) for s in lb.stages)
+            alike.entry_k = 12.5
+            for s in alike.stages:
+                s.power = np.asarray(s.power, float) * 0.5
+            r_alike = alike.warmed(patch_xp, since_birth=False)
+            n_alike = len(duffy_calls)
+
+        self.assertGreater(n_cur, 0)
+        self.assertLess(n_birth, n_cur)
+        self.assertEqual(n_alike, 0)
+        self.assertIs(alike._jump_cache, lb._jump_cache)
+        self.assertEqual(fhex(r_cur), fhex(lb_uncached.warmed(patch_xp, since_birth=False)))
+        self.assertEqual(fhex(r_birth), fhex(lb_uncached.warmed(patch_xp, since_birth=True)))
+        alike_unc = copy(lb_uncached)
+        alike_unc.stages = alike.stages
+        alike_unc.entry_k = alike.entry_k
+        self.assertEqual(fhex(r_alike), fhex(alike_unc.warmed(patch_xp, since_birth=False)))
+
+        # 4) Real LaterTrial.solve -> LaterBeyond._jump_cache forwarding (both default None and explicit dict).
+        self.assertIsNone(contact_tiles.LaterTrial.jump_cache)
+        real_trial = contact_tiles.LaterTrial.__new__(contact_tiles.LaterTrial)
+        real_trial.interior = st
+        real_trial.prior_interiors = (st,)
+        real_trial.prior_profile = None
+        real_trial.turns = (0.0, 0.0)
+        real_trial.prior_travel = 0.0
+        real_trial.incoming = None
+        real_trial.cancel = None
+        real_trial.birth_entry = None
+        forwarded = []
+
+        def fake_run(self_t, *args, **kwargs):
+            forwarded.append(kwargs['outside'])
+            return 'ok'
+
+        solve_graph = {'cells': []}
+        with (patch.object(contact_interior, 'CarriedSheet', return_value=SimpleNamespace()),
+              patch.object(contact_tiles, 'continuation_walls', return_value=([], [])),
+              patch.object(contact_tiles.LaterTrial, '_run', fake_run)):
+            real_trial.solve(rec, 0.0, 0.0, None, solve_graph, None, {}, {}, {})
+            self.assertIsInstance(forwarded[-1], fw.LaterBeyond)
+            self.assertIsNone(forwarded[-1]._jump_cache)
+            shared_trial_cache = {}
+            real_trial.jump_cache = shared_trial_cache
+            real_trial.solve(rec, 0.0, 0.0, None, solve_graph, None, {}, {}, {})
+            self.assertIs(forwarded[-1]._jump_cache, shared_trial_cache)
+
+        # 5) WorkBudget + RevocableOwner admission, mandatory-priority revocation, existing-owner fallback, and cleanup.
+        events = []
+
+        class _FakeLease:
+            def __init__(self, budget):
+                self.budgets = (budget,)
+                self.count = 0
+
+            def resize(self, n):
+                events.append(('resize', n, self.budgets[0].reserved_bytes))
+                self.count = n
+
+        def run_produce_probe(max_bytes, *, on_build=None, pre_owner=False, use_lease=True):
+            events.clear()
+            budget = WorkBudget(max_bytes) if use_lease else None
+            lease = _FakeLease(budget) if use_lease else None
+            seen = {}
+            fake_trial = SimpleNamespace(outside=SimpleNamespace(_jump_cache=None))
+
+            def fake_from_stage(*args, **kwargs):
+                return fake_trial
+
+            def fake_build(*args, **kwargs):
+                seen['jump_cache'] = fake_trial.jump_cache
+                seen['reserved_during'] = None if budget is None else budget.reserved_bytes
+                seen['categories_during'] = None if budget is None else dict(budget.statistics()['categories'])
+                if fake_trial.jump_cache is not None:
+                    fake_trial.jump_cache[('k',)] = np.zeros(4, dtype=np.float64)
+                    fake_trial.outside._jump_cache = fake_trial.jump_cache
+                if on_build is not None:
+                    on_build(budget, fake_trial, seen)
+                raise Refused('probe stop')
+
+            layers = {'active': {'g1': {
+                'age': 1,
+                'layers': {'c1': {'plates': ('p0', 'p1'), 'layer': {'age': 1, 'opening': (1, 2, 3)}}},
+            }}, 'retained_origins': {}, 'next_origin_rounding_k': ['0', '1']}
+            mesh = SimpleNamespace(_compact=SimpleNamespace(cell_count=1, face_count=1, _arrays={'f.vertex': []}))
+            flow_stage = SimpleNamespace(duration_s=1.0)
+            material = SimpleNamespace(conductivity_w_m_k=1.0, density_kg_m3=1.0, heat_capacity_j_kg_k=1.0)
+            walls_in = {'g1': {'donor_contrast_k': 1.0, 'cell_contrast_k': 1.0}}
+            partition = SimpleNamespace(supports={})
+            with (patch.object(contact_build, 'read', return_value=({}, {}, {})),
+                  patch.object(contact_build, '_coldest', return_value=100.0),
+                  patch.object(contact_build.contact_origins, 'plate_birth_map', return_value={}),
+                  patch.object(contact_build.contact_origins, 'step_origins',
+                               return_value=SimpleNamespace(birth_temperature_k={}, stock_outlet_k={})),
+                  patch.object(contact_build, 'build', fake_build),
+                  patch('atlas_tectonics._private.integration.heat.contact_tiles.from_stage', fake_from_stage)):
+                if pre_owner:
+                    with RevocableOwner((budget,), lambda: None) as existing:
+                        contact_build.produce(
+                            layers, {}, mesh=mesh, cell_map={}, transfer_index=([], {}, {}, {}, {}),
+                            triggers_by_pair=(), lease=lease, source_flow_stage=flow_stage,
+                            material=material, cancel=None, state={}, walls=walls_in, partition=partition,
+                        )
+                        seen['existing_owner_intact'] = (budget._revoker is existing)
+                else:
+                    contact_build.produce(
+                        layers, {}, mesh=mesh, cell_map={}, transfer_index=([], {}, {}, {}, {}),
+                        triggers_by_pair=(), lease=lease, source_flow_stage=flow_stage,
+                        material=material, cancel=None, state={}, walls=walls_in, partition=partition,
+                    )
+            return budget, fake_trial, seen
+
+        # 5a) Tight-budget negative control: budget has P + 2 MiB (< P + 4 MiB).
+        # 4 MiB cache admits first, then mandatory P reservation triggers RevocableOwner revocation and succeeds.
+        p_mandatory = 8 << 20
+
+        def trigger_mandatory_shortfall(budget, trial, seen):
+            cached_ref = trial.jump_cache
+            with budget.reserve(p_mandatory, category='mandatory-collar-test'):
+                seen['reserved_in_mandatory'] = budget.reserved_bytes
+                seen['trial_cache_after_revoke'] = trial.jump_cache
+                seen['outside_cache_after_revoke'] = trial.outside._jump_cache
+                seen['dict_len_after_revoke'] = len(cached_ref)
+
+        b_rev, trial_rev, seen_rev = run_produce_probe(
+            p_mandatory + (2 << 20), on_build=trigger_mandatory_shortfall)
+        self.assertIsInstance(seen_rev['jump_cache'], dict)
+        self.assertEqual(seen_rev['reserved_during'], fw.JUMP_CACHE_BYTES)
+        self.assertEqual(seen_rev['reserved_in_mandatory'], p_mandatory)
+        self.assertIsNone(seen_rev['trial_cache_after_revoke'])
+        self.assertIsNone(seen_rev['outside_cache_after_revoke'])
+        self.assertEqual(seen_rev['dict_len_after_revoke'], 0)
+        self.assertIsNone(trial_rev.jump_cache)
+        self.assertIsNone(trial_rev.outside._jump_cache)
+        self.assertEqual(b_rev.reserved_bytes, 0)
+        self.assertEqual(b_rev.statistics()['refusals'], 0)
+        self.assertIsNone(b_rev._revoker)
+        self.assertEqual(events[-1][2], 0)
+
+        # 5b) Existing RevocableOwner on trial_budget -> falls back cleanly to uncached without clobbering it.
+        b_pre, _, seen_pre = run_produce_probe(fw.JUMP_CACHE_BYTES + (1 << 20), pre_owner=True)
+        self.assertIsNone(seen_pre['jump_cache'])
+        self.assertEqual(seen_pre['reserved_during'], 0)
+        self.assertTrue(seen_pre['existing_owner_intact'])
+        self.assertEqual(b_pre.reserved_bytes, 0)
+
+        # 5c) Sub-4 MiB budget -> try_reserve declines silently, jump_cache=None, reserved_bytes==0, refusals==0.
+        b_tight, _, seen_tight = run_produce_probe(fw.JUMP_CACHE_BYTES - 1)
+        self.assertIsNone(seen_tight['jump_cache'])
+        self.assertEqual(seen_tight['reserved_during'], 0)
+        self.assertEqual(b_tight.reserved_bytes, 0)
+        self.assertEqual(b_tight.statistics()['refusals'], 0)
+        self.assertIsNone(b_tight._revoker)
+
+        # 5d) Sufficient budget -> reserves JUMP_CACHE_BYTES, clears once & releases BEFORE lease.resize(held).
+        b_ok, trial_ok, seen_ok = run_produce_probe(fw.JUMP_CACHE_BYTES + (1 << 20))
+        self.assertIsInstance(seen_ok['jump_cache'], dict)
+        self.assertEqual(seen_ok['reserved_during'], fw.JUMP_CACHE_BYTES)
+        self.assertEqual(seen_ok['categories_during'].get('s8-far-wall-jump-cache'), fw.JUMP_CACHE_BYTES)
+        self.assertEqual(len(seen_ok['jump_cache']), 0)
+        self.assertIsNone(trial_ok.jump_cache)
+        self.assertIsNone(trial_ok.outside._jump_cache)
+        self.assertEqual(b_ok.reserved_bytes, 0)
+        self.assertIsNone(b_ok._revoker)
+        self.assertEqual(events[-1][2], 0)
+
+        # 5e) No trial_budget (lease=None) -> produce supplies {} and clears/detaches it in finally.
+        _, trial_nb, seen_nb = run_produce_probe(0, use_lease=False)
+        self.assertIsInstance(seen_nb['jump_cache'], dict)
+        self.assertEqual(len(seen_nb['jump_cache']), 0)
+        self.assertIsNone(trial_nb.jump_cache)
+        self.assertIsNone(trial_nb.outside._jump_cache)
+
 
 if __name__ == '__main__':
     unittest.main()

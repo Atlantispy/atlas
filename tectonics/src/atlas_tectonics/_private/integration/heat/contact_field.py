@@ -124,8 +124,20 @@ def _axes(base, far, side, degree):
             Axis([*(-v for v in out[::-1]), *out], degree))
 
 
+def _spans(since):
+    """The steps' starts and ends."""
+    start = 0.
+    while start < 1:
+        # Keep the birth grid. Resolve the new transient from the interval boundary.
+        end = min(1., start+max(_FIRST, start/2 if since == 0 else start))
+        yield start, end
+        start = end
+
+
 class _Case:
-    """One interval: the mesh, what the two sides give alone, and how the rock moves."""
+    """One interval: the mesh, what the two sides give alone, and how the rock moves. ``run`` maps over the loops' parts."""
+
+    run = map
 
     def __init__(self, record, since, top_m, course, turned, inner, rock, degree):
         self.record, self.since, self.top, self.course, self.turned, self.inner, self.rock = record, since, float(top_m), course, turned, inner, rock
@@ -156,20 +168,27 @@ class _Case:
         """The heat that the trench alone conducts straight out where the outer wall is."""
         return -_D*(self.outside(self.far+100, y, f)-self.outside(self.far-100, y, f))/200
 
+    def asks(self, f):
+        """What `data` asks of the inner side: the walls 'x+', 'z-' and 'z+', then the base."""
+        tan, s, x, z = math.tan(self.turned(f)), self.s.x, self.depth, self.along
+        beside = [(x[:, None], s+x[:, None]*tan, sign*self.side, f, 2) for sign in (-1, 1)]
+        return (self.far, (s+self.far*tan)[:, None], z, f, 0), *beside, (self.base, (s+self.base*tan)[:, None], z, f, 0)
+
     def data(self, f):
         """By wall: T outside less T inside, and how much more heat leaves the inside than enters the outside, on each
         side alone. And the rock's speed inside as the contact outside sees it, m an interval."""
         tan, s, x, z = math.tan(self.turned(f)), self.s.x, self.depth, self.along
         need, load = {}, {}
         y = s+self.far*tan
-        kelvin, slope = self.inner(self.far, y[:, None], z, f, 0)
+        found = (self.inner(*ask) for ask in self.asks(f))
+        kelvin, slope = next(found)
         need['x+'] = self.outside(self.far, y, f)[:, None]-kelvin
         load['x+'] = -_D*slope[..., 0]-self.through(y, f)[:, None]
         cold = self.outside(x[:, None], s+x[:, None]*tan, f)
         for wall, sign in (('z-', -1), ('z+', 1)):
-            kelvin, slope = self.inner(x[:, None], s+x[:, None]*tan, sign*self.side, f, 2)
+            kelvin, slope = next(found)
             need[wall], load[wall] = cold-kelvin, -_D*sign*slope[..., 2]
-        load['base'] = _D*self.inner(self.base, (s+self.base*tan)[:, None], z, f, 0)[1][..., 0]
+        load['base'] = _D*next(found)[1][..., 0]
         speed = np.moveaxis(self.rock(x[:, None, None], (s+x[:, None]*tan)[..., None], z, f)*float(DURATION), -1, 0).copy()
         speed[1] -= speed[0]*tan+x[:, None, None]*(1+tan**2)*self.right
         return dict(need=need, load=load, speed=speed, tan=tan)
@@ -250,7 +269,9 @@ class Step:
         by_x = lambda q, u: (q@u.reshape(n, -1)).reshape(shape)
         by_s = lambda q, u: np.matmul(q, u.reshape(n, s.count, n, -1)).reshape(shape)
         by_z = lambda q, u: (u.reshape(-1, n)@q.T).reshape(shape)
-        for e in range(x.count):
+
+        def layer(e):
+            parts = []
             index, own = x.index[e], x.index[e]-case.low
             inside, weight = first <= e < stop, x.weight[e][:, None, None]*ws[:, None]*wz
             if e < first:
@@ -284,6 +305,11 @@ class Step:
                 part = np.zeros((n, shape[1], case.shape[2]))
                 for k in range(z.count):
                     part[:, :, z.index[k]] += r[:, :, k*n:(k+1)*n]
+                parts.append(part)
+            return parts
+
+        for index, parts in zip(x.index, case.run(layer, range(x.count)), strict=True):
+            for i, part in enumerate(parts):
                 for j in range(s.count):
                     left[i][index[0]:index[-1]+1, s.index[j]] += part[:, j*n:(j+1)*n]
         return left
@@ -299,10 +325,10 @@ class Step:
 
         def turn(a, *q):
             return np.matmul(q[1], (q[0]@a.reshape(len(a), -1)).reshape(a.shape))@q[2].T
-        g = np.tensordot(_UNMIX, np.array([turn(v, *(m.T for m in modes)) for v in left]), 1)
+        g = np.tensordot(_UNMIX, np.array(list(case.run(lambda v: turn(v, *(m.T for m in modes)), left))), 1)
         for part, lag in zip(g, _LAG, strict=True):
             part /= lag/self.size+case.lag
-        out = np.array([turn(v, *modes) for v in np.tensordot(_MIX, g, 1).real])
+        out = np.array(list(case.run(lambda v: turn(v, *modes), np.tensordot(_MIX, g, 1).real)))
         out[:, :low, :, near+1:stop] = 0.
         return out
 
@@ -473,7 +499,7 @@ def _covered(case, patch):
 
 
 def solve(record, *, prior, since, top_m, turned, inner, rock, patches, watch, lease, cancel, degree=DEGREE,
-          course=_UNSET):
+          course=_UNSET, ahead=None, asks=None, run=map):
     """The change in one interval that starts ``since`` intervals after birth, and what it passes on.
 
     ``record`` is the trench's layer, whose opening is the collar. ``prior`` is the profile this returned for the interval
@@ -484,6 +510,9 @@ def solve(record, *, prior, since, top_m, turned, inner, rock, patches, watch, l
     ``rock(x, y, z, f)`` gives the rock's velocity anywhere inside, m/s. The ``lease`` is for this alone;
     their own arrays and both profiles come on top. ``watch(step)`` is called with each `Step` as it is solved, or None.
     Steps aren't kept.
+    ``ahead`` takes every call of ``inner`` in the order they will come and gives the answers in that order, to work them
+    out early. ``asks(case, start, end)`` lists those that ``watch`` will make in one step. ``run`` is a `map` whose calls
+    may overlap. None of it changes a bit.
 
     Each patch has a ``key``, a ``window`` of parts of the interval and a ``kind``. 'wall' is all heat conducted outwards
     through ``wall`` 'x+', 'z-' or 'z+', also what flowed there on its own, from ``y_m`` to ``y_m`` and over ``span_m`` in
@@ -500,6 +529,7 @@ def solve(record, *, prior, since, top_m, turned, inner, rock, patches, watch, l
     if course is _UNSET:
         course = contact_outer.changed(prior['outer'], since, top_m, cancel) if prior else None
     case = _Case(record, since, top_m, course, turned, inner, rock, degree)
+    case.run = run
     if not all(_covered(case, patch) for patch in patches):
         raise Refused('a patch beyond the reach of the field')
     if prior:
@@ -509,20 +539,26 @@ def solve(record, *, prior, since, top_m, turned, inner, rock, patches, watch, l
     else:
         x, s, z = len(case.depth), case.shape[1], len(case.along)
         now = np.zeros(case.shape), dict(need={'x+': np.zeros((s, z)), 'z-': np.zeros((x, s)), 'z+': np.zeros((x, s))})
-    start, found, together = 0., {patch['key']: 0. for patch in patches}, {}
+    found, together = {patch['key']: 0. for patch in patches}, {}
     for patch in patches:
         together.setdefault(tuple(patch['window']), []).append(patch)
     # Speed and heating can jump at a restart even when the saved field is smooth.
-    # Keep the birth grid. Resolve the new transient from the interval boundary.
-    while start < 1:
-        size = max(_FIRST, start/2 if since == 0 else start)
-        end = min(1., start+size)
+    if ahead:
+        def calls():
+            for start, end in _spans(since):
+                for c in STAGES:
+                    yield from case.asks(start+c*(end-start))
+                if asks:
+                    yield from asks(case, start, end)
+        answers = ahead(calls())
+        case.inner = lambda *ask: next(answers)
+    for start, end in _spans(since):
         step = Step(case, start, end, now)
         step.solve(cancel)
         for window, some in together.items():
             _pass(window, some, step, found, cancel)
         if watch:
             watch(step)
-        now, start = (step.w[-1].copy(), step.data[-1]), end
+        now = step.w[-1].copy(), step.data[-1]
     return Solved({key: float(HEAT_CAPACITY)*heat for key, heat in found.items()},
                   dict(change=now[0], need=now[1]['need'], outer=course.end if course else top_m, degree=degree))

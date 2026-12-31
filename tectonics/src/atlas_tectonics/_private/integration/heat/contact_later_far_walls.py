@@ -316,15 +316,23 @@ def _rect_duffy_uv(d, rf, s_lo, s_hi, a_lo, a_hi, u_stages, n=16):
     return float(np.sum((duu[:, None]*dvv[None, :])*_kern_uv(d, rf, s_vec[:, None], a_vec[None, :], u_stages, ad=ad_v, bd=bd_v)))
 
 
-def _flux_jump_1st_order_drift(d, powers, u_stages, j_stages, t0, n_int, *, return_abs=False):
+_JUMP_CACHE_MAX_ENTRIES = 1024
+# Measured 1,024-entry dict + keys + ndarray headers/buffers ~= 3.68 MiB <= 4 MiB.
+JUMP_CACHE_BYTES = 4 << 20
+
+
+def _flux_jump_1st_order_drift(d, powers, u_stages, j_stages, t0, n_int, *, return_abs=False, jump_cache=None):
     """Exact 1st-order wall-jump flux perturbation around piecewise-constant drift U_k."""
     total = 0.0
     abs_total = 0.0
+    u_key = None if jump_cache is None else tuple(float(u) for u in u_stages)
+    t0_i = int(t0)
     for m in range(n_int):
         jm = j_stages[m]
         if jm == 0.0:
             continue
         right_k = _TRIG_DYAD_K
+        cut_stages = range(max(m, t0_i), n_int)
         grid_cache = {}
         for k in range(m+1):
             pk = powers[k]
@@ -335,19 +343,32 @@ def _flux_jump_1st_order_drift(d, powers, u_stages, j_stages, t0, n_int, *, retu
             if key not in grid_cache:
                 grid_cache[key] = _gl_trig_dyadic(m, 16, left_k=left_k, right_k=right_k)
             rs, drs = grid_cache[key]
-            for r, dr in zip(rs, drs, strict=True):
-                rf = float(r)
-                s0 = max(float(t0)-rf, 0.0)
-                s1 = float(n_int)-rf
-                if s1 <= s0:
-                    continue
-                s_cuts = [s0]+[float(j)-rf for j in range(m+1, n_int) if s0 < float(j)-rf < s1]+[s1]
-                a_lo = rf-min(rf, float(k+1))
-                a_hi = rf-float(k)
-                term = pk*sum(
-                    _rect_duffy_uv(d, rf, sa, sb, a_lo, a_hi, u_stages, 16)
-                    for sa, sb in zip(s_cuts[:-1], s_cuts[1:], strict=True)
-                )
+            cut_vecs = []
+            for j in cut_stages:
+                ckey = None if jump_cache is None else (float(d), u_key, m, k, j)
+                vec = None if jump_cache is None else jump_cache.get(ckey)
+                if vec is None:
+                    vec = np.fromiter(
+                        (
+                            _rect_duffy_uv(
+                                d, float(r),
+                                0.0 if j == m else float(j)-float(r),
+                                float(j+1)-float(r),
+                                float(r)-min(float(r), float(k+1)),
+                                float(r)-float(k),
+                                u_stages, 16,
+                            )
+                            for r in rs
+                        ),
+                        dtype=np.float64,
+                        count=len(rs),
+                    )
+                    if jump_cache is not None and len(jump_cache) < _JUMP_CACHE_MAX_ENTRIES:
+                        vec.setflags(write=False)
+                        jump_cache[ckey] = vec
+                cut_vecs.append(vec)
+            for dr, *vals in zip(drs, *cut_vecs, strict=True):
+                term = pk*sum(map(float, vals))
                 total += float(dr)*jm*term
                 abs_total += abs(float(dr)*jm*term)
     return (total, abs_total) if return_abs else total
@@ -730,7 +751,7 @@ def _oct_range(lo, hi, mid, step, half_idx):
     return (max(0.0, min(1.0, (lo-base)/step)), max(0.0, min(1.0, (hi-base)/step)))
 
 
-def _leaves_multi(stages, speeds_list, plates_list, axis, up, spans, entry_k, t0, n_int):
+def _leaves_multi(stages, speeds_list, plates_list, axis, up, spans, entry_k, t0, n_int, *, jump_cache=None):
     """Heating (K m^3) leaving one far-wall patch over [t0, n_int], and its error bound.
 
     Quadrature error on ``_flux_drift_exact``, ``_edge_drift_exact``, and
@@ -951,7 +972,8 @@ def _leaves_multi(stages, speeds_list, plates_list, axis, up, spans, entry_k, t0
             u_seq = [float(u[ip, iq]) for u in u3_stages]
             j_seq = [float(j[ip, iq]) for j in j3_stages]
             f_drift, f_drift_abs = _flux_drift_exact(d, power_stages, u_seq, t0, n_int, return_abs=True)
-            f_jump, f_jump_abs = _flux_jump_1st_order_drift(d, power_stages, u_seq, j_seq, t0, n_int, return_abs=True)
+            f_jump, f_jump_abs = _flux_jump_1st_order_drift(
+                d, power_stages, u_seq, j_seq, t0, n_int, return_abs=True, jump_cache=jump_cache)
             wt = float(w3[ip, iq])
             leaves_1d += wt*(f_drift+f_jump)
             leaves_abs += area*wt*(f_drift_abs+f_jump_abs)
@@ -1310,7 +1332,7 @@ class LaterBeyond:
     supporting piecewise-constant stage flows and per-stage plate velocity callables.
     """
 
-    def __init__(self, record, interior, prior_stages=(), *, turns=None, plates=None, entry_k=None):
+    def __init__(self, record, interior, prior_stages=(), *, turns=None, plates=None, entry_k=None, jump_cache=None):
         since = int(record['age'])
         if since <= 0:
             raise Refused('LaterBeyond requires age >= 1')
@@ -1347,6 +1369,7 @@ class LaterBeyond:
         else:
             raise Refused('plates must be a callable or sequence of since + 1 callables')
         self._speeds_list = None if self.plates_list is None else tuple(_speeds(st) for st in self.stages)
+        self._jump_cache = jump_cache
 
     def _place(self, patch):
         axis, up = 'xyz'.index(patch['wall'][0]), patch['wall'][1] == '+'
@@ -1374,6 +1397,7 @@ class LaterBeyond:
             self.entry_k or 0.0,
             t0,
             n_int,
+            jump_cache=self._jump_cache,
         )
         cap = float(HEAT_CAPACITY)
         return cap*heat, None if low and self.entry_k is None else cap*error
