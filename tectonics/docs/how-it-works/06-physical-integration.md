@@ -3049,6 +3049,20 @@ disagrees falls back to first order and is counted as
 `midpoint_flux_mismatch` or `midpoint_empty`. Agreement in volume doesn't
 bound the error in the face position.
 
+The opt-in method `conservative-plm-gl3-mi` also covers a moving interface between
+two cells of the same plate, with flow in one direction. Both cells must share the
+same interval, layer and voxel. The interface must be a `moving-ray-edge`. Atlas
+samples the crossing in the interface's own moving coordinates, at the same three
+times and with the same 1, 4 and 16 parts. `disk_annular_moments_scalar` supplies the
+area moments in 80-digit `Decimal`. The rock's motion relative to the interface sets
+the weight of each sample. Each sampled crossing is then rotated back by the donor
+plate's own motion, and those start positions are averaged with the same weights.
+The recorded displacement is the full distance from mean start to mean crossing. These
+estimates are labelled `gl3-moving-interface-v1`. The usual check that the crossing
+lies inside the face doesn't apply, because a moving interface has no single
+stationary outline. The receipt still sets the volume, and agreement in volume
+doesn't bound the error in either position.
+
 For a nonuniform heat field this method rounds outgoing heat density (or
 specific enthalpy when component masses are present) to binary64 where
 representable. Transit cells send every field at one volume mixture in the
@@ -3195,8 +3209,8 @@ its geometry, which has no tolerance:
 
 - **`implicit-upwind`:** most amounts go to the nearest step. Material volume goes up
   if the donor's concentration is at least 1 and down if it is below.
-- **`conservative-plm` and `conservative-plm-gl3`:** the new contents are worked out
-  from the exact amounts first. Each booked amount then goes up if the receiver's
+- **`conservative-plm`, `conservative-plm-gl3` and `conservative-plm-gl3-mi`:** the new
+  contents are worked out from the exact amounts first. Each booked amount then goes up if the receiver's
   residual is at least the donor's, and down if not. That never lowers the sum of the
   residuals' sizes, so a step that passed the check still passes.
 

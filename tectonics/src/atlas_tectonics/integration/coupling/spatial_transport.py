@@ -51,10 +51,13 @@ _FLOOR = Q(1, 2**1022)
 _SCHEMA_V1 = 'atlas.spatial-implicit-transport.v1'
 _SCHEMA_V2 = 'atlas.spatial-conservative-transport.v2'
 PLM_GL3 = 'conservative-plm-gl3'
-PLM_METHODS = ('conservative-plm', PLM_GL3)
+PLM_GL3_MI = 'conservative-plm-gl3-mi'
+GL3_METHODS = (PLM_GL3, PLM_GL3_MI)
+PLM_METHODS = ('conservative-plm', *GL3_METHODS)
 _METHODS = ('implicit-upwind', *PLM_METHODS)
 MIDPOINT = 'midpoint-annular-clip-v1'
 GL3 = 'gl3-annular-clip-v1'
+GL3_MI = 'gl3-moving-interface-v1'
 _MESH_SCHEMA = 'atlas.source-bound-exterior-thermal-mesh.v1'
 _LIMITER_BITS = 53
 _FALLBACK_REASONS = ('moving_interface', 'no_directed_flux_moment', 'missing_start_centre',
@@ -189,7 +192,7 @@ def _point_in_face(point_q, spec, exact):
     return all(a <= x <= b for a, x, b in zip(lo, point_q, hi, strict=True))
 
 
-def _resolve_face_centre(spec, exact, moment_method):
+def _resolve_face_centre(spec, exact, moment_method, *, allow_moving=False):
     """Return (centre_float3, disp_float3, fallback_reason) with zero invented threshold.
 
     Malformed internal face descriptions raise TectonicsError; fallback is used
@@ -201,6 +204,13 @@ def _resolve_face_centre(spec, exact, moment_method):
     if type(spec) is not dict:
         raise TectonicsError('transfer geometry entry must be a dict')
     kind = spec.get('kind')
+    if spec.get('moment_method') == GL3_MI:
+        if not allow_moving:
+            return None, None, 'no_directed_flux_moment'
+        # A crossing average spans orientations and has no stationary polygon.
+        centre = _vec3_exact(spec['face_centre_m'], exact)
+        displacement = _vec3_exact(spec['displacement_m'], exact)
+        return tuple(map(_project, centre)), tuple(map(_project, displacement)), None
     if kind == 'moving_interface':
         return None, None, 'moving_interface'
     if spec.get('moment_method') == moment_method:
@@ -1159,13 +1169,14 @@ class PreparedSpatialTransport:
         fallback_vols = {r: CarrySum(zero) for r in _FALLBACK_REASONS}
         fallback_subcounts = {r: 0 for r in _FALLBACK_SUBREASONS}
         fallback_subvols = {r: CarrySum(zero) for r in _FALLBACK_SUBREASONS}
-        gl3 = self._method == PLM_GL3
+        gl3 = self._method in GL3_METHODS
+        allow_moving = self._method == PLM_GL3_MI
         moment_method = GL3 if gl3 else MIDPOINT
 
         def resolve(spec):
-            xf, disp, reason = _resolve_face_centre(spec, exact, moment_method)
+            xf, disp, reason = _resolve_face_centre(spec, exact, moment_method, allow_moving=allow_moving)
             if reason is None:
-                if not gl3 or spec.get('moment_method') != GL3:
+                if not gl3 or spec.get('moment_method') not in (GL3, GL3_MI):
                     disp = tuple(0.5 * d for d in disp)
             return xf, disp, reason
 
@@ -1277,7 +1288,9 @@ class PreparedSpatialTransport:
                 'Stage 1 exact-point rule (u_n face enclosure excludes zero, exact matching-sign denominator enclosure, '
                 'coplanar polygon containment or collar_box bounds); or ' + (
                     'gl3-annular-clip-v1 receipt one-way rule (positive integrated flux, '
-                    '80-digit scalar moments, coplanar polygon containment)' if gl3 else
+                    '80-digit scalar moments, coplanar polygon containment)'
+                    + (f'; {GL3_MI} one-way signed flux, estimated crossing and start positions' if allow_moving else '')
+                    if gl3 else
                     'midpoint-annular-clip-v1 receipt one-way rule '
                     '(o_hi == 0, d_lo > 0, midpoint F_mid > 0, 80-digit scalar annular clip, coplanar polygon containment; '
                     'no cutoff)'
@@ -1285,6 +1298,8 @@ class PreparedSpatialTransport:
             ),
             reconstruction='distance-weighted constrained least-squares PLM (w=1/d^2, SVD rank with numpy eps*max(shape)*s0)',
             half_displacement_rule=(
+                'GL3 uses full displacement (moving interfaces use averaged crossing minus averaged start), exact points use half'
+                if allow_moving else
                 'GL3 uses full displacement at flux-weighted crossing time, exact points use half' if gl3 else
                 'x_f - 0.5 * displacement_m (exact for pure translation; discrete midpoint approximation for finite rotation)'
             ),
@@ -1295,7 +1310,7 @@ class PreparedSpatialTransport:
             limiter_bits=_LIMITER_BITS,
             option_a=True,
             inter_step_rounding=(
-                f'{PLM_GL3}: binary64 specific enthalpy (or heat density without components) at outflow or transit mixing, '
+                f'{self._method}: binary64 specific enthalpy (or heat density without components) at outflow or transit mixing, '
                 'then binary64 end concentrations; signed local accounts include both projections' if gl3 else
                 'single per-cell binary64 end concentration (v1 rule); exact_projection_accounts retains rounding only'
             ),
@@ -1677,7 +1692,7 @@ class PreparedSpatialTransport:
             return _sum_profile_bits(prof)
 
         heat = 'enthalpy_j'
-        gl3 = self._method == PLM_GL3
+        gl3 = self._method in GL3_METHODS
         temp_heat = gl3 and bool(comp_keys) and heat in field_names
         pass1_names = tuple(k for k in field_names if k != heat) if temp_heat else field_names
         pass1_spec_keys = tuple(k for k in spec_keys if k != heat) if temp_heat else spec_keys
@@ -2698,7 +2713,7 @@ class PreparedSpatialTransport:
                 state_id=state_id,
                 source_stage_id=source_stage_id,
                 cell_ids=list(self._keys),
-                method=('explicit conservative limited-slope FFSL-PLM (B=53, Option A, conservative-plm-gl3)'
+                method=(f'explicit conservative limited-slope FFSL-PLM (B=53, Option A, {self._method})'
                         if gl3 else 'explicit conservative limited-slope FFSL-PLM (B=53, Option A, single end-concentration rounding)'),
                 geometry_binding=plm['binding'],
                 exact_input_stocks={k: list(map(_enc, v)) for k, v in exact_old.items()},

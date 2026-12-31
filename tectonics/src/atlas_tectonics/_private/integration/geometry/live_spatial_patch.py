@@ -600,6 +600,14 @@ def open_record(holder):
     return None
 
 
+def receipt_projection(kind, names, face_names, moving_names):
+    if kind == 'component-fixed-voxel-face':
+        return names, face_names
+    if moving_names and kind == 'component-moving-radial-interface':
+        return (*names, *moving_names), ()
+    return (), ()
+
+
 class ReceiptSpan:
     """Borrowed only during joined transport. A missing surface starts one sparse scan."""
     def __init__(self, payload, first, last, budget, held):
@@ -650,7 +658,7 @@ class ReceiptSpan:
         except KeyError:
             return None
 
-    def receipt_fields(self, record, certificate, names, *, face_names=()):
+    def receipt_fields(self, record, certificate, names, *, face_names=(), moving_names=()):
         from atlas_tectonics._private.codecs import compact_restart_patch as codec
         self._ensure_spans(record, certificate)
         span = self.spans.get(certificate)
@@ -658,7 +666,7 @@ class ReceiptSpan:
             return None
         rec_view = self.view[span[0]:span[1]]
         top = codec.optional_member_spans(
-            rec_view, ('kind', 'normal_polynomial', 'face', *names), budget=self.budget,
+            rec_view, ('kind', 'normal_polynomial', 'face', *names, *moving_names), budget=self.budget,
         )
         if 'normal_polynomial' in top:
             return {'has_normal_polynomial': True}
@@ -668,7 +676,8 @@ class ReceiptSpan:
         ks, ke = kind_span
         with workspace(self.budget, 4096 + 16 * (ke - ks)):
             kind = json.loads(bytes(rec_view[ks:ke]))
-        if kind != 'component-fixed-voxel-face':
+        names, face_names = receipt_projection(kind, names, face_names, moving_names)
+        if not names and not face_names:
             return {'kind': kind}
         if any(name not in top for name in names) or (face_names and 'face' not in top):
             return None

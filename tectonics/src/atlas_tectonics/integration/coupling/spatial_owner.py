@@ -31,7 +31,8 @@ from atlas_tectonics.integration.heat.mimetic_heat import EXTREMUM, MimeticGeome
 from atlas_tectonics.integration.coupling.regional_inventory import ComponentRegistry, _width, _project
 from atlas_tectonics.integration.coupling.spatial_ale import SpatialALEGraph, close_spatial_ale
 from atlas_tectonics.integration.coupling.spatial_transport import (
-    GL3, MIDPOINT, PLM_GL3, PLM_METHODS, PreparedSpatialTransport, SpatialTransportResult,
+    GL3, GL3_METHODS, GL3_MI, MIDPOINT, PLM_GL3 as PLM_GL3, PLM_GL3_MI, PLM_METHODS,
+    PreparedSpatialTransport, SpatialTransportResult,
 )
 from atlas_tectonics.integration.coupling.spatial_reservoir import FiniteStockProposal, PreparedFiniteStocks
 from atlas_tectonics.regional.collar3d import RegionalCollarSourceFlowStage
@@ -228,9 +229,10 @@ _PLM_RECEIPT_NAMES = (
     'outward_volume_bounds_m3', 'inward_volume_bounds_m3',
 )
 _PLM_FACE_NAMES = ('origin_m', 'tangent_u', 'tangent_v', 'outward_normal', 'coordinate_bounds_m')
+_PLM_MOVING_NAMES = ('other_support_id', 'other_logical_cell_id', 'constraint_name')
 
 
-def _read_receipt(record, certificate, names, face_names):
+def _read_receipt(record, certificate, names, face_names, moving_names=()):
     from atlas_tectonics._private.codecs.record_views import RecordRef
 
     def native_receipt(table):
@@ -243,16 +245,15 @@ def _read_receipt(record, certificate, names, face_names):
                     pass
                 with receipt.field('kind') as member, member.export() as owned:
                     kind = owned.value
-                if kind != 'component-fixed-voxel-face':
-                    return {'kind': kind}
+                fields, face_fields = LIVE_SPATIAL.receipt_projection(kind, names, face_names, moving_names)
                 out = {'kind': kind}
-                for name in names:
+                for name in fields:
                     with receipt.field(name) as member, member.export() as owned:
                         out[name] = owned.value
-                if face_names:
+                if face_fields:
                     with receipt.field('face') as face_ref:
                         face_out = {}
-                        for fn in face_names:
+                        for fn in face_fields:
                             with face_ref.field(fn) as member, member.export() as owned:
                                 face_out[fn] = owned.value
                         out['face'] = face_out
@@ -273,7 +274,7 @@ def _read_receipt(record, certificate, names, face_names):
     if isinstance(table, RecordRef):
         return native_receipt(table)
     if type(table) is LIVE_SPATIAL.ReceiptSpan:
-        return table.receipt_fields(record, certificate, names, face_names=face_names)
+        return table.receipt_fields(record, certificate, names, face_names=face_names, moving_names=moving_names)
     receipt = table.get(certificate) if hasattr(table, 'get') else None
     if not hasattr(receipt, 'get'):
         return None
@@ -282,8 +283,7 @@ def _read_receipt(record, certificate, names, face_names):
     kind = receipt.get('kind')
     if kind is None:
         return None
-    if kind != 'component-fixed-voxel-face':
-        return {'kind': kind}
+    names, face_names = LIVE_SPATIAL.receipt_projection(kind, names, face_names, moving_names)
     if any(name not in receipt for name in names):
         return None
     out = {'kind': kind, **{name: receipt[name] for name in names}}
@@ -295,7 +295,89 @@ def _read_receipt(record, certificate, names, face_names):
     return out
 
 
-def _plm_geometry_provider(geometry, needed_transfers, *, differential_partition, volume_tolerance, budget, gl3=False):
+def _moving_flux_node(receipt, record, component, other, neighbour, layer, cell, omega, donor_sign):
+    """Prepare one directed chart. The receipt bounds volume. Both positions are estimates."""
+    from atlas_tectonics.integration.geometry import circular_moments as CM
+    from atlas_tectonics.integration.geometry import differential_geometry as G
+    from atlas_tectonics.integration.geometry import volume as V
+    from atlas_tectonics.integration.geometry import volume_overlap as O
+    from atlas_tectonics.integration.geometry import wall_measures as W
+
+    name = receipt['constraint_name']
+    raw = record['constraints']
+    face = raw[name]
+    decoded_face = G._decode_constraint_inputs(face, retain_history=False)
+    rays = decoded_face[1]
+    relative = [tuple(map(CM._dec, O._minus(omega, ray[2]))) for ray in rays]
+    inverse = tuple(-q for q in omega)
+    cuts = {}                                       # a cut that both sides share is clipped once
+    for key, sign in component['constraints']:
+        if key == name:
+            direction = -donor_sign * sign
+        else:
+            cuts[(G._decode_constraint_inputs(raw[key], retain_history=False), sign)] = None
+    plane = G._support_plane(receipt['support_id'], name, face, decoded=decoded_face)
+    for key, sign in neighbour['constraints']:
+        item = other['constraints'][key]
+        if item is face:
+            continue
+        decoded = G._decode_constraint_inputs(item, retain_history=False)
+        entry = (decoded, sign)
+        if entry in cuts:
+            continue
+        match = G._support_plane(receipt['other_support_id'], key, item, decoded=decoded)
+        if match is not None and match[0] == plane[0]:
+            continue
+        cuts[entry] = None
+    planes = O._box_planes(cell)
+    radius = layer.top_radius_m
+    outer, inner = radius ** 2, layer.bottom_radius_m ** 2
+    half_square = ((radius, Q(0)), (radius, radius), (-radius, radius), (-radius, Q(0)))
+
+    def node(time, weight, arena):
+        a, b = (tuple(CM._dec((lo + hi) / 2) for lo, hi in G._eval_decoded_ray(ray, time, time, 10, arena))
+                for ray in rays)
+        normal = V._cross(a, b)
+        length = V._dot(a, a).sqrt()
+        jac = V._dot(normal, normal).sqrt()
+        if not length or not jac:
+            return
+        e1 = tuple(x / length for x in a)
+        e2 = V._cross(tuple(x / jac for x in normal), e1)
+        b1 = V._dot(b, e1)
+        u, v = tuple(map(Q, e1)), tuple(map(Q, e2))
+        poly = W._clip2(half_square, (Q(jac / length), -Q(b1), Q(0)), arena)
+        for cut, sign in cuts:
+            box, offset = G._eval_decoded_constraint(cut, time, time, 10, arena)
+            m = tuple((lo + hi) / 2 for lo, hi in box)
+            poly = W._clip2(poly, (sign * O._dot(m, u), sign * O._dot(m, v), -sign * offset), arena)
+            if not poly:
+                return
+        for voxel in planes:
+            m = voxel[:3]
+            poly = W._clip2(poly, (-O._dot(m, u), -O._dot(m, v), voxel[3]), arena)
+            if not poly:
+                return
+        arena._retain(65536 + 16 * _width((poly, outer, inner, time, u, v)) + 2048 * len(poly),
+                      category='plm-decimal-moments')
+        area, mx, my, mxx, mxy, myy = CM.disk_annular_moments_scalar(poly, outer, inner)
+        if area <= 0:
+            return
+        ca = V._dot(V._cross(relative[0], a), normal)
+        cb = V._dot(V._cross(relative[1], b), normal)
+        cu = direction * ca / (length * jac)
+        cv = direction * (length * cb - ca * b1) / (jac * jac)
+        mu = weight * (cu * mxx + cv * mxy)
+        mv = weight * (cu * mxy + cv * myy)
+        crossing = tuple(mu * x + mv * y for x, y in zip(e1, e2, strict=True))
+        start, _ = W._rotated_normal(tuple(map(Q, crossing)), inverse, time, time, level=10, arena=arena)
+        return weight * (cu * mx + cv * my), crossing, tuple(map(CM._dec, start))
+
+    return node
+
+
+def _plm_geometry_provider(geometry, needed_transfers, *, differential_partition, volume_tolerance, budget,
+                           gl3=False, moving_interfaces=False):
     """Each moving face's flux centre. Its estimated volume may differ from the recorded one by ``volume_tolerance``
     (relative) beyond the record's own bounds; otherwise the face falls back to first order."""
     from decimal import Decimal, localcontext
@@ -326,7 +408,8 @@ def _plm_geometry_provider(geometry, needed_transfers, *, differential_partition
             if type(cert) is not str:
                 yield fi, fid, None, 'no_receipt'
                 continue
-            receipt = _read_receipt(geometry, cert, _PLM_RECEIPT_NAMES, _PLM_FACE_NAMES)
+            receipt = _read_receipt(geometry, cert, _PLM_RECEIPT_NAMES, _PLM_FACE_NAMES,
+                                    _PLM_MOVING_NAMES if moving_interfaces else ())
             if receipt is None:
                 yield fi, fid, None, 'no_receipt'
                 continue
@@ -334,10 +417,11 @@ def _plm_geometry_provider(geometry, needed_transfers, *, differential_partition
                 yield fi, fid, None, 'native_contact'
                 continue
             kind = receipt.get('kind')
-            if kind == 'component-moving-radial-interface':
+            interface = kind == 'component-moving-radial-interface'
+            if interface and (not moving_interfaces or receipt['other_support_id'] is None):
                 yield fi, fid, None, 'moving_interface'
                 continue
-            if kind != 'component-fixed-voxel-face':
+            if not interface and kind != 'component-fixed-voxel-face':
                 yield fi, fid, None, 'no_directed_flux_moment'
                 continue
             logical_cell_id = receipt['logical_cell_id']
@@ -345,7 +429,7 @@ def _plm_geometry_provider(geometry, needed_transfers, *, differential_partition
                 s = 1
                 d_bounds = receipt['outward_volume_bounds_m3']
                 o_bounds = receipt['inward_volume_bounds_m3']
-            elif logical_cell_id == receiver:
+            elif (receipt['other_logical_cell_id'] == donor if interface else logical_cell_id == receiver):
                 s = -1
                 d_bounds = receipt['inward_volume_bounds_m3']
                 o_bounds = receipt['outward_volume_bounds_m3']
@@ -365,22 +449,38 @@ def _plm_geometry_provider(geometry, needed_transfers, *, differential_partition
                 yield fi, fid, None, 'no_partition'
                 continue
             support_id = receipt['support_id']
-            if has_support_index:
-                support_idx = compact_view.support_index(support_id)
-            else:
-                if plain_support_map is None:
-                    stream_stack.enter_context(
-                        LIVE_SPATIAL.workspace(budget, 65536 + 256 * len(supports))
-                    )
-                    plain_support_map = {sup.support_id: idx for idx, sup in enumerate(supports)}
-                support_idx = plain_support_map.get(support_id)
+            if not has_support_index and plain_support_map is None:
+                stream_stack.enter_context(
+                    LIVE_SPATIAL.workspace(budget, 65536 + 256 * len(supports))
+                )
+                plain_support_map = {sup.support_id: idx for idx, sup in enumerate(supports)}
+            lookup = compact_view.support_index if has_support_index else plain_support_map.get
+            support_idx = lookup(support_id)
             if support_idx is None:
                 yield fi, fid, None, 'missing_support'
                 continue
             support = supports[support_idx]
-            record_sup, component, layer, _cell = G._support_component(support, logical_cell_id, budget)
+            if not interface:
+                record_sup, component, layer, _cell = G._support_component(support, logical_cell_id, budget)
+            else:
+                kept = G._support_kept(support)
+                record_sup, component, layer, _cell = G._unpack_support_component(kept, logical_cell_id, budget)
+                other_id = receipt['other_support_id']
+                if other_id != support_id:
+                    other_idx = lookup(other_id)
+                    if other_idx is None:
+                        kept = record_sup = component = layer = _cell = support = None
+                        yield fi, fid, None, 'missing_support'
+                        continue
+                    kept = G._support_kept(supports[other_idx])
+                other, cells = kept
+                neighbour = G._find_component(cells, receipt['other_logical_cell_id'])
+                cells = None
+                if neighbour is None:
+                    component = other = None
+                kept = None
             if component is None:
-                record_sup = layer = _cell = support = None
+                record_sup = layer = _cell = support = other = neighbour = None
                 yield fi, fid, None, 'missing_support'
                 continue
             if support_id in support_motion:
@@ -395,49 +495,68 @@ def _plm_geometry_provider(geometry, needed_transfers, *, differential_partition
                 motion_bytes += 4096 + 8 * _width((omega_d, dt))
                 motion_lease.resize(motion_bytes)
                 support_motion[support_id] = (omega_d, dt)
-            face_raw = receipt['face']
+            face_raw = receipt['constraint_name'] if interface else receipt['face']
+            if interface and record_sup['constraints'][face_raw]['kind'] != 'moving-ray-edge':
+                other = neighbour = record_sup = component = layer = _cell = support = None
+                yield fi, fid, None, 'moving_interface'
+                continue
             face_bytes = 65536 + 16 * _width((face_raw, d_bounds, o_bounds, omega_d, dt))
             face_lease.resize(face_bytes)
             spec = None
             skip_reason = None
             try:
-                origin_q = G._load_vec(face_raw['origin_m'])
-                eu_q = G._load_vec(face_raw['tangent_u'])
-                ev_q = G._load_vec(face_raw['tangent_v'])
-                n_q = G._load_vec(face_raw['outward_normal'])
-                bounds_q = tuple((W._decode(b[0]), W._decode(b[1])) for b in face_raw['coordinate_bounds_m'])
-                face_tuple = (origin_q, eu_q, ev_q, n_q, bounds_q)
-                a, b, _c = W._wall_velocities(face_tuple, omega_d)
-                a_t, b_t = s * a, s * b
-                shift = (O._dot(origin_q, eu_q), O._dot(origin_q, ev_q))
-                offset2 = O._dot(origin_q, n_q) ** 2
-                outer_r2 = layer.top_radius_m ** 2 - offset2
-                inner_r2 = layer.bottom_radius_m ** 2 - offset2
                 raw = record_sup['constraints']
                 cuts = component['constraints']
                 cut_bytes = 2 * sum(_width(raw[name]) for name, _ in cuts)
+                if interface:
+                    cut_bytes += 2 * sum(_width(other['constraints'][name]) for name, _ in neighbour['constraints'])
                 with _workspace(budget, cut_bytes, 'plm-face-constraints'), localcontext() as ctx:
-                    constraints = [(G._decode_constraint_inputs(raw[name], retain_history=False), sign)
-                                   for name, sign in cuts]
-                    # A stationary cut has the same moments at every node.
-                    rule = ((Decimal('.5'), 18),)
-                    moving = gl3 and any(c[0] != 'fixed-plane' for c, _ in constraints)
-                    if moving:
-                        rule = ((first_share, 5), *((share, 8) for share, _ in rule), (last_share, 5))
                     ctx.prec = 80
+                    if interface:
+                        node = _moving_flux_node(receipt, record_sup, component, other, neighbour, layer, _cell, omega_d, s)
+                        moving = True
+                    else:
+                        origin_q = G._load_vec(face_raw['origin_m'])
+                        eu_q = G._load_vec(face_raw['tangent_u'])
+                        ev_q = G._load_vec(face_raw['tangent_v'])
+                        n_q = G._load_vec(face_raw['outward_normal'])
+                        bounds_q = tuple((W._decode(b[0]), W._decode(b[1])) for b in face_raw['coordinate_bounds_m'])
+                        face_tuple = (origin_q, eu_q, ev_q, n_q, bounds_q)
+                        a, b, _c = W._wall_velocities(face_tuple, omega_d)
+                        a_t, b_t = s * a, s * b
+                        shift = (O._dot(origin_q, eu_q), O._dot(origin_q, ev_q))
+                        offset2 = O._dot(origin_q, n_q) ** 2
+                        outer_r2 = layer.top_radius_m ** 2 - offset2
+                        inner_r2 = layer.bottom_radius_m ** 2 - offset2
+                        constraints = [(G._decode_constraint_inputs(raw[name], retain_history=False), sign)
+                                       for name, sign in cuts]
+                        moving = gl3 and any(c[0] != 'fixed-plane' for c, _ in constraints)
+                        a_d, b_d = CM._dec(a_t), CM._dec(b_t)
+                        sx, sy = map(CM._dec, shift)
+                    rule = ((first_share, 5), (Decimal('.5'), 8), (last_share, 5)) if moving else ((Decimal('.5'), 18),)
                     dt_d = CM._dec(dt)
                     lo, hi = CM._dec(d_lo), CM._dec(d_hi)
                     mid = (lo + hi) / 2
                     allowed = mid * tolerance + (hi - lo) / 2
-                    a_d, b_d = CM._dec(a_t), CM._dec(b_t)
-                    sx, sy = map(CM._dec, shift)
                     # A cut that enters or leaves the face during the step bends its flow in time: take shorter panels.
                     for panels in (1, 4, 16) if moving else (1,):
                         flux = mu = mv = mt = Decimal(0)
+                        if interface:
+                            crossing = [flux] * 3
+                            start = [flux] * 3
                         for panel, (share, weight) in product(range(panels), rule):
                             share = (panel + share) / panels
                             time = dt * Q(share)
                             with B._Arena(budget) as arena:
+                                if interface:
+                                    sample = node(time, weight, arena)
+                                    if sample is not None:
+                                        flux += sample[0]
+                                        for axis in range(3):
+                                            crossing[axis] += sample[1][axis]
+                                            start[axis] += sample[2][axis]
+                                    sample = None
+                                    continue
                                 poly = W._rectangle(bounds_q)
                                 for constraint, sign in constraints:
                                     box, offset = G._eval_decoded_constraint(constraint, time, time, 10, arena)
@@ -471,12 +590,21 @@ def _plm_geometry_provider(geometry, needed_transfers, *, differential_partition
                                 mu += weight * (a_d * mxx + b_d * mxy) - sx * f
                                 mv += weight * (a_d * mxy + b_d * myy) - sy * f
                                 mt += share * f
-                        if not gl3 or abs(dt_d * flux / (18 * panels) - mid) <= allowed:
+                        if not interface and not gl3:
+                            break
+                        if (not interface or flux > 0) and abs(dt_d * flux / (18 * panels) - mid) <= allowed:
                             break
                     else:
                         skip_reason = 'midpoint_flux_mismatch'
                     if flux <= 0:
                         skip_reason = 'midpoint_empty'
+                    elif skip_reason is None and interface:
+                        x_f = tuple(Q(float(q / flux)) for q in crossing)
+                        x_start = tuple(Q(float(q / flux)) for q in start)
+                        disp_q = tuple(x - y for x, y in zip(x_f, x_start, strict=True))
+                        face_lease.resize(max(face_bytes, 65536 + 32 * _width((x_f, disp_q))))
+                        spec = dict(moment_method=GL3_MI, face_centre_m=[_enc(q) for q in x_f],
+                                    displacement_m=[_enc(q) for q in disp_q])
                     elif skip_reason is None:
                         u_c_q, v_c_q = Q(float(mu / flux)), Q(float(mv / flux))
                         rotation_time = Q(float(dt_d * mt / flux)) if gl3 else dt
@@ -501,6 +629,7 @@ def _plm_geometry_provider(geometry, needed_transfers, *, differential_partition
                                 displacement_m=[_enc(q) for q in disp_q],
                             )
                     # Drop the last loop aliases as well as the list before releasing the workspace.
+                    node = other = neighbour = None
                     arena = centred = poly = constraints = constraint = box = offset = normal = line = None
                 raw = cuts = None
                 record_sup = component = layer = _cell = support = receipt = None
@@ -953,7 +1082,7 @@ class PreparedSpatialOwner:
 
             save_contract = (
                 TRANSPORT_GL3_TEMP_SAVE_CONTRACT
-                if (self._definition['method'] == PLM_GL3
+                if (self._definition['method'] in GL3_METHODS
                     and self._component_count > 0
                     and 'enthalpy_j' in self._names)
                 else TRANSPORT_SAVE_CONTRACT
@@ -1010,7 +1139,7 @@ class PreparedSpatialOwner:
                                 differential_partition=differential_partition,
                                 # The run's allowance between two calculations of the same volume.
                                 volume_tolerance=_q(self._measure_policy['max_relative_rebase']),
-                                budget=self._budget, gl3=method == PLM_GL3,
+                                budget=self._budget, gl3=method in GL3_METHODS, moving_interfaces=method == PLM_GL3_MI,
                             ),
                             cancel=cancel,
                         ) if method in PLM_METHODS else {}

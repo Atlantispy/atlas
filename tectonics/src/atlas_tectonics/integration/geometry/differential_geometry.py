@@ -2433,6 +2433,10 @@ def _retained_key_bytes(value):
 
 def _interface_identity(constraint, *, _plane=None, _memo=None):
     identity = _plane_identity(constraint) if _memo is None else _cached_plane_identity(_plane, constraint, *_memo)
+    return _oriented_interface_identity(constraint, identity)
+
+
+def _oriented_interface_identity(constraint, identity):
     if identity is not None:
         return ('rigid', identity[0]), identity[1]
     if constraint['kind'] == 'moving-ray-edge':
@@ -2445,8 +2449,21 @@ def _interface_identity(constraint, *, _plane=None, _memo=None):
 _last_planes = None, {}     # the last support asked about, and its planes by constraint name
 
 
-def _support_plane(support_id, name, constraint):
+def _decoded_plane_key(decoded):
+    """Adapt point boxes from _decode_constraint_inputs to _rigid_plane_path without retaining histories."""
+    kind = decoded[0]
+    if kind == 'moving-ray-edge':
+        return 3, tuple((tuple(lo for lo, _ in vector), omega, prior) for vector, prior, omega in decoded[1])
+    if kind == 'snapshot-rotated':
+        return 2, decoded[1], decoded[3], _decoded_plane_key(decoded[2])
+    return _KEY_KINDS.index(kind), tuple(lo for lo, _ in decoded[1]), decoded[2]
+
+
+def _support_plane(support_id, name, constraint, *, decoded=None):
     """_interface_identity of a support's constraint. All contacts of a support follow each other, so one is held."""
+    if decoded is not None:
+        path = _rigid_plane_path(None, decoded_key=_decoded_plane_key(decoded))
+        return _oriented_interface_identity(constraint, None if path is None else _plane_path_identity(path))
     global _last_planes
     held, planes = _last_planes
     if held != support_id:
