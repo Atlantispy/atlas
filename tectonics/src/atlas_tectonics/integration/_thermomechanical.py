@@ -20,7 +20,7 @@ from . import _weakening as weakening
 
 REST = dict(rate=0., velocity_m_s=0., x=None, force=0., drive_power_w_m=0., drag_power_w_m=0., creep_power_w_m=0.,
             plastic_power_w_m=0., work=0., creep_work=0., plastic_work=0., heat=0., stored=0., force_relative=0.,
-            power_relative=0., same_stress=True, evaluations=0, iterations=0)
+            power_relative=0., evaluations=0, iterations=0)
 
 
 def expired(deadline):
@@ -42,27 +42,16 @@ def departure(theta0, size):
 def stage(prep, law, kappa, drive, fractions, *, warm=None, deadline=None):
     """Solve F = D v + F_column(v/width, kappa) at this preparation, then take heat from that same state.
 
-    The retained motion.solve finds the rate. The retained heat.mechanics re-evaluates the same
-    preparation, history and rate, starting from the root's log-stresses, and returns the pointwise
-    source in W/m^2 per control volume (quadrature width already included). Zero drive is exact rest:
-    no mechanics call, zero source and zero history rate. ``warm`` is an initial guess only.
+    heat.deposit uses the stress and rates from motion.solve to give W/m^2 per control volume,
+    including quadrature width. Zero drive gives exact rest, zero source and zero history rate.
+    ``warm`` is an initial guess only.
     """
     root = motion.solve(prep, law, kappa, drive, warm=warm, deadline=deadline)
     if root["rate"] == 0:
         zero = weakening.frozen(np.zeros(prep.size))
         return dict(REST, source=zero, kdot=zero, plastic_rate=zero)
-    mech = heat.mechanics(prep, law, kappa, root["rate"], root["x"], fractions)
-    width = drive.width_m
-    creep_power, plastic_power = width*mech["creep_work"], width*mech["plastic_work"]
-    drive_power, drag_power = root["drive_power_w_m"], root["drag_power_w_m"]
-    return dict(rate=root["rate"], velocity_m_s=root["velocity_m_s"], x=root["x"], force=mech["force"],
-                drive_power_w_m=drive_power, drag_power_w_m=drag_power, creep_power_w_m=creep_power,
-                plastic_power_w_m=plastic_power, work=mech["work"], creep_work=mech["creep_work"],
-                plastic_work=mech["plastic_work"], heat=mech["heat"], stored=mech["stored"], source=mech["source"],
-                kdot=mech["kdot"], plastic_rate=mech["plastic_rate"], force_relative=root["force_relative"],
-                power_relative=abs(drive_power-drag_power-creep_power-plastic_power)/drive_power,
-                same_stress=bool(np.array_equal(mech["stress"], root["stress"])),
-                evaluations=root["evaluations"], iterations=root["iterations"]+mech["iterations"])
+    solved = heat.deposit(prep, root, fractions)
+    return {name: solved[name] for name in (*REST, "source", "kdot", "plastic_rate")}
 
 
 def note(stats, s):
@@ -72,7 +61,6 @@ def note(stats, s):
     stats["min_source_w_m2"] = min(stats["min_source_w_m2"], float(np.min(s["source"])))
     stats["min_dissipation_w_m"] = min(stats["min_dissipation_w_m"], s["drag_power_w_m"], s["creep_power_w_m"],
                                        s["plastic_power_w_m"])
-    stats["restress_mismatches"] += int(not s["same_stress"])
     stats["evaluations"] += s["evaluations"]
     stats["iterations"] += s["iterations"]
     stats["stages"] += 1

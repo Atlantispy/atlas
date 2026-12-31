@@ -376,7 +376,6 @@ def adapter_control(spec, weak, deadline=None):
     law = weakening.law_of(weak)
     kappa = weakening.initial_history(base, weak)
     rate = weak["campaign"]["rate_s"]
-    reviewed = weakening.respond(base, law, kappa, rate)
     ours = mechanics(same, law, kappa, rate, None, (1., 1.))
     perturbed = np.array(base.temperature_k)+37.*np.sin(np.arange(base.size))
     moved = arr.at(perturbed)
@@ -395,8 +394,6 @@ def adapter_control(spec, weak, deadline=None):
         same_temperature_bitwise=np.array_equal(same.log_c, base.log_c) and np.array_equal(same.volume_rt, base.volume_rt),
         perturbed_matches_kernel_bitwise=kernel_equal,
         new_state_new_fingerprint=moved.fingerprint != same.fingerprint != base.fingerprint,
-        mechanics_equal_reviewed_respond=all(ours[k] == reviewed[k] for k in ("force", "work", "creep_work", "plastic_work"))
-        and np.array_equal(ours["stress"], reviewed["stress"]) and np.array_equal(ours["kdot"], reviewed["kdot"]),
         heat_equals_work=relative_change(heat_sum, ours["work"]) <= spec["policy"]["work_heat_relative"],
         prepared_arrays_immutable=not moved.log_c.flags.writeable and not thermal.capacity.flags.writeable)
     return verdict(checks, points=base.size, heat_minus_work_relative=relative_change(heat_sum, ours["work"]))

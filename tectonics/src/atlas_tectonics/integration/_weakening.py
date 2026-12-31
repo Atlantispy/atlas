@@ -383,12 +383,12 @@ def respond(prep, law, kappa, rate, guess=None):
     kappa = history_array(prep, kappa)
     local = stresses(prep, law.factors(kappa), rate, guess)
     w, s = prep.weight, local["stress"]
-    force = math.copysign(math.fsum(2*w*s), rate)
+    load = 2*w*s
+    force = math.copysign(math.fsum(load), rate)
     work = force*rate
-    creep_work = math.fsum(2*w*s*local["creep_rate"])
-    plastic_work = math.fsum(2*w*s*local["plastic_rate"])
-    residual = abs(creep_work+plastic_work-work)/work
+    creep_work = math.fsum(load*local["creep_rate"])
+    plastic_work = math.fsum(load*local["plastic_rate"])
     return dict(rate=rate, force=force, dforce=math.fsum(2*w*local["tangent"]), work=work,
-                creep_work=creep_work, plastic_work=plastic_work, work_residual=residual,
+                creep_work=creep_work, plastic_work=plastic_work, creep_rate=local["creep_rate"],
                 stress=s, x=local["x"], kdot=2*local["plastic_rate"], plastic_rate=local["plastic_rate"],
                 yield_pa=local["yield_pa"], iterations=local["iterations"])

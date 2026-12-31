@@ -2,8 +2,8 @@
 
 One control volume per mechanical Gauss point with series interface resistance and a discrete steady reference;
 exact modal (ETD2) conduction; the column kernel's own Arrhenius terms rebuilt at a new temperature; and the reviewed
-stress solve returning creep plus plastic heat deposited once per control volume. Moved without change from
-tools/check_i01_column_heat.py, which re-exports these same objects and keeps its supplied-rate evolution,
+stress solution supplying creep and plastic heat once per control volume. Moving stages reuse the motion
+solution. tools/check/check_i01_column_heat.py keeps its supplied-rate evolution,
 analytical oracles, case loading and campaign.
 SPDX-License-Identifier: AGPL-3.0-only
 """
@@ -399,23 +399,21 @@ class ArrheniusUpdate:
                                    volume_rt=frozen(vrt), fingerprint=digest)
 
 
-def mechanics(prep, law, kappa, rate, guess, fractions):
-    """The reviewed stress solve and column sums, plus once-only heat deposition per control volume."""
-    kappa = weakening.history_array(prep, kappa)
-    local = weakening.stresses(prep, law.factors(kappa), rate, guess)
-    w, s = prep.weight, local["stress"]
-    force = math.copysign(math.fsum(2*w*s), rate)
-    work = force*rate
-    creep_work = math.fsum(2*w*s*local["creep_rate"])
-    plastic_work = math.fsum(2*w*s*local["plastic_rate"])
-    if abs(creep_work+plastic_work-work)/work > 2*TOL:
-        raise ValueError("constitutive work partition failed")
+def deposit(prep, solved, fractions):
+    """Partition the solved work and return W/m^2 per control volume, depth weights included.
+
+    weakening.stresses resolves each point to TOL or assigns the nonnegative
+    remainder to plastic flow at the resolution limit, subject to rounding.
+    """
     fc, fp = fractions
-    source = w*2*s*(fc*local["creep_rate"]+fp*local["plastic_rate"])      # W/m^2 per control volume
-    return dict(rate=rate, force=force, work=work, creep_work=creep_work, plastic_work=plastic_work,
-                heat=fc*creep_work+fp*plastic_work, stored=(1-fc)*creep_work+(1-fp)*plastic_work,
-                source=source, stress=s, x=local["x"], kdot=2*local["plastic_rate"],
-                plastic_rate=local["plastic_rate"], iterations=local["iterations"])
+    creep_work, plastic_work = solved["creep_work"], solved["plastic_work"]
+    source = prep.weight*2*solved["stress"]*(fc*solved["creep_rate"]+fp*solved["plastic_rate"])
+    return dict(solved, heat=fc*creep_work+fp*plastic_work,
+                stored=(1-fc)*creep_work+(1-fp)*plastic_work, source=source)
+
+
+def mechanics(prep, law, kappa, rate, guess, fractions):
+    return deposit(prep, weakening.respond(prep, law, kappa, rate, guess), fractions)
 
 
 def heat_fractions(fractions):

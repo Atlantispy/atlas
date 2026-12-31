@@ -58,6 +58,8 @@ MAX_TEMPERATURE_STEP_K = _evolution.MAX_TEMPERATURE_STEP_K
 MAX_LAYERS, MAX_ORDER = _kernel.POLICY['max_layers'], _kernel.POLICY['max_order']
 STAGE_ACCOUNTS = tuple(name for name, _ in _evolution.STAGE_ACCOUNTS)
 THERMAL_ACCOUNTS = _evolution.THERMAL_ACCOUNTS
+# Older histories can have nonzero restress_mismatches. Keep the count and
+# its meaning in the state identity even though new stages never increment it.
 COUNTERS = ('stages', 'evaluations', 'iterations', 'restress_mismatches')
 # A-15: the warm-start dependent counters (_COUNTER_MEANINGS) leave column_state_id; the record keeps them.
 COLUMN_EFFORT = _paths('counters.evaluations', 'counters.iterations')
@@ -1240,7 +1242,7 @@ _COLUMN_KEYS = frozenset(('schema', 'route', 'semantics', *_SCALARS, 'accounts_j
 def _consistent(settings, reference, scalars, accounts, worst, theta, theta0):
     """Relations the retained step enforces on every accepted state, checked before a record is restored or published.
 
-    Each follows from the engine lines cited; only the power cap adds a margin beyond them (see Power balance).
+    The saved power balance and work partition both include margins beyond the stage estimates below.
     Lines cited are those of this candidate. Every stage account is accumulated with the same positive stage weights
     lam^-2/(lam_n^-2 + lam_a^-2) (integration_evolution.clock:145-153, advance:604-605), so a relation between the
     powers of each stage carries over to the accounts up to rounding: ``rounding`` = 32 (n+2) u of the terms' total,
@@ -1255,25 +1257,20 @@ def _consistent(settings, reference, scalars, accounts, worst, theta, theta0):
       extrema are 0.
     - A nonzero drive moves every stage in its direction (solve:116, x in (0, 1]): the start velocity has the drive's
       sign; the balanced column force has it too and is no larger than the drive within twice the solver's force
-      tolerance (solve:114, _integration_heat.mechanics:356); every stage account is nonnegative; and the first step
+      tolerance (_motion.solve, _weakening.respond). Every stage account is nonnegative, and the first step
       alone moves the edge by at least dt |v_start|/(1 + lo^-2) (its first weight, with lam_n = 1 and lam_a >= lo) and
       books F times that as drive work, a bound that vanishes only where it would underflow.
     - Drive work is F times the displacement, both accumulating the same F v increments (advance:571, 604), within
       rounding.
-    - Power balance: the motion solve refuses a stage whose power residual |drive - drag - creep - plastic|/drive
-      exceeds 2e-10 (solve:122). The residual recorded for a stage (_integration_thermomechanical.stage:65) is that
-      same residual whenever the heat re-evaluation reproduces the motion's stresses, as it does by starting from them
-      at the same rate and stopping at its first evaluation (_integration_weakening.stresses:289-296); a stage where it
-      does not is counted in restress_mismatches, and the engine does not bound its residual. max_power_relative is
-      held to 2e-10 + 8 TOL, the motion's bound plus a margin for such a stage that is not a derived bound, and the
-      accounts, which also include the head stage a new process solves again from its carried guess (not recorded),
-      balance within that
-      bound times the drive work, within rounding. A genuine state could exceed the cap only through such a stage;
-      Ledger.commit would then refuse it rather than publish it.
-    - Work partition: each stage's creep plus plastic work lies within 2 TOL of its column work
-      (_integration_heat.mechanics:360), so |column - creep - plastic| <= 2 TOL column, within rounding.
-    - Heat: each stage books heat = fc creep + fp plastic and stored = (1-fc) creep + (1-fp) plastic
-      (mechanics:365), so heat + stored = creep + plastic and heat = fc creep + fp plastic, within rounding.
+    - Power balance: let x and c be the drag and column fractions of the drive magnitude. _motion.solve enforces
+      |1 - x - c| <= FORCE_TOL, so c <= 1 + FORCE_TOL - x. Using the same solved stress for heat gives a relative
+      power residual at most FORCE_TOL + TOL*(1 + FORCE_TOL), about 1.2e-10 up to rounding. This is an estimate.
+      The saved work accounts retain their relative allowance of 2e-10 + 8 TOL (3.6e-10), plus rounding.
+    - Work partition: _weakening.stresses resolves each point to TOL (2e-11) or assigns plastic flow the
+      nonnegative remainder at the stress resolution limit. Weighting by positive depth weights and stress
+      gives |column - creep - plastic| <= TOL*column up to rounding. Saved accounts allow 2 TOL plus rounding.
+    - Heat: heat.deposit books heat = fc creep + fp plastic and stored = (1-fc) creep + (1-fp) plastic,
+      so heat + stored = creep + plastic within rounding.
     - Thermal change: each step books w0 fsum(C (theta_new - theta)) (advance:600), which telescopes to
       w0 sum(C (theta - theta0)); every departure lies inside the temperature window, so the accumulated rounding is at
       most 32 (n+2) u w0 sum(C B), B the larger distance from the steady temperature to a window edge.

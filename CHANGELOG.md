@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev815 - 2026-12-31
+
+### Changed
+
+- Column heating now uses the stress that balanced the driving force, instead of solving for it again. Results can differ slightly where the two solves did not match. (#138)
+- The long-duration notes now cover other durations, stronger weakening, other starting histories, shortening and geometry feedback, with errors at three step counts. (#138)
+
 ## 0.1.0.dev814 - 2026-12-31
 
 ### Changed

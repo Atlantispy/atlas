@@ -120,8 +120,8 @@ contradict those relations, which establish consistency, not authorship, and
 `Ledger.commit` applies the same relations to every state before it publishes it, so
 the engine never publishes a state that breaks them (restoration's range checks and
 record reproduction are not repeated at commit). Every relation follows from what the
-engine enforces on each step, and the check cites the engine lines
-(`integration_state._consistent`); only the power cap adds a margin beyond them:
+engine enforces on each step. The saved power balance and work partition
+both include margins in `integration_state._consistent`.
 
 - the displacement is the width's change `w0(λ − 1)` (to 1e-9 of the width), and the
   booked log-strain quadrature does not exceed the log-strain path (equal for a
@@ -134,18 +134,14 @@ engine enforces on each step, and the check cites the engine lines
   solver's force tolerance; every work account is nonnegative; and the first step
   alone moves the edge by at least `dt |v_start| / (1 + lo⁻²)` and books the force
   times that as drive work (a bound that vanishes only where it would underflow);
-- the drive work is the force times the displacement; drive, drag, creep and plastic
-  work balance within `2e-10 + 8 TOL` of the drive work (3.6e-10 with the retained
-  stress tolerance `TOL` of 2e-11), and the recorded power residual lies within that
-  bound. 2e-10 is the motion solver's enforced power bound, which a stage's recorded
-  residual meets whenever its heat re-evaluation reproduces the motion's stresses: it
-  starts from them and stops at its first evaluation, and verification found no stage
-  that did otherwise (about 3,900 randomised stage solves and every measured history).
-  `8 TOL` is a margin, not a derived bound, for a stage where it does not, which the
-  engine counts but does not bound; a genuine state could exceed the cap only through
-  such a stage, and `Ledger.commit` would then refuse it rather than publish it. Creep
-  plus plastic work lies within `2 TOL` of the column work, and heat plus stored work
-  is creep plus plastic work, with heat the declared fractions of them;
+- the drive work is the force times the displacement. Heat uses the stress that
+  balanced the force. Creep and plastic work together match column work within
+  the pointwise rate tolerance `TOL` (2e-11), up to rounding. The column takes
+  at most `1 + FORCE_TOL` of the driving force, so the estimated relative power
+  residual is at most `FORCE_TOL + TOL (1 + FORCE_TOL)`, about 1.2e-10 up to
+  rounding. Saved accounts retain the allowances of `2e-10 + 8 TOL` (3.6e-10)
+  for power balance and `2 TOL` for work partition. Heat takes the declared
+  fractions of creep and plastic work, with the rest stored.
 - the thermal change is the capacity-weighted change of the recorded temperatures
   from the initial departure, `w0 Σ C (θ − θ0)`; the radiogenic heat and the
   reference outflow are the column's steady radiogenic production `P` over the whole
@@ -157,6 +153,10 @@ engine enforces on each step, and the check cites the engine lines
   boundary;
 - the force residual never exceeds the motion solver's tolerance, and the power,
   source and dissipation extrema are nonnegative.
+
+The saved counter `restress_mismatches` preserves earlier histories and their
+identities. New stages never increment it. The zero-count conditions in the
+finite-strain and thermomechanical checks therefore always pass on fresh runs.
 
 The drive-work, heat, thermal-change, steady-production and reference-flow relations
 are exact up to rounding, allowed `32 (n+2)` units of roundoff of their terms for `n`
@@ -362,20 +362,15 @@ bitwise inside one clock, with the reference balance solved once and two stages 
 accepted step. Savepoint spacing does not change the accepted states: it decides which
 of them are recorded as commits, and so where a history can later be continued (and,
 with transfers, their intervals are declared rather than chosen by the spacing). A new
-clock in the nondefault working snapshot (in a new process, or after
+clock (in a new process, or after
 `Clock.continuation` was advanced directly) solves
 the head's endpoint again from its carried accepted predictor (section 5). So does
 the request after a refused exchange, a stop inside a transfer interval or a
-failed commit, when the warm entry is ahead of the head. With identical prepared
-inputs and runtime this uses the uninterrupted endpoint's inputs; a predictor
-from a later refused trial is never substituted. Retained external continuation,
-fresh-process and persistence controls passed on their selected fixtures. Full driver restart, new capture and actual joined-package
-qualification remain open; historical cold-parity results are separate.
-
-The canonical `tectonics/src` route remains unchanged: a new clock or a warm
-entry ahead of the committed head re-solves that endpoint cold, not from a
-stored predictor. It retains the `1e-8` parity contract and matching booked-stage
-counts; bitwise identity can depend on process boundaries on that legacy route.
+failed commit, when the warm entry is ahead of the head. On one build, with identical
+prepared inputs and runtime, this uses the uninterrupted endpoint's inputs, so later
+steps follow bit for bit. A predictor from a later refused trial is never substituted.
+The tests compare a new process with an uninterrupted run within the `1e-8` parity
+allowance.
 
 ### Replacing a coupled plate motion
 
@@ -413,10 +408,9 @@ earlier specification and select no value.
 
 Saving is the commit. The root stores the reference, initial history and native
 material (and stock) payloads once. A successor stores only its current departure,
-raw history and yield counts, its stocks and transfer index, and small metadata:
-the column record, lineage (parent state and the path of pieces) and transfer
-records. Only the nondefault snapshot additionally stores `endpoint_guess_x`
-and its v2 column record's `endpoint_guess_rate`.
+raw history, yield counts and endpoint predictor (`endpoint_guess_x`), its stocks and
+transfer index, and small metadata: the column record with `endpoint_guess_rate`,
+lineage (parent state and the path of pieces) and transfer records.
 Content-addressed chunks share every unchanged payload. Prepared operators are never
 stored.
 
@@ -434,25 +428,15 @@ retained step relations (section 2), its column record must be reproduced by its
 values, and its state identity and lineage must equal the recorded ones. Stocks are
 restored by applying the recorded transfers to the parent's
 stored stocks again; the result must reproduce the stored identity and label index.
-In the nondefault working snapshot, the paired ledger supplies the fourth
-successor array to its v2 engine-owned `restore`, which
+The ledger supplies the predictor to the engine-owned `restore`, which
 reproduces the canonical record and identity, including the accepted predictor,
 while preserving the effort-counter exclusions. An absent guess is an immutable
 empty binary64 array with rate zero; a present guess has one finite binary64 per
-material point and a finite rate. That v2 route refuses v1 records without
-migration or deletion; the canonical route still reads its own v1 records. A `Continuation` rebuilds operators from the pinned inputs and uses the restored
+material point and a finite rate. A v1 record has no predictor and is refused, without
+migration or deletion. A `Continuation` rebuilds operators from the pinned inputs and uses the restored
 column's own immutable inputs for the endpoint solve. Direct calls to public
 `resume` check and capture raw inputs before using that same solve. Endpoint
 reconstruction is unbooked work and never replays the accepted steps. See the [carried-predictor contract](I02_COMMON_STATE.md#9-the-package-owned-solver-i022a-and-its-continuation-i022b).
-A genuine v1 wire shape may fail on missing predictor members or at an earlier
-ledger/source/root boundary; the retained version-message negative only relabels
-a complete v2 descriptor. It does not promise one first legacy diagnostic.
-The canonical `tectonics/src` restore still accepts the original three successor
-arrays, with no `endpoint_guess_x` argument, and re-solves a cold endpoint outside
-the warm head. Its `1e-8` parity contract and public persistence tests remain
-unchanged. The snapshot's seven selected persistence methods and full original
-subcases are external qualification, not a canonical-test migration. The
-earlier cold-restart controls do not qualify this changed snapshot source.
 A restart-dependent failure also occurred in
 the local constitutive solve: near a stiff plastic branch, adjacent representable
 log-stress values could both miss the unchanged residual tolerance. The solver
@@ -616,8 +600,8 @@ by an outside writer that ignores the worker lock are not attributed reliably.
 Results after the change are the loaded build's; agreement with the earlier build
 holds only while the column physics is unchanged. Timings stay in status files and
 are never recorded in a state, but a deadline stop or a separate request ends a
-process. The canonical route re-solves its starting stage cold; the nondefault
-snapshot uses its carried accepted predictor (sections 4–5). This is not the I10 project/UI route.
+process. The next request solves its starting stage again from the carried predictor
+(sections 4–5). This is not the I10 project/UI route.
 
 ## 7. Checks, coverage and measured overhead
 

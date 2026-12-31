@@ -55,7 +55,6 @@ class StageTests(Base):
         root = motion.solve(self.reference, LAW, self.kappa0, DRIVE)
         s = t.stage(self.reference, LAW, self.kappa0, DRIVE, (1., 1.))
         self.assertEqual((s["rate"], s["velocity_m_s"], s["force"]), (root["rate"], root["velocity_m_s"], root["force"]))
-        self.assertTrue(s["same_stress"])
         self.assertLessEqual(s["force_relative"], motion.FORCE_TOL)
         self.assertLess(abs(s["rate"]*DRIVE.width_m/s["velocity_m_s"]-1), 1e-14)          # a = v/width
         column_heat = math.fsum(s["source"])                  # W/m^2: widths already inside each source

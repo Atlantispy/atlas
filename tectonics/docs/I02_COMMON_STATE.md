@@ -176,12 +176,55 @@ the difference from 128 points plus the last change is:
 | Mean plastic history | 4.91e-4 | 1e-2 | yes |
 | Final stretching speed | 2.64e-4 | 3e-3 | **no: the last change is 0.58 of the one before** |
 
-These are comparisons between grids, not proven bounds. The first table's worst point was
-not compared between grids.
+These are comparisons between grids, not proven bounds. Adding 48, 80, 96 and 112 points per
+layer shows that the difference in final stretching speed from the 128-point result varies
+non-monotonically across the sampled grids, spanning −2.63e-5 to +1.29e-5 from 80 points up
+(a spread of 3.92e-5, or 1.3% of the 3e-3 limit) and staying within about 2.16e-4 from 32 points up.
+Much of the scatter comes from the sum over depth, which steps over the point where yielding
+stops. For one fixed end state interpolated to each grid, the plain sum spreads by 3.27e-5 from
+80 points up. Splitting it at that point, which also adds sample points, cuts the spread to
+4.6e-7. Atlas keeps the plain sum, because the spread is already small beside the limit. The
+first table's worst point was not compared between grids.
 
-This covers one extending case. It does not test the shared equations or inputs, geometry
-feedback, other durations, compression or stronger weakening, so it gives no general
-minimum step count or grid.
+#### Other histories
+
+The separate solver then followed six variations of the same column. The I01 check allows at
+most 256 steps, so these comparisons raised that allowance for themselves only.
+
+The first three columns give the largest plastic-history error against the separate solver, at
+32 points per layer. The last two give the change between one step count and the next, which is
+all a caller can see without a separate solver. The limit is 1e-4, and figures in bold miss it:
+
+| Case | Error, 256 steps | Error, 512 | Error, 1,024 | Change, 256 to 512 | Change, 512 to 1,024 |
+| --- | --- | --- | --- | --- | --- |
+| The case above | **1.70e-4** | 4.63e-5 | 1.20e-5 | **1.24e-4** | 3.43e-5 |
+| 3e15 s with 30 times the drag | 5.70e-5 | 1.47e-5 | 3.70e-6 | 4.23e-5 | 1.10e-5 |
+| 3e16 s with 300 times the drag | **4.18e-4** | **1.30e-4** | 3.71e-5 | **2.88e-4** | 9.33e-5 |
+| Cohesion and friction fall to a tenth | **1.75e-4** | 4.74e-5 | 1.28e-5 | **1.28e-4** | 3.45e-5 |
+| History starts at 0.8, before weakening begins at 1 | **1.63e-4** | 4.43e-5 | 1.19e-5 | **1.19e-4** | 3.24e-5 |
+| History starts at 2.8, near full weakening at 3 | **1.63e-4** | 4.74e-5 | 1.25e-5 | **1.16e-4** | 3.48e-5 |
+| Force reversed, so the column shortens to 0.862 | **2.33e-4** | 6.19e-5 | 1.59e-5 | **1.71e-4** | 4.59e-5 |
+
+At 512 steps the error is within the limit in six cases, but the change from 256 steps confirms
+that in only one. Comparing 512 with 1,024 steps meets the limit in all seven. The separate
+solver was repeated with a tighter tolerance wherever its own change exceeded 1% of the limit.
+The other four errors against the separate solver fit the I01 tolerances in every case, even at
+256 steps.
+
+At 512 steps, the changes from 64 to 128 points per layer are within the I01 depth limits in
+every case. Those limits judge the mean plastic history, not its worst point.
+
+Every run reached its end time. On `v0.1.0.dev801`, which supplied the stretching figures, the
+3e16 s case and the case starting at 0.8 failed the final check, because heat was calculated
+from a second stress solve that did not always match the first. Atlas now uses the first
+solve for both, which removes the mismatch. The shortening case includes that change.
+
+For the first case at 512 steps, geometry feedback raises the final speed by 32.8% at 128
+points per layer. That figure changes by 0.13% from 64 points (limit 3%).
+
+These cases share one layered column, and both solvers share its equations and inputs. They
+don't give a minimum step count for every history. Compare at least two step counts, and look
+at plastic history first.
 
 ## 5. Ownership, units and bases
 
@@ -357,8 +400,8 @@ connects it to this envelope. In execution order:
    runtime change does not silently rebind an existing history. Its new column record carries stretch, thermal clock,
    displacement, log-strain path and quadrature, the global accepted-step index with
    elapsed time `accepted*step_s`, the 14 accounts, counters, extrema, per-point yield
-   counts and the reference velocity and force. The nondefault snapshot also
-   carries the endpoint predictor below. In that snapshot, `COLUMN_EFFORT` excludes only
+   counts and the reference velocity and force. It also carries the endpoint
+   predictor below. `COLUMN_EFFORT` excludes only
    `counters.evaluations` and `counters.iterations` through `_column_identity`;
    the record still carries both as provenance. The remaining record and exact
    array bytes stay identity-bound. `Advance.status` is `PIECE_COMPLETE` or `HISTORY_COMPLETE` for a
@@ -373,50 +416,34 @@ cold-root, conduction-off and geometry-off comparators remain `evolve` options; 
 continuation uses only the production configuration. `resume` rebuilds a carried
 prefix for a state that is not a continuation's own warm head.
 
-**Canonical route and nondefault snapshot.** The public `tectonics/src` route
-retains `atlas.i02-finite-strain-column-state.v1` and its restore interface
-without `endpoint_guess_x`. It retains the identical warm-head shortcut; another
-accepted state has its endpoint re-solved cold, with reconstruction work never
-booked twice and the retained `1e-8` warm/cold parity contract. Its public
-persistence tests continue to exercise that v1 route.
-
-The predictor/schema/restore changes below belong only to the separate
-[`tectonics/optimisation/working-snapshot-20261113`](https://github.com/Atlantispy/atlas/tree/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113) implementation (retired in #111), pairing its
-evolution, state, ledger and clock modules. They do not replace the canonical
-route or migrate its tests.
-
-**Nondefault snapshot: carried endpoint predictor.** A prefix retains the `x` array and
+**Carried endpoint predictor.** A prefix retains the `x` array and
 `rate` of the predictor from which its last accepted endpoint was solved. The
 assignment occurs only when the step is accepted, so a later refused trial cannot
 replace it. It carries no complete solved stage. `Prefix.carried()` returns fresh
 descriptors over immutable values; the successor column stores those same inputs.
 
-The snapshot's column schema is `atlas.i02-finite-strain-column-state.v2`. Its sixth array,
+The column schema is `atlas.i02-finite-strain-column-state.v2`. Its sixth array,
 `endpoint_guess_x`, is finite binary64, one value per material point, or an
 immutable empty binary64 array when there was no guess. Its tenth scalar,
 `endpoint_guess_rate`, is the finite solver rate, exactly zero with an empty
 array. Both enter the existing canonical column identity, retaining the two
 effort-counter exclusions. The root has no accepted predictor and carries the
-empty array and zero rate. That v2 restore refuses v1 records; nothing is migrated, deleted or silently
-solved by a second cold method. The canonical route still reads its own v1 records.
-
-A legacy refusal does not promise one first diagnostic. A genuine v1 successor
-lacks the predictor array and rate: ledger restoration can report an incomplete
-commit, and direct restore can reject its field set before checking the schema.
-A full reopen can stop earlier at source/runtime binding or the rebuilt root
-identity. The retained version-message negative instead relabels a v2 descriptor
-and supplies its predictor array; it proves that schema-string branch, not the
-genuine v1 wire shape. All v2 validation and legacy refusal remain. This snapshot
-qualification does not replace the canonical public v1 tests.
+empty array and zero rate. `restore` reads v2 only. An older v1 record has no
+predictor, so it's refused, and nothing is migrated or deleted. The refusal can
+come from an earlier check, such as a missing field or a different build, before
+the one on the schema name.
 
 `Continuation._prefix` uses `begin` for a root and the held prefix for the
 identical warm-head state. For another accepted state it passes the column's
 owned immutable arrays, accounts, ordered diagnostics and stored predictor to
 `_resume_owned`. Public `resume` validates its raw inputs and captures immutable
 values before calling the same core. Persisted checkpoints pass through `restore`
-before they become issued states. Both cold paths solve the endpoint once with
-the same deadline and `trial=False`. With identical prepared inputs and runtime,
-this reconstructs the uninterrupted endpoint without replaying accepted steps.
+before they become issued states. Both paths solve the endpoint once with
+the same deadline and `trial=False`. On one build, with identical prepared inputs
+and runtime, this gives the endpoint an uninterrupted run held, and later steps
+follow bit for bit without replaying accepted ones. A save made by another
+build continues with the loaded build's calculation, so it may not match either
+build's uninterrupted run exactly.
 With `warm_start` disabled the solver ignores the guess in both paths. Reports
 use this same route while keeping the held warm head.
 
@@ -425,14 +452,8 @@ balance once, then a predictor and an endpoint per accepted step. The resumed
 endpoint's operational work is reported in `Advance.reconstruction_evaluations`
 and `reconstruction_iterations`, never booked twice. The `warm` flag and these
 reconstruction counters describe execution, rather than new physical state.
-Uninterrupted physical calculations are unchanged. The extra array and scalar
-move schema/state identities and require new source-bound capture; historical
-receipts remain unchanged. Retained external continuation, fresh-process and
-persistence controls passed on their selected fixtures. The
-seven selected persistence methods and their full subcases use an external
-migrated qualification fixture, not migrated canonical public tests. Full
-command-driver restart, actual joined-package qualification and new capture
-remain open. The older cold-restart parity results below are separate evidence.
+The tests compare pieces inside one session bit for bit. They compare a rebuilt or
+new-process continuation with an uninterrupted run within the `1e-8` parity allowance.
 
 **Native payload decision.** The W02 cohorts and any W08 stocks are carried unchanged
 with their own date, the history start, and the record labels their roles. The
@@ -549,9 +570,8 @@ covers extension, compression and rest, a signed initial departure and inherited
 history, temperature, geometry, clock, displacement, the 14 carried energy accounts
 and the report's ten derived totals/relative identities, conservation and every
 retained diagnostic. An independently prepared column must
-agree at round-off. The canonical route's cold rebuild must agree within the
-retained `1e-8` parity while booking each stage once. That evidence is not the
-nondefault v2 snapshot's byte-bound qualification. A two-piece homogeneous continuation is
+agree at round-off. A rebuilt session must agree within the
+`1e-8` parity allowance while booking each stage once. A two-piece homogeneous continuation is
 judged against the independent DOP853/Brent oracle, not only against the wrapper. The
 retained original-algorithm checks remain. Instrumentation counts stage solves and
 refuses any eigensystem, support or preparation rebuild, to show that pieces do not

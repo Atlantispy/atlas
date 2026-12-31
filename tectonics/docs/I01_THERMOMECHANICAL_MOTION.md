@@ -40,12 +40,10 @@ C dtheta/dt = -K theta + sigma                        [W/m^2]; T = T* + theta, K
 dkappa/dt = 2 e_plastic                               [1/s]
 ```
 
-- **Heat source.** `sigma` is `heat.mechanics` evaluated at the same prepared
-  column, history and rate that `motion.solve` just balanced. Its log-stress
-  root is only the starting guess; `same_stress` records that the re-evaluated
-  stresses are bitwise the solved ones, and the controls require it at every
-  committed stage. The depth weights are applied once, inside `sigma`; the
-  column heat is `sum_i sigma_i`, never `sum_i w_i sigma_i`.
+- **Heat source.** `heat.deposit` takes the stresses, creep rates and plastic
+  rates that `motion.solve` used to balance the force. This avoids a second
+  stress solve that could change the plastic rate at slow speeds. Each
+  `sigma_i` already includes its depth weight, so column heat is `sum_i sigma_i`.
 - **Width appears once.** Column work per unit area is multiplied by `w` exactly
   once to enter the motion account in W/m.
 - **Drag is a different process.** `D v^2` is booked only as drag work; it never
@@ -67,7 +65,7 @@ dkappa/dt = 2 e_plastic                               [1/s]
   out at the surface, 30 in at the base, 25 radiogenic) is reported under
   `reference` in W/m^2 and J/m^2; it is never added to the departure accounts.
 - **Rest.** At zero drive, `motion.solve` returns exact rest and the stage skips
-  `heat.mechanics` (which divides by a nonzero rate). There is no motion,
+  the nonzero-rate column response and `heat.deposit`. There is no motion,
   mechanical heat or history growth. An existing departure still conducts.
 
 ## 3. Numerical method

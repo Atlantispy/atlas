@@ -13,9 +13,9 @@ project. A project made by another build of Atlas is continued by the build now 
 the identities of the build that created it, and the project record gains ``continuations``, one entry for each
 later build, by the step from which that build's own commits begin. The managed-job seams of
 tectonics_job.py (process lock, atomic JSON files, error codes) are reused. Operational timings stay in status files
-and are never recorded in a state; but where a deadline or a separate request ends a process, the next request
-re-solves its starting stage cold, so the continued history agrees with an unsplit one within the retained parity,
-not bitwise.
+and are never recorded in a state. A new process rebuilds the starting stage from the saved predictor.
+With the same inputs, schedule, build and runtime, the column resumes bit for bit. A different build can
+produce different results after the restart.
 Every command prints one JSON line. It exits 0 with status "ok" when the command did its work, including an advance
 that stopped early, was cancelled or was refused by a retained check (its run state says which); otherwise it exits 2
 with status "error": an advance whose run failed (including one whose ledger another writer advanced outside the

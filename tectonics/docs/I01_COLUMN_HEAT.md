@@ -238,7 +238,7 @@ Tolerances were frozen in the case before the evidence run.
 
 | Control | Checks and limits |
 | --- | --- |
-| adapter | Thermal geometry equals the reviewed quadrature bitwise. Rebuilt coefficients equal the reviewed preparation at its temperature, and equal the kernel at a perturbed field, bitwise. The mechanics wrapper equals reviewed `respond` bitwise. Heat equals work within `1e-10`. Prepared arrays are immutable. |
+| adapter | Thermal geometry equals the reviewed quadrature bitwise. Rebuilt coefficients equal the reviewed preparation at its temperature, and equal the kernel at a perturbed field, bitwise. Heat equals work within `1e-10`. Prepared arrays are immutable. |
 | conduction | Steady layered geotherm at 16/32/64/128 points per layer: order in `[1.8, 2.2]`, finest error `<= 0.01 K`. Surface, interface and base heat flows within `1e-9`. Cookbook constants reproduced. Insulated uniform source within `1e-12`. Zero source bitwise. Two-layer eigenmode (different `k` and `rho cp`) at 16/32/64: order in `[1.8, 2.2]`, finest error `<= 0.01 K`, energy within `1e-10`. |
 | homogeneous | Insulated uniform coupled layer versus a scalar DOP853 oracle for `(T, kappa)`, with the kernel re-prepared at every evaluation. Order in `[1.8, 2.2]` for temperature and history; finest error `<= 1e-5`; uniform; no boundary heat; energy and work-to-heat checks. |
 | limits | With no heating, temperature stays at the steady reference bitwise and the evolution equals reviewed `evolve` bitwise. With heating but no feedback, the mechanics are still bitwise identical, the column heats, and energy and work-to-heat close. |

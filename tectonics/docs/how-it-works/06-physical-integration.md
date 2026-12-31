@@ -1345,7 +1345,7 @@ Heat must be deposited in the same rock whose work produced it. A corrected colu
 
 The coupled column also compares actual reference densities, not just matching identity labels. Otherwise a denser thermal copy can change heat capacity and warming while its own energy account still closes. A preparation digest now checks derived capacities, conductances and reference temperatures before use, rejecting changed arrays carrying old identities. Deliberate property changes require a new preparation and compatible heat operator. Supplied-pressure analytical columns, which have no mechanical density, retain their separately declared thermal density. The [historical column-heat controls](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-column-heat-r6.json) exercised these guards at their recorded source bindings.
 
-The [thermomechanical motion connection](../I01_THERMOMECHANICAL_MOTION.md) solves force, temperature and weakening at shared integration stages, including the final accepted state. External drag dissipation is recorded separately from column heating. Feedback-on/off comparisons and independent high-accuracy solutions distinguish physical response from integration error; the [historical thermomechanical controls](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-thermomechanical-motion-r5.json) exercised those checks with the corrected thermal admission at their recorded source bindings.
+The [thermomechanical motion connection](../I01_THERMOMECHANICAL_MOTION.md) solves force, temperature and weakening at shared integration stages, including the final accepted state. Each moving stage uses the stress and deformation rates that balanced the force to calculate how much work heats each depth interval. Solving again from the rounded log stress could change how much strain goes into plastic flow at slow speeds. External drag dissipation is recorded separately from column heating. Feedback-on/off comparisons and independent high-accuracy solutions distinguish physical response from integration error; the [historical thermomechanical controls](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-thermomechanical-motion-r5.json) exercised those checks with the corrected thermal admission at their recorded source bindings.
 
 The [finite-strain control](../I01_FINITE_STRAIN.md) also lets a closed strip widen and thin while material carries its temperature and history. Thickness changes pressure, resistance and conduction; total rock mass and whole-strip heat capacity stay fixed. [ASPECT's finite-strain formulation](https://aspect-documentation.readthedocs.io/en/latest/user/cookbooks/cookbooks/finite_strain/doc/finite_strain.html) helps distinguish changing geometry from accumulated plastic memory. Its [tests](../../tests/integration/test_i01_finite_strain.py) check material transport, geometry scaling, independent solutions and refusal of unsupported steps. The [historical finite-strain controls](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/i01-finite-strain-r6.json) record those checks at their original source bindings. The strip has no lateral necking, mantle inflow or rupture.
 
@@ -1652,21 +1652,13 @@ from their stored values, which must reproduce every recorded identity exactly, 
 inside the history's limits and obey the step's own relations (for example, the recorded
 displacement must equal the change of width, and the work accounts must balance). Solvers
 are rebuilt from the recorded inputs, never read back as opaque objects, and a new process
-continues from the last entry without recalculating the earlier steps. The
-nondefault [`tectonics/optimisation/working-snapshot-20261113`](https://github.com/Atlantispy/atlas/tree/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113) carried-predictor
-successor stores only the last accepted predictor, not a later
-refused trial or a complete solved stage. The snapshot checks the stored record
-when it reopens it. A cold continuation then uses the accepted column's own
-immutable values to solve the endpoint once. The public raw input route checks
-and copies its inputs before entering the same solve. Its v2 column record carries one extra array and rate; a v1 record
-refuses without migration or deletion. Source/state identities move, while evaluation and iteration counts remain
-provenance outside physical identity. Retained external continuation,
-fresh-process and persistence controls passed on their selected fixtures; full driver restart, actual joined qualification and
-new capture remain open. Its migrated persistence fixture qualifies that
-snapshot; the canonical `tectonics/src` v1 restore and public tests remain
-unchanged, including cold endpoint reconstruction outside the warm head. A
-genuine v1 successor can fail before the version diagnostic; the retained
-version-message negative only relabels a v2 descriptor.
+continues from the last entry without recalculating the earlier steps. Each
+entry stores the last accepted predictor, which is the solver's starting point for that
+entry's final stage. It doesn't store a later refused trial or a complete solved stage.
+A new process solves that stage once more from the stored values and predictor. On one
+build, with identical prepared inputs and runtime, it gets the stage an uninterrupted run
+would hold. An older record without a predictor is refused, and nothing is migrated or
+deleted. Evaluation and iteration counts are recorded, but aren't part of a state's identity.
 Reopening also exposed a numerical precision bug:
 on very stiff rock branches, two neighbouring log-stress values could lie either
 side of the answer but neither was accurate enough. Refining directly in stress
@@ -1712,11 +1704,8 @@ is refused.
 
 **What the checks establish.** Splitting the history into several requests and save
 points within one process gives exactly the same numbers and accounts as one uninterrupted
-run. The recorded new-process checks, including time-budget stops, used a cold
-starting-stage solve and agreed within the existing solver tolerance, with the
-conservation identities closed. Those historical results do not establish the
-nondefault carried-predictor snapshot's bitwise continuation contract. The
-canonical route retains its warm/cold parity contract. Injected failures and killed writers never expose a
+run. The new-process checks, including time-budget stops, agree with it within
+the existing solver tolerance, with the conservation identities closed. Injected failures and killed writers never expose a
 partial save, competing writers cannot both extend the history, and on Windows a program
 polling the status while a run saves no longer makes the run fail. The
 [workflow method](../I02_WORKFLOW.md#7-checks-coverage-and-measured-overhead)
