@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev812 - 2026-12-31
+
+### Documentation
+
+- Explain how the GL3 methods sample crossings and which neighbours can supply heat gradients at active contacts.
+- Describe how wall histories advance and what the two-interval ridge and trench comparison established with implicit upwind transport. The restart reused cached geometry.
+- Explain how to interpret stage timings, worker memory and the cost of limiting temperature corrections.
+
 ## 0.1.0.dev811 - 2026-12-31
 
 ### Added

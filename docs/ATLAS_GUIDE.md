@@ -74,7 +74,13 @@ Imagine a plate turning one degree every million years around the same axis. Aft
 
 Imagine a donor losing a cup of material to two neighbours. Knowing the total loss cannot tell us how much went each way. Sometimes even the best geometric measurements leave several possible answers. Atlas first honours the measured limits. Where a piece might have disappeared altogether, it favours leaving it empty when that fits the other constraints. For remaining ties it shares the uncertainty according to how much room each route has. Two routes with different ranges can receive different amounts.
 
-This makes the choice explainable. The actual path of a particular grain of rock remains uncertain. A separate question is what the moving material carries. The ordinary calculation uses the donor cell's average properties. An experimental option estimates how properties vary across the donor, so material leaving its hot side can differ from material leaving its cold side. A cut sliding along a face can fool the current estimate. See [transport choices](SYSTEMS_REFERENCE.md#choosing-a-transfer-and-its-contents).
+This makes the choice explainable. The actual path of a particular grain of rock remains uncertain. A separate question is what the moving material carries. The ordinary calculation uses the donor cell's average properties. An experimental option estimates how properties vary across the donor, so material leaving its hot side can differ from material leaving its cold side.
+
+### Why sample a crossing more than once?
+
+Imagine that most of the rock crosses early, while the opening is near the hot end of a cell. By halfway through the step the opening has moved towards the cool end. A snapshot at halfway can give the right amount of rock but assign it too little heat.
+
+An option called **GL3** samples three times in each part of the step, giving more weight to times when more rock crosses. One version can also follow a moving surface between cells on the same plate when rock crosses in one direction. This can matter well inside a plate. What matters is where the rock came from and how much its properties vary there. See [how Atlas chooses a crossing position](SYSTEMS_REFERENCE.md#when-a-cut-moves-during-the-step).
 
 ## Following the heat
 
@@ -102,7 +108,11 @@ In one Atlas experiment, heat spreads a characteristic distance of about 280 met
 
 The edge of the detailed region matters too. Rock entering through a wall brings heat with it. Heat can also spread through that wall while the rock hardly moves. Atlas now estimates how much heat the calculation may have missed in individual cells, across a trench and in sinking rock. An estimate can flag a problem without telling us the largest possible error.
 
-In a controlled two-step example, Atlas reopened the saved heat history and got the same answer as an uninterrupted calculation. It can now also save the temperature profile at the walls. The full moving-contact calculation remains inactive. We still need to compare two complete steps with and without a restart, keeping both contacts active. [See the contact experiment and its limits](../tectonics/docs/CONTACT_HEAT.md).
+If a trench speeds up, more rock can sink during the next step. Atlas keeps track of how much heat leaves **during that step** and how much has left **since the contact formed**. When the map of cell faces changes, the heat history needs to follow the same contact.
+
+In a regional experiment, one ridge and one trench stayed active for two steps. Atlas saved the first step, reopened it in a new process and repeated the second. The temperatures, stored heat and error scores matched the uninterrupted calculation. Cancelling before saving the new result left the first step intact.
+
+Every score in that experiment met its limit. The closest came to 0.0993% against a 0.1% allowance. That measures how much room the calculation had for error under its own assumptions. It cannot tell us how closely the temperatures match a real trench. The experiment used the ordinary transport method. The two GL3 options can now carry the heat history too, but still need the same comparison. [See the results and their limits](../tectonics/docs/CONTACT_HEAT.md#what-the-comparisons-establish).
 
 ### How deep should an old ocean be?
 

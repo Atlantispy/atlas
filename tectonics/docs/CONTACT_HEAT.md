@@ -49,6 +49,18 @@ The **collar** is the region where the local flow calculation meets the surround
 4. **Recombine.** Start from the original combined energy, add the change in the background and apply the layer transfers once with opposite signs on the two owners. The [finish operation](../src/atlas_tectonics/_private/integration/heat/hho_k2_finish.py) preserves the background residual. The final layer share `Hfinal` updates thermal cells. Transport already settled the signed amounts in finite reservoirs. The [allocation of carried heat](../src/atlas_tectonics/_private/integration/heat/contact_carry.py) balances the stocks. Individual allocations need separate evidence before they can be interpreted as physical face fluxes.
 5. **Continue or roll back.** A local failure can return the affected contact's energy to the ordinary calculation and record the reason for retirement. If the step itself is refused, the last accepted state remains the starting point. On a restart the [driver](../src/atlas_tectonics/_private/integration/fresh_interval_driver.py) uses the saved exterior owner for a layer-enabled root. Reconstructing fresh contact temperatures would discard the accumulated anomaly.
 
+### Which neighbours can supply a heat gradient?
+
+For an active layer the [GL3 reconstruction](../src/atlas_tectonics/integration/coupling/spatial_transport.py#L1301) distinguishes the neighbours used to estimate a heat gradient from those used for material. It excludes wall cells and neighbours across the contact from the heat estimate. With no neighbours left, the donor supplies no heat slope. This avoids fitting a smooth temperature variation through the very jump the layer represents.
+
+There is a stronger restriction for donors carrying a wall correction, donors flagged for mixed receivers, or donors whose retained heat neighbours have different origin temperatures. These donors send **all fields** in proportion to volume. The [origin calculation](../src/atlas_tectonics/_private/integration/heat/contact_origins.py) and wall mixing reuse the same partition of donors and through-flow cells. A change in the directed transfers or starting stocks requires a new partition.
+
+### How wall history advances
+
+The [wall calculation](../src/atlas_tectonics/_private/integration/heat/contact_wall_bound.py) advances time segments in order, carrying their endpoint values forward. It takes shorter initial steps after a change in motion or heating. Heat lost in the current interval and heat lost since contact formation have separate accounts. Counting the cumulative amount as a fresh loss would charge earlier transfers twice.
+
+Independent walls can run concurrently when memory and cores permit. The parent collects them in wall order and handles remaining work locally. Within a wall, interpolation uses each element's own nodes. Straight cells can share a batch of heat calculations. Batching changes the order of floating-point operations, so the [dev809 changes](../../CHANGELOG.md#010dev809---2026-12-31) can change the last digits of shares and error estimates.
+
 ## What survives a restart
 
 The [moving fixture](../src/atlas_tectonics/_private/integration/heat/contact_history.py#L159) starts from recorded plate temperatures and a centred collar of 2 × 2 × 2 cells. The trench opens around that box and the blocks below it. The first interval needs an explicit wall solution. A contact's age counts from its birth.
@@ -65,7 +77,9 @@ The [wall history reader](../src/atlas_tectonics/_private/integration/heat/conta
 | Did heat cross the trench or leave with sinking rock? | The [output calculation](../src/atlas_tectonics/_private/integration/heat/contact_score.py#L456) scores those amounts separately. For a supported trench opening, the [omitted heat estimate](../src/atlas_tectonics/_private/integration/heat/contact_build.py#L129) distinguishes the current crossing from the total since birth. It covers only the first two intervals. Missing motion history or a cut in several pieces can leave the estimate unavailable even then. |
 | How much does the surrounding temperature affect a wall? | The [offline background calculation](../src/atlas_tectonics/_private/integration/heat/contact_background.py) needs pointwise temperature limits, a common material and motion model and separately accounted incoming heat. Cell averages alone cannot supply those limits. A bound on net heat through a lower wall can hide opposing local errors. |
 
-The omitted heat terms carry `bound=False`. An unavailable estimate means the question is unresolved. Treating it as zero would understate the uncertainty.
+The [scoring rule](../src/atlas_tectonics/_private/integration/heat/contact_score.py#L612) adds the magnitudes of error contributions. A provisional estimate marked `bound=False` leaves the row unresolved unless a bound replaces it. Missing history can leave the cumulative score unresolved even when the current interval succeeds. An unresolved score cannot establish that the physical solution is wrong.
+
+Each row has its own scale. For a cell, the energy allowance is the cell's heat capacity times 0.001 times the smaller of the temperature contrast and 1,000 K. The corresponding temperature allowance is therefore at most 1 K. For an outlet, the cumulative score carries forward the worst error-to-scale ratio. Multiplying that ratio by today's scale gives a current equivalent in joules, not a sum of prior energy losses.
 
 ## What the comparisons establish
 
@@ -78,4 +92,15 @@ The omitted heat terms carry `bound=False`. An unavailable estimate means the qu
 
 When speed changes, the live layer loses its constant-speed reference. Its reported transfer estimate of `10⁻⁴ |Q_interval|` is an estimate only. The separate [offline assessment](../src/atlas_tectonics/_private/integration/heat/contact_score.py) builds a polynomial approximation and bounds the residual of the advection–diffusion equation. It tracks uncertainty over the interval and since birth. Missing terms, estimates without bounds and missing history can each leave a result unresolved. [Matching scores to a later mesh](../src/atlas_tectonics/_private/integration/heat/contact_remap.py) requires a unique correspondence.
 
-Two coupled intervals with both moving contacts active gave the same saved state and score records when the second was repeated in a new process from the saved first interval. This establishes restart behaviour for that case. Physical accuracy, especially wall heat at slow inflow, still needs independent evidence. [Issue 138](https://github.com/Atlantispy/atlas/issues/138) tracks scientific qualification.
+### Two intervals with one ridge and one trench
+
+In the [dev809 regional comparison](../../docs/CURRENT_STATE.md), both contacts stayed active with implicit upwind transport. Every row met the 0.1% limit. The table shows the largest assessed error divided by its row's scale for each time span. Different rows can lead the two columns.
+
+| Interval | Rows passing | Largest ratio in this interval | Largest ratio since birth |
+| --- | ---: | --- | --- |
+| 1 | 454 of 454 | 0.09930% on a wall | 0.09930% on the same wall |
+| 2 | 674 of 674 | 0.09724% at a crossing | 0.09480% in a cell |
+
+Repeating the second interval in a new process reproduced the saved temperatures, heat and score records. That comparison reused a copy of the geometry query cache. A separate cancellation after checkpointing but before publication left the first interval adopted. Neither result measures the cost of recomputing every query from scratch.
+
+The percentages compare modelled errors with the scales above. They do not measure differences from an independent temperature field. The comparison leaves slow inflow at walls, longer histories, changes in contact topology and both GL3 methods open. [Issue 138](https://github.com/Atlantispy/atlas/issues/138) tracks scientific qualification.
