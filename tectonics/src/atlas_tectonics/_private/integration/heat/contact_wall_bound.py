@@ -56,7 +56,7 @@ of p^2. There r^2 is a polynomial but for powers of the root of 1/2 + v^2, v the
 change its charge by 5e-8 of itself. What the first interval leaves out counts until the end of both, for p goes on.
 """
 from collections import deque
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from copy import copy
 from fractions import Fraction as Q
 from functools import lru_cache
@@ -96,9 +96,9 @@ _WAVES = 9                                          # places along a wall. What 
 _CHEB_POINTS = chebyshev.chebpts1(_WAVES)
 _CHEB = np.linalg.inv(chebyshev.chebvander(_CHEB_POINTS, _WAVES-1))
 
-WALL_PARENT_DELTA_BYTES = 2496 << 20  # one wall process peaked at 2,594,136,064 B on z+ before it freed arrays early. Kept until a full run measures it again
+WALL_PARENT_DELTA_BYTES = 1789 << 20  # one wall process peaked at 1,875,210,240 B on interval 2's z+, the highest of two full runs
 WALL_POST_SOLVE_DELTA_BYTES = 256 << 20  # post-solve scratch (<=88 MB shell, ~174 MB shares at I2; ~43 MiB measured RSS growth) + live course
-WALL_WORKER_BYTES = 2496 << 20        # same allowance, plus LAUNCHER_BYTES in resource_room
+WALL_WORKER_BYTES = 1789 << 20        # same allowance, plus LAUNCHER_BYTES in resource_room
 FIELD_HELPER_BYTES = 192 << 20         # one collar helper: 127 MiB peak working set on interval 2, with room to spare
 FIELD_ANSWER_BYTES = 192 << 20         # answers asked for and not yet used fill half; the rest is for those on their way
 _WALL_POLL_TIMEOUT_S = 0.25
@@ -2474,10 +2474,11 @@ class _WallSession:
         return room_for, core_room, parent_rss
 
     @contextmanager
-    def field_helpers(self, sheet, parent_growth_bytes):
+    def field_helpers(self, sheet, parent_growth_bytes, early=None):
         """`contact_field.solve`'s ``ahead`` and ``run``: up to four processes for the inner sheet, as many as fit now,
         and up to four threads for the loops. Neither where only one core is free. The helpers go, and their booking with
-        them, once the last answer is in. Call it before any wall starts: those get the cores that are left."""
+        them, once the last answer is in. ``early`` has `prefetch`'s arguments: those walls start first, if all of them
+        and the helpers fit. Give it only if `drop` runs when required work needs their memory, and no other wall is running."""
         from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, wait
         from threadpoolctl import threadpool_limits
         from atlas_shared.execution.budgets import _admit_budgets, _release
@@ -2489,7 +2490,12 @@ class _WallSession:
             yield {}
             return
         room_for, core_room, _ = seen
-        room = room_for(parent_growth_bytes+FIELD_ANSWER_BYTES, FIELD_HELPER_BYTES)
+        parent_growth_bytes += FIELD_ANSWER_BYTES
+        if early is not None and self._start_early(*early, room_for, core_room, parent_growth_bytes):
+            # What was seen is from before they started, so all they'll use is still to come.
+            core_room -= len(self._active)
+            parent_growth_bytes += len(self._active)*(WALL_WORKER_BYTES+resources_gate.LAUNCHER_BYTES)
+        room = room_for(parent_growth_bytes, FIELD_HELPER_BYTES)
         count = resources_gate.step_down(min(4, core_room), room['admit_open'], floor=1)
         context = multiprocessing.get_context('spawn')
         stop = context.Event() if count else None               # can fail, so before the booking
@@ -2541,17 +2547,54 @@ class _WallSession:
                 light.incoming = light.cancel = light.interior = light.stages = light.endless = None
                 helpers = ProcessPoolExecutor(count, context, _start_helper,
                                               (light, tuple(map(_pack_interior, sheet.stages)), stop))
-            with ThreadPoolExecutor(width) as threads, threadpool_limits(limits=1):
-                yield dict(ahead=ahead if count else None, run=threads.map)
+            with ThreadPoolExecutor(width) if width > 1 else nullcontext() as threads, threadpool_limits(limits=1):
+                yield dict(ahead=ahead if count else None, run=threads.map if threads else map)
         finally:
             let_go()
             self._field_cores = 0
 
-    def _spawn_one(self, wall):
+    def _start_early(self, moves, walls, room_for, core_room, parent_growth_bytes):
+        """Start every wall beside the collar's solve, or none: with one left for later, a solve with fewer helpers delays it."""
+        from atlas_shared.execution import profiling
+        from atlas_shared.execution.budgets import _admit_budgets, _release
+        from atlas_shared.machine import resources_gate
+        from atlas_tectonics.regional.execution3d import _cancel
+
+        if len(walls) != 3 or any(not hasattr(interior, 'to_saved') for interior, _ in moves):
+            return False
+        count = min(4, core_room-len(walls))
+        if count < 2:                                           # with fewer helpers the solve could outlast the walls
+            profiling.checkpoint('s8-early-walls-refused-cores')
+            return False
+        beside = count*(FIELD_HELPER_BYTES+resources_gate.LAUNCHER_BYTES)
+        room = room_for(parent_growth_bytes+beside)
+        if not room['admit_open'](len(walls)):
+            profiling.checkpoint(f's8-early-walls-refused-{room["admit_limiting"](len(walls))}')
+            return False
+        spare = count*FIELD_HELPER_BYTES+FIELD_ANSWER_BYTES     # for the helpers, who book it next
+        left = len(walls)*WALL_WORKER_BYTES
+        charged = _admit_budgets(left+spare, self.budget, category='s8-wall-worker', _optional=True)
+        if charged is None:
+            profiling.checkpoint('s8-early-walls-refused-booking')
+            return False
+        _release(charged, spare)
+        try:
+            _cancel(self.cancel)
+            self._packed_moves = [(_pack_interior(interior), plates) for interior, plates in moves]
+            for wall in walls:
+                left -= WALL_WORKER_BYTES                       # `_spawn_one` returns it if this one can't start
+                self._spawn_one(wall, charged)
+        finally:
+            if left:
+                _release(charged, left)
+        return True
+
+    def _spawn_one(self, wall, charged=None):
         from atlas_shared.execution.budgets import _admit_budgets, _release
 
         reserved = WALL_WORKER_BYTES
-        charged = _admit_budgets(reserved, self.budget, category='s8-wall-worker', _optional=True)
+        if charged is None:
+            charged = _admit_budgets(reserved, self.budget, category='s8-wall-worker', _optional=True)
         if charged is None:
             return False
         parent_conn = child_conn = child = None
@@ -2688,6 +2731,11 @@ class _WallSession:
 
     def close(self):
         self._closing = True
+        self.drop()
+        self._closed = True
+
+    def drop(self):
+        """Stop the walls that run and give their booking back. `collect` works them out again."""
         if self._active:
             from atlas_tectonics.integration.parallel.dispatch import _stop_all_children
 
@@ -2696,7 +2744,6 @@ class _WallSession:
             for child in active:
                 child.release_budget()
             self._active.clear()
-        self._closed = True
 
 
 def _wall_moves(beyond):

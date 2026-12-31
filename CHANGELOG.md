@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev817 - 2026-12-31
+
+### Changed
+
+- In the second interval, the three contact walls can start beside the layer solve instead of after it, if memory and cores allow. They stop and restart later if required work needs the memory. In a two-interval comparison made before dev815 and dev816, saved temperatures and recorded transfers and wall results matched exactly, including after reopening the first interval. Peak memory was up to 1 GiB higher. (#138)
+- When a request for that early start is refused, the stage timings, if on, now name what was short first: cores, free memory, the run's memory limit or its booking. Starts skipped before the request aren't named. (#138)
+- Atlas now allows 1,789 MiB for each contact wall process instead of 2,496 MiB. That is the largest use measured across two full two-interval runs, rounded up. (#138)
+
 ## 0.1.0.dev816 - 2026-12-31
 
 ### Fixed

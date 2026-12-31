@@ -661,8 +661,13 @@ class BirthTrial:
                         self.end_faces.lease.resize(self.end_faces.cut_bytes)
                 if field_lease is not None:
                     field_lease.resize(contact_field.WORKSPACE)             # before anything optional
+                early = None
+                if since == 1 and self.wall_session is not None and self.jump_cache is not None:
+                    # The cache's owner can stop these walls when required work runs short. At birth they are too short to gain.
+                    from .contact_wall_bound import _wall_moves
+                    early = _wall_moves(outside), list(dict.fromkeys(p['wall'] for p in near))
                 with (nullcontext({}) if self.wall_session is None or not hasattr(self.interior, 'to_saved')
-                      else self.wall_session.field_helpers(sheet, contact_field.WORKSPACE)) as faster:
+                      else self.wall_session.field_helpers(sheet, contact_field.WORKSPACE, early)) as faster:
                     if faster.get('ahead'):
                         faster['asks'] = self.tiles.asks
                     solved = contact_field.solve(

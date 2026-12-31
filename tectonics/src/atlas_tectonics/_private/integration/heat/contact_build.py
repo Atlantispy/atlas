@@ -1010,7 +1010,7 @@ def background_gate(layers, triggers, graph, index, home, faces, trial, opened):
 
 
 def _open_jump_cache(trial_budget, trial, stack):
-    """Optionally fund and attach the far-wall jump cache, revocable on any mandatory shortfall."""
+    """Optionally fund and attach the far-wall jump cache, revocable on any mandatory shortfall, and the walls with it."""
     if trial_budget is None:
         cache = {}
         trial.jump_cache = cache
@@ -1044,6 +1044,8 @@ def _open_jump_cache(trial_budget, trial, stack):
         if ctx is not None:
             held_ctx, ctx = ctx, None
             held_ctx.__exit__(None, None, None)
+        if getattr(trial, 'wall_session', None) is not None:
+            trial.wall_session.drop()
 
     owner = RevocableOwner((trial_budget,), _release)
     try:
