@@ -311,41 +311,31 @@ class RadialStrengthResult:
     constitutive: RegionalMechanicalSnapshot
     iterations: int
     constitutive_log_residual: float
+    rescue: dict | None = None
+
+
+def _iteration_policy(source) -> tuple[int, bool]:
+    if any(m.plastic_viscosity_pa_s is not None for m in source._materials):
+        return MAX_ITERATIONS, True
+    if any(k == 'n' and v != 1.0
+           for creep in source._creep for item in creep.mechanisms for k, v in item):
+        return POWER_LAW_MAX_ITERATIONS, False
+    return MAX_ITERATIONS, False
 
 
 def max_iterations_for(source) -> int:
-    if any(m.plastic_viscosity_pa_s is not None for m in source._materials):
-        return MAX_ITERATIONS
-    if any(k == 'n' and v != 1.0
-           for creep in source._creep for item in creep.mechanisms for k, v in item):
-        return POWER_LAW_MAX_ITERATIONS
-    return MAX_ITERATIONS
+    return _iteration_policy(source)[0]
 
 
-def solve_radial_strength(plan, source, body_force_n_m3, velocity_m_s, traction_pa, *,
-        parent_state_id, epoch_id, time_s, force_source, boundary_source, coupling=None, cancel=None,
-        hydrostatic_lift=None, residual_body_force_n_m3=None):
-    """Full native momentum/pressure and current rheology at the same snapshot.
-
-    The caller supplies ALL actual loads, including any reference gravity and
-    normal traction. This adapter adds none. The original plan is not mutated;
-    at most one changed-viscosity operator is retained, then released.
-    """
-    source.bind(plan)
-    meta = source.descriptor()
-    request = dict(parent_state_id=parent_state_id, epoch_id=epoch_id, time_s=time_s,
-                   force_source=force_source, boundary_source=boundary_source, cancel=cancel)
-    if hydrostatic_lift is not None or residual_body_force_n_m3 is not None:
-        request.update(hydrostatic_lift=hydrostatic_lift, residual_body_force_n_m3=residual_body_force_n_m3)
-    max_iters = max_iterations_for(source)
-    accelerate = max_iters != MAX_ITERATIONS
+def _solve_attempt(plan, source, meta, body_force_n_m3, velocity_m_s, traction_pa, *,
+        request, coupling, cancel, max_iters, accelerate, plain_exhausted=0) -> RadialStrengthResult | None:
     current = plan
+    policy = POWER_LAW_ANDERSON
     try:
         with ExitStack() as stack:
             stack.enter_context(plan._resource.reserve(
                 65536+32768*len(source._materials), category='radial-strength-mechanics'))
             if accelerate:
-                policy = POWER_LAW_ANDERSON
                 stack.enter_context(plan._resource.reserve(
                     history_bytes(plan._eta.size, policy), category='anderson-history'))
                 images, errors = [], []
@@ -383,12 +373,23 @@ def solve_radial_strength(plan, source, body_force_n_m3, velocity_m_s, traction_
                     fields = {k: response.array(k) for k in response.array_names}
                     fields['native_viscosity_pa_s'] = current._eta
                     fields['numerical_volumetric_viscous_work_w_m3'] = (2/3)*current._eta*trace*trace
-                    response = RegionalMechanicalSnapshot(dict(response.descriptor(),
-                        mechanical_result_id=solved.result_id, iterations=iteration,
+                    total_iterations = plain_exhausted+iteration
+                    rescue = None if not plain_exhausted else dict(
+                        trigger='iteration_exhaustion',
+                        method='atlas.radial-anderson-fallback.v1',
+                        failed_plain_iterations=plain_exhausted,
+                        anderson_iterations=iteration,
+                        total_iterations=total_iterations,
+                        anderson_policy=asdict(policy))
+                    descriptor = dict(response.descriptor(),
+                        mechanical_result_id=solved.result_id, iterations=total_iterations,
                         constitutive_log_residual=difference, source=meta['source'],
                         volume_map_id=meta['volume_map_id'], numerical_trace='pressure corrected to -tr(sigma)/3; '
-                        'numerical volumetric viscous work is separate, not plastic/creep heat'), fields)
-                    return RadialStrengthResult(solved, response, iteration, difference)
+                        'numerical volumetric viscous work is separate, not plastic/creep heat')
+                    if rescue is not None:
+                        descriptor['constitutive_rescue'] = rescue
+                    response = RegionalMechanicalSnapshot(descriptor, fields)
+                    return RadialStrengthResult(solved, response, total_iterations, difference, rescue)
                 if iteration == max_iters:
                     break
                 next_eta = eta
@@ -420,7 +421,35 @@ def solve_radial_strength(plan, source, body_force_n_m3, velocity_m_s, traction_
                 # the actual current source is separately bound in the response.
                 current = current.with_viscosity(next_eta, material_source=plan._definition['material_source'],
                                                 cancel=cancel, release=current is not plan)
-            raise RadialStrengthRefused('3D radial constitutive iteration did not converge; no history or heat booked')
+            return None
     finally:
         if current is not plan:
             current.close()
+
+
+def solve_radial_strength(plan, source, body_force_n_m3, velocity_m_s, traction_pa, *,
+        parent_state_id, epoch_id, time_s, force_source, boundary_source, coupling=None, cancel=None,
+        hydrostatic_lift=None, residual_body_force_n_m3=None):
+    """Full native momentum/pressure and current rheology at the same snapshot.
+
+    The caller supplies ALL actual loads, including any reference gravity and
+    normal traction. This adapter adds none. The original plan is not mutated;
+    at most one changed-viscosity operator is retained, then released.
+    """
+    source.bind(plan)
+    meta = source.descriptor()
+    request = dict(parent_state_id=parent_state_id, epoch_id=epoch_id, time_s=time_s,
+                   force_source=force_source, boundary_source=boundary_source, cancel=cancel)
+    if hydrostatic_lift is not None or residual_body_force_n_m3 is not None:
+        request.update(hydrostatic_lift=hydrostatic_lift, residual_body_force_n_m3=residual_body_force_n_m3)
+    max_iters, has_plastic = _iteration_policy(source)
+    result = _solve_attempt(plan, source, meta, body_force_n_m3, velocity_m_s, traction_pa,
+        request=request, coupling=coupling, cancel=cancel,
+        max_iters=max_iters, accelerate=max_iters != MAX_ITERATIONS)
+    if result is None and has_plastic:
+        result = _solve_attempt(plan, source, meta, body_force_n_m3, velocity_m_s, traction_pa,
+            request=request, coupling=coupling, cancel=cancel,
+            max_iters=MAX_ITERATIONS, accelerate=True, plain_exhausted=MAX_ITERATIONS)
+    if result is None:
+        raise RadialStrengthRefused('3D radial constitutive iteration did not converge; no history or heat booked')
+    return result

@@ -925,6 +925,9 @@ class CollarWorkflow:
             state=result.state.record(), advance=dict(duration_s=float(duration_s),
                 source_audit_id=result.source_stage.source_audit.result_id,
                 flow_id=result.flow.result_id, transport_id=result.transport.result_id, heat_id=result.heat.result_id))
+        endpoint_rescue = result.endpoint.descriptor().get('constitutive_rescue')
+        if endpoint_rescue is not None:
+            row['advance']['endpoint_constitutive_rescue'] = endpoint_rescue
         if exterior_advance is not None:
             row.update(exterior_state=_COMPACT_SPATIAL.state_record(exterior_advance.state),
                        exterior_advance=_COMPACT_RECORDS.advance_header(exterior_advance))

@@ -470,6 +470,8 @@ class PreparedRegionalEvolution3D:
                     constitutive_result_id=result.constitutive.result_id, bounded_viscosity_points=0,
                     density_anomaly_min_kg_m3=float(np.min(thermal['density_anomaly_kg_m3'])),
                     density_anomaly_max_kg_m3=float(np.max(thermal['density_anomaly_kg_m3'])))
+        if result.rescue is not None:
+            info['constitutive_rescue'] = result.rescue
         self._last = (key, result.mechanics, power, rates, info)
         return self._last[1:]
 
@@ -569,7 +571,9 @@ class PreparedRegionalEvolution3D:
             exclusion='exterior drag, boundary heat and conduction are not volume-source heat',
             rounding='requested energy and actual before/after enthalpy are retained separately',
             **({} if self._radial_constitutive is None else
-               dict(constitutive_result_id=local.result_id))),
+               dict(constitutive_result_id=local.result_id)),
+            **({} if initial_info.get('constitutive_rescue') is None else
+               dict(constitutive_rescue=initial_info['constitutive_rescue']))),
             dict(viscous_dissipation_w_m3=power, strain_rate_ii_s_inv=rates,
                 quadrature_fraction=self._weights,
                 cell_volume_m3=np.full(self.cells, self._volume),

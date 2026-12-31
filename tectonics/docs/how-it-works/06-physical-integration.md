@@ -1230,8 +1230,12 @@ calculation, not just the map's colours.
 
 Rock that weakens as it deforms faster cannot be solved in one pass. Atlas
 guesses the resistance, solves the flow, corrects the resistance from that flow
-and repeats until the two agree, with at most 32 corrections. Every such
-calculation now begins from the same declared starting point, rock at rest. It
+and repeats until the two agree, with at most 32 corrections—or up to 96 with
+Anderson mixing for radial non-plastic power-law creep, and for radial sources
+with plasticity one fresh 32-correction Anderson fallback from the original
+plan viscosity (64 total) if plain iteration exhausts 32. Every such
+calculation now begins from the same declared starting resistance (rock at rest,
+or the declared reference viscosity for radial regional evolution). It
 used to begin from whatever the previous calculation on the same prepared
 region had left behind, which was neither an input nor recorded. The same state
 and driving therefore gave slightly different numbers and a different recorded

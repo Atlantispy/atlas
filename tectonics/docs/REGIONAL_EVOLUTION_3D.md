@@ -45,8 +45,10 @@ and `endpoint_from_sources` for the last:
    The invariant is `sqrt(D:D/2)` with `D=sym(grad u)`, including all three axes.
    The largest absolute difference between the log viscosity used for the
    solve and the log viscosity predicted from its result must be at most
-   `1e-8`. The iteration limit is 32, or 96 for radial power-law creep
-   without plasticity. The force and work residual gates also apply.
+   `1e-8`. The iteration limit is 32, 96 for radial power-law creep
+   without plasticity, or up to 32 plain iterations followed by one
+   32-iteration safeguarded Anderson fallback (64 total) for radial sources
+   with plasticity. The force and work residual gates also apply.
    Those gates are relative to their own operands (see
    [solving and safe reuse](REGIONAL_MECHANICS_3D.md#solving-and-safe-reuse)), so
    the mechanical scales chosen here change conditioning, not acceptance. Each
@@ -68,7 +70,17 @@ and `endpoint_from_sources` for the last:
    and uses the viscosity predicted by the current solve for the next step.
    The iteration limit forms part of the saved plan. A custom save that
    specified 32 for this case cannot resume under the 96-iteration plan.
-   Sources with plasticity retain the original update and limit.
+   Sources with plasticity still run the original plain fixed-point update up to
+   32 iterations first; converging plain solves and existing saves are unchanged.
+   If plain iteration exhausts 32 iterations on a plastic source, Atlas restarts
+   from the original plan viscosity (the declared reference viscosity for
+   radial regional evolution) and runs one safeguarded Anderson-accelerated attempt
+   using `POWER_LAW_ANDERSON` for up to 32 more iterations (64 iterations total)
+   before refusing. Rescued solves record `constitutive_rescue`
+   (`atlas.radial-anderson-fallback.v1`) in the constitutive snapshot, in
+   `source_audit` for a start-of-step rescue, and forward-only in
+   `advance.endpoint_constitutive_rescue` for an end-of-step rescue; existing
+   saves without those keys remain readable.
 2. Convert solved Q2 velocity to shared conservative transport-face streams.
 3. Update the registered BF23 scalar memory by its exact frozen-coefficient
    material-point formula, and accumulate scalar strain. Apply the declared
@@ -167,7 +179,12 @@ after a different call order and on a new plan continuing a saved state
 (differences from round-off size up to a few parts in 1e9, inside the `1e-8`
 log-viscosity tolerance), and near the 32-iteration ceiling the same interval
 was accepted on one history and refused on another. With the declared start a
-result depends only on its state, driving and plan definition. The reused
+result depends only on its state, driving and plan definition. For radial
+sources with plasticity, the saved plan definition continues to record
+`constitutive_max_iterations=32` as the first-attempt plain limit rather than
+encoding the fallback policy, so existing saves remain readable and a saved
+plan ID that previously refused at 32 iterations can succeed via the bounded
+Anderson fallback after this version. The reused
 endpoint result is exactly what a fresh solve of the next interval's start
 would publish, and a new plan given a saved state
 reproduces the continuous run bit for bit under `auto`, `multigrid`, `gmres`

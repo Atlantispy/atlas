@@ -35,13 +35,19 @@ RESULT_EFFORT = {
         'arithmetic.nonlinear.refinements', 'arithmetic.nonlinear.residual_history_decimal',
         'arithmetic.nonlinear.iterations', 'arithmetic.nonlinear.iteration_history', 'arithmetic.nonlinear.elapsed_seconds',
         'arithmetic.matvecs', 'arithmetic.direct_factor.refinements', 'arithmetic.direct_factor.iterations_before'),
-    'atlas.radial-strength-response.v1': _paths('iterations'),
+    'atlas.radial-strength-response.v1': _paths('iterations', 'constitutive_rescue.failed_plain_iterations',
+        'constitutive_rescue.anderson_iterations', 'constitutive_rescue.total_iterations'),
     'atlas.differential-pressure-forcing.v1': _paths('integration_leaves'),
     'atlas.owned-radial-pressure-correction.v1': _paths('integration_leaves'),
     'atlas.current-spatial-pressure-correction.v1': _paths('integration_leaves'),
     'atlas.regional3d-snapshot.v1': _paths('linear_refinements', 'krylov_iterations'),
     'atlas.regional-mechanical-snapshot.v1': _paths('iterations'),
-    'atlas.regional-donor-stage.v1': _paths('initial_constitutive.iterations'),
+    'atlas.regional-evolution3d-source-audit.v1': _paths('constitutive_rescue.failed_plain_iterations',
+        'constitutive_rescue.anderson_iterations', 'constitutive_rescue.total_iterations'),
+    'atlas.regional-donor-stage.v1': _paths('initial_constitutive.iterations',
+        'initial_constitutive.constitutive_rescue.failed_plain_iterations',
+        'initial_constitutive.constitutive_rescue.anderson_iterations',
+        'initial_constitutive.constitutive_rescue.total_iterations'),
 }
 
 

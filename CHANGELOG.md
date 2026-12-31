@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev819 - 2026-12-31
+
+### Changed
+
+- When plain fixed-point iteration exhausts its 32-iteration limit on a 3D radial strength source with plasticity, Atlas now restarts from the original plan viscosity (the declared reference viscosity for radial regional evolution) and runs one safeguarded Type-II Anderson-accelerated attempt for up to 32 more iterations (64 iterations total) before refusing. Converging plain solves are unchanged; rescued solves record `constitutive_rescue` (`atlas.radial-anderson-fallback.v1`) in the constitutive snapshot and in `source_audit.constitutive_rescue` for a start-of-step rescue, and forward-only in workflow `advance.endpoint_constitutive_rescue` for an end-of-step rescue. Rescue iteration counts are kept in stored metadata and excluded from `result_id` alongside existing effort counts. (#138)
+
 ## 0.1.0.dev818 - 2026-12-31
 
 ### Changed
