@@ -2685,11 +2685,15 @@ class _LowBeside:
         problem = room(LOW_CALLER_BYTES)            # the least the caller can need, before the mesh is read
         if problem is not None:
             return problem
+        centres, points = geometry._undistanced, []
         picked, width, linked, blocks = [], 0, 0, 0
         for cell in cells:
             check()
-            # All LOW reads of a cell: its faces, their normals and its distances to them.
+            # All LOW reads of a cell: its faces, their normals and its distances to them. The child computes
+            # missing distances from the cell's metric point and the face centres.
             picked.append((cell[2], cell[5], cell[6]))
+            if centres is not None:
+                points.append(cell[1])
             side = 10+6*len(cell[2])                # the caller's block of this cell, as its assembly sizes it
             width, linked, blocks = max(width, side), linked+len(cell[2]), blocks+side*side
         # The caller's assembly: its block store while in memory, one cell's workspace and its tables.
@@ -2707,12 +2711,13 @@ class _LowBeside:
                 _put_rows(stream, 'head', [dict(k=k, old=old, capacity=capacity, dt=dt, source=source, target=target,
                                                 closed=closed, geometry_id=geometry.geometry_id)], check, budget=budget)
                 for name, rows in (('boundary', list(boundary.items())), ('face_ids', face_ids),
-                                   ('incidence', incidence), ('cells', picked)):
+                                   ('incidence', incidence), ('cells', picked), ('points', points),
+                                   ('centres', () if centres is None else centres[0])):
                     _put_rows(stream, name, rows, check, budget=budget)
                 _filed(stream.close)
         except _LowFile as error:
             return self._fail('its inputs could not be written: %s' % error)
-        picked = rows = None
+        picked = points = centres = rows = None
         self.pool = _Pool(meter)
         problem = self.pool.start(1, 'low-worker')
         self.worker = self.pool.workers[0] if self.pool.workers else None
@@ -2888,6 +2893,7 @@ def _low_worker():
         from types import SimpleNamespace
         from atlas_shared.execution.budgets import WorkBudget
         from atlas_tectonics._private.integration.heat import low_geometry_kernel, low_solver_kernel
+        from atlas_tectonics.integration.heat.mimetic_heat import _with_distances
         _set(hello['context'], hello['settings'])
         info = own.memory_info()
         send('ready', dict(pid=os.getpid(), settings=_settings(), private=info.private, working_set=info.rss))
@@ -2896,10 +2902,14 @@ def _low_worker():
         began = perf_counter()
         given = _rows(hello['inputs'], lambda: None)
         head, = given.pop('head')
+        cells = given.pop('cells')
+        cells = [(None, point, faces, None, None, normals, distances) for point, (faces, normals, distances)
+                 in zip(given.pop('points', [None]*len(cells)), cells, strict=True)]
+        if 'centres' in given:
+            cells = _with_distances(cells, given.pop('centres'))
         geometry = SimpleNamespace(_face_ids=given.pop('face_ids'), _incidence=given.pop('incidence'),
-                                   geometry_id=head['geometry_id'], _cells=[
-                                       (None, None, faces, None, None, normals, distances)
-                                       for faces, normals, distances in given.pop('cells')])
+                                   geometry_id=head['geometry_id'], _cells=cells)
+        cells = None
         prepared = low_geometry_kernel.prepare_geometry(geometry, head['k'], dict(given.pop('boundary', ())),
                                                         closed=head['closed'])
         geometry = None

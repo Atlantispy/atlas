@@ -750,6 +750,7 @@ def _make_context(speeds, steps, x_grid, ring, contrast, tops_f, turns_f, spins,
         slope=slope, plates_v=plates_v, fast_all=fast_all, half_max=half_max, most_v=most_v,
         gap=gap, tilt=tilt, spread=spread, k_heat=k_heat, diff_heat=diff_heat,
         base_jump=base_jump, hulls={(o, z): _tile_hulls(speeds, o, z, dx, dy, dz) for o in (0, 1) for z in (0, 1)}, some=some, far=_FAR*math.sqrt(n_int),
+        wall_best_t_cache={}, corner_cache={},
     )
 
 
@@ -1166,47 +1167,53 @@ def _window_bound(t0, n_int, outer, z_idx, speeds, steps, x_grid, ring, contrast
     # ranges_w = 1 + (2*(off_c + dev_all*t + sh_all)/sqrt(4 pi D)) * (1/sqrt(t))
     ranges_w_sing_num = 2.0 * (off_c + dev_all * t_hi + sh_all) / math.sqrt(4.0 * math.pi * _D)
 
+    t0_hex = float(t0).hex()
+
     def beside(axis, length):
-        other = 2 - axis
-        frac_n = min(far / (dx if axis == 0 else dz), 1.0)
-        x_w = (ctx.x_ends[1], ctx.x_ends[1] + far) if axis == 0 else ctx.x_ends
-        drift_w = drift_w_map[axis]
-        wall_src_w = _precompute_wall_source(edges, l_win, drift_w)
-        mw_grid_w = [(float(w), _m_wall_bar(wall_src_w, float(w))) for w in _W_GRID]
-        v_abs_loc = np.zeros(3)
-        vy_in_rel_loc = vy_out_rel = slope_other_loc = 0.0
-        for k, sp_k in enumerate(ctx.speeds):
-            for yh, y0, y1 in ((0, 1.0 - frac_y_w, 1.0), (1, 0.0, frac_y_w)):
-                if axis == 0:
-                    sub = q2_subdivide_1d(q2_subdivide_1d(sp_k[1, yh, :], y0, y1, axis=-2), 1.0 - frac_n, 1.0, axis=-3)
-                    slope_other_loc = max(slope_other_loc, 2.0 / dz * float(np.abs(np.diff(sub[:, 2, :, :, :], axis=-1)).max()))
-                else:
-                    sub_z0 = q2_subdivide_1d(q2_subdivide_1d(sp_k[:, yh, 0], y0, y1, axis=-2), 0.0, frac_n, axis=-1)
-                    sub_z1 = q2_subdivide_1d(q2_subdivide_1d(sp_k[:, yh, 1], y0, y1, axis=-2), 1.0 - frac_n, 1.0, axis=-1)
-                    sub = np.concatenate((sub_z0, sub_z1), axis=0)
-                    slope_other_loc = max(slope_other_loc, 2.0 / dx * float(np.abs(np.diff(sub[:, 0, :, :, :], axis=-3)).max()))
-                v_abs_loc = np.maximum(v_abs_loc, np.abs(np.moveaxis(sub, 1, 0)).reshape(3, -1).max(1))
-                vy_in_rel_loc = max(vy_in_rel_loc, float(np.abs(sub[:, 1] - drift_w).max()))
-            vy_out_rel = max(vy_out_rel, max(abs(ctx.spins[k] * xv + sgn * abs(ctx.tops_f[k]) / 2.0 - drift_w)
-                                             for xv in x_w for sgn in (-1.0, 1.0)))
-        fw = np.array([max(v_abs_loc[0], ctx.plates_v[0]), max(vy_in_rel_loc, vy_out_rel), max(v_abs_loc[2], ctx.plates_v[2])])
-        along_w = float(slope_other_loc + 6.0 * fw[other] / length)
-        rows = []
-        for wf, mw in mw_grid_w:
-            if mw is None:
-                continue
-            sol = _solve_volterra(
-                edges, (mw,),
-                lambda d, wf=wf: (np.exp(np.minimum(_D * d / (wf * wf), 700.0)) * fw[1] + fw[axis]) / _ROOT,
-                lambda d, wf=wf: np.exp(np.minimum(_D * d / (wf * wf), 700.0)) * (fw[axis] * erf(np.sqrt(_D * d) / wf) / wf + along_w),
-                lambda d, wf=wf: (np.exp(np.minimum(_D * d / (wf * wf), 700.0)) * (fw[1] + fw[other]) + fw[axis]) / _ROOT,
-                lambda d, wf=wf: np.exp(np.minimum(_D * d / (wf * wf), 700.0)) * (fw[axis] * erf(np.sqrt(_D * d) / wf) / wf),
-            )
-            if sol is not None:
-                rows.append(_pan_max(wf * sol[0]))
-        if not rows:
-            raise Refused("rock is too fast for the wall panel bound")
-        best_t = np.min(np.stack(rows, axis=0), axis=0)
+        bkey = (t0_hex, int(axis), float(length).hex())
+        best_t = ctx.wall_best_t_cache.get(bkey)
+        if best_t is None:
+            other = 2 - axis
+            frac_n = min(far / (dx if axis == 0 else dz), 1.0)
+            x_w = (ctx.x_ends[1], ctx.x_ends[1] + far) if axis == 0 else ctx.x_ends
+            drift_w = drift_w_map[axis]
+            wall_src_w = _precompute_wall_source(edges, l_win, drift_w)
+            mw_grid_w = [(float(w), _m_wall_bar(wall_src_w, float(w))) for w in _W_GRID]
+            v_abs_loc = np.zeros(3)
+            vy_in_rel_loc = vy_out_rel = slope_other_loc = 0.0
+            for k, sp_k in enumerate(ctx.speeds):
+                for yh, y0, y1 in ((0, 1.0 - frac_y_w, 1.0), (1, 0.0, frac_y_w)):
+                    if axis == 0:
+                        sub = q2_subdivide_1d(q2_subdivide_1d(sp_k[1, yh, :], y0, y1, axis=-2), 1.0 - frac_n, 1.0, axis=-3)
+                        slope_other_loc = max(slope_other_loc, 2.0 / dz * float(np.abs(np.diff(sub[:, 2, :, :, :], axis=-1)).max()))
+                    else:
+                        sub_z0 = q2_subdivide_1d(q2_subdivide_1d(sp_k[:, yh, 0], y0, y1, axis=-2), 0.0, frac_n, axis=-1)
+                        sub_z1 = q2_subdivide_1d(q2_subdivide_1d(sp_k[:, yh, 1], y0, y1, axis=-2), 1.0 - frac_n, 1.0, axis=-1)
+                        sub = np.concatenate((sub_z0, sub_z1), axis=0)
+                        slope_other_loc = max(slope_other_loc, 2.0 / dx * float(np.abs(np.diff(sub[:, 0, :, :, :], axis=-3)).max()))
+                    v_abs_loc = np.maximum(v_abs_loc, np.abs(np.moveaxis(sub, 1, 0)).reshape(3, -1).max(1))
+                    vy_in_rel_loc = max(vy_in_rel_loc, float(np.abs(sub[:, 1] - drift_w).max()))
+                vy_out_rel = max(vy_out_rel, max(abs(ctx.spins[k] * xv + sgn * abs(ctx.tops_f[k]) / 2.0 - drift_w)
+                                                 for xv in x_w for sgn in (-1.0, 1.0)))
+            fw = np.array([max(v_abs_loc[0], ctx.plates_v[0]), max(vy_in_rel_loc, vy_out_rel), max(v_abs_loc[2], ctx.plates_v[2])])
+            along_w = float(slope_other_loc + 6.0 * fw[other] / length)
+            rows = []
+            for wf, mw in mw_grid_w:
+                if mw is None:
+                    continue
+                sol = _solve_volterra(
+                    edges, (mw,),
+                    lambda d, wf=wf: (np.exp(np.minimum(_D * d / (wf * wf), 700.0)) * fw[1] + fw[axis]) / _ROOT,
+                    lambda d, wf=wf: np.exp(np.minimum(_D * d / (wf * wf), 700.0)) * (fw[axis] * erf(np.sqrt(_D * d) / wf) / wf + along_w),
+                    lambda d, wf=wf: (np.exp(np.minimum(_D * d / (wf * wf), 700.0)) * (fw[1] + fw[other]) + fw[axis]) / _ROOT,
+                    lambda d, wf=wf: np.exp(np.minimum(_D * d / (wf * wf), 700.0)) * (fw[axis] * erf(np.sqrt(_D * d) / wf) / wf),
+                )
+                if sol is not None:
+                    rows.append(_pan_max(wf * sol[0]))
+            if not rows:
+                raise Refused("rock is too fast for the wall panel bound")
+            best_t = np.min(np.stack(rows, axis=0), axis=0)
+            ctx.wall_best_t_cache[bkey] = best_t
         return float(dt_p @ (wall_amp * best_t) + d_sqrt_t @ (wall_amp * best_t * ranges_w_sing_num))
 
     # Exact closed-form wall1_corner_j = C * jump * outer * D * sum_k half_k * int_k^{k+1} (s1(t)-s0(t)) dt
@@ -1237,21 +1244,26 @@ def _window_bound(t0, n_int, outer, z_idx, speeds, steps, x_grid, ring, contrast
             int_W = brought_near * (t0 + (vx_base_loc / _D) * (_BASE * math.sqrt(_D) * (2.0 / 3.0) * (t0**1.5) + 0.5 * vx_base_loc * t0 * t0))
             p1_base_L = float(m1[last_w] + (1.0 - base_edge) * min(qb1_base[last_w], qb1_strip[last_w]) + base_edge * qb1_strip[last_w])
             enters_j += float(HEAT_CAPACITY) * dz * p1_base_L * int_W
-        eff_corner = near_inflow_bound(strips, far, vy_max_tot, _D * n_int)
-        brought_corner = eff_corner * (ctx.base_jump + n_int * ctx.k_heat)
-        pad = far * slope.sum(1)[:, None]
-        here = np.zeros(3)
-        past = 0.0
-        for k, sp_k in enumerate(ctx.speeds):
-            near = np.stack([sp_k[0, 0, side, :, 0, 2, 2 * side] for side in (0, 1)], 1)
-            low, high = near.min(1, keepdims=True) - pad, near.max(1, keepdims=True) + pad
-            base_v, reach_v = ctx.spins[k] * ctx.x_grid[0, 0], abs(ctx.tops_f[k]) / 2.0 + abs(ctx.spins[k]) * far
-            here = np.maximum(here, np.maximum(np.maximum(-low, high)[:, 0], [ctx.plates_v[0], 0.0, 0.0]))
-            past = max(past, float((max(high[1, 0], base_v + reach_v) - min(low[1, 0], base_v - reach_v)) / 2.0))
-        apart_loc_1 = _local_corner_apart(ctx.speeds, float(ctx.x_grid[0, 0]), dx, dy, dz, 2.0 * far, ctx.tops_f, ctx.turns_f, ring)
-        apart_base = float(2.0 * ((apart_loc_1 + slope[1, 1] * ctx.some.lag) * n_int * ctx.some.contrast * _dense(ctx.some, 0.0)[0] + 2.0 * ctx.some.rest))
-        t_edges_iv = t_edges[t_edges >= t0 - 1e-12]
-        corner_j = float(HEAT_CAPACITY) * _corner_bound(here, past, apart_base, brought_corner, ctx.fast_all[0], t_edges_iv, float(np.linalg.norm(slope)))
+        ckey = (t0_hex, float(ring).hex())
+        if ckey in ctx.corner_cache:
+            corner_j = ctx.corner_cache[ckey]
+        else:
+            eff_corner = near_inflow_bound(strips, far, vy_max_tot, _D * n_int)
+            brought_corner = eff_corner * (ctx.base_jump + n_int * ctx.k_heat)
+            pad = far * slope.sum(1)[:, None]
+            here = np.zeros(3)
+            past = 0.0
+            for k, sp_k in enumerate(ctx.speeds):
+                near = np.stack([sp_k[0, 0, side, :, 0, 2, 2 * side] for side in (0, 1)], 1)
+                low, high = near.min(1, keepdims=True) - pad, near.max(1, keepdims=True) + pad
+                base_v, reach_v = ctx.spins[k] * ctx.x_grid[0, 0], abs(ctx.tops_f[k]) / 2.0 + abs(ctx.spins[k]) * far
+                here = np.maximum(here, np.maximum(np.maximum(-low, high)[:, 0], [ctx.plates_v[0], 0.0, 0.0]))
+                past = max(past, float((max(high[1, 0], base_v + reach_v) - min(low[1, 0], base_v - reach_v)) / 2.0))
+            apart_loc_1 = _local_corner_apart(ctx.speeds, float(ctx.x_grid[0, 0]), dx, dy, dz, 2.0 * far, ctx.tops_f, ctx.turns_f, ring)
+            apart_base = float(2.0 * ((apart_loc_1 + slope[1, 1] * ctx.some.lag) * n_int * ctx.some.contrast * _dense(ctx.some, 0.0)[0] + 2.0 * ctx.some.rest))
+            t_edges_iv = t_edges[t_edges >= t0 - 1e-12]
+            corner_j = float(HEAT_CAPACITY) * _corner_bound(here, past, apart_base, brought_corner, ctx.fast_all[0], t_edges_iv, float(np.linalg.norm(slope)))
+            ctx.corner_cache[ckey] = corner_j
     else:
         enters_j = corner_j = 0.0
 

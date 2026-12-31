@@ -366,11 +366,10 @@ class PreparedRegionalCollar3D:
                     donor = {k: source.inventory.array(k) for k in source.inventory.array_names}
                     mapped = {f'component_mass_kg:{i}': a for i, a in enumerate(donor['component_mass_kg'])}
                     mapped.update({k: a for k, a in donor.items() if k != 'component_mass_kg'})
-                    arrays, binary = {}, result.arrays()
+                    arrays, binary, idx = {}, result.arrays(), list(indices)
                     for name, _old in mapped.items():
-                        _, _ = data['exact_input_stocks'][name], data['exact_stocks'][name]
                         values = binary['stock:'+name]
-                        arrays[name] = values[list(indices)].reshape(self.cells)
+                        arrays[name] = values[idx].reshape(self.cells)
                     fields = {'component_mass_kg': np.stack([arrays.pop(f'component_mass_kg:{i}')
                                                             for i in range(len(self._native._composition))])}
                     fields.update(arrays)
@@ -384,7 +383,7 @@ class PreparedRegionalCollar3D:
                         spatial_result_id=result.result_id, spatial_parent_state_id=data['state_id'],
                         parent_state_id=source.parent_state_id, duration_s=source.duration_s,
                         method=method, accuracy=accuracy,
-                        cell_indices=list(indices), exact_accounts='retained on the issued global SpatialTransportResult')
+                        cell_indices=idx, exact_accounts='retained on the issued global SpatialTransportResult')
                     if finite_proposal is not None:
                         metadata.update(finite_proposal_id=finite_proposal.proposal_id, augmented_graph_id=geometry_id)
                     transport = RegionalMechanicalSnapshot(metadata, fields)

@@ -891,6 +891,532 @@ class _Count:
         return self._n
 
 
+_STREAM_ID_MAX_ENTRIES = 10922      # 2 * 16384 // 3 (avoids 32768 dict growth)
+_STREAM_ID_ENTRY_BYTES = 144        # 32 B int key + 112 B pymalloc-rounded 66 B bytes value
+_STREAM_TAG_MAX_ENTRIES = 1365      # 2 * 2048 // 3
+_STREAM_TAG_PAYLOAD_CAP = 256 << 10
+_STREAM_Q_MAX_ENTRIES = 10922       # 2 * 16384 // 3
+_STREAM_Q_PAYLOAD_CAP = 9 << 19     # 4.5 MiB
+_STREAM_ROW_SCRATCH = 384 << 10     # Pre-funded per-row scratch; wider rows reserve extra
+_STREAM_FIXED_OVERHEAD = 64 << 10   # State object, memoryviews, generator frames, slack
+_SUPPORT_KEY_ORDER = (
+    (2, b'"cone_id":'),
+    (3, b'"differential_support_id":'),
+    (4, b'"logical_cell_id":'),
+    (1, b'"radial_layer_id":'),
+    (0, b'"voxel_id":'),
+)
+_SMALL_INTS = tuple(str(i).encode('ascii') for i in range(16))
+_SIGN_BYTES = {-1: b'-1', 0: b'0', 1: b'1'}
+_STREAM_ARRAY_DTYPES = (
+    ('id.bytes', 'u1'), ('q.pair', '<u8'), ('int.offset', '<u8'), ('int.sign', 'i1'),
+    ('int.bytes', 'u1'), ('tag.offset', '<u8'), ('tag.bytes', 'u1'),
+    ('c.id', '<u8'), ('c.q', '<u8'), ('c.tag', '<u8'), ('c.support', '<u8'),
+    ('c.mask', 'u1'), ('c.face_offset', '<u8'), ('c.face', '<u8'), ('c.sign', 'i1'),
+    ('f.id', '<u8'), ('f.q', '<u8'), ('f.tag', '<u8'), ('f.mask', 'u1'),
+    ('f.vertex_offset', '<u8'), ('f.vertex', '<u8'), ('f.owner_offset', '<u8'),
+    ('f.owner', '<u8'), ('f.cart_offset', '<u8'), ('f.cart', '<u8'), ('f.cut', '<u8'),
+)
+
+
+def _release_owner(owner):
+    if owner is None:
+        return
+    close = getattr(owner, 'close', None)
+    if close is not None:
+        close()
+        return
+    guard = getattr(owner, 'guard', None)
+    if guard is not None:
+        owner.guard = None
+        guard.__exit__(None, None, None)
+
+
+def _optional_view_allocation(view, size):
+    """Reserve optional stream workspace without evicting caches or spilling overflow."""
+    if view._scope is None:
+        guard = view._budget.try_reserve(size, category='compact-mesh-owned')
+        if not guard.__enter__():
+            guard.__exit__(None, None, None)
+            return None
+        owner = object.__new__(_Allocation)
+        owner.size = size
+        owner.guard = guard
+        return owner
+    from atlas_shared.execution.budgets import MemoryLimitError
+    from atlas_tectonics._private.codecs.content_cache import CARRIER_BYTES, ChargeSpec, OWNER_BYTES
+    need = size + OWNER_BYTES + CARRIER_BYTES
+    if (
+        view._scope.retained_budget.available_bytes < need
+        or view._scope.run_budget.available_bytes < need
+    ):
+        return None
+    try:
+        res = view._scope.reserve(ChargeSpec('mesh-row', size), required=False)
+        if res is None:
+            return None
+        try:
+            # header_owner in iter_legacy_json already pins view._owner for the stream lifetime.
+            return res.commit(None)
+        except BaseException:
+            res.close()
+            raise
+    except MemoryLimitError:
+        return None
+
+
+def _flat_mv(arr, fmt):
+    return memoryview(arr.reshape(-1)).cast('B').cast(fmt)
+
+
+def _int_bytes_ascii(value):
+    return _SMALL_INTS[value] if 0 <= value < 16 else str(value).encode('ascii')
+
+
+def _max_col_q_mag(col, qp, ioff, *, row_sum=False, check=None):
+    n = len(col)
+    if n == 0:
+        return 0
+    best = 0
+    for i in range(0, n, 256):
+        if check is not None:
+            check()
+        blk = col[i:i + 256]
+        p = qp[blk]
+        mags = (ioff[p[..., 0] + 1] - ioff[p[..., 0]]) + (ioff[p[..., 1] + 1] - ioff[p[..., 1]])
+        if row_sum:
+            mags = mags.sum(axis=-1)
+        val = int(mags.max())
+        if val > best:
+            best = val
+    return best
+
+
+def _merge_row_json(tag_items, std_items):
+    if not tag_items:
+        return b'{' + b','.join(kv for _, kv in std_items) + b'}'
+    parts = []
+    ti, tn = 0, len(tag_items)
+    si, sn = 0, len(std_items)
+    while ti < tn and si < sn:
+        tk, tkv = tag_items[ti]
+        sk, skv = std_items[si]
+        if tk < sk:
+            parts.append(tkv)
+            ti += 1
+        elif sk < tk:
+            parts.append(skv)
+            si += 1
+        else:
+            parts.append(skv)
+            ti += 1
+            si += 1
+    if ti < tn:
+        parts.extend(kv for _, kv in tag_items[ti:])
+    elif si < sn:
+        parts.extend(kv for _, kv in std_items[si:])
+    return b'{' + b','.join(parts) + b'}'
+
+
+def _fallback_rows(view, load, start, count, *, emit_leading_comma=True):
+    for index in range(start, count):
+        if index > start or (index and emit_leading_comma):
+            yield b','
+        with view._row_batch():
+            held = load(index)
+            try:
+                chunk = canonical(held.value)
+            finally:
+                _release_owner(held._owner)
+                del held
+        yield chunk
+
+
+class _LegacyStreamState:
+    """Bounded-memory, stop-at-capacity in-memory encoder for iter_legacy_json()."""
+
+    @classmethod
+    def try_open(cls, view):
+        if view._segment is not None or sys.byteorder != 'little':
+            return None
+        a = view._arrays
+        for key, dt in _STREAM_ARRAY_DTYPES:
+            col = a[key]
+            if type(col) is not np.ndarray or not col.flags.c_contiguous or col.dtype != dt:
+                return None
+        id_max = min(len(a['id.bytes']), _STREAM_ID_MAX_ENTRIES)
+        id_budget = (_dict_bytes(id_max) + id_max * _STREAM_ID_ENTRY_BYTES) if id_max else 0
+        tag_max = min(max(0, len(a['tag.offset']) - 1), _STREAM_TAG_MAX_ENTRIES)
+        tag_payload = min(tag_max * 1024 + int(a['tag.bytes'].nbytes) * 6, _STREAM_TAG_PAYLOAD_CAP)
+        tag_budget = (_dict_bytes(tag_max) + tag_payload) if tag_max else 0
+        q_max = min(len(a['q.pair']), _STREAM_Q_MAX_ENTRIES)
+        q_payload = min(int(a['int.bytes'].nbytes) * 3 + q_max * 128, _STREAM_Q_PAYLOAD_CAP)
+        q_budget = (_dict_bytes(q_max) + q_payload) if q_max else 0
+        booked = id_budget + tag_budget + q_budget + _STREAM_ROW_SCRATCH + _STREAM_FIXED_OVERHEAD
+        owner = _optional_view_allocation(view, booked)
+        if owner is None:
+            return None
+        try:
+            return cls(view, owner, booked, id_max, tag_max, tag_payload, q_max, q_payload)
+        except BaseException:
+            _release_owner(owner)
+            raise
+
+    def __init__(self, view, owner, booked, id_max, tag_max, tag_payload, q_max, q_payload):
+        a = view._arrays
+        self._view = view
+        self._canonical_pairs = view._canonical_pairs
+        self._booked_bytes = booked
+        self._row_scratch = _STREAM_ROW_SCRATCH
+        self._owner = owner
+        self._id_max = id_max
+        self._tag_max, self._tag_payload, self._tag_bytes = tag_max, tag_payload, 0
+        self._q_max, self._q_payload, self._q_bytes = q_max, q_payload, 0
+        self._id_cache, self._tag_cache, self._q_cache = {}, {}, {}
+
+        self._mv_id = _flat_mv(a['id.bytes'], 'B')
+        self._qp_mv = _flat_mv(a['q.pair'], 'Q')
+        self._ioff_mv = _flat_mv(a['int.offset'], 'Q')
+        self._isign_mv = _flat_mv(a['int.sign'], 'b')
+        self._ibytes_mv = _flat_mv(a['int.bytes'], 'B')
+        self._toff_mv = _flat_mv(a['tag.offset'], 'Q')
+        self._tbytes_mv = _flat_mv(a['tag.bytes'], 'B')
+
+        self._c_id_mv = _flat_mv(a['c.id'], 'Q')
+        self._c_q_mv = _flat_mv(a['c.q'], 'Q')
+        self._c_tag_mv = _flat_mv(a['c.tag'], 'Q')
+        self._c_sup_mv = _flat_mv(a['c.support'], 'Q')
+        self._c_mask_mv = _flat_mv(a['c.mask'], 'B')
+        self._c_foff_mv = _flat_mv(a['c.face_offset'], 'Q')
+        self._c_face_mv = _flat_mv(a['c.face'], 'Q')
+        self._c_sign_mv = _flat_mv(a['c.sign'], 'b')
+
+        self._f_id_mv = _flat_mv(a['f.id'], 'Q')
+        self._f_q_mv = _flat_mv(a['f.q'], 'Q')
+        self._f_tag_mv = _flat_mv(a['f.tag'], 'Q')
+        self._f_mask_mv = _flat_mv(a['f.mask'], 'B')
+        self._f_voff_mv = _flat_mv(a['f.vertex_offset'], 'Q')
+        self._f_vert_mv = _flat_mv(a['f.vertex'], 'Q')
+        self._f_ooff_mv = _flat_mv(a['f.owner_offset'], 'Q')
+        self._f_own_mv = _flat_mv(a['f.owner'], 'Q')
+        self._f_coff_mv = _flat_mv(a['f.cart_offset'], 'Q')
+        self._f_cart_mv = _flat_mv(a['f.cart'], 'Q')
+        self._f_cut_mv = _flat_mv(a['f.cut'], 'Q')
+
+    def close(self):
+        self._id_cache.clear()
+        self._tag_cache.clear()
+        self._q_cache.clear()
+        owner = self._owner
+        self._owner = None
+        _release_owner(owner)
+
+    def enc_id(self, idx):
+        cache = self._id_cache
+        hit = cache.get(idx)
+        if hit is not None:
+            return hit
+        off = idx * 32
+        enc = b'"' + self._mv_id[off:off + 32].hex().encode('ascii') + b'"'
+        if len(cache) < self._id_max:
+            cache[idx] = enc
+        return enc
+
+    def enc_q(self, qi, store=False):
+        cache = self._q_cache
+        hit = cache.get(qi)
+        if hit is not None:
+            return hit
+        p2 = qi * 2
+        ni, di = self._qp_mv[p2], self._qp_mv[p2 + 1]
+        ioff = self._ioff_mv
+        ns, ne = ioff[ni], ioff[ni + 1]
+        ds, de = ioff[di], ioff[di + 1]
+        nsign, dsign = self._isign_mv[ni], self._isign_mv[di]
+        ibytes = self._ibytes_mv
+        if self._canonical_pairs:
+            if nsign == 0 or ns == ne:
+                nh = '0x0'
+            else:
+                nd = ibytes[ns:ne][::-1].hex().lstrip('0')
+                nh = '0x0' if not nd else ('0x' + nd if nsign == 1 else ('-0x' + nd if nsign == -1 else hex(nsign * int.from_bytes(ibytes[ns:ne], 'little'))))
+            if dsign == 0 or ds == de:
+                dh = '0x0'
+            else:
+                dd = ibytes[ds:de][::-1].hex().lstrip('0')
+                dh = '0x0' if not dd else ('0x' + dd if dsign == 1 else ('-0x' + dd if dsign == -1 else hex(dsign * int.from_bytes(ibytes[ds:de], 'little'))))
+            enc = f'["{nh}","{dh}"]'.encode('ascii')
+        else:
+            n = nsign * int.from_bytes(ibytes[ns:ne], 'little')
+            d = dsign * int.from_bytes(ibytes[ds:de], 'little')
+            q = Fraction(n, d)
+            enc = f'["{hex(q.numerator)}","{hex(q.denominator)}"]'.encode('ascii')
+        if store and len(cache) < self._q_max:
+            cost = len(enc) + 80
+            if self._q_bytes + cost <= self._q_payload:
+                cache[qi] = enc
+                self._q_bytes += cost
+        return enc
+
+    def enc_tag(self, ti):
+        cache = self._tag_cache
+        hit = cache.get(ti)
+        if hit is not None:
+            return hit
+        raw = bytes(self._tbytes_mv[self._toff_mv[ti]:self._toff_mv[ti + 1]])
+        decoded = json.loads(raw)
+        items = tuple((k, canonical(k) + b':' + canonical(v)) for k, v in sorted(decoded.items()))
+        if len(cache) < self._tag_max:
+            cost = 96 + sum(96 + sys.getsizeof(k) + sys.getsizeof(kv) for k, kv in items)
+            if self._tag_bytes + cost <= self._tag_payload:
+                cache[ti] = items
+                self._tag_bytes += cost
+        return items
+
+    def _tag_need(self, ti):
+        if ti in self._tag_cache:
+            return 4 * (self._toff_mv[ti + 1] - self._toff_mv[ti]) + 512
+        return self._view._tag_charge(ti)
+
+    def _q_need(self, q_indices, q_mult, *, check_cache=False):
+        q_cache = self._q_cache if check_cache else None
+        qp_mv, ioff_mv = self._qp_mv, self._ioff_mv
+        total = 0
+        for qi in q_indices:
+            if q_cache is not None:
+                hit = q_cache.get(qi)
+                if hit is not None:
+                    total += len(hit) * 4 + 256
+                    continue
+            p2 = qi * 2
+            ni, di = qp_mv[p2], qp_mv[p2 + 1]
+            mag = (ioff_mv[ni + 1] - ioff_mv[ni]) + (ioff_mv[di + 1] - ioff_mv[di])
+            total += mag * q_mult + 512
+        return total
+
+    def _build_cell_bytes(self, index):
+        enc_id, enc_q, enc_tag = self.enc_id, self.enc_q, self.enc_tag
+        c_id_mv, c_q_mv = self._c_id_mv, self._c_q_mv
+        c_foff_mv, c_face_mv, c_sign_mv, f_id_mv = self._c_foff_mv, self._c_face_mv, self._c_sign_mv, self._f_id_mv
+        sign_map = _SIGN_BYTES
+        id3, q10 = index * 3, index * 10
+        mask = self._c_mask_mv[index]
+        tag_items = enc_tag(self._c_tag_mv[index])
+        f0, f1 = c_foff_mv[index], c_foff_mv[index + 1]
+        if f0 < f1:
+            faces_b = b'[' + b','.join(
+                b'[' + enc_id(f_id_mv[c_face_mv[k]]) + b','
+                + (sign_map.get(c_sign_mv[k]) or str(c_sign_mv[k]).encode('ascii')) + b']'
+                for k in range(f0, f1)
+            ) + b']'
+        else:
+            faces_b = b'[]'
+        std = [
+            ('cell_id', b'"cell_id":' + enc_id(c_id_mv[id3])),
+            ('centroid_m', b'"centroid_m":[' + enc_q(c_q_mv[q10 + 1]) + b',' + enc_q(c_q_mv[q10 + 2]) + b',' + enc_q(c_q_mv[q10 + 3]) + b']'),
+            ('faces', b'"faces":' + faces_b),
+        ]
+        if mask & 8:
+            std.append(('geometry_volume_max_deviation_m3', b'"geometry_volume_max_deviation_m3":' + enc_q(c_q_mv[q10 + 6])))
+        if mask & 1:
+            std.append(('logical_cell_id', b'"logical_cell_id":' + enc_id(c_id_mv[id3 + 1])))
+        if mask & 2:
+            std.append(('physical_cell_id', b'"physical_cell_id":' + enc_id(c_id_mv[id3 + 2])))
+        if mask & 32:
+            sup5 = index * 5
+            c_sup_mv = self._c_sup_mv
+            sup_parts = [
+                prefix + enc_id(c_sup_mv[sup5 + slot])
+                for slot, prefix in _SUPPORT_KEY_ORDER
+                if c_sup_mv[sup5 + slot] != NULL
+            ]
+            std.append(('physical_support', b'"physical_support":{' + b','.join(sup_parts) + b'}'))
+        if mask & 4:
+            std.append(('physical_volume_bounds_m3', b'"physical_volume_bounds_m3":[' + enc_q(c_q_mv[q10 + 4]) + b',' + enc_q(c_q_mv[q10 + 5]) + b']'))
+        if mask & 16:
+            std.append(('volume_centroid_m', b'"volume_centroid_m":[' + enc_q(c_q_mv[q10 + 7]) + b',' + enc_q(c_q_mv[q10 + 8]) + b',' + enc_q(c_q_mv[q10 + 9]) + b']'))
+        std.append(('volume_m3', b'"volume_m3":' + enc_q(c_q_mv[q10])))
+        return _merge_row_json(tag_items, std)
+
+    def _build_face_bytes(self, index):
+        enc_id, enc_q, enc_tag = self.enc_id, self.enc_q, self.enc_tag
+        f_q_mv = self._f_q_mv
+        q6 = index * 6
+        mask = self._f_mask_mv[index]
+        tag_items = enc_tag(self._f_tag_mv[index])
+        o0, o1 = self._f_ooff_mv[index], self._f_ooff_mv[index + 1]
+        v0, v1 = self._f_voff_mv[index], self._f_voff_mv[index + 1]
+        if o0 < o1:
+            c_id_mv, f_own_mv = self._c_id_mv, self._f_own_mv
+            owners_b = b'[' + b','.join(enc_id(c_id_mv[f_own_mv[k] * 3]) for k in range(o0, o1)) + b']'
+        else:
+            owners_b = b'[]'
+        if v0 < v1:
+            f_vert_mv = self._f_vert_mv
+            verts_b = b'[' + b','.join(
+                b'[' + enc_q(f_vert_mv[k3], True) + b',' + enc_q(f_vert_mv[k3 + 1], True) + b',' + enc_q(f_vert_mv[k3 + 2], True) + b']'
+                for k3 in range(v0 * 3, v1 * 3, 3)
+            ) + b']'
+        else:
+            verts_b = b'[]'
+        area_b = b'[' + enc_q(f_q_mv[q6 + 3]) + b',' + enc_q(f_q_mv[q6 + 4]) + b',' + enc_q(f_q_mv[q6 + 5]) + b']'
+        cent_b = b'[' + enc_q(f_q_mv[q6]) + b',' + enc_q(f_q_mv[q6 + 1]) + b',' + enc_q(f_q_mv[q6 + 2]) + b']'
+        std = [('area_vector_m2', b'"area_vector_m2":' + area_b)]
+        if mask & 1:
+            c0, c1 = self._f_coff_mv[index], self._f_coff_mv[index + 1]
+            if c0 < c1:
+                f_cart_mv = self._f_cart_mv
+                cart_b = b'[' + b','.join(
+                    b'{"axis":' + _int_bytes_ascii(f_cart_mv[k5 + 2])
+                    + b',"cell_id":' + enc_id(f_cart_mv[k5])
+                    + b',"end":' + _int_bytes_ascii(f_cart_mv[k5 + 3])
+                    + b',"local_coordinate_m":' + enc_q(f_cart_mv[k5 + 4], True)
+                    + b',"physical_voxel_id":' + enc_id(f_cart_mv[k5 + 1]) + b'}'
+                    for k5 in range(c0 * 5, c1 * 5, 5)
+                ) + b']'
+            else:
+                cart_b = b'[]'
+            std.append(('cartesian_support', b'"cartesian_support":' + cart_b))
+        std.append(('centroid_m', b'"centroid_m":' + cent_b))
+        std.append(('face_id', b'"face_id":' + enc_id(self._f_id_mv[index])))
+        std.append(('owners', b'"owners":' + owners_b))
+        if mask & 2:
+            f_cut_mv = self._f_cut_mv
+            k3 = index * 3
+            std.append((
+                'reservoir_cut',
+                b'"reservoir_cut":{"axis":' + _int_bytes_ascii(f_cut_mv[k3 + 1])
+                + b',"cell_id":' + enc_id(f_cut_mv[k3])
+                + b',"end":' + _int_bytes_ascii(f_cut_mv[k3 + 2]) + b'}',
+            ))
+        std.append(('vertices_m', b'"vertices_m":' + verts_b))
+        return _merge_row_json(tag_items, std)
+
+    def iter_cells(self):
+        from atlas_shared.execution.budgets import MemoryLimitError
+        view = self._view
+        q_mult = 8 if self._canonical_pairs else 32
+        c_q_mv, c_tag_mv, c_mask_mv, c_foff_mv = self._c_q_mv, self._c_tag_mv, self._c_mask_mv, self._c_foff_mv
+        row_scratch = self._row_scratch
+        count = view.cell_count
+        prev_extra = None
+        extra = None
+        chunk = None
+        try:
+            for index in range(count):
+                if index:
+                    chunk = None
+                    yield b','
+                    _release_owner(prev_extra)
+                    prev_extra = None
+                q10 = index * 10
+                mask = c_mask_mv[index]
+                tag_idx = c_tag_mv[index]
+                f0, f1 = c_foff_mv[index], c_foff_mv[index + 1]
+                q_present = [c_q_mv[q10], c_q_mv[q10 + 1], c_q_mv[q10 + 2], c_q_mv[q10 + 3]]
+                if mask & 4:
+                    q_present.extend((c_q_mv[q10 + 4], c_q_mv[q10 + 5]))
+                if mask & 8:
+                    q_present.append(c_q_mv[q10 + 6])
+                if mask & 16:
+                    q_present.extend((c_q_mv[q10 + 7], c_q_mv[q10 + 8], c_q_mv[q10 + 9]))
+                row_need = (
+                    16384
+                    + (f1 - f0) * 512
+                    + self._q_need(q_present, q_mult)
+                    + self._tag_need(tag_idx)
+                )
+                if row_need > row_scratch:
+                    try:
+                        extra = _view_allocation(view, row_need - row_scratch)
+                    except MemoryLimitError:
+                        self.close()
+                        yield from _fallback_rows(view, view.cell, index, count, emit_leading_comma=False)
+                        yield b']'
+                        return
+                chunk = self._build_cell_bytes(index)
+                prev_extra = extra
+                extra = None
+                yield chunk
+            chunk = None
+            yield b']'
+            _release_owner(prev_extra)
+            prev_extra = None
+        finally:
+            chunk = None
+            _release_owner(extra)
+            extra = None
+            _release_owner(prev_extra)
+            prev_extra = None
+
+    def iter_faces(self):
+        from atlas_shared.execution.budgets import MemoryLimitError
+        view = self._view
+        a = view._arrays
+        q_mult = 8 if self._canonical_pairs else 32
+        f_q_mv, f_tag_mv, f_mask_mv = self._f_q_mv, self._f_tag_mv, self._f_mask_mv
+        f_voff_mv, f_vert_mv = self._f_voff_mv, self._f_vert_mv
+        f_ooff_mv = self._f_ooff_mv
+        f_coff_mv, f_cart_mv = self._f_coff_mv, self._f_cart_mv
+        row_scratch = self._row_scratch
+        count = view.face_count
+        qp_arr, ioff_arr = a['q.pair'], a['int.offset']
+        check = view._check
+        fq_row_bound = _max_col_q_mag(a['f.q'], qp_arr, ioff_arr, row_sum=True, check=check) * q_mult + 6 * 512
+        vert_unit = 512 + 3 * (_max_col_q_mag(a['f.vertex'], qp_arr, ioff_arr, check=check) * q_mult + 512)
+        cart_unit = 512 + (_max_col_q_mag(a['f.cart'][:, 4], qp_arr, ioff_arr, check=check) * q_mult + 512 if len(a['f.cart']) else 0)
+        prev_extra = None
+        extra = None
+        chunk = None
+        try:
+            for index in range(count):
+                if index:
+                    chunk = None
+                    yield b','
+                    _release_owner(prev_extra)
+                    prev_extra = None
+                q6 = index * 6
+                mask = f_mask_mv[index]
+                tag_idx = f_tag_mv[index]
+                o0, o1 = f_ooff_mv[index], f_ooff_mv[index + 1]
+                v0, v1 = f_voff_mv[index], f_voff_mv[index + 1]
+                c0, c1 = (f_coff_mv[index], f_coff_mv[index + 1]) if mask & 1 else (0, 0)
+                n_verts = v1 - v0
+                n_carts = c1 - c0
+                tag_need = self._tag_need(tag_idx)
+                row_need = 16384 + (o1 - o0) * 192 + n_verts * vert_unit + n_carts * cart_unit + fq_row_bound + tag_need
+                if row_need > row_scratch:
+                    # Refine with exact per-rational spans before reserving extra bytes.
+                    q_bytes = self._q_need((f_q_mv[k] for k in range(q6, q6 + 6)), q_mult)
+                    if n_verts:
+                        q_bytes += self._q_need((f_vert_mv[k] for k in range(v0 * 3, v1 * 3)), q_mult, check_cache=True)
+                    if n_carts:
+                        q_bytes += self._q_need((f_cart_mv[k5 + 4] for k5 in range(c0 * 5, c1 * 5, 5)), q_mult, check_cache=True)
+                    row_need = 16384 + (o1 - o0) * 192 + n_verts * 512 + n_carts * 512 + q_bytes + tag_need
+                if row_need > row_scratch:
+                    try:
+                        extra = _view_allocation(view, row_need - row_scratch)
+                    except MemoryLimitError:
+                        self.close()
+                        yield from _fallback_rows(view, view.face, index, count, emit_leading_comma=False)
+                        yield b']'
+                        return
+                chunk = self._build_face_bytes(index)
+                prev_extra = extra
+                extra = None
+                yield chunk
+            chunk = None
+            yield b']'
+            _release_owner(prev_extra)
+            prev_extra = None
+        finally:
+            chunk = None
+            _release_owner(extra)
+            extra = None
+            _release_owner(prev_extra)
+            prev_extra = None
+
+
 class CompactMesh:
     """Authenticated storage view, NOT an issued scientific ExteriorMesh."""
     __slots__ = ('_metadata', '_budget', '_reader', '_check', '_arrays', 'geometry_id',
@@ -1171,6 +1697,7 @@ class CompactMesh:
 
     def cell(self, index):
         """One exact legacy-shaped row, not a materialised cells table."""
+        # Keep field schema and mask bits aligned with _LegacyStreamState._build_cell_bytes().
         ident = self.cell_id(index)
         a, mask = self._arrays, int(self._arrays['c.mask'][index])
         linked = self._range('c.face_offset', index)
@@ -1192,6 +1719,7 @@ class CompactMesh:
         return OwnedRow(value, owner)
 
     def face(self, index):
+        # Keep field schema and mask bits aligned with _LegacyStreamState._build_face_bytes().
         ident = self.face_id(index)
         a, mask = self._arrays, int(self._arrays['f.mask'][index])
         vertices, cart = self._range('f.vertex_offset', index), self._range('f.cart_offset', index)
@@ -1265,10 +1793,11 @@ class CompactMesh:
 
     def _decode_metric_parts(self, parts):
         a = self._arrays
+        make = Fraction._from_coprime_ints if self._canonical_pairs else Fraction
         def integer(part):
             i, start, stop = part
             return int(a['int.sign'][i])*int.from_bytes(a['int.bytes'][start:stop], 'little')
-        return tuple(Fraction(integer(parts[k]), integer(parts[k+1])) for k in range(0, len(parts), 2))
+        return tuple(make(integer(parts[k]), integer(parts[k+1])) for k in range(0, len(parts), 2))
 
     def _cell_metrics(self, index):
         """The geometry constructor owns scratch for one four-rational cell row."""
@@ -1347,81 +1876,100 @@ class CompactMesh:
         keys = set(header) | {'cells', 'faces', 'support_tables'} | set(self._grids)
         if self._required:
             keys.add('required_thermal_boundary_faces')
-        yield b'{'
-        for at, name in enumerate(sorted(keys)):
-            self._check()
-            if at:
-                yield b','
-            yield canonical(name)
-            yield b':'
-            if name in header:
-                yield canonical(header[name])
-            elif name in ('cells', 'faces'):
-                yield b'['
-                count, load = (self.cell_count, self.cell) if name == 'cells' else (self.face_count, self.face)
-                for index in range(count):
-                    if index:
-                        yield b','
-                    with self._row_batch():
-                        held = load(index)
-                        chunk = canonical(held.value)
-                        del held
-                    yield chunk
-                yield b']'
-            elif name == 'support_tables':
-                yield b'{'
-                for ti, table in enumerate(self._tables):
-                    if ti:
-                        yield b','
-                    yield canonical(table)
-                    yield b':{'
-                    first = True
-                    for index in range(len(self._arrays['s.id'])):
-                        if TABLES[int(self._arrays['s.table'][index])] != table:
-                            continue
-                        if not first:
-                            yield b','
-                        first = False
-                        yield canonical(self.ident(int(self._arrays['s.id'][index])))
-                        yield b':'
-                        if hasattr(self._reader, 'iter_json'):
-                            with self._reader.iter_json(index) as stream:
-                                for held in stream:
-                                    with held:
-                                        yield held.value
-                        else:
-                            raw, owner = self._support_raw(index)
-                            try:
-                                yield raw
-                            finally:
-                                del raw, owner
-                    yield b'}'
-                yield b'}'
-            elif name == 'required_thermal_boundary_faces':
-                yield b'['
-                for index, value in enumerate(self._arrays['required.face']):
-                    if index:
-                        yield b','
-                    yield canonical(self.face_id(int(value)))
-                yield b']'
-            else:
-                yield b'['
-                for axis in range(3):
-                    if axis:
-                        yield b','
+        stream_state = None
+        stream_failed = False
+        try:
+            yield b'{'
+            for at, name in enumerate(sorted(keys)):
+                self._check()
+                if at:
+                    yield b','
+                yield canonical(name)
+                yield b':'
+                if name in header:
+                    yield canonical(header[name])
+                elif name in ('cells', 'faces'):
                     yield b'['
-                    for index, value in enumerate(self._arrays[name+'.q'][self._range(name+'.offset', axis)]):
-                        self._check()
+                    if stream_state is None and not stream_failed:
+                        stream_state = _LegacyStreamState.try_open(self)
+                        if stream_state is None:
+                            stream_failed = True
+                    if stream_state is not None:
+                        if name == 'cells':
+                            yield from stream_state.iter_cells()
+                            if stream_state._owner is None:
+                                stream_state = None
+                                stream_failed = True
+                        else:
+                            yield from stream_state.iter_faces()
+                            stream_state.close()
+                            stream_state = None
+                    else:
+                        count, load = (self.cell_count, self.cell) if name == 'cells' else (self.face_count, self.face)
+                        yield from _fallback_rows(self, load, 0, count)
+                        yield b']'
+                elif name == 'support_tables':
+                    if stream_state is not None:
+                        stream_state.close()
+                        stream_state = None
+                    yield b'{'
+                    for ti, table in enumerate(self._tables):
+                        if ti:
+                            yield b','
+                        yield canonical(table)
+                        yield b':{'
+                        first = True
+                        for index in range(len(self._arrays['s.id'])):
+                            if TABLES[int(self._arrays['s.table'][index])] != table:
+                                continue
+                            if not first:
+                                yield b','
+                            first = False
+                            yield canonical(self.ident(int(self._arrays['s.id'][index])))
+                            yield b':'
+                            if hasattr(self._reader, 'iter_json'):
+                                with self._reader.iter_json(index) as stream:
+                                    for held in stream:
+                                        with held:
+                                            yield held.value
+                            else:
+                                raw, owner = self._support_raw(index)
+                                try:
+                                    yield raw
+                                finally:
+                                    del raw, owner
+                        yield b'}'
+                    yield b'}'
+                elif name == 'required_thermal_boundary_faces':
+                    yield b'['
+                    for index, value in enumerate(self._arrays['required.face']):
                         if index:
                             yield b','
-                        with self._row_batch():
-                            grid_owner = self._row_owner((value,))
-                            chunk = canonical(self._pair(value))
-                            del grid_owner
-                        yield chunk
+                        yield canonical(self.face_id(int(value)))
                     yield b']'
-                yield b']'
-        yield b'}'
+                else:
+                    yield b'['
+                    for axis in range(3):
+                        if axis:
+                            yield b','
+                        yield b'['
+                        for index, value in enumerate(self._arrays[name+'.q'][self._range(name+'.offset', axis)]):
+                            self._check()
+                            if index:
+                                yield b','
+                            with self._row_batch():
+                                grid_owner = self._row_owner((value,))
+                                chunk = canonical(self._pair(value))
+                                del grid_owner
+                            yield chunk
+                        yield b']'
+                    yield b']'
+            yield b'}'
+        finally:
+            if stream_state is not None:
+                stream_state.close()
+                stream_state = None
+            _release_owner(header_owner._owner)
 
     def legacy_record(self):
         """Explicit diagnostic export ONLY; deliberately charges full expansion."""

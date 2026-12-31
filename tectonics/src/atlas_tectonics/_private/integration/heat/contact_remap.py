@@ -1,5 +1,8 @@
 """Carry one accepted group's contact scores to the next interval (#138)."""
+from fractions import Fraction as Q
 from typing import NamedTuple
+
+from .contact_score import CAUSES, Term
 
 
 class Match(NamedTuple):
@@ -85,8 +88,9 @@ def remap(rows, before, old, current, cell_map):
     birth), this interval's supports and s8_layer.start_cell_map. A missing
     map means unchanged names, as in contact_build. Keep lost and missing
     results unresolved in the group verdict, even if all live rows pass.
-    A newly active wall direction, including a full reversal, has no
-    preceding score. It remains unresolved even if the opposite flow ends.
+    A stream direction that first appears in interval two starts from zero on
+    an interior or basal native face, including after a full reversal. A new
+    wall direction, or any new direction later on, remains unresolved.
     Never bridge a gap, divide a prefix between children or sum two parents.
     """
     previous = _unique(before, old, cell_map, 1)
@@ -104,18 +108,34 @@ def remap(rows, before, old, current, cell_map):
             lost.remove(parent)
             missing.remove(child)
 
-    # All directed collar transfers have rows. A wall flow can stop while
-    # its counterflow continues on the same support. Never carry its prefix
-    # into the other direction or bridge an interval if it starts again.
+    # A native face without a wall port bounds its volume both ways, so no row
+    # at birth means exactly zero. Only interval two follows birth directly.
+    for (name, age, kind, cells, token), target in now.items():
+        if not (age == 2 and kind == 'stream' and target and target[0] in missing
+                and len(token) == 4 and token[2] is None):
+            continue
+        face, direction, _, span = token
+        if previous.get((name, age, kind, cells[::-1], (face, -direction, None, span))) and not any(
+                other == 'stream' and (contact, ends, support[:2]) == (name, cells, (face, direction))
+                for contact, _, other, ends, support in previous):
+            child, sign = target
+            mapped[child] = dict(terms=dict.fromkeys(CAUSES['stream'], Term(Q(0), Q(0))), scale_j=(Q(0), Q(0)))
+            signs[child] = sign
+            missing.remove(child)
+
+    # All directed collar transfers have rows. A flow on a native face can
+    # stop while its counterflow continues on the same support. Never carry
+    # its prefix into the other direction or bridge an interval if it starts
+    # again.
     if any(key[1] == 'stream' for key in lost):
         live_routes = {(name, place[1:]) for name, kind, place in rows if kind == 'stream'}
         reverse = set()
         for (name, age, kind, cells, token), target in now.items():
-            if kind == 'stream' and target and target[0] in mapped and len(token) == 4 and token[2] is not None:
+            if kind == 'stream' and target and target[0] in mapped and len(token) == 4:
                 face, direction, _, span = token
                 reverse.add((name, age, cells[::-1], face, -direction, span))
         for (name, age, kind, cells, token), source in previous.items():
-            if (kind == 'stream' and source and source[0] in lost and len(token) == 4 and token[2] is not None
+            if (kind == 'stream' and source and source[0] in lost and len(token) == 4
                     and (name, cells) not in live_routes
                     and (name, age, cells, token[0], token[1], token[3]) in reverse):
                 lost.remove(source[0])

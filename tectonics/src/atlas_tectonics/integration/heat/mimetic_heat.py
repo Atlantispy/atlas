@@ -9,7 +9,6 @@ SPDX-License-Identifier: AGPL-3.0-only
 from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass, field
 from fractions import Fraction as Q
-from functools import partial
 import hashlib
 import json
 import math
@@ -258,8 +257,9 @@ def _metric_profile_capacity(cell_count, face_count, cells, faces, budget,
                              *, read_context=nullcontext, cleared=False, include_offsets=True):
     """The shared exact metric capacity arithmetic, over projected widths.
 
-    With ``cleared`` each face also keeps the integers of ``_append_compact_face``.
-    Without ``include_offsets`` slot-4 offsets are omitted from ``retained``.
+    With ``cleared`` each face also keeps the integers of ``_with_distances``.
+    Without ``include_offsets`` ``retained`` has the face centres in place of the
+    slot-4 offsets, and still the distances, for the caller that fills them.
     """
     from atlas_tectonics.integration.coupling.spatial_transport import (_rational_storage, _difference_bits,
         _sum_profile_bits, _add_profile)
@@ -268,7 +268,7 @@ def _metric_profile_capacity(cell_count, face_count, cells, faces, budget,
     with _workspace(budget, 65536+2048*face_count, 'mimetic-metric-capacity-scan'):
         with read_context():
             profiles = {}
-            face_work = face_ids = largest_parse = largest_claim = 0
+            face_work = face_ids = face_centres = largest_parse = largest_claim = 0
             for key, id_width, centre, normal, claimed_count in faces:
                 face_ids += id_width
                 normal_storage = 0
@@ -278,6 +278,8 @@ def _metric_profile_capacity(cell_count, face_count, cells, faces, budget,
                     largest_parse = max(largest_parse, 8*storage+sum(bits))
                     if at >= 3:
                         normal_storage += storage
+                    elif not include_offsets:
+                        face_centres += storage
                 if cleared:
                     # The area vector and its product with the centre, over the products of the denominators.
                     scale, area_scale = (sum(d for _, d in v) for v in (centre, normal))
@@ -287,7 +289,7 @@ def _metric_profile_capacity(cell_count, face_count, cells, faces, budget,
                 if key is not None:
                     profiles[key] = centre, normal, normal_storage
                 largest_claim = max(largest_claim, 256*claimed_count)
-            retained = 8192+256*(cell_count+face_count)+face_ids
+            retained = 8192+256*(cell_count+face_count)+face_ids+face_centres
             scratch = 65536+1024*face_count+512*cell_count+face_work+largest_claim
             arithmetic = 0
             for volume, centre, linked_count, linked in cells:
@@ -390,49 +392,66 @@ def _pack_cell(volume, centre, indexes, signs, offsets, vectors, distances, py_c
             tuple(py_vectors), tuple(distances))
 
 
-def _append_compact_face(view, index, faces, centres, normals, *, exact, clear):
-    """Consume one owned metric row; no row borrow escapes on success.
-
-    Beside each normal are the integers the distances need: the area vector and
-    its product with the face centre, and the denominators of the two.
-    """
+def _append_compact_face(view, index, faces, centres, normals, *, exact):
+    """Consume one owned metric row; only its immutable centre values escape."""
     owned = view._face_metrics(index)
     row = owned.value
     key = row['face_id']
     faces[key] = index
-    centre, normal = tuple(map(exact, row['centre'])), tuple(map(exact, row['normal']))
-    (at, scale), (area, area_scale) = clear(centre), clear(normal)
-    if centres is not None:
-        centres.append(centre)
-    normals.append((normal, area, _dot(area, at, 0), scale, area_scale))
+    centres.append(tuple(row['centre']))
+    normals.append(tuple(map(exact, row['normal'])))
 
 
-def _append_compact_cell(view, ci, centres, normals, incidence, decoded, *, exact, clear, gcd,
-                         include_offsets=True):
-    """Decode a cell and collect its signed face incidences.
+def _with_distances(cells, centres, cancel=None):
+    """``cells`` with slot 6: each face's distance from the cell's metric point, times its area.
 
-    A distance is computed in integers and reduced once. When ``include_offsets``
-    is true, offsets stay rational: their subtraction only looks for factors shared
-    with the short denominator of the face centre.
+    ``centres`` holds a centre for each face. A distance is computed in integers
+    and reduced once. The two cells of a face hold opposite area vectors.
+    """
+    from atlas_tectonics.integration.geometry.wall_measures import _cleared
+    lib = selected.library()
+    exact, gcd = (Q, math.gcd) if lib is None else (lib.mpq, lib.gcd)
+    half_used, filled = {}, []
+    for cell in cells:
+        _cancel(cancel)
+        at, centre_scale = _cleared(tuple(map(exact, cell[1])), lib)
+        distances = []
+        for fi, vector in zip(cell[2], cell[5], strict=True):
+            sign, terms = -1, half_used.pop(fi, None)
+            if terms is None:
+                area, area_scale = _cleared(tuple(map(exact, vector)), lib)
+                face_at, scale = _cleared(tuple(map(exact, centres[fi])), lib)
+                sign, terms = 1, (area, _dot(area, face_at, 0), scale, area_scale)
+                half_used[fi] = terms
+            area, along, scale, area_scale = terms
+            common = gcd(scale, centre_scale)
+            up, down = centre_scale//common, scale//common
+            distances.append(reduced_fraction(
+                exact(sign*(along*up-_dot(area, at, 0)*down), area_scale*scale*up)))
+        filled.append((*cell[:6], tuple(distances)))
+    return tuple(filled)
+
+
+def _append_compact_cell(view, ci, centres, normals, incidence, decoded, *, exact, include_offsets=True):
+    """Decode a cell and collect its signed face incidences, without its distances.
+
+    When ``include_offsets`` is true, offsets stay rational: their subtraction only
+    looks for factors shared with the short denominator of the face centre.
     """
     owned = view._cell_metrics(ci)
     row = owned.value
     zero = exact(0)
     volume, centre = exact(row['volume']), tuple(map(exact, row['centre']))
-    at, centre_scale = clear(centre)
-    indexes, signs, offsets, vectors, distances = [], [], [] if include_offsets else (), [], []
+    indexes, signs, offsets, vectors = [], [], [] if include_offsets else (), []
     for fi, sign in zip(row['face_indices'], row['signs'], strict=True):
-        normal, area, along, scale, area_scale = normals[fi]
+        normal = normals[fi]
         vector = normal if sign == 1 else tuple(-v for v in normal)
-        common = gcd(scale, centre_scale)
-        up, down = centre_scale//common, scale//common
-        distance = exact(sign*(along*up-_dot(area, at, 0)*down), area_scale*scale*up)
         indexes.append(fi); signs.append(sign)
         if include_offsets:
-            offsets.append(tuple(x-y for x, y in zip(centres[fi], centre, strict=True)))
-        vectors.append(vector); distances.append(distance)
+            offsets.append(tuple(exact(x)-y for x, y in zip(centres[fi], centre, strict=True)))
+        vectors.append(vector)
         incidence[fi].append((ci, sign))
-    decoded.append(_pack_cell(volume, centre, indexes, signs, offsets, vectors, distances,
+    decoded.append(_pack_cell(volume, centre, indexes, signs, offsets, vectors, (),
                               py_centres=None, exact=exact, budget=None, zero=zero))
 
 
@@ -447,6 +466,8 @@ class MimeticGeometry:
     cells or exact unions with cancelled internal facets and a proved kernel.
     The metric point need not equal the volume centroid (Droniou2014, §4).
     """
+    _undistanced = None                # face centres and the booking to fill slot 6, while it is empty
+
     def __init__(self, record, *, budget):
         # Borrowed source provenance is already owned by the caller. Only
         # the immutable encoding, decoded metrics and real work are admitted.
@@ -523,12 +544,12 @@ class MimeticGeometry:
 
         Closure and first moments follow from the exact convex pieces or
         are checked during aggregation. We retain the incidence check here.
-        Without ``include_offsets``, slot 4 stays ``()`` for callers that only
-        read faces, signs, vectors and distances. This does not certify physical
-        coverage or a heat solution.
+        Without ``include_offsets``, slots 4 and 6 stay ``()``: the predictor
+        beside the assembly computes the distances for itself, and a caller that
+        reads them here calls ``fill_distances`` first. This does not certify
+        physical coverage or a heat solution.
         """
         from atlas_shared.execution.budgets import _workspace, _preserve_workspace
-        from atlas_tectonics.integration.coupling.exterior_mesh import _cleared
         metric_retained, metric_scratch = _compact_metric_allocation_capacity(
             view, budget, include_offsets=include_offsets)
         self = object.__new__(cls)
@@ -542,19 +563,21 @@ class MimeticGeometry:
             with _workspace(budget, metric_scratch, 'mimetic-metric-validation'):
                 lib = selected.library()
                 exact = Q if lib is None else lib.mpq
-                clear, gcd = partial(_cleared, gmp=lib), math.gcd if lib is None else lib.gcd
-                faces, centres, normals = {}, [] if include_offsets else None, []
+                faces, centres, normals = {}, [], []
                 for i in range(view.face_count):
-                    _append_compact_face(view, i, faces, centres, normals, exact=exact, clear=clear)
+                    _append_compact_face(view, i, faces, centres, normals, exact=exact)
                 incidence = [[] for _ in faces]
                 decoded = []
                 for ci in range(view.cell_count):
                     _append_compact_cell(view, ci, centres, normals, incidence, decoded,
-                                         exact=exact, clear=clear, gcd=gcd,
-                                         include_offsets=include_offsets)
+                                         exact=exact, include_offsets=include_offsets)
                 for fi, linked in enumerate(incidence):
                     if len(linked) not in (1, 2) or (len(linked) == 2 and linked[0][1]+linked[1][1] != 0):
                         raise TectonicsError('thermal face requires one boundary owner or opposite paired owners')
+                if include_offsets:
+                    decoded = _with_distances(decoded, centres)
+                else:
+                    self._undistanced = tuple(centres), metric_scratch
                 self._indexed = view
                 self._encoded = None
                 self._cells, self._incidence = tuple(decoded), tuple(map(tuple, incidence))
@@ -579,9 +602,19 @@ class MimeticGeometry:
     def cell_count(self):
         return self._cell_count if self._cells is None else len(self._cells)
 
+    def fill_distances(self, cancel=None):
+        """Give the cells their slot-6 distances if ``from_compact`` left them out."""
+        if self._undistanced is None:
+            return
+        from atlas_shared.execution.budgets import _workspace
+        centres, scratch = self._undistanced
+        with _workspace(self._budget, scratch, 'mimetic-metric-validation'):
+            self._cells = _with_distances(self._cells, centres, cancel)
+        self._undistanced = None
+
     def _release_cells(self):
         """Drop decoded cell metric tuples after heat assembly; keep incidence, face IDs and cell_count."""
-        self._cells = None
+        self._cells = self._undistanced = None
         lease = getattr(self, '_cells_lease', None)
         if lease is not None:
             self._cells_lease = None

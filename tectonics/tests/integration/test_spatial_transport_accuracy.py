@@ -1242,7 +1242,8 @@ class Stage1PLM(unittest.TestCase):
                 p0_idx = ic_op._keys.index('p0_next')
                 col0_idx = ic_op._keys.index('col0')
                 self.assertIn(p0_idx, ic_op._plm['stencils'][col0_idx][0])
-                self.assertIn(col0_idx, ic_op._plm['stencils'][p0_idx][0])
+                # It sends nothing, so it has no slope of its own.
+                self.assertIsNone(ic_op._plm['stencils'][p0_idx])
                 ic_res = ic_op.advance({'c': [Q(0), Q(1), Q(2)]}, state_id='ic', source_stage_id='flow',
                                        max_projection_errors={'c': Q(1, 10**12)}, nonnegative_fields=('c',))
             ic_rec = ic_res.record()

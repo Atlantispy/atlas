@@ -9,6 +9,7 @@ import numpy as np
 
 from atlas_shared.execution import profiling
 
+from atlas_tectonics.integration.coupling.spatial_transport import _short
 from atlas_tectonics.integration.heat.mimetic_heat import _enc, _q
 from .contact_layer import DIFFUSED, HEAT_CAPACITY
 from .contact_score import Term
@@ -41,14 +42,24 @@ def _get(value):
     return None if value is None else _q(value)
 
 
+def _put_short(value, up=True):
+    """A bound on the safe side, by at most 2**-128 of itself, where that saves digits. Sums get longer every interval."""
+    if value is None or value.numerator.bit_length()+value.denominator.bit_length() <= 256:
+        return _put(value)
+    return _enc(_short(value, up))
+
+
 def encode(judged, supports):
-    """Pair contact_score.judge results with contact_remap.supports before closing the mesh."""
+    """Pair contact_score.judge results with contact_remap.supports before closing the mesh.
+
+    Errors round up and what certainly flowed rounds down, after this interval was judged on the exact values.
+    """
     records = []
     for key in sorted(judged, key=lambda k: (k[0] or '', k[1], k[2])):
         row = judged[key]
-        terms = {cause: [_put(t.interval_j), _put(t.since_birth_j), t.bound] for cause, t in row['terms'].items()}
-        saved = dict(row, terms=terms, heat_j=_put(row['heat_j']), scale_j=list(map(_put, row['scale_j'])),
-                     error_j=list(map(_enc, row['error_j'])))
+        terms = {cause: [_put_short(t.interval_j), _put_short(t.since_birth_j), t.bound] for cause, t in row['terms'].items()}
+        saved = dict(row, terms=terms, heat_j=_put(row['heat_j']), scale_j=[_put_short(v, False) for v in row['scale_j']],
+                     error_j=list(map(_put_short, row['error_j'])))
         if 'capacity_j_k' in row:
             saved['capacity_j_k'] = _enc(row['capacity_j_k'])
         if 'signed_j' in row:

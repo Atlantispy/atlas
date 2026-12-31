@@ -1176,7 +1176,8 @@ class PreparedSpatialTransport:
         stencils = [None] * nc
         for i in range(nc):
             _cancel(cancel)
-            if groups[i] != 'active' or centres[i] is None:
+            # Only a donor reads its slope. Cells that send nothing still serve as neighbours.
+            if not out_faces[i] or groups[i] != 'active' or centres[i] is None:
                 continue
             xi = centres[i]
             # Apply section 4.1 partition precedence when forming S(i): exclude transit, reservoir, send_nothing.
@@ -1206,6 +1207,53 @@ class PreparedSpatialTransport:
                     disp = tuple(0.5 * d for d in disp)
             return xf, disp, reason
 
+        # Donors that must move every field in proportion to volume, by reason. They need no face geometry.
+        bypassed = {}
+        if heat_mask:
+            walls = set(rwall_cells)
+            mixed = set(mixed_receiver_donors)
+            shortened = {}
+            shortened_bytes = 0
+            static = [(set(s[1]), set(s[2])) for s in heat_contact_sides if s[0] == 'cells']
+            moving = [s for s in heat_contact_sides if s[0] == 'plates']
+            halves = [row['index'] // 4 if row.get('kind') == 'collar' else None for row in rows] if moving else ()
+
+            def _opposite_side(i, j):
+                for left, right in static:
+                    if ((cell_ids[i] in left and cell_ids[j] in right)
+                            or (cell_ids[i] in right and cell_ids[j] in left)):
+                        return True
+                for side in moving:
+                    _, left, right, collar = side
+                    a = side[1 + halves[i]] if collar and halves[i] is not None else plates[i]
+                    b = side[1 + halves[j]] if collar and halves[j] is not None else plates[j]
+                    if (a == left and b == right) or (a == right and b == left):
+                        return True
+                return False
+
+            heat_plan = self._guard.enter_context(_ResizableLease(self._budget, category='spatial-transport-plan'))
+            heat_plan.resize(64 + 8 * nc + _width((heat_contact_sides, rwall_cells)))
+            for i, stencil in enumerate(stencils):
+                _cancel(cancel)
+                if stencil is None or stencil[1] is None:
+                    continue
+                cid = cell_ids[i]
+                if cid in walls:
+                    bypassed[i] = 'wall'
+                elif cid in mixed:
+                    bypassed[i] = 'mixed'
+                else:
+                    nbrs = stencil[0]
+                    kept_h = tuple(j for j in nbrs if cell_ids[j] not in walls and not _opposite_side(i, j))
+                    origin = origin_start_k.get(cid) if origin_start_k else None
+                    if origin_start_k and any(origin_start_k.get(cell_ids[j]) != origin for j in kept_h):
+                        bypassed[i] = 'origin'
+                    elif len(kept_h) != len(nbrs):
+                        size = 160 + 8 * len(kept_h)
+                        heat_plan.resize(heat_plan.count + size)
+                        shortened_bytes += size
+                        shortened[i] = kept_h
+            heat_plan.resize(heat_plan.count + 1024 + 112 * len(bypassed))
         elig_by_cell = [() for _ in range(nc)]
         face_offsets = {}
         tgeom = transfer_geometry or {}
@@ -1214,14 +1262,10 @@ class PreparedSpatialTransport:
             resolved = {}
             if transfer_geometry_provider is not None:
                 needed_indices = []
-                for i in range(nc):
+                for i, stencil in enumerate(stencils):
                     _cancel(cancel)
-                    flist = out_faces[i]
-                    if not flist or groups[i] != 'active' or centres[i] is None:
-                        continue
-                    if stencils[i] is None or stencils[i][1] is None:
-                        continue
-                    needed_indices.extend(flist)
+                    if stencil is not None and stencil[1] is not None and i not in bypassed:
+                        needed_indices.extend(out_faces[i])
                 needed_indices.sort(key=lambda fi: str(fi if face_meta[fi][0] is _MISSING else face_meta[fi][0]))
                 needed_transfers = [
                     (
@@ -1260,7 +1304,7 @@ class PreparedSpatialTransport:
             for i in range(nc):
                 _cancel(cancel)
                 flist = out_faces[i]
-                if not flist or groups[i] in ('send_nothing', 'transit'):
+                if not flist or groups[i] in ('send_nothing', 'transit') or i in bypassed:
                     continue
                 donor_reason = None
                 if groups[i] == 'reservoir':
@@ -1299,61 +1343,21 @@ class PreparedSpatialTransport:
                 elig_by_cell[i] = tuple(elig)
         heat_stencils = stencils
         if heat_mask:
-            walls = set(rwall_cells)
-            mixed = set(mixed_receiver_donors)
-            flat_donors = []
-            flat_faces = 0
-            flat_vol = CarrySum(zero)
-            static = [(set(s[1]), set(s[2])) for s in heat_contact_sides if s[0] == 'cells']
-            moving = [s for s in heat_contact_sides if s[0] == 'plates']
-            halves = [row['index'] // 4 if row.get('kind') == 'collar' else None for row in rows] if moving else ()
-
-            def _opposite_side(i, j):
-                for left, right in static:
-                    if ((cell_ids[i] in left and cell_ids[j] in right)
-                            or (cell_ids[i] in right and cell_ids[j] in left)):
-                        return True
-                for side in moving:
-                    _, left, right, collar = side
-                    a = side[1 + halves[i]] if collar and halves[i] is not None else plates[i]
-                    b = side[1 + halves[j]] if collar and halves[j] is not None else plates[j]
-                    if (a == left and b == right) or (a == right and b == left):
-                        return True
-                return False
-
-            heat_plan = self._guard.enter_context(_ResizableLease(self._budget, category='spatial-transport-plan'))
-            heat_plan.resize(64 + 8 * nc + _width((heat_contact_sides, rwall_cells)))
             filtered = list(stencils)
-            for i, elig in enumerate(elig_by_cell):
-                _cancel(cancel)
-                if not elig:
-                    continue
-                cid = cell_ids[i]
-                if cid not in walls and cid not in mixed:
-                    nbrs = stencils[i][0]
-                    kept_h = tuple(j for j in nbrs if cell_ids[j] not in walls and not _opposite_side(i, j))
-                    origin = origin_start_k.get(cid) if origin_start_k else None
-                    if not origin_start_k or all(origin_start_k.get(cell_ids[j]) == origin for j in kept_h):
-                        if len(kept_h) != len(nbrs):
-                            if kept_h:
-                                heat_plan.resize(heat_plan.count + 264 + 32 * len(kept_h))
-                                filtered[i] = _fit_stencil(i, kept_h)
-                            else:
-                                filtered[i] = ((), None)
-                        continue
-                # Wall and mixed donors must move every field in proportion to volume.
-                flat_donors.append(cid)
-                elig_by_cell[i] = ()
+            for i in bypassed:
                 filtered[i] = ((), None)
-                flat_faces += len(elig)
-                fallback_counts['no_usable_slope'] += len(elig)
-                for fi in elig:
-                    del face_offsets[fi]
-                    vol = transfers[fi][2]
-                    fallback_vols['no_usable_slope'].add(vol)
-                    flat_vol.add(vol)
+            for i, kept_h in shortened.items():
+                _cancel(cancel)
+                if not elig_by_cell[i]:
+                    continue
+                if kept_h:
+                    heat_plan.resize(heat_plan.count + 264 + 32 * len(kept_h))
+                    filtered[i] = _fit_stencil(i, kept_h)
+                else:
+                    filtered[i] = ((), None)
             heat_stencils = tuple(filtered)
-            heat_plan.resize(heat_plan.count + 64 + 8 * len(flat_donors))
+            del shortened
+            heat_plan.resize(heat_plan.count - shortened_bytes)
         fb_shares = {
             r: (float(fallback_vols[r].total() / total_moved) if total_moved > zero else 0.0)
             for r in _FALLBACK_REASONS
@@ -1400,9 +1404,16 @@ class PreparedSpatialTransport:
             transfer_geometry_id=transfer_geom_id,
         )
         if heat_mask:
+            # Kept apart from the fallbacks: nobody asked whether these faces had usable geometry.
+            report = {}
+            for reason in ('wall', 'mixed', 'origin'):
+                donors = [i for i, why in bypassed.items() if why == reason]
+                moved_v = tree_sum(len(donors), lambda k, d=donors: v_out[d[k]], zero, check)
+                report[reason] = dict(cells=tuple(sorted(cell_ids[i] for i in donors)),
+                                      faces=sum(len(out_faces[i]) for i in donors),
+                                      volume_share=float(moved_v / total_moved) if total_moved else 0.)
             binding.update(heat_contact_sides=heat_contact_sides, rwall_cells=rwall_cells,
-                           s8_flat_donor_cells=tuple(sorted(flat_donors)), s8_flat_donor_faces=flat_faces,
-                           s8_flat_donor_volume_share=float(flat_vol.total() / total_moved) if total_moved else 0.)
+                           s8_bypassed_donors=report)
         return dict(
             in_faces=tuple(tuple(x) for x in in_faces),
             out_faces=tuple(tuple(x) for x in out_faces),

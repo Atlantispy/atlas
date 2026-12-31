@@ -9,6 +9,7 @@ import subprocess
 from pathlib import Path
 import sys
 import tempfile
+import time
 from types import MethodType, SimpleNamespace
 import unittest
 from unittest import mock
@@ -519,16 +520,24 @@ class WorkerAllowance(unittest.TestCase):
         budget = WorkBudget(4 << 30)
         if not (F.METER.supported(budget) and F.METER.fits(budget)):
             self.skipTest('requires a supported heat process meter that fits the budget')
-        script = f'import sys\nprint("ready", flush=True)\nsys.stdin.readline()\n{code}\nprint("grown", flush=True)\nsys.stdin.readline()'
+        script = (
+            'import os, sys\n'
+            'print(os.getpid(), flush=True)\n'
+            "if sys.stdin.readline() != 'go\\n':\n"
+            '    raise SystemExit(0)\n'
+            f'{code}\n'
+            'print("grown", flush=True)\n'
+            'sys.stdin.readline()'
+        )
         with F.METER.scope(budget, F.METER_POLICY, frozenset(), 'worker-allowance') as meter:
             meter.expect_workers(1)
             child = subprocess.Popen([sys.executable, '-S', '-c', script], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+            pid = None
             try:
-                child.stdout.readline()
-                pid = max(psutil.Process(child.pid).children(), default=child, key=lambda p: p.pid).pid
+                pid = int(child.stdout.readline())
                 meter.worker_started(pid, allowance)
                 before = meter.worker_share
-                child.stdin.write(b'\n')
+                child.stdin.write(b'go\n')
                 child.stdin.flush()
                 self.assertEqual(child.stdout.readline().strip(), b'grown')
                 try:
@@ -537,8 +546,15 @@ class WorkerAllowance(unittest.TestCase):
                     pass
                 return before, dict(meter.refusal or {}, pid=pid)
             finally:
-                child.communicate(b'\n')
-                meter.worker_stopped(pid)
+                child.communicate()
+                registered = None if pid is None else meter.children.get(pid)
+                if registered is not None:
+                    # Windows venv stubs and post-exit handle teardown can leave the worker running briefly.
+                    worker = registered['process']
+                    deadline = time.monotonic() + 5.
+                    while worker.is_running() and time.monotonic() < deadline:
+                        time.sleep(.005)
+                    meter.worker_stopped(pid)
                 meter.failed = False
 
     def test_a_declared_worker_may_grow_to_its_allowance_and_no_further(self):

@@ -96,9 +96,9 @@ _WAVES = 9                                          # places along a wall. What 
 _CHEB_POINTS = chebyshev.chebpts1(_WAVES)
 _CHEB = np.linalg.inv(chebyshev.chebvander(_CHEB_POINTS, _WAVES-1))
 
-WALL_PARENT_DELTA_BYTES = 2496 << 20  # measured peak of one wall process (2,594,136,064 B on z+), rounded up to 32 MiB
+WALL_PARENT_DELTA_BYTES = 2496 << 20  # one wall process peaked at 2,594,136,064 B on z+ before it freed arrays early. Kept until a full run measures it again
 WALL_POST_SOLVE_DELTA_BYTES = 256 << 20  # post-solve scratch (<=88 MB shell, ~174 MB shares at I2; ~43 MiB measured RSS growth) + live course
-WALL_WORKER_BYTES = 2496 << 20        # same measured peak, plus LAUNCHER_BYTES in resource_room
+WALL_WORKER_BYTES = 2496 << 20        # same allowance, plus LAUNCHER_BYTES in resource_room
 FIELD_HELPER_BYTES = 192 << 20         # one collar helper: 127 MiB peak working set on interval 2, with room to spare
 FIELD_ANSWER_BYTES = 192 << 20         # answers asked for and not yet used fill half; the rest is for those on their way
 _WALL_POLL_TIMEOUT_S = 0.25
@@ -199,10 +199,11 @@ class _Later:
         """Here p r is at most the root of the sum of r^2 over the time, too, times that of p^2."""
         rows = {}
         for k, extra, name, factor, sizes in entries:
-            rows.setdefault((extra, name, k == 0.), {})[k] = factor, np.array(sizes)
-        for (extra, name, still), each in rows.items():
-            squares = sum(share*self.u[k]**(4*extra)*each[0. if still else k][1]**2 for k, share in self.share.items() if still or k in each)
-            total = total+(next(iter(each.values()))[0]*np.sqrt(squares).sum(0)*weigh(None, name)).sum((1, 2, 3))
+            # The factor is the same at every k, so only one is kept.
+            rows.setdefault((extra, name, k == 0.), (factor, {}))[1][k] = np.asarray(sizes)
+        for (extra, name, still), (factor, each) in rows.items():
+            squares = sum(share*self.u[k]**(4*extra)*each[0. if still else k]**2 for k, share in self.share.items() if still or k in each)
+            total = total+(factor*np.sqrt(squares).sum(0)*weigh(None, name)).sum((1, 2, 3))
         return total
 
     def march(self, solve, load):
@@ -614,7 +615,9 @@ class _Series:
         if not self.clock.begin:
             return [(m-power, *rest) for power, *rest in self.pulls]
         if m not in self.moved:
-            self.moved[m] = [(source, c, *(self._at(part[c]) for part in parts)) for source, parts in self.clock.sources(m, self.speeds) for c in range(3)]
+            sources = self.clock.sources(m, self.speeds)        # the same speeds act on each
+            rows = [(c, *(self._at(part[c]) for part in sources[0][1])) for c in range(3)]
+            self.moved[m] = [(source, *row) for source, _ in sources for row in rows]
         return self.moved[m]
 
     def _at(self, part):
@@ -625,11 +628,13 @@ class _Series:
         """All that `left_over` goes through."""
         return [k for k in self.clock.points if k in self.e] if self.clock.begin else np.arange(.5, max(max(self.e)+1, max(self.slopes)+max(self.speeds, default=0.))+.1, .5)
 
-    def left_over(self):
-        """By power m of the time: t^(m-1) times this is r. And jumps of slope between elements, by (m, direction, where)."""
+    def left_over(self, take=None):
+        """By power m of the time: t^(m-1) times this is r, or what ``take`` makes of m and that. And jumps of slope between
+        elements, by (m, direction, where)."""
         found, jumps, lines = {}, {}, self.lines
         for m in self.orders():
             r = self.pull(m)
+            self.moved.pop(m, None)                 # nothing needs them again
             far = np.zeros((*r.shape[:2], len(lines[2].edges)))
             # Across the trench R is 0 further off, but the step's slope isn't yet: y^k e^(-y^2/4) adds up to 2.05/y of it.
             far[..., 0], far[..., -1] = (2.05/lines[2].edges[-1]*r[..., i] for i in (0, -1))
@@ -645,7 +650,7 @@ class _Series:
                         jump[-1] = 0. if self.ends[m] is None else jump[-1]+self.ends[m][1]
                     jumps[m, c, ''] = jump
             jumps[m, 2, 'far'] = far
-            found[m] = r
+            found[m] = take(m, r) if take else r
         return found, jumps
 
 
@@ -1029,18 +1034,19 @@ def _parts(line, out, at, flow, lean=0., more=0.):
     return found
 
 
-def _charge(parts, small, counts, more=0.):
+def _charge(parts, small, counts, more=0., sized=False):
     """The most that what these leave out sends, each a series, what is left inside elements and the jumps between them. More
-    than one are at the places of `_CHEB`. ``parts`` of the time add up."""
+    than one are at the places of `_CHEB`. ``parts`` of the time add up. ``sized``: what is left has its sizes already."""
     first = next(parts := iter(parts))
     lines, clock = first[0][0].lines, first[0][0].clock
-    entries, weigh = (_entries(runs, small, counts, more) for runs in chain([first], parts)), lambda m, name: counts(m, lines, name[0], clock)
+    entries, weigh = (_entries(runs, small, counts, more, sized) for runs in chain([first], parts)), lambda m, name: counts(m, lines, name[0], clock)
+    del first                                       # or its arrays stay until the end
     if clock.begin:
         return clock.add(np.zeros(2), (v for each in entries for some in each for v in some), weigh)
     return sum(clock.add(np.zeros(2), some, weigh) for each in entries for some in each)
 
 
-def _entries(runs, small, counts, more):
+def _entries(runs, small, counts, more, sized):
     """For `_Birth.add`: what is left, and what small speeds do."""
     (first, found, _), lines, clock = runs[0], runs[0][0].lines, runs[0][0].clock
     cheb = np.ones((1, 1)) if len(runs) == 1 else _CHEB
@@ -1049,10 +1055,10 @@ def _entries(runs, small, counts, more):
 
     def left():
         for m in {m: 0 for run in runs for m in run[1]}:   # where a speed is 0, some have fewer
-            yield m, more, (None,), 1., size(lambda run, m=m: run[1].get(m, nothing))
+            yield m, more, (None,), 1., [found[m]] if sized else size(lambda run, m=m: run[1].get(m, nothing))
         for key, like in {key: v for run in runs for key, v in run[2].items()}.items():
             yield key[0], more, key[1:], 1., size(lambda run, key=key, like=like: run[2].get(key, np.zeros_like(like)), key[1])
-    slopes = {m: [None if v is None else size(lambda run: run[0].slopes[m][c]) for c, v in enumerate(each)] for m, each in first.slopes.items()
+    slopes = {m: [None if v is None else np.array(size(lambda run: run[0].slopes[m][c])) for c, v in enumerate(each)] for m, each in first.slopes.items()
               if not m or clock.charges(m)}
     loose = ((m, power+more, *rest) for m, power, *rest in _loose(small, slopes, _spans(lines), math.copysign(counts.gap, first.flow.gap)))
     return left(), loose
@@ -1338,11 +1344,13 @@ def _corner(wall, place, plates, flow, counts, turn, x, lean=0., before=None, di
         for some in [moves()] if clock.begin else ([v] for v in moves()):
             off += (_SPREAD+counts.others[1])*clock.add(0., some, lambda m, _: counts(m, fine, None, clock))
 
+        def beyond(m, v):
+            v[:, before] -= left[m]
+            return _sizes((n, w, rough), v)
+
         def adds():
             for series in (edge if n is rough else _Series((n, w, rough), flow).follow({m: edge.sums[0, m] for m in plain.e})).parts():
-                found, jumps = series.left_over()
-                for m, v in found.items():
-                    v[:, before] -= left[m]
+                found, jumps = series.left_over(beyond)
                 for key, v in jumps.items():
                     v[:, before] -= steps.get(key, 0.)
                 for m, slopes in series.slopes.items():
@@ -1353,7 +1361,7 @@ def _corner(wall, place, plates, flow, counts, turn, x, lean=0., before=None, di
                 jumps.update(_tilted(series, x, turn))
                 series.slopes[0.] = [None]*3        # K and P have it
                 yield [(series, found, jumps)]
-        off += _charge(adds(), small, counts, .5)
+        off += _charge(adds(), small, counts, .5, True)
     slope = -(rough.sides[0]+rough.sides[1])[rough.count//2]/2
     beside = (w.w*(w.x < 0))@w.dense[0]
     rest = {m: np.einsum('j,ijk->ik', beside, e)-beside.sum()*plain.e[m][:, 0] for v in edge.parts() for m, e in v.e.items()}
@@ -1419,6 +1427,13 @@ class _Round:
             return self._go_on(before)
         for m in self.j:
             self.c[m] = self._solve(m, self._const_load(m, m*self.j[m][0, 0])+self._neg_pull_tested(m))
+            self._forget(m)
+        self.kept.clear()
+
+    def _forget(self, m):
+        """Drop the slopes that no order after m takes. `slopes` can make them again."""
+        for k in [k for k in self.kept if k+max(self.speeds, default=0.) <= m]:
+            del self.kept[k]
 
     def _const_load(self, m, still_m):
         """The c-independent tested load for order m, without full-grid expansion."""
@@ -1432,7 +1447,7 @@ class _Round:
 
     def ended(self):
         """C when the speeds change."""
-        return self.c[self.clock.nodes[-1]] if self.clock.begin else sum(self.clock.end**(2*m)*c for m, c in self.c.items())
+        return self.c[self.clock.nodes[-1]].copy() if self.clock.begin else sum(self.clock.end**(2*m)*c for m, c in self.c.items())
 
     def _go_on(self, first):
         """The same after the speeds have changed, as `_Series` does it, from what this was as they did."""
@@ -1659,8 +1674,9 @@ class _Round:
             for m in clock.points if clock.begin else np.arange(.5, max(self.c)+max([.5, *self.speeds])+.1, .5):
                 q_jump_size, y_jump_size, r_sizes, bends_size, slope_sizes, turn_size, there_m = self._charge_order(
                     m, turn, rings, size, chunk_size)
+                self._forget(m)
                 if slope_sizes is not None:
-                    slopes[m] = [[arr] for arr in slope_sizes]
+                    slopes[m] = [arr[None] for arr in slope_sizes]
                 if turn_size is not None:
                     turn_sizes[m] = turn_size
                 if there_m is not None:

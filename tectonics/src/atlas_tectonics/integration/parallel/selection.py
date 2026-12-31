@@ -880,10 +880,10 @@ class _Automatic:
             self._last_incomplete_rss = False
             self._limiting_resource = None
             rss_cap = rss_cap_bytes if rss_cap_bytes is not None else getattr(self, 'rss_cap_bytes', None)
-            if rss_cap is None:
-                rss_cap = policy.rss_cap_bytes
-            if rss_cap is None and manual and chosen['memory_bytes'] is not None:
-                rss_cap = chosen['memory_bytes']
+            if policy.rss_cap_bytes is not None:
+                rss_cap = policy.rss_cap_bytes if rss_cap is None else min(rss_cap, policy.rss_cap_bytes)
+            if manual and chosen['memory_bytes'] is not None:
+                rss_cap = chosen['memory_bytes'] if rss_cap is None else min(rss_cap, chosen['memory_bytes'])
             self._last_rss_cap = rss_cap
             rss = MON.process_rss()
             if rss is None:
@@ -2097,7 +2097,7 @@ class _Rolling:
         return report
 
     def _promote(self, report, label):
-        """A pass that started workers is the enclosure's route; the earlier decision is kept beside it."""
+        """A pass that started workers is the enclosure's route unless it failed with zero settled."""
         decision = self.parent.decision
         # Both passes' batch workers in one place: 'dispatch' counts the single-contact route only.
         total = decision.setdefault('batch_workers', dict(started=0, jobs=0, results=0, decided=0, adopted=0,
@@ -2114,6 +2114,19 @@ class _Rolling:
         if report['started']:
             detail = '%d %s worker(s) started for %d request(s): %d adopted, %d declined' % (
                 report['started'], self.family, report['jobs'], report['adopted'], report['declined'])
+            if not (report['adopted'] or report['decided']):
+                worker_stop = planned.get('stopped') == 'worker failure'
+                if worker_stop or any(row.get('failed') for row in report.get('batches') or ()):
+                    failure_detail = (planned.get('detail') if worker_stop else None) or report.get('last_error')
+                    if failure_detail:
+                        detail = '%s; last_error: %s' % (detail, failure_detail)
+                    if decision['route'] == 'parallel':
+                        decision['detail'] = '%s; %s' % (decision['detail'], detail)
+                    else:
+                        decision.setdefault('interface_route',
+                                            {name: decision[name] for name in ('route', 'reason', 'detail')})
+                        decision.update(route='serial', reason='%s worker failure' % self.family, detail=detail)
+                    return
             if decision['reason'] == 'wall batches selected':
                 label, detail = 'wall and interface batches selected', '%s; %s' % (decision['detail'], detail)
             else:

@@ -10,6 +10,7 @@ from hashlib import sha256
 import json
 
 
+from atlas_shared.execution.budgets import MemoryLimitError
 from atlas_tectonics._private.codecs.compact_contracts import ContractError, SegmentRef
 from atlas_tectonics._private.codecs.content_cache import ChargeSpec
 from atlas_tectonics._private.codecs.record_tables import RecordCodec, SCHEMA as CODEC_SCHEMA, canonical, Scratch
@@ -23,6 +24,8 @@ from atlas_tectonics.integration.resources import require as _require
 
 BUNDLE_SCHEMA = 'atlas.spatial-record-bundle.v1'
 REFERENCE_SCHEMA = 'atlas.spatial-record-ref.v1'
+# A recipe stores node numbers, so an equal bundle is only reused from the same packer.
+COMPILED_PROFILE = CODEC_SCHEMA+'+compiled-order'
 STATE_NAMES = ('schema', 'state_id', 'owner_id', 'funding_id', 'time_s', 'intervals',
                'parent_state_id', 'collar_state_id', 'support_id', 'trajectory_id',
                'grid_id', 'thermal_mesh_id')
@@ -51,6 +54,63 @@ def _producer(source_producer):
 def _descriptor(value, kind):
     compact = value['compact']
     return SegmentRef.from_wire(compact['segment'])
+
+
+class _Text:
+    """One bundle's growing canonical text and the reservations paying for it, dropped together."""
+    def __init__(self, budget):
+        self.budget, self.raw, self.leases, self.held = budget, bytearray(), [], 0
+
+    def add(self, part):
+        # The grown buffer with its spare room, beside the old one while it is copied.
+        need = 9*(len(self.raw)+len(part))//4+1024
+        if need > self.held:
+            size = max(need-self.held, self.held//4, 1 << 20)
+            self.leases.append((size, Scratch(self.budget, size)))
+            self.held += size
+        self.raw.extend(part)
+
+    def trim(self):
+        while self.held-self.leases[-1][0] >= 9*len(self.raw)//8+1024:
+            self.held -= self.leases.pop()[0]
+
+    def drop(self):
+        self.raw = None
+        self.leases.clear()
+
+
+def _pack_text(rows, scanned, *, budget, scope, check):
+    """Compiled pack of the rows' own canonical JSON, with the identities and widths read on the way.
+
+    None without the compiled packer or without room for the text. Same logical record as pack_record;
+    the packers number its nodes differently.
+    """
+    from atlas_tectonics._private.integration.geometry import exchange_record_patch as XP
+    if XP._compiled_pack_bytes is None or scope is None:
+        return None
+    text = _Text(budget)
+    identities, scans, packed = {}, {kind: WG.OptionalScan() for kind in scanned}, None
+    try:
+        for at, kind in enumerate(sorted(rows)):
+            text.add((b',' if at else b'{')+canonical(kind)+b':')
+            scan, row = scans.get(kind), rows[kind]
+
+            def feed(part, scan=scan):
+                text.add(part)
+                if scan is not None:
+                    scan.feed(part)
+            # The bounded writers, not value_identity: that encodes a native row whole before it is paid for.
+            identities[kind] = (RECIPES.stream_identity(row, check, feed) if isinstance(row, RecordRef) else
+                                RECIPES._stream_value(row, scope=scope, check=check, feed=feed))
+        text.add(b'}')
+        text.trim()
+        packed = XP._compiled_pack_bytes(text.raw, record_schema=BUNDLE_SCHEMA, scope=scope, check=check)[0]
+    except MemoryLimitError:
+        pass
+    # The writer's frames form a cycle holding feed: empty the text now, not at the next collection.
+    # Any other error keeps it paid for as long as its traceback lives.
+    text.drop()
+    return None if packed is None else (packed, identities, scans)
 
 
 def publish_records(store, rows, *, budget, source_producer, scope=None, cancel=None):
@@ -82,26 +142,30 @@ def publish_records(store, rows, *, budget, source_producer, scope=None, cancel=
     # Unit A: inside the producer's collect_proofs block on this store, each render also scans the widths.
     result, packed, bundle_ref, proofs = {}, None, None, WG.active(store)
     if bundle_rows:
-        packed = RecordCodec().pack_record(bundle_rows, record_schema=BUNDLE_SCHEMA, scope=scope,
-                                          check=check)
-        root = packed.root()
-        identities, scans = {}, {}
-        for kind in sorted(bundle_rows):
-            child = root.field(kind)
-            if proofs is not None and kind in plain:
-                # The read path's feeding stream (open_records); the fragments row gets no scan.
-                scans[kind] = WG.OptionalScan()
-                identities[kind] = RECIPES.stream_identity(child, check, feed=scans[kind].feed)
-            else:
-                identity = child.identity()
-                identities[kind] = dict(bytes=identity.canonical_bytes, sha256=identity.sha256)
-            child.close()
-        root.close()
+        made = _pack_text(bundle_rows, () if proofs is None else plain, budget=budget, scope=scope, check=check)
+        if made is not None:
+            packed, identities, scans = made
+        else:
+            packed = RecordCodec().pack_record(bundle_rows, record_schema=BUNDLE_SCHEMA, scope=scope,
+                                              check=check)
+            root = packed.root()
+            identities, scans = {}, {}
+            for kind in sorted(bundle_rows):
+                child = root.field(kind)
+                if proofs is not None and kind in plain:
+                    # The read path's feeding stream (open_records); the fragments row gets no scan.
+                    scans[kind] = WG.OptionalScan()
+                    identities[kind] = RECIPES.stream_identity(child, check, feed=scans[kind].feed)
+                else:
+                    identity = child.identity()
+                    identities[kind] = dict(bytes=identity.canonical_bytes, sha256=identity.sha256)
+                child.close()
+            root.close()
         with packed.metadata_bytes() as held:
             metadata = canonical(dict(schema=BUNDLE_SCHEMA, codec=json.loads(held.value), records=identities))
             bundle_ref = SegmentBackend().publish(store, record_schema=BUNDLE_SCHEMA, identity=packed.identity(),
                 metadata=metadata, arrays=packed.array_sources, producer=producer,
-                representation_profile=CODEC_SCHEMA, scope=scope, cancel=cancel)
+                representation_profile=CODEC_SCHEMA if made is None else COMPILED_PROFILE, scope=scope, cancel=cancel)
         result = {kind: dict(identities[kind], compact=dict(schema=REFERENCE_SCHEMA,
                   segment=bundle_ref.to_wire(), field=kind)) for kind in plain}
         for kind, scan in scans.items():

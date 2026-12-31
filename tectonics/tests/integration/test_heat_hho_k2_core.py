@@ -1371,15 +1371,15 @@ class DirectHeat(unittest.TestCase):
             rows = [[mpq(8*turn, 7), mpq(1, 3), mpq(1, 5)], [mpq(1, 11), mpq(9, 7), mpq(1, 13)], [mpq(1, 17), mpq(1, 19), mpq(10, 9)]]
             shift = mpq(1, 23), mpq(2, 29), mpq(3, 31)
             move = lambda p: tuple(H.F.dot(row, p)+s for row, s in zip(rows, shift, strict=True))
-            faces, star = [], []
+            faces, star, point = [], [], move((mpq(1, 2),)*3)
             for corners, centre in flat:
                 points, centre = list(map(move, corners)), move(centre)
                 edges = [H.F.sub(p, points[0]) for p in points[1:]]
                 area = tuple(turn*sum(x)/2 for x in zip(*(H.F.cross(*e) for e in pairwise(edges)), strict=True))
-                star.append(H.F.dot(area, H.F.sub(centre, move((mpq(1, 2),)*3))))
+                star.append(H.F.dot(area, H.F.sub(centre, point)))
                 raw = centre, area, tuple(points), 1, ('test', 'wall'), None
                 faces.append(H._face(raw, len(faces), ((0, 1),), I, None))
-            cell = [sum(star)/3, None, list(range(8)), [1]*8, None, None, star]
+            cell = [sum(star)/3, point, list(range(8)), [1]*8]
             with self.subTest(turn=turn):
                 with patch.object(H, '_recover', side_effect=AssertionError):
                     got = H._cell(cell, faces, I, None)

@@ -722,9 +722,8 @@ def build(group, graph, index, home, faces, names, coldest, walls=None, *, cuts=
                 batch = min(contact_cells._BATCH, sum(len(ring)-2 for ring, _ in own))
                 scratch = select_budget(budget).reserve(512*batch*(len(contact_cells._DEPTHS)+1), category='s8-shell-scratch')
             with scratch:
-                wish, end = ({cell: Q(h) for cell, h in contact_cells.heat(
-                    record, bool(right), found.away, found.across*(1 if right else -1), own).items() if h}
-                    for record in (old, layer))
+                wish, end = ({cell: Q(h) for cell, h in held.items() if h} for held in contact_cells.heat(
+                    (old, layer), bool(right), found.away, found.across*(1 if right else -1), own))
             supplied, sink = {}, Q(0)
             if old['kind'] == 'ridge':
                 contrast = _contrast(old, right)
@@ -853,6 +852,8 @@ def build(group, graph, index, home, faces, names, coldest, walls=None, *, cuts=
                     carved_reservoirs=list(basal.retained_j), basal_by_lineage=basal.basal_by_lineage)
     if outlet_mixing:
         left_out['outlet_mixing_j'] = _coded(outlet_mixing)
+    if cell_wall_eps is not None:
+        left_out['cell_mixing_j'] = _coded({cell: eps for cell, eps in cell_wall_eps.items() if cell in scored})
     return dict({'share_inputs': share_inputs} if collect_shares else {},
                 transfer_anomaly_j=transfers, headroom=headroom, post_record=post,
                 group_fields=dict(left_out, Hmid=coded, Hfinal=held, DP=_coded(out),

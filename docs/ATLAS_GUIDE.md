@@ -112,7 +112,7 @@ If a trench speeds up, more rock can sink during the next step. Atlas keeps trac
 
 In a regional experiment, one ridge and one trench stayed active for two steps. Atlas saved the first step, reopened it in a new process and repeated the second. The temperatures, stored heat and error scores matched the uninterrupted calculation. Cancelling before saving the new result left the first step intact.
 
-Every score in that experiment met its limit. The closest came to 0.0993% against a 0.1% allowance. That measures how much room the calculation had for error under its own assumptions. It cannot tell us how closely the temperatures match a real trench. The experiment used the ordinary transport method. The two GL3 options can now carry the heat history too, but still need the same comparison. [See the results and their limits](../tectonics/docs/CONTACT_HEAT.md#what-the-comparisons-establish).
+Every score in that experiment met its limit. The closest came to 0.0993% against a 0.1% allowance. That measures how much room the calculation had for error under its own assumptions. It cannot tell us how closely the temperatures match a real trench. The experiment used the ordinary transport method. A second experiment with the moving-interface GL3 option also met every score limit and reproduced the second step after restart. Plain GL3 still needs that comparison. [See the results and their limits](../tectonics/docs/CONTACT_HEAT.md#what-the-comparisons-establish).
 
 ### How deep should an old ocean be?
 

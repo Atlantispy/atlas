@@ -249,6 +249,7 @@ def _with_decode(plan, count):
 
 def admit(geometry, conductivity, boundary, *, budget, cancel=None):
     """_base_admit's owned prospective plan with its record decode re-sized; no decode yet."""
+    geometry.fill_distances(cancel)
     owner = _base_admit(geometry, conductivity, boundary, budget=budget, cancel=cancel)
     try:
         plan = owner.value

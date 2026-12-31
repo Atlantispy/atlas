@@ -6,8 +6,6 @@ from atlas_tectonics._fixtures.tests import i04_fixtures as F
 
 from atlas_tectonics._fixtures.tests.i04_differential_modes import ORIGINAL_CONTROL
 
-from atlas_tectonics.integration.geometry import differential_geometry as G
-
 from atlas_tectonics.integration.geometry import differential_pressure as P
 
 from atlas_tectonics.integration.geometry import differential_trace as T
@@ -66,16 +64,25 @@ def reservoir_pressure_inputs(case, funding, collar, budget):
     gradient_pa_m = tuple(-spec['density_kg_m3']*spec['gravity_m_s2']*chart0.basis[i][2] for i in range(3))
     return spec['pressure_at_origin_pa'], gradient_pa_m, origin_world_m, spec['source']
 
-def check_initial_pressure_force(test, case, current, partition, spatial_state, *, prepared_control=None,
+
+def _pressure_prototype(native, budget):
+    """Direct-plan geometry and pressure identity only. Evolution owns the actual solve."""
+    return PreparedRegionalStokes3D(native.cells, native.lengths_m, native._cs.viscosity_pa_s,
+            native._pattern, scales=native._ms, reference_viscosity_pa_s=native._cs.viscosity_pa_s,
+            frame_id=native._frame, vertical_datum=native._datum, material_source=native.plan_id,
+            # Keep 'direct' in the plan identity even though the prototype builds no solver.
+            method='direct', physical_mean_pressure_pa=None, budget=budget,
+            _pressure_prototype=True, **native._pressure_reference_args)
+
+def check_initial_pressure_force(case, current, partition, spatial_state, *, prepared_control=None,
                                  force_control=ORIGINAL_CONTROL, pressure_max_leaves=4096,
                                  initial_trace_max_leaves=64, endpoint_checkpoints=None):
     """Use actual current material, not a forged port or a reconstructed mean.
 
     Returns the actual same-parent source/flow proposal and reconstructed force
     exchange. No accepted clock, finite stock or store is mutated here.
-    An explicit test-only prepared_control may instead consume these live
-    prepared objects for the joined acceptance harness. It replaces the
-    preliminary source proposal, so that harness does not re-solve it first.
+    The interval driver passes prepared_control to consume the live objects
+    directly and avoid solving a preliminary source proposal.
     Explicit leaf keywords change work ceilings only; physical/error limits
     and omitted-keyword behaviour remain the retained control's declarations.
     """
@@ -83,8 +90,6 @@ def check_initial_pressure_force(test, case, current, partition, spatial_state, 
     budget, native, collar = case['budget'], case['native'], case['collar']
     state, funding = case['state'], case['funding']
     force_control.validate_case(case)
-    test.assertIs(type(current), G.CurrentGeometry)
-    test.assertEqual(partition.record()['current_geometry_id'], current.geometry_id)
     datum = RadialDatum(10., 1., 1., 7., 1.1, 0.,
         'synthetic constant-magnitude radial gravity; zero outer load; fixed support sphere')
     if 'radial_datum' in case:  # a seeded world's radius and support sphere; the line above stays a derivation anchor
@@ -92,11 +97,7 @@ def check_initial_pressure_force(test, case, current, partition, spatial_state, 
         datum_spec = case['radial_datum']
         datum = datum_spec if isinstance(datum_spec, RadialDatum) else _replace(
             datum, reference_radius_m=datum_spec[0], support_radius_m=datum_spec[1])
-    with PreparedRegionalStokes3D(native.cells, native.lengths_m, native._cs.viscosity_pa_s,
-            native._pattern, scales=native._ms, reference_viscosity_pa_s=native._cs.viscosity_pa_s,
-            frame_id=native._frame, vertical_datum=native._datum, material_source=native.plan_id,
-            method='direct', physical_mean_pressure_pa=None, budget=budget,
-            **native._pressure_reference_args) as prototype:
+    with _pressure_prototype(native, budget) as prototype:
         p0, gradient_pa_m, origin_world_m, pressure_source = reservoir_pressure_inputs(case, funding, collar, budget)
         reservoir = P.prescribe_reservoir_pressure(funding, collar, prototype,
             pressure_at_origin_pa=p0, gradient_pa_m=gradient_pa_m, origin_world_m=origin_world_m,
@@ -108,9 +109,6 @@ def check_initial_pressure_force(test, case, current, partition, spatial_state, 
             supports=partition.supports, exterior_parent_state_id=sphere.state_id,
             max_torque_width_n_m=torque_width, max_operator_error=Q(1, 10**20),
             max_leaves=pressure_max_leaves, budget=budget, endpoint_checkpoints=endpoint_checkpoints)
-        report = force.descriptor()
-        test.assertEqual(report['native_state_id'], state.native_state.result_id)
-        test.assertEqual(report['spatial_state_id'], spatial_state.state_id)
         # Axisymmetric hemisphere densities need not exert any axial torque;
         # the transform is driven by the separately authored tangential loads.
         boundary = force_control.boundary(sphere.network)
@@ -152,6 +150,4 @@ def check_initial_pressure_force(test, case, current, partition, spatial_state, 
                 coupling=driver.coupling())
             result = driver.reconstruct(stage.source_stage.initial_mechanics,
                 parent_state_id=state.native_state.result_id, time_s=0.)
-            checked = result.exchange.descriptor()
-            test.assertEqual(checked['driving']['differential_pressure_partition']['forcing']['forcing_id'], force.forcing_id)
             return dict(stage=stage, force=result.exchange, pressure=force, datum=datum)

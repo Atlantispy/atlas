@@ -567,6 +567,7 @@ def cells(built, contrast_k, *, trial=None, origin_rounding_k=None, terms=None):
     fields, record = built['group_fields'], built['post_record']
     collar = _collar(fields, any(row['layer']['opening'] for row in record['layers'].values()), trial)
     shared = {'past range': Term(Q(0), Q(0)), 'mixing': Term(_mixing(fields)), **collar}
+    mixing = fields.get('cell_mixing_j')        # explicit transport bounds each cell, not only the whole graph
     rows = {}
     for cell, held in fields['capacity_j_k'].items():
         size = _q(held)
@@ -575,6 +576,8 @@ def cells(built, contrast_k, *, trial=None, origin_rounding_k=None, terms=None):
         left = fields.get('left_out_cells_j')       # an estimate, of all since birth. Nought isn't listed
         left = None if left is None else _q(left[cell]) if cell in left else Q(0)
         known['left out'] = Term(left, left, bound=False)
+        if mixing is not None:
+            known['mixing'] = Term(_q(mixing[cell]) if cell in mixing else Q(0))
         if origin_rounding_k is not None:
             err = origin_rounding_k.get(cell, 0) if isinstance(origin_rounding_k, dict) else origin_rounding_k
             known['origins'] = Term(*[size*Q(err)]*2)

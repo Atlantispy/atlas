@@ -2127,7 +2127,15 @@ def solve(prepared,old_energy,source_power,wall_values,*,cancel=None):
                     and state.local_dd_bw<=1e-18 and (k or state.zero_residual)):
                 break
             if k==_PAIR_SWEEPS-1:
-                raise Refused(('pair convergence',state.max_pair_J,state.g2_bw))
+                failed = tuple(name for name, ok in (
+                    ('pair_ok', state.pair_ok),
+                    ('g2_bw', state.g2_bw<=TOL),
+                    ('local_g2_bw', state.local_g2_bw<=TOL),
+                    ('local_dd_bw', state.local_dd_bw<=1e-18),
+                    ('zero_residual', bool(k or state.zero_residual)),
+                ) if not ok)
+                raise Refused(('pair convergence',state.max_pair_J,state.g2_bw,
+                               state.local_g2_bw,state.local_dd_bw,failed))
             r0 = state.r[:,0]  # Preserve the strided input without retaining the actions.
             state = None
             dx,err = _solve_schur(p,r0,cancel,basis_info)

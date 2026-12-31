@@ -179,7 +179,7 @@ class PreparedRegionalStokes3D:
                  material_source, physical_mean_pressure_pa=None, method='auto',
                  budget=None, cancel=None, _shared=None, _selection_available_bytes=None,
                  pressure_reference_pa=None, pressure_reference_source=None, pressure_load_partition=None,
-                 pressure_space='q1'):
+                 pressure_space='q1', _pressure_prototype=False):
         start = perf_counter()
         if (type(cells) not in (tuple, list) or len(cells) != 3
                 or any(type(n) is not int or n < 2 for n in cells)):
@@ -278,8 +278,9 @@ class PreparedRegionalStokes3D:
             self._mesh = elements3d.TaylorHoodBox(tuple(cells), tuple(dimension)) if _shared is None else _shared.mesh
             mesh = self._mesh
             self._eta = _array(viscosity_pa_s, (nc, 27), scalar_ok=True)
-            eta = _factored_scale(self._eta, (), (eta0,), 'scaled viscosity')
-            if method == 'multigrid':
+            if not _pressure_prototype:
+                eta = _factored_scale(self._eta, (), (eta0,), 'scaled viscosity')
+            if method == 'multigrid' or _pressure_prototype:
                 # No assembled velocity block: the divergence matrix is geometric.
                 self._A = self._pd = None
                 if _shared is not None:
@@ -319,14 +320,16 @@ class PreparedRegionalStokes3D:
                     if kind == 'velocity':
                         mask[on, component] = True
             self._mask = mask
-            self._fixed = np.flatnonzero(mask.ravel())
+            if not _pressure_prototype:
+                self._fixed = np.flatnonzero(mask.ravel())
             self._free = np.flatnonzero(~mask.ravel())
             if method == 'multigrid':
                 # B_f^T 1 is (B^T 1) on the free columns; no second copy of B.
                 self._Af = self._Bf = None
                 pressure_leak = np.asarray(self._B.T@self._pressure_constant).ravel()[self._free]
             else:
-                self._Af = self._A[self._free][:, self._free].tocsc()
+                if not _pressure_prototype:
+                    self._Af = self._A[self._free][:, self._free].tocsc()
                 self._Bf = self._B[:, self._free].tocsr()
                 pressure_leak = np.asarray(self._Bf.T@self._pressure_constant).ravel()
             # Relative to the divergence entries themselves (they scale as the
@@ -339,13 +342,15 @@ class PreparedRegionalStokes3D:
             self._physical = not self._gauge or physical_mean_pressure_pa is not None
             self._mean = physical_mean_pressure_pa
             # q1-p0: the physical integral of a function, not a sum of coefficients.
-            if pressure_space == 'p1-disc' and method == 'multigrid' and _shared is not None:
+            if _pressure_prototype:
+                self._Bf = self._free = None
+            elif pressure_space == 'p1-disc' and method == 'multigrid' and _shared is not None:
                 self._w = _shared.geometry.w
             else:
                 self._w = self._pw/np.sum(self._pw[:mesh.np] if pressure_space == 'q1-p0' else self._pw)
             if method == 'multigrid':
                 self._prepare_multigrid(eta, pattern, projected, _shared, cancel)
-            else:
+            elif not _pressure_prototype:
                 if self._gauge:
                     w = sparse.csc_matrix(self._w[:, None])
                     self._K = sparse.bmat([[self._Af, self._Bf.T, None],
@@ -391,10 +396,11 @@ class PreparedRegionalStokes3D:
                             self._Hw = self._pressure_mass.solve(self._w)
                             self._wHw = float(self._w@self._Hw)
                 self._P = LinearOperator(self._K.shape, matvec=self._precondition, dtype=float) if method == 'gmres' else None
-            self._stats['factorizations'] = 1
-            self._shared = _SharedPreparation(key, mesh, self._B if method == 'multigrid' else None,
-                                              self._mg.geometry if method == 'multigrid' else None,
-                                              self._pressure_constant if method == 'multigrid' and pressure_space == 'p1-disc' else None)
+            if not _pressure_prototype:
+                self._stats['factorizations'] = 1
+                self._shared = _SharedPreparation(key, mesh, self._B if method == 'multigrid' else None,
+                                                  self._mg.geometry if method == 'multigrid' else None,
+                                                  self._pressure_constant if method == 'multigrid' and pressure_space == 'p1-disc' else None)
             self._definition = dict(schema='atlas.regional3d-plan.v1', cells=list(cells),
                 lengths_m=list(lengths), scales=asdict(scales), reference_viscosity_pa_s=eta0,
                 viscosity_sha256=_digest_array(self._eta), boundary_types=pattern,

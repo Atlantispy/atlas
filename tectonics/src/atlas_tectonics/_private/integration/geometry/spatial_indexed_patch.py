@@ -6,6 +6,7 @@ and small immutable stock metadata, never an encoded/decoded complete mesh.
 """
 from dataclasses import dataclass, field as dataclass_field
 from hashlib import sha256
+from itertools import chain
 import json
 from typing import Callable, cast
 
@@ -182,16 +183,19 @@ def indexed_record(state):
     return OwnedRow(dict(result), result._allocation)
 
 
-def retained_snapshot(body, arrays, identity, metadata, allocation, budget, *, compare=True):
+def retained_snapshot(body, arrays, identity, metadata, allocation, budget, *, compare=True, encoded=None):
     from atlas_tectonics._private.integration import native_transfer as N
     from atlas_tectonics._private.integration.geometry import spatial_transfer as S
     view = body.get('thermal_mesh')
     cells = (body['cells'].borrow()
              if is_compact_cells(body.get('cells')) else None)
-    small = _small_body(body)
-    scratch = N._Allocation(budget, 65536+3*N._width(small)+
-        max((a.nbytes for a in arrays.values()), default=0), category='indexed-spatial-encoding')
-    encoded = N._RecordBytes(N._json(small), allocation)
+    scratch = None
+    if encoded is None:         # issue passes the bytes it has just streamed, and still holds their scratch
+        small = _small_body(body)
+        scratch = N._Allocation(budget, 65536+3*N._width(small)+
+            max((a.nbytes for a in arrays.values()), default=0), category='indexed-spatial-encoding')
+        encoded = N._json(small)
+    encoded = N._RecordBytes(encoded, allocation)
     fields = tuple((name, tuple(array.shape), N._RecordBytes(array.tobytes(order='C'), allocation))
                    for name, array in sorted(arrays.items()))
     # compare=False only from issue: it made identity and metadata from this body and these arrays just before
@@ -325,17 +329,30 @@ def issue(owner, body, *, _projected_fields=None):
         fields['volume_m3'] = np.asarray([_project(_q(r['volume_m3'])) for r in body['cells']])
     arrays = {k: dict(shape=v['shape'], sha256=v['sha256']) for k, v in S._bindings(fields).items()}
     digest, stream, size = sha256(b'{"arrays":'+N._json(arrays)+b',"metadata":'), sha256(), 0
-    for part in iter_logical_json(body):  # one pass gives both values, as _checked_identity (:276-283)
-        digest.update(part)
-        stream.update(part)
-        size += len(part)
-    digest.update(b'}')
+    encoded = bytearray()       # the small fields alone, as the snapshot keeps them
+    for key in sorted(body):
+        name, value = N._json(key)+b':', body[key]
+        parts = [N._json(value)] if key in small else iter_logical_json(value)
+        for part in chain((b',' if size else b'{', name), parts):
+            digest.update(part)
+            stream.update(part)
+            size += len(part)
+        if key in small:
+            encoded += b',' if encoded else b'{'
+            encoded += name
+            encoded += part
+        del part, parts         # so the largest field is held once
+    digest.update(b'}}')
+    stream.update(b'}')
+    size += 1
+    encoded += b'}'
+    encoded = bytes(encoded)    # copied once here; from a bytearray _RecordBytes would hold a third copy
     metadata, identity = dict(sha256=stream.hexdigest(), nbytes=size), digest.hexdigest()
-    allocation = N._Allocation(owner._budget, 8192+retained_metadata_nbytes(body)+
+    allocation = N._Allocation(owner._budget, 8192+len(encoded)+
         sum(a.nbytes for a in fields.values())+1024*len(fields), category='indexed-spatial-state')
     result = object.__new__(SpatialExteriorState)
     object.__setattr__(result, '_snapshot', retained_snapshot(body, fields, identity, metadata, allocation,
-                                                              owner._budget, compare=False))
+                                                              owner._budget, compare=False, encoded=encoded))
     object.__setattr__(result, '_budget', owner._budget)
     _ = scratch, view
     return result

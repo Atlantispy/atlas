@@ -3,6 +3,33 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev813 - 2026-12-31
+
+### Changed
+
+- With the separate contact heat layer, the opt-in GL3 transport methods no longer calculate face geometry for donor cells that must move rock at their average: wall cells, cells that mix rock, and cells whose slope would use rock with a different origin temperature on their own side of the contact. All second-order methods also skip the slope of a cell that sends nothing. Transported amounts don't change. Reports count the skipped donors in `s8_bypassed_donors`, which replaces `s8_flat_donor_cells`, `s8_flat_donor_faces` and `s8_flat_donor_volume_share`, and count their faces under no fallback reason. Steps saved by earlier builds stay usable and keep their old counts. (#138)
+- Initial and successor intervals now prepare pressure data without building an unused velocity solver. The interval drivers also skip a redundant read of the state they just published and stop constructing unused reports. The separate reader for sealed saves remains in place. (#138)
+- Prepared intervals pass the admitted memory cap to pressure and ALE workers. Automatic admission honours the tighter applicable cap, including a lower manual memory setting. (#138)
+- Rolling worker reports use each pass's own evidence to identify failures when no work was settled, preserve earlier parallel work, count decided requests and record both full worker policies on prepared intervals. (#138)
+- Contact walls release temporary arrays sooner and reuse speed and size arrays and common factors. The returned values and error bounds matched exactly on all three replayed second-interval walls. For the z− wall, peak process working set fell from 2,455 to 1,808 MiB. The memory allowance per wall process is unchanged. (#138)
+- On the final sweep, a k = 2 heat solver refusal for pair convergence now names the failed checks and reports both local backward errors. The convergence limits are unchanged. (#138)
+- Contact heat shares cut many slabs of a cell at once. Tested cases match bit-for-bit. (#138)
+- Exact distances for the low-order heat step are now worked out in its side process, beside the high-order assembly, instead of while the mesh is read. On a saved first-interval mesh, reading took about 9 s instead of 18 s. The time saved over a whole interval depends on how much the two steps overlap and has not been measured. Results are unchanged. (#138)
+- Reading exact mesh measurements is faster on a newly built mesh. Values are unchanged. The regional collar no longer reads exact stocks it doesn't use. (#138)
+- Encode the small part of a new exterior state once instead of three times when an interval finishes. Saved results are unchanged. (#138)
+- When saving a newly built partition, Atlas can pass its existing support data straight to the compiled encoder. The original encoder remains available when memory is tight or the compiled encoder is unavailable. Saved partitions can have a different internal order. Their contents are unchanged. (#138)
+- Atlas can use the compiled encoder to save a group of state records when enough memory is available. Saved groups can have a different internal order. Their contents are unchanged. (#138)
+- When hashing a mesh held in memory, Atlas can stream its cells and faces directly in the existing format. (#138)
+- Contact heat calculations now use one pass over cell faces for the old and moved layers. (#138)
+- Contact tiles reuse wall and corner calculations within the same heat estimate. (#138)
+- When saving long contact scores, Atlas rounds error bounds up and heat scales down by at most one part in 2^128 per save. This can change saved state and heat result IDs. (#138)
+
+### Fixed
+
+- Contact heat scores now use each cell's own mixing error when available. The total sink error is unchanged. (#138)
+- A flow can stop on an interior or full basal face while the opposite flow continues on the same support. In the second interval, a new direction can start with zero prior error when the opposite direction uniquely identifies that support at birth. This includes a full reversal. Each flow still has to meet its own error limit. (#138)
+- The worker memory allowance test now reads the child's own process ID and permits growth only after admission. To reduce intermittent Windows teardown failures, it waits up to five seconds for the registered process to stop appearing live before releasing it. (#138)
+
 ## 0.1.0.dev812 - 2026-12-31
 
 ### Documentation

@@ -112,7 +112,7 @@ def left_out(kind, age, travel, turn, ring, drift=0.):
 
 
 def heat(record, right, *blocks):
-    return contact_cells.heat(record, right, AWAY, INTO, [face for faces in blocks for face in faces])
+    return contact_cells.heat([record], right, AWAY, INTO, [face for faces in blocks for face in faces])[0]
 
 
 class Cells(unittest.TestCase):
@@ -361,7 +361,7 @@ class Rims(unittest.TestCase):
         found = self.rounded(*limits)
         flat = [(ring, [('a', sign)]) for ring, sign in found.faces]
         for right, share in ((True, 1.), (False, 1.)):
-            held = contact_cells.heat(record, right, AWAY, INTO, flat)['a']
+            held = contact_cells.heat([record], right, AWAY, INTO, flat)[0]['a']
             def value(x):
                 radius = np.hypot(x@INTO, x@AWAY)
                 return share*100*(radius/OUTER)**2
@@ -373,9 +373,9 @@ class Rims(unittest.TestCase):
         found = self.rounded(*slab((0, 9e5), (5.6e6, 7e6), (0, 1e6)))
         faces = [(ring, [('a', sign)]) for ring, sign in found.faces]
         self.assertGreater(sum(len(ring)-2 for ring, _ in faces), 200)
-        whole = contact_cells.heat(layer(lambda s: 40.), True, AWAY, INTO, faces)
+        whole = contact_cells.heat([layer(lambda s: 40.)], True, AWAY, INTO, faces)[0]
         with patch.object(contact_cells, '_BATCH', 7):
-            self.assertEqual(contact_cells.heat(layer(lambda s: 40.), True, AWAY, INTO, faces), whole)
+            self.assertEqual(contact_cells.heat([layer(lambda s: 40.)], True, AWAY, INTO, faces)[0], whole)
 
 
 class Through(unittest.TestCase):

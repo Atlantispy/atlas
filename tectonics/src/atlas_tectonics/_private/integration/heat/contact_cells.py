@@ -6,6 +6,7 @@ solids with flat faces, so Gauss's theorem turns a cell's share into a sum over 
 counts once for each with opposite signs, so the shares add up to the whole layer however the rock is cut.
 """
 from fractions import Fraction as Q
+from functools import cache, partial
 from itertools import batched, pairwise
 import math
 from typing import NamedTuple
@@ -15,6 +16,7 @@ from scipy.special import erfc
 
 from atlas_tectonics.integration.heat.mimetic_heat import _q
 from .contact_layer import COUNT, DIFFUSED, NODES, REACH, Refused, _EDGES, _curve, shape, weights
+from .hho_k2_coarse import _compile_route
 
 _THREE = np.polynomial.legendre.leggauss(3)
 _DEPTHS = np.array([float(edge) for edge in _EDGES[COUNT:]])
@@ -39,36 +41,81 @@ def _beyond(record, right):
     return np.array(rows)
 
 
-def heat(record, right, away, into, faces):
-    """Cell -> heat of the layer in it, K m3 above the plate's temperature, for one plate.
+@cache
+def _compiled_deeper():
+    """`_deeper` in blocks of points that stay in the processor's cache, with its order of operations."""
+    def build():
+        import numba
+        if numba.config.DISABLE_JIT:
+            return None
 
-    ``away`` and ``into`` are unit vectors square to the axis: along the contact away from it, and into the plate.
+        @numba.njit(nogil=True, fastmath=False, cache=False)
+        def deeper(beyond, nodes, z, element, speed, out):
+            size = 256
+            a, b, c, d, term = np.empty(size), np.empty(size), np.empty(size), np.empty(size), np.empty(size)
+            for start in range(0, len(z), size):
+                here = slice(start, min(start+size, len(z)))
+                at, fast, which, value = z[here], speed[here], element[here], out[here]
+                n = len(at)
+                value[:] = 0.
+                for j in range(len(nodes)):
+                    for i in range(n):
+                        row = beyond[j, which[i]]
+                        a[i], b[i], c[i], d[i] = row[0], row[1], row[2], row[3]
+                    for i in range(n):
+                        term[i] = a[i]+at[i]*(b[i]+at[i]*(c[i]+at[i]*d[i]))
+                    for k in range(len(nodes)):
+                        if k != j:
+                            other, gap = nodes[k], nodes[j]-nodes[k]
+                            for i in range(n):
+                                term[i] = term[i]*(fast[i]-other)/gap
+                    for i in range(n):
+                        value[i] += term[i]
+        real = numba.types.float64[::1]
+        deeper.compile((numba.types.float64[:, :, ::1], real, real, numba.types.int64[::1], real, real))
+        deeper.disable_compile()
+        return deeper
+    return _compile_route(build)[0]
+
+
+def _deeper(beyond, nodes, z, element, speed):
+    kernel = _compiled_deeper()
+    if kernel is not None:
+        value = np.empty(len(z))
+        kernel(beyond, nodes, z, element, speed, value)
+        return value
+    value = np.zeros(len(z))
+    for j, node in enumerate(nodes):
+        a, b, c, d = beyond[j][element].T
+        term = a+z*(b+z*(c+z*d))
+        for other in np.delete(nodes, j):
+            term = term*(speed-other)/(node-other)
+        value += term
+    return value
+
+
+def heat(records, right, away, into, faces):
+    """Per record, cell -> heat of the layer in it, K m3 above the plate's temperature, for one plate.
+
+    ``records`` are states of one contact, so they share its ring. ``away`` and ``into`` are unit vectors square to the axis: along the contact away from it, and into the plate.
     ``faces`` holds all faces of the plate's cells within the layer's reach, as (corners in m from the planet's centre,
     [(cell, sign), ...]), with sign +1 where the corners turn anticlockwise seen from outside that cell. The plate must end within 270 degrees of the contact, and no cell of it may
     lie behind another contact's rock.
 
     Three points a side are enough on Atlas's global meshes. A large cell that straddles the axis may need more.
     """
-    beyond, nodes = _beyond(record, right), [float(node) for node in NODES]
-
-    def deeper(z, element, speed):
-        value = np.zeros(len(z))
-        for j, node in enumerate(nodes):
-            a, b, c, d = beyond[j][element].T
-            term = a+z*(b+z*(c+z*d))
-            for other in nodes[:j]+nodes[j+1:]:
-                term = term*(speed-other)/(node-other)
-            value += term
-        return value
-    return integrate(deeper, _DEPTHS, float(_q(record['ring'][1])), away, into, faces, _THREE, _THREE)
+    nodes = np.array([float(node) for node in NODES])
+    deeper = [partial(_deeper, _beyond(record, right), nodes) for record in records]
+    return integrate(deeper, _DEPTHS, float(_q(records[0]['ring'][1])), away, into, faces, _THREE, _THREE)
 
 
 def integrate(deeper, depths, outer, away, into, faces, by_t, by_s, *, straight=False):
-    """`heat` for any layer. ``deeper(z, element, speed)`` is its heat, K m, beyond the part z of an element between
-    ``depths``; when ``straight`` is true, ``deeper`` is instead the (n_elem, deg_k+1, deg_s+1) Legendre coefficient
-    array. ``straight`` reads the depth straight across and the speed from the distance along ``away``: then the sum is
-    exact for polynomials that the two rules hold."""
-    shares = {cell: 0. for _, cells in faces for cell, _ in cells}
+    """`heat` for any layers. Each of ``deeper`` gives, from (z, element, speed), one layer's heat, K m, beyond the part z
+    of an element between ``depths``. When ``straight`` is true, ``deeper`` is instead one layer's
+    (n_elem, deg_k+1, deg_s+1) Legendre coefficients, and one dictionary comes back instead of a list. ``straight`` reads
+    the depth straight across and the speed from the distance along ``away``: then the sum is exact for polynomials that
+    the two rules hold."""
+    shares = [{cell: 0. for _, cells in faces for cell, _ in cells} for _ in range(1 if straight else len(deeper))]
     widths = np.diff(depths)
     t_nodes, t_weights = by_t[0]/2+.5, by_t[1]/2
     s_nodes, s_weights = by_s[0]/2+.5, by_s[1]/2
@@ -92,7 +139,7 @@ def integrate(deeper, depths, outer, away, into, faces, by_t, by_s, *, straight=
         span = high[:, 0]-low[:, 0]
         part = np.divide(middle[:, 0]-low[:, 0], span, out=np.zeros(len(span)), where=span > 0)
         across = low+part[:, None]*(high-low)
-        total = np.zeros(len(flat))
+        totals = np.zeros((len(shares), len(flat)))
         for tip, size in ((low, part), (high, 1-part)):
             run = middle[:, 0]-tip[:, 0]
             cuts = np.divide(depths[None]-tip[:, :1], run[:, None], out=np.ones((len(run), len(depths))),
@@ -125,8 +172,8 @@ def integrate(deeper, depths, outer, away, into, faces, by_t, by_s, *, straight=
                         y = y0+s*dy
                         vs = np.polynomial.legendre.legvander(2.*(y/outer)-1., deg_s)
                         acc += np.where(y > 0, share_s*np.einsum('ps,ps->p', vs, coeff_s), 0.)
-                    total -= np.bincount(row, weights=share_p*size[row]*length[ok]*t_ok*normal[row, 0]*acc,
-                                         minlength=len(flat))
+                    totals[0] -= np.bincount(row, weights=share_p*size[row]*length[ok]*t_ok*normal[row, 0]*acc,
+                                             minlength=len(flat))
             else:
                 for p, share_p in zip(t_nodes, t_weights, strict=True):
                     t = start+length*p
@@ -138,13 +185,16 @@ def integrate(deeper, depths, outer, away, into, faces, by_t, by_s, *, straight=
                         inside = np.nonzero((depth < depths[-1]) & (radius > 0))[0]
                         depth, radius, row = depth[inside], radius[inside], which[inside]
                         element = np.searchsorted(depths, depth, 'right')-1
-                        value = deeper((depth-depths[element])/widths[element], element, radius/outer)
+                        z, speed = (depth-depths[element])/widths[element], radius/outer
                         along = (normal[row, 0]*y[inside]-normal[row, 1]*x[inside])/radius
-                        np.subtract.at(total, row, share_p*share_s*size[row]*length[inside]*t[inside]*along*value)
-        for (_, cells), amount in zip(batch, total.tolist(), strict=True):
-            for cell, sign in cells:
-                shares[cell] += sign*amount
-    return shares
+                        factor = share_p*share_s*size[row]*length[inside]*t[inside]*along
+                        for total, layer in zip(totals, deeper, strict=True):
+                            np.subtract.at(total, row, factor*layer(z, element, speed))
+        for held, total in zip(shares, totals, strict=True):
+            for (_, cells), amount in zip(batch, total.tolist(), strict=True):
+                for cell, sign in cells:
+                    held[cell] += sign*amount
+    return shares[0] if straight else shares
 
 
 class Solid(NamedTuple):

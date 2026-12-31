@@ -17,6 +17,7 @@ import time
 import numpy as np
 
 from atlas_shared.errors import AtlasError
+from atlas_shared.execution.budgets import MemoryLimitError
 from atlas_tectonics._private.integration import native_transfer as N
 from atlas_tectonics._private.codecs import mesh_tables as M
 from atlas_tectonics._private.codecs import partition_tables as P
@@ -217,8 +218,45 @@ class _NativeSupportRows:
             row = None
 
 
+def _pack_issued_bytes(partition, budget, pack, *, check, scope):
+    """Compiled pack of the descriptor joined from the issued canonical JSON, or None without room for it.
+
+    Same logical record as pack_partition_v2_record; the packers number its nodes differently.
+    """
+    from atlas_tectonics._private.integration.geometry.partition_adapter import DESCRIPTOR
+    supports = partition.supports
+    size = len(partition._json)+sum(len(support._json) for support in supports)
+    try:
+        owner = M._Allocation(budget, M._decode_charge(partition._json)+size+128*len(supports)+65536)
+        body = json.loads(partition._json)
+        parts = []
+        for key in sorted((*body, *DESCRIPTOR_EXTRAS)):
+            parts.append((b',' if parts else b'{')+N._json(key)+b':')
+            if key == 'supports':
+                parts.append(b'[')
+                for i, support in enumerate(supports):
+                    parts.extend((b',', support._json) if i else (support._json,))
+                parts.append(b']')
+            else:
+                parts.append(N._json(partition.partition_id if key == 'partition_id' else body[key]))
+        parts.append(b'}')
+        raw = b''.join(parts)
+        del body, parts
+        record = pack(raw, record_schema=DESCRIPTOR, scope=scope, check=check)[0]
+        del raw, owner
+        return record
+    except MemoryLimitError:
+        return None
+
+
 def convert_native(partition, budget, *, check=lambda: None, scope=None):
     """Fresh native partition -> sealed CompactPartition, converted exactly once."""
+    from atlas_tectonics._private.integration.geometry import exchange_record_patch as XP
+    if scope is not None and XP._compiled_pack_bytes is not None:
+        from atlas_tectonics._private.integration.geometry.partition_adapter import PartitionV2
+        record = _pack_issued_bytes(partition, budget, XP._compiled_pack_bytes, check=check, scope=scope)
+        if record is not None:
+            return PartitionV2(record, check=check)
     owner = M._Allocation(budget, M._decode_charge(partition._json)+65536)
     body = json.loads(partition._json)
     rows = _NativeSupportRows(partition.supports, budget, scope)

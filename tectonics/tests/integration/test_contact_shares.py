@@ -179,7 +179,7 @@ class Shares(unittest.TestCase):
     def test_volume_by_depth(self):
         faces = [(np.asarray(ring), own[0][1]) for ring, own in block('a', (0, 900), (-300, 700), (0, 1e4))]
         for least, part in ((-1, 1), (300, 2/3), (900.1, 0)):
-            self.assertAlmostEqual(C._deeper(faces, INTO, least)/9e9, part, 9)
+            self.assertAlmostEqual(C._deeper_edges(faces, INTO, (least,))[0]/9e9, part, 9)
 
     def test_a_thin_cell_far_along_the_axis(self):
         # Corners are only good to 1e-9 m there, off the grid's axes. The layer's own error would hide that.
@@ -214,7 +214,7 @@ class Shares(unittest.TestCase):
         record, faces = moved(new(), [TOP]*2), []
         for depth in ((0, 60), (60, 90000)):
             faces += block(depth[0], depth, (6e6, 6.1e6), (0, 1e5))
-        shares = contact_cells.heat(record, False, AWAY, INTO, faces)
+        shares = contact_cells.heat([record], False, AWAY, INTO, faces)[0]
         post = dict(layers={'t': dict(layer=record, shares=[{c: _enc(Q(h)*L.HEAT_CAPACITY) for c, h in shares.items()}, {}])})
         terms = C.shares(post, {'t': (self.sinking, AWAY, -INTO)}, {'t': (faces, [])}, (0, 60))
         for cell, volume in ((0, 60e10), (60, 89940e10)):
@@ -237,7 +237,7 @@ class Shares(unittest.TestCase):
     def test_two_contacts_in_one_cell_add_up(self):
         faces = block('a', (0, 90000), (6e6, 6.1e6), (0, 1e5))
         record = moved(new(), [TOP]*2)
-        row = lambda: dict(layer=record, shares=[{'a': _enc(Q(contact_cells.heat(record, False, AWAY, INTO, faces)['a'])*L.HEAT_CAPACITY)}, {}])
+        row = lambda: dict(layer=record, shares=[{'a': _enc(Q(contact_cells.heat([record], False, AWAY, INTO, faces)[0]['a'])*L.HEAT_CAPACITY)}, {}])
         how = self.sinking, AWAY, -INTO         # the left plate lies along INTO
         one = C.shares(dict(layers=dict(t=row())), dict(t=how), dict(t=(faces, [])), 'a')[None, 'cell', 'a']['shares'].interval_j
         away, across, layer = AWAY, -INTO, record
@@ -536,7 +536,7 @@ class Rims(unittest.TestCase):
         limits = slab((0, 9000), (5e6, 7e6), (0, 1e5))
         body, record = self.body(limits), moved(new(), [TOP]*2)
         flat = [(ring, [('a', sign)]) for ring, sign in body.round.faces]
-        row = lambda: dict(layer=record, shares=[{'a': _enc(Q(contact_cells.heat(record, False, AWAY, INTO, flat)['a'])*L.HEAT_CAPACITY)}, {}])
+        row = lambda: dict(layer=record, shares=[{'a': _enc(Q(contact_cells.heat([record], False, AWAY, INTO, flat)[0]['a'])*L.HEAT_CAPACITY)}, {}])
         faces, how = [(ring, [('a', 1)]) for ring in body.faces], (self.sinking, AWAY, -INTO)
         def scored(names, volume, body=body):
             return C.shares(dict(layers={name: row() for name in names}), dict.fromkeys(names, how), dict.fromkeys(names, (faces, [])),

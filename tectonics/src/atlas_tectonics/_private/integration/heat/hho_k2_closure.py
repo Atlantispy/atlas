@@ -283,7 +283,13 @@ def _frame(S):
     return (U/np.sqrt(vals)).T,bool(vals[-1]/vals[0]>=1e7)
 
 
-def _interval_cell(volume,rows,I,cancel,star):
+def _star(cell,rows):
+    """Each face's distance from the cell's metric point, times its area. That point sees every face."""
+    at = tuple(map(F.mq,cell[1]))
+    return [s*F.dot(f.a,F.sub(f.p,at)) for f,s in rows]
+
+
+def _interval_cell(volume,rows,I,cancel,cell):
     add,mul,sub,div = I.add,I.mul,I.sub,I.div
     v = I.point(volume)
     if v[0]<=0:
@@ -324,7 +330,7 @@ def _interval_cell(volume,rows,I,cancel,star):
         return I.pinch(q,hp)
     cones = heights = [cast(w) for *_,w in links]
     if bent:
-        heights = list(map(F.mq,star))
+        heights = _star(cell,rows)
         if min(heights)<=0:
             raise _Ambiguous('star height')     # the exact route refuses this cell by name
         heights = [g.mpfr(h,BITS,I.rn160) for h in heights]
@@ -340,7 +346,7 @@ def _cell(cell,faces,I,cancel):
     links = [(faces[j],sign) for j,sign in zip(ids,signs,strict=True)]
     if not (len(links)==6 and all(f.small for f,_ in links) and _small(volume)):
         try:
-            return _interval_cell(volume,links,I,cancel,cell[6])
+            return _interval_cell(volume,links,I,cancel,cell)
         except (_Ambiguous,ArithmeticError) as exc:
             _recover(exc,cancel)
     # The stored metric point can differ from the volume centroid.
@@ -358,8 +364,8 @@ def _cell(cell,faces,I,cancel):
     heights = [cone for *_,cone in cones]
     bent = min(heights)<=0
     if bent:
-        # The centroid lies on or behind a face. The cell's metric point sees every face.
-        heights = list(map(F.mq,cell[6]))
+        # The centroid lies on or behind a face.
+        heights = _star(cell,((f,s) for f,s,*_ in cones))
         if min(heights)<=0:
             raise Refused(('nonpositive star height',ids[heights.index(min(heights))]))
     S = np.array(covariance/(5*volume),float)

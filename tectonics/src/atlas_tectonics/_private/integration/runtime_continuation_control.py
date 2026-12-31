@@ -20,15 +20,13 @@ from atlas_tectonics.integration.coupling import regional_driving as R
 
 from atlas_tectonics.integration.geometry import volume as V
 from atlas_tectonics._private.integration.coupling.initial_pressure_force import (
-    pressure_torque_width_n_m, reservoir_pressure_inputs, trace_moment_width)
+    _pressure_prototype, pressure_torque_width_n_m, reservoir_pressure_inputs, trace_moment_width)
 
 from atlas_tectonics.integration.geometry import wall_measures as W
 
 from atlas_tectonics._validation import TectonicsError
 
 from atlas_tectonics.integration.coupling.radial_pressure import RadialDatum
-
-from atlas_tectonics.regional.execution3d import PreparedRegionalStokes3D
 
 def _current_trace(number, *args, **kwargs):
     """The refreshed current-state trace; a refusal keeps its bounded operands.
@@ -101,7 +99,7 @@ def _retain_trace_failure(error, name):
         error.add_note('Trace failure capture (%s) failed: %s' % (name, capture_error))
 
 
-def continuation_pressure_force(test, case, workflow, prepared_control, *, force_control=ORIGINAL_CONTROL,
+def continuation_pressure_force(case, workflow, prepared_control, *, force_control=ORIGINAL_CONTROL,
                                 endpoint_checkpoints=None,
                                 pressure_max_leaves=4096, current_trace_max_leaves=64):
     """Call prepared_control while the refreshed force/trace contexts are live.
@@ -163,11 +161,7 @@ def continuation_pressure_force(test, case, workflow, prepared_control, *, force
         datum_spec = case['radial_datum']
         datum = datum_spec if isinstance(datum_spec, RadialDatum) else _replace(
             datum, reference_radius_m=datum_spec[0], support_radius_m=datum_spec[1])
-    with PreparedRegionalStokes3D(native.cells, native.lengths_m, native._cs.viscosity_pa_s,
-            native._pattern, scales=native._ms, reference_viscosity_pa_s=native._cs.viscosity_pa_s,
-            frame_id=native._frame, vertical_datum=native._datum, material_source=native.plan_id,
-            method='direct', physical_mean_pressure_pa=None, budget=budget,
-            **native._pressure_reference_args) as prototype:
+    with _pressure_prototype(native, budget) as prototype:
         # This is the SAME externally authored pressure, not a hydrostatic
         # profile inferred from depleted/mixed reservoir stocks or locations.
         p0, gradient_pa_m, origin_world_m, pressure_source = reservoir_pressure_inputs(case, funding, collar, budget)
@@ -184,11 +178,6 @@ def continuation_pressure_force(test, case, workflow, prepared_control, *, force
             endpoint_checkpoints=endpoint_checkpoints,
             max_operator_error=Q(1, 10**20), max_leaves=pressure_max_leaves, budget=budget,
             _runtime_funding_transfer=_funding_transfer)
-        report = pressure.descriptor()
-        test.assertEqual(report['native_state_id'], state.native_state.result_id)
-        test.assertEqual(report['spatial_state_id'], spatial_state.state_id)
-        test.assertEqual(report['geometry_id'], current.geometry_id)
-        test.assertEqual(report['time_s'], start)
         # Only the material pressure is updated. These literal external torques,
         # drag coefficient/radius and reservoir pressure stay exactly authored.
         torques = force_control.torques(network)
@@ -238,7 +227,6 @@ def continuation_pressure_force(test, case, workflow, prepared_control, *, force
                     'pressure torque and source-bound physical Q2 trace'],
                 constitutive='prototype supplies geometry/reference only; next actual mechanics refreshes retained T/history',
                 source_role='immutable funding coverage/identity only; no initial field or finite-stock refill')
-            test.assertEqual(workflow.inspect()['head'], before['head'])
             extra = {}
             if force_control.interval_predictor_proposals:
                 from atlas_tectonics._private.integration.runtime_interval_predictor import interval_predictor

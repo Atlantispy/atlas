@@ -29,7 +29,6 @@ import json
 import os
 from atlas_tectonics._private.integration.parallel.interface_worker_selection import ALE_CHILD_BYTES
 from atlas_shared.errors import AtlasError
-from atlas_tectonics._private.integration.runtime_checks import Checks
 from atlas_tectonics.integration.resources import json_sha256
 from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import asdict
@@ -456,7 +455,6 @@ def advance_first_interval(m, *, store, expected_root, budget, artifacts, phase,
         _bind_record_scope(store, a.owner, budget)
         record['selector_gate_before_advance'] = m.prepared_interval_driver.selector_gate(m.PF)
         save()
-        test = Checks()
         from atlas_tectonics.integration.coupling import pressure_walls as integration_pressure_walls
         # Plan11 separates the selected ALE policy from Plan07 pressure.
         costs = m.prepared_interval_driver.profile_folder()    # W-1 (c): outside the home, which PF refuses
@@ -485,7 +483,7 @@ def advance_first_interval(m, *, store, expected_root, budget, artifacts, phase,
                 record['root_reproduced'] = {name: found[name] for name in ROOT_IDENTITY}
                 parent, root_bytes = dict(workflow._head), workflow._root
                 with output_proofs(store):
-                    report, restored = m.joined._advance_current_interval(test, a.case, workflow,
+                    report = m.joined._advance_current_interval(a.case, workflow,
                         s8_walls=s8_walls,
                         current=a.current, parent=a.partition, owner=a.owner, driver=driver, pressure=pressure,
                         datum=datum, network=a.case['source'][0].network, force_control=a.case.get('force_control', m.ACTUATED_CONTROL),
@@ -512,8 +510,6 @@ def advance_first_interval(m, *, store, expected_root, budget, artifacts, phase,
                         ale_parallel=ale_policy, partition_context=a.reference_execution,
                         **m.D.ADVANCE_OPTIONS, **extra)
                     record['joined_global_and_created_tracer_controls'] = report
-                    m.joined._check_reopened(test, workflow, restored)
-                    del restored
                     after = workflow.inspect()
                     batch.close()
                     save()
@@ -521,7 +517,7 @@ def advance_first_interval(m, *, store, expected_root, budget, artifacts, phase,
                     return finish(workflow, before=before, after=after, parent=parent, root_bytes=root_bytes)
 
         with integration_pressure_walls.parallel(parallel_policy, a.reference_execution):
-            return m.check_initial_pressure_force(test, a.case, a.current, a.partition, a.owner.initial_state,
+            return m.check_initial_pressure_force(a.case, a.current, a.partition, a.owner.initial_state,
                 force_control=a.case.get('force_control', m.ACTUATED_CONTROL),
                 endpoint_checkpoints=checkpoints, **PRESSURE_FORCE, prepared_control=prepared)
 

@@ -13,6 +13,7 @@ and `_Rims.caps` adds what flows through its curved top and floor by sums along 
 size, reach or volume takes the flat solid of `enclosed`, which holds the cell.
 """
 from fractions import Fraction as Q
+from itertools import pairwise
 import math
 from typing import NamedTuple
 
@@ -72,15 +73,61 @@ def _above(ring, out, least):
     return np.array(found)
 
 
-def _deeper(faces, into, least):
-    """Volume of the part of a cell that lies at least so deep. Its new face passes through the point that the volumes of
-    all others are measured from, and so adds nothing."""
-    total = 0.
-    for ring, sign in faces:
-        part = _above(ring, ring@into, least)
-        if len(part) > 2:
-            total += sign*float(contact_cells._areas(contact_cells._triangles([part])).sum(0)@(part[0]-least*into))/3
-    return total
+def _deeper_edges(faces, into, edges, *, dots=None, lows=None):
+    """Volume of a cell at least each sorted depth in ``edges`` deep, batching edges that keep the same corners."""
+    edges = np.asarray(edges, dtype=float)
+    n_edges = len(edges)
+    totals = [0.]*n_edges
+    if not n_edges:
+        return totals
+    for idx, (ring, sign) in enumerate(faces):
+        d = ring@into if dots is None else dots[idx]
+        lo = float(d.min()) if lows is None else lows[idx]
+        i0 = int(np.searchsorted(edges, lo, 'right'))
+        if i0 and len(ring) > 2:
+            normal = contact_cells.areas([ring]).sum(0)
+            for start in range(0, i0, 128):
+                e = edges[start:min(start+128, i0)]
+                v = ring[0]-e[:, None]*into
+                for k in range(len(e)):
+                    totals[start+k] += sign*float(normal@v[k])/3
+                del v
+        if i0 == n_edges:
+            continue
+        i1 = int(np.searchsorted(edges, float(d.max()), 'right'))
+        if i1 <= i0:
+            continue
+        q, b = np.roll(ring, -1, 0), np.roll(d, -1)
+        cuts = np.unique(np.searchsorted(edges[i0:i1], d, 'right'))
+        for j0, j1 in pairwise(cuts):
+            inside = d >= edges[i0+j0]
+            after = np.roll(inside, -1)
+            n_verts = int(inside.sum())+int((inside != after).sum())
+            if n_verts <= 2:
+                continue
+            step = max(1, 128//(n_verts-2))
+            for start in range(j0, j1, step):
+                e = edges[i0+start:i0+min(start+step, j1)]
+                parts = []
+                for c in range(len(ring)):
+                    if inside[c]:
+                        parts.append(np.broadcast_to(ring[c], (len(e), 3)))
+                    if inside[c] != after[c]:
+                        parts.append(ring[c]+((e-d[c])/(b[c]-d[c]))[:, None]*(q[c]-ring[c]))
+                p = np.stack(parts, 1)
+                del parts
+                tri = np.stack([np.broadcast_to(p[:, :1], (len(p), n_verts-2, 3)), p[:, 1:-1], p[:, 2:]], 2)
+                p0 = p[:, 0].copy()
+                del p
+                area = contact_cells._areas(tri.reshape(-1, 3, 3)).reshape(len(e), n_verts-2, 3).sum(1)
+                del tri
+                v = p0-e[:, None]*into
+                del p0
+                for k in range(len(e)):
+                    totals[i0+start+k] += sign*float(area[k]@v[k])/3
+                del area, v
+        del q, b, cuts
+    return totals
 
 
 def _prepare_cells(faces):
@@ -484,6 +531,7 @@ def true_shares(layer, right, away, into, faces, outer, spread, turned, contrast
             off = charge.off(places, np.append(most_x[1:], high))
             slabs = np.append(np.cumsum((off[:-1]@wide*np.diff(places))[::-1])[::-1], 0.)*height
             worst = np.maximum.accumulate(np.where(wide > 0, off, 0).max(1)[::-1])[::-1]        # a wedge widens outwards
+            del off
             arcs = np.minimum(slabs, worst*volume)
             if near >= 1:
                 most = arcs[0]
@@ -492,7 +540,7 @@ def true_shares(layer, right, away, into, faces, outer, spread, turned, contrast
                 first = rows[0][0][0]
                 home = first-first@into*into
                 near_home = [(ring-home, sign) for ring, sign in rows]
-                deep = [_deeper(near_home, into, edge) for edge in charge.fine[1:]]
+                deep = _deeper_edges(near_home, into, charge.fine[1:])
                 all_ = charge.most@np.clip(-np.diff(deep, prepend=volume), 0, None)
                 rest = np.array([charge.rest(place, max(low, 0.)) for place in places])*height
                 rest = np.minimum(rest, np.minimum(all_, tallest*(places-near)*np.maximum(most_x-low, 0)*height))
@@ -556,13 +604,15 @@ def beyond(away, across, turned, wide, outer, prepared):
         first = rows[0][0][0]
         home = first-first@out*out
         rows = [(ring-home, sign) for ring, sign in rows]
-        low = min((ring@out).min() for ring, _ in rows)
+        dots = [ring@out for ring, _ in rows]
+        lows = [float(d.min()) for d in dots]
+        low = min(lows)
         near = max(low, 0.)
         edges = np.append(low, np.linspace(near, 5*wide, 65)[1:] if near < 5*wide else [])
         # A path rounding the axis can start at a projected distance as small as r cos(turned).
         s = np.where(edges > 0., cos_q*edges, edges)
         chance = erfc(np.maximum(s-(s+5*wide)*7*wide/outer, 0)/wide)+2*_FAR
-        found[cell] = float(chance@-np.diff([_deeper(rows, out, edge) for edge in edges], append=0.))
+        found[cell] = float(chance@-np.diff(_deeper_edges(rows, out, edges, dots=dots, lows=lows), append=0.))
         found[cell] += 2*chance[0]*surface*_CORNER*reach
     return found
 
