@@ -10,6 +10,7 @@ at least the rock that stays when everything leaves first. Below it is the same.
 from fractions import Fraction as Q
 from typing import NamedTuple
 
+from atlas_tectonics._private.integration.coupling.s8_layer import _STOCK_PREFIX
 from atlas_tectonics.integration.heat.mimetic_heat import _q
 from .contact_layer import DURATION, HEAT_CAPACITY, Refused
 from .contact_score import Term
@@ -30,7 +31,21 @@ class StockLimits(NamedTuple):
                     for t in pair), default=Q(0))
 
 
-def stock_limits(streams, index, baseline, power, *, fresh=None, prior=None):
+def _current(errors, node):
+    """New outlet or end-stock discrepancy. The prior ranges already include inherited errors."""
+    return max(errors.delta_out_cur_k.get(node, 0), errors.delta_end_cur_k.get(node, 0))
+
+
+def retained_hull(pair, errors, node, offset=0):
+    """Include the outward-rounded restart interval without adding inherited error twice."""
+    if node not in errors.retained_origins:
+        return pair
+    centre = _q(errors.retained_origins[node])-offset
+    error = errors.next_err_k[node]
+    return min(pair[0], centre-error), max(pair[1], centre+error)
+
+
+def stock_limits(streams, index, baseline, power, *, fresh=None, prior=None, origin_err=None):
     """Bound continuous, perfectly mixed stocks without assuming when rock returns.
 
     At uniform birth, fresh supplies the seeds outside the plates and the range
@@ -42,11 +57,23 @@ def stock_limits(streams, index, baseline, power, *, fresh=None, prior=None):
     if prior is None:
         seeds, plates, (low, high), sides = fresh
         held = {node: (seeds[node],)*2 for node in streams.basal if index[2][node]}
+        if origin_err is not None:
+            for node, (a, b) in held.items():
+                d = origin_err.held_err_k[node]
+                held[node] = a-d, b+d
         outlets = {}
     else:
         plates, (low, high), held = prior.plates, prior.rock, prior.stocks
         sides = prior.sides
         outlets = prior.outlets.copy()
+    if origin_err is not None:
+        donor = origin_err.donor_out_err_k
+        source = max((v for node, v in donor.items()
+                      if index[1].get(node.removeprefix(_STOCK_PREFIX)) == 'source'), default=0)
+        inlet = max((donor.get(key[1], 0) for node in streams.basal
+                     for key in index[3].get(node, ()) if key[2] == node), default=0)
+        d = max(source, inlet)
+        low, high = low-d, high+d
     rate = DURATION/HEAT_CAPACITY
     rock = low+min(0, Q(float(power.min())))*rate, high+max(0, Q(float(power.max())))*rate
     stocks = {}
@@ -62,11 +89,26 @@ def stock_limits(streams, index, baseline, power, *, fresh=None, prior=None):
                                  for t, v in zip(held[node], rock, strict=True))
         else:
             stocks[node] = rock
+        lo, hi = stocks[node]
+        if origin_err is not None:
+            if prior is None:
+                outlet_error = origin_err.outlet_err_k[node]
+                retained_error = max(outlet_error, origin_err.next_err_k.get(node, 0))
+            else:
+                outlet_error = retained_error = _current(origin_err, node)
+            stocks[node] = lo-retained_error, hi+retained_error
+            stocks[node] = retained_hull(stocks[node], origin_err, node)
         if gone:
             trial = Q(float(baseline[node]))
-            a, b = outlets.get(node, (trial, trial))
-            lo, hi = stocks[node]
-            outlets[node] = min(a, trial, lo), max(b, trial, hi)
+            a, b = min(trial, lo), max(trial, hi)
+            if origin_err is not None:
+                if start:                               # the first rock out can still be as it was held
+                    a, b = min(a, held[node][0]), max(b, held[node][1])
+                a, b = a-outlet_error, b+outlet_error
+            if node in outlets:
+                earlier = outlets[node]
+                a, b = min(earlier[0], a), max(earlier[1], b)
+            outlets[node] = a, b
     cold, hot = plates
     difference = max((max(b-cold, hot-a) for a, b in outlets.values()), default=Q(0))
     return StockLimits(plates, rock, stocks, outlets, difference, sides)
@@ -141,6 +183,7 @@ def supplied(trial, index, known, own_k, swing_k, returned=(Q(0), Q(0))):
     A stock that something isn't known of is in neither result, and its routes keep the full charge.
     """
     streams, record = trial.streams, trial.rock.outside.record
+    errors = getattr(trial, 'origin_err', None)
     plates, hull = [_q(record[name]) for name in ('T_L', 'T_R')], [HEAT_CAPACITY*v for v in trial.limits.rock]
     came, off, limits, held, sure = {}, {}, {}, {}, {}
     for key, port in streams.ports.items():
@@ -150,6 +193,8 @@ def supplied(trial, index, known, own_k, swing_k, returned=(Q(0), Q(0))):
             if returned and side is not None and all(term.bound and term.interval_j is not None for term in terms):
                 came[key] = HEAT_CAPACITY*size*plates[side]+streams.m[key]
                 off[key] = sum(term.interval_j for term in terms)+HEAT_CAPACITY*min(size*returned[0], returned[1])
+                if errors is not None and size:
+                    off[key] += HEAT_CAPACITY*size*errors.donor_out_err_k[key[1]]
                 mean = came[key]/size if size else hull[0]          # what is booked can be a little outside
                 limits[key] = min(hull[0], mean), max(hull[1], mean)
     for node, ends in swing_k.items():
@@ -158,8 +203,14 @@ def supplied(trial, index, known, own_k, swing_k, returned=(Q(0), Q(0))):
     used = {node: HEAT_CAPACITY*trial.stock_outlet_k[node] for node in streams.basal if node in trial.stock_outlet_k}
 
     def swings(wrong):
-        return stray(streams, index, held, came, limits, held_error_j=sure,
-                     incoming_error_j={key: None if wrong[key] is None else off[key]+wrong[key] for key in off})[1]
+        raw = stray(streams, index, held, came, limits, held_error_j=sure,
+                    incoming_error_j={key: None if wrong[key] is None else off[key]+wrong[key] for key in off})[1]
+        if errors is not None:
+            for node, pair in raw.items():
+                if pair is not None:
+                    d = HEAT_CAPACITY*_current(errors, node)
+                    raw[node] = pair[0]-d, pair[1]+d
+        return raw
     most, wrong = echo(streams, index, swings(dict.fromkeys(off, Q(0))), used)
     swing = {node: ends for node, ends in swings(wrong).items() if ends}
     found, risen = {}, Q(0)

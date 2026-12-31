@@ -713,10 +713,10 @@ class CollarWorkflow:
                                         Unresolved as _s8_unresolved,
                                     )
                                 _s8_method = self._exterior_owner._definition['method']
-                                from atlas_tectonics.integration.coupling.spatial_transport import PLM_METHODS as _PLM_METHODS
+                                from atlas_tectonics.integration.coupling.spatial_transport import GL3_METHODS, PLM_METHODS
                                 with _LIVE_SPATIAL.record_access(graph, scope=getattr(self._exterior_owner, '_record_scope', None)) as _graph_record:
                                     _s8_admit = (type(_raw_s8_layer) is dict and bool(_raw_s8_layer.get('active'))
-                                                 and _s8_method not in _PLM_METHODS)
+                                                 and (_s8_method not in PLM_METHODS or _s8_method in GL3_METHODS))
                                     with ExitStack() as _s8_scratch:
                                         if _s8_budget is not None:
                                             from atlas_tectonics.integration.coupling.regional_inventory import _width as _s8_width
@@ -730,6 +730,7 @@ class CollarWorkflow:
                                                 4096 + 2 * _s8_width(_raw_s8_layer) + 512 * _s8_rows,
                                                 category='s8-layer-disposition-scratch'))
                                         _s8_proved = _s8_cell_map = _s8_index = _s8_origins = None
+                                        _s8_runtime = {}
                                         _s8_reasons = _s8_triggers
                                         if _s8_admit:
                                             from atlas_tectonics._private.integration.coupling import s8_layer as _s8
@@ -751,11 +752,14 @@ class CollarWorkflow:
                                                     cell_map=_s8_cell_map, state=_state_record,
                                                     transfer_index=_s8_index, triggers_by_pair=_s8_triggers or None,
                                                     lease=_s8_lease, cancel=cancel, walls=s8_walls,
-                                                    partition=differential_partition, exchanges=finite_exchanges)
+                                                    partition=differential_partition, exchanges=finite_exchanges,
+                                                    **(dict(method=_s8_method, runtime_out=_s8_runtime)
+                                                       if _s8_method in GL3_METHODS else {}))
                                                 # Geometry scratch is gone. Proofs and their disposition copy still coexist.
                                                 if _s8_lease is not None:
                                                     _s8_lease.resize(2 * _s8_width(_s8_proved) + _s8_width(_refused)
-                                                                     + _s8_width(_s8_origins))
+                                                                     + _s8_width(_s8_origins)
+                                                                     + (_s8_width(_s8_runtime) if _s8_runtime else 0))
                                                 _s8_reasons = _s8_triggers | _refused
                                                 del _refused
                                                 _cancel(cancel)
@@ -765,7 +769,7 @@ class CollarWorkflow:
                                             method=_s8_method,
                                             parent_state_id=self._exterior_state.state_id,
                                             proved_transfers_by_pair=_s8_proved,
-                                            origin_state=_s8_origins,
+                                            origin_state=_s8_origins, origin_runtime=_s8_runtime or None,
                                             triggers_by_pair=_s8_reasons or None,
                                             finite_exchanges=finite_exchanges,
                                             cell_map=_s8_cell_map, transfer_index=_s8_index,
@@ -777,9 +781,12 @@ class CollarWorkflow:
                                                 layer_plan.post_transport_state, layer_plan.cell_anomaly_j,
                                                 layer_plan.transfer_anomaly_j, layer_plan.active_pairs,
                                                 layer_plan.closed_faces,
-                                            )) + (_s8_width(layer_plan.pending_scores) if layer_plan.pending_scores else 0),
+                                            )) + (_s8_width(layer_plan.pending_scores) if layer_plan.pending_scores else 0)
+                                                + (_s8_width((layer_plan.contact_sides, layer_plan.rwall_cells,
+                                                              layer_plan.mixed_receiver_donors, layer_plan.origin_start_k,
+                                                              layer_plan.origin_start_sha256)) if _s8_method in GL3_METHODS else 0),
                                                 _s8_budget, 'spatial-owner-retained')
-                                        del _s8_proved, _s8_cell_map, _s8_index, _s8_reasons, _s8_origins
+                                        del _s8_proved, _s8_cell_map, _s8_index, _s8_reasons, _s8_origins, _s8_runtime
                                     del _graph_record
                                 transport_kwargs['layer_plan'] = layer_plan
                             del _raw_s8_layer, _state_record

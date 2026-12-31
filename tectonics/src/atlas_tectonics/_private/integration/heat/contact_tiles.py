@@ -544,7 +544,7 @@ class BirthTrial:
     fresh = prior_limits = limits = before = None
     single_opening = False
     end_faces = wall_session = None
-    prior_stock = stock_history = None
+    prior_stock = stock_history = origin_err = None
 
     def __init__(self, interior, patches, targets, contrast_k, lease, cancel, *, plates, incoming=None, budget=None):
         self.interior, self.patches, self.targets = interior, tuple(patches), targets
@@ -633,7 +633,7 @@ class BirthTrial:
                         from .contact_mixing import stock_limits
                         self.limits = stock_limits(
                             self.streams, index, stock_outlet_k, self.interior.power,
-                            fresh=self.fresh, prior=self.prior_limits)
+                            fresh=self.fresh, prior=self.prior_limits, origin_err=self.origin_err)
                     # The trial uses mixed birth temperatures and zero anomaly. The
                     # signed return is only known after book(), not a feedback bound.
                     trench = TrenchEntry(layer, top, turned, self.cancel, course=course)
@@ -769,7 +769,12 @@ class BirthTrial:
             else:
                 history = self.prior_stock
             found = contact_mixing.supplied(self, index, self.stream_terms, own, *history)
-            self.stock_history = found.swing_k, found.returned
+            saved = found.swing_k
+            if self.origin_err is not None:
+                # Unknown swings stay absent so they still take the fallback.
+                saved = {node: contact_mixing.retained_hull(pair, self.origin_err, node, own[node])
+                         for node, pair in saved.items()}
+            self.stock_history = saved, found.returned
             self.stream_terms.update(found.terms)
             for key, causes in found.terms.items():
                 if all(term.bound and term.interval_j is not None for term in causes.values()):

@@ -1345,27 +1345,26 @@ class TestP3TransportSeparation(unittest.TestCase):
             proved_transfers_by_pair={'p': dict(post_record=_post(plm_rec, {'A': Q(10)}),
                                                 transfer_anomaly_j={('f', 'A', 'B'): Q(0)})},
         )
-        for method in ('conservative-plm', 'conservative-plm-gl3'):
-            with self.subTest(method=method):
-                with mock.patch.object(s8, '_index_transfers', side_effect=AssertionError('must not index')):
-                    folded = s8.prepare_transport_disposition(state, geom, method=method)
-                self.assertEqual(folded.active_pairs, ())
-                self.assertEqual(folded.closed_faces, ())
-                self.assertEqual(folded.cell_anomaly_j, {})
-                self.assertEqual(folded.transfer_anomaly_j, {})
-                self.assertNotIn('prior_h_by_sink', folded.post_transport_state)
-                self.assertEqual(folded.retired_pairs[0]['reason'], 'plm_v2_excluded')
-                with PreparedSpatialTransport(geom, budget=WorkBudget(64 << 20), method=method) as op:
-                    with self.assertRaisesRegex(TectonicsError, 'PLM'):
-                        op.advance({'enthalpy_j': [Q(100), Q(100)]}, state_id='s', source_stage_id='f',
-                                   max_projection_errors={'enthalpy_j': Q(10)}, nonnegative_fields=(),
-                                   layer_anomaly=active_plan)
-                    res_base = op.advance({'enthalpy_j': [Q(100), Q(100)]}, state_id='s', source_stage_id='f',
-                                          max_projection_errors={'enthalpy_j': Q(10)}, nonnegative_fields=())
-                    res_zero = op.advance({'enthalpy_j': [Q(100), Q(100)]}, state_id='s', source_stage_id='f',
-                                          max_projection_errors={'enthalpy_j': Q(10)}, nonnegative_fields=(),
-                                          layer_anomaly=folded)
-                    self.assertEqual(res_zero.record()['exact_stocks'], res_base.record()['exact_stocks'])
+        method = 'conservative-plm'
+        with mock.patch.object(s8, '_index_transfers', side_effect=AssertionError('must not index')):
+            folded = s8.prepare_transport_disposition(state, geom, method=method)
+        self.assertEqual(folded.active_pairs, ())
+        self.assertEqual(folded.closed_faces, ())
+        self.assertEqual(folded.cell_anomaly_j, {})
+        self.assertEqual(folded.transfer_anomaly_j, {})
+        self.assertNotIn('prior_h_by_sink', folded.post_transport_state)
+        self.assertEqual(folded.retired_pairs[0]['reason'], 'plm_v2_excluded')
+        with PreparedSpatialTransport(geom, budget=WorkBudget(64 << 20), method=method) as op:
+            with self.assertRaisesRegex(TectonicsError, 'PLM'):
+                op.advance({'enthalpy_j': [Q(100), Q(100)]}, state_id='s', source_stage_id='f',
+                           max_projection_errors={'enthalpy_j': Q(10)}, nonnegative_fields=(),
+                           layer_anomaly=active_plan)
+            res_base = op.advance({'enthalpy_j': [Q(100), Q(100)]}, state_id='s', source_stage_id='f',
+                                  max_projection_errors={'enthalpy_j': Q(10)}, nonnegative_fields=())
+            res_zero = op.advance({'enthalpy_j': [Q(100), Q(100)]}, state_id='s', source_stage_id='f',
+                                  max_projection_errors={'enthalpy_j': Q(10)}, nonnegative_fields=(),
+                                  layer_anomaly=folded)
+            self.assertEqual(res_zero.record()['exact_stocks'], res_base.record()['exact_stocks'])
 
     def test_layer_anomaly_none_parity_including_isolated_zero_volume(self):
         geom = _graph([('A', 3, 2), ('B', 2, 3)], [('fAB', 'A', 'B', 1)])

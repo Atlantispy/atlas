@@ -1144,6 +1144,10 @@ class PreparedSpatialOwner:
                             cancel=cancel,
                         ) if method in PLM_METHODS else {}
                     )
+                    if method in GL3_METHODS and layer_plan is not None:
+                        extra.update(heat_contact_sides=layer_plan.contact_sides, rwall_cells=layer_plan.rwall_cells,
+                                     mixed_receiver_donors=layer_plan.mixed_receiver_donors,
+                                     origin_start_k=layer_plan.origin_start_k)
                     return PreparedSpatialTransport(
                         geometry, budget=self._budget, stock_keys=stock_keys,
                         physical_surfaces=getattr(graph, '_physical_surfaces', None), **extra,

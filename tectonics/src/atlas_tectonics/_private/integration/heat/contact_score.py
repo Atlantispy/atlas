@@ -490,9 +490,13 @@ def booked_rows(name, built, *, trial, rocks):
     if trench:
         add('sink', None, sunk, solution=has('sink_error_j'), volume=has('sink_gap_j'), mixing=_mixing(fields),
             unpaid=sum(abs(_q(v)) for v in fields['unpaid'].values()), left_out=missed('left_out_j'), **shared, **collar)
-        for key, heat in fields['K'].items():
+        payments, mixing = fields['K'], fields.get('outlet_mixing_j')
+        for key in (payments | mixing if mixing else payments):
             rock = None if rocks is None else HEAT_CAPACITY*rocks[key]*min(contrast, MOST_K)
-            add('outlet', key, None, rock, sink_payment=abs(_q(heat)))
+            paid = abs(_q(payments[key])) if key in payments else Q(0)
+            if mixing and key in mixing:
+                paid += _q(mixing[key])
+            add('outlet', key, None, rock, sink_payment=paid)
     else:
         for right, side in enumerate(('left', 'right')):
             add('supply', side, _q(found['supply_j'][right]) if 'supply_j' in found else None, volume=has('supply_gap_j'))
@@ -557,7 +561,8 @@ def capacity_gap(exact_j_k, stored_j_k, hottest_k):
 def cells(built, contrast_k, *, trial=None, origin_rounding_k=None, terms=None):
     """The temperature of each scored cell, including unshared wall and sink cells, for `judge`, as heat.
 
-    ``origin_rounding_k`` is what the group's birth temperatures were off by when the interval began.
+    ``origin_rounding_k`` is the origin error in K, one value for implicit transport or one per cell for GL3. It covers
+    rounding and mixing by volume, not the layer's fixed heat capacity against transport's mass.
     """
     fields, record = built['group_fields'], built['post_record']
     collar = _collar(fields, any(row['layer']['opening'] for row in record['layers'].values()), trial)
@@ -571,7 +576,8 @@ def cells(built, contrast_k, *, trial=None, origin_rounding_k=None, terms=None):
         left = None if left is None else _q(left[cell]) if cell in left else Q(0)
         known['left out'] = Term(left, left, bound=False)
         if origin_rounding_k is not None:
-            known['origins'] = Term(*[size*Q(origin_rounding_k)]*2)
+            err = origin_rounding_k.get(cell, 0) if isinstance(origin_rounding_k, dict) else origin_rounding_k
+            known['origins'] = Term(*[size*Q(err)]*2)
         rows[None, 'cell', cell] = dict(age=record['age'], heat_j=None, scale_j=size*min(Q(contrast_k), MOST_K),
                                         capacity_j_k=size, terms=shared | known)
     return _with(rows, terms)

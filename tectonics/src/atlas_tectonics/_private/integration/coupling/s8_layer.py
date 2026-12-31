@@ -10,12 +10,11 @@ from __future__ import annotations
 import copy
 from dataclasses import dataclass, field
 from fractions import Fraction as Q
-import hashlib
 from typing import Any
 
 from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics.integration.heat.mimetic_heat import _enc, _q
-from atlas_tectonics.integration.resources import canonical_json as _json
+from atlas_tectonics.integration.resources import canonical_json as _json, json_sha256
 
 STATE_KEY = 's8-layer-v1'
 _TOP_KEYS = frozenset(('sources', 'active', 'retired'))
@@ -521,14 +520,24 @@ def _make_tombstone(pid: str, pair: dict[str, Any], birth_enc: list[str], face_i
     return row
 
 
+def _gl3_binding(method, contact_sides, rwall_cells, mixed_receiver_donors, origin_start_sha256):
+    from atlas_tectonics.integration.coupling.spatial_transport import GL3_METHODS
+    if method not in GL3_METHODS:
+        return {}
+    return dict(contact_sides=contact_sides, rwall_cells=rwall_cells,
+                mixed_receiver_donors=mixed_receiver_donors, origin_start_sha256=origin_start_sha256)
+
+
 def _make_disposition_id(*, parent_state_id, method, field_name, active_pairs, retired_pairs,
-                         closed_faces, cell_anomaly_j, transfer_anomaly_j, post_transport_state) -> str:
+                         closed_faces, cell_anomaly_j, transfer_anomaly_j, post_transport_state,
+                         contact_sides=(), rwall_cells=(), mixed_receiver_donors=(), origin_start_sha256=None) -> str:
     enc_cells, enc_transfers = _encode_anomalies(cell_anomaly_j, transfer_anomaly_j)
-    return hashlib.sha256(_json(dict(
+    return json_sha256(dict(
         parent_state_id=parent_state_id, method=method, field_name=field_name,
         active_pairs=list(active_pairs), retired_pairs=list(retired_pairs), closed_faces=list(closed_faces),
         cell_anomaly_j=enc_cells, transfer_anomaly_j=enc_transfers, post_transport_state=post_transport_state,
-    ))).hexdigest()
+        **_gl3_binding(method, contact_sides, rwall_cells, mixed_receiver_donors, origin_start_sha256),
+    ))
 
 
 @dataclass(frozen=True, slots=True, weakref_slot=True)
@@ -546,6 +555,11 @@ class LayerTransportPlan:
     post_transport_state: dict[str, Any]
     # Live scoring operands only. The heat successor owns the encoded prefix.
     pending_scores: dict = field(default_factory=dict, repr=False, compare=False)
+    contact_sides: tuple = ()
+    rwall_cells: tuple[str, ...] = ()
+    mixed_receiver_donors: tuple[str, ...] = ()
+    origin_start_sha256: str | None = None
+    origin_start_k: dict | None = field(default=None, repr=False, compare=False)
 
     @property
     def group_fields(self) -> dict[str, Any]:
@@ -584,6 +598,8 @@ class LayerTransportPlan:
             field_name=self.field_name, active_pairs=list(self.active_pairs),
             retired_pairs=copy.deepcopy(list(self.retired_pairs)), closed_faces=list(self.closed_faces),
             cell_anomaly_j=enc_cells, transfer_anomaly_j=enc_transfers,
+            **_gl3_binding(self.method, self.contact_sides, self.rwall_cells,
+                           self.mixed_receiver_donors, self.origin_start_sha256),
         )
 
     def align_indexed(self, cell_ids, face_ids, transfers) -> tuple[tuple[Q, ...], tuple[Q, ...]]:
@@ -660,10 +676,10 @@ def prepare_transport_disposition(
     parent_state_id: str | None = None, proved_transfers_by_pair: dict[str, dict[str, Any]] | None = None,
     triggers_by_pair: dict[str, list[str] | tuple[str, ...]] | None = None,
     finite_exchanges: Any = None, field_name: str = 'enthalpy_j',
-    cell_map: dict[str, str | None] | None = None, transfer_index=None, origin_state=None,
+    cell_map: dict[str, str | None] | None = None, transfer_index=None, origin_state=None, origin_runtime=None,
 ) -> LayerTransportPlan:
     """Decide v1/moving fold-backs, closed faces, and proved transfer anomalies before transport."""
-    from atlas_tectonics.integration.coupling.spatial_transport import PLM_METHODS
+    from atlas_tectonics.integration.coupling.spatial_transport import GL3_METHODS, PLM_METHODS
 
     if layer_state is None:
         sources, active, retired = {}, {}, {}
@@ -672,12 +688,13 @@ def prepare_transport_disposition(
     else:
         sources, active, retired = copy.deepcopy(layer_state['sources']), layer_state['active'], copy.deepcopy(layer_state['retired'])
     proved_map, triggers_map = proved_transfers_by_pair or {}, triggers_by_pair or {}
-    is_plm = method in PLM_METHODS
+    explicit = method in GL3_METHODS
+    excluded = method in PLM_METHODS and not explicit
     # A moving producer passes both indices, including None for an identity map.
     if transfer_index is None:
         transfer_index = (_index_transfers(geometry, finite_exchanges, need_proofs=bool(proved_map))
-                          if active and not is_plm else (set(), {}, {}, {}, {}, set()))
-        cell_map = start_cell_map(geometry, finite_exchanges) if active and not is_plm else None
+                          if active and not excluded else (set(), {}, {}, {}, {}, set()))
+        cell_map = start_cell_map(geometry, finite_exchanges) if active and not excluded else None
     geom_cells, geom_kinds, geom_start_vols, incident, valid_keys, dup_keys = transfer_index
     post_retired: dict[str, dict[str, Any]] = dict(retired)
     candidates: dict[str, tuple[Any, ...]] = {}
@@ -697,7 +714,7 @@ def prepare_transport_disposition(
         has_proof = pid in proved_map
         renamed = (
             _rename_pair_start(pair, raw_h0, cell_map, need_copy=not has_proof)
-            if not is_plm else (raw_h0, pair, _pair_cells(pair, raw_h0))
+            if not excluded else (raw_h0, pair, _pair_cells(pair, raw_h0))
         )
         if renamed is None:
             raw_cells = _pair_cells(pair, raw_h0)
@@ -716,7 +733,7 @@ def prepare_transport_disposition(
             if triggers_map.get(mid):
                 member_triggers.extend(triggers_map[mid])
         fold_reason = (
-            'plm_v2_excluded' if is_plm else 'missing_contact' if not has_contact else
+            'plm_v2_excluded' if excluded else 'missing_contact' if not has_contact else
             'unrenamed_start_cell' if rename_failed else
             'missing_graph_cell' if not pair_cells.issubset(geom_cells) else
             '; '.join(str(item) for item in member_triggers) if member_triggers else None
@@ -814,7 +831,8 @@ def prepare_transport_disposition(
                 break
 
     post_active, active_ids, closed_faces, cell_h, transfer_m, group_fields_map = {}, [], set(), {}, {}, {}
-    for pid, (_, h0, _, _, post_face_ids, proved_m, donors, updated_rec, _, g_fields) in sorted(candidates.items()):
+    sides, wall_cells = set(), set()
+    for pid, (start, h0, _, _, post_face_ids, proved_m, donors, updated_rec, _, g_fields) in sorted(candidates.items()):
         active_ids.append(pid)
         for fid in post_face_ids:
             closed_faces.add(fid)
@@ -823,6 +841,18 @@ def prepare_transport_disposition(
         for key, m_val in proved_m.items():
             transfer_m[key] = transfer_m.get(key, Q(0)) + m_val
         post_active[pid] = updated_rec
+        if explicit:
+            # Bind only surviving contacts. Static start rows still carry the old mesh names.
+            if g_fields:
+                for name, row in updated_rec['layers'].items():
+                    half = g_fields['contacts'][name].get('collar_y_half', False)
+                    sides.add(('plates', *row['plates'], half))
+                wall_cells.update(c if cell_map is None or c.startswith(_STOCK_PREFIX) else cell_map[c]
+                                  for c, value in start.get('Rwall', {}).items() if _q(value))
+            else:
+                sides.add(('cells', *(tuple(sorted(cell_map[item[0]] if cell_map is not None else item[0]
+                                                   for item in start.get(side, ())))
+                                      for side in ('cells_L', 'cells_R'))))
         if g_fields:
             debits = {c for c, value in h0.items() if value > 0}
             debits.update(c for c in donors if source_cell_h.get(c, 0) > 0)
@@ -842,10 +872,18 @@ def prepare_transport_disposition(
             post_state.update(origin_state)
     active_t, closed_t = tuple(active_ids), tuple(sorted(closed_faces))
     retired_t = tuple(post_retired[pid] for pid in sorted(post_retired))
+    origins = digest = None
+    donors = ()
+    if explicit and group_fields_map and origin_runtime:
+        origins = origin_runtime['start_origins']
+        digest = json_sha256({c: _enc(v) for c, v in origins.items()})
+        donors = tuple(sorted(origin_runtime['mixed_origin_donors']))
+    binding = _gl3_binding(method, tuple(sorted(sides)), tuple(sorted(wall_cells)), donors, digest)
     did = _make_disposition_id(
         parent_state_id=parent_state_id, method=method, field_name=field_name,
         active_pairs=active_t, retired_pairs=retired_t, closed_faces=closed_t,
         cell_anomaly_j=cell_h, transfer_anomaly_j=transfer_m, post_transport_state=post_state,
+        **binding,
     )
     return LayerTransportPlan(
         disposition_id=did, parent_state_id=parent_state_id, method=method, field_name=field_name,
@@ -853,4 +891,5 @@ def prepare_transport_disposition(
         cell_anomaly_j=cell_h, transfer_anomaly_j=transfer_m, post_transport_state=post_state,
         pending_scores={pid: proved_map[pid]['pending_score'] for pid in group_fields_map
                         if 'pending_score' in proved_map[pid]},
+        origin_start_k=origins, **binding,
     )

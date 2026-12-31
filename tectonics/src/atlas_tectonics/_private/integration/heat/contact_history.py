@@ -161,7 +161,7 @@ def moving_contacts(case):
 
     The fixture must have kept its birth temperatures (``capture_birth``), and gives all new rock at a ridge one. The box
     must be the centred one of 2x2x2 cells that `contact_interior.Interior` takes, with all blocks equally deep. Only
-    `joined_consumer.METHOD` with implicit upwind transport carries these layers on, and interval 1 needs ``s8_walls``.
+    `joined_consumer.METHOD` with implicit upwind or GL3 transport carries these layers on. Interval 1 needs ``s8_walls``.
     """
     sphere, moving, footprint = case['source'][:3]
     cohort = moving.cohorts[0]              # the fixture cuts all of them at the same depths
@@ -659,6 +659,7 @@ def prepare(state, cell_ids, values, duration_s, conductivity, volumetric_capaci
                                 plate_sum[cell] = plate_sum.get(cell, Q(0)) + val
                                 plate_bounds.setdefault(cell, []).append((t_low, t_high))
             bad_share = set()
+            margins = state.get('origin_range_margin_k', {})
             for cell, total_share in moving_total_hfinal.items():
                 if not total_share:
                     continue
@@ -678,7 +679,9 @@ def prepare(state, cell_ids, values, duration_s, conductivity, volumetric_capaci
                     continue
                 lo = min(b[0] for b in bounds)
                 hi = max(b[1] for b in bounds)
-                if not (lo <= exact_births[cell] + total_share / cap_exact <= hi):
+                centre = exact_births[cell] + total_share / cap_exact
+                error = _q(margins[cell]) if cell in margins else 0
+                if not (lo <= centre - error and centre + error <= hi):
                     bad_share.add(cell)
             if bad_share:
                 left = _blame(failures, moving_active, bad_share, 'layer share outside joint birth range', groups=groups)

@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev811 - 2026-12-31
+
+### Added
+
+- The opt-in transport methods `conservative-plm-gl3` and `conservative-plm-gl3-mi` can carry the separate contact heat layer, which they previously retired. Origin temperatures carry an error estimate for each cell, from rounding and from mixing rock of different density. No scored interval has been run with either method. (#138)
+
 ## 0.1.0.dev810 - 2026-12-31
 
 ### Added

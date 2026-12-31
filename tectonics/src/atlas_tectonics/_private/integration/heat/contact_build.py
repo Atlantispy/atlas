@@ -362,21 +362,46 @@ def _contrast(layer, right):
     return _q(layer['T_new'])-_q(layer['T_R' if right else 'T_L'])
 
 
-def _coldest(active, state, graph, names, home, index, source, *, seeds=None):
-    """A group can fold without warning. Only its positive net share can lower the floor."""
+def _coldest(active, state, graph, names, home, index, source, *, seeds=None, explicit=False):
+    """Positive shares lower the floor. GL3 also needs the opposite envelope before any folds."""
     from atlas_tectonics.integration.coupling.spatial_owner import _carried_start_cells
     previous = _carried_start_cells(state, graph)
     debit, ridge = {}, {}
+    if explicit:
+        from atlas_tectonics.integration.coupling.spatial_transport import _COMPONENT_PREFIX
+        max_bg_j, start_mass_kg, density, cold_ridge, credit = {}, {}, {}, {}, {}
+        components = None
+
+        def collect(node, energy, volume, masses):
+            max_bg_j[node] = credit.get(node, 0) + energy
+            total = Q(0)
+            for key, mass in masses:
+                total += mass
+                density[key] = max(density.get(key, 0), mass/volume)
+            start_mass_kg[node] = total
+
+        def collect_exact(node, volume, fields, extra=0):
+            # Request the compact row once, before looking up its enthalpy.
+            entries = fields.items()
+            energy = _q(fields['enthalpy_j'])
+            collect(node, energy+extra, volume, ((k, _q(v)) for k, v in entries if k.startswith(_COMPONENT_PREFIX)))
+            return energy
+
     for group in active.values():
         for old, encoded in group.get('h_by_cell', {}).items():
-            cell = old if names is None else names.get(old)
+            cell = old if names is None or (explicit and old.startswith(_STOCK_PREFIX)) else names.get(old)
             heat = _q(encoded)
             if cell is not None and heat > 0:
                 debit[cell] = debit.get(cell, Q(0))+heat
+            elif explicit and cell is not None and heat < 0:
+                credit[cell] = credit.get(cell, 0)-heat
         for row in group.get('layers', {}).values():
             if row['layer']['kind'] == 'ridge':
                 for right, plate_id in enumerate(row['plates']):
-                    ridge[plate_id] = ridge.get(plate_id, Q(0))+max(Q(0), _contrast(row['layer'], right))
+                    jump = _contrast(row['layer'], right)
+                    ridge[plate_id] = ridge.get(plate_id, Q(0))+max(Q(0), jump)
+                    if explicit and jump < 0:
+                        cold_ridge[plate_id] = cold_ridge.get(plate_id, 0)-jump
 
     collar = None
     low = None
@@ -395,9 +420,22 @@ def _coldest(active, state, graph, names, home, index, source, *, seeds=None):
         if row['kind'] == 'collar':
             if collar is None:
                 collar = source.inventory.array('enthalpy_j')
+                if explicit:
+                    components = source.inventory.array('component_mass_kg')
             energy = Q(float(collar.flat[row['index']]))
+            if explicit:
+                collect(cell, energy, volume, ((_COMPONENT_PREFIX+str(i), Q(float(values.flat[row['index']])))
+                                               for i, values in enumerate(components)))
         else:
-            energy = _q(previous[cell]['exact']['enthalpy_j']) if cell in previous else Q(0)
+            before = previous.get(cell)
+            if explicit:
+                if before is None:
+                    energy = Q(0)
+                    collect(cell, energy, volume, ())
+                else:
+                    energy = collect_exact(cell, volume, before['exact'])
+            else:
+                energy = _q(before['exact']['enthalpy_j']) if before is not None else Q(0)
         if seeds is not None and cell not in home:
             seeds[cell] = energy/(volume*HEAT_CAPACITY)
         take(cell, energy, volume)
@@ -408,17 +446,25 @@ def _coldest(active, state, graph, names, home, index, source, *, seeds=None):
         cell = _STOCK_PREFIX+stock['stock_id'].removeprefix(_STOCK_PREFIX)
         outlets = [to for _, donor, to in incident.get(cell, ()) if donor == cell]
         seed = seeds is not None and stock['kind'] == 'reservoir'
-        if not outlets and not seed:
+        collect_stock = explicit and stock['kind'] in ('source', 'reservoir')
+        if not outlets and not seed and not collect_stock:
             continue
         volume = _q(stock['volume_m3'])
         if volume:
-            energy = _q(stock['exact']['enthalpy_j'])
+            if collect_stock:
+                extra = (max((cold_ridge.get(home.get(to), 0) for to in outlets), default=0)
+                         if stock['kind'] == 'source' else 0)
+                energy = collect_exact(cell, volume, stock['exact'], extra*volume*HEAT_CAPACITY)
+            else:
+                energy = _q(stock['exact']['enthalpy_j'])
             if seed:
                 seeds[cell] = energy/(volume*HEAT_CAPACITY)
             if not outlets:
                 continue
             contrast = max(ridge.get(home.get(to), Q(0)) for to in outlets) if stock['kind'] == 'source' else Q(0)
             take(cell, energy, volume, contrast)
+    if explicit:
+        return low or Q(0), max_bg_j, start_mass_kg, sum(density.values(), Q(0))
     return low or Q(0)
 
 
@@ -517,7 +563,9 @@ def _rounded(layers, motions, graph, home, volume, supports, budget, lease):
 
 
 def build(group, graph, index, home, faces, names, coldest, walls=None, *, cuts=None, births=None,
-          stock_outlet_k=None, budget=None, collect_shares=False, supports=None, lease=None, **rock):
+          stock_outlet_k=None, budget=None, collect_shares=False, supports=None, lease=None,
+          explicit=False, donor_partition=None, max_bg_j=None, start_mass_kg=None, rho_sup=None,
+          origin_err=None, cancel=None, **rock):
     """One group's proved transfers, its record after transport and what the heat step needs, for the layer plan.
 
     ``group['layers']`` maps each contact to its two ``plates``, left first, the ``axis`` they turn about (None before
@@ -554,7 +602,7 @@ def build(group, graph, index, home, faces, names, coldest, walls=None, *, cuts=
     def renamed(row):
         found = {}
         for cell, heat in row.items():
-            name = cell if names is None else names.get(cell)
+            name = cell if names is None or (explicit and cell.startswith(_STOCK_PREFIX)) else names.get(cell)
             if name is None or name not in volume and name not in stocks:
                 raise Refused(f'start cell {cell} has no name in the graph')
             found[name] = _q(heat)
@@ -588,12 +636,15 @@ def build(group, graph, index, home, faces, names, coldest, walls=None, *, cuts=
         old = row['layer']
         axis, unit, found, near, on, turns = motions[name]
         turned = _q(row['turned'])+on
-        if old['opening'] and 'field' in walls:
+        collar_y_half = False
+        if old['opening'] and ('field' in walls or explicit):
             # The end mesh has turned with the right plate. The normal alone
             # cannot distinguish the two half-planes with opposite radial directions.
             a = float(turned)
-            if (old['kind'] != 'trench' or any(turn[:2].any() for turn in turns) or found.away[0] <= 0
-                    or not np.allclose(found.across, (-np.sin(a), np.cos(a), 0), rtol=0, atol=1e-9)):
+            collar_y_half = bool(old['kind'] == 'trench' and not any(turn[:2].any() for turn in turns)
+                                 and found.away[0] > 0
+                                 and np.allclose(found.across, (-np.sin(a), np.cos(a), 0), rtol=0, atol=1e-9))
+            if 'field' in walls and not collar_y_half:
                 raise Refused('the collar field needs a trench at +X turning from +Y about Z')
         top = abs(near)*_q(old['ring'][1])
         layer, heat = move(old, top, **rock)
@@ -603,9 +654,15 @@ def build(group, graph, index, home, faces, names, coldest, walls=None, *, cuts=
             if trial is not None:
                 if collect_shares:
                     profiling.checkpoint('s8-build-trial-start')
-                walls = trial.solve(old, top, on, found, graph, index, home, faces, cuts or {},
-                                    group=group, opening=name, births=births, names=names,
-                                    stock_outlet_k=stock_outlet_k, budget=budget)
+                if explicit:
+                    trial.origin_err = origin_err
+                try:
+                    walls = trial.solve(old, top, on, found, graph, index, home, faces, cuts or {},
+                                        group=group, opening=name, births=births, names=names,
+                                        stock_outlet_k=stock_outlet_k, budget=budget)
+                finally:
+                    if explicit:
+                        trial.origin_err = None
                 if collect_shares:
                     profiling.checkpoint('s8-build-trial-solved')
                 strayed = trial.outside.total_moves
@@ -631,6 +688,8 @@ def build(group, graph, index, home, faces, names, coldest, walls=None, *, cuts=
         charged[name] = {key: _enc(value) for key, value in heat.items()
                          if key in ('transfer_j', 'sink_j') or key.endswith(('_error_j', '_estimate_j'))}
         charged[name]['top_m'] = tops[-1]
+        if explicit:
+            charged[name]['collar_y_half'] = collar_y_half
         if old['kind'] == 'ridge':
             charged[name]['supply_j'] = [_enc(v) for v in heat['supply_j']]
         if old['opening'] and 'stream_gap_j' in walls:
@@ -731,7 +790,20 @@ def build(group, graph, index, home, faces, names, coldest, walls=None, *, cuts=
         inner_mid, inner_moves = _inside(group['h_by_cell'], names, faces, walls)
         middle.update(inner_mid)
         layer_moves.update(_coded(inner_moves))
-    kept, brought, short, rounding = contact_walls.mix(renamed(group.get('Rwall', {})), rocks, volume | stocks)
+    start_wall = renamed(group.get('Rwall', {}))
+    outlet_mixing = {}
+    cell_wall_eps = None
+    if explicit:
+        kept, brought, short, rounding, cell_wall_eps, eps_f = contact_walls.mix(
+            start_wall, rocks, volume | stocks, explicit=True, donor_partition=donor_partition,
+            max_bg_j=max_bg_j, start_mass_kg=start_mass_kg, rho_sup=rho_sup, lease=lease, cancel=cancel)
+        for key in covered:
+            cell = key[1]
+            if volume[cell] and eps_f.get(key):
+                outlet_mixing[key] = eps_f[key]
+                cell_wall_eps[cell] = cell_wall_eps.get(cell, 0)+eps_f[key]
+    else:
+        kept, brought, short, rounding = contact_walls.mix(start_wall, rocks, volume | stocks)
     extra, paid, unpaid = contact_walls.sink(walls.get('dS', {}), covered, brought, volume)
     for key, heat in extra.items():
         transfers[key] = transfers.get(key, Q(0))+heat
@@ -751,8 +823,8 @@ def build(group, graph, index, home, faces, names, coldest, walls=None, *, cuts=
     final_j.update(inside)
     # Plate membership misses collar recipients. Every sink payment is already in before.
     capacity = {cell: HEAT_CAPACITY*size for cell, size in volume.items()
-                if cell in before or cell in out or cell in final_j}
-    headroom = contact_walls.check_ordinary(coldest, capacity, before, paid, out, final_j)
+                if cell in before or cell in out or cell in final_j or (explicit and cell in cell_wall_eps)}
+    headroom = contact_walls.check_ordinary(coldest, capacity, before, paid, out, final_j, cell_wall_eps=cell_wall_eps)
     reached = {key[2] for key, heat in moved.items() if heat and key[2] in volume}
     reached |= {cell for own in sides.values() for side in own.values() for cell in side.start} | paid.keys()
     reached.update(inside)
@@ -779,6 +851,8 @@ def build(group, graph, index, home, faces, names, coldest, walls=None, *, cuts=
         basal = walls['basal']
         post.update(h_by_cell=post['h_by_cell'] | _coded(basal.retained_j),
                     carved_reservoirs=list(basal.retained_j), basal_by_lineage=basal.basal_by_lineage)
+    if outlet_mixing:
+        left_out['outlet_mixing_j'] = _coded(outlet_mixing)
     return dict({'share_inputs': share_inputs} if collect_shares else {},
                 transfer_anomaly_j=transfers, headroom=headroom, post_record=post,
                 group_fields=dict(left_out, Hmid=coded, Hfinal=held, DP=_coded(out),
@@ -995,13 +1069,16 @@ def _open_jump_cache(trial_budget, trial, stack):
 
 
 def produce(layers, graph, *, mesh, cell_map, transfer_index, triggers_by_pair, lease,
-            source_flow_stage, material, cancel, state, walls=None, partition=None, exchanges=()):
+            source_flow_stage, material, cancel, state, walls=None, partition=None, exchanges=(),
+            method=None, runtime_out=None):
     """`build` for every group of moving contacts that nothing has folded back yet.
 
     ``walls`` maps groups to what `build` takes. The caller holds the lease through disposition.
     Return proofs, refusals and one candidate origin history. It survives only with a moving group.
     """
+    from atlas_tectonics.integration.coupling.spatial_transport import GL3_METHODS
     from atlas_tectonics.regional.execution3d import _cancel
+    explicit = method in GL3_METHODS
     triggered = set(triggers_by_pair or ())
     active = {key: row for key, row in sorted(layers['active'].items())
               if not {key, *(row.get('members') or ())} & triggered}
@@ -1010,7 +1087,9 @@ def produce(layers, graph, *, mesh, cell_map, transfer_index, triggers_by_pair, 
         return {}, {}, None
     view, proved, refused = mesh._compact, {}, {}
     if lease is not None:
-        lease.resize(CELL_BYTES*view.cell_count+FACE_BYTES*view.face_count)
+        # GL3 collects its per-node start fields during the floor calculation.
+        start_bytes = 4096*len(transfer_index[0]) if explicit else 0
+        lease.resize(CELL_BYTES*view.cell_count+FACE_BYTES*view.face_count+start_bytes)
     rock = dict(duration_s=source_flow_stage.duration_s, conductivity=material.conductivity_w_m_k,
                 heat_capacity=material.density_kg_m3 * material.heat_capacity_j_kg_k)
     plates, openings = set(), 0
@@ -1021,7 +1100,10 @@ def produce(layers, graph, *, mesh, cell_map, transfer_index, triggers_by_pair, 
     home, faces, basal = read(view, plates, include_collar=bool(openings))
     at_birth = not any(row['age'] for row in groups.values())
     seeds = {} if at_birth else None
-    coldest = _coldest(active, state, graph, cell_map, home, transfer_index, source_flow_stage, seeds=seeds)
+    coldest = _coldest(active, state, graph, cell_map, home, transfer_index, source_flow_stage,
+                       seeds=seeds, explicit=explicit)
+    if explicit:
+        coldest, max_bg_j, start_mass_kg, rho_sup = coldest
     if coldest <= 0:
         return {}, {key: ["non-positive ordinary heat at start"] for key in groups}, None
     for key, row in list(groups.items()):
@@ -1030,7 +1112,7 @@ def produce(layers, graph, *, mesh, cell_map, transfer_index, triggers_by_pair, 
             del groups[key]
     if not groups:
         return {}, refused, None
-    if lease is not None:
+    if lease is not None and not explicit:
         from atlas_tectonics.integration.coupling.regional_inventory import _width
         lease.resize(lease.count + 4096*len(transfer_index[0]) + 4*_width(transfer_index[4]))
     try:
@@ -1039,10 +1121,21 @@ def produce(layers, graph, *, mesh, cell_map, transfer_index, triggers_by_pair, 
         inherited = Q(0) if at_birth else _q(layers['next_origin_rounding_k'])
         # Match home and the seed exclusions even for a plate whose collar is missing.
         plate_births = contact_origins.plate_birth_map(active)
+        transport, errors = {}, {}
+        if explicit:
+            donors = contact_origins._explicit_donor_transit(graph, transfer_index, cancel=cancel, lease=lease)
+            donors = donors._replace(peak=contact_origins._peaks(donors, max_bg_j, start_mass_kg, cancel))
+            transport = dict(explicit=True, donor_partition=donors, max_bg_j=max_bg_j,
+                             start_mass_kg=start_mass_kg, rho_sup=rho_sup)
+            prior = None if at_birth else layers.get('retained_origin_error_k')
+            errors = dict(prior_origin_errors=None if prior is None else contact_origins._rename(prior, cell_map),
+                          inherited_error_k=inherited, cp=Q(material.heat_capacity_j_kg_k))
         origins = contact_origins.step_origins(
             graph, transfer_index, home, cell_map, plate_births=plate_births,
             prior_origins=None if at_birth else layers['retained_origins'], initial_births=seeds,
-            cancel=cancel, lease=lease)
+            cancel=cancel, lease=lease, **transport, **errors)
+        if explicit:
+            transport.update(origin_err=origins, cancel=cancel)
     except Refused as error:
         refused.update({key: [str(error)] for key in groups})
         return {}, refused, None
@@ -1105,7 +1198,7 @@ def produce(layers, graph, *, mesh, cell_map, transfer_index, triggers_by_pair, 
             proof = build(row, graph, transfer_index, home, faces, cell_map, coldest, wall,
                           cuts=cuts, births=origins.birth_temperature_k, stock_outlet_k=origins.stock_outlet_k,
                           budget=trial_budget, collect_shares=scored, lease=lease,
-                          supports=None if partition is None else partition.supports, **rock)
+                          supports=None if partition is None else partition.supports, **transport, **rock)
             if scored:
                 profiling.checkpoint('s8-build')
             previous = proof['post_record'].pop('score_prefix', ())
@@ -1128,7 +1221,8 @@ def produce(layers, graph, *, mesh, cell_map, transfer_index, triggers_by_pair, 
                 profiling.checkpoint('s8-contact-setup')
                 proof['pending_score'] = contact_prefix.prepare(
                     proof, trial, transfer_index[4], cell_map, terms={}, previous=previous,
-                    cell_contrast_k=wall['cell_contrast_k'], origin_rounding_k=inherited,
+                    cell_contrast_k=wall['cell_contrast_k'],
+                    origin_rounding_k=origins.cell_err_k if explicit else inherited,
                     share_inputs=share_inputs, certification=certification, plate_births=births,
                     budget=trial_budget, graph=graph, background_ln_k=background_ln_k)
                 profiling.checkpoint('s8-contact-prepare-rest')
@@ -1155,6 +1249,8 @@ def produce(layers, graph, *, mesh, cell_map, transfer_index, triggers_by_pair, 
             if lowest <= need:
                 del proved[key]
                 refused[key] = ['ordinary heat could run out after a neighbouring payment']
+    if explicit and proved and runtime_out is not None:
+        runtime_out.update(start_origins=origins.start_origins, mixed_origin_donors=origins.mixed_origin_donors)
     return proved, refused, origins.history(inherited) if proved else None
 
 
