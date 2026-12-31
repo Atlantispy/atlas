@@ -164,7 +164,7 @@ RESERVE_CORES = 2          # desktop app, chats, system
 CPU_WAIT_MAX_S = 600       # a ticket waits at most 10 min for free cores, then starts and logs it
 # Memory start gate by need (Michael, 16 Oct ~14:05), replacing the blanket TOTAL + 5 GiB. The in-run guards still
 # stop a run cleanly; the start gate only avoids starting runs that would hit them. The need is the package
-# gate's start_need: the predicted peak, a fifth of it, the free floor and the allowance.
+# gate's start_need: the predicted peak and the free floor.
 PAUSED_EXIT = 75  # a chain's deliberate pause (driver r31), not a failure
 # Pause (Michael, 16 Oct ~14:45, gaming): tickets are paused one by one with hold-ticket (old runners obey a
 # status change); new small jobs above this many cores wait, because a worker-count smoke on a loaded machine can
@@ -382,7 +382,7 @@ def ci_reconcile(q, directory, outer_result):
 
 
 def mem_need(gib):
-    return round(gate.start_need(math.ceil(gib * GIB)) / GIB, 1)
+    return gate.start_need(math.ceil(gib * GIB)) / GIB
 
 
 # Peak prediction (Michael, 16 Oct ~14:08: "Have the gate predict peak usage to decide each threshold").
@@ -1391,7 +1391,7 @@ def cmd_run(tid, command, *, strict_admission=False, strict_cpu_wait=False, boun
             elif t.get('exclusive') and small_state[0]:
                 why = 'waiting for %d active small command(s) to drain' % small_state[0]
             elif free < need:
-                why = 'waiting for memory: %.1f GiB free, need %.1f (predicted peak %.2f GiB from %s)' % (
+                why = 'waiting for memory: %.2f GiB free, need %.2f (predicted peak %.2f GiB from %s)' % (
                     free, need, pred, basis)
             elif (holder := lock_holder()):
                 why = 'waiting for the lock: %s' % holder.get('what', '?')
@@ -1596,8 +1596,8 @@ def cmd_run(tid, command, *, strict_admission=False, strict_cpu_wait=False, boun
         secs, secs_basis = predict_seconds(q, key, key_script(key), t.get('cores', 1))
         print(f"{time.strftime('%H:%M:%S')} {tid} cut: next limit for this command {secs} s ({secs_basis})",
               flush=True)
-    if peak + gate.RESERVE_BYTES / GIB > need:
-        print(f"{time.strftime('%H:%M:%S')} {tid} WARNING: peak exceeded the prediction by more than its fifth; "
+    if peak > pred:
+        print(f"{time.strftime('%H:%M:%S')} {tid} WARNING: peak exceeded the prediction; "
               'book from this peak next time', flush=True)
     return code or 0
 

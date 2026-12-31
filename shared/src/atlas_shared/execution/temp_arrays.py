@@ -47,7 +47,7 @@ _UNSET = object()
 
 
 def real_room_bytes(budget):
-    """Memory left now before the budget's ``rss_cap_bytes`` or the machine's reserve, negative once past either.
+    """Memory left now before the budget's ``rss_cap_bytes`` or the machine's floor, negative once past either.
 
     None without a cap. Zero when memory can't be read, so that arrays go to disk.
     """

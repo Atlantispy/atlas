@@ -1046,14 +1046,14 @@ class ColdPlannerTests(unittest.TestCase):
         import psutil
         budget = BUDGETS.WorkBudget(16 << 30, max_predicate_work_units=1 << 40)
         policy = SEL.InterfaceParallelPolicy(
-            mode='auto', workers=4, child_bytes=320 << 20, ram_reserve_bytes=2 << 30,
+            mode='auto', workers=4, child_bytes=320 << 20,
         )
         # Cold fallback is 448 MiB (320 + 128 MiB), while budget gate keeps one = 320 + 496 MiB.
-        # Under 4000 MiB free: 2 workers fit at 448 MiB (under_guard: 2*450 = 900 <= 4000 - 3072 = 928),
+        # Under 1952 MiB free: 2 workers fit at 448 MiB (under_guard: 2*450 = 900 <= 1952 - 1024 = 928),
         # whereas old 816 MiB fallback would admit at most 1 worker (2*818 = 1636 > 928).
         probe = SEL._Automatic()
         probe.policy, probe.budget, probe.workers = policy, budget, 2
-        with patch.object(MON, 'reading', return_value=self._machine(4000 << 20)):
+        with patch.object(MON, 'reading', return_value=self._machine(1952 << 20)):
             self.assertTrue(probe._resources())
         self.assertEqual(probe.workers, 2)
         mem_gate = next(g for g in probe.decision['gates'] if g['gate'] == 'memory')
@@ -1065,14 +1065,14 @@ class ColdPlannerTests(unittest.TestCase):
         probe_wall = SEL._Automatic()
         probe_wall.policy, probe_wall.budget, probe_wall.workers = policy, budget, 2
         probe_wall._times.add(('wall', 'worker', 'peak'), 460 << 20)
-        with patch.object(MON, 'reading', return_value=self._machine(4500 << 20)):
+        with patch.object(MON, 'reading', return_value=self._machine(2452 << 20)):
             self.assertTrue(probe_wall._resources())
         mem_gate_wall = next(g for g in probe_wall.decision['gates'] if g['gate'] == 'memory')
         self.assertEqual(mem_gate_wall['value']['per_worker_bytes'], 460 << 20)
 
         # Already-resident shared.kept RSS in exact reverse-kept order (admit_workers ends the trailing
-        # 300 MiB worker first, keeping [300, 100] MiB): at unit = 450 MiB and 3450 MiB free
-        # (os_admit_room = 378 MiB), 2 workers need 150 + 350 = 500 MiB > 378, so 1 worker is admitted
+        # 300 MiB worker first, keeping [300, 100] MiB): at unit = 450 MiB and 1402 MiB free
+        # (os_room = 378 MiB), 2 workers need 150 + 350 = 500 MiB > 378, so 1 worker is admitted
         # (need 150 MiB <= 378).
         shared = SimpleNamespace(
             active=lambda: True, budget=budget, held_bytes=lambda: 0, held_units=lambda: 0,
@@ -1082,7 +1082,7 @@ class ColdPlannerTests(unittest.TestCase):
         probe_kept.policy, probe_kept.budget, probe_kept.workers = policy, budget, 3
         probe_kept._times.add(('wall', 'worker', 'peak'), 300 << 20)
         probe_kept.shared_session = shared
-        with patch.object(MON, 'reading', return_value=self._machine(3450 << 20)):
+        with patch.object(MON, 'reading', return_value=self._machine(1402 << 20)):
             self.assertTrue(probe_kept._resources())
         self.assertEqual(probe_kept.workers, 1)
 
@@ -1101,12 +1101,12 @@ class ColdPlannerTests(unittest.TestCase):
         self.assertEqual(SEL._kept_rss(live_worker), 300 << 20)
         self.assertEqual(SEL._kept_rss(dead_worker), 0)
 
-        # OOM guards: credit is capped at unit (a 900 MiB worker cannot subsidize RESERVE/FLOOR/LAUNCHER
+        # OOM guards: credit is capped at unit (a 900 MiB worker cannot subsidize FLOOR/LAUNCHER
         # or another worker), and parent_peaks further growth still constrains avail before clamping at zero.
         fake_proc = SimpleNamespace(memory_info=lambda: SimpleNamespace(rss=1000 << 20),
                                     children=lambda recursive=True: [])
         oom_policy = SEL.InterfaceParallelPolicy(
-            mode='auto', workers=2, child_bytes=320 << 20, ram_reserve_bytes=2 << 30,
+            mode='auto', workers=2, child_bytes=320 << 20,
             parent_peaks=(2000 << 20, 0),
         )
         oom_shared = SimpleNamespace(
@@ -1117,17 +1117,17 @@ class ColdPlannerTests(unittest.TestCase):
         probe_oom.policy, probe_oom.budget, probe_oom.workers = oom_policy, budget, 1
         probe_oom.shared_session = oom_shared
         with patch.object(psutil, 'Process', return_value=fake_proc), \
-             patch.object(MON, 'reading', return_value=self._machine(3700 << 20)):
-            # os_base=3700-1000=2700, os_admit_room=-372 < open_need(1)=0 -> False.
+             patch.object(MON, 'reading', return_value=self._machine(1652 << 20)):
+            # os_base=1652-1000=652, os_room=-372 < open_need(1)=0 -> False.
             self.assertFalse(probe_oom._resources())
         # Even without parent growth, 900 MiB resident cannot pay for a second 450 MiB worker (450 > 428 MiB).
         probe_oom2 = SEL._Automatic()
         probe_oom2.policy = SEL.InterfaceParallelPolicy(
-            mode='auto', workers=2, child_bytes=320 << 20, ram_reserve_bytes=2 << 30,
+            mode='auto', workers=2, child_bytes=320 << 20,
         )
         probe_oom2.budget, probe_oom2.workers, probe_oom2.shared_session = budget, 2, oom_shared
         with patch.object(psutil, 'Process', return_value=fake_proc), \
-             patch.object(MON, 'reading', return_value=self._machine(3500 << 20)):
+             patch.object(MON, 'reading', return_value=self._machine(1452 << 20)):
             self.assertTrue(probe_oom2._resources())
             self.assertEqual(probe_oom2.workers, 1)
 
@@ -1339,7 +1339,7 @@ class ColdPlannerTests(unittest.TestCase):
     def test_kept_rss_per_worker_cap_and_child_lifecycle(self):
         budget = BUDGETS.WorkBudget(16 << 30, max_predicate_work_units=1 << 40)
         policy = SEL.InterfaceParallelPolicy(
-            mode='auto', workers=2, child_bytes=320 << 20, ram_reserve_bytes=2 << 30,
+            mode='auto', workers=2, child_bytes=320 << 20,
         )
         shared = SimpleNamespace(
             active=lambda: True, budget=budget, held_bytes=lambda: 0, held_units=lambda: 0,
@@ -1348,10 +1348,10 @@ class ColdPlannerTests(unittest.TestCase):
         probe = SEL._Automatic()
         probe.policy, probe.budget, probe.workers = policy, budget, 2
         probe.shared_session = shared
-        with patch.object(MON, 'reading', return_value=self._machine(3400 << 20)):
+        with patch.object(MON, 'reading', return_value=self._machine(1352 << 20)):
             self.assertTrue(probe._resources())
         # One 700 MiB kept worker credits at most 1*peak (448 MiB), not 700 MiB:
-        # 3400 + 448 = 3848 MiB fits 1 worker (3522 MiB) but cannot admit 2 (3972 MiB).
+        # 1352 + 448 = 1800 MiB fits 1 worker (1474 MiB) but cannot admit 2 (1924 MiB).
         self.assertEqual(probe.workers, 1)
         mem_gate = next(g for g in probe.decision['gates'] if g['gate'] == 'memory')
         self.assertEqual(mem_gate['value']['per_worker_bytes'], 448 << 20)
@@ -1413,7 +1413,7 @@ class ColdPlannerTests(unittest.TestCase):
         # When both CPU and physical memory fail on the same sample, _resources reports 'memory'
         # so _Rolling._open retires idle kept workers instead of masking RAM pressure behind 'cpu'.
         budget = BUDGETS.WorkBudget(16 << 30, max_predicate_work_units=1 << 40)
-        policy = SEL.InterfaceParallelPolicy(mode='auto', workers=4, child_bytes=320 << 20, ram_reserve_bytes=2 << 30)
+        policy = SEL.InterfaceParallelPolicy(mode='auto', workers=4, child_bytes=320 << 20)
         shared = SimpleNamespace(
             active=lambda: True, budget=budget, held_bytes=lambda: 0, held_units=lambda: 0,
             kept=[SimpleNamespace(rss=200 << 20)],

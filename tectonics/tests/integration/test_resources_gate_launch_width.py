@@ -147,14 +147,14 @@ class SetMode(unittest.TestCase):
         self.assertEqual(self.select()['reason'], 'one: no count fits: cores')
 
     def test_memory_shortfall_names_the_count_asked_for(self):
-        self.machine(self.SET, free=4000 << 20)      # 2 x 450 MiB below 4,000-3,072, three are not
+        self.machine(self.SET, free=1952 << 20)      # 2 x 450 MiB below 1,952-1,024, three are not
         probe, admitted = self.admit(self.policy())
         self.assertTrue(admitted)
         self.assertEqual((probe.workers, probe.decision['notes']), (2, ['memory: 2 of 6 requested workers admitted']))
-        self.machine('adaptive,cores=7', busy=0.0, free=4000 << 20)
+        self.machine('adaptive,cores=7', busy=0.0, free=1952 << 20)
         probe, _ = self.admit(self.policy())
         self.assertEqual((probe.workers, probe.decision['notes']), (2, []))
-        self.machine(self.SET, free=3000 << 20)
+        self.machine(self.SET, free=952 << 20)
         probe, admitted = self.admit(self.policy())
         self.assertFalse(admitted)
         self.assertEqual(probe.decision['reason'], 'memory')
@@ -165,7 +165,7 @@ class SetMode(unittest.TestCase):
         selection = {'decision': self.select()}
         self.assertEqual(IWS.policy_from_selection(selection)['workers'], 2)
         self.assertEqual(PID.selected_pressure_policy(worker_selection=selection)['workers'], 4)
-        self.machine(self.SET, free=5*GIB)           # physical cold fallback 448 MiB (+2 MiB launcher): 5*450 > 2048 MiB room
+        self.machine(self.SET, free=3*GIB)           # physical cold fallback 448 MiB (+2 MiB launcher): 5*450 > 2048 MiB room
         decision = self.select()
         self.assertLess(decision['chosen'], 6)
         self.assertIn('6 requested, refused by: memory', decision['reason'])
@@ -185,13 +185,13 @@ class SetMode(unittest.TestCase):
             decision={'binding': dict(record, timing_changed=False), 'reason': None})
         rolling = SEL._Rolling(parent)
         rolling.family = 'interface'
-        self.machine(self.SET, free=3000 << 20)
+        self.machine(self.SET, free=952 << 20)
         rolling._open()
         rolling._open()
         self.assertEqual(len(rolling.notes), 1)
         self.assertIn('0 of 6 requested workers admitted', rolling.notes[0])
         shared.admit_workers.assert_called_with(0)
-        self.machine(self.SET, free=4000 << 20)
+        self.machine(self.SET, free=1952 << 20)
         self.assertIsNotNone(rolling._open())
         self.assertEqual(rolling.notes[1:], ['memory: 2 of 6 requested workers admitted'])
         shared.admit_workers.assert_called_with(2)
@@ -231,15 +231,15 @@ class SetMode(unittest.TestCase):
         with mock.patch.object(PW, '_transport_fits', return_value=False):
             self.assertEqual(self.partition(),
                              ['partition workers: the shared inputs exceed the transport envelope'+none])
-        self.machine(self.SET, free=4000 << 20)
+        self.machine(self.SET, free=1952 << 20)
         self.assertEqual(self.partition(), ['partition workers: memory: 2 of 6 requested workers admitted'])
-        self.machine(self.SET, free=3000 << 20)
+        self.machine(self.SET, free=952 << 20)
         self.assertEqual(self.partition(), ['partition workers: memory'+none])
-        self.machine('adaptive', free=3000 << 20)
+        self.machine('adaptive', free=952 << 20)
         self.assertEqual(self.partition(), [])
 
     def test_pressure_walls_report_a_cut_and_a_session_that_did_not_open(self):
-        for free, opened, expected in ((4000 << 20, True, 'memory: 2 of 6 requested workers admitted'),
+        for free, opened, expected in ((1952 << 20, True, 'memory: 2 of 6 requested workers admitted'),
                                        (24*GIB, True, None),
                                        (24*GIB, False, 'no process; 6 of 6 requested workers admitted, none started')):
             with self.subTest(free=free, opened=opened):

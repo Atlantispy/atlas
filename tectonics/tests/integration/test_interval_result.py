@@ -73,7 +73,7 @@ class IntervalResultSummary(unittest.TestCase):
 
     def test_no_free_memory_is_named(self):
         (self.file.parent/'interval-catalog.json').touch()
-        machine = dict(physical_cores=8, available_bytes=2 << 30, total_bytes=32 << 30)
+        machine = dict(physical_cores=8, available_bytes=1 << 30, total_bytes=32 << 30)
         with mock.patch('atlas_shared.machine.resources_monitor.reading', return_value=machine), \
                 mock.patch.dict('os.environ', ATLAS_RESOURCES=''):
             error = tool.response(lambda: tool.export(self.file.parent))['error']

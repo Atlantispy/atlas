@@ -4,9 +4,9 @@ Start gates are set by need. With other applications open, a development machine
 available, so a blanket 10 GiB start gate refused every route (1) stage at preflight. It is replaced by the
 rule used for queued runs:
 
-    gate = predicted peak + ceil(predicted peak / 5) + 1 GiB free floor + 1 GiB allowance
+    gate = predicted peak + 1 GiB free floor
 
-The allowance leaves room for small jobs that start after this one. The predicted peak is the largest
+The predicted peak is the largest
 guard-sampled main-process peak of a completed PASS of the same step, stage and interval, from the run records
 the caller names (route2_gate): workers are not counted, because a run drops those that do not fit. Only when
 there is no such record does an explicit declared booking stand in; with neither, the gate refuses. Nothing is defaulted, and a record that is not a completed PASS of that step, stage
@@ -51,7 +51,7 @@ def _bytes(value):
 
 
 def gate_bytes(predicted_peak_bytes):
-    """The predicted peak with a fifth more (rounded up), the free floor and the allowance, in exact bytes."""
+    """The predicted peak and the free floor, in exact bytes."""
     require(_bytes(predicted_peak_bytes), 'the start gate needs a positive integer predicted peak')
     return GATE.start_need(predicted_peak_bytes)
 
@@ -81,8 +81,7 @@ def decide(key, *, measured=(), booking=None, machine=None, environ=None):
             'measured': [{'record': source, 'peak_bytes': peak} for source, peak in measured],
             'booking': None if booking is None else {'bytes': booking[0], 'basis': booking[1],
                                                      'used': not measured},
-            'gate_bytes': gate_bytes(predicted), 'margin': '1/5', 'free_floor_bytes': GATE.FLOOR_BYTES,
-            'allowance_bytes': GATE.ALLOWANCE_BYTES, 'limits': limits}
+            'gate_bytes': gate_bytes(predicted), 'free_floor_bytes': GATE.FLOOR_BYTES, 'limits': limits}
 
 
 def admit(decision, available_bytes, flags=None):
@@ -107,8 +106,8 @@ def admit(decision, available_bytes, flags=None):
     return dict(decision, available_bytes=available_bytes, hash_randomization=0)
 
 
-# The guard samples {parent_rss, process_tree_rss}. The gate predicts the main process: a run whose workers do not
-# fit drops them, and the prediction's fifth leaves room for one.
+# The guard samples {parent_rss, process_tree_rss}. The gate predicts the main process: a run drops
+# workers that do not fit.
 MAIN_PEAK = 'parent_rss'
 ARGUMENT = '--start-gate'
 

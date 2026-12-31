@@ -181,10 +181,10 @@ class TempArrays(unittest.TestCase):
         root = WorkBudget(33*gib, rss_cap_bytes=8*gib)
         child = WorkBudget(32*gib, parent=root)
         small = WorkBudget(128*mib, rss_cap_bytes=8*gib)
-        reserve = resources_gate.RESERVE_BYTES
+        floor = resources_gate.FLOOR_BYTES
         for label, budget, free, tree, room, threshold in (
                 ('the cap, inherited', child, 40*gib, (gib, 6*gib), 2*gib, gib//2),
-                ('the machine, below 16 MiB', root, reserve+4*mib, (gib, gib), 4*mib, mib),
+                ('the machine, below 16 MiB', root, floor+4*mib, (gib, gib), 4*mib, mib),
                 ('past the cap', root, 40*gib, (gib, 9*gib), -gib, 1),
                 ('the ledger is smaller', small, 40*gib, (gib, 6*gib), 2*gib, 32*mib),
                 ('unreadable tree', root, 40*gib, None, 0, 1),

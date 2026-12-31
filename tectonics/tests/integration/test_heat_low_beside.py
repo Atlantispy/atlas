@@ -488,7 +488,7 @@ class LowAdmission(unittest.TestCase):
         geom = SimpleNamespace(_cells=[()] * 1224, _face_ids=[0] * 28130, _incidence=[])
         meter = mock.Mock(categories=None, failed=False)
         expected = FP.LOW_CHILD_BYTES + 40_960 * (1224 + 28130) + FP.METER.CHILD_MARGIN
-        os_need = FP.LOW_CALLER_BYTES + expected + RG.LAUNCHER_BYTES + RG.RESERVE_BYTES + RG.FLOOR_BYTES
+        os_need = FP.LOW_CALLER_BYTES + expected + RG.LAUNCHER_BYTES + RG.FLOOR_BYTES
 
         def start(budget):
             side = FP._LowBeside()

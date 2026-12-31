@@ -46,7 +46,7 @@ For example, to continue through IV3 from a clean IV2 journal:
 python -B tools/runs/chain_restart.py --source-journal JOURNAL --extend-to 3 --no-launch
 ```
 
-The bookings for `interval3` and `reader-interval3` are the highest main-process memory recorded for the save's last interval, over the attempts its journals name. A start asks for a fifth more than that, and the run uses as many workers as fit. If the new interval's main process needs more than the memory limit, the run stops and can be restarted. To set the bookings yourself, add `--bookings-json BOOKINGS.json`. The template's bookings are used only when the save has no memory record.
+The bookings for `interval3` and `reader-interval3` are the highest main-process memory recorded for the save's last interval, over the attempts its journals name. A start waits for that much free memory plus 1 GiB, and the run uses as many workers as fit. If the new interval's main process needs more than the memory limit, the run stops and can be restarted. To set the bookings yourself, add `--bookings-json BOOKINGS.json`. The template's bookings are used only when the save has no memory record.
 
 [Continuation](../tools/runs/chain_restart.py#L1184) requires a sequential `PASS` with checkpoints and adoption records for Root and every completed interval. Unfinished steps, recorded items, post-check failures, overlap and stop-after templates block this route. Earlier bookings are preserved. The first new producer takes the previous adoption digest. Across several continuations the driver follows the journal that produced each earlier step, including its CHECK3 selection.
 

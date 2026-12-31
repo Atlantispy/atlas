@@ -2652,7 +2652,7 @@ class _LowBeside:
             if budget.available_bytes < ledger_need:
                 self.record.update(free_memory_bytes=None, needed_bytes=ledger_need)
                 return 'no room on the ledger'
-            os_need = caller+child+resources_gate.LAUNCHER_BYTES+resources_gate.RESERVE_BYTES+resources_gate.FLOOR_BYTES
+            os_need = caller+child+resources_gate.LAUNCHER_BYTES+resources_gate.FLOOR_BYTES
             try:
                 available = resources_monitor.free_memory()
             except (OSError, psutil.Error):

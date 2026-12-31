@@ -168,7 +168,7 @@ class InterfaceParallelPolicy:
     child_bytes: int = 512 << 20
     predicate_units: int = 1 << 34
     timeout_seconds: float = 1800.0
-    ram_reserve_bytes: int = RG.RESERVE_BYTES
+    ram_reserve_bytes: int = RG.FLOOR_BYTES
     budget_fraction: float = 0.5
     screen_bytes: int = 8 << 20
     screen_units: int = 65536

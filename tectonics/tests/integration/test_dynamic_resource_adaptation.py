@@ -137,7 +137,7 @@ class ResourceRoomArithmeticTest(unittest.TestCase):
         self.assertLess(overcharged['chosen'], 6)
 
     def test_phase_scoped_cap_growth_no_double_reserve_and_no_floor_tax(self):
-        # OS side keeps RESERVE_BYTES + FLOOR_BYTES + os_parent_growth; cap side takes neither reserve nor floor tax.
+        # OS side keeps FLOOR_BYTES + os_parent_growth; the cap side holds back nothing.
         room = RG.resource_room(
             available_bytes=20 * GIB,
             worker_bytes=500 * MIB,
@@ -147,8 +147,7 @@ class ResourceRoomArithmeticTest(unittest.TestCase):
             cap_parent_growth_bytes=1 * GIB,
         )
         self.assertEqual(room['os_base_bytes'], 17 * GIB)
-        self.assertEqual(room['os_room_bytes'], 15 * GIB)
-        self.assertEqual(room['os_admit_room_bytes'], 14 * GIB)
+        self.assertEqual(room['os_room_bytes'], 16 * GIB)
         self.assertEqual(room['cap_room_bytes'], 1 * GIB)
         self.assertEqual(room['cap_admit_room_bytes'], room['cap_room_bytes'])
         self.assertTrue(room['admit_open'](2))   # 2 * 502 MiB = 1004 MiB <= 1024 MiB cap room (no 1 GiB cap tax)
@@ -159,7 +158,7 @@ class ResourceRoomArithmeticTest(unittest.TestCase):
         for avail, tree, expected_fit in (
             (10 * GIB, 2 * GIB, True),
             (10 * GIB, 8 * GIB + 1, False),
-            (2 * GIB, 1 * GIB, False),
+            (1 * GIB, 1 * GIB, False),
             (10 * GIB, 1 * GIB, True),
         ):
             r = RG.resource_room(
@@ -182,25 +181,25 @@ class ResourceRoomArithmeticTest(unittest.TestCase):
     def test_cold_floor_ram_reserve_saturation_and_live_n_check(self):
         worker = 1200 * MIB
         unit = worker + RG.LAUNCHER_BYTES
-        # Cold launch with os_room == n * unit (zero FLOOR_BYTES slack) must fail admit_open(n), while 1 fits.
-        cold = RG.resource_room(available_bytes=RG.RESERVE_BYTES + 2 * unit, worker_bytes=worker)
+        # Cold launch: exactly n units above the floor admits n, not n + 1.
+        cold = RG.resource_room(available_bytes=RG.FLOOR_BYTES + 2 * unit, worker_bytes=worker)
         self.assertEqual(cold['os_room_bytes'], 2 * unit)
-        self.assertFalse(cold['admit_open'](2))
-        self.assertTrue(cold['admit_open'](1))
+        self.assertTrue(cold['admit_open'](2))
+        self.assertFalse(cold['admit_open'](3))
 
         # Higher policy.ram_reserve_bytes stays enforced on the OS admission side.
         strict_reserve = RG.resource_room(
-            available_bytes=RG.RESERVE_BYTES + RG.FLOOR_BYTES + 2 * unit,
+            available_bytes=RG.FLOOR_BYTES + 2 * unit,
             worker_bytes=worker,
-            ram_reserve_bytes=RG.RESERVE_BYTES + RG.FLOOR_BYTES + unit,
+            ram_reserve_bytes=RG.FLOOR_BYTES + unit,
         )
         self.assertFalse(strict_reserve['admit_open'](2))
         self.assertTrue(strict_reserve['admit_open'](1))
 
-        # Exact-fit already-funded n stays running (saturated) across [RESERVE, RESERVE + FLOOR + unit).
+        # Exact-fit already-funded n stays running (saturated) across [FLOOR, FLOOR + unit).
         kept = [(unit, False), (unit, False)]
-        for slack in (0, RG.FLOOR_BYTES // 2, RG.FLOOR_BYTES + unit - 1):
-            sat = RG.resource_room(available_bytes=RG.RESERVE_BYTES + slack, worker_bytes=worker, kept=kept)
+        for slack in (0, unit // 2, unit - 1):
+            sat = RG.resource_room(available_bytes=RG.FLOOR_BYTES + slack, worker_bytes=worker, kept=kept)
             self.assertTrue(sat['fits_now'](2))
             self.assertFalse(sat['admit_open'](3))
             self.assertEqual(sat['shrink_target'](2), (2, 'saturated', None))
@@ -216,42 +215,42 @@ class ResourceRoomArithmeticTest(unittest.TestCase):
         worker = int(0.45 * GIB) - RG.LAUNCHER_BYTES
         six_idle = [(int(0.35 * GIB), True)] * 6
         room_030 = RG.resource_room(
-            available_bytes=RG.RESERVE_BYTES + int(0.30 * GIB), worker_bytes=worker, kept=six_idle)
+            available_bytes=RG.FLOOR_BYTES + int(0.30 * GIB), worker_bytes=worker, kept=six_idle)
         self.assertEqual(room_030['shrink_target'](6), (5, 'shrink', 'available_ram'))
         room_005 = RG.resource_room(
-            available_bytes=RG.RESERVE_BYTES + int(0.05 * GIB), worker_bytes=worker, kept=six_idle)
+            available_bytes=RG.FLOOR_BYTES + int(0.05 * GIB), worker_bytes=worker, kept=six_idle)
         self.assertEqual(room_005['shrink_target'](6), (4, 'shrink', 'available_ram'))
 
         # Negative room alone does not force zero when idle exits suffice.
         room_neg_idle = RG.resource_room(
-            available_bytes=RG.RESERVE_BYTES - int(0.20 * GIB), worker_bytes=worker, kept=six_idle)
+            available_bytes=RG.FLOOR_BYTES - int(0.20 * GIB), worker_bytes=worker, kept=six_idle)
         self.assertEqual(room_neg_idle['shrink_target'](6), (4, 'shrink', 'available_ram'))
 
         # Reverse-kept order: busy 100 + idle 490 (unit 500) retains 100 (400 growth, not 10).
         w500 = 500 * MIB - RG.LAUNCHER_BYTES
         kept_mixed = [(100 * MIB, False), (490 * MIB, True)]
-        mixed = RG.resource_room(available_bytes=RG.RESERVE_BYTES + 50 * MIB, worker_bytes=w500, kept=kept_mixed)
+        mixed = RG.resource_room(available_bytes=RG.FLOOR_BYTES + 50 * MIB, worker_bytes=w500, kept=kept_mixed)
         self.assertEqual(mixed['open_need'](1), 400 * MIB)
         self.assertEqual(mixed['shrink_need'](1), (400 - 490) * MIB)
         self.assertEqual(mixed['shrink_target'](2), (1, 'shrink', 'available_ram'))
 
         # Busy retiring 490 gets zero RSS credit and retains residual growth 10 MiB.
         kept_busy = [(100 * MIB, False), (490 * MIB, False)]
-        busy = RG.resource_room(available_bytes=RG.RESERVE_BYTES + 50 * MIB, worker_bytes=w500, kept=kept_busy)
+        busy = RG.resource_room(available_bytes=RG.FLOOR_BYTES + 50 * MIB, worker_bytes=w500, kept=kept_busy)
         self.assertEqual(busy['shrink_need'](1), 410 * MIB)
         self.assertEqual(busy['shrink_need'](0), 410 * MIB)
         self.assertEqual(busy['shrink_target'](2), (0, 'parent_pressure', 'available_ram'))
 
         # Negative OS room and negative cap room with no reclaimable idle return 0 (never -1), parent_pressure.
         self.assertEqual(RG.step_down(2, lambda n: False, floor=1), 0)
-        neg_os = RG.resource_room(available_bytes=RG.RESERVE_BYTES - 10 * MIB, worker_bytes=w500, kept=kept_busy)
+        neg_os = RG.resource_room(available_bytes=RG.FLOOR_BYTES - 10 * MIB, worker_bytes=w500, kept=kept_busy)
         self.assertEqual(neg_os['shrink_target'](2), (0, 'parent_pressure', 'available_ram'))
         neg_cap = RG.resource_room(available_bytes=20 * GIB, tree_rss_bytes=5 * GIB, rss_cap_bytes=4 * GIB,
                                    worker_bytes=w500, kept=kept_busy)
         self.assertEqual(neg_cap['shrink_target'](2), (0, 'parent_pressure', 'rss_cap'))
 
         # zero_optional distinct from parent_pressure when ending idle satisfies shrink_fits(0).
-        zero_opt = RG.resource_room(available_bytes=RG.RESERVE_BYTES + 5 * MIB, worker_bytes=w500,
+        zero_opt = RG.resource_room(available_bytes=RG.FLOOR_BYTES + 5 * MIB, worker_bytes=w500,
                                     kept=[(490 * MIB, True)])
         self.assertEqual(zero_opt['shrink_target'](1), (0, 'zero_optional', 'available_ram'))
 
@@ -725,7 +724,7 @@ class ScheduleSessionSeamTest(unittest.TestCase):
 
             # Next open after DEFER refused for memory: retry capacity stays at 2 while pressure is recorded with min=0.
             fake_clock[0] += RB.DEFER + 1.0
-            with mock.patch.object(MON, 'reading', return_value=_machine(2500 * MIB, physical=4)), \
+            with mock.patch.object(MON, 'reading', return_value=_machine(452 * MIB, physical=4)), \
                  mock.patch.object(MON, 'process_rss', return_value=(300 * MIB, 300 * MIB)):
                 rolling.schedule.advance()
             self.assertIsNone(rolling.session)
@@ -769,7 +768,7 @@ class ScheduleSessionSeamTest(unittest.TestCase):
         for i in range(4):
             rolling2.schedule.offer(('j', i), 0.0, 'cls')
         with mock.patch.dict(os.environ, {RG.SETTING: 'manual,cores=3,memory_gib=8'}, clear=False), \
-             mock.patch.object(MON, 'reading', return_value=_machine(2500 * MIB, physical=4)), \
+             mock.patch.object(MON, 'reading', return_value=_machine(1476 * MIB, physical=4)), \
              mock.patch.object(MON, 'process_rss', return_value=(300 * MIB, 300 * MIB)):
             os.environ.pop(RG.BOOKED, None)
             with self.assertRaisesRegex(RuntimeError, 'unconfirmed'):

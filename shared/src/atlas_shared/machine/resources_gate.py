@@ -15,9 +15,7 @@ import os
 from atlas_shared.errors import AtlasError
 
 GIB = 1 << 30
-FLOOR_BYTES = GIB                            # the owner's free-memory floor
-ALLOWANCE_BYTES = GIB                        # the owner's allowance beside it
-RESERVE_BYTES = FLOOR_BYTES+ALLOWANCE_BYTES  # held back from every cap and every start
+FLOOR_BYTES = GIB    # free memory always left to the machine: a run stops below it. The only margin on any start or cap
 EARLIER_LIMITS = {'rss_bytes': 12 << 30, 'free_floor_bytes': GIB, 'logical_budget_bytes': 16 << 30}  # what a receipt
 #                                            made before this gate says; no run is limited by them
 SETTING = 'ATLAS_RESOURCES'
@@ -114,9 +112,9 @@ LAUNCHER_BYTES = 2 << 20    # a worker's launcher and console host, beside the w
 
 
 def under_guard(workers, worker_bytes, free_bytes):
-    """Whether that many workers stay a floor under the run's resident-memory cap (limits(): free memory less the
-    reserve). free_bytes is the free memory left once the parent's further growth is taken off."""
-    return workers*(worker_bytes+LAUNCHER_BYTES) <= free_bytes-RESERVE_BYTES-FLOOR_BYTES
+    """Whether that many workers fit in the free memory above the floor. free_bytes is the free memory left once the
+    parent's further growth is taken off."""
+    return workers*(worker_bytes+LAUNCHER_BYTES) <= free_bytes-FLOOR_BYTES
 
 
 def _partition_kept(kept, target):
@@ -143,7 +141,7 @@ def _partition_kept(kept, target):
 
 def resource_room(*, available_bytes, worker_bytes, tree_rss_bytes=0, rss_cap_bytes=None,
                   kept=(), os_parent_growth_bytes=0, cap_parent_growth_bytes=0,
-                  concurrent_bytes=0, ram_reserve_bytes=RESERVE_BYTES, exits_pending=False):
+                  concurrent_bytes=0, ram_reserve_bytes=FLOOR_BYTES, exits_pending=False):
     """Single physical memory-room calculation across OS free RAM and a launch-fixed RSS cap.
 
     ``kept`` holds ``(rss_bytes, is_idle)`` entries in exact ``BatchParallelSession.kept`` order.
@@ -156,8 +154,7 @@ def resource_room(*, available_bytes, worker_bytes, tree_rss_bytes=0, rss_cap_by
     cap_growth = max(0, cap_parent_growth_bytes)
     concurrent = max(0, concurrent_bytes)
     os_base = available_bytes-os_growth-concurrent
-    os_room = os_base-RESERVE_BYTES
-    os_admit_room = os_base-RESERVE_BYTES-FLOOR_BYTES
+    os_room = os_base-FLOOR_BYTES
     os_reserve_room = os_base-ram_reserve_bytes
     cap_room = None if rss_cap_bytes is None else rss_cap_bytes-tree_rss_bytes-cap_growth-concurrent
     keep_need = sum(max(0, unit-rss) for rss, _ in kept_items)
@@ -209,13 +206,13 @@ def resource_room(*, available_bytes, worker_bytes, tree_rss_bytes=0, rss_cap_by
         need = open_need(target, with_launcher=True)
         need_no_launcher = open_need(target, with_launcher=False)
         return (need_no_launcher <= os_reserve_room
-                and need <= os_admit_room
+                and need <= os_room
                 and (cap_room is None or need <= cap_room))
 
     def admit_limiting(target):
         need = open_need(target, with_launcher=True)
         need_no_launcher = open_need(target, with_launcher=False)
-        if need_no_launcher > os_reserve_room or need > os_admit_room:
+        if need_no_launcher > os_reserve_room or need > os_room:
             return 'available_ram'
         if cap_room is not None and need > cap_room:
             return 'rss_cap'
@@ -236,7 +233,6 @@ def resource_room(*, available_bytes, worker_bytes, tree_rss_bytes=0, rss_cap_by
         'unit_bytes': unit,
         'os_base_bytes': os_base,
         'os_room_bytes': os_room,
-        'os_admit_room_bytes': os_admit_room,
         'cap_room_bytes': cap_room,
         'cap_admit_room_bytes': cap_room,
         'keep_need_bytes': keep_need,
@@ -255,9 +251,8 @@ def launch_width(machine, chosen, booking_bytes, reserve_bytes=0, stage=None):
     """A pool's width where it is launched. Manual: the stage's set width, else the set cores less one, not stepped
     down. Adaptive: the run's cores less one, stepped down until the machine's free cores (no more than the run's
     cores) hold the workers and the parent and
-    free memory (at most a memory ceiling and the reserve) holds each worker's booking beside the reserve; at least
-    one, and the workers a floor under the run's memory cap. A pool's own dispatch gate steps it down again in
-    either mode."""
+    free memory (at most a memory ceiling and the floor) holds each worker's booking beside the caller's reserve
+    and the floor; at least one. A pool's own dispatch gate steps it down again in either mode."""
     cores, _ = run_cores(machine, chosen)
     if chosen['mode'] == 'manual':
         return chosen['widths'].get(stage) or max(1, cores-1)
@@ -266,36 +261,35 @@ def launch_width(machine, chosen, booking_bytes, reserve_bytes=0, stage=None):
     # ceiling instead counts that other work as if it all ran inside this run's share (#126).
     free, memory = available_cores(machine, cores), machine['available_bytes']
     if chosen['memory_bytes'] is not None:
-        memory = min(memory, chosen['memory_bytes']+RESERVE_BYTES)
+        memory = min(memory, chosen['memory_bytes']+FLOOR_BYTES)
     return max(1, step_down(cores-1, lambda n: free >= n+1 and memory >= n*booking_bytes+reserve_bytes
                             and under_guard(n, booking_bytes, memory)))
 
 
 def start_need(peak):
-    """The free memory a start waits for, in exact bytes: its predicted peak, a fifth of it again (rounded up), the
-    floor and the allowance."""
-    return peak + -(-peak//5) + RESERVE_BYTES
+    """The free memory a start waits for, in exact bytes: its predicted peak and the floor."""
+    return peak+FLOOR_BYTES
 
 
 def memory_limits(mode, available_bytes, total_bytes, memory_bytes=None):
-    """(cap, ledger) of a run's memory. The cap: in adaptive mode the free memory less the reserve, no more than a
+    """(cap, ledger) of a run's memory. The cap: in adaptive mode the free memory less the floor, no more than a
     ceiling; in manual mode the set memory. The ledger: the machine's memory, in either mode."""
     if mode == 'manual':
         cap = memory_bytes
     else:
-        cap = available_bytes-RESERVE_BYTES
+        cap = available_bytes-FLOOR_BYTES
         cap = cap if memory_bytes is None else min(cap, memory_bytes)
     return cap, total_bytes
 
 
 def limits(machine, chosen, predicted_peak):
     """A start's memory side, for its decision: the entries the cap is computed from and the cap, floor and ledger.
-    Refuses a cap below the predicted peak and its fifth: the run would stop mid-way instead of at the start."""
+    Refuses a cap below the predicted peak: the run would stop mid-way instead of at the start."""
     cap, ledger = memory_limits(chosen['mode'], machine['available_bytes'], machine['total_bytes'],
                                 chosen['memory_bytes'])
-    if cap < predicted_peak + -(-predicted_peak//5):
-        raise ResourcesRefused(f'the memory cap {cap} bytes is below the predicted peak {predicted_peak} bytes and '
-                               'its fifth: refused at the start')
+    if cap < predicted_peak:
+        raise ResourcesRefused(f'the memory cap {cap} bytes is below the predicted peak {predicted_peak} bytes: '
+                               'refused at the start')
     return {'mode': chosen['mode'], 'setting': chosen['given'], 'memory_bytes': chosen['memory_bytes'],
             'available_bytes': machine['available_bytes'], 'total_bytes': machine['total_bytes'],
             'rss_bytes': cap, 'free_floor_bytes': FLOOR_BYTES, 'logical_budget_bytes': ledger}
@@ -304,10 +298,12 @@ def limits(machine, chosen, predicted_peak):
 def check_limits(entries):
     """True where a decision's cap, floor and ledger are this gate's arithmetic on its own entries."""
     try:
-        cap, ledger = memory_limits(entries['mode'], entries['available_bytes'], entries['total_bytes'],
-                                    entries['memory_bytes'])
-        return (entries['rss_bytes'], entries['free_floor_bytes'], entries['logical_budget_bytes']) == (
-            cap, FLOOR_BYTES, ledger) and type(cap) is int and cap > 0
+        # Runs saved before dev814 held back 1 GiB more, and their receipts are still read.
+        limits = [memory_limits(entries['mode'], entries['available_bytes']-earlier, entries['total_bytes'],
+                                entries['memory_bytes']) for earlier in (0, GIB)]
+        cap = entries['rss_bytes']
+        return ((cap, entries['logical_budget_bytes']) in limits and entries['free_floor_bytes'] == FLOOR_BYTES
+                and type(cap) is int and cap > 0)
     except (KeyError, TypeError):
         return False
 

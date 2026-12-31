@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev814 - 2026-12-31
+
+### Changed
+
+- Atlas now holds back 1 GiB of free memory, once. Before, it held back 2 GiB from a run's memory limit and 3 GiB before starting a worker, and added a fifth to a run's expected memory. More workers can start when memory is short. A run still stops if free memory falls below 1 GiB. (#138)
+- The run queue compares free memory with the exact amount needed. Before, it rounded that amount to a tenth of a GiB, so a run could start slightly early or late. (#138)
+
 ## 0.1.0.dev813 - 2026-12-31
 
 ### Changed

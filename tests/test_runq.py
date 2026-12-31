@@ -105,7 +105,7 @@ class RunFixture:
             bound_problem=lambda *unused, **kw: None,
             cpu_seconds=Mock(return_value=(14.0, 'job accounting')),
             monitor=SimpleNamespace(free_memory=lambda: self.ns['psutil'].virtual_memory().available),
-            gate=SimpleNamespace(start_need=lambda size: size * 1.2 + 2 * 2 ** 30, RESERVE_BYTES=0),
+            gate=SimpleNamespace(start_need=lambda size: size + 2 ** 30),
         )
 
     def save(self, queue):
@@ -154,6 +154,17 @@ class StrictAdmissionTests(unittest.TestCase):
 
     def test_strict_below_booking_does_not_round_into_admission(self):
         self.assert_refused(RunFixture((6.999999,)), 'observed 6.999999')
+        for gib in (5.02, 5.08):                        # to tenths, one start would come early and the other late
+            need = math.ceil(gib * 2 ** 30) + 2 ** 30
+            for free, starts in ((need, True), (need - 1, False)):
+                fixture = RunFixture((7.0, 7.0))
+                fixture.ticket['gib'] = gib
+                fixture.ns['psutil'].virtual_memory = lambda free=free: SimpleNamespace(available=free)
+                with self.subTest(gib=gib, starts=starts):
+                    if starts:
+                        self.assertEqual(fixture.run(), 0)
+                    else:
+                        self.assert_refused(fixture, 'waiting for memory')
 
     def test_strict_unestablished_nan_cpu_does_not_admit(self):
         self.assert_refused(RunFixture((float('nan'),)), 'observed nan')
