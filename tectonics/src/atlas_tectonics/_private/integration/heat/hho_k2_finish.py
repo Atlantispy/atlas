@@ -435,7 +435,8 @@ class _Finish:
             eps_i = own if own > EPS else EPS
             self.eps.append(eps_i)
             l, h = Q(float(l)), Q(float(h))
-            if closed_faces:    # a uniform cut-off part is its own box, and rounding can put that just past the bound
+            # Rock at the hottest or coldest exact temperature is its own box, and rounding can put that just past the bound.
+            if closed_faces or max(l-upper, lower-h) <= eps_i:
                 l, h = min(l, upper), max(h, lower)
             left, right = c*max(l, lower), c*min(h, upper)
             if left > right:
@@ -455,6 +456,7 @@ class _Finish:
         self.stock = [e+r for e, r in zip(load, residual, strict=True)]
         self.op = None
         self.psi, self.sides = {}, {}      # the quick search's last potentials and held sides
+        self._solved = {}                  # potentials of the last correction that met its targets but wasn't issued
         self._decay, self._retry = None, False
         self._rejection_witness = None
         self._attempts = []
@@ -728,11 +730,14 @@ class _Finish:
                                reason, self._rejection_witness))
         self._rejection_witness = None
 
-    def _issue_oracle(self, psi, sides):
+    def _issue_oracle(self, psi, sides, targets):
         state = self.rebuild(psi, alternatives=True)
         flux, stock, ideal, rounding, _ = state
         if self.admissible(stock, sides, ideal, rounding):
             return flux, stock
+        # Close to the search's own target. target() stays within half the allowance of the box; a hidden cell's target is its limit.
+        if all(abs(ideal[i]-e) <= self.cap[i]*self.eps[i]/2 for i, e in targets.items()):
+            self._solved = psi
         self.adjacent(state)
         return (flux, stock) if self.admissible(stock, sides, ideal, rounding) else None
 
@@ -792,7 +797,7 @@ class _Finish:
                 if converged or r1 == (32 if oracle else 5) or solves == 64:
                     if oracle:
                         try:
-                            result = self._issue_oracle(psi, sides)
+                            result = self._issue_oracle(psi, sides, targets)
                         except Refused:
                             self._failed(start, active, exact, oracle, solves, r1, 'refused')
                             raise
@@ -827,6 +832,34 @@ class _Finish:
                     self.stats.update(fallbacks=op.fallbacks, factor=op.largest, slow_bytes=op.slow_bytes)
                     op.drop()
 
+    def _toward_low(self):
+        """Make room for rounding by moving some transfers towards LOW, or return None.
+
+        It starts from the last rejected correction that met every held target within half of ``eps``, or from HIGH if none
+        did. That search needn't have converged. Every cell's exact energy must be within ``eps`` of its limits. Only faces
+        of cells outside their limits move, by a share that grows fourfold a pass. Held cells are free to leave their targets.
+        """
+        flux, stock, ideal, _, _ = self.rebuild(self._solved)
+        if any(not l-c*eps <= e <= h+c*eps for e, c, eps, (l, h) in zip(ideal, self.cap, self.eps, self.limits, strict=True)):
+            return None
+        start, share = flux.copy(), np.zeros(len(flux))
+        while not self.admissible(stock, {}, None, None, raw=True):
+            self.check()
+            out, moved = self.outside(stock), False
+            for f, (i, j, low) in enumerate(self.faces):
+                if share[f] < 1 and (out[i] or (j is not None and out[j])):
+                    share[f], moved = min(1., max(4*share[f], 2.**-20)), True
+                    value = float(low) if share[f] == 1 else start[f]+share[f]*(float(low)-start[f])
+                    change = Q(float(flux[f]))-Q(float(value))
+                    flux[f] = value
+                    stock[i] += change
+                    if j is not None:
+                        stock[j] -= change
+            if not moved:
+                return None
+        self.stats['arm'] = 'toward_low'
+        return flux, stock
+
     def _limited(self, weights, dt, cancel, budget):
         self.op = _Laplacian(len(self.cap), self.faces, weights, dt, self.check, cancel, budget)
         error = ()      # the refusal's text only: the exception itself would keep this search's arrays alive
@@ -845,7 +878,7 @@ class _Finish:
                 active, psi = started
                 sides = {int(i): int(active[i]) for i in np.flatnonzero(active)}
                 try:
-                    result = self._issue_oracle(psi, sides)
+                    result = self._issue_oracle(psi, sides, {i: self.target(i, side) for i, side in sides.items()})
                 except Refused as exc:
                     error = exc.args
                     self._failed('descend_direct', active, exact, True, self.stats['solves']-before, 0, 'refused')
@@ -883,6 +916,8 @@ class _Finish:
             self._retry = False
         if result is None:      # the correction itself can bring out a hidden miss, so try this whatever the start shows
             result = attempt(lambda: shown, exact=True)
+        if result is None:
+            result = self._toward_low()
         if result is None:
             exc = Refused(*refusal)
             try:
@@ -979,7 +1014,7 @@ def _outside(ar, args, moves, fixed, powers, background, delta, rock_bounds, wal
 def finish(old, capacity, dt, source, normalized_boundary, low_energy, low_faces,
            low_conductances, low_T, high_F, face_ids, *, low_residual=None,
            target, budget, cancel=None, _sealed_output=None, layers=None):
-    """Return (issue owner, diagnostics). Never blend a failed closed candidate.
+    """Return (issue owner, diagnostics). If no search can issue, ``_toward_low`` may still make room for rounding.
 
     With ``layers`` the inputs are the background alone, and the one issue holds both.
     """

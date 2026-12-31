@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev816 - 2026-12-31
+
+### Fixed
+
+- The heat step no longer refuses rock at one temperature in the cases tested: insulated, touching a wall at the same temperature, or beside a slightly warmer one. Before, rounding could leave no room at the temperature limit. When every search fails, a last step now moves some heat transfers towards the low-order answer to make room. It can still refuse. (#138)
+
 ## 0.1.0.dev815 - 2026-12-31
 
 ### Changed
