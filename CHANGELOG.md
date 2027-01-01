@@ -3,6 +3,10 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev841 - 2027-01-01
+
+- Optional stage profiles now show how time is spent building a thermal mesh, including face matching and cell joining where applicable. A restored mesh skips these stages. (#138)
+
 ## 0.1.0.dev840 - 2027-01-01
 
 - Thermal mesh assembly now relies on exact face cancellation when joining cells, avoiding a second calculation of closure and first moments. It still checks for a strict kernel point and rejects same-side coplanar overlaps. The compact heat reader checks signed incidence, and the JSON reader still checks both identities. (#138)

@@ -16,6 +16,7 @@ import weakref
 from typing import Any
 
 from atlas_shared.exact.exact_arithmetic import CarrySum, reduced_fraction
+from atlas_shared.execution import profiling as TIMING
 
 from . import volume as V
 from . import volume_bounds as B
@@ -810,6 +811,7 @@ def _witness_grid(supports, lines, *, endpoint, integration_width, max_leaves,
                 items.append(((*physical, layer.top_radius_m, layer.bottom_radius_m, *local), values, box, layer,
                               local, square))
         note_empty(support, row, dropped, box, layer)
+    TIMING.checkpoint(f'mesh-{endpoint}-witness-measures')
     # Geometric order: the greedy insertion below depends on the order of the points, so they are taken in a geometric
     # order (the full key: physical point, the layer's radii, the chart point), never the given order, which
     # follows a hash of names upstream.
@@ -1109,6 +1111,7 @@ def _build_differential_mesh(funding, bounds, supports, *, endpoint,
                     booked=booked, bounds_record=b)
             if witness_observer is not None:
                 witness_observer(tuple(map(len, shared)), refinements, budget.peak_reserved_bytes)
+            TIMING.checkpoint(f'mesh-{endpoint}-witness-grid')
         aggregate = thermal_subdivisions != 1 or shared is not None
         # A native record encodes support.record(); the compact store streams shared support rows instead.
         tables = dict(voxels={}, differential_supports=_LIVE_MESH.support_table(supports) if _LIVE_MESH is not None else
@@ -1162,6 +1165,7 @@ def _build_differential_mesh(funding, bounds, supports, *, endpoint,
                 del options, extra
         # Cache, bounds rows, collar rows and component IDs end with the support loop.
         del measures, bounded, native, component_ids
+        TIMING.checkpoint(f'mesh-{endpoint}-support-cells')
         total_error = errors.total()
         if total_error > width:
             raise V.VolumeError('differential thermal surrogate exceeds declared physical geometry error')
@@ -1174,9 +1178,11 @@ def _build_differential_mesh(funding, bounds, supports, *, endpoint,
                                            arena, _face_planes=face_planes, _plane_arena=match_scratch,
                                            _owner_groups=groups, _exact=exact, _exact_owner=held)
                 del candidates
+                TIMING.checkpoint(f'mesh-{endpoint}-face-matching')
                 if aggregate:
                     cells, faces = _aggregate_cells(cells, faces, groups, boxes, arena, exact)
                     exact.clear()    # before their surcharge ends
+                    TIMING.checkpoint(f'mesh-{endpoint}-joining')
             by_cell = {c['cell_id']: c for c in cells}
             required_thermal = _classify_faces(faces, face_planes, boxes, radials, by_cell, match_scratch)
             del face_planes
@@ -1219,6 +1225,7 @@ def _build_differential_mesh(funding, bounds, supports, *, endpoint,
             record['max_thermal_witness_refinements'] = max_witness_refinements
         if aggregate:
             record['thermal_aggregation'] = 'exact same-physical-cell volume/moments and internal-facet cancellation'
+        TIMING.checkpoint(f'mesh-{endpoint}-record-ready')
         if _LIVE_MESH is not None:
             return _LIVE_MESH.own_record(record, budget)
         return _owned_mesh(_encode_mesh_record(record), budget)

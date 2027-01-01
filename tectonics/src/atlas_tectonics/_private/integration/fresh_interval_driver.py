@@ -492,7 +492,7 @@ def advance_first_interval(m, *, store, expected_root, budget, artifacts, phase,
                             receiving_capture=m.prepared_interval_driver.P26ReceivingCapture,
                             strict_heat_reports=True, record_door=True),
                         endpoint_checkpoints=checkpoints,
-                        # The end mesh always runs unmonitored, or the instrumentation gate keeps its endpoints serial.
+                        # Suspend return monitoring for mesh assembly and qualification endpoint workers.
                         end_mesh_scope=end_mesh_scope,
                         **({} if end_geometry_provider_factory is None else dict(
                             end_geometry_provider_factory=functools.partial(end_geometry_provider_factory,
