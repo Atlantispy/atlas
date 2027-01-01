@@ -3,6 +3,18 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev820 - 2026-12-31
+
+### Changed
+
+- When plate forces and flow are solved together, multigrid and GMRES now correct both, at most twice, to balance the forces more closely. Without this, GMRES missed the existing 1e-11 torque check in one test. The check is unchanged. In six-step test runs, speeds, pressures, strain and plate rates matched the direct solver's to within 1.7e-9 of the largest value. (#138)
+- Automatic choice now covers enriched pressure. Boxes with at least 4 cells along every side usually get multigrid, and others get GMRES. In test boxes with 10 cells a side, multigrid reserved 0.36 GiB instead of the direct solver's 9.1, and most repeat solves took 0.6 to 4 seconds instead of 9 to 16. Linked plate interval runs still use the direct solver, because no two-interval run has passed with multigrid or GMRES yet. (#138)
+- A run's memory limit is no longer part of its plan ID. A saved run can continue under a different limit if its solver still fits. (#138)
+- The completed-interval heat reader no longer refuses a save because another Atlas version made it. The save keeps its record of that version, and its world, plan and heat results must still match. This was tested up to the second interval's first flow solve. No second interval has yet been finished and saved by a different version. This doesn't cover every way to continue a run: the prepared-restart checker still needs the same version, and some runs that reuse saved starting measurements still need the version that made them. (#138)
+- Plan IDs change for single GMRES and multigrid flow solves and for automatic evolution plans. Linked plate interval runs keep theirs. (#138)
+- Neither automatic solver handles a sharp weak band with a 100,000-fold viscosity contrast in most boxes tested. Atlas refuses those solves. For single flow solves and evolution plans, the direct solver can still be chosen by name on smaller boxes. (#138)
+- When both the plain and the Anderson attempt run out of iterations on plastic rock, the error now says so. (#138)
+
 ## 0.1.0.dev819 - 2026-12-31
 
 ### Changed

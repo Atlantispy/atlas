@@ -451,5 +451,6 @@ def solve_radial_strength(plan, source, body_force_n_m3, velocity_m_s, traction_
             request=request, coupling=coupling, cancel=cancel,
             max_iters=MAX_ITERATIONS, accelerate=True, plain_exhausted=MAX_ITERATIONS)
     if result is None:
-        raise RadialStrengthRefused('3D radial constitutive iteration did not converge; no history or heat booked')
+        raise RadialStrengthRefused('3D radial constitutive iteration did not converge%s; no history or heat booked'
+                                    % (' in either the plain or the Anderson attempt' if has_plastic else ''))
     return result

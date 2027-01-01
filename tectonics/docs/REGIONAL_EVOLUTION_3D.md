@@ -148,16 +148,14 @@ and the choice is part of the plan identity. Under
 each prepared operator chooses multigrid or gmres from its own inputs, exactly as
 a fresh plan with the same selection allowance would, so a viscosity drifting across the rule's range switches
 method at that step. A change of method shares no preparation. The evolution
-definition records the selection policy and which of the two methods fit its
-mechanical allowance. This allowance is established after fixed preparation,
-leaving room for the stage workspace. These admission choices stay pinned;
-temporary pressure on a shared or parent budget can refuse work, but cannot
-silently choose another solver. Every actual reservation still uses the live
-budget. A reopened plan with a different admitted-method mask refuses the saved
-state; different byte limits with the same mask remain compatible. Viscosity
-changes can still switch methods under the recorded policy and admission mask.
+definition records the selection policy. The mechanical allowance is established
+after fixed preparation, leaving room for the stage workspace. It can refuse the
+chosen method, but cannot choose another. Every actual reservation still uses the live
+budget. A saved state can be reopened under a different limit if the chosen
+method still fits. Viscosity
+changes can still switch methods under the recorded policy.
 Statistics count preparations by resolved method and method switches. Focused
-regressions cover changed masks, compatible budgets and temporary contention
+regressions cover compatible budgets and temporary contention
 followed by recovery, without rerunning the numerical benchmark campaign.
 Source/runtime identities, frame, parent, source and result hashes remain bound.
 Admission uses the shared byte budget; it is not an operating-system memory cap.

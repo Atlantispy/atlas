@@ -23,7 +23,7 @@ from atlas_tectonics._validation import TectonicsError, scalar, frozen, input_sh
 from atlas_tectonics.materials.constitutive import (evaluate_rheology, advance_memory, boussinesq_response)
 from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
 from atlas_tectonics.regional.execution3d import (PreparedRegionalStokes3D, SIDES, _array, _cancel,
-    _name, _json, _hash, _digest_array, _selection)
+    _name, _json, _hash, _digest_array)
 from atlas_tectonics.regional.solver_selection3d import POLICY as _SELECTION_POLICY
 from atlas_tectonics.regional.transport3d import PreparedRegionalTransport3D
 from atlas_tectonics.regional.heat3d import PreparedRegionalHeat3D
@@ -84,9 +84,8 @@ class PreparedRegionalEvolution3D:
     driving, never on what this plan solved before or on a refused advance.
     ``mechanics_method='auto'`` (the default) lets each prepared Stokes operator
     choose multigrid or gmres. The definition then records the request and the
-    selection policy and admitted-method mask, so a state continues only under a
-    plan with the same routing context. The admission choices are pinned; later
-    shared-budget pressure refuses work rather than silently rerouting it.
+    selection policy. Reopening a state doesn't compare them: keep both the same to
+    continue it reproducibly. A small budget refuses work rather than silently rerouting it.
     Explicit methods are recorded and honoured unchanged.
     """
 
@@ -224,15 +223,10 @@ class PreparedRegionalEvolution3D:
                         full_reaction='reference plus increment; exterior coupling uses increment only')
             if mechanics_method == 'auto':
                 self._definition['mechanics_selection_policy'] = _SELECTION_POLICY
-                # Reservations depend on this fixed geometry and boundary pattern,
-                # not viscosity. Pin their admission mask, not transient byte counts:
-                # distinct budgets with the same choices remain restart-compatible.
+                # The budget can refuse the chosen method but never changes the choice,
+                # so plans under different budgets share this identity.
                 self._mechanics_selection_bytes = max(
                     0, self._resource.available_bytes-self._advance_work_bytes)
-                selection = _selection(self.cells, self.lengths_m, self._ms, self._pattern,
-                                       1., self._mechanics_selection_bytes, pressure_space)
-                self._definition['mechanics_selection_admission'] = {
-                    method: item['admitted'] for method, item in selection['admission'].items()}
             self.plan_id = _hash(content_record(self._definition))
             self._verify()
         except BaseException:

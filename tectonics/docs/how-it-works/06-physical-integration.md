@@ -545,8 +545,8 @@ MFEM) and what the scratch measurements found.
 Which solver runs is now decided per prepared problem, unless the caller names
 one. Before anything is reserved, Atlas works out how much memory each solver
 would need, and measures how varied the viscosity is, the shape of the cells and
-how many cells there are. Workload features select the new solver inside the
-range where it has been shown to converge:
+how many cells there are. Workload features select the new solver inside its
+selection range:
 - viscosity varying by up to a factor of 100,000 in near-cubic cells, or up to
   1,000 in cells as flat as 4:1;
 - at least 4 cells along every axis.
@@ -554,14 +554,12 @@ range where it has been shown to converge:
 Outside that range, features select the original solver. If the selected
 solver does not fit the admitted memory, the problem is refused even if the
 other solver fits. The rule solves nothing to decide. Each result records which
-solver ran and why, and
-a saved run can only be continued with the same selection policy and set of
-admitted solvers. Evolution keeps those admission choices fixed: temporary
-competition for shared memory refuses work rather than silently switching
-solver. Changed viscosity can still change the choice under the recorded rule.
+solver ran and why. Keep the same selection policy when continuing a saved run,
+because reopening it doesn't check. Too little
+memory refuses work rather than silently switching solver. Changed viscosity can still change the choice under the recorded rule.
 
 The retained external [selected-method refusal controls](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#refuse-an-unadmitted-selected-method)
-retain policy v2 and distinguish a changed admission mask from different byte
+applied to the earlier policy v2 and distinguish a changed admission mask from different byte
 limits with the same mask. They do not establish a new whole-interval result.
 The following timing comparison describes the earlier measured source.
 

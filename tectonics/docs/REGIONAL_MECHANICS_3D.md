@@ -90,11 +90,15 @@ silently switches to it. A third method solves the same equations without
 assembling the velocity block
 ([matrix-free multigrid](#matrix-free-multigrid-candidate-i072-solver-scaling));
 it faces exactly the gates below. The default, `method='auto'`, chooses multigrid
-wherever it has been shown to converge and GMRES elsewhere, for each prepared
+inside its selection range and GMRES elsewhere, for each prepared
 operator before anything is reserved
 ([automatic choice](#automatic-choice-between-gmres-and-multigrid-methodauto));
-enriched pressure uses multigrid only when you ask for it by name. The fixed tolerances are linear relative residual
-2e-9, mechanical-work residual 5e-9 and coupled-force residual 5e-8. GMRES asks
+discontinuous linear pressure uses multigrid only when you ask for it by name. The fixed tolerances are linear relative residual
+2e-9, mechanical-work residual 5e-9 and coupled-force residual 5e-8. In a
+coupled solve, GMRES and multigrid aim for a force balance of 1e-12. When the
+first answer misses that, they correct the plate rates and the flow together, at
+most twice. The target isn't guaranteed. A quick correction solves only to 1e-4,
+and the driving-force check still needs 1e-11. The first GMRES solve asks
 for relative tolerance 1e-11 of the right-hand side (absolute tolerance 0, so
 SciPy's stopping target is purely relative) and at most 1,200 iterations.
 
@@ -626,18 +630,18 @@ iteration ceiling, output field or pressure-gauge rule.
 
 Before anything is reserved, an `auto` plan reads a few workload features and
 predicts both methods' complete memory reservations. It then applies selection
-policy `atlas.regional3d-solver-selection.v2` and prepares the chosen method in
+policy `atlas.regional3d-solver-selection.v3` and prepares the chosen method in
 the ordinary way. Nothing is solved or timed to decide. A decision took 0.3-1.4
 ms in the measured runs, against preparations of 0.2-10 s.
 
 **Enriched pressure.** Multigrid also solves the space with a constant pressure
-added in each cell (`pressure_space='q1-p0'`), but only when you pass
-`method='multigrid'`. With `auto`, enriched pressure still uses assembled GMRES if
-admitted and refuses otherwise, whatever the grid. A true admission bit for
-multigrid only says its storage estimate fits. Both predictions include the cell
-pressure storage once. The GMRES incomplete factor still uses just the free
-velocity block. The evolution restart mask uses the same prediction as the solver.
-The Q1 policy and feature record are unchanged.
+added in each cell (`pressure_space='q1-p0'`), and `auto` chooses it by the same
+rule as Q1 pressure. Interval runs use this pressure. They name `direct`, because no
+two-interval run has passed with multigrid or GMRES yet. On a 2x2x2 box with GMRES,
+one heat stream between mirrored cells reached 0.146% error in interval 2 against
+the 0.1% limit, and that interval was refused. Both `auto`
+predictions include the cell pressure storage once. The GMRES incomplete factor
+still uses just the free velocity block.
 
 The multigrid preconditioner removes the cell pressures exactly, one cell at a
 time, so the matrix it factors keeps the Q1 pattern. A plan made by
@@ -650,7 +654,9 @@ power and viscous dissipation agreed to better than 2e-11.
 A sharp, weak inclusion is harder. At 6 cells per axis with a viscosity contrast
 of 1e4, enriched multigrid took about 1,460 iterations, against 556 to 626 for Q1
 alone. At a contrast of 1e5 it solved the closed box and refused the one with an
-open top. This is why `auto` doesn't choose it.
+open top. Weak bands at that contrast passed at 4 cells per axis and were refused at
+5, 6, 8, 10 and 12. Assembled GMRES failed them at 4, 5, 6, 8 and 10, so `auto` has
+no better route for them. A refused solve is never returned.
 
 (These figures come from development runs whose logs are not kept in the
 repository. Other cases are unverified.)
@@ -689,7 +695,7 @@ defined). Active interval runs remain on `q1-p0`, which retains roughly `2.5x`
 lower relative pressure error on smooth high-contrast problems where pressure is
 comparable to stress (`0.511%` vs `1.26%`).
 
-**The rule for Q1 (multigrid first).**
+**The rule for Q1 and enriched pressure (multigrid first).**
 1. *Admission.* Each method's complete reservation is predicted with the
    formulas that method itself reserves with. Focused tests check that the
    prediction equals the actual peak reservation for both methods.
@@ -697,8 +703,9 @@ comparable to stress (`0.511%` vs `1.26%`).
      with `MemoryLimitError` before anything is reserved. No limit is raised.
    - Workload features select the method under rules 2 and 3. If that method
      is not admitted, the plan refuses; the other method is not substituted.
-2. *Multigrid inside its shown range.* Multigrid is chosen when the workload lies
-   where it has been shown to meet every gate:
+2. *Multigrid inside its selection range.* Multigrid is chosen when the workload lies
+   within these limits. They were measured with Q1 pressure and don't promise success:
+   sharp weak bands at a contrast of 1e5 can still be refused.
    - viscosity contrast (max/min over all Gauss points) at most 1e5 with brick
      aspect ratio (largest over smallest spacing) at most 2, or contrast at most
      1e3 with aspect at most 4;
@@ -714,8 +721,8 @@ allowance function. Previously saved source identities are not silently rebound.
 
 The plan definition records `requested_method: "auto"`, the resolved `method`
 and a `solver_selection` record, so all three enter `plan_id` and every
-published result. The record holds the policy, the features, the admission
-predictions, the reason and any out-of-range reasons. `plan.method`,
+published result. The record holds the policy, the features, the predicted
+bytes, the reason and any out-of-range reasons. `plan.method`,
 `plan.requested_method` and `plan.solver_selection()` expose the same.
 
 `with_viscosity` on an `auto` plan decides exactly as a fresh plan with the same
@@ -727,22 +734,21 @@ explicit method.
 
 Features and the policy select the method; the budget controls admission.
 Neither machine identity nor timing selects a route. A 3D evolution plan records `mechanics_method`, and for
-`auto` the policy version and admitted-method mask established after fixed
-preparation and allowance for the advance workspace. Evolution pins that
-admission context across rebuilds: later shared-budget pressure may refuse an
-actual reservation, but does not silently reroute. A reopened plan with a
-different method, policy or admission mask refuses the state. Different byte
-limits admitting the same methods are compatible; raw free-byte counts are not
-part of the identity. To continue a run, pass its recorded `mechanics_method`
-and use a budget supporting the same admission choices. States from before
-this change are refused because the package's execution identity changed.
+`auto` the policy version. The budget can refuse the chosen method but never
+changes the choice, so it isn't part of the identity. A run saved under one budget
+continues under another that fits the chosen method, and is refused under one that
+doesn't. Reopening doesn't compare the saved plan ID, so a different method or
+policy isn't refused at that point. To continue a run reproducibly, pass its recorded
+`mechanics_method` under the same policy. Linked plate intervals check later:
+`prepare_interval_partition` refuses a changed funding plan, and a changed collar plan
+unless its transfer was authorised.
 
 The [selected-method refusal correction](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#refuse-an-unadmitted-selected-method)
-keeps POLICY v2 and both admitted-method booleans in the auto plan identity.
-Three retained external controls refuse a selected method
-when only the other fits, refuse a saved state reopened under a changed mask
-before mechanical preparation, and continue at different byte limits with the
-same mask. Earlier range/timing tables retain their original source attribution;
+applied to policy v2, which also kept both admitted-method booleans in the plan
+identity. Its three external controls refused a selected method when only the other
+fit, refused a saved state reopened under a changed mask and continued at different
+byte limits with the same mask. Policy v3 keeps the first and third and drops the
+mask, because it never changed the choice. Earlier range/timing tables retain their original source attribution;
 these controls are not a new performance comparison or joined qualification.
 
 A continued run reproduces the continuous one bit for bit (R7, 1 October 2026).
@@ -904,9 +910,8 @@ viscosity.
 `tests/test_regional_solver_selection3d.py` checks:
 - **Admission.** On several grids and boundary sets, the predicted admission
   bytes equal both methods' actual peak reservations.
-- **Routing.** Plans route inside and outside the range; memory decides when
-  only one method fits; the plan is refused when neither fits, with nothing
-  reserved.
+- **Routing.** Plans route inside and outside the range. The plan is refused
+  when the chosen method doesn't fit, with nothing reserved.
 - **Explicit methods** are honoured and unrecorded.
 - **No fallback.** A failed multigrid preparation is not retried with gmres.
 - **Bitwise equality.** An auto plan publishes arrays bitwise identical to the
@@ -915,7 +920,8 @@ viscosity.
   fresh plan, and switches method when the range is left. It reuses geometry
   only within a method, and its results are bitwise equal to a fresh plan's.
 - **Cancellation** returns every reservation.
-- **Evolution.** Recording, counting, and refusal of mismatched saved states.
+- **Evolution.** Recording, counting, and continuing saved states under the method
+  that made them.
 
 The existing mechanics, element, evolution, plate-coupling and multigrid suites
 pass with `auto` as the default. A scratch comparison with the reviewed
@@ -925,8 +931,8 @@ multigrid candidate found every array from explicit `gmres`, `direct` and
 ### Limitations
 
 - **Evidence base.** The range and the timings come from one Windows machine.
-  The limits are where multigrid has been shown to converge, not where it stops
-  converging. Inputs outside them may well work, but gmres is used there.
+  The limits come from Q1 measurements. Some solves inside them are still
+  refused. Inputs outside them may well work, but gmres is used there.
 - **Knife-edge at the limit.** A viscosity field that drifts across the
   contrast limit during an evolution switches method at that step. That is safe
   and recorded.

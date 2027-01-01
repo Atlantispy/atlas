@@ -44,6 +44,7 @@ SIDES = ('x0', 'x1', 'y0', 'y1', 'z0', 'z1')
 _EPS = float(np.finfo(float).eps)
 _TINY = float(np.finfo(float).tiny)
 _LINEAR_RTOL = 1e-11
+_COUPLED_RTOL = 1e-12          # force balance that iterative solves aim for, with at most two corrections
 _RHS_FLOOR = _TINY/(_EPS*_LINEAR_RTOL)
 
 
@@ -411,6 +412,8 @@ class PreparedRegionalStokes3D:
                 element='Q2/Q1 tensor-product hexahedron; 3-point Gauss in each direction',
                 coordinates='Cartesian right-handed x,y horizontal; z up from box bottom',
                 execution=self._context_id)
+            if method != 'direct':
+                self._definition['coupled_force_rtol'] = _COUPLED_RTOL
             if pressure_space == 'q1-p0':
                 self._definition.update(pressure_space=pressure_space,
                     element='Q2/(Q1+P0) tensor-product hexahedron; 3-point Gauss in each direction',
@@ -540,9 +543,9 @@ class PreparedRegionalStokes3D:
     def _select(self, viscosity_pa_s):
         """Resolve ``auto`` before any reservation; refuse when neither method fits."""
         available = self._resource.available_bytes
-        # Evolution pins the admission choices for restart reproducibility. This
-        # is a decision allowance only: every actual reservation still charges
-        # the live shared budget and may refuse, never silently choose a fallback.
+        # Evolution passes the allowance it had when it was prepared. It can only refuse
+        # the chosen method. Every actual reservation still charges the live shared budget
+        # and may refuse, never silently choose a fallback.
         decision_available = (available if self._selection_available_bytes is None
                               else self._selection_available_bytes)
         # Both methods reserve far more than 128 bytes a cell. Refuse a hopeless grid here, in exact
@@ -739,7 +742,8 @@ class PreparedRegionalStokes3D:
                 state.clear()
 
     def _linear(self, load, prescribed, mean, cancel, requested=False, matrix_state=None, *,
-                publish=False):
+                publish=False, start=None):
+        """start: the solution for a nearby boundary velocity, corrected cheaply instead of solving afresh."""
         d = prescribed.ravel()[self._fixed]
         lift = np.zeros(3*self._mesh.nv)
         lift[self._fixed] = d
@@ -747,6 +751,7 @@ class PreparedRegionalStokes3D:
             raise TectonicsError('nonzero 3D forcing underflows to zero in assembly; '
                                  'choose RegionalMechanicsScales near the problem magnitudes')
         multigrid = self._method == 'multigrid'
+        start_wanted = publish and matrix_state is not None and 'solution' in matrix_state
         lifted = self._mg.apply(lift) if multigrid else self._A@lift
         rv = (load-lifted)[self._free]
         rp = -self._B@lift
@@ -844,7 +849,8 @@ class PreparedRegionalStokes3D:
                     return y*size, converged
                 return y*size
             # atol=0: SciPy then stops at rtol*||rhs||_2, a purely relative target.
-            y, info = gmres(self._K, vector/size, M=self._P, rtol=_LINEAR_RTOL, atol=0.,
+            y, info = gmres(self._K, vector/size, M=self._P,
+                            rtol=multigrid3d.SETTINGS['refinement_rtol'] if quick else _LINEAR_RTOL, atol=0.,
                             restart=60, maxiter=1200, callback=callback, callback_type='legacy')
             if candidate:
                 return y*size, info == 0
@@ -941,11 +947,18 @@ class PreparedRegionalStokes3D:
 
         refinements = 0
         state = None
+        quick_failed = False
         if not forced:
             # Exactly unforced: the exact solution is zero, whatever the method.
             x = np.zeros_like(rhs)
+        elif start is not None:
+            state = assess(start)
+            step = refine(start, state, quick=True)
+            quick_failed = step is None
+            x, state = step or (start, state)
         else:
             x = gauged(solve(rhs, known_norm=rhs_norm))
+        if forced:
             # Load-dominated states (e.g. full rho*g balanced by pressure): the
             # velocity is a small part of a large solution, so a relative stop on
             # the whole right-hand side leaves it inaccurate while every backward
@@ -969,7 +982,7 @@ class PreparedRegionalStokes3D:
         # large datum cannot loosen any operand scale.
         if state is None:
             state = assess(x)
-        for quick in (True, False, False) if multigrid else (False, False):
+        for quick in (True, False, False) if multigrid and not quick_failed else (False, False):
             # Multigrid first tries a cheap correction, kept only if the worst gate improves.
             # Up to two working-precision refinement steps before refusing: they
             # restore componentwise backward stability to an otherwise accurate
@@ -993,6 +1006,8 @@ class PreparedRegionalStokes3D:
             raise TectonicsError('3D momentum or continuity block residual exceeds fixed acceptance tolerance')
         if retain_divergence:
             matrix_state['raw_divergence'] = state.pop('raw_divergence')
+        if start_wanted:
+            matrix_state['solution'] = x
         # Free equations carry numerical residual, not externally applied force.
         constrained_reaction = np.zeros_like(balance)
         constrained_reaction[self._fixed] = balance[self._fixed]
@@ -1164,26 +1179,44 @@ class PreparedRegionalStokes3D:
                     if eig[0] <= 1e-12*max(np.max(np.abs(eig)),np.finfo(float).tiny):
                         raise TectonicsError('coupled motion lacks independent resisting constraints')
                     amplitudes = np.linalg.solve(matrix,drive-q0)
-                    prescribed = d+np.einsum('m,mij->ij',amplitudes,modes_d)
-                    u,p,r,error,count,momentum,datum = self._linear(load,prescribed,mean,cancel,requested,
-                                                                     products,publish=True)
+                    total = 0
+                    start = None
+                    if self._method != 'direct':
+                        products['solution'] = None
+                    for attempt in range(3):
+                        prescribed = d+np.einsum('m,mij->ij',amplitudes,modes_d)
+                        u,p,r,error,count,momentum,datum = self._linear(load,prescribed,mean,cancel,requested,
+                            products,publish=True,start=start)
+                        start = None
+                        total += count
+                        rates = _factored_scale(amplitudes,(V,),(L,),'generalized rates')
+                        force_r = r if hydro is None else r+hydro['reaction'].reshape(-1, 3)
+                        # A nonzero datum is restored only in the published full reaction.
+                        # Retain a separately contracted datum-free force so a large normal
+                        # constraint load cannot destroy the small force-bearing remainder.
+                        if datum['mean']:
+                            converted_reaction = force_conversion(force_r)
+                            regional_force = np.asarray([math.fsum(float(v) for v in (mode*converted_reaction).flat)
+                                                         for mode in modes])
+                            del converted_reaction
+                        else:
+                            regional_force = np.einsum('mij,ij->m',modes,force_conversion(force_r))
+                        exterior_force = drag@rates
+                        residual = regional_force+exterior_force-drive
+                        relative = np.linalg.norm(residual,np.inf)/max(np.linalg.norm(drive,np.inf),
+                            np.linalg.norm(regional_force,np.inf),np.linalg.norm(exterior_force,np.inf),np.finfo(float).tiny)
+                        if self._method == 'direct' or not relative > _COUPLED_RTOL or attempt == 2:
+                            break
+                        # An iterative solve leaves small force errors. Correct the rates and the flow together.
+                        amplitudes = amplitudes-np.linalg.solve(matrix,residual)
+                        # Keep only the solution to start from while the next one is solved.
+                        start, products['solution'] = products['solution'], None
+                        products.pop('raw_divergence', None)
+                        u = p = r = force_r = momentum = datum = None
+                    count = total
                 finally:
                     products.pop('magnitude_a', None)
-            rates = _factored_scale(amplitudes,(V,),(L,),'generalized rates')
-            force_r = r if hydro is None else r+hydro['reaction'].reshape(-1, 3)
-            # A nonzero datum is restored only in the published full reaction.
-            # Retain a separately contracted datum-free force so a large normal
-            # constraint load cannot destroy the small force-bearing remainder.
-            if datum['mean']:
-                converted_reaction = force_conversion(force_r)
-                regional_force = np.asarray([math.fsum(float(v) for v in (mode*converted_reaction).flat)
-                                             for mode in modes])
-            else:
-                regional_force = np.einsum('mij,ij->m',modes,force_conversion(force_r))
-            exterior_force = drag@rates
-            residual = regional_force+exterior_force-drive
-            relative = np.linalg.norm(residual,np.inf)/max(np.linalg.norm(drive,np.inf),
-                np.linalg.norm(regional_force,np.inf),np.linalg.norm(exterior_force,np.inf),np.finfo(float).tiny)
+                    products.pop('solution', None)
             if not np.all(np.isfinite(residual)) or relative > 5e-8:
                 raise TectonicsError('global/regional force balance did not converge')
             meta['coupling'] = dict(source=coupling_source, modes_sha256=mode_key,

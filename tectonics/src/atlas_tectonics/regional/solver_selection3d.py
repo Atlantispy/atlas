@@ -4,23 +4,23 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 ``method='auto'`` of ``regional_execution3d.PreparedRegionalStokes3D`` calls
 ``select`` once for each prepared operator. Nothing here solves, times or
-caches: the choice is a deterministic function of the workload and the admitted
-memory. It only decides which existing method prepares the plan; that method's
+caches: the choice is a deterministic function of the workload. A small budget
+refuses it. It only decides which existing method prepares the plan; that method's
 equations, tolerances, gates, cancellation and resource safeguards are unchanged.
 
-Rule (policy v2), in order:
+Rule (policy v3), in order:
 
 1. Admission. Each method's complete reservation is predicted with the formulas
    the method itself reserves with, and compared with the budget's available
    bytes. If the method rules 2 and 3 choose does not fit, the plan is refused;
    the other method is never substituted.
-2. Multigrid for Q1 pressure whenever the workload lies inside the range where the matrix-free
-   method has been shown to meet every gate at least as reliably as the
-   assembled route: at least ``MIN_AXIS_CELLS`` cells along every axis, and
+2. Multigrid for Q1 and Q1-P0 pressure whenever the workload lies inside the range where the matrix-free
+   method met every gate at least as reliably as the assembled route in the
+   Q1 measurements below: at least ``MIN_AXIS_CELLS`` cells along every axis, and
    either brick aspect at most ``MAX_ELEMENT_ASPECT`` with viscosity contrast at
    most ``10**MAX_LOG10_CONTRAST``, or aspect at most ``FLAT_ELEMENT_ASPECT``
    with contrast at most ``10**FLAT_LOG10_CONTRAST``.
-3. Otherwise the assembled ``gmres`` route. Enriched (Q1-P0) pressure always takes
+3. Otherwise the assembled ``gmres`` route. Discontinuous linear pressure always takes
    it here; multigrid also solves that space, but only when requested by name.
 
 Why multigrid first: on the 29 measured workloads (4^3-16x16x8, contrasts 1 to
@@ -45,7 +45,7 @@ from . import conservative3d
 from . import multigrid3d as multigrid3d
 
 SIDES = ('x0', 'x1', 'y0', 'y1', 'z0', 'z1')
-POLICY = 'atlas.regional3d-solver-selection.v2'
+POLICY = 'atlas.regional3d-solver-selection.v3'
 MAX_LOG10_CONTRAST = 5.
 MAX_ELEMENT_ASPECT = 2.
 FLAT_ELEMENT_ASPECT = 4.
@@ -146,8 +146,6 @@ def unsupported(features, pressure_space='q1'):
     reasons = []
     if pressure_space == 'p1-disc':
         reasons.append('multigrid must be requested by name for discontinuous linear pressure')
-    elif pressure_space != 'q1':
-        reasons.append('multigrid must be requested by name for enriched pressure')
     contrast, aspect = features['log10_viscosity_contrast'], features['element_aspect']
     if contrast > MAX_LOG10_CONTRAST+_TOLERANCE:
         reasons.append('viscosity contrast above 1e%g' % MAX_LOG10_CONTRAST)
@@ -165,22 +163,18 @@ def select(features, needs, available_bytes, pressure_space='q1'):
     """Resolve ``auto`` to ``multigrid`` or ``gmres``; ``method`` is None if the selected method cannot fit.
 
     ``needs`` maps each method to its complete predicted reservation in bytes.
-    The returned record is deterministic in its arguments and is stored in the
-    plan definition; the available byte count itself is not recorded there.
+    The budget can refuse the chosen method but never changes the choice, so nothing
+    about it is in the returned record, which is stored in the plan definition.
     """
     admitted = {m: int(needs[m]) <= available_bytes for m in ('gmres', 'multigrid')}
     outside = unsupported(features, pressure_space)
     record = dict(policy=POLICY, requested='auto', features=dict(features),
-                  admission={m: dict(bytes=int(needs[m]), admitted=admitted[m]) for m in admitted},
+                  admission={m: dict(bytes=int(needs[m])) for m in admitted},
                   multigrid_supported=not outside, unsupported=outside)
     if not any(admitted.values()):
         record.update(method=None, reason='neither method is admitted by the budget')
     elif not admitted['gmres' if outside else 'multigrid']:
         record.update(method=None, reason=('gmres' if outside else 'multigrid')+' is not admitted by the budget')
-    elif not admitted['multigrid']:
-        record.update(method='gmres', reason='only gmres is admitted by the budget')
-    elif not admitted['gmres']:
-        record.update(method='multigrid', reason='only multigrid is admitted by the budget')
     elif outside:
         record.update(method='gmres', reason='outside the range where multigrid has been shown to converge')
     else:

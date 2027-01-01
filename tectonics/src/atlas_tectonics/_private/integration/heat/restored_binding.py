@@ -7,8 +7,8 @@ No OwnerHeatCall, SpatialOwnerTransport or ComposedHeatResult is constructed.
 Historical source-inventory IDs remain authenticated provenance, not re-issued
 donor inventories. Exact stored ledger checks reuse the frozen CAS9 equations.
 JSON views follow resources r4: every stream hash of the committed exchange,
-the owner definition or the runtime provenance is funded by its own codec
-scope, and restore releases its decoded views before its closing re-validation.
+the owner definition or the heat plan is funded by a codec scope, and
+restore releases its decoded views before its closing re-validation.
 """
 from dataclasses import dataclass, field
 from hashlib import sha256

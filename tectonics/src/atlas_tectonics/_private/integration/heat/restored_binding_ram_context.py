@@ -7,9 +7,10 @@ No OwnerHeatCall, SpatialOwnerTransport or ComposedHeatResult is constructed.
 Historical source-inventory IDs remain authenticated provenance, not re-issued
 donor inventories. Exact stored ledger checks reuse the frozen CAS9 equations.
 JSON views follow resources r4: every stream hash of the committed exchange,
-the owner definition or the runtime provenance is funded by its own codec
-scope, and restore releases its decoded views before its closing re-validation.
+the owner definition or the heat plan is funded by a codec scope, and
+restore releases its decoded views before its closing re-validation.
 """
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from hashlib import sha256
 import json
@@ -47,11 +48,11 @@ def _same_arrays(actual, expected):
         and np.array_equal(actual[k].view(np.uint8), expected[k].view(np.uint8)) for k in expected))
 
 
-def _expected_bindings(reference, plan, geometry_id, transport_id, execution, cancel):
-    """Derive from fixed code/current runtime and independently bound context."""
+def _expected_bindings(reference, plan, geometry_id, transport_id, cancel):
+    """Derive from the committed reference and independently bound context."""
     expected = dict(call=reference['call_id'],
         plan=R.stream_hash(plan, cancel), geometry=geometry_id, state=transport_id,
-        runtime=R.stream_hash(execution.provenance, cancel),
+        runtime=reference['runtime_identity'],
         fixture_status=sha256(b'actual-owner').hexdigest())
     return expected
 
@@ -376,9 +377,11 @@ def _restore(store, receipt, owner, parent_spatial_state, parent_collar_state, s
             policy = I._plan_policy(coarse_policy)
             if plan.get('direct_coarse_policy') != policy:
                 raise ValueError('Direct heat policy differs before lookup')
-        with R.codec_for_value(execution.provenance,
-                               budget=budget, cancel=cancel):
-            bindings = _expected_bindings(ref, plan, geometry.geometry_id, transport_snapshot.result_id, execution, cancel)
+        # A plain exchange already holds an encoder booking that covers its plan.
+        fund = (nullcontext() if type(exchange) is dict and exchange.get('joined_heat_plan') is plan
+                else R.codec_for_value(plan, budget=budget, cancel=cancel))
+        with fund:
+            bindings = _expected_bindings(ref, plan, geometry.geometry_id, transport_snapshot.result_id, cancel)
         if cold:
             from atlas_tectonics._private.integration.heat import heat_cold_patch as _HC
             from atlas_tectonics._private.integration.geometry import spatial_validation_patch as _SV

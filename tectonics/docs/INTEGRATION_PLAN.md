@@ -895,7 +895,7 @@ the required claim; full coupled physical-event acceptance is still mandatory.
    ([rule and measurements](REGIONAL_MECHANICS_3D.md#automatic-choice-between-gmres-and-multigrid-methodauto)).
    Their source delivery and verification are recorded by the method owner and
    current state. Automatic evolution
-   pins its admitted solver choices for restart consistency; temporary memory
+   records its selection policy; temporary memory
    pressure refuses work instead of rerouting it. Neither is the neck,
    moving-material transfer or any other I07.2 deliverable.
 3. **I07.3 — Implement the resolved initiation experiment.** Lock coefficients,

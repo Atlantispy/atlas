@@ -261,7 +261,7 @@ class SelectionRuleTests(unittest.TestCase):
         self.assertEqual((only['method'], only['reason']), (None, 'gmres is not admitted by the budget'))
         self.assertFalse(only['multigrid_supported'])
         only = choose(features(contrast=9.), needs=(100, 200), available=150)
-        self.assertEqual((only['method'], only['reason']), ('gmres', 'only gmres is admitted by the budget'))
+        self.assertEqual(only, choose(features(contrast=9.), needs=(100, 200), available=1000))      # the budget leaves no trace
 
     def test_multigrid_inside_its_shown_range(self):
         top = selection.MAX_LOG10_CONTRAST
@@ -304,7 +304,7 @@ class SelectionRuleTests(unittest.TestCase):
 
 
 class AdmissionPredictionTests(unittest.TestCase):
-    def test_enriched_pressure_is_priced_and_auto_keeps_gmres(self):
+    def test_enriched_pressure_is_priced_and_auto_chooses_multigrid(self):
         import tests.fixtures.regional_evolution3d_fixtures as evolution
 
         cells = (4, 4, 4)
@@ -313,38 +313,20 @@ class AdmissionPredictionTests(unittest.TestCase):
         budget = WorkBudget(limit)
         with reference.prepare(budget=budget, **options) as plan:
             record = plan.solver_selection()
-            self.assertEqual(plan.method, 'gmres')
-            self.assertEqual(record['unsupported'], ['multigrid must be requested by name for enriched pressure'])
-            self.assertTrue(record['admission']['multigrid']['admitted'])
-            required = budget.peak_reserved_bytes
-            self.assertEqual(record['admission']['gmres']['bytes'], required)
+            self.assertEqual((plan.method, record['unsupported']), ('multigrid', []))
+            self.assertEqual(record['admission']['multigrid']['bytes'], budget.peak_reserved_bytes)
             with plan.with_viscosity(3., material_source='changed') as changed:
-                self.assertEqual(changed.method, 'gmres')
+                self.assertEqual(changed.method, 'multigrid')
                 self.assertEqual(changed.descriptor()['pressure_space'], 'q1-p0')
         named = WorkBudget(limit)
-        with reference.prepare(method='multigrid', budget=named, **options) as plan:
-            self.assertEqual(plan.method, 'multigrid')
-            self.assertEqual(record['admission']['multigrid']['bytes'], named.peak_reserved_bytes)
+        with reference.prepare(method='gmres', budget=named, **options):
+            self.assertEqual(record['admission']['gmres']['bytes'], named.peak_reserved_bytes)
         with evolution.prepare(mechanics_method='multigrid', budget=WorkBudget(limit), **options) as plan:
             self.assertEqual(plan.descriptor()['mechanics_method'], 'multigrid')
             self.assertEqual(plan.descriptor()['pressure_space'], 'q1-p0')
         # At 5³ the multigrid estimate fits 112 MiB but enriched GMRES does not.
-        tight = WorkBudget(112 << 20)
-        with self.assertRaisesRegex(MemoryLimitError, 'gmres is not admitted'):
-            reference.prepare(cells=(5,)*3, pressure_space='q1-p0', budget=tight)
-        self.assertEqual(tight.peak_reserved_bytes, 0)
-
-        # A one-byte change across the actual GMRES threshold changes the pinned restart mask.
-        with evolution.prepare(budget=WorkBudget(limit), **options) as plan:
-            overhead = limit-plan._mechanics_selection_bytes
-        for delta in (0, 1, -1):
-            with evolution.prepare(budget=WorkBudget(overhead+required+delta), **options) as plan:
-                self.assertEqual(plan.descriptor()['mechanics_selection_admission'],
-                                 {'gmres': delta >= 0, 'multigrid': False})
-                if delta == 0:
-                    admitted_id = plan.plan_id
-                else:
-                    self.assertEqual(plan.plan_id == admitted_id, delta > 0)
+        with reference.prepare(cells=(5,)*3, pressure_space='q1-p0', budget=WorkBudget(112 << 20)) as plan:
+            self.assertEqual(plan.method, 'multigrid')
 
     def test_predicted_bytes_equal_each_methods_reservation(self):
         closed, open_top = reference.pattern(), case('lithosphere', 4)['boundary']
@@ -540,19 +522,16 @@ class EvolutionSelectionTests(unittest.TestCase):
                 resumed = evolution.interval(reopened, state)[1].mechanics.descriptor()['plan']
                 self.assertEqual((resumed['requested_method'], resumed['method']), ('auto', 'gmres'))
 
-    def test_saved_auto_state_refuses_a_changed_admission_context(self):
+    def test_a_smaller_budget_keeps_the_identity_and_refuses_the_solve(self):
         import tests.fixtures.regional_evolution3d_fixtures as evolution
         with evolution.prepare(cells=(4, 4, 4), budget=WorkBudget(256*1024**2)) as recorded:
-            admission = recorded.descriptor()['mechanics_selection_admission']
-            self.assertEqual(admission, {'gmres': True, 'multigrid': True})
             _, first = evolution.interval(recorded, evolution.initial(recorded))
             self.assertEqual(first.mechanics.descriptor()['plan']['method'], 'multigrid')
             with evolution.prepare(cells=(4, 4, 4), budget=WorkBudget(75*1024**2)) as reopened:
-                self.assertEqual(reopened.descriptor()['mechanics_selection_admission'],
-                                 {'gmres': True, 'multigrid': False})
-                self.assertNotEqual(reopened.plan_id, recorded.plan_id)
+                self.assertEqual(reopened.plan_id, recorded.plan_id)
+                with self.assertRaisesRegex(MemoryLimitError, 'multigrid is not admitted'):
+                    evolution.interval(reopened, first.state)
                 self.assertEqual(reopened.statistics()['mechanical_preparations'], 0)
-
 
     def test_auto_state_refuses_a_budget_that_admits_only_the_other_method(self):
         import tests.fixtures.regional_evolution3d_fixtures as evolution
@@ -560,13 +539,11 @@ class EvolutionSelectionTests(unittest.TestCase):
             with self.assertRaisesRegex(MemoryLimitError, 'refused: multigrid is not admitted by the budget'):
                 evolution.interval(recorded, evolution.initial(recorded))
 
-    def test_saved_auto_state_accepts_different_budgets_with_the_same_admission(self):
+    def test_saved_auto_state_continues_under_a_different_budget(self):
         import tests.fixtures.regional_evolution3d_fixtures as evolution
         with evolution.prepare(cells=(4, 4, 4), budget=WorkBudget(256*1024**2)) as recorded:
             _, first = evolution.interval(recorded, evolution.initial(recorded))
             with evolution.prepare(cells=(4, 4, 4), budget=WorkBudget(257*1024**2)) as reopened:
-                self.assertEqual(reopened.descriptor()['mechanics_selection_admission'],
-                                 recorded.descriptor()['mechanics_selection_admission'])
                 self.assertEqual(reopened.plan_id, recorded.plan_id)
                 _, continued = evolution.interval(reopened, first.state)
                 self.assertEqual(continued.mechanics.descriptor()['plan']['method'], 'multigrid')
@@ -579,8 +556,6 @@ class EvolutionSelectionTests(unittest.TestCase):
                 shared = WorkBudget(128*1024**2)
                 budget = WorkBudget(128*1024**2, parent=shared) if parented else shared
                 with evolution.prepare(cells=(4, 4, 4), budget=budget) as plan:
-                    admission = plan.descriptor()['mechanics_selection_admission']
-                    self.assertEqual(admission, {'gmres': True, 'multigrid': True})
                     plan_id = plan.plan_id
                     state = evolution.initial(plan)
                     retained = shared.reserved_bytes
@@ -594,7 +569,6 @@ class EvolutionSelectionTests(unittest.TestCase):
                         self.assertEqual(plan.statistics()['mechanical_preparations'], 0)
                     self.assertEqual(shared.reserved_bytes, retained)
                     self.assertEqual(plan.plan_id, plan_id)
-                    self.assertEqual(plan.descriptor()['mechanics_selection_admission'], admission)
                     _, resumed = evolution.interval(plan, state)
                     self.assertEqual(resumed.mechanics.descriptor()['plan']['method'], 'multigrid')
                     self.assertEqual(plan.statistics()['mechanical_method_switches'], 0)
