@@ -256,7 +256,7 @@ class FreshReaderTests(unittest.TestCase):
             sources.profile = profile
             sources.module = lambda name: compact_restart_store if name == 'compact_restart_store' else driver
             guard = NS(output=Path(tmp)/'out.json', phase=lambda _: None, check=lambda **kw: None)
-            with (patch.object(CollarWorkflow, '_exterior_inputs', side_effect=refuse),
+            with (patch.object(CollarWorkflow, '_issued', side_effect=refuse),
                   patch.object(F, 'composition', return_value=NS(Workflow=CollarWorkflow)),
                   patch.object(reader.RUN, '_guard_boundary'), patch.object(reader.SG, 'child_admit', return_value={'gate_bytes': 1})):
                 budget = reader.reopen_fresh_interval(profile, sources=sources, guard=guard, record=record,

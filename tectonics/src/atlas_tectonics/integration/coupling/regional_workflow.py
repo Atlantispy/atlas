@@ -497,8 +497,6 @@ class CollarWorkflow:
                                                                      budget=budget)
                 owns_exterior = True
                 del payload, blobs, fields
-            exterior_definition = cls._exterior_inputs(exterior_owner, collar, funding, budget)
-            cls._identity(collar, funding, exterior_definition)
             # Decision 578: in both modes, today's refusal of an indexed initial state on a store with a scope.
             self = cls._issued(store, collar, owner, funding, root, budget, exterior_owner)
             self._owns_exterior_owner = owns_exterior

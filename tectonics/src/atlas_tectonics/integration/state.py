@@ -1239,64 +1239,18 @@ class Continuation:
 _COLUMN_KEYS = frozenset(('schema', 'route', 'semantics', *_SCALARS, 'accounts_j_m', 'counters', 'extrema', 'arrays'))
 
 
-def _consistent(settings, reference, scalars, accounts, worst, theta, theta0):
-    """Relations the retained step enforces on every accepted state, checked before a record is restored or published.
+def _consistent(settings, scalars, accounts, worst):
+    """Check exact rest at zero drive and five account identities before publication or restoration.
 
-    The saved power balance and work partition both include margins beyond the stage estimates below.
-    Lines cited are those of this candidate. Every stage account is accumulated with the same positive stage weights
-    lam^-2/(lam_n^-2 + lam_a^-2) (integration_evolution.clock:145-153, advance:604-605), so a relation between the
-    powers of each stage carries over to the accounts up to rounding: ``rounding`` = 32 (n+2) u of the terms' total,
-    with n accepted steps and u = 2^-53, covers the n nonnegative contributions and their accumulation about eightfold.
+    At rest, stretch is one and displacement, log path, strain quadrature, starting velocity and force,
+    stage accounts and the maximum relative force and power residuals are zero.
 
-    - Displacement: one increment enters both the stretch and the displacement (advance:571-572, 611), so
-      displacement = w0 (lam - 1), checked to 1e-9 of w0.
-    - Log strain: the path integrates |rate| with the weights with which the quadrature integrates rate
-      (advance:573, 612), so |quadrature| <= path, checked with a 1e-12 relative slack.
-    - A zero drive is exact rest (_integration_motion.solve:58, _integration_thermomechanical.stage:53): stretch 1;
-      displacement, path, quadrature, every stage account, the start velocity and force and the force and power
-      extrema are 0.
-    - A nonzero drive moves every stage in its direction (solve:116, x in (0, 1]): the start velocity has the drive's
-      sign; the balanced column force has it too and is no larger than the drive within twice the solver's force
-      tolerance (_motion.solve, _weakening.respond). Every stage account is nonnegative, and the first step
-      alone moves the edge by at least dt |v_start|/(1 + lo^-2) (its first weight, with lam_n = 1 and lam_a >= lo) and
-      books F times that as drive work, a bound that vanishes only where it would underflow.
-    - Drive work is F times the displacement, both accumulating the same F v increments (advance:571, 604), within
-      rounding.
-    - Power balance: let x and c be the drag and column fractions of the drive magnitude. _motion.solve enforces
-      |1 - x - c| <= FORCE_TOL, so c <= 1 + FORCE_TOL - x. Using the same solved stress for heat gives a relative
-      power residual at most FORCE_TOL + TOL*(1 + FORCE_TOL), about 1.2e-10 up to rounding. This is an estimate.
-      The saved work accounts retain their relative allowance of 2e-10 + 8 TOL (3.6e-10), plus rounding.
-    - Work partition: _weakening.stresses resolves each point to TOL (2e-11) or assigns plastic flow the
-      nonnegative remainder at the stress resolution limit. Weighting by positive depth weights and stress
-      gives |column - creep - plastic| <= TOL*column up to rounding. Saved accounts allow 2 TOL plus rounding.
-    - Heat: heat.deposit books heat = fc creep + fp plastic and stored = (1-fc) creep + (1-fp) plastic,
-      so heat + stored = creep + plastic within rounding.
-    - Thermal change: each step books w0 fsum(C (theta_new - theta)) (advance:600), which telescopes to
-      w0 sum(C (theta - theta0)); every departure lies inside the temperature window, so the accumulated rounding is at
-      most 32 (n+2) u w0 sum(C B), B the larger distance from the steady temperature to a window edge.
-    - Steady production: each step books w0 P dt of radiogenic heat and w0 P dtau of reference outflow (advance:599,
-      606-610), P the column's radiogenic production (the fsum of the reference's radiogenic source, runner:470), and
-      the thermal clock is the sum of the dtau (advance:613), so radiogenic = n w0 P dt and reference outflow =
-      w0 P clock, within rounding.
-    - Steady reference flows: each step books w0 q dtau of reference surface loss and basal gain (advance:608), q the
-      surface outflow and basal inflow the runner takes from the prepared thermal column (runner:465,
-      _integration_thermomechanical.reference_throughput:85-88). _reference_flows evaluates the runner's own
-      expressions on the carried reference, so each account is w0 q clock, within rounding.
-    - Insulated boundaries: each step books w0 g times the boundary value of the departure's integral as departure
-      surface loss or basal gain (advance:597-598), and g is 0 at an insulated boundary (prepare_thermal:221-222), so
-      that account is exactly 0 there.
-    - The motion solver accepts no stage whose force residual exceeds its tolerance (solve:114), so max_force_relative
-      is at most that tolerance; source, dissipation and power extrema are nonnegative.
-
-    The energy and flow closure identities are not checked: the engine records their residual (advance:600-603) but
-    never enforces it, and it grows as the step shortens. Beyond vanishing at an insulated boundary, the departure
-    surface loss and basal gain need the thermal solve's boundary values, which a state does not carry, so they are
-    not related here. These relations bound a record's consistency, not its authenticity: a record that satisfies
-    them is restored whoever wrote it.
+    Within the rounding and solver allowances below, drive work equals force times displacement and
+    balances drag, creep and plastic work. Column work equals creep plus plastic work. Heat and stored
+    energy together equal that same sum, with heat set by the two configured heat fractions.
     """
-    force, _, width = settings.drive_parameters
+    force = settings.drive_parameters[0]
     fc, fp = settings.heat_fractions
-    lo, _, tlo, thi = settings.window
     rounding = 32*(scalars['accepted_steps']+2)*2.**-53
     stretch, moved = scalars['stretch'], scalars['displacement_m']
     quadrature, path = scalars['log_strain_quadrature'], scalars['log_path']
@@ -1308,8 +1262,6 @@ def _consistent(settings, reference, scalars, accounts, worst, theta, theta0):
                 and all(value == 0 for value in mechanical)
                 and worst['max_force_relative'] == 0 and worst['max_power_relative'] == 0):
             raise TectonicsError('restored motion does not follow the declared drive: a zero drive is exact rest')
-    else:
-        pass
     power = 2e-10+8*_weakening.TOL
     if (abs(drive-force*moved) > rounding*(drive+abs(force*moved))
             or abs(drive-drag-creep-plastic) > power*drive+rounding*(drive+drag+creep+plastic)
@@ -1317,27 +1269,6 @@ def _consistent(settings, reference, scalars, accounts, worst, theta, theta0):
             or abs(heat+stored-creep-plastic) > rounding*(heat+stored+creep+plastic)
             or abs(heat-fc*creep-fp*plastic) > rounding*(heat+creep+plastic)):
         raise TectonicsError("restored accounts break the engine's exact account identities")
-    _, _ = reference._capacity, reference._steady
-    q_top, q_base = _reference_flows(reference)
-    _, _ = width*q_top*scalars['clock_s'], width*q_base*scalars['clock_s']
-    top, bottom = reference.boundary_temperature_k
-
-
-def _reference_flows(reference):
-    """The steady reference's surface outflow and basal inflow [W/m^2] as the runner computes them, without preparing
-    an operator: each boundary conductance is the end point's conductivity over its distance to the boundary
-    (_integration_heat.prepare_thermal:221-222), times the steady departure from the boundary temperature, and zero
-    where no temperature is fixed (_integration_thermomechanical.reference_throughput:85-88). The conductivities are
-    the carried pinned inputs from which Continuation also builds its runner. A runtime that derived other
-    conductances is refused here, at commit, only where that changes a steady boundary flow. Where both flows vanish (an insulated or isothermal reference) the recorded runtime
-    identity is the only guard against it."""
-    props = reference.thermal_inputs()['props']
-    layer, depth, steady = reference._layer, reference._depth, reference._steady
-    top, bottom = reference.boundary_temperature_k
-    k_top, k_bottom = (float(props[int(layer[i])]['conductivity_w_m_k']) for i in (0, -1))
-    out = k_top/depth[0]*(float(steady[0])-top) if top is not None else 0.
-    into = k_bottom/(reference.thickness_m-depth[-1])*(bottom-float(steady[-1])) if bottom is not None else 0.
-    return out, into
 
 
 def publishable(state):
@@ -1350,8 +1281,7 @@ def publishable(state):
     column = state.column
     record = json.loads(column._record)
     scalars = {name: record[name] for name in _SCALARS}
-    _consistent(state.settings, state.reference, scalars, record['accounts_j_m'], record['extrema'], column._theta,
-                column._theta0)
+    _consistent(state.settings, scalars, record['accounts_j_m'], record['extrema'])
     return state
 
 
@@ -1371,13 +1301,9 @@ def restore(root, *, parent_state_id, column, theta_k, kappa, yield_stage_counts
     root = _verified(root)
     record = _document(column, 'persisted column record')
     settings, reference = root.settings, root.reference
-    lo, hi, tlo, thi = settings.window
     accepted = record['accepted_steps']
     scalars = {name: accepted if name == 'accepted_steps' else _number(record[name], 'restored '+name)
                for name in _SCALARS}
-    # Every clock increment 2 dt/(lam_n^-2 + lam_a^-2) lies in [dt lo^2, dt hi^2], and the edge moves at most across
-    # the stretch window, so a restored clock or displacement outside these bounds cannot be an accepted history.
-    _, _ = scalars['elapsed_s'], 1e-9
     names = STAGE_ACCOUNTS+THERMAL_ACCOUNTS
     accounts = tuple((name, _number(record['accounts_j_m'][name], 'restored account')) for name in names)
     counters = tuple((name, record['counters'][name]) for name in COUNTERS)
@@ -1389,7 +1315,7 @@ def restore(root, *, parent_state_id, column, theta_k, kappa, yield_stage_counts
         now = _floats(kappa, 'restored raw plastic history', count, nonnegative=True)
         yields = _integers(yield_stage_counts, 'restored yield stage counts', count)
         guess = _guess_array(endpoint_guess_x, 'restored endpoint guess', count)
-        _consistent(settings, reference, scalars, dict(accounts), worst, theta, root.column._theta0)
+        _consistent(settings, scalars, dict(accounts), worst)
         kappa0 = root.column._kappa0
         restored = _column_state(SUCCESSOR_SEMANTICS, scalars, accounts, counters, extrema, root.column._theta0, theta,
                                  kappa0, now, yields, guess)

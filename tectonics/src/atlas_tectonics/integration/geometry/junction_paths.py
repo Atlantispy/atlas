@@ -156,9 +156,6 @@ def prepare(network, motion, cancel, fail):
             # C1 on the declared analytic tangent: n_i . ((J-C_i) x x0), scaled below by the largest relative
             # plate speed at x0. Normalise the assembled residual, not each row by a separate local speed.
             residuals.append(float(normal @ tangent))
-            chain = records[b].vertex_ids
-            neighbour = chain[1] if role == 'start' else chain[-2]
-            S._placed(frame.inverse(), network.vertex_direction[lookup[neighbour]])[0]
             # For x(s)=exp(sJ)x0, |d x x(s)| >= speed-|d||J| = lower. The unnormalised normal is
             # d-(d.x)x and its derivative is bounded by 2|d||J|. Dividing by lower bounds the unit normal's
             # drift over the full unit interval; C4 below subtracts both members' bounds from each initial sine.

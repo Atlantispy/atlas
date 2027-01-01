@@ -3,6 +3,26 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev829 - 2027-01-01
+
+### Fixed
+
+- Mapped surface Stokes and mesh extension now refuse failed GMRES solves before using
+  the fields. A nonzero right-hand side must have a finite norm large enough to certify
+  the existing 1e-12 relative residual limit. Exact zero retains its fast path. (#138)
+- I02 now requires a single target and a positive integer savepoint stride when supplied.
+  An explicit end time must match a later step on the schedule. Invalid requests fail
+  before claiming an attempt. Existing savepoint calendars retain their rounding rules. (#138)
+- Removed unused geometry decoding, placement, collar identity and reference-flow work.
+  The Python record builder no longer tracks appended nodes for a discarded reachability
+  walk. The compiled builder retains its existing refusal. Corrected guard documentation. (#138)
+- Queue admission validates small-command `--gib` and deducts full, unrounded Windows
+  job bookings from available memory after removing proved completions. Unreadable jobs
+  stay charged. Counting resident memory twice can delay admission. Children-only runs
+  retain their exclusive fence but can still overbook. Legacy rows without a booking
+  contribute zero. Upgrade only when idle, including all waiting readers and writers,
+  because older clients reject the new field. (#138)
+
 ## 0.1.0.dev828 - 2027-01-01
 
 ### Fixed

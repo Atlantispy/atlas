@@ -824,7 +824,7 @@ def small_rows(q):
         raise SystemExit('active small command registry is invalid or exceeds its bound')
     ids = set()
     for row in rows:
-        if (type(row) is not dict or set(row) - {'ci_admission'} != {'id', 'owner_pid', 'owner_birth', 'child_pid',
+        if (type(row) is not dict or set(row) - {'ci_admission', 'gib'} != {'id', 'owner_pid', 'owner_birth', 'child_pid',
                                                 'child_birth', 'job_name'} or
                 type(row['id']) is not str or not row['id'] or len(row['id']) > 120 or row['id'] in ids):
             raise SystemExit('active small command row is invalid or duplicated')
@@ -972,10 +972,14 @@ def small_owner_gone(row):
     return 'owner pid %d reused' % owner
 
 
-def small_reap(row):
+def small_reap(row, *, job_problem=None):
     """Caller holds Mutex. A kill-on-close row whose job is gone and whose owner is dead: append its line, then it
     may be left out. Returns (cleared, problem); a failed append keeps the row with an unknown line."""
-    if not row['id'].endswith(SMALL_KILL_MARK) or small_job_members(row)[1] != SMALL_JOB_GONE:
+    if not row['id'].endswith(SMALL_KILL_MARK):
+        return False, None
+    if job_problem is None:
+        job_problem = small_job_members(row)[1]
+    if job_problem != SMALL_JOB_GONE:
         return False, None
     fact = small_owner_gone(row)
     if fact is None:
@@ -990,51 +994,55 @@ def small_reap(row):
     return True, None
 
 
-def small_admission_state(q):
-    """Caller holds Mutex. Reap a dead recorded child with a proved empty job, or a kill-on-close row whose job is
-    gone by name and whose owner is dead (decision 962)."""
-    owners, unknown = scan_small_commands()
-    retained = []
-    for row in small_rows(q):
-        if row.get('ci_admission'):
-            retained.append(row)
-            owners.add(row['owner_pid'])
-            if small_owner_gone(row):
-                unknown.append('local CI admission %s requires finality reconciliation' % row['id'])
-            continue
+def small_registry_state(q, *, visibility=False):
+    """Under Mutex, reap once and charge surviving kill-on-close bookings in full."""
+    rows = small_rows(q)
+    retained, owners, unknown = [], set(), []
+    booked_gib = 0.0
+    for row in rows:
         child = row['child_pid']
-        if child is None or not pid_exists(child):
+        if row.get('ci_admission'):
+            if visibility and small_owner_gone(row):
+                unknown.append('local CI admission %s requires finality reconciliation' % row['id'])
+        elif child is None:
             cleared, problem = small_reap(row)
             if cleared:
                 continue
-            if problem:
-                retained.append(row)
-                owners.add(row['owner_pid'])
-                unknown.append(problem)
-                continue
-        if child is None:
-            retained.append(row)
+            if visibility:
+                unknown.append(problem or 'small admission %s has no committed child identity' % row['id'])
+        elif pid_exists(child):
+            if visibility:
+                born = small_birth(child)
+                if born is None or row['child_birth'] is None or born != row['child_birth']:
+                    unknown.append('small child %d birth is unavailable or differs' % child)
+        else:
+            members, problem = small_job_members(row)
+            if problem == SMALL_JOB_GONE:
+                cleared, audit_error = small_reap(row, job_problem=problem)
+                if cleared:
+                    continue
+                problem = audit_error or problem
+            elif members is not None and not members:
+                continue  # Dead child and a proved empty job.
+            if visibility and members is None:
+                unknown.append('small admission %s: %s' % (row['id'], problem))
+        retained.append(row)
+        if visibility:
             owners.add(row['owner_pid'])
-            unknown.append('small admission %s has no committed child identity' % row['id'])
-            continue
-        if pid_exists(child):
-            born = small_birth(child)
-            if born is None or row['child_birth'] is None or born != row['child_birth']:
-                unknown.append('small child %d birth is unavailable or differs' % child)
-            retained.append(row)
-            owners.add(row['owner_pid'])
-            continue
-        members, problem = small_job_members(row)
-        if members is None:
-            retained.append(row)
-            owners.add(row['owner_pid'])
-            unknown.append('small admission %s: %s' % (row['id'], problem))
-        elif members:
-            retained.append(row)
-            owners.add(row['owner_pid'])
-        # No members plus conservative pid_exists(False) proves this payload finished.
-    if SMALL_ACTIVE_KEY in q or retained:
+        if row['id'].endswith(SMALL_KILL_MARK):
+            booked_gib += row.get('gib', 0.0)
+    changed = len(retained) != len(rows)
+    if changed:
         q[SMALL_ACTIVE_KEY] = retained
+    return retained, owners, unknown, booked_gib, changed
+
+
+def small_admission_state(q):
+    """Exclusive admission also needs process visibility beyond the registry."""
+    owners, unknown = scan_small_commands()
+    _, recorded, problems, _, _ = small_registry_state(q, visibility=True)
+    owners.update(recorded)
+    unknown.extend(problems)
     return len(owners), unknown
 
 
@@ -1348,6 +1356,7 @@ def cmd_run(tid, command, *, strict_admission=False, strict_cpu_wait=False, boun
             else:
                 pred, basis = partial_peak(predict_peak(key, t['gib']), q, key)
             need = mem_need(pred)
+            saved_ticket = dict(t)
             if bound is None and t['status'] == 'paused':  # legacy exit-75 continuation
                 others = reservations(q, exclude=tid)
                 if any(row.get('launch') for row in others) and any(row['pos'] == t['pos'] for row in others):
@@ -1373,6 +1382,7 @@ def cmd_run(tid, command, *, strict_admission=False, strict_cpu_wait=False, boun
             ready = live_waiters(q, t)
             head = ready[0]['id'] if ready else None
             free = monitor.free_memory() / GIB
+            small_before = len(q[SMALL_ACTIVE_KEY]) if type(q.get(SMALL_ACTIVE_KEY)) is list else None
             why = None
             cpu_gate_sample = None
             retry_cpu = False
@@ -1394,12 +1404,20 @@ def cmd_run(tid, command, *, strict_admission=False, strict_cpu_wait=False, boun
                 why = 'waiting for unresolved small visibility: ' + '; '.join(small_state[1][:3])
             elif t.get('exclusive') and small_state[0]:
                 why = 'waiting for %d active small command(s) to drain' % small_state[0]
-            elif free < need:
-                why = 'waiting for memory: %.2f GiB free, need %.2f (predicted peak %.2f GiB from %s)' % (
-                    free, need, pred, basis)
-            elif (holder := lock_holder()):
+            elif (spare := free - (0.0 if t.get('exclusive') else small_registry_state(q)[3])) < need:
+                why = 'waiting for memory: %.2f GiB spare, need %.2f (predicted peak %.2f GiB from %s)' % (
+                    spare, need, pred, basis)
+            if small_before is not None and len(q[SMALL_ACTIVE_KEY]) != small_before:
+                # Persist reaps before lock or CPU probes can fail, without committing tentative edits.
+                pending_ticket = dict(t)
+                t.clear()
+                t.update(saved_ticket)
+                save(q)
+                t.clear()
+                t.update(pending_ticket)
+            if why is None and (holder := lock_holder()):
                 why = 'waiting for the lock: %s' % holder.get('what', '?')
-            elif strict_admission:
+            elif why is None and strict_admission:
                 # The qualifying unrounded observation both admits and records the start.
                 cpu_gate_sample = free_cores()
                 cpu_observations += 1
@@ -1411,7 +1429,7 @@ def cmd_run(tid, command, *, strict_admission=False, strict_cpu_wait=False, boun
                     why = 'waiting for %d free cores (observed %.9g)' % (t.get('cores', 1), cpu_gate_sample)
                     retry_cpu = (strict_cpu_wait and cpu_observations < 3
                                  and time.monotonic() + 30 < cpu_wait_deadline)
-            elif (not adaptive and t.get('cores', 1) > 1
+            elif (why is None and not adaptive and t.get('cores', 1) > 1
                   and time.time() - t.setdefault('cpu_wait_from', time.time()) < CPU_WAIT_MAX_S
                   and (cpu_gate_sample := free_cores()) < t['cores']):
                 why = 'waiting for %d free cores (quiet machine)' % t['cores']
@@ -1633,6 +1651,8 @@ def cmd_small(cores, command, gib=None, *, local_ci=False, ci_attempt=None, ci_s
     """Existing small policy, with admission and child creation serialised under Mutex."""
     if not command:
         raise SystemExit('give the command after --')
+    if gib is not None and not (math.isfinite(gib) and gib >= 0):
+        raise SystemExit('small: --gib must be a finite non-negative number')
     ci = ci_binding(command, ci_attempt, ci_seconds, 'small booking', local_ci)
     start, said = time.time(), None
     key = 'small: ' + cmd_key(command)
@@ -1660,12 +1680,14 @@ def cmd_small(cores, command, gib=None, *, local_ci=False, ci_attempt=None, ci_s
                                      and time.time() - t['cpu_wait_from'] < CPU_WAIT_MAX_S for t in q['tickets']):
                 why = 'exclusive ticket waiting for free cores'
             else:
-                spare = monitor.free_memory() / GIB - sum(unrealised_gib(t) for t in running)
+                rows, _, _, booked_gib, small_changed = small_registry_state(q)
+                if small_changed:
+                    save(q)
+                spare = monitor.free_memory() / GIB - sum(unrealised_gib(t) for t in running) - booked_gib
                 if spare < gib + FREE_FLOOR_GIB:
-                    why = 'waiting for memory: %.1f GiB spare after running tickets, need %.1f (%s)' % (
+                    why = 'waiting for memory: %.1f GiB spare after active jobs, need %.1f (%s)' % (
                         spare, gib + FREE_FLOOR_GIB, basis)
             if why is None:
-                rows = small_rows(q)
                 if len(rows) >= SMALL_ACTIVE_LIMIT:
                     raise SystemExit('active small command registry is full; resolve retained admissions')
                 owner = os.getpid()
@@ -1676,7 +1698,7 @@ def cmd_small(cores, command, gib=None, *, local_ci=False, ci_attempt=None, ci_s
                 tracker = 'job' if job else 'children'
                 row = dict(id='%d:%d%s' % (owner, time.time_ns(), SMALL_KILL_MARK if job else ''), owner_pid=owner,
                            owner_birth=small_birth(owner), child_pid=None, child_birth=None,
-                           job_name=job_name if job else None)
+                           job_name=job_name if job else None, gib=float(gib))
                 if ci:
                     try:
                         ci_claim(ci)

@@ -60,14 +60,14 @@ class PartitionComponentLimitsTest(unittest.TestCase):
             self.assertGreaterEqual(count, 2)
             self.assertTrue(captured)
 
-            # Aggregate refusal path at differential_geometry.py:4126.
+            # Aggregate refusal in differential_geometry._partition_body.
             with self.assertRaisesRegex(
                 V.VolumeError,
                 'complete source partition exceeds explicit component count; nothing omitted',
             ):
                 SPATIAL.initial_partition(case, max_components=count - 1)
 
-            # Intermediate Boolean comparison at differential_geometry.py:3009
+            # Intermediate Boolean comparison in partition_physical_support
             # (with a real half-voxel exclusion box so subtract produces an outside piece).
             _, pps_args, pps_kwargs = max(captured, key=lambda item: item[0])
             voxel = pps_args[3]
@@ -138,7 +138,7 @@ class PartitionComponentLimitsTest(unittest.TestCase):
                     self.assertEqual(compact.partition_id, part.partition_id)
                     self.assertEqual(compact.legacy_record().value['max_components'], expected)
 
-            # Interval partition path at differential_geometry.py:4473 with None.
+            # Exercise prepare_interval_partition with None.
             control = case['force_control']
             duration = 1.0
             rates = np.array([[0.0, 0.0, 1e-3 if plate == control.plates[0] else 0.0]

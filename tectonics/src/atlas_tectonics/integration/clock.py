@@ -168,6 +168,8 @@ class Clock:
                 step -= 1
             while step < last and self.time_at(step+1) <= time_s:
                 step += 1
+        if whole and self.time_at(step) != time_s:
+            raise ClockError('requested time must match a whole step of the fixed schedule')
         return step
 
     def _calendar(self, events, current, target):
@@ -185,7 +187,7 @@ class Clock:
         saves, stop, event = set(), target, None
         for item in sorted(checked, key=lambda e: (e.time_s, e.kind, e.label)):
             if item.kind in SUPPORTED_EVENTS:
-                step = self.step_at(item.time_s)
+                step = self.step_at(item.time_s, whole=False)
                 if current < step <= target:
                     saves.add(step)
                 continue
@@ -237,15 +239,21 @@ class Clock:
         self._reconcile()
         settings = self._state.settings
         current = self._state.column.accepted_steps
+        if (steps is None) == (until_s is None):
+            raise ClockError('specify exactly one of steps or until_s')
         if steps is not None:
             if type(steps) is not int or steps < 1:
                 raise ClockError('a request advances a positive integer number of whole steps')
             target = current+steps
         else:
             target = self.step_at(until_s)
+            if target <= current:
+                raise ClockError('requested end time must lie after the current accepted step')
         if target > settings.steps:
             raise ClockError('request exceeds the %d remaining whole steps of the fixed schedule; the cumulative '
                              'limit is never reset' % (settings.steps-current))
+        if savepoint_steps is not None and (type(savepoint_steps) is not int or savepoint_steps < 1):
+            raise ClockError('savepoint_steps must be a positive integer')
         polled = _cancelled(cancel)
         deadline = _deadline(deadline)
         exchanges = self._exchanges(transfers, current, target)

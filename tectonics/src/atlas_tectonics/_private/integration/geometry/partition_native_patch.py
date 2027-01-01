@@ -1,7 +1,7 @@
 """Additive native partition admission and bounded readers; frozen source intact.
 
-Compact admission repeats the native restore source/budget/geometry gates after
-the codec has independently checked the original body and ordered support IDs.
+Compact admission books the native wrapper on the caller's budget and wraps
+the compact view without repeating native restore work.
 Native supports are issued one at a time for existing exact query validators.
 They carry a compact reference so routing/schedulers can retain that reference
 instead of their temporary JSON. Those callers need their own explicit adapter:
@@ -552,21 +552,8 @@ class _RetainedRows:
 
 
 def admit_partition(cls, view, funding, collar, geometry, *, budget, _runtime_transfer=None, _source=None):
-    """_source: the caller's own decode of funding.descriptor()['source'] from
-    this same call (Step 8), so the source gate needs no second whole decode."""
-    D = _native()
+    """Wrap a compact partition. _runtime_transfer and _source remain for compatibility."""
     M._budget(budget)
-    header = _view_fields(view, view.root(), ('schema', 'funding_id', 'collar_plan_id', 'source',
-        'scope', 'current_geometry_id', 'interval_id'))
-    body = header.value
-    collar_matches = body.get('collar_plan_id') == collar.plan_id
-    if not collar_matches and _runtime_transfer is not None:
-        from atlas_tectonics._private.integration.geometry.geometry_transfer import collar_binding_matches_compact
-        collar_matches = collar_binding_matches_compact(view, funding, collar, budget, _runtime_transfer)
-    if body['scope'] == 'initial-current':
-        type(geometry) is D.CurrentGeometry and body['current_geometry_id'] == geometry.geometry_id
-    else:
-        type(geometry) is D.DifferentialInterval and body['interval_id'] == geometry.interval_id
     lease = budget.reserve(2048, category='compact-partition-native-wrapper')
     lease.__enter__()
     try:

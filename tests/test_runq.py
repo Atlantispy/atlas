@@ -26,6 +26,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 def definitions(source=None, names=None):
     tree = ast.parse(source or SOURCE.read_text(encoding='utf8'), filename=str(SOURCE))
     names = names or {
+        'SMALL_ACTIVE_LIMIT', 'small_registry_state', 'small_rows',
         'BOOKING_FIELDS', 'CI_INCOMPLETE_EXIT', 'CI_MAX_SECONDS', 'Mutex', 'SMALL_ACTIVE_KEY',
         'SMALL_JOB_GONE', 'SMALL_KILL_MARK', 'booking_values', 'ci_binding', 'ci_command',
         'ci_final', 'ci_launcher_config', 'cmd_run', 'go_expired', 'key_script', 'known_ci',
@@ -672,7 +673,7 @@ class AdaptiveTests(unittest.TestCase):
         self.check_adaptive_start(adaptive_fixture((8.0,), cores=None), 7, 6)
 
     def test_mutant_core_wait_left_on_is_killed(self):
-        source = mutated("elif (not adaptive and t.get('cores', 1) > 1", "elif (t.get('cores', 1) > 1")
+        source = mutated("not adaptive and t.get('cores', 1) > 1", "t.get('cores', 1) > 1")
         with self.assertRaises(AssertionError):
             self.check_adaptive_start(adaptive_fixture((3.4, 3.4, 3.4, 7.5, 7.5), source=source), 3, 2)
 
@@ -1056,7 +1057,7 @@ class SmallReapingTests(unittest.TestCase):
             reaped_log = Path(d) / 'small-reaped.jsonl'
             ns = definitions(names={'SMALL_ACTIVE_KEY', 'SMALL_ACTIVE_LIMIT', 'SMALL_JOB_GONE',
                                     'SMALL_KILL_MARK', 'small_rows', 'small_reap',
-                                    'small_admission_state'})
+                                    'small_registry_state', 'small_admission_state'})
             gone_row = {'id': '10:99:k', 'owner_pid': 10, 'owner_birth': 1.0, 'child_pid': 20,
                         'child_birth': 2.0, 'job_name': 'Local\\runq-small-10'}
             live_row = {'id': '11:99:k', 'owner_pid': 11, 'owner_birth': 1.0, 'child_pid': None,

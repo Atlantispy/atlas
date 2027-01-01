@@ -323,7 +323,7 @@ def collar_binding_matches(body, funding, collar, budget, transfer):
 
 
 def collar_binding_matches_compact(view, funding, collar, budget, transfer):
-    """Positional compact twin, as partition_native_patch.admit_partition calls it."""
+    """Compact collar binding for differential_geometry._transferred_partition_binding."""
     if not _sealed_view(view, budget):
         return False
     if _compact_ids(view, ('collar_plan_id',))['collar_plan_id'] == collar.plan_id:

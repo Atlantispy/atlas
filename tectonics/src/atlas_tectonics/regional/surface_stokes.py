@@ -254,9 +254,14 @@ class PreparedSurfaceStokes2D:
             check_event_or_callable(cancel, 'constitutive work cancelled')
         if not np.any(rhs):
             return np.zeros_like(rhs), 0, 0.
+        rhs_norm = float(np.linalg.norm(rhs))
+        if not (math.isfinite(rhs_norm) and 1e-12 * rhs_norm > math.sqrt(np.finfo(float).tiny)):
+            raise TectonicsError(f'mapped GMRES cannot certify convergence for rhs norm {rhs_norm:.3e}')
         solution, info = gmres(matrix, rhs, M=preconditioner, rtol=1e-12, atol=0.,
                                restart=60, maxiter=1200, callback=callback, callback_type='legacy')
-        true = float(np.linalg.norm(matrix@solution-rhs))/float(np.linalg.norm(rhs))
+        true = float(np.linalg.norm(matrix@solution-rhs))/rhs_norm
+        if info != 0 or not (true <= 1e-12):
+            raise TectonicsError(f'mapped GMRES failed to converge (info={info}, iterations={count}, residual={true:.3e})')
         return solution, count, true
 
     def solve(self, mesh_nodes_m, viscosity_pa_s, body_force_n_m3, *, top_pressure_pa=0.,

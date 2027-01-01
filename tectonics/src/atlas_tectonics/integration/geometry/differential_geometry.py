@@ -451,10 +451,6 @@ class DifferentialPartition:
                             category='differential-partition-restore-containers'):
             body = {k: v for k, v in record.items() if k not in ('partition_id', 'supports')}
             with budget.reserve(_restore_scratch(body, *raw_supports), category='differential-partition-restore-codec'):
-                if body['scope'] == 'initial-current':
-                    type(geometry) is CurrentGeometry and body['current_geometry_id'] == geometry.geometry_id
-                else:
-                    type(geometry) is DifferentialInterval and body['interval_id'] == geometry.interval_id
                 supports = tuple(_issue(DifferentialSupport, r, budget) for r in raw_supports)
                 return _issue(cls, body, budget, _supports=supports)
 
@@ -3347,10 +3343,6 @@ def _order_supports(pending, budget):
     return owner
 
 
-def _require_funding_remainder_rows(keys, rows):
-    pass
-
-
 def _initial_partition_sources(funding, sphere, *, budget):
     """Prove exact initial owner coverage, not merely closed stock/area sums."""
     from atlas_tectonics.integration import support as U
@@ -3363,8 +3355,6 @@ def _initial_partition_sources(funding, sphere, *, budget):
     face_plate = {face.face_id: None for face in network.faces}
     rows = {(row['patch_id'], row['sublayer']): row for row in r['exterior_remainder']}
     keys = tuple(tuple(k) for k in r['component_keys'])
-    if getattr(funding, '_source_volume_proven', False) is not True:
-        _require_funding_remainder_rows(keys, rows)
     selected = {key[0] for key in keys}
     enough_nodes = len(material.patches) <= len(keys)
     del keys

@@ -12,16 +12,14 @@ one of each ancestor and three sidecar probes). A guard set replaces the walk fo
   file's token (fstat's fields, with st_ctime_ns read from the handle as lstat reports it) must equal the path
   token field by field, and the held file's final DOS path must equal the text. The drive's DOS device target is
   recorded.
-- Per batch, `GuardSet.token` first checks the drive mapping; if it changed, that check is today's walk. Otherwise
-  it checks the held objects in today's refusal order and texts: one plain lstat of the file's path, each held
-  ancestor's reparse tag, the held file's link, link-count and type checks, the same three sidecar lstats as today,
-  and the held file's token, which the path's lstat must equal.
+- Per batch, GuardSet.token checks the drive mapping. A change delegates that batch to file_token with
+  sidecar rejection. Otherwise it probes the file path with lstat, reports a missing path as ContractError,
+  reads the held descriptor with fstat, probes -journal, -wal and -shm and returns the held file token.
+  The full path binding and ancestor checks run at open only.
 
-Anything that cannot be established (not Windows, not an absolute drive-letter path, not NTFS, a sharing violation,
-a refused or mismatched binding, a final path that differs) returns None and the reader keeps today's walk
-unchanged. Once a set is held, a failure raises; it never falls back. One recorded divergence: ancestors are no
-longer looked up by path at each batch, so an OSError that only a permission change on an ancestor directory would
-raise from today's walk no longer refuses; held ancestors cannot be renamed, deleted or re-tagged unseen.
+If acquisition cannot establish the binding, the reader keeps the full walk. An unchanged drive mapping
+allows the shorter path while the guards remain held. In particular, a permission change detectable only
+by looking up an ancestor by path may go unnoticed.
 """
 from collections import Counter
 import os
@@ -291,20 +289,16 @@ class GuardSet:
         return None
 
     def token(self):
-        """Today's per-batch refusals, judged on the held objects; returns the file_token tuple from fstat."""
+        """Return the held file token, falling back to the full path walk if the drive mapping changes."""
         with self._lock:
-            # 0. The drive letter still names the device it named at open (P8). If it does not, the held objects no
-            #    longer stand for the path, so this check is today's walk: its refusals, in its order, and its token.
             if _dos_device(self._drive) != self._device:
                 return file_token(self._path, reject_sidecars=True)
-            # 1. The file's path, as today's walk sees it first (P1, P2, P4 on the path).
+            # Check for a missing path before reading the held file.
             try:
                 _lstat(self._text)
             except FileNotFoundError:
                 raise ContractError('required interval file is missing') from None
-            # 3. The held file itself (P2, P4, P5).
             held = _fstat(self._file[0])
-            # 4. Stage A keeps today's three sidecar lstats verbatim (P6).
             for suffix in ('-journal', '-wal', '-shm'):
                 sidecar = Path(self._text + suffix)
                 try:
@@ -312,7 +306,7 @@ class GuardSet:
                 except FileNotFoundError:
                     continue
                 raise ContractError('sealed interval has a journal/WAL sidecar')
-            # 5. The path still names the held file, unchanged since this batch's fstat (P7 is the caller's).
+            # Combine the descriptor metadata with the creation time from the handle.
             current = _held_token(held, self._file[1])
             return current
 

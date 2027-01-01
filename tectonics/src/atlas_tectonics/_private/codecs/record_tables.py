@@ -93,9 +93,6 @@ _STR_OBJECT = sys.getsizeof('')
 _STACK_LEVEL = 2048
 _STACK_BYTES = MAX_DEPTH*_STACK_LEVEL
 _STACK_START = 16                    # levels booked when a builder starts
-# Set entry for referenced incremental nodes: table slots at the worst load
-# factor during a resize (old plus new table) and the int object.
-_SET_ENTRY = 160
 # Deduplication tables: 8-byte fingerprint + 4-byte index per slot, linear
 # probing, power-of-two slots doubled at 2/3 load. Booked per array as the
 # measured array object (plus a 16-byte allocator header) and its items.
@@ -923,7 +920,6 @@ class _Builder:
         self.live.take(_BYTEARRAY_OBJECT+_HASH_BLOCK)
         self._block, self._block_at = bytearray(_HASH_BLOCK), 0
         self._build_token = object()
-        self._referenced = set()
         self._closed = False
 
     def _spills(self):
@@ -1295,9 +1291,6 @@ class _Builder:
             # buffer and the recursion levels are booked where they are held.
             work = self._row(4096)
             self._emit_node(value.index, depth)
-            if value.index not in self._referenced:
-                self.live.take(_SET_ENTRY)
-                self._referenced.add(value.index)
             self.live.give(work)
             return value.index
         if isinstance(value, self._ref_type):
@@ -1781,28 +1774,6 @@ class _Builder:
         return result
 
     # ---- finish ----------------------------------------------------------------
-    def _check_reachable(self, root, appended):
-        """Refuse unreachable appended nodes (every reopen route would refuse them)."""
-        if all(index in self._referenced for index in appended):
-            return
-        n = self.n
-        self.live.take(_BYTEARRAY_OBJECT+n+1)
-        reachable = bytearray(n)
-        reachable[root] = 1
-        for i in range(n-1, -1, -1):
-            if not reachable[i]:
-                continue
-            kind = self.kinds.get(i)
-            if kind == RATIONAL:
-                for child in _PAIR.unpack(self.pair_rows.read(_PAIR.size*self._node_row(i)[0], _PAIR.size)):
-                    reachable[child] = 1
-            elif kind in (ARRAY, OBJECT):
-                _, _, _, _, start, end = self._node_row(i)
-                for at in range(start, end):
-                    reachable[_U32.unpack(self.edges.read(4*at, 4))[0]] = 1
-        del reachable
-        self.live.give(_BYTEARRAY_OBJECT+n+1)
-
     def _plan(self):
         n, e = self.n, self.e
         refs = narrow(max(n, self.integers, self.tokens, self.floats, self.ids, self.pairs, self.shapes))
@@ -1915,19 +1886,17 @@ class _Builder:
         raw_metadata = canonical(metadata)
         return raw_metadata
 
-    def finish(self, root, record_schema, appended=()):
+    def finish(self, root, record_schema):
         """Compatibility finish: columns are funded by this builder's own ledger."""
-        self._check_reachable(root, appended)
         self._release_maps()
         dtypes, _, total = self._plan()
         self.live.take(total+65536)
         arrays = self._materialise(dtypes)
         return self._metadata(root, record_schema, arrays), arrays
 
-    def finish_record(self, root, record_schema, appended=()):
+    def finish_record(self, root, record_schema):
         """Columns are funded once, directly by the retained scope that keeps them."""
         from atlas_tectonics._private.codecs.record_views import CompactRecord
-        self._check_reachable(root, appended)
         self._release_maps()
         dtypes, counts, total = self._plan()
 
@@ -1971,7 +1940,6 @@ class _Builder:
         for spill in self._spills():
             spill.release()
         self.kinds.close()
-        self._referenced = set()
         self.live.close()
 
 
@@ -2026,7 +1994,8 @@ class RecordBuilder:
     Append consumes one caller-owned value. No source value or compatibility
     JSON is retained. Finalisation may reference append results; it reuses their
     packed nodes and only streams their exact spelling into the root digest.
-    Finalisation refuses appended nodes that the final root does not reach.
+    The compiled backend refuses appended nodes unreachable from the final
+    root. The Python fallback skips the reachability walk.
     """
     def __init__(self, *, scope, check=lambda: None, pure_json=False):
         self.scope, self.check = scope, check
@@ -2095,10 +2064,11 @@ class RecordBuilder:
             owner = self._acquire_node_owner(builder.work_budget, 1024+4*len(record_schema))
             result = _BuiltNode(builder._build_token, node,
                 LogicalIdentity(record_schema, sha_hex, n_bytes), owner)
-            if len(self._appended) % 1024 == 0:
-                # array growth: at most the new and the previous buffer coexist.
-                builder.live.take(8*1024+_ARRAY_OBJECT)
-            self._appended.append(node)
+            if self._is_compiled:
+                if len(self._appended) % 1024 == 0:
+                    # array growth: at most the new and the previous buffer coexist.
+                    builder.live.take(8*1024+_ARRAY_OBJECT)
+                self._appended.append(node)
             self.check()
             return result
         except BaseException:
@@ -2127,7 +2097,7 @@ class RecordBuilder:
                 self._is_compiled = False
             builder.digest, builder.length = sha256(), 0
             root = builder.add(value)
-            record = builder.finish_record(root, record_schema, self._appended)
+            record = builder.finish_record(root, record_schema)
             builder.close()
             builder.release()
             try:

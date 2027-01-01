@@ -577,7 +577,7 @@ class RestoreRelationTests(Limited):
                               kappa=column.kappa, yield_stage_counts=column.yield_stage_counts,
                               endpoint_guess_x=column.endpoint_guess_x)
 
-    def test_reference_flows_are_the_runners_for_other_conductivities_and_insulated_boundaries(self):
+    def test_departure_heat_accounts_for_varied_conductivities_and_insulated_boundaries(self):
         varied = [dict(p, conductivity_w_m_k=k) for p, k in zip(F.HEAT['thermal_layers'], (2.1, 2.9, 3.3, 4.0), strict=True)]
         still = [dict(p, radiogenic_w_m3=0.) for p in varied]
         side = lambda k: dict(type='insulated') if k is None else dict(type='temperature', value_k=k)
@@ -591,7 +591,6 @@ class RestoreRelationTests(Limited):
             with self.subTest(name), mock.patch.dict(F.HEAT, changes):
                 root = F.root(STEPS, prepared=F.preparation(), drive=rest)
                 run = I.Continuation(root)
-                self.assertEqual(I._reference_flows(root.reference), tuple(run._runner.reference_flows[:2]))
                 state = I.publishable(run.advance(root, 2).state)          # a genuine history passes the check
                 column = state.column
                 for account in ('departure_surface_loss_j_m', 'departure_basal_gain_j_m'):
